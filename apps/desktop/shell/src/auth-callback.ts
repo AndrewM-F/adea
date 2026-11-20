@@ -35,6 +35,11 @@ export type { DesktopAuthorizationAttempt }
 const DESKTOP_AUTH_CALLBACK_URL = 'adea://auth/callback'
 /** The shell event that tells the renderer a callback is waiting in the handoff. */
 export const DESKTOP_AUTH_CALLBACK_READY_EVENT = 'desktop-auth-callback-ready'
+/**
+ * The shell event that tells the renderer a callback was refused, with `{ reason }` (a
+ * DesktopAuthCallbackRejection) and nothing else, so a waiting sign-in can stop waiting (#267).
+ */
+export const DESKTOP_AUTH_CALLBACK_REFUSED_EVENT = 'desktop-auth-callback-refused'
 
 const DESKTOP_STATE_DIRECTORY = 'desktop-state'
 const DESKTOP_AUTH_CALLBACK_FILE = 'auth-callback.json'

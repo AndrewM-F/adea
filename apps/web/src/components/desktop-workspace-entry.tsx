@@ -69,6 +69,7 @@ import {
 // desktop-only, so registering here never arms the mirror on the web lane.
 registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
+import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
   bootstrapDesktopWorkspace,
@@ -205,6 +206,16 @@ export function DesktopWorkspaceEntry(props: {
   }
   const workspaceRequestGuard = createWorkspaceRequestGuard()
   let authCallbackObserved = false
+  // A browser sign-in that is refused or never answered ends on its own and re-enables Sign in
+  // with the reason (#267).
+  const signInWait = createDesktopSignInWait<AppStatus>({
+    onAbandon(previous, sentence) {
+      if (status() !== 'waiting' && status() !== 'opening') return
+      void runtime.cancelAuthorization().catch(() => undefined)
+      setStatus(previous)
+      setMessage(sentence)
+    },
+  })
   // Each cloud workspace owns its own Dev partition: the shell selects the
   // device workspace scope only after proving membership with this session's
   // credential (ADR 0011). Dev mounts per workspace and re-reads its scope
@@ -374,10 +385,13 @@ export function DesktopWorkspaceEntry(props: {
     let disposed = false
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
+    let unlistenRefused: (() => void) | undefined
     onCleanup(() => {
       disposed = true
       unlisten?.()
       unlistenSettings?.()
+      unlistenRefused?.()
+      signInWait.settle()
     })
 
     const startupRequestIsCurrent = workspaceRequestGuard.begin()
@@ -398,6 +412,7 @@ export function DesktopWorkspaceEntry(props: {
         return
       }
       if (!callbackUrl || disposed) return
+      signInWait.settle()
       authCallbackObserved = true
       workspaceRequestGuard.invalidate()
       try {
@@ -429,6 +444,14 @@ export function DesktopWorkspaceEntry(props: {
       unlisten = dispose
       void receiveCallback()
     })
+
+    // A refused callback never reaches the handoff, so it is announced on its own (#267).
+    void listen<{ reason?: string } | null>('desktop-auth-callback-refused', (event) =>
+      signInWait.refuse(event?.payload?.reason)
+    ).then((dispose) => {
+      if (disposed) return dispose()
+      unlistenRefused = dispose
+    })
   })
 
   createEffect(() => {
@@ -451,6 +474,9 @@ export function DesktopWorkspaceEntry(props: {
   })
 
   async function beginSignIn() {
+    // Signing in again while waiting starts a fresh attempt and keeps the status to go back to.
+    const previous = signInWait.previous() ?? status()
+    signInWait.settle()
     setStatus('opening')
     setMessage('Opening your system browser…')
     try {
@@ -459,7 +485,10 @@ export function DesktopWorkspaceEntry(props: {
         authorizationUrl: runtime.authorizationUrl(nextAttempt),
       })
       setStatus('waiting')
-      setMessage('Finish signing in in your browser. ADEA reopens on its own.')
+      setMessage(
+        'Finish signing in in your browser. ADEA reopens on its own. Not working? Sign in again.'
+      )
+      signInWait.start(previous)
     } catch {
       await runtime.cancelAuthorization().catch(() => undefined)
       setStatus(workspaceState()?.temporary ? 'guest' : 'failed')
@@ -490,7 +519,8 @@ export function DesktopWorkspaceEntry(props: {
   }
 
   const macTrafficLights = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
-  const busy = () => status() === 'loading' || status() === 'opening' || status() === 'waiting'
+  // 'waiting' is not busy: the browser may never answer, so Sign in stays available to retry (#267).
+  const busy = () => status() === 'loading' || status() === 'opening'
 
   return (
     <>

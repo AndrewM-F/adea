@@ -33,8 +33,10 @@ function lastLine(output) {
 export function updateMainWorktree({ run, worktreePath, remote = 'origin', branch = 'main' }) {
   const target = `${remote}/${branch}`
 
-  // A modified bun.lock is what a plain `bun install` leaves behind on this platform; it is this
-  // launcher's own doing, not the person's work, so it is restored rather than blocking the launch.
+  // Any local change refuses, bun.lock included. Every install in this worktree is
+  // `--frozen-lockfile` (live-main.mjs, live.mjs, dev-pull.ts), so none of them writes bun.lock; a
+  // modified lockfile is therefore someone's edit, and a path name alone cannot prove otherwise.
+  // Nothing here restores, checks out or resets a file (#283).
   const dirty = run('git', ['status', '--porcelain'], worktreePath)
   if (dirty.status !== 0)
     return {
@@ -45,13 +47,6 @@ export function updateMainWorktree({ run, worktreePath, remote = 'origin', branc
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '')
-  const restorable = changed.every((line) => line === 'M bun.lock' || line === 'M  bun.lock')
-  if (
-    changed.length > 0 &&
-    restorable &&
-    run('git', ['checkout', '--', 'bun.lock'], worktreePath).status === 0
-  )
-    return updateMainWorktree({ run, worktreePath, remote, branch })
   if (changed.length > 0)
     return {
       ok: false,

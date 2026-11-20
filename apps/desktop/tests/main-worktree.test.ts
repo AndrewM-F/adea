@@ -39,8 +39,7 @@ function fixture() {
   git(root, 'clone', '--quiet', origin, seed)
   git(seed, 'checkout', '--quiet', '-B', 'main')
   commit(seed, 'file.txt', 'one\n', 'one')
-  // A tracked lockfile: a plain `bun install` rewrites this one, and the update must not read that
-  // as the person's work.
+  // A tracked lockfile: an edit to it is local work like any other and must survive an update.
   commit(seed, 'bun.lock', '{}\n', 'lock')
   git(seed, 'push', '--quiet', 'origin', 'main')
   const checkout = join(root, 'checkout')
@@ -50,6 +49,39 @@ function fixture() {
     git(seed, 'push', '--quiet', 'origin', 'main')
   }
   return { root, origin, seed, checkout, advance }
+}
+
+/**
+ * The three dirty-lockfile states a person can leave: unstaged only, staged only, and staged plus a
+ * further unstaged edit. Each returns the exact bytes the worktree and the index must keep.
+ */
+type LockState = 'unstaged' | 'staged' | 'mixed'
+const LOCK_STATES: readonly LockState[] = ['unstaged', 'staged', 'mixed']
+function dirtyLock(cwd: string, state: LockState) {
+  writeFileSync(join(cwd, 'bun.lock'), 'USER EDIT\n')
+  if (state !== 'unstaged') git(cwd, 'add', '--', 'bun.lock')
+  if (state === 'mixed') writeFileSync(join(cwd, 'bun.lock'), 'USER EDIT 2\n')
+  return {
+    worktree: readFileSync(join(cwd, 'bun.lock'), 'utf8'),
+    index: git(cwd, 'show', ':bun.lock'),
+    status: git(cwd, 'status', '--porcelain'),
+    head: git(cwd, 'rev-parse', 'HEAD'),
+  }
+}
+function expectUntouched(cwd: string, before: ReturnType<typeof dirtyLock>) {
+  expect(readFileSync(join(cwd, 'bun.lock'), 'utf8')).toBe(before.worktree)
+  expect(git(cwd, 'show', ':bun.lock')).toBe(before.index)
+  expect(git(cwd, 'status', '--porcelain')).toBe(before.status)
+  expect(git(cwd, 'rev-parse', 'HEAD')).toBe(before.head)
+}
+/** A runner that records every command, so a test can assert what was (not) run. */
+function recording() {
+  const calls: string[] = []
+  const recorder = (command: string, args: readonly string[], cwd: string) => {
+    calls.push(`${command} ${args.join(' ')}`)
+    return run(command, args, cwd)
+  }
+  return { calls, recorder }
 }
 
 describe('main worktree update (launcher path)', () => {
@@ -95,26 +127,32 @@ describe('main worktree update (launcher path)', () => {
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(head)
   }, 30_000)
 
-  test('a lockfile only the launcher rewrote is restored, not treated as work', () => {
-    const { checkout, advance } = fixture()
-    writeFileSync(join(checkout, 'bun.lock'), '# rewritten by an install\n')
-    advance()
-    const result = updateMainWorktree({ run, worktreePath: checkout })
-    expect(result.ok).toBe(true)
-    expect(readFileSync(join(checkout, 'bun.lock'), 'utf8')).not.toBe('# rewritten by an install\n')
-    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(checkout, 'rev-parse', 'origin/main'))
-  }, 30_000)
+  for (const state of LOCK_STATES)
+    test(`a ${state} lockfile edit is refused and kept byte for byte`, () => {
+      const { checkout, advance } = fixture()
+      const before = dirtyLock(checkout, state)
+      advance()
+      const { calls, recorder } = recording()
+      const result = updateMainWorktree({ run: recorder, worktreePath: checkout })
+      expect(result.ok).toBe(false)
+      expect(result.message).toContain('local changes')
+      expectUntouched(checkout, before)
+      // One status read and nothing else: no checkout, no fetch, no retry loop.
+      expect(calls).toEqual(['git status --porcelain'])
+    }, 30_000)
 
   test('a lockfile with real edits elsewhere is still refused', () => {
     const { checkout, advance } = fixture()
-    writeFileSync(join(checkout, 'bun.lock'), '# rewritten by an install\n')
+    const before = dirtyLock(checkout, 'unstaged')
     writeFileSync(join(checkout, 'file.txt'), 'edited\n')
-    const head = git(checkout, 'rev-parse', 'HEAD')
     advance()
-    const result = updateMainWorktree({ run, worktreePath: checkout })
+    const { calls, recorder } = recording()
+    const result = updateMainWorktree({ run: recorder, worktreePath: checkout })
     expect(result.ok).toBe(false)
     expect(result.message).toContain('local changes')
-    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(head)
+    expect(readFileSync(join(checkout, 'bun.lock'), 'utf8')).toBe(before.worktree)
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(before.head)
+    expect(calls).toEqual(['git status --porcelain'])
   }, 30_000)
 
   test('a registered worktree is recognised, a plain directory is not', () => {
@@ -164,13 +202,30 @@ describe('dev pull (in-app path)', () => {
     expect(git(worktree, 'rev-parse', 'HEAD')).toBe(local)
   }, 30_000)
 
-  test('a lockfile the app rewrote does not block the pull', () => {
+  for (const state of LOCK_STATES)
+    test(`a ${state} lockfile edit refuses the pull and is kept byte for byte`, () => {
+      const { worktree, advance } = linked()
+      const before = dirtyLock(worktree, state)
+      advance()
+      const { calls, recorder } = recording()
+      const result = pullLatestMain({ run: recorder, checkout: worktree, env: managed })
+      expect(result.ok).toBe(false)
+      expect(result.message).toContain('local changes')
+      expectUntouched(worktree, before)
+      expect(calls.filter((call) => call.startsWith('git checkout'))).toEqual([])
+      expect(calls.filter((call) => call.startsWith('git fetch'))).toEqual([])
+      expect(calls.filter((call) => call === 'git status --porcelain')).toHaveLength(1)
+    }, 30_000)
+
+  test('a lockfile edit plus another file refuses the pull', () => {
     const { worktree, advance } = linked()
-    writeFileSync(join(worktree, 'bun.lock'), '# rewritten by an install\n')
+    const before = dirtyLock(worktree, 'unstaged')
+    writeFileSync(join(worktree, 'file.txt'), 'edited\n')
     advance()
     const result = pullLatestMain({ run, checkout: worktree, env: managed })
-    expect(result.ok).toBe(true)
-    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(git(worktree, 'rev-parse', 'origin/main'))
+    expect(result.ok).toBe(false)
+    expect(readFileSync(join(worktree, 'bun.lock'), 'utf8')).toBe(before.worktree)
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(before.head)
   }, 30_000)
 
   test('the primary checkout is refused even with the launcher marker', () => {
