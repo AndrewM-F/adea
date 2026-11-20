@@ -13,16 +13,8 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import {
-  Show,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  on,
-  untrack,
-  type Accessor,
-  type JSX,
-} from 'solid-js'
+import { Show, createMemo, createSignal, createUniqueId, untrack, type Accessor } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 /** What the popover creates a worktree in. */
 type NewWorktreeTarget = Readonly<{
@@ -57,12 +49,7 @@ export type NewWorktreePopoverProps = {
 
 export function NewWorktreePopover(props: NewWorktreePopoverProps) {
   // Read once per opening, so a sidebar refresh never resets what the person is typing.
-  const opened = createMemo(
-    on(
-      () => props.open,
-      (open) => (open ? untrack(props.target) : undefined)
-    )
-  )
+  const opened = createMemo(() => (props.open ? untrack(props.target) : undefined))
   return (
     <Popover
       open={props.open}
@@ -81,8 +68,8 @@ export function NewWorktreePopover(props: NewWorktreePopoverProps) {
 function NewWorktreeForm(
   props: Omit<NewWorktreePopoverProps, 'target' | 'children'> & { target: NewWorktreeTarget }
 ) {
-  const [name, setName] = createSignal(props.target.suggestedName)
-  const [baseRef, setBaseRef] = createSignal(props.target.baseRefs[0] ?? 'HEAD')
+  const [name, setName] = createSignal(untrack(() => props.target.suggestedName))
+  const [baseRef, setBaseRef] = createSignal(untrack(() => props.target.baseRefs[0] ?? 'HEAD'))
   const [startSession, setStartSession] = createSignal(true)
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
@@ -133,7 +120,7 @@ function NewWorktreeForm(
             id={nameId}
             ref={(element: HTMLInputElement) => (input = element)}
             value={name()}
-            maxLength={200}
+            maxlength={200}
             spellcheck={false}
             autocomplete="off"
             onInput={(event) => setName(event.currentTarget.value)}

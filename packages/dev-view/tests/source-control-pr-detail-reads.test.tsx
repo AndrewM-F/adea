@@ -9,8 +9,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal, Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, Loading } = await import('solid-js')
 const { PullRequestDetail } = await import('../src/source-control-app/components/pr-detail')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -120,7 +120,7 @@ test('a summary re-read with the same head does not re-read the files', async ()
 })
 
 // The app polls by bumping `revision`, which re-reads the summary and timeline. The app has no
-// Suspense boundary of its own, so each re-read suspended the view's boundary: the whole detail was
+// Loading boundary of its own, so each re-read suspended the view's boundary: the whole detail was
 // swapped for the loading state and back, losing the reader's scroll position, and a new head
 // (a push) did the same through the files read.
 test('a revision bump or a new head never suspends the detail', async () => {
@@ -144,7 +144,7 @@ test('a revision bump or a new head never suspends the detail', async () => {
   document.body.append(host)
   const dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <div data-view="">
           <PullRequestDetail
             pullRequestId="gh:acme/widgets#7"
@@ -156,7 +156,7 @@ test('a revision bump or a new head never suspends the detail', async () => {
             onTab={() => {}}
           />
         </div>
-      </Suspense>
+      </Loading>
     ),
     host
   )
@@ -207,7 +207,7 @@ test('opening a pull request, or another one, never suspends the view', async ()
   document.body.append(host)
   const dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <div data-view="">
           <PullRequestDetail
             pullRequestId={id()}
@@ -219,7 +219,7 @@ test('opening a pull request, or another one, never suspends the view', async ()
             onTab={() => {}}
           />
         </div>
-      </Suspense>
+      </Loading>
     ),
     host
   )

@@ -14,8 +14,8 @@ import type {
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { SyncedSurface } = await import('../../src/synced-surface')
 const { SyncedUnavailableError } = await import('../../src/synced-bridge')
 
@@ -177,10 +177,12 @@ describe('Synced section', () => {
       const initialTimeFormats = timeFormat.mock.calls.length
       setSystemTime(new Date(2026, 0, 2, 23, 59))
       tick!()
+      flush()
       expect(text()).toContain('Last synced 3 minutes ago')
       expect(timeFormat.mock.calls).toHaveLength(initialTimeFormats)
       setSystemTime(new Date(2026, 0, 3, 0, 2))
       tick!()
+      flush()
       expect(text()).not.toContain('Today, 23:58')
       expect(text()).toContain('Yesterday')
       expect(text()).toContain('Last synced 6 minutes ago')

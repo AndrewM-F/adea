@@ -9,8 +9,8 @@
  * them in bulk.
  */
 import type { DevError, MutationPlan, Worktree } from '@adea-ai/types/dev-runtime'
-import { ChevronLeft, Lock, Square } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
+import { ChevronLeft, Lock, Square } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -74,49 +74,50 @@ export function CleanupReview(props: {
   // answers still on their way for the old one.
   let checkRound = 0
   createEffect(
-    on(
-      () => props.candidates.map((candidate) => candidate.id).join('|'),
-      () => {
-        const round = ++checkRound
-        setSelected(new Set(props.candidates.filter((c) => c.preselected).map((c) => c.id)))
-        const worktrees = props.candidates.filter(
-          (candidate): candidate is Extract<CleanupCandidate, { kind: 'worktree' }> =>
-            candidate.kind === 'worktree'
-        )
-        setChecks(
-          new Map(worktrees.map((candidate) => [candidate.id, { state: 'checking' } as const]))
-        )
-        const unselect = (id: string) =>
-          setSelected((current) => {
-            const next = new Set(current)
-            next.delete(id)
-            return next
-          })
-        let nextIndex = 0
-        const checkNext = async (): Promise<void> => {
-          for (;;) {
-            if (round !== checkRound) return
-            const candidate = worktrees[nextIndex++]
-            if (!candidate) return
-            let check: WorktreeCheck
-            try {
-              const plan = await planWorktree(props.run, candidate.worktree)
-              check =
-                plan.blockers.length === 0
-                  ? { state: 'ready' }
-                  : { state: 'blocked', reasons: plan.blockers.map((blocker) => blocker.message) }
-            } catch (error) {
-              check = { state: 'failed', error: commandError(error) }
-            }
-            if (round !== checkRound) return
-            setChecks((current) => new Map(current).set(candidate.id, check))
-            if (check.state !== 'ready') unselect(candidate.id)
+    () => props.candidates,
+    (candidates) => {
+      const round = ++checkRound
+      setSelected(new Set(candidates.filter((c) => c.preselected).map((c) => c.id)))
+      const worktrees = candidates.filter(
+        (candidate): candidate is Extract<CleanupCandidate, { kind: 'worktree' }> =>
+          candidate.kind === 'worktree'
+      )
+      setChecks(
+        new Map(worktrees.map((candidate) => [candidate.id, { state: 'checking' } as const]))
+      )
+      const unselect = (id: string) =>
+        setSelected((current) => {
+          const next = new Set(current)
+          next.delete(id)
+          return next
+        })
+      let nextIndex = 0
+      const checkNext = async (): Promise<void> => {
+        for (;;) {
+          if (round !== checkRound) return
+          const candidate = worktrees[nextIndex++]
+          if (!candidate) return
+          let check: WorktreeCheck
+          try {
+            const plan = await planWorktree(props.run, candidate.worktree)
+            check =
+              plan.blockers.length === 0
+                ? { state: 'ready' }
+                : { state: 'blocked', reasons: plan.blockers.map((blocker) => blocker.message) }
+          } catch (error) {
+            check = { state: 'failed', error: commandError(error) }
           }
+          if (round !== checkRound) return
+          setChecks((current) => new Map(current).set(candidate.id, check))
+          if (check.state !== 'ready') unselect(candidate.id)
         }
+      }
+      // Each check reads the run port as it starts, not as a dependency.
+      untrack(() => {
         for (let lane = 0; lane < Math.min(CHECKS_IN_FLIGHT, worktrees.length); lane += 1)
           void checkNext()
-      }
-    )
+      })
+    }
   )
 
   const actionable = createMemo(() =>

@@ -13,18 +13,10 @@ import type {
   AccountDirectoryPageInput,
 } from '@adea-ai/types/account-directory'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { accountQueryKeys, accountQueryOptions } from '@adea-ai/data'
+import { accountQueryKeys, accountQueryOptions, useQueries } from '@adea-ai/data'
 import { clearPrincipalScopedQueryData } from '@adea-ai/data/events'
-import { QueryClient, createQueries, useQueryClient } from '@tanstack/solid-query'
-import {
-  createComputed,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  type Accessor,
-} from 'solid-js'
+import { QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
 import { ApiClientError } from '@adea-ai/api-client'
 
 /** Page size requested for every account-wide page. The server clamps 1..100. */
@@ -243,20 +235,22 @@ function createAccountPages<
     }
   })
   onCleanup(unsubscribeCache)
-  const baseKey = createMemo(() => JSON.stringify(baseInput()))
+  // The base input, changing only when its content does (a search term retyped to the same
+  // value is no new walk).
+  const base = createMemo(baseInput, {
+    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+  })
   // `defer` alone skips the mount run — Solid passes `previous === undefined`
   // on the FIRST change too, so guarding on it would swallow the very first
   // restart (the search term's initial typing) instead of only the mount.
   createEffect(
-    on(
-      baseKey,
-      () => {
-        setPageInputs([baseInput()])
-      },
-      { defer: true }
-    )
+    base,
+    (input) => {
+      setPageInputs([input])
+    },
+    { defer: true }
   )
-  const queries = createQueries(
+  const queries = useQueries<Page>(
     () => ({
       queries: pageInputs().map((input) => optionsFor(input)),
     }),
@@ -270,43 +264,49 @@ function createAccountPages<
   // a replacement page is loading, then continue the walk from its refreshed
   // cursor. If a refreshed predecessor has no next cursor, the walk is truly
   // exhausted and its now-unreachable suffix is removed.
-  createEffect(() => {
-    const inputs = pageInputs()
-    if (inputs.length < 2 || JSON.stringify(inputs[0]) !== JSON.stringify(baseInput())) return
+  createEffect(
+    (): AccountDirectoryPageInput[] | undefined => {
+      const inputs = pageInputs()
+      if (inputs.length < 2 || JSON.stringify(inputs[0]) !== JSON.stringify(baseInput()))
+        return undefined
 
-    const nextInputs: AccountDirectoryPageInput[] = [inputs[0]!]
-    for (let pageIndex = 0; pageIndex < inputs.length - 1; pageIndex += 1) {
-      const predecessor = queries[pageIndex]
-      // A pending, refetching, or failed page has no authoritative refreshed
-      // boundary yet. Refetching queries can still expose cached success data,
-      // including an old exhausted cursor, so retain loaded depth until the
-      // fresh response settles and rebuild from that result.
-      if (!predecessor || predecessor.isFetching || !predecessor.isSuccess || !predecessor.data) {
-        nextInputs.push(...inputs.slice(pageIndex + 1))
-        break
+      const nextInputs: AccountDirectoryPageInput[] = [inputs[0]!]
+      for (let pageIndex = 0; pageIndex < inputs.length - 1; pageIndex += 1) {
+        const predecessor = queries[pageIndex]
+        // A pending, refetching, or failed page has no authoritative refreshed
+        // boundary yet. Refetching queries can still expose cached success data,
+        // including an old exhausted cursor, so retain loaded depth until the
+        // fresh response settles and rebuild from that result.
+        if (!predecessor || predecessor.isFetching || !predecessor.isSuccess || !predecessor.data) {
+          nextInputs.push(...inputs.slice(pageIndex + 1))
+          break
+        }
+
+        const cursor = predecessor.data.nextCursor
+        if (!cursor) break
+
+        const successor = { ...baseInput(), after: cursor }
+        nextInputs.push(successor)
+        if (JSON.stringify(successor) !== JSON.stringify(inputs[pageIndex + 1])) {
+          // This page is now keyed to the refreshed boundary. Keep the later
+          // inputs mounted at their current depth; each will be rebuilt after its
+          // newly keyed predecessor returns.
+          nextInputs.push(...inputs.slice(pageIndex + 2))
+          break
+        }
       }
 
-      const cursor = predecessor.data.nextCursor
-      if (!cursor) break
-
-      const successor = { ...baseInput(), after: cursor }
-      nextInputs.push(successor)
-      if (JSON.stringify(successor) !== JSON.stringify(inputs[pageIndex + 1])) {
-        // This page is now keyed to the refreshed boundary. Keep the later
-        // inputs mounted at their current depth; each will be rebuilt after its
-        // newly keyed predecessor returns.
-        nextInputs.push(...inputs.slice(pageIndex + 2))
-        break
-      }
+      if (
+        nextInputs.length !== inputs.length ||
+        nextInputs.some((input, index) => JSON.stringify(input) !== JSON.stringify(inputs[index]))
+      )
+        return nextInputs
+      return undefined
+    },
+    (nextInputs) => {
+      if (nextInputs) setPageInputs(nextInputs)
     }
-
-    if (
-      nextInputs.length !== inputs.length ||
-      nextInputs.some((input, index) => JSON.stringify(input) !== JSON.stringify(inputs[index]))
-    ) {
-      setPageInputs(nextInputs)
-    }
-  })
+  )
   const rows = createMemo<readonly Row[]>(() => {
     const seen = new Set<string>()
     const collected: Row[] = []
@@ -504,14 +504,17 @@ export function watchAccountIdentity(
   // sweep for as long as the client itself lives. Installed (idempotently)
   // on every mount so clients built before this guard ever ran are covered.
   queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
-  let previous = principalIdentityOwner(principalId())
+  // The mount's own reading, reconciled at once; the effect below follows every later change.
+  let previous = principalIdentityOwner(untrack(principalId))
   reconcilePrincipalCacheOwner(queryClient, previous)
-  createComputed(() => {
-    const identity = principalIdentityOwner(principalId())
-    if (samePrincipalIdentity(identity, previous)) return
-    previous = identity
-    reconcilePrincipalCacheOwner(queryClient, identity, onIdentityChanged)
-  })
+  createEffect(
+    () => principalIdentityOwner(principalId()),
+    (identity) => {
+      if (samePrincipalIdentity(identity, previous)) return
+      previous = identity
+      reconcilePrincipalCacheOwner(queryClient, identity, onIdentityChanged)
+    }
+  )
 }
 
 /**

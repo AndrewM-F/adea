@@ -4,8 +4,8 @@ import type { ArtifactSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
 
@@ -73,13 +73,16 @@ test('Artifacts are attached from the menu and shown as removable Attachment chi
   const submissions: ComposerSubmission[] = []
   const root = mount(submissions)
   buttonNamed('Attach an Artifact')!.click()
+  flush()
   expect(menu()).not.toBeNull()
   expect(root.querySelector('input[type="checkbox"]')).toBeNull()
   expect(option('render.png')?.disabled).toBe(true)
   expect(option('render.png')?.textContent).toContain('Pending')
 
   option('launch-brief.md')!.click()
+  flush()
   option('notes.txt')!.click()
+  flush()
   expect(option('launch-brief.md')?.getAttribute('aria-pressed')).toBe('true')
   expect(chips().map((chip) => chip.getAttribute('data-variant'))).toEqual(['chip', 'chip'])
   expect(chips().map((chip) => chip.getAttribute('data-status'))).toEqual(['ready', 'ready'])
@@ -88,15 +91,18 @@ test('Artifacts are attached from the menu and shown as removable Attachment chi
   expect(buttonNamed('2 Artifacts attached, add an Artifact')).toBeDefined()
 
   buttonNamed('Remove launch-brief.md')!.click()
+  flush()
   expect(chips().map((chip) => chip.textContent)).toEqual([expect.stringContaining('notes.txt')])
   expect(option('launch-brief.md')?.getAttribute('aria-pressed')).toBe('false')
 
   // Selecting an attached Artifact again in the menu detaches it too.
   option('notes.txt')!.click()
+  flush()
   expect(chips()).toHaveLength(0)
   expect(root.querySelector('[aria-label="Selected attachments"]')).toBeNull()
 
   option('notes.txt')!.click()
+  flush()
   root
     .querySelector('form')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))

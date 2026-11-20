@@ -16,22 +16,21 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Info, MailOpen, Search, UserPlus } from 'lucide-solid'
+import { Info, MailOpen, Search, UserPlus } from '@lucide/solid'
 import {
-  batch,
   createEffect,
   createMemo,
   createSignal,
+  flush,
   For,
   lazy,
-  on,
+  Loading,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  Suspense,
   untrack,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
@@ -158,8 +157,11 @@ function rememberTranscript(
   rowSizes: RowSizes,
   shownRows: number
 ) {
-  if ((workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0) !== audienceEpoch)
-    return
+  // The epoch as it is now: a check, not a subscription.
+  const currentEpoch = untrack(
+    () => workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0
+  )
+  if (currentEpoch !== audienceEpoch) return
   const key = `${workspaceId}:${channelId}`
   const { messages, olderBefore } = retainedHistory(
     history,
@@ -295,8 +297,9 @@ export function ConversationSurface(props: {
     | undefined
   let modelRequestClient = props.client
   let modelRequestGeneration = 0
+  /** Returns whether it adopted a new client, which also cleared the requested choices. */
   const adoptModelRequestClient = (client: AgentHqApiClient) => {
-    if (client === modelRequestClient) return
+    if (client === modelRequestClient) return false
     modelRequests?.reset()
     modelRequests = undefined
     modelRequestClient = client
@@ -304,6 +307,7 @@ export function ConversationSurface(props: {
     setRequestedChoices({})
     setGroupAddressWarning(false)
     setOptimisticMessage(null)
+    return true
   }
   // The id, not the channel object: the channel list refetches after every message,
   // and a refetched copy of the same conversation must not drop the model choice
@@ -313,15 +317,15 @@ export function ConversationSurface(props: {
   // scroll-follow reset re-ran (forcing a layout and re-pinning a reader who had scrolled up) for
   // every refetched copy of the open channel, which is every message.
   const openChannelId = () => shownChannelId()!
-  createEffect(() => {
-    adoptModelRequestClient(props.client)
-    void props.workspaceId
-    void shownChannelId()
-    void audienceEpoch()
-    setRequestedChoices({})
-    setGroupAddressWarning(false)
-    modelRequests?.reset()
-  })
+  createEffect(
+    () => [props.client, props.workspaceId, shownChannelId(), audienceEpoch()] as const,
+    ([client]) => {
+      adoptModelRequestClient(client)
+      setRequestedChoices({})
+      setGroupAddressWarning(false)
+      modelRequests?.reset()
+    }
+  )
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
   // lazily and hands back one object; until it arrives the group reads like any other conversation.
@@ -335,8 +339,8 @@ export function ConversationSurface(props: {
   // filed in a project stays in it as a group.
   const canAddPeople = () => canAddPeopleToConversation(props.channel)
   const [addingPeople, setAddingPeople] = createSignal(false)
-  createEffect(() => {
-    if (!canAddPeople()) setAddingPeople(false)
+  createEffect(canAddPeople, (can) => {
+    if (!can) setAddingPeople(false)
   })
   const [messages, setMessages] = createSignal<readonly OpenedMessage[]>([])
   // The cursor of the page before the oldest loaded message, while older history exists.
@@ -384,78 +388,94 @@ export function ConversationSurface(props: {
   // One effect makes the order explicit: reset first when the channel changes,
   // then accept whatever the query currently holds.
   let loadedChannelId: string | undefined
-  let loadedWorkspaceId = props.workspaceId
-  let loadedAudienceEpoch = audienceEpoch()
+  // Seeds for the bookkeeping: the effect compares against them, so they are read once.
+  let loadedWorkspaceId = untrack(() => props.workspaceId)
+  let loadedAudienceEpoch = untrack(audienceEpoch)
   // Live scroll position of the loaded channel — captured into the cache
   // entry on switch instead of writing a map on every scroll event.
   let liveReadingPosition: ConversationReadingPosition = { top: 0, following: true }
   // Sizes of the loaded channel's rows, saved and restored with its position.
   const rowSizes = createRowSizeMemory()
   onCleanup(rowSizes.dispose)
-  createEffect(() => {
-    const epoch = audienceEpoch()
-    const channel = props.channel
-    for (const [key, cached] of transcriptCache)
-      if (cached.workspaceId === props.workspaceId && cached.audienceEpoch !== epoch)
-        transcriptCache.delete(key)
-    if (
-      channel?.id !== loadedChannelId ||
-      epoch !== loadedAudienceEpoch ||
-      props.workspaceId !== loadedWorkspaceId
-    ) {
-      setLeadReceipt(null)
-      if (loadedChannelId)
-        rememberTranscript(
-          loadedWorkspaceId,
-          loadedAudienceEpoch,
-          loadedChannelId,
-          { messages: messages(), olderBefore: untrack(olderBefore) },
-          untrack(transcriptWindow.shown)[0]?.message.sequence,
-          liveReadingPosition,
-          rowSizes.snapshot(),
-          untrack(transcriptWindow.shown).length
+  createEffect(
+    () => {
+      const epoch = audienceEpoch()
+      // The query can retain its previous success until Solid Query's queued update runs. Only a
+      // page admitted under this audience may refill history.
+      return {
+        epoch,
+        channel: props.channel,
+        workspaceId: props.workspaceId,
+        data: settledConversationPage(messageQuery, epoch),
+      }
+    },
+    ({ epoch, channel, workspaceId, data }) => {
+      for (const [key, cached] of transcriptCache)
+        if (cached.workspaceId === workspaceId && cached.audienceEpoch !== epoch)
+          transcriptCache.delete(key)
+      // The history the page merges into. Kept here rather than read back after the reset below:
+      // a signal read after a write still returns the value before it until the next flush. A
+      // snapshot (`untrack`), not an input: this effect writes the history itself, so following it
+      // would re-run the effect on its own writes.
+      let history = untrack(() => ({ messages: messages(), olderBefore: olderBefore() }))
+      if (
+        channel?.id !== loadedChannelId ||
+        epoch !== loadedAudienceEpoch ||
+        workspaceId !== loadedWorkspaceId
+      ) {
+        setLeadReceipt(null)
+        if (loadedChannelId) {
+          // The outgoing view as it stands now, not a subscription to it.
+          const shownRows = untrack(transcriptWindow.shown)
+          rememberTranscript(
+            loadedWorkspaceId,
+            loadedAudienceEpoch,
+            loadedChannelId,
+            history,
+            shownRows[0]?.message.sequence,
+            liveReadingPosition,
+            rowSizes.snapshot(),
+            shownRows.length
+          )
+        }
+        loadedChannelId = channel?.id
+        loadedWorkspaceId = workspaceId
+        loadedAudienceEpoch = epoch
+        // Restore the last-known transcript for the incoming channel. The merge
+        // below reconciles it with the fresh page when the refetch lands, so the
+        // stale copy is a render bridge, not a second source of truth.
+        const cached = channel ? cachedTranscript(workspaceId, epoch, channel.id) : undefined
+        // Before the rows are rebuilt, so each reads its remembered size.
+        rowSizes.adopt(cached?.rowSizes)
+        // A reader following the newest message needs only the rows in view; a
+        // reader parked higher up gets back the rows they had, so the saved offset
+        // lands in the layout it was read from.
+        transcriptWindow.restart(
+          cached && !cached.readingPosition.following ? cached.shownRows : TRANSCRIPT_INITIAL_ROWS
         )
-      loadedChannelId = channel?.id
-      loadedWorkspaceId = props.workspaceId
-      loadedAudienceEpoch = epoch
-      // Restore the last-known transcript for the incoming channel. The merge
-      // below reconciles it with the fresh page when the refetch lands, so the
-      // stale copy is a render bridge, not a second source of truth.
-      const cached = channel ? cachedTranscript(props.workspaceId, epoch, channel.id) : undefined
-      // Before the rows are rebuilt, so each reads its remembered size.
-      rowSizes.adopt(cached?.rowSizes)
-      // A reader following the newest message needs only the rows in view; a
-      // reader parked higher up gets back the rows they had, so the saved offset
-      // lands in the layout it was read from.
-      transcriptWindow.restart(
-        cached && !cached.readingPosition.following ? cached.shownRows : TRANSCRIPT_INITIAL_ROWS
-      )
-      setMessages(cached?.messages ?? [])
-      setOlderBefore(cached?.olderBefore)
-      setLoadingOlder(false)
-      historyGeneration++
-      liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
-      setOptimisticMessage(null)
-      setPageBelongsToChannel(false)
-    }
-    // The resource can retain its previous success until Solid Query's queued
-    // update runs. Only a page admitted under this audience may refill history.
-    const data = settledConversationPage(messageQuery, epoch)
-    if (!channel || !data) return
-    const all = data.messages
-    const page = all.filter((message) => message.channelId === channel.id)
-    const belongs = page.length > 0 || all.length === 0
-    setPageBelongsToChannel(belongs)
-    if (!belongs) return
-    const next = withTailPage(
-      { messages: untrack(messages), olderBefore: untrack(olderBefore) },
-      { messages: page, nextBeforeSequence: data.nextBeforeSequence }
-    )
-    batch(() => {
+        history = { messages: cached?.messages ?? [], olderBefore: cached?.olderBefore }
+        setMessages(history.messages)
+        setOlderBefore(history.olderBefore)
+        setLoadingOlder(false)
+        historyGeneration++
+        liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
+        setOptimisticMessage(null)
+        setPageBelongsToChannel(false)
+      }
+      if (!channel || !data) return
+      const all = data.messages
+      const page = all.filter((message) => message.channelId === channel.id)
+      const belongs = page.length > 0 || all.length === 0
+      setPageBelongsToChannel(belongs)
+      if (!belongs) return
+      const next = withTailPage(history, {
+        messages: page,
+        nextBeforeSequence: data.nextBeforeSequence,
+      })
       setMessages(next.messages)
       setOlderBefore(next.olderBefore)
-    })
-  })
+    }
+  )
 
   // The page before the oldest loaded message. A page that lands after the
   // conversation or its audience changed belongs to history no longer shown.
@@ -481,29 +501,36 @@ export function ConversationSurface(props: {
           nextBeforeSequence: page.nextBeforeSequence,
         }
       )
-      batch(() => {
-        setMessages(next.messages)
-        setOlderBefore(next.olderBefore)
-        // The page lands above the window, unmounted; one chunk of it is shown.
-        transcriptWindow.reveal()
-      })
+      setMessages(next.messages)
+      setOlderBefore(next.olderBefore)
+      // The window reads the list it pins against, so the page must be applied
+      // before it reveals: a reveal against the old list sees nothing hidden.
+      flush()
+      // The page lands above the window, unmounted; one chunk of it is shown.
+      transcriptWindow.reveal()
     } finally {
       if (current()) setLoadingOlder(false)
     }
   }
 
-  createEffect(() => {
-    const target = props.searchTargetMessageId
-    if (!target) return
-    void messages()
-    void props.threadRootMessageId
-    untrack(() => transcriptWindow.revealTo(target))
-    requestAnimationFrame(() =>
-      transcript()
-        ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    )
-  })
+  createEffect(
+    () => {
+      const target = props.searchTargetMessageId
+      if (!target) return
+      void messages()
+      void props.threadRootMessageId
+      return target
+    },
+    (target) => {
+      if (!target) return
+      transcriptWindow.revealTo(target)
+      requestAnimationFrame(() =>
+        transcript()
+          ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      )
+    }
+  )
 
   const rootMessages = createMemo(() =>
     messages().filter(({ threadRootMessageId }) => !threadRootMessageId)
@@ -515,12 +542,19 @@ export function ConversationSurface(props: {
   // One stable marker: the effect re-evaluates it when the transcript changes,
   // and the focus/visibility listeners call the same closure for the life of
   // the component instead of being detached and re-registered per message.
-  const markVisible = () => {
+  // The effect below hands over the view it tracks; the focus and visibility listeners read it
+  // as it is when they fire.
+  const visibleView = () => ({
+    active: active(),
+    channel: props.channel,
+    pending: messageQuery.isPending,
+    roots: rootMessages(),
+  })
+  const markVisible = (view: ReturnType<typeof visibleView> = visibleView()) => {
     // Messages that arrive while the view is hidden stay unread until it shows.
-    if (!active()) return
-    const channel = props.channel
-    if (!channel || messageQuery.isPending) return
-    const roots = rootMessages()
+    if (!view.active) return
+    const { channel, roots } = view
+    if (!channel || view.pending) return
     if (!roots.length) return
     const lastReadSequence = Math.max(...roots.map(({ sequence }) => sequence))
     const key = `${channel.id}:${lastReadSequence}`
@@ -531,14 +565,17 @@ export function ConversationSurface(props: {
       if (lastMarkedRead === key) lastMarkedRead = ''
     })
   }
-  createEffect(markVisible)
-  onMount(() => {
-    window.addEventListener('focus', markVisible)
-    document.addEventListener('visibilitychange', markVisible)
-    onCleanup(() => {
-      window.removeEventListener('focus', markVisible)
-      document.removeEventListener('visibilitychange', markVisible)
-    })
+  createEffect(visibleView, (view) => {
+    markVisible(view)
+  })
+  const markVisibleOnEvent = () => markVisible()
+  onSettled(() => {
+    window.addEventListener('focus', markVisibleOnEvent)
+    document.addEventListener('visibilitychange', markVisibleOnEvent)
+    return () => {
+      window.removeEventListener('focus', markVisibleOnEvent)
+      document.removeEventListener('visibilitychange', markVisibleOnEvent)
+    }
   })
 
   const root = createMemo(() =>
@@ -626,9 +663,16 @@ export function ConversationSurface(props: {
     </Show>
   )
 
-  const submit = async (submission: ComposerSubmission): Promise<ComposerSubmissionOutcome> => {
+  /**
+   * `pickedChoices` stands in for the requested choices when the caller has just set them: a signal read
+   * right after its write still returns the earlier value until the next flush.
+   */
+  const submit = async (
+    submission: ComposerSubmission,
+    pickedChoices?: LeadRequestedChoices
+  ): Promise<ComposerSubmissionOutcome> => {
     setOpeningFailure(undefined)
-    adoptModelRequestClient(props.client)
+    const choicesCleared = adoptModelRequestClient(props.client)
     const submittedClient = props.client
     const submittedClientGeneration = modelRequestGeneration
     const submittedWorkspaceId = props.workspaceId
@@ -661,7 +705,9 @@ export function ConversationSurface(props: {
     })
     try {
       const useLead = isWorkspaceLeadConversation(props.channel, directAgent())
-      const choices = requestedChoices()
+      const choices: LeadRequestedChoices = choicesCleared
+        ? {}
+        : (pickedChoices ?? requestedChoices())
       if (useLead && (choices.lead || choices.child) && !modelRequests) {
         const module = await import('./lead-chat')
         if (!stillCurrent()) return { clearDraft: false }
@@ -758,16 +804,20 @@ export function ConversationSurface(props: {
   // A send whose outcome is not acknowledged stays with the host (text, attachments and
   // idempotency key), so sending it again retries the same message instead of creating a second one
   // with a fresh key, even after this view unmounts and remounts.
-  createEffect(() => {
-    const initial = props.initialSubmission
-    if (!initial || initial.channelId !== props.channel?.id) return
-    untrack(() => {
+  createEffect(
+    () => {
+      const initial = props.initialSubmission
+      return initial && initial.channelId === props.channel?.id ? initial : undefined
+    },
+    (initial) => {
+      if (!initial) return
       props.onInitialSubmissionTaken?.(initial.channelId)
-      setRequestedChoices(initial.requestedChoices ?? {})
+      const picked = initial.requestedChoices ?? {}
+      setRequestedChoices(picked)
       // The host restores the text into this conversation's own draft, even when another
       // conversation is shown by the time the send fails.
       const keepDraft = () => props.onInitialSubmissionFailed?.(initial.channelId)
-      void submit(initial.submission).then(
+      void submit(initial.submission, picked).then(
         (outcome) => {
           if (outcome.clearDraft) props.onSubmissionSettled?.(initial.channelId)
           else keepDraft()
@@ -780,8 +830,8 @@ export function ConversationSurface(props: {
           })
         }
       )
-    })
-  })
+    }
+  )
 
   const projectMessageDays = createTranscriptDayProjection(
     createTranscriptDayKey(dayFormatter),
@@ -812,14 +862,12 @@ export function ConversationSurface(props: {
     transcriptWindow.follow(TRANSCRIPT_INITIAL_ROWS)
   }
   createEffect(
-    on(
-      () => transcriptWindow.shown().at(-1)?.message.id,
-      () => {
-        followPending = true
-        if (!active() && liveReadingPosition.following) untrack(followNewest)
-      },
-      { defer: true }
-    )
+    () => transcriptWindow.shown().at(-1)?.message.id,
+    () => {
+      followPending = true
+      if (!active() && liveReadingPosition.following) followNewest()
+    },
+    { defer: true }
   )
   // Keyed by message id so a refetched page updates rows in place instead of
   // remounting the whole transcript on every new object identity.
@@ -867,20 +915,22 @@ export function ConversationSurface(props: {
                 <MachineStatusNotice choice={machineSelection(props.workspaceId)?.choice ?? null} />
                 <Show when={props.client} keyed>
                   {(client) => (
-                    <LeadTurnControls
-                      client={client}
-                      workspaceId={props.workspaceId}
-                      channelId={openChannelId()}
-                      audienceEpoch={audienceEpoch()}
-                      receipt={leadReceipt()}
-                      onTimelineChange={() => void messageQuery.refetch()}
-                    />
+                    <Loading fallback={null}>
+                      <LeadTurnControls
+                        client={client}
+                        workspaceId={props.workspaceId}
+                        channelId={openChannelId()}
+                        audienceEpoch={audienceEpoch()}
+                        receipt={leadReceipt()}
+                        onTimelineChange={() => void messageQuery.refetch()}
+                      />
+                    </Loading>
                   )}
                 </Show>
               </Show>
               <Show when={isActiveGroup() ? openChannelId() : undefined} keyed>
                 {(_channelId) => (
-                  <>
+                  <Loading fallback={null}>
                     <GroupAddressingController
                       agents={props.agents}
                       audienceEpoch={audienceEpoch()}
@@ -894,7 +944,7 @@ export function ConversationSurface(props: {
                     <Show when={addressing()}>
                       {(value) => <GroupRecipientPicker addressing={value()} />}
                     </Show>
-                  </>
+                  </Loading>
                 )}
               </Show>
               <MessageComposer
@@ -926,7 +976,7 @@ export function ConversationSurface(props: {
                     {(client) => (
                       // The pills load their machine inventory on their own; until it arrives the
                       // conversation shows without them rather than waiting on the machine.
-                      <Suspense fallback={null}>
+                      <Loading fallback={null}>
                         <LeadTurnModelChoices
                           client={client}
                           workspaceId={props.workspaceId}
@@ -935,7 +985,7 @@ export function ConversationSurface(props: {
                           // A group's addressed lead turn takes a payer pick; its models are its lead's.
                           payerOnly={isActiveGroup()}
                         />
-                      </Suspense>
+                      </Loading>
                     )}
                   </Show>
                 }
@@ -949,11 +999,13 @@ export function ConversationSurface(props: {
                     keyed
                   >
                     {(client) => (
-                      <LeadTurnReadyLine
-                        client={client}
-                        workspaceId={props.workspaceId}
-                        choices={requestedChoices()}
-                      />
+                      <Loading fallback={null}>
+                        <LeadTurnReadyLine
+                          client={client}
+                          workspaceId={props.workspaceId}
+                          choices={requestedChoices()}
+                        />
+                      </Loading>
                     )}
                   </Show>
                 }
@@ -1039,10 +1091,14 @@ export function ConversationSurface(props: {
                 </div>
               </div>
               <Show when={isActiveGroup() ? addressing() : undefined}>
-                {(value) => <GroupRoster addressing={value()} />}
+                {(value) => (
+                  <Loading fallback={null}>
+                    <GroupRoster addressing={value()} />
+                  </Loading>
+                )}
               </Show>
               <Show when={addingPeople() && canAddPeople()}>
-                <Suspense fallback={null}>
+                <Loading fallback={null}>
                   <DirectConversationAddPeople
                     agents={props.agents}
                     channel={channel()}
@@ -1051,7 +1107,7 @@ export function ConversationSurface(props: {
                     onClose={() => setAddingPeople(false)}
                     workspaceId={props.workspaceId}
                   />
-                </Suspense>
+                </Loading>
               </Show>
             </header>
           }
@@ -1138,11 +1194,13 @@ export function ConversationSurface(props: {
                             addressing() &&
                             (entry.item().message.hasGroupAddressRequest ||
                               addressing()?.activeMessageIds().has(entry.item().message.id)) ? (
-                              <MessageTurns
-                                addressing={addressing()!}
-                                messageId={entry.item().message.id}
-                                hasRequest={entry.item().message.hasGroupAddressRequest}
-                              />
+                              <Loading fallback={null}>
+                                <MessageTurns
+                                  addressing={addressing()!}
+                                  messageId={entry.item().message.id}
+                                  hasRequest={entry.item().message.hasGroupAddressRequest}
+                                />
+                              </Loading>
                             ) : undefined
                           }
                         />

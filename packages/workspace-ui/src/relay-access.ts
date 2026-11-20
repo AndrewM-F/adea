@@ -1,6 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RelaySessionApprovalState } from '@adea-ai/api-client/relay-session'
-import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, type Accessor } from 'solid-js'
 
 import type { MachineRelaySession } from './machine-relay'
 
@@ -43,8 +43,7 @@ export function useRelayAccess(
   read: Accessor<(() => Promise<RelayAccessState | null>) | undefined>
 ): Accessor<RelayAccessState | undefined> {
   const [state, setState] = createSignal<RelayAccessState>()
-  createEffect(() => {
-    const current = read()
+  createEffect(read, (current) => {
     setState(undefined)
     if (!current) return
     let active = true
@@ -61,10 +60,10 @@ export function useRelayAccess(
       timer = setTimeout(() => void check(), POLL_MS)
     }
     void check()
-    onCleanup(() => {
+    return () => {
       active = false
       clearTimeout(timer)
-    })
+    }
   })
   return state
 }

@@ -1,4 +1,4 @@
-// The Agents pane's sections sit under one Suspense boundary in the utility host, inside one
+// The Agents pane's sections sit under one Loading boundary in the utility host, inside one
 // scroller. Their controllers re-read after every action (a rescan, a reconnect) by bumping a tick
 // in the resource's source; each re-read used to suspend that boundary, which swapped the whole
 // pane for its placeholder and back and reset the scroller. The DOM is registered before Solid
@@ -10,8 +10,8 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { For, Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { For, Loading } = await import('solid-js')
 const { createMachinesController } = await import('../src/machines/machines-controller')
 const { createHarnessStatusController } = await import('../src/agents/harness-status-controller')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
@@ -101,9 +101,9 @@ test('re-reads after an action keep the pane mounted and its scroll position', a
   document.body.append(container)
   const dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <Pane />
-      </Suspense>
+      </Loading>
     ),
     container
   )

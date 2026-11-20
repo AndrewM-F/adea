@@ -17,7 +17,8 @@ import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-ch
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
-import { For, Show, createSignal, createUniqueId, type JSX } from 'solid-js'
+import { For, Show, createSignal, createUniqueId } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { AddStep, MachineDraft } from './machines-controller'
 
@@ -67,7 +68,7 @@ function TextField(props: {
   placeholder?: string
   maxLength?: number
   pattern?: string
-  inputMode?: JSX.HTMLAttributes<HTMLInputElement>['inputMode']
+  inputMode?: JSX.InputHTMLAttributes<HTMLInputElement>['inputmode']
 }) {
   const id = createUniqueId()
   return (
@@ -78,9 +79,9 @@ function TextField(props: {
         name={props.name}
         required={props.required}
         placeholder={props.placeholder}
-        maxLength={props.maxLength}
+        maxlength={props.maxLength}
         pattern={props.pattern}
-        inputMode={props.inputMode}
+        inputmode={props.inputMode}
       />
     </span>
   )

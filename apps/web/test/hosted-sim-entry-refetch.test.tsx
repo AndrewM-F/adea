@@ -7,8 +7,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
 const { HostedSimEntry } = await import('../src/components/hosted-sim-entry')
 
 let dispose: (() => void) | undefined
@@ -46,19 +46,22 @@ async function mount(configurations: Array<Record<string, unknown>>) {
   document.body.append(host)
   dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <div data-surface="">
           <HostedSimEntry client={client as never} />
         </div>
-      </Suspense>
+      </Loading>
     ),
     host
   )
   await settle()
   const surface = host.querySelector<HTMLElement>('[data-surface]')!
   surface.scrollTop = 80
+  // Whatever the first render showed, a re-check must not show the fallback again.
+  const mounted = counter.fallbacks
   return {
     counter,
+    fallbacksSinceMount: () => counter.fallbacks - mounted,
     reads: () => reads,
     host,
     kept: () =>
@@ -70,13 +73,13 @@ async function mount(configurations: Array<Record<string, unknown>>) {
 
 test('coming back online re-checks the configuration without suspending', async () => {
   const sim = await mount([{ frameOrigin: 'https://sim.example.com' }])
-  expect(sim.counter.fallbacks).toBe(1)
+  expect(sim.counter.fallbacks).toBeLessThanOrEqual(1)
   window.dispatchEvent(new Event('offline'))
   await settle()
   window.dispatchEvent(new Event('online'))
   await settle()
   expect(sim.reads()).toBe(2)
-  expect(sim.counter.fallbacks).toBe(1)
+  expect(sim.fallbacksSinceMount()).toBe(0)
   expect(sim.kept()).toBe(true)
   expect(sim.host.querySelector('[data-agent-sim-hosted]')).not.toBeNull()
 })
@@ -93,7 +96,7 @@ test('Try again after a failed configuration read never suspends', async () => {
   retry!.click()
   await settle()
   expect(sim.reads()).toBe(2)
-  expect(sim.counter.fallbacks).toBe(1)
+  expect(sim.fallbacksSinceMount()).toBe(0)
   expect(sim.kept()).toBe(true)
   // The sim itself is mounted now, past the configuration notice.
   expect(sim.host.querySelector('[data-agent-sim-hosted]')).not.toBeNull()

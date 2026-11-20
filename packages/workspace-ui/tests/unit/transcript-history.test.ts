@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { MessageSummary } from '@adea-ai/types'
-import { createMemo, createRoot, createSignal } from 'solid-js'
+import { createMemo, createRoot, createSignal, flush } from 'solid-js'
 import { keyedRows } from '../../src/keyed-rows'
 
 import {
@@ -196,41 +196,46 @@ test('day grouping remains stable across daylight saving time transitions', () =
 })
 
 test('day dividers and message timestamps update while keyed rows stay mounted', () => {
-  createRoot((dispose) => {
-    try {
-      const first = { ...message(1), createdAt: '2025-01-01T12:00:00Z' }
-      const second = { ...message(2), createdAt: '2026-01-01T12:00:00Z' }
-      const [messages, setMessages] = createSignal<readonly MessageSummary[]>([first])
-      const project = createTranscriptDayProjection(
-        createTranscriptDayKey(
-          new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
-        ),
-        () => 'January 1'
-      )
-      const projected = createMemo(() => project(messages()))
-      const rows = keyedRows(
-        projected,
-        (item) => item.message.id,
-        (previous, next) =>
-          previous.showDayDivider === next.showDayDivider &&
-          previous.dayLabel === next.dayLabel &&
-          sameShownMessage(previous.message, next.message)
-      )
-      const firstRow = rows()[0]!
-      setMessages([{ ...first }, second])
-      expect(rows()[0]).toBe(firstRow)
-      const secondRow = rows()[1]!
-      expect(secondRow.item().showDayDivider).toBe(true)
-      setMessages([{ ...first }, { ...second, createdAt: '2026-01-01T13:00:00Z' }])
-      expect(rows()[1]).toBe(secondRow)
-      expect(secondRow.item().message.createdAt).toBe('2026-01-01T13:00:00Z')
-      setMessages([first, { ...second, createdAt: '2025-01-01T13:00:00Z' }])
-      expect(rows()[1]).toBe(secondRow)
-      expect(secondRow.item().showDayDivider).toBe(false)
-    } finally {
-      dispose()
-    }
+  const first = { ...message(1), createdAt: '2025-01-01T12:00:00Z' }
+  const second = { ...message(2), createdAt: '2026-01-01T12:00:00Z' }
+  // The list is written from outside the root, as a fetch writes it.
+  const [messages, setMessages] = createSignal<readonly MessageSummary[]>([first])
+  const { rows, dispose } = createRoot((disposeRoot) => {
+    const project = createTranscriptDayProjection(
+      createTranscriptDayKey(
+        new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
+      ),
+      () => 'January 1'
+    )
+    const projected = createMemo(() => project(messages()))
+    const keyed = keyedRows(
+      projected,
+      (item) => item.message.id,
+      (previous, next) =>
+        previous.showDayDivider === next.showDayDivider &&
+        previous.dayLabel === next.dayLabel &&
+        sameShownMessage(previous.message, next.message)
+    )
+    return { rows: keyed, dispose: disposeRoot }
   })
+  try {
+    const firstRow = rows()[0]!
+    setMessages([{ ...first }, second])
+    flush()
+    expect(rows()[0]).toBe(firstRow)
+    const secondRow = rows()[1]!
+    expect(secondRow.item().showDayDivider).toBe(true)
+    setMessages([{ ...first }, { ...second, createdAt: '2026-01-01T13:00:00Z' }])
+    flush()
+    expect(rows()[1]).toBe(secondRow)
+    expect(secondRow.item().message.createdAt).toBe('2026-01-01T13:00:00Z')
+    setMessages([first, { ...second, createdAt: '2025-01-01T13:00:00Z' }])
+    flush()
+    expect(rows()[1]).toBe(secondRow)
+    expect(secondRow.item().showDayDivider).toBe(false)
+  } finally {
+    dispose()
+  }
 })
 
 const entry = (count: number) => ({ messages: Array.from({ length: count }) })

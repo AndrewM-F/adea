@@ -9,7 +9,7 @@ import type { DefaultEditorService, DefaultEditorState } from '../../src/platfor
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { FileOpenersSetting } = await import('../../src/file-openers-setting')
 
 const disposers: Array<() => void> = []
@@ -103,9 +103,13 @@ describe('File openers', () => {
     await waitFor(() => calls.length === 2, 'the change')
     expect(calls[1]).toEqual(['ts', 'zed'])
 
-    container
-      .querySelector<HTMLButtonElement>('button[aria-label="Remove the opener for .md files"]')!
-      .click()
+    const removeMd = () =>
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove the opener for .md files"]'
+      )!
+    // The controls stay disabled while the change is saved; a person clicks once they are back.
+    await waitFor(() => !removeMd().disabled, 'the change saved')
+    removeMd().click()
     await waitFor(() => !container.textContent!.includes('.md files'), 'the removal')
     expect(calls[2]).toEqual(['md', null])
   })

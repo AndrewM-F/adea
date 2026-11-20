@@ -1,4 +1,4 @@
-import { FolderTree, GitBranch, History, Laptop, MonitorSmartphone, Users } from 'lucide-solid'
+import { FolderTree, GitBranch, History, Laptop, MonitorSmartphone, Users } from '@lucide/solid'
 
 import { utilityPaneDefinitions } from './utility-preferences'
 export {

@@ -1,7 +1,8 @@
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { paintWorkspaceAccent } from '@adea-ai/app-ui/components/workspace-accent'
+import { workspaceAccentRoles } from '@adea-ai/app-ui/components/workspace-accent'
+import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
-import { Circle, CircleAlert, GitPullRequest, LoaderCircle } from 'lucide-solid'
+import { Circle, CircleAlert, GitPullRequest, LoaderCircle } from '@lucide/solid'
 import { createEffect, createSignal, Match, Switch } from 'solid-js'
 
 import { leafStatusLabel, type LeafStatus } from './model'
@@ -45,10 +46,13 @@ export function LeafStatusIcon(props: { status: LeafStatus; class?: string }) {
 export function ProjectGlyph(props: { iconKey?: string; accent?: string | null; class?: string }) {
   const theme = useOptionalTheme()
   const [host, setHost] = createSignal<HTMLSpanElement>()
-  createEffect(() => {
-    const element = host()
-    if (element) paintWorkspaceAccent(element, props.accent ?? null, theme)
-  })
+  // The roles are read in the compute: they follow the accent and the theme's variant.
+  createEffect(
+    () => ({ element: host(), roles: workspaceAccentRoles(props.accent ?? null, theme) }),
+    ({ element, roles }) => {
+      if (element) paintAccentRoles(element, roles)
+    }
+  )
   return (
     <span ref={setHost} class={cn('flex text-primary', props.class)} data-slot="project-glyph">
       <ProjectIcon iconKey={props.iconKey} />

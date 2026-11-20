@@ -12,8 +12,10 @@
  * button map onto @adea-ai/ui's MessageComposer and ModelSelector, which already do the same job
  * here. React and T3's stores are replaced by Solid and Adea's launch facts. See NOTICE.
  */
-import { createResource, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
-import { GitBranch, Monitor, SquareTerminal } from 'lucide-solid'
+import { createAsyncResource } from '../lib/async-resource'
+import { createSignal, onSettled, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
@@ -136,7 +138,10 @@ export function DevSessionLaunch(
   // needs this machine's harnesses and which profile the session runs as.
   // The last read for this workspace is shown at once and re-read behind it: the machine's
   // harnesses are not read again, on screen, for every session that opens.
-  const remembered = rememberedLaunchFacts(props.conversation.scope, props.workspaceId)
+  // A one-time seed for this mount; the read below follows the session.
+  const remembered = untrack(() =>
+    rememberedLaunchFacts(props.conversation.scope, props.workspaceId)
+  )
   const readFacts = (): Promise<LaunchFacts> =>
     readLaunchFacts({
       client: props.client,
@@ -147,8 +152,8 @@ export function DevSessionLaunch(
     })
   const sessionId = () => props.conversation.runtimeSessionId
   const [facts, factsActions] = remembered
-    ? createResource(sessionId, readFacts, { initialValue: remembered })
-    : createResource(sessionId, readFacts)
+    ? createAsyncResource(sessionId, readFacts, { initialValue: remembered })
+    : createAsyncResource(sessionId, readFacts)
   const rereadFacts = () => factsActions.refetch()
   /** The facts on hand: the fresh read, or the remembered one while a re-read is in flight. */
   const known = (): LaunchFacts | undefined =>
@@ -183,7 +188,7 @@ export function DevSessionLaunch(
   }
 
   const [input, setInput] = createSignal<HTMLTextAreaElement>()
-  onMount(() => input()?.focus())
+  onSettled(() => input()?.focus())
 
   const blockedReason = () =>
     !known() && facts.loading
@@ -323,7 +328,7 @@ function DraftHeroProjectHeading(props: Readonly<{ projectName?: string }>): JSX
   const [container, setContainer] = createSignal<HTMLDivElement>()
   const [inline, setInline] = createSignal<HTMLSpanElement>()
   const [fitsInline, setFitsInline] = createSignal(false)
-  onMount(() => {
+  onSettled(() => {
     const outer = container()
     const line = inline()
     if (!outer || !line || typeof ResizeObserver === 'undefined') return
@@ -335,7 +340,7 @@ function DraftHeroProjectHeading(props: Readonly<{ projectName?: string }>): JSX
     const observer = new ResizeObserver(update)
     observer.observe(outer)
     observer.observe(line)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
 
   return (

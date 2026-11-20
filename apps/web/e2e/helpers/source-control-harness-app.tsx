@@ -19,7 +19,7 @@ import {
   DEFAULT_APPEARANCE_EDITOR_FONT_SETTINGS,
   type AppearanceEditorFontSettings,
 } from '@adea-ai/ui/lib/appearance-font-settings'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { SourceControlApp } from '../../../../packages/dev-view/src/source-control-app/app'
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'

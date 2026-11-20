@@ -16,7 +16,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { Show, createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { openRuntimeEventStream } from '../chat/model/event-stream-core'
 import type { ConversationSearchJump } from '../chat/search'
@@ -220,19 +220,24 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
   }
 
   createEffect(
-    on([historyScope, workspaceKey, scanAttempt], ([chosen, identity, tries]) => {
+    () => [historyScope(), workspaceKey(), scanAttempt()] as const,
+    ([chosen, identity, tries]) => {
       if (chosen !== 'all' || !identity) return
+      const fresh = scannedFor
       if (
-        scannedFor?.key === identity &&
-        scannedFor.attempt === tries &&
-        Date.now() - scannedFor.scan.scannedAt < SCAN_FRESH_MS
+        fresh?.key === identity &&
+        fresh.attempt === tries &&
+        Date.now() - fresh.scan.scannedAt < SCAN_FRESH_MS
       ) {
         beginScan()
-        return setAll({ status: 'ready', scan: scannedFor.scan })
+        setAll({ status: 'ready', scan: fresh.scan })
+        return
       }
-      const fence = workspaceFence()
-      if (fence) void scan(fence, false)
-    })
+      // The scan runs on a scope, identity or retry change only (main's `on`): the fence and
+      // everything the scan reads are taken as they are now, not as dependencies.
+      const fence = untrack(workspaceFence)
+      if (fence) void untrack(() => scan(fence, false))
+    }
   )
 
   const chooseScope = (next: HistoryScope) => {
@@ -301,7 +306,8 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
   }
 
   createEffect(
-    on([key, attempt], ([current]) => {
+    () => [key(), attempt()] as const,
+    ([current]) => {
       setFeed(undefined)
       if (!current) return
       const fence = fences.capture('session')
@@ -325,11 +331,6 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           runs,
         })
       }
-      onCleanup(() => {
-        closed = true
-        unsubscribe?.()
-        stream?.close()
-      })
       void (async () => {
         try {
           const [record, page] = await Promise.all([
@@ -388,7 +389,12 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           publish('unavailable')
         }
       })()
-    })
+      return () => {
+        closed = true
+        unsubscribe?.()
+        stream?.close()
+      }
+    }
   )
 
   const current = () => {

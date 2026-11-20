@@ -25,21 +25,21 @@ import type {
   WorktreeStorageRecord,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { RefreshCw, SlidersHorizontal, Sparkles, TriangleAlert } from 'lucide-solid'
+import { RefreshCw, SlidersHorizontal, Sparkles, TriangleAlert } from '@lucide/solid'
 import {
-  Suspense,
+  Loading,
   lazy,
-  createComputed,
   createEffect,
   createMemo,
+  createProjection,
   createSignal,
   Match,
-  on,
   onCleanup,
   Show,
+  snapshot as storeSnapshot,
   Switch,
+  untrack,
 } from 'solid-js'
-import { createStore, reconcile, unwrap } from 'solid-js/store'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -152,7 +152,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
 
   // ── Data ──────────────────────────────────────────────────────────────
   // Reads never suspend and never throw. A suspending read (a first load, or
-  // `.latest` before the first answer) throws to the nearest Suspense, which
+  // `.latest` before the first answer) throws to the nearest Loading, which
   // is the sheet's: the whole panel was swapped for its pending shape and back,
   // so the sheet looked like it closed while loading and reopened. The pane
   // shows its own loading rows and `snapshot.error` instead, and a re-read
@@ -261,12 +261,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     }
   }
   createEffect(
-    on(
-      () => serviceReady() && janitorWanted(),
-      (wanted) => {
-        if (wanted && !janitorScanned) void scanJanitor()
-      }
-    )
+    () => serviceReady() && janitorWanted(),
+    (wanted) => {
+      // The scan starts when the janitor becomes wanted; what it reads is not a dependency.
+      if (wanted && !janitorScanned) void untrack(scanJanitor)
+    }
   )
   const refetchJanitor = () => void scanJanitor()
   const [janitorMeasured, setJanitorMeasured] = createSignal<ReadonlyMap<string, JanitorItem>>(
@@ -298,10 +297,16 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
 
   // Storage is measured lazily: ask for it when the tab or the review needs it.
-  createEffect(() => {
-    if (tab() === 'storage' || view().kind === 'cleanup') setStorageWanted(true)
-    if (tab() === 'janitor') setJanitorWanted(true)
-  })
+  createEffect(
+    () => ({
+      storage: tab() === 'storage' || view().kind === 'cleanup',
+      janitor: tab() === 'janitor',
+    }),
+    (wanted) => {
+      if (wanted.storage) setStorageWanted(true)
+      if (wanted.janitor) setJanitorWanted(true)
+    }
+  )
 
   // Visible sampling: poll while the sheet is open and the page is visible. The
   // next sample waits for this one to settle, so a slow read never stacks up.
@@ -342,15 +347,16 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // so a poll that only moved numbers updates those cells in place instead of
   // remounting every section and row every couple of seconds (which also lost
   // focus, hover and the reader's place in the list).
-  const [drawn, setDrawn] = createStore<{ groups: ServerGroup[] }>({ groups: [] })
   // A copy is reconciled: the store writes into what it holds, and the model's
   // objects (held by the stop/restart intent) must not change under it.
-  createComputed(() =>
-    setDrawn('groups', reconcile(structuredClone(groups()) as ServerGroup[], { key: 'id' }))
+  const drawnGroups = createProjection<ServerGroup[]>(
+    () => structuredClone(groups()) as ServerGroup[],
+    [],
+    { key: 'id' }
   )
   /** The model's own row for a drawn one, so an action never holds a store proxy. */
   const modelRow = (row: ServerRow): ServerRow =>
-    rows().find((candidate) => candidate.id === row.id) ?? unwrap(row)
+    rows().find((candidate) => candidate.id === row.id) ?? storeSnapshot(row)
   const machine = () => current()?.machine
   const memory = createMemo(() => memoryBreakdown(groups(), machine()))
   const storageList = createMemo(() => storageRows(worktrees() ?? [], storage() ?? []))
@@ -383,11 +389,13 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : undefined
   })
   const [cpuHistory, setCpuHistory] = createSignal<readonly number[]>([])
-  createEffect(() => {
-    const value = machine()?.cpuPercent
-    if (value === undefined) return
-    setCpuHistory((points) => [...points, value].slice(-MAX_CPU_POINTS))
-  })
+  createEffect(
+    () => machine()?.cpuPercent,
+    (value) => {
+      if (value === undefined) return
+      setCpuHistory((points) => [...points, value].slice(-MAX_CPU_POINTS))
+    }
+  )
   const foreignNote = () => {
     const snap = current()
     if (!snap) return undefined
@@ -551,7 +559,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                   : 'Connect a runtime to change resource settings'
               }
               disabled={!serviceReady()}
-              aria-pressed={view().kind === 'settings'}
+              aria-pressed={view().kind === 'settings' ? 'true' : 'false'}
               onClick={() =>
                 setView(view().kind === 'settings' ? { kind: 'main' } : { kind: 'settings' })
               }
@@ -799,7 +807,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </TabsList>
                     <TabsContent value="servers">
                       <ServersTab
-                        groups={drawn.groups}
+                        groups={drawnGroups}
                         {...(foreignNote() ? { foreignNote: foreignNote() } : {})}
                         actions={{
                           busy: stopIntent() !== undefined,
@@ -837,7 +845,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         }
                       >
                         {(report) => (
-                          <Suspense fallback={<LoadingIndicator label="Loading" />}>
+                          <Loading fallback={<LoadingIndicator label="Loading" />}>
                             <JanitorTab
                               report={report()}
                               items={janitorItems()}
@@ -855,7 +863,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               onChangeFolders={(folders) => void changeSearchFolders(folders)}
                               {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
                             />
-                          </Suspense>
+                          </Loading>
                         )}
                       </Show>
                     </TabsContent>

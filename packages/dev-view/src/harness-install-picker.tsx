@@ -18,8 +18,9 @@ import {
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
 import { harnessInstallable, type HarnessCatalogEntry } from '@adea-ai/types/harness-catalog'
-import { ChevronDown } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { ChevronDown } from '@lucide/solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { HarnessMark } from './harness-mark'
 import { moreHarnesses, preferredHarnesses, type HarnessInstallController } from './harness-install'
@@ -122,9 +123,13 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
         </For>
       </ul>
       <Collapsible>
-        <CollapsibleTrigger as={Button} variant="ghost" size="sm" class="group self-start">
+        <CollapsibleTrigger
+          class="group self-start"
+          // The trigger is drawn as a Button and keeps the Button's slot, as it did under Kobalte.
+          render={(part) => <Button {...part} data-slot="button" variant="ghost" size="sm" />}
+        >
           Discover more
-          <ChevronDown class="size-3.5 transition-transform group-data-[expanded]:rotate-180" />
+          <ChevronDown class="size-3.5 transition-transform group-data-[open]:rotate-180" />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <ul class="flex gap-2 overflow-x-auto pt-3 pb-1" aria-label="More harnesses">

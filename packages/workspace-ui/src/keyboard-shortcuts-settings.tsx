@@ -21,7 +21,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev']
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
@@ -38,8 +38,7 @@ export function KeyboardShortcutsSettings() {
 
   // While a row listens, the next chord is taken here in the capture phase so it neither triggers
   // the action nor reaches the page.
-  createEffect(() => {
-    const id = listening()
+  createEffect(listening, (id) => {
     if (id === undefined) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (MODIFIER_KEYS.has(event.key)) return
@@ -62,7 +61,7 @@ export function KeyboardShortcutsSettings() {
       } else setRefusal(result.reason)
     }
     window.addEventListener('keydown', onKeyDown, true)
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown, true))
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
   const sections = createMemo(() => {
@@ -107,7 +106,7 @@ export function KeyboardShortcutsSettings() {
         onInput={(event) => setQuery(event.currentTarget.value)}
       />
       {/* Index keeps each row's elements as the chords change, so the button you pressed keeps focus. */}
-      <Index each={sections()}>
+      <For keyed={false} each={sections()}>
         {(sectionAccessor) => {
           const section = sectionAccessor
           return (
@@ -135,7 +134,7 @@ export function KeyboardShortcutsSettings() {
                 ) : undefined
               }
             >
-              <Index each={section().rows}>
+              <For keyed={false} each={section().rows}>
                 {(rowAccessor) => {
                   const row = rowAccessor
                   return (
@@ -159,7 +158,7 @@ export function KeyboardShortcutsSettings() {
                             variant="outline"
                             size="sm"
                             aria-label={`Change the shortcut for ${row().label}`}
-                            aria-pressed={listening() === row().id}
+                            aria-pressed={listening() === row().id ? 'true' : 'false'}
                             onClick={() => {
                               setRefusal(undefined)
                               setListening(listening() === row().id ? undefined : row().id)
@@ -186,11 +185,11 @@ export function KeyboardShortcutsSettings() {
                     </SettingsRow>
                   )
                 }}
-              </Index>
+              </For>
             </SettingsSection>
           )
         }}
-      </Index>
+      </For>
       <Show when={sections().length === 0}>
         <EmptyDescription role="status">No shortcut matches.</EmptyDescription>
       </Show>

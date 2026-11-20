@@ -71,7 +71,8 @@ test('no account: add a provider from the list, and its models are ready to choo
   await expect(panel.getByRole('button', { name: 'Remove OpenAI' })).toBeVisible()
 
   for (const role of [/^Lead\b/u, /^Threads\b/u, /^Direct sessions\b/u]) {
-    const trigger = panel.getByRole('button', { name: role })
+    // The default-model trigger is a select-only combobox.
+    const trigger = panel.getByRole('combobox', { name: role })
     await expectReachable(trigger)
     await trigger.click()
     await page

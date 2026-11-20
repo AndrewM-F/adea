@@ -1,4 +1,4 @@
-// The source control app has no Suspense boundary of its own: it sits under the workspace view's.
+// The source control app has no Loading boundary of its own: it sits under the workspace view's.
 // A panel's first read (a check's log, the branches compare in New pull request, the Merged or
 // Closed inbox) used to suspend that boundary, which swapped the whole app for the workspace
 // loading state and back and reset every scroller in it. Each panel already shows its own loading
@@ -6,12 +6,12 @@
 // load because Solid's browser build decides what it is when it is imported.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import type { JSX } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
 const { ChecksView } = await import('../src/source-control-app/components/checks')
 const { NewPullRequestDialog } = await import('../src/source-control-app/components/dialogs')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
@@ -43,9 +43,9 @@ async function mount(view: () => JSX.Element) {
   document.body.append(host)
   dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <div data-view="">{view()}</div>
-      </Suspense>
+      </Loading>
     ),
     host
   )

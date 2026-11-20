@@ -557,7 +557,8 @@ export function shortcutConflicts(
 }
 
 /**
- * The toast stack's focus hotkey. The library default, Alt+T, matches any chord that holds Alt
- * and T, so it would also fire on New agent terminal (⌘⌥T) and pull focus out of the pane.
+ * The toast stack's focus hotkey, in ui-sdk's `shortcut` form. A chord that holds only Alt and T
+ * would sit next to New agent terminal (⌘⌥T); Shift keeps the two apart. ui-sdk matches the
+ * modifiers exactly, so ⌘⌥T never also pulls focus out of the pane.
  */
-export const TOAST_REGION_HOTKEY: string[] = ['altKey', 'shiftKey', 'KeyT']
+export const TOAST_REGION_HOTKEY = 'alt+shift+t'

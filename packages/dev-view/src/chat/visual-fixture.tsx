@@ -1,5 +1,5 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { createMemo, createSignal, For, onCleanup, onMount } from 'solid-js'
+import { createMemo, createSignal, For, onSettled } from 'solid-js'
 import { ChatView } from './chat-view'
 import type { ChatDraftChange } from './chat-composer'
 import {
@@ -688,7 +688,7 @@ export function ChatVisualFixture(props: Readonly<{ state?: ChatVisualFixtureSta
     else next.resolve()
   }
 
-  onMount(() => {
+  onSettled(() => {
     // Captures this component's signals and pending-send state.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const remount = () => setMountKey((key) => key + 1)
@@ -714,7 +714,7 @@ export function ChatVisualFixture(props: Readonly<{ state?: ChatVisualFixtureSta
     window.addEventListener('chat-visual:next-generation', nextGeneration)
     window.addEventListener('chat-visual:resolve-send', resolveSend)
     window.addEventListener('chat-visual:reject-send', rejectSend)
-    onCleanup(() => {
+    return () => {
       window.removeEventListener('chat-visual:remount', remount)
       window.removeEventListener('chat-visual:switch-session', switchSession)
       window.removeEventListener('chat-visual:next-generation', nextGeneration)
@@ -722,7 +722,7 @@ export function ChatVisualFixture(props: Readonly<{ state?: ChatVisualFixtureSta
       window.removeEventListener('chat-visual:reject-send', rejectSend)
       for (const send of pending) send.reject(new Error('visual fixture unmounted'))
       pending.clear()
-    })
+    }
   })
 
   const currentModel =

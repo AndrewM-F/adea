@@ -7,8 +7,9 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { X } from 'lucide-solid'
-import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
+import { X } from '@lucide/solid'
+import { For, Show, createMemo, createSignal } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
 import { FileTypeIcon } from '../file-icons/file-icon'
@@ -39,7 +40,7 @@ function fileName(relativePath: string): string {
 
 export function EditorDeck(props: EditorDeckProps): JSX.Element {
   // Keys are strings, so <For> keeps each editor mounted while its tab's flags change.
-  const keys = createMemo(() => props.state.tabs.map((tab) => tab.key), undefined, {
+  const keys = createMemo(() => props.state.tabs.map((tab) => tab.key), {
     equals: (left, right) =>
       left.length === right.length && left.every((key, at) => key === right[at]),
   })

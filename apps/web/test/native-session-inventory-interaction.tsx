@@ -1,5 +1,5 @@
 import { createComponent, createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { NativeSessionInventoryDiagnostic } from '../../../packages/workspace-ui/src/native-session-inventory-diagnostic'
 

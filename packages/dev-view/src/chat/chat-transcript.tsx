@@ -1,14 +1,6 @@
 import { interactionContextDisabledReason } from './model/approval'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-  type JSX,
-} from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import {
   chatPreferences,
   messageDateTimeLabel,
@@ -320,10 +312,10 @@ export function ChatTranscriptNotices(
 export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   const [answers, setAnswers] = createSignal<Record<string, QuestionnaireAnswers>>({})
   createEffect(
-    on(
-      () => props.resetKey,
-      () => setAnswers({})
-    )
+    () => props.resetKey,
+    () => {
+      setAnswers({})
+    }
   )
   // Memoized, not a plain accessor: the projection walks the whole retained
   // window (up to CHAT_EVENT_RETENTION_LIMIT events) and several readers need it.
@@ -346,11 +338,9 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   // focus or scroll anchor inside it) while only their content updates. The key
   // is the first name a thing was given, so it also outlives the eviction of the
   // event it was named after.
-  const turnIds = createMemo<readonly string[]>(
-    () => projection().turns.map((turn) => turn.key),
-    [],
-    { equals: sameIds }
-  )
+  const turnIds = createMemo<readonly string[]>(() => projection().turns.map((turn) => turn.key), {
+    equals: sameIds,
+  })
   const turnById = createMemo(() => new Map(projection().turns.map((turn) => [turn.key, turn])))
 
   // History asks to show one event. The request waits until this transcript
@@ -358,43 +348,47 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   // its entry and marks it; History gives up on a request nothing answers.
   let thread: HTMLDivElement | undefined
   onCleanup(registerEventRevealConsumer())
-  createEffect(() => {
-    const request = eventRevealRequest()
-    const entryId = request ? projection().entryByEventId.get(request.eventId) : undefined
-    if (!request || entryId === undefined) return
-    const frame = requestAnimationFrame(() => {
-      const target = Array.from(
-        thread?.querySelectorAll<HTMLElement>('[data-entry-id]') ?? []
-      ).find((candidate) => candidate.dataset.entryId === entryId)
-      if (!target) return
-      settleEventReveal(request.token)
-      target.scrollIntoView({ block: 'center' })
-      target.setAttribute('data-revealed', '')
-      setTimeout(() => target.removeAttribute('data-revealed'), 2_400)
-    })
-    onCleanup(() => cancelAnimationFrame(frame))
-  })
+  createEffect(
+    () => {
+      const request = eventRevealRequest()
+      const entryId = request ? projection().entryByEventId.get(request.eventId) : undefined
+      return request && entryId !== undefined ? { request, entryId } : undefined
+    },
+    (reveal) => {
+      if (!reveal) return
+      const { request, entryId } = reveal
+      const frame = requestAnimationFrame(() => {
+        const target = Array.from(
+          thread?.querySelectorAll<HTMLElement>('[data-entry-id]') ?? []
+        ).find((candidate) => candidate.dataset.entryId === entryId)
+        if (!target) return
+        settleEventReveal(request.token)
+        target.scrollIntoView({ block: 'center' })
+        target.setAttribute('data-revealed', '')
+        setTimeout(() => target.removeAttribute('data-revealed'), 2_400)
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+  )
 
   // Two moments are worth speaking: a response starting and a response ending.
   // Both come from the session lifecycle the host passed, never from prose.
-  let wasRunning = props.running === true
+  let wasRunning = untrack(() => props.running === true)
   const [announcement, setAnnouncement] = createSignal('')
   createEffect(
-    on(
-      () => props.running === true,
-      (running) => {
-        if (running === wasRunning) return
-        wasRunning = running
-        setAnnouncement(running ? 'Assistant is responding' : 'Response finished')
-      },
-      { defer: true }
-    )
+    () => props.running === true,
+    (running) => {
+      if (running === wasRunning) return
+      wasRunning = running
+      setAnnouncement(running ? 'Assistant is responding' : 'Response finished')
+    },
+    { defer: true }
   )
   createEffect(
-    on(
-      () => props.resetKey,
-      () => setAnnouncement('')
-    )
+    () => props.resetKey,
+    () => {
+      setAnnouncement('')
+    }
   )
 
   const hasEntries = () => items().length > 0
@@ -474,14 +468,12 @@ type TurnViewProps = {
 }
 
 function ChatTurnView(props: TurnViewProps): JSX.Element {
-  const segments = createMemo(() => props.turn().segments, undefined, {
+  const segments = createMemo(() => props.turn().segments, {
     equals: sameSegments,
   })
-  const segmentIds = createMemo<readonly string[]>(
-    () => segments().map((segment) => segment.key),
-    [],
-    { equals: sameIds }
-  )
+  const segmentIds = createMemo<readonly string[]>(() => segments().map((segment) => segment.key), {
+    equals: sameIds,
+  })
   const segmentById = createMemo(() => new Map(segments().map((segment) => [segment.key, segment])))
   const live = () => props.last() && props.chat.running === true
   const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
@@ -644,7 +636,7 @@ function ActivityColumn(props: {
   live: () => boolean
   onRestoreCheckpoint?: ChatTranscriptProps['onRestoreCheckpoint']
 }): JSX.Element {
-  const ids = createMemo<readonly string[]>(() => props.entries().map((entry) => entry.key), [], {
+  const ids = createMemo<readonly string[]>(() => props.entries().map((entry) => entry.key), {
     equals: sameIds,
   })
   const byId = createMemo(() => new Map(props.entries().map((entry) => [entry.key, entry])))
@@ -745,7 +737,6 @@ const STEP_STATUS: Partial<Record<string, ChainOfThoughtStepStatus>> = {
 function MethodLine(props: { entry: () => ChatTurnMethod; live: () => boolean }): JSX.Element {
   const stepIds = createMemo<readonly string[]>(
     () => props.entry().steps.map((step) => step.stepId),
-    [],
     { equals: sameIds }
   )
   const stepById = createMemo(
@@ -1029,7 +1020,7 @@ function QuestionEntry(props: {
       structured()?.items[0]?.prompt ??
       (item().label !== item().kind ? item().label : 'The runtime is waiting for an answer.')
   )
-  const questions = createMemo<readonly QuestionnaireQuestion[], undefined>(
+  const questions = createMemo<readonly QuestionnaireQuestion[]>(
     () => {
       const asked = structured()
       if (!asked)
@@ -1043,7 +1034,6 @@ function QuestionEntry(props: {
           : {}),
       }))
     },
-    undefined,
     { equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next) }
   )
   const disabledReason = () => {

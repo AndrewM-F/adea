@@ -1,9 +1,10 @@
-import { createSignal, For, onCleanup, Show, type Accessor, type JSX } from 'solid-js'
+import { createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Paperclip } from 'lucide-solid'
+import { Paperclip } from '@lucide/solid'
 
 import {
   ATTACHMENT_EXTENSIONS,
@@ -90,7 +91,7 @@ export function ChatAttachButton(props: {
         multiple
         accept={[...ATTACHMENT_EXTENSIONS, 'text/plain'].join(',')}
         data-chat-attach-input=""
-        tabIndex={-1}
+        tabindex={-1}
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? [])
           // Choosing the same file again must fire a change.

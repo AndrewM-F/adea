@@ -21,8 +21,9 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
-import { ArrowLeft, Copy } from 'lucide-solid'
-import { For, Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid-js'
+import { ArrowLeft, Copy } from '@lucide/solid'
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
@@ -76,10 +77,11 @@ export function NewPullRequestDialog(props: {
     (repoId) => props.client.branches(repoId)
   )
   createEffect(
-    on(
-      () => [props.open, branches()] as const,
-      ([open, list]) => {
-        if (!open || !list) return
+    () => [props.open, branches()] as const,
+    ([open, list]) => {
+      if (!open || !list) return
+      // The defaults are read as the list lands, not followed.
+      untrack(() => {
         const defaultBranch =
           props.defaultBranch ??
           list.find((branch) => branch.name === 'main')?.name ??
@@ -92,30 +94,31 @@ export function NewPullRequestDialog(props: {
               list.find((branch: GitHubBranch) => branch.name !== defaultBranch)?.name ??
               ''
           )
-      }
-    )
+      })
+    }
   )
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) return
-        setBase('')
-        setHead('')
-        setTitle('')
-        setTitleEdited(false)
-        setBody('')
-        setReviewers([])
-        setLabels([])
-        setDraft(true)
-        setAutoMerge(false)
-        setFailure(undefined)
-      }
-    )
+    () => props.open,
+    (open) => {
+      if (open) return
+      setBase('')
+      setHead('')
+      setTitle('')
+      setTitleEdited(false)
+      setBody('')
+      setReviewers([])
+      setLabels([])
+      setDraft(true)
+      setAutoMerge(false)
+      setFailure(undefined)
+    }
   )
-  createEffect(() => {
-    if (!titleEdited() && head()) setTitle(titleFromBranch(head()))
-  })
+  createEffect(
+    () => (!titleEdited() && head() ? titleFromBranch(head()) : undefined),
+    (branchTitle) => {
+      if (branchTitle !== undefined) setTitle(branchTitle)
+    }
+  )
 
   const [compare] = createReadResource(
     () =>
@@ -270,7 +273,7 @@ export function NewPullRequestDialog(props: {
           <Input
             id="dev-scm-new-title"
             value={title()}
-            maxLength={256}
+            maxlength={256}
             onInput={(event) => {
               setTitle(event.currentTarget.value)
               setTitleEdited(true)

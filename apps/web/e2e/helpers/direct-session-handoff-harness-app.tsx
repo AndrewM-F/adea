@@ -11,8 +11,8 @@
 // fixtures start clean per test. No backend, database, or shared service
 // is touched.
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createMemo, createSignal, onMount } from 'solid-js'
-import { render } from 'solid-js/web'
+import { createMemo, createSignal, onSettled } from 'solid-js'
+import { render } from '@solidjs/web'
 import {
   ChatView,
   type ChatConversation,
@@ -374,6 +374,9 @@ function Harness() {
   // advances, and only the latest attempt may apply its resolution.
   const supplyScope = createOrderedScope()
   const refreshSupply = async (): Promise<void> => {
+    // Callers write the selection or the backend and then refresh in the same tick; Solid 2 reads
+    // lag those writes until they are applied, a microtask later, so read after that.
+    await Promise.resolve()
     const sessionId = activeId()
     const session = backend().sessions[sessionId]
     if (!session) return
@@ -494,7 +497,7 @@ function Harness() {
     )
   }
 
-  onMount(() => {
+  onSettled(() => {
     void refreshSupply()
   })
 

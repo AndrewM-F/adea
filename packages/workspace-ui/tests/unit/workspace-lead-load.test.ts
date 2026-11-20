@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { flush } from 'solid-js'
 import { ApiClientError } from '@adea-ai/api-client'
 import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import { loadWorkspaceLeadSetup, type WorkspaceLeadClient } from '../../src/workspace-lead-load'
@@ -211,6 +212,7 @@ describe('lead revision signal', () => {
     const before = workspaceLeadRevision('ws-revision-a')
     const other = workspaceLeadRevision('ws-revision-b')
     markWorkspaceLeadChanged('ws-revision-a')
+    flush()
     expect(workspaceLeadRevision('ws-revision-a')).toBe(before + 1)
     expect(workspaceLeadRevision('ws-revision-b')).toBe(other)
   })

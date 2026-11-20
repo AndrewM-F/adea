@@ -1,5 +1,5 @@
 import { visibleInterval } from '@adea-ai/state/visible-interval'
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, onCleanup, untrack } from 'solid-js'
 
 /** Lead-turn status re-reads run this often while an unsettled turn is
  *  observed and the window is visible — the same 30s cadence family as the
@@ -35,11 +35,17 @@ export function createLeadStatusPoll(
   const onOnline = () => refresh()
 
   // The interval skips hidden ticks and reads once when the window shows again.
-  createEffect(() => {
-    if (!shouldPoll()) return
-    if (visible()) refresh()
-    onCleanup(visibleInterval(refresh, options.intervalMs ?? LEAD_STATUS_POLL_MS))
-  })
+  // Every read `shouldPoll` makes restarts the poll (a new identity behind an unchanged `true`
+  // reads at once), so the compute hands over a fresh object rather than the bare flag.
+  createEffect(
+    () => ({ poll: shouldPoll() }),
+    ({ poll }) => {
+      if (!poll) return
+      // The first read is a one-off check, not a dependency of this effect.
+      if (visible()) untrack(refresh)
+      return visibleInterval(refresh, options.intervalMs ?? LEAD_STATUS_POLL_MS)
+    }
+  )
   if (typeof window !== 'undefined') window.addEventListener('online', onOnline)
   onCleanup(() => {
     disposed = true

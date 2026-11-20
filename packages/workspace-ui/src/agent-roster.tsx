@@ -1,6 +1,6 @@
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import { Bot, MessageCircle, Pencil, Plus, Upload } from 'lucide-solid'
-import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import { Bot, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
+import { createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor } from 'solid-js'
 
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
@@ -245,7 +245,7 @@ function AgentRosterCard(props: {
             <Input
               id={`new-topic-${agent().id}`}
               name="topic"
-              maxLength={120}
+              maxlength={120}
               required
               autofocus
               aria-label={`Topic for ${agent().name}`}
@@ -397,7 +397,7 @@ function AgentCustomizationForm(props: {
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
   // the native options, keeps the user's choice instead of resetting the select.
-  const [projectId, setProjectId] = createSignal(props.agent.projectId ?? '')
+  const [projectId, setProjectId] = createSignal(untrack(() => props.agent.projectId ?? ''))
   // The picked image is kept on this device when the form is saved; `null` leaves it as it is.
   const [image, setImage] = createSignal<string | null>(null)
   const [imageFailed, setImageFailed] = createSignal(false)
@@ -462,7 +462,7 @@ function AgentCustomizationForm(props: {
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
             class="sr-only"
-            tabIndex={-1}
+            tabindex={-1}
             aria-label="Agent image file"
             onChange={(event) => {
               const input = event.currentTarget
@@ -489,7 +489,7 @@ function AgentCustomizationForm(props: {
         </div>
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
           <FormField label="Name">
-            <Input name="name" required maxLength={120} value={props.agent.name} />
+            <Input name="name" required maxlength={120} value={props.agent.name} />
           </FormField>
           <FormField label="Project">
             <NativeSelect
@@ -510,14 +510,14 @@ function AgentCustomizationForm(props: {
             <Textarea
               name="roleSummary"
               rows={3}
-              maxLength={500}
+              maxlength={500}
               value={props.agent.roleSummary ?? ''}
             />
           </FormField>
           <FormField label="Character reference">
             <Input
               name="characterRef"
-              maxLength={500}
+              maxlength={500}
               value={props.agent.characterRef ?? ''}
               placeholder="Optional"
             />
@@ -617,13 +617,13 @@ function AgentCreateDialog(props: {
         }}
       >
         <FormField label="Name">
-          <Input name="name" required maxLength={120} autofocus />
+          <Input name="name" required maxlength={120} autofocus />
         </FormField>
         <FormField label="Role">
           <Textarea
             name="roleSummary"
             rows={2}
-            maxLength={500}
+            maxlength={500}
             placeholder="What does this agent do?"
           />
         </FormField>
@@ -645,7 +645,8 @@ function AgentProfileSelect(props: {
   options: readonly AgentProfileOption[]
   selected: AgentProfileOption
 }) {
-  const [selected, setSelected] = createSignal<AgentProfileOption>(props.selected)
+  // Seeded once: a refreshed catalog must not undo the person's pick.
+  const [selected, setSelected] = createSignal<AgentProfileOption>(untrack(() => props.selected))
   // The catalog can drop or supersede the chosen version after it was picked.
   const missing = () => !props.options.some((option) => option.value === selected().value)
   return (
@@ -668,7 +669,11 @@ function AgentProfileSelect(props: {
           </SelectItem>
         )}
       >
-        <SelectTrigger class="w-full" aria-label="Profile" aria-invalid={missing() || undefined}>
+        <SelectTrigger
+          class="w-full"
+          aria-label="Profile"
+          aria-invalid={missing() ? 'true' : undefined}
+        >
           <SelectValue>
             {(state) => {
               const option = () => state.selectedOption() as AgentProfileOption

@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
 /**
  * Whether the sidebar's Files section is open, and which of Files / Source control it shows. It
@@ -40,7 +40,7 @@ export function readFilesSection(from: SectionStorage | undefined = storage()): 
   }
 }
 
-const [filesSectionState, setFilesSectionState] = createSignal(readFilesSection())
+const [filesSectionState, setFilesSectionState] = createCurrentSignal(readFilesSection())
 
 export const filesSection = filesSectionState
 

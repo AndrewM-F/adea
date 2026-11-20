@@ -16,6 +16,7 @@ import {
 } from '@adea-ai/auth/desktop'
 
 import { invoke } from './desktop-bridge'
+import { untrack } from 'solid-js'
 
 /**
  * The desktop shell's cloud origin. Injected by
@@ -93,10 +94,12 @@ function createAccountDirectoryClient(
     client: 'desktop' as const,
     // The credential is resolved per request, from the session at the moment
     // of the call: the surface's captured instance stays correct across
-    // rotations and sign-out without ever being rebuilt.
+    // rotations and sign-out without ever being rebuilt. A deliberate one-time
+    // read (`untrack`): a request can start inside a computation (a query
+    // fetched as an effect sets its options), which must not follow the session.
     getDesktopSession: session
       ? () => {
-          const current = session()
+          const current = untrack(session)
           return current
             ? { credential: current.credential, sessionId: current.sessionId }
             : undefined

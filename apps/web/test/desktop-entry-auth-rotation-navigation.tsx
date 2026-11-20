@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount } from 'solid-js'
+import { createEffect, onCleanup, onSettled } from 'solid-js'
 import { workspaceStore } from '@adea-ai/state'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
@@ -34,7 +34,7 @@ export function WorkspaceNavigation(props: {
   // The view records what it mounted as. Its cleanup runs after the Entry's <Show> has let go of
   // the workspace, so reading the props there would read a value that no longer exists.
   const mountedAs = { authenticated: false, workspaceId: '' }
-  onMount(() => {
+  onSettled(() => {
     mountedAs.authenticated = props.account.authenticated
     mountedAs.workspaceId = props.activeWorkspace.id
     recordWorkspaceViewMount(mountedAs.authenticated, mountedAs.workspaceId)

@@ -26,7 +26,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { toast } from '@adea-ai/ui/components/ui/toast'
-import { Show, createSignal, onCleanup, onMount, untrack } from 'solid-js'
+import { Show, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 
 import { GITBUTLER_CREDITS, GitButlerClientError, type GitButlerClient } from './client'
 import { GitButlerMark } from './mark'
@@ -223,7 +223,7 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
 
   // Held from the first render, so a modal that would open by itself waits for this one.
   onCleanup(holdGitButlerOfferOpen())
-  onMount(() => {
+  onSettled(() => {
     if (props.state.install.state === 'installing') startTracking()
     else if (props.state.install.state === 'failed') setFailure(props.state.install.message)
   })

@@ -17,9 +17,10 @@ import {
   Plus,
   Send,
   Square,
-} from 'lucide-solid'
-import { createMemo, createSignal, createUniqueId, For, onCleanup, type JSX, Show } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+} from '@lucide/solid'
+import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { Dynamic } from '@solidjs/web'
 
 import {
   AlertDialog,
@@ -572,7 +573,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
           <form
             id="task-panel-form"
             class="conventional-task-panel"
-            noValidate
+            novalidate
             onSubmit={(event) => {
               event.preventDefault()
               void save()
@@ -582,10 +583,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
               <Input
                 name="title"
                 value={title()}
-                maxLength={TITLE_LIMIT}
+                maxlength={TITLE_LIMIT}
                 placeholder="What needs doing?"
                 disabled={fieldsDisabled()}
-                aria-invalid={titleError() ? true : undefined}
+                aria-invalid={titleError() ? 'true' : undefined}
                 onInput={(event) => {
                   setTitle(event.currentTarget.value)
                   if (titleError()) setTitleError(undefined)
@@ -596,7 +597,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
               <Textarea
                 name="objective"
                 rows={5}
-                maxLength={OBJECTIVE_LIMIT}
+                maxlength={OBJECTIVE_LIMIT}
                 placeholder={
                   initial?.objectiveContentRefId && !initial.objective
                     ? 'Replace linked content with plain text…'
@@ -661,7 +662,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                               variant={linked() ? 'subtle' : 'ghost'}
                               size="sm"
                               class="w-full justify-start"
-                              aria-pressed={linked()}
+                              aria-pressed={linked() ? 'true' : 'false'}
                               disabled={fieldsDisabled()}
                               onClick={() => toggleDependency(entry.item().id)}
                             >

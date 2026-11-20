@@ -4,7 +4,7 @@ import type { AgentSummary, ArtifactSummary, MessageSummary } from '@adea-ai/typ
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { MessageRow } = await import('../../src/message-row')
 
 let dispose: (() => void) | undefined
@@ -300,14 +300,13 @@ test('a rebuilt row reserves the size it last had and reports its own', () => {
 test("an Agent's row builds its avatar and time once", () => {
   // The shared header and avatar read these JSX props twice; each read used to
   // build a second, detached copy that the row kept alive for its whole life.
-  const built: Record<string, number> = {}
+  // Every element built is kept and keyed once the row is drawn: Solid 2 sets a spread's
+  // attributes (the avatar's `data-slot`) after the template copy is made.
+  const copies: Element[] = []
   const clone = Node.prototype.cloneNode
   Node.prototype.cloneNode = function (this: Node, deep?: boolean) {
     const node = clone.call(this, deep)
-    if (node instanceof Element) {
-      const key = node.getAttribute('data-slot') ?? node.tagName.toLowerCase()
-      built[key] = (built[key] ?? 0) + 1
-    }
+    if (node instanceof Element) copies.push(node)
     return node
   } as typeof clone
   try {
@@ -316,6 +315,11 @@ test("an Agent's row builds its avatar and time once", () => {
     })
   } finally {
     Node.prototype.cloneNode = clone
+  }
+  const built: Record<string, number> = {}
+  for (const node of copies) {
+    const key = node.getAttribute('data-slot') ?? node.tagName.toLowerCase()
+    built[key] = (built[key] ?? 0) + 1
   }
   expect(built['conversation-avatar']).toBe(1)
   expect(built.time).toBe(1)

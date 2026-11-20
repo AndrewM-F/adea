@@ -46,7 +46,7 @@ import {
   decodeRepoInspection,
   decodeRootBookmark,
 } from '@adea-ai/types/dev-runtime-registry-dto'
-import { For, Show, createEffect, createSignal, on, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, onSettled } from 'solid-js'
 
 import { buildDevCommand } from '../browser/command'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
@@ -125,13 +125,14 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
   const [bookmarks, setBookmarks] = createSignal<readonly RootBookmark[]>([])
   const [credentials, setCredentials] = createSignal<readonly CredentialRef[]>([])
   const [notice, setNotice] = createSignal<Notice>()
-  createEffect(
-    on(notice, (shown) => {
-      if (!shown) return dismissNotice('repo-registry')
-      const notify = shown.tone === 'alert' ? notifyError : notifyInfo
-      notify(shown.text, { key: 'repo-registry' })
-    })
-  )
+  createEffect(notice, (shown) => {
+    if (!shown) {
+      dismissNotice('repo-registry')
+      return
+    }
+    const notify = shown.tone === 'alert' ? notifyError : notifyInfo
+    notify(shown.text, { key: 'repo-registry' })
+  })
   const [adoptPickerRepo, setAdoptPickerRepo] = createSignal('')
   const [adoptBookmarkId, setAdoptBookmarkId] = createSignal('')
   const [authorizePickerRepo, setAuthorizePickerRepo] = createSignal('')
@@ -187,7 +188,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void load()
   })
 
@@ -370,7 +371,11 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
 
   return (
     <Collapsible>
-      <CollapsibleTrigger as={Button} variant="ghost" size="sm" class="w-full justify-start">
+      <CollapsibleTrigger
+        class="w-full justify-start"
+        // The trigger is drawn as a Button and keeps the Button's slot, as it did under Kobalte.
+        render={(part) => <Button {...part} data-slot="button" variant="ghost" size="sm" />}
+      >
         <Text variant="overline">Repositories</Text>
         <Show when={state().rows.length > 0}>
           <Badge class="ms-auto" size="sm" variant="secondary">

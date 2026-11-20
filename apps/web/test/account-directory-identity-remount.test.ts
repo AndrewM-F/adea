@@ -33,8 +33,8 @@ import type {
   AccountDirectoryAgent,
 } from '@adea-ai/types/account-directory'
 import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/solid-query'
-import { createComponent, createRoot, createSignal, type Accessor } from 'solid-js'
-import { isServer as isServerSolid } from 'solid-js/web'
+import { createComponent, createRoot, createSignal, flush, untrack, type Accessor } from 'solid-js'
+import { isServer as isServerSolid } from '@solidjs/web'
 
 import {
   createAccountDirectoryPages,
@@ -304,7 +304,9 @@ if (isServer) {
     const observer = new QueryObserver(queryClient, {
       queryKey: key,
       queryFn: ({ signal }) => {
-        if (principalId() === 'guest-user') {
+        // A request reads the identity current when it is sent, once (as the desktop client
+        // reads its credential), even when the refetch starts inside the identity effect.
+        if (untrack(principalId) === 'guest-user') {
           guestRequestSignal = signal
           return lateGuestState.promise
         }
@@ -328,8 +330,9 @@ if (isServer) {
       expect(guestRequestSignal).toBeDefined()
 
       setPrincipalId('account-user')
-      // Clearing is synchronous with the identity transition, before the
-      // mounted view can render another result from the same workspace key.
+      // Clearing lands with the identity transition, in the same flush, before
+      // the mounted view can paint another result from the same workspace key.
+      flush()
       expect(observer.getCurrentResult().data).toBeUndefined()
       expect(guestRequestSignal?.aborted).toBe(true)
       await settle()

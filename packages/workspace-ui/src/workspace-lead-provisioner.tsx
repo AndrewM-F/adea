@@ -21,19 +21,24 @@ export function WorkspaceLeadProvisioner(props: {
 }) {
   let token = 0
   const hasLead = createMemo(() => props.agents.some((agent) => agent.isWorkspaceLead === true))
-  createEffect(() => {
-    const workspaceId = props.workspaceId
-    const client = props.client
-    void workspaceLeadRevision(workspaceId)
-    if (hasLead()) return
-    const request = (token += 1)
-    void loadWorkspaceLeadSetup({
-      client,
-      workspaceId,
-      isCurrent: () => request === token,
-      onProvisioned: () => props.onProvisioned(),
-    }).catch(() => undefined)
-  })
+  createEffect(
+    () => {
+      const workspaceId = props.workspaceId
+      void workspaceLeadRevision(workspaceId)
+      return hasLead() ? undefined : { workspaceId, client: props.client }
+    },
+    (input) => {
+      if (!input) return
+      const { workspaceId, client } = input
+      const request = (token += 1)
+      void loadWorkspaceLeadSetup({
+        client,
+        workspaceId,
+        isCurrent: () => request === token,
+        onProvisioned: () => props.onProvisioned(),
+      }).catch(() => undefined)
+    }
+  )
   onCleanup(() => {
     token += 1
   })

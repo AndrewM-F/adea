@@ -3,7 +3,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show } from 'solid-js'
 
 import { ExternalAppIcon } from './external-app-icon'
 import type { DefaultEditorService, DefaultEditorState } from './platform'
@@ -24,7 +24,7 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
   const [failed, setFailed] = createSignal(false)
   const [extension, setExtension] = createSignal('')
   const [pending, setPending] = createSignal(DEFAULT)
-  onMount(() => {
+  onSettled(() => {
     void props.service.get().then(setState, () => setState(undefined))
   })
   const change = async (run: () => Promise<DefaultEditorState>, onError?: () => void) => {
@@ -107,7 +107,7 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
                 class="w-24"
                 aria-label="File type"
                 placeholder="ts"
-                maxLength={16}
+                maxlength={16}
                 value={extension()}
                 disabled={busy()}
                 onInput={(event) => setExtension(event.currentTarget.value)}

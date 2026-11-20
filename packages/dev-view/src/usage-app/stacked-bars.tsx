@@ -7,7 +7,7 @@
  * two months of bars read like thirty days do. Bars keep a maximum width and sit centred in their
  * slot, and labels thin out when the slots get narrow.
  */
-import { For, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, createMemo, createSignal, onSettled } from 'solid-js'
 
 export type StackedSeries = Readonly<{ label: string; data: readonly number[]; color: string }>
 
@@ -51,7 +51,7 @@ export function StackedBars(props: {
 }) {
   const [host, setHost] = createSignal<HTMLDivElement>()
   const [width, setWidth] = createSignal(FALLBACK_WIDTH)
-  onMount(() => {
+  onSettled(() => {
     const element = host()
     if (!element) return
     const measure = () => {
@@ -62,7 +62,7 @@ export function StackedBars(props: {
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(element)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
 
   // One pass per report: every bar, tick and title reads these instead of re-adding the stacks.

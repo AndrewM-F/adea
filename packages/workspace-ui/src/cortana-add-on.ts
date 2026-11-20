@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onSettled, type Accessor } from 'solid-js'
 
 import type { WorkspacePlugin } from './platform'
 import { visibleInterval } from './visible-interval'
@@ -538,8 +538,8 @@ export function useCortanaMemoryProposals(
 }> {
   const current = typeof service === 'function' ? service : () => service
   const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([])
-  async function refresh() {
-    const offered = current()
+  // The effect below hands over the service it tracks; a poll or an action reads it as it is.
+  async function refresh(offered: CortanaMemoryProposalService | undefined) {
     if (!offered) {
       setProposals([])
       return
@@ -557,14 +557,16 @@ export function useCortanaMemoryProposals(
     try {
       await action(offered)
     } finally {
-      await refresh()
+      await refresh(current())
     }
   }
   // Read at once, and again whenever the host offers or withdraws the service.
-  createEffect(on(current, () => void refresh()))
-  onMount(() => {
+  createEffect(current, (offered) => {
+    void refresh(offered)
+  })
+  onSettled(() => {
     if (typeof service !== 'function' && !service) return
-    onCleanup(visibleInterval(() => void refresh(), PROPOSAL_POLL_MS))
+    return visibleInterval(() => void refresh(current()), PROPOSAL_POLL_MS)
   })
   return {
     proposals,

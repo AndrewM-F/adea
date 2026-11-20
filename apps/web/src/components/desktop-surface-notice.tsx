@@ -8,13 +8,11 @@ export function showDesktopSurfaceMirrorFailure(retry: () => void): () => void {
     description: 'Change it in Appearance settings.',
     tone: 'destructive',
     persistent: true,
-    get action() {
-      return (
-        <Button variant="outline" size="sm" onClick={retry}>
-          Try again
-        </Button>
-      )
-    },
+    action: () => (
+      <Button variant="outline" size="sm" onClick={retry}>
+        Try again
+      </Button>
+    ),
   })
 
   return () => toast.dismiss(toastId)

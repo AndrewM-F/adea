@@ -2,7 +2,7 @@
 // Picking one types its command at the shell prompt, so it runs in the same
 // terminal like any command the person types. A refused or failed read lists
 // nothing.
-import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, type Accessor } from 'solid-js'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { devOperationMetadataFor_dev_harness_inventory } from '@adea-ai/types/dev-runtime-operation-metadata'
 
@@ -60,7 +60,7 @@ const EMPTY_RETRY_DELAYS_MS = [400, 1200] as const
 
 /**
  * This machine's CLI agents, loaded each time a menu opens. Plain signals, not a resource: a
- * resource read under the terminal's Suspense boundary swapped the whole terminal for its
+ * resource read under the terminal's Loading boundary swapped the whole terminal for its
  * "Loading terminal…" fallback while the list loaded, so opening the menu flashed the terminal.
  *
  * A failed or refused read answers an empty list, and right after launch the host can answer
@@ -76,30 +76,32 @@ export function createHarnessList(
   const [harnesses, setHarnesses] = createSignal<readonly LaunchableHarness[]>()
   const [loading, setLoading] = createSignal(false)
   let request = 0
-  createEffect(() => {
-    const load = list()
-    if (!open() || !load) return
-    const current = ++request
-    let timer: ReturnType<typeof setTimeout> | undefined
-    onCleanup(() => clearTimeout(timer))
-    const attempt = (tries: number) => {
-      void load()
-        .catch(() => [] as readonly LaunchableHarness[])
-        .then((items) => {
-          if (current !== request) return
-          if (items.length === 0 && tries < retryDelaysMs.length) {
-            timer = setTimeout(() => {
-              if (current === request && open()) attempt(tries + 1)
-            }, retryDelaysMs[tries])
-            return
-          }
-          setHarnesses(items)
-          setLoading(false)
-        })
+  createEffect(
+    () => ({ load: list(), isOpen: open() }),
+    ({ load, isOpen }) => {
+      if (!isOpen || !load) return
+      const current = ++request
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const attempt = (tries: number) => {
+        void load()
+          .catch(() => [] as readonly LaunchableHarness[])
+          .then((items) => {
+            if (current !== request) return
+            if (items.length === 0 && tries < retryDelaysMs.length) {
+              timer = setTimeout(() => {
+                if (current === request && open()) attempt(tries + 1)
+              }, retryDelaysMs[tries])
+              return
+            }
+            setHarnesses(items)
+            setLoading(false)
+          })
+      }
+      setLoading(true)
+      attempt(0)
+      return () => clearTimeout(timer)
     }
-    setLoading(true)
-    attempt(0)
-  })
+  )
   return {
     harnesses,
     // Before the first answer the menu says it is looking, not that there are none.

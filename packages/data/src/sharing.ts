@@ -1,7 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ProjectMemberRole, ProjectVisibility } from '@adea-ai/types'
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
-import { useQuery } from './use-query'
+import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { useMutation, useQuery } from './use-query'
 
 /**
  * Sharing queries (ADR 0012): workspace members, invitations, project

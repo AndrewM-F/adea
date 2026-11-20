@@ -421,7 +421,7 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
   return tasks
 }
 
-/** True when a manifest exports a `solid` condition anywhere: Vite (vite-plugin-solid) then bundles its source. */
+/** True when a manifest exports a `solid` condition anywhere: Vite (@solidjs/vite-plugin) then bundles its source. */
 export function exportsSolidSource(manifest) {
   return hasSolidCondition(manifest.exports)
 }

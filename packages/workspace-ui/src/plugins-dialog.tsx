@@ -40,18 +40,8 @@ import {
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { ItemGroup, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Blocks, Check, ChevronDown, ChevronUp, Filter, ShieldCheck } from 'lucide-solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  lazy,
-  onCleanup,
-  Show,
-  Suspense,
-  untrack,
-} from 'solid-js'
+import { Blocks, Check, ChevronDown, ChevronUp, Filter, ShieldCheck } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { PluginLogo } from './plugin-logo'
@@ -117,8 +107,13 @@ function PluginFilterMenu(props: {
 }) {
   const active = () => props.filter.type !== 'all' || props.filter.ownership !== 'all'
   return (
-    <DropdownMenu onOpenChange={props.onOpenChange}>
-      <DropdownMenuTrigger as={Button} variant="outline" size="sm" aria-pressed={active()}>
+    <DropdownMenu onOpenChange={props.onOpenChange} placement="bottom-start" gutter={4}>
+      <DropdownMenuTrigger
+        as={Button}
+        variant="outline"
+        size="sm"
+        aria-pressed={active() ? 'true' : 'false'}
+      >
         <Filter data-icon="inline-start" aria-hidden="true" />
         Filter
         <Show when={active()}>
@@ -127,9 +122,7 @@ function PluginFilterMenu(props: {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         hideArrow
-        placement="bottom-start"
-        gutter={4}
-        class="w-48 max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
+        class="w-48 max-h-(--available-height) overflow-x-hidden overflow-y-auto"
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Type</DropdownMenuLabel>
@@ -621,48 +614,48 @@ export function PluginsDialog(props: {
   ]
 
   let installRevision = 0
-  createEffect(() => {
-    const provider = props.provider
-    const identity = cacheIdentity()
-    installRevision += 1
-    setInstallFailure(undefined)
-    // Read untracked: the load below sets it, and tracking it would load the catalog twice.
-    if (untrack(loadedIdentity) !== identity) {
-      setLoadedIdentity(undefined)
-      setPlugins([])
-      setSelectedId(null)
-    }
-    if (!props.open) return
-    setCatalogFailed(false)
-    setStatus('loading')
-    setCatalogState('loading')
-    let active = true
-    const current = () =>
-      active && props.open && props.provider === provider && cacheIdentity() === identity
-    void provider
-      ?.list()
-      .then((items) => {
-        if (!current()) return
-        setPlugins(items)
-        setLoadedIdentity(identity)
-        setStatus('idle')
-        setCatalogState(provider.getState?.() ?? 'ready')
-      })
-      .catch(() => {
-        if (!current()) return
-        setCatalogState(provider?.getState?.() ?? 'unavailable')
+  createEffect(
+    () => ({ provider: props.provider, identity: cacheIdentity(), open: props.open }),
+    ({ provider, identity, open }) => {
+      installRevision += 1
+      setInstallFailure(undefined)
+      if (loadedIdentity() !== identity) {
+        setLoadedIdentity(undefined)
+        setPlugins([])
+        setSelectedId(null)
+      }
+      if (!open) return
+      setCatalogFailed(false)
+      setStatus('loading')
+      setCatalogState('loading')
+      let active = true
+      const current = () =>
+        active && props.open && props.provider === provider && cacheIdentity() === identity
+      void provider
+        ?.list()
+        .then((items) => {
+          if (!current()) return
+          setPlugins(items)
+          setLoadedIdentity(identity)
+          setStatus('idle')
+          setCatalogState(provider.getState?.() ?? 'ready')
+        })
+        .catch(() => {
+          if (!current()) return
+          setCatalogState(provider?.getState?.() ?? 'unavailable')
+          setCatalogFailed(true)
+          setStatus('idle')
+        })
+      if (!provider) {
+        setCatalogState('unavailable')
         setCatalogFailed(true)
         setStatus('idle')
-      })
-    if (!provider) {
-      setCatalogState('unavailable')
-      setCatalogFailed(true)
-      setStatus('idle')
+      }
+      return () => {
+        active = false
+      }
     }
-    onCleanup(() => {
-      active = false
-    })
-  })
+  )
 
   const close = () => {
     installRevision += 1
@@ -756,9 +749,9 @@ export function PluginsDialog(props: {
                   class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5"
                   data-slot="plugins-skills-scroller"
                 >
-                  <Suspense fallback={<p role="status">Loading skills…</p>}>
+                  <Loading fallback={<p role="status">Loading skills…</p>}>
                     <Show when={skills().installed}>{(read) => <SkillsPane read={read()} />}</Show>
-                  </Suspense>
+                  </Loading>
                 </div>
               )}
             </Show>

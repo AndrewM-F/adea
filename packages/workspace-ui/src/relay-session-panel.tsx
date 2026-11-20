@@ -4,7 +4,7 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
 
 const POLL_MS = 5_000
@@ -56,13 +56,13 @@ export function RelaySessionPanel(props: {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void refresh()
     // Only while this browser waits on an approval it asked for, so the pane stays quiet otherwise.
     const timer = setInterval(() => {
       if (asked() && state()?.state === 'pending') void refresh()
     }, POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    return () => clearInterval(timer)
   })
 
   async function act(work: (current: NonNullable<typeof session>) => Promise<unknown>) {

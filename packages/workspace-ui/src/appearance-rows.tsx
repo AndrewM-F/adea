@@ -11,7 +11,7 @@ import {
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Highlighter, ListOrdered, PanelsTopLeft, WrapText } from 'lucide-solid'
+import { Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
 import { createSignal, onCleanup } from 'solid-js'
 
 export { TerminalAppearanceRows } from './terminal-settings'

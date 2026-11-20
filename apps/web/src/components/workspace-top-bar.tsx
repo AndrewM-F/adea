@@ -7,9 +7,9 @@ import {
 } from '@adea-ai/ui/components/composites/workspace-switcher'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { ArrowLeft, ArrowRight, Bell } from 'lucide-solid'
-import type { JSX } from 'solid-js'
-import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { ArrowLeft, ArrowRight, Bell } from '@lucide/solid'
+import type { JSX } from '@solidjs/web'
+import { createMemo, createSignal, onSettled, Show } from 'solid-js'
 import {
   WorkspaceBreadcrumbs,
   type WorkspaceBreadcrumb,
@@ -103,9 +103,13 @@ export function workspaceTopBarSlots(props: {
 }) {
   const router = useRouter()
   const switcherWorkspaces = createMemo(() => workspaceSwitcherItems(props.workspaces))
-  const [position, setPosition] = createSignal(workspaceHistoryPosition(undefined, 'REPLACE', 0))
+  const initialPosition = workspaceHistoryPosition(undefined, 'REPLACE', 0)
+  const [position, setPosition] = createSignal(initialPosition)
+  // The frontier the next record builds on. Kept beside the signal because a signal read
+  // lags its write until the next flush, and two history events can land in one tick.
+  let recorded = initialPosition
 
-  onMount(() => {
+  onSettled(() => {
     let restored: number | undefined
     try {
       // Reload keeps this tab's branch. Fresh or external/BFCache arrivals
@@ -119,11 +123,12 @@ export function workspaceTopBarSlots(props: {
     } catch {
       // Storage and timing are optional; navigation itself remains available.
     }
-    // Captures the component's history position signal (also read in the
+    // Captures the component's recorded history position (also read in the
     // default parameter, which the scoping rule does not count).
     // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const record = (action: string, index: unknown, maximum = position().maximum) => {
+    const record = (action: string, index: unknown, maximum = recorded.maximum) => {
       const next = workspaceHistoryPosition(maximum, action, index)
+      recorded = next
       setPosition(next)
       try {
         if (next.maximum === undefined) window.sessionStorage.removeItem(HISTORY_KEY)
@@ -147,10 +152,10 @@ export function workspaceTopBarSlots(props: {
       }
     }
     window.addEventListener('pageshow', onPageShow)
-    onCleanup(() => {
+    return () => {
       unsubscribe()
       window.removeEventListener('pageshow', onPageShow)
-    })
+    }
   })
 
   return {
@@ -206,10 +211,12 @@ export function workspaceTopBarSlots(props: {
       >
         <div
           class="workspace-topbar__view-actions"
-          ref={props.actionsMount}
           // Portal events follow their logical owner for delegated handlers.
-          // Listen at the physical mount so focused pane actions scroll too.
-          on:focusin={revealFocusedViewAction}
+          // Listen natively at the physical mount so focused pane actions scroll too.
+          ref={(element) => {
+            props.actionsMount(element)
+            element.addEventListener('focusin', revealFocusedViewAction)
+          }}
           role={props.showDevActions ? 'toolbar' : undefined}
           aria-label={props.showDevActions ? 'Developer workspace actions' : undefined}
         />

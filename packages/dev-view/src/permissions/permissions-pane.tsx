@@ -12,8 +12,8 @@
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { RefreshCw } from 'lucide-solid'
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { RefreshCw } from '@lucide/solid'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
 
 import type { MacPermissionId, MacPermissionReport } from '@adea-ai/types/desktop-permissions'
 
@@ -116,11 +116,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
   // Donor window-focus refresh: flipping a permission in System Settings and
   // switching back updates the pane within one interaction. Tied to focus,
   // never a polling interval, so the pane does not nag or spin while idle.
-  onMount(() => {
+  onSettled(() => {
     void refresh()
     const onFocus = () => void refresh()
     window.addEventListener('focus', onFocus)
-    onCleanup(() => window.removeEventListener('focus', onFocus))
+    return () => window.removeEventListener('focus', onFocus)
   })
 
   // Rows are keyed by permission id, not by report object: a re-check (every window focus) brings
@@ -137,7 +137,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
     })
 
   return (
-    <section class="dev-permissions" aria-label="macOS permissions" aria-busy={busy()}>
+    <section
+      class="dev-permissions"
+      aria-label="macOS permissions"
+      aria-busy={busy() ? 'true' : 'false'}
+    >
       {/* The polite live region carries every status change and action
           outcome; it is visually hidden because the pane's chips and hints
           carry the same information on screen. */}
@@ -153,7 +157,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
           type="button"
           variant="outline"
           size="sm"
-          aria-disabled={busy()}
+          aria-disabled={busy() ? 'true' : 'false'}
           onClick={() => {
             if (!busy()) void refresh({ force: true })
           }}
@@ -198,7 +202,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                                 type="button"
                                 variant={kind === 'request' ? 'default' : 'outline'}
                                 size="sm"
-                                aria-disabled={pending() !== undefined}
+                                aria-disabled={pending() !== undefined ? 'true' : 'false'}
                                 onClick={() => {
                                   if (pending() !== undefined) return
                                   if (kind === 'request') request(meta)

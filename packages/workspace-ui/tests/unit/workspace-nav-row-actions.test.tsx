@@ -5,7 +5,7 @@ import type { NavLeaf, NavProject, NavTree } from '@adea-ai/workspace-nav/model'
 
 GlobalRegistrator.register()
 
-const { delegateEvents, render } = await import('solid-js/web')
+const { delegateEvents, render } = await import('@solidjs/web')
 // Solid delegates these on the document current when a module first loads; in a full run that
 // can be an earlier test file's document, so register them on this one.
 delegateEvents(['click', 'focusin', 'pointerover'])
@@ -95,7 +95,11 @@ test('no row menu or project button mounts until the row is used', async () => {
   // 10 project create actions and 20 leaf rows × (archive + menu), all placeholders.
   expect(placeholders()).toHaveLength(50)
   expect(mountedControls()).toHaveLength(0)
-  expect(document.querySelectorAll('[role="treeitem"] [id*="dropdownmenu"]')).toHaveLength(0)
+  expect(
+    document.querySelectorAll(
+      '[role="treeitem"] [data-slot="menu-trigger"]:not([data-row-action-placeholder])'
+    )
+  ).toHaveLength(0)
 
   leafRow('p2-leaf-1').dispatchEvent(
     new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })
@@ -205,7 +209,7 @@ test("a host's project actions wait for the row's first use", async () => {
   expect(placeholders()).toHaveLength(60)
   expect(mountedControls()).toHaveLength(0)
   expect(control('New worktree in Project 2').getAttribute('aria-haspopup')).toBe('dialog')
-  expect(control('Folder options for Project 2').getAttribute('aria-haspopup')).toBe('true')
+  expect(control('Folder options for Project 2').getAttribute('aria-haspopup')).toBe('menu')
 
   const worktree = markup(control('New worktree in Project 2'))
   const folder = markup(control('Folder options for Project 2'))

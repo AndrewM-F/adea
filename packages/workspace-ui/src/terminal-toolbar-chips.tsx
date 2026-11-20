@@ -36,7 +36,7 @@ import {
   SquarePen,
   Timer,
   User,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import { createSignal, For, Show, type Component } from 'solid-js'
 
 type Zone = AgentToolbarSide | 'hidden'
@@ -232,7 +232,7 @@ export function TerminalToolbarChips() {
                         type="button"
                         variant="ghost"
                         size="xs"
-                        draggable={true}
+                        draggable="true"
                         data-toolbar-chip={item}
                         data-chip-index={index()}
                         title={AGENT_TOOLBAR_LABELS[item]}

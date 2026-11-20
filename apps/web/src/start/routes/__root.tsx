@@ -1,6 +1,5 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/solid-router'
-import { HydrationScript } from 'solid-js/web'
-import type { JSX } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -116,8 +115,7 @@ function Document(props: { children: JSX.Element }) {
   return (
     <html lang="en">
       <head>
-        {/* Solid hydration bookkeeping; without it the client cannot hydrate. */}
-        <HydrationScript />
+        {/* Also renders Solid's hydration bookkeeping, without which the client cannot hydrate. */}
         <HeadContent />
         {/* Not route head meta: the router de-duplicates metas by name, which
             dropped the light variant. */}

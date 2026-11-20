@@ -17,9 +17,10 @@ import {
   ShieldCheck,
   SquareTerminal,
   UserRound,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Show, type JSX } from 'solid-js'
+import { Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   isWorkspaceScopedSection,

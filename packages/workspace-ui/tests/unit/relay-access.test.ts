@@ -43,8 +43,9 @@ test('an approved or confirming browser reads its state without a keyring read',
 
 test('the hook shows the state, and a workspace that seals nothing shows none', async () => {
   await createRoot(async (dispose) => {
+    // A function given to createSignal is a compute, so the reader is returned from one.
     const [read, setRead] = createSignal<(() => Promise<'pending' | null>) | undefined>(
-      async () => 'pending'
+      () => async () => 'pending'
     )
     const state = useRelayAccess(read)
     await settle()

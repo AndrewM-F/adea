@@ -16,8 +16,8 @@ import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Pencil, Trash2 } from 'lucide-solid'
-import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { Pencil, Trash2 } from '@lucide/solid'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import {
   MEMORY_ENTRY_MAX_CHARS,
@@ -85,15 +85,13 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
   }
 
   createEffect(
-    on(
-      () => props.workspaceId,
-      () => {
-        setState({ kind: 'loading' })
-        setEditing(null)
-        setNotice(null)
-        void refresh()
-      }
-    )
+    () => props.workspaceId,
+    () => {
+      setState({ kind: 'loading' })
+      setEditing(null)
+      setNotice(null)
+      void refresh()
+    }
   )
 
   async function mutate(run: () => Promise<unknown>, success?: () => void) {
@@ -210,11 +208,11 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                       name="memory-note"
                       rows={3}
                       class="field-sizing-fixed"
-                      maxLength={MEMORY_ENTRY_MAX_CHARS}
+                      maxlength={MEMORY_ENTRY_MAX_CHARS}
                       value={draft()}
                       placeholder="For example: this project uses bun, never npm."
                       disabled={busy()}
-                      aria-invalid={draftError() ? true : undefined}
+                      aria-invalid={draftError() ? 'true' : undefined}
                       onInput={(event) => setDraft(event.currentTarget.value)}
                       onBlur={() => setDraftTouched(draft().length > 0)}
                     />
@@ -339,10 +337,12 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                                   name="memory-note-edit"
                                   rows={3}
                                   class="field-sizing-fixed"
-                                  maxLength={MEMORY_ENTRY_MAX_CHARS}
+                                  maxlength={MEMORY_ENTRY_MAX_CHARS}
                                   value={current().text}
                                   disabled={busy()}
-                                  aria-invalid={memoryDraftError(current().text) ? true : undefined}
+                                  aria-invalid={
+                                    memoryDraftError(current().text) ? 'true' : undefined
+                                  }
                                   onInput={(event) =>
                                     setEditing({ id: entry.id, text: event.currentTarget.value })
                                   }

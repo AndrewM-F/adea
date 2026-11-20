@@ -15,7 +15,7 @@ globalThis.ResizeObserver = class extends NativeResizeObserver {
   }
 }
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { ConversationSurface } = await import('../../src/conversation-surface')

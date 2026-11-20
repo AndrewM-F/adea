@@ -344,7 +344,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.46.12",
+    "@adea-ai/app-framework": "0.47.0",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",
@@ -352,16 +352,17 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.159.8",
+    "@adea-ai/ui": "0.160.1",
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
-    "lucide-solid": "^1.71.0",
-    "solid-js": "^1.9.19"
+    "@lucide/solid": "1.77.0",
+    "@solidjs/web": "2.0.3",
+    "solid-js": "2.0.3"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
-    "@tanstack/solid-query": "^5.107.1",
-    "vite": "^8.3.7",
-    "vite-plugin-solid": "^2.11.16"
+    "@solidjs/vite-plugin": "3.0.1",
+    "@tanstack/solid-query": "6.0.0-rc.6",
+    "vite": "^8.3.7"
   }
 }

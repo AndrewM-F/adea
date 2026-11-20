@@ -9,7 +9,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { createTranscriptAccumulator } = await import('../src/chat/model/transcript')

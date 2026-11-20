@@ -5,7 +5,7 @@
  * ActionButton with an explanatory tooltip. Stop and restart only appear
  * when the host marked the row actionable; protected rows show why instead.
  */
-import { ChevronRight, GitBranch, Lock, RotateCcw, Square } from 'lucide-solid'
+import { ChevronRight, GitBranch, Lock, RotateCcw, Square } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'

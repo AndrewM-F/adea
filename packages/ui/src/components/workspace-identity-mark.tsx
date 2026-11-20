@@ -1,10 +1,11 @@
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
 import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { resolveShellIcon } from '@adea-ai/ui/components/composites/icon-picker'
+import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { createEffect, createSignal } from 'solid-js'
-import { Box, House } from 'lucide-solid'
+import { Box, House } from '@lucide/solid'
 
-import { paintAppearanceAccent, paintWorkspaceAccent } from './workspace-accent'
+import { paintAppearanceAccent, workspaceAccentRoles } from './workspace-accent'
 
 export type WorkspaceIdentityLogo =
   | Readonly<{ kind: 'monogram' }>
@@ -25,22 +26,33 @@ export function WorkspaceIdentityMark(props: {
 }) {
   const theme = useOptionalTheme()
   const [host, setHost] = createSignal<HTMLSpanElement>()
-  createEffect(() => {
-    const element = host()
-    if (!element) return
-    if (props.accent !== null) {
-      paintWorkspaceAccent(element, props.accent, theme)
-      return
+  // The compute reads everything the paint depends on (the theme's derived
+  // roles included); the apply only writes styles.
+  createEffect(
+    () => {
+      const element = host()
+      if (!element) return undefined
+      if (props.accent !== null)
+        return { element, roles: workspaceAccentRoles(props.accent, theme), own: true }
+      // No accent of its own: show the appearance accent, never the accent the
+      // active workspace paints over the app. Repaint when the appearance changes.
+      void theme?.variant().id
+      void theme?.selection().accent
+      return { element, roles: undefined, own: false }
+    },
+    (paint) => {
+      if (!paint) return
+      if (paint.own) {
+        paintAccentRoles(paint.element, paint.roles)
+        return
+      }
+      // Read after the provider has applied the current appearance to the document. The accent is
+      // checked again then: one given in the meantime paints itself.
+      queueMicrotask(() => {
+        if (props.accent === null) paintAppearanceAccent(paint.element)
+      })
     }
-    // No accent of its own: show the appearance accent, never the accent the
-    // active workspace paints over the app. Read after the provider has
-    // applied the current appearance to the document.
-    void theme?.variant().id
-    void theme?.selection().accent
-    queueMicrotask(() => {
-      if (props.accent === null) paintAppearanceAccent(element)
-    })
-  })
+  )
   return (
     <span ref={setHost} class="workspace-identity-mark">
       <EntityIcon

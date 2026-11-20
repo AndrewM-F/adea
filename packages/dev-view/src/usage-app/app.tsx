@@ -39,7 +39,7 @@ import {
   ExternalLink,
   RefreshCw,
   SlidersHorizontal,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
@@ -171,15 +171,20 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const [enabling, setEnabling] = createSignal(false)
   const [statusError, setStatusError] = createSignal<string>()
 
-  const [status, { mutate: setStatus, refetch: refetchStatus }] = createShownResource(async () => {
-    setStatusError(undefined)
-    try {
-      return await props.client.status()
-    } catch (error) {
-      setStatusError(error instanceof Error ? error.message : 'Usage is unavailable.')
-      return undefined
-    }
-  })
+  // The page draws its own skeleton until the status lands, so the read never waits on the
+  // boundary around the view.
+  const [status, { mutate: setStatus, refetch: refetchStatus }] = createShownResource(
+    async () => {
+      setStatusError(undefined)
+      try {
+        return await props.client.status()
+      } catch (error) {
+        setStatusError(error instanceof Error ? error.message : 'Usage is unavailable.')
+        return undefined
+      }
+    },
+    { suspend: false }
+  )
 
   const query = createMemo(() => {
     if (!status()?.enabled) return undefined
@@ -229,7 +234,6 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
       const current = query()
       return current ? { ...current, granularity: 'daily' as const } : undefined
     },
-    undefined,
     { equals: (a, b) => (a && b ? requestKey(a) === requestKey(b) : a === b) }
   )
   const [daily] = createShownResource(dailyQuery, loadReport, { identity: 'any' })
@@ -249,23 +253,33 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const shownDaily = createMemo(() => shown(daily, 'daily'))
   // Once the daily report is in, the other periods are read behind it (the host answers them from
   // the same scan), so a Week or Month click shows its chart at once.
-  createEffect(() => {
-    const current = dailyQuery()
-    if (!current || !shownDaily()) return
-    for (const granularity of ['weekly', 'monthly'] as const)
-      void loadReport({ ...current, granularity }).catch(() => undefined)
-  })
+  createEffect(
+    () => {
+      const current = dailyQuery()
+      return current && shownDaily() ? current : undefined
+    },
+    (current) => {
+      if (!current) return
+      for (const granularity of ['weekly', 'monthly'] as const)
+        void loadReport({ ...current, granularity }).catch(() => undefined)
+    }
+  )
   const reportError = () => report.error ?? daily.error
   // The host answers from its saved scan at once, even an old one; an old one is shown while one
   // fresh scan runs behind it (once per saved scan, so a failing scan is not retried in a loop).
   let refreshedFor: string | undefined
-  createEffect(() => {
-    const current = shownDaily()
-    if (!current || report.loading || daily.loading) return
-    if (!reportStale(current, now()) || refreshedFor === current.generatedAt) return
-    refreshedFor = current.generatedAt
-    setRefreshToken((token) => token + 1)
-  })
+  createEffect(
+    () => {
+      const current = shownDaily()
+      if (!current || report.loading || daily.loading) return undefined
+      return reportStale(current, now()) ? current : undefined
+    },
+    (current) => {
+      if (!current || refreshedFor === current.generatedAt) return
+      refreshedFor = current.generatedAt
+      setRefreshToken((token) => token + 1)
+    }
+  )
 
   const [enableError, setEnableError] = createSignal<string>()
   async function turnOn() {
@@ -296,7 +310,9 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     <main
       class={cn('dev-usage', { 'dev-usage--three': !preferences().showCost })}
       aria-labelledby="usage-title"
-      aria-busy={!status() || (status()?.enabled && (!shownReport() || !shownDaily()))}
+      aria-busy={
+        !status() || (status()?.enabled && (!shownReport() || !shownDaily())) ? 'true' : 'false'
+      }
     >
       <Branch>
         <Match when={!status() && !statusError()}>
@@ -844,7 +860,7 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                       <Button
                         variant="ghost"
                         size="2xs"
-                        aria-expanded={open() === row.agent}
+                        aria-expanded={open() === row.agent ? 'true' : 'false'}
                         aria-label={`${open() === row.agent ? 'Hide' : 'Show'} ${agentName(row.agent)} models`}
                         onClick={() => setOpen(open() === row.agent ? undefined : row.agent)}
                       >

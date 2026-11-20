@@ -8,7 +8,7 @@
  * the workspace switch.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { createEffect, createRoot } from 'solid-js'
+import { createEffect, createRoot, flush } from 'solid-js'
 
 import type { DesktopShell } from '../src/lib/desktop-bridge'
 import { createDesktopDevRuntimeService } from '../src/lib/desktop-dev-runtime'
@@ -175,10 +175,14 @@ describe('desktop dev scope selection', () => {
     let dispose!: () => void
     createRoot((d) => {
       dispose = d
-      createEffect(() => {
-        seen.push(runtime.state().status)
-      })
+      createEffect(
+        () => runtime.state().status,
+        (status) => {
+          seen.push(status)
+        }
+      )
     })
+    flush()
     expect(seen).toEqual(['unavailable'])
 
     shell.release()

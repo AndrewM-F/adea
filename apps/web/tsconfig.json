@@ -7,7 +7,7 @@
     "types": ["bun-types", "vite/client"],
     // Workers and modern browsers both ship ES2023 (toSorted, findLast).
     "lib": ["DOM", "DOM.Iterable", "ES2023"],
-    "jsxImportSource": "solid-js"
+    "jsxImportSource": "@solidjs/web"
   },
   "include": [
     "cloudflare-env.d.ts",

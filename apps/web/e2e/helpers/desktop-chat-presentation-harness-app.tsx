@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { bindDesktopChatPresentation } from '../../src/lib/desktop-chat-presentation'
 

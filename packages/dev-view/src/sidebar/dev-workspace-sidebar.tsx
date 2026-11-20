@@ -32,7 +32,7 @@ import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kb
 import { PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
-import { GitBranchPlus } from 'lucide-solid'
+import { GitBranchPlus } from '@lucide/solid'
 import {
   createViewAdapter,
   type NavMenuItem,
@@ -48,19 +48,18 @@ import { FileTypeIcon } from '../file-icons/file-icon'
 import {
   For,
   Show,
-  Suspense,
+  Loading,
   children,
   createEffect,
   createMemo,
   createSignal,
   lazy,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
   untrack,
-  type JSX,
 } from 'solid-js'
-import { Portal } from 'solid-js/web'
+import { type JSX } from '@solidjs/web'
+import { Portal } from '@solidjs/web'
 
 import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
@@ -489,7 +488,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     readDevNavMarks(activeWorkspaceId(), marksStorage())
   )
   createEffect(
-    on(activeWorkspaceId, (id) => setMarks(readDevNavMarks(id, marksStorage())), { defer: true })
+    activeWorkspaceId,
+    (id) => {
+      // Marks reload when the workspace changes (main's `on`), from the storage in use now.
+      setMarks(readDevNavMarks(id, untrack(marksStorage)))
+    },
+    { defer: true }
   )
   const updateMarks = (change: (current: DevNavMarks) => DevNavMarks) => {
     const next = change(marks())
@@ -508,36 +512,46 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // A binding with no cloud project row is hidden; say so once per binding.
   const reportedHidden = new Set<string>()
-  createEffect(() => {
-    for (const id of source().hiddenBindingIds) {
-      if (reportedHidden.has(id)) continue
-      reportedHidden.add(id)
-      console.warn(`[dev-sidebar] hiding local binding ${id}: no cloud project with this id`)
+  createEffect(
+    () => source().hiddenBindingIds,
+    (hiddenBindingIds) => {
+      for (const id of hiddenBindingIds) {
+        if (reportedHidden.has(id)) continue
+        reportedHidden.add(id)
+        console.warn(`[dev-sidebar] hiding local binding ${id}: no cloud project with this id`)
+      }
     }
-  })
+  )
 
   // A leaf chosen before it has a session (one is starting, or a fixture leaf
   // has none) stays selected until the user picks elsewhere or the selection
   // moves to another project.
   createEffect(
-    on(
-      () => props.selectedProjectId,
-      (projectId) => {
-        const pending = untrack(pendingLeafId)
-        if (pending && source().targets.get(pending)?.projectId !== projectId)
-          setPendingLeafId(undefined)
-      },
-      { defer: true }
-    )
+    () => props.selectedProjectId,
+    (projectId) => {
+      // Only a project change clears the pending leaf (main's `on`); the leaf and the targets are
+      // read as they are when it changes.
+      const pending = untrack(pendingLeafId)
+      if (pending && untrack(source).targets.get(pending)?.projectId !== projectId)
+        setPendingLeafId(undefined)
+    },
+    { defer: true }
   )
   const selectedLocation = createMemo(() =>
     props.selectedLocationId ? source().locationTargets.get(props.selectedLocationId) : undefined
   )
   // The entry holds the opened folder; keep its connection current and drop it when the folder or
   // its machine is gone.
-  createEffect(() => {
-    if (props.selectedLocationId) props.onSelectLocation?.(selectedLocation())
-  })
+  createEffect(
+    () => ({
+      selected: props.selectedLocationId !== undefined && props.selectedLocationId !== '',
+      onSelectLocation: props.onSelectLocation,
+      location: selectedLocation(),
+    }),
+    ({ selected, onSelectLocation, location }) => {
+      if (selected) onSelectLocation?.(location)
+    }
+  )
   const selectedLeafId = createMemo(
     () =>
       selectedLocation()?.leafId ??
@@ -545,15 +559,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       leafIdForSession(source(), props.selectedSessionId) ??
       null
   )
-  createEffect(() => {
+  createEffect(
+    () => ({ notify: props.onSelectedLeafChange, leaf: selectedLeafInfo() }),
+    ({ notify, leaf }) => {
+      notify?.(leaf)
+    }
+  )
+  function selectedLeafInfo():
+    | Readonly<{ projectId: string; projectName: string; branch?: string }>
+    | undefined {
     const location = selectedLocation()
     if (location) {
-      props.onSelectedLeafChange?.({
+      return {
         projectId: machineProjectId(location.machine),
         projectName: location.machine,
         branch: location.root.label,
-      })
-      return
+      }
     }
     const leafId = selectedLeafId()
     const target = leafId ? source().targets.get(leafId) : undefined
@@ -562,19 +583,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())
       ?.projects?.find((candidate) => candidate.id === projectId)
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
-    props.onSelectedLeafChange?.(
-      project
-        ? {
-            projectId: project.id,
-            projectName: project.name,
-            // A session row (Worktrees OFF) names its GitButler branch on its second line.
-            ...(leaf?.branchRef || leaf?.secondaryLine
-              ? { branch: leaf.branchRef ?? leaf.secondaryLine }
-              : {}),
-          }
-        : undefined
-    )
-  })
+    return project
+      ? {
+          projectId: project.id,
+          projectName: project.name,
+          // A session row (Worktrees OFF) names its GitButler branch on its second line.
+          ...(leaf?.branchRef || leaf?.secondaryLine
+            ? { branch: leaf.branchRef ?? leaf.secondaryLine }
+            : {}),
+        }
+      : undefined
+  }
   onCleanup(() => props.onSelectedLeafChange?.(undefined))
 
   // ─── Runtime reads ────────────────────────────────────────────────────────
@@ -637,19 +656,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .join(';')
     return `${props.fixture ? 'fixture' : 'runtime'}|${scopePart}|${bindingPart}`
   })
-  createEffect(
-    on(readKey, () => {
-      if (!production()) {
-        setWorktrees([])
-        setRuns([])
-        setLocations([])
-        setDiffs(new Map())
-        setGitButler(undefined)
-        return
-      }
-      void refresh()
-    })
-  )
+  // readKey already folds in what decides a reload; production and what refresh reads are taken
+  // as they are when it changes (main's `on`).
+  createEffect(readKey, () => {
+    if (!untrack(production)) {
+      setWorktrees([])
+      setRuns([])
+      setLocations([])
+      setDiffs(new Map())
+      setGitButler(undefined)
+      return
+    }
+    void untrack(refresh)
+  })
 
   // The read-key effect above does the first read; the poll pauses while the
   // window is hidden and catches up once when it comes back.
@@ -660,38 +679,50 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // re-reads it.
   const diffKey = createMemo(() => visibleDiffWorktreeIds(source(), collapsed()).join(','))
   const diffRead = createLatest()
-  createEffect(() => {
-    const key = diffKey()
-    void diffTick()
-    const scope = props.scope
-    if (!production() || !scope || !visible()) return
-    const ids = key ? key.split(',') : []
-    const current = diffRead.begin()
-    void readDevDiffSummaries(props.runtime, scope, ids).then((next) => {
-      if (!current() || !next) return
-      setDiffs(next)
-    })
-  })
+  createEffect(
+    () => {
+      void diffTick()
+      const scope = props.scope
+      if (!production() || !scope || !visible()) return undefined
+      return { key: diffKey(), scope, runtime: props.runtime }
+    },
+    (read) => {
+      if (!read) return
+      const { key, scope, runtime } = read
+      const ids = key ? key.split(',') : []
+      const current = diffRead.begin()
+      void readDevDiffSummaries(runtime, scope, ids).then((next) => {
+        if (!current() || !next) return
+        setDiffs(next)
+      })
+    }
+  )
 
-  createEffect(() => {
-    const scope = props.scope
-    const events = production() && scope ? props.runtime.events?.() : undefined
-    if (!events || !scope) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const unsubscribe = events.on('git.statusInvalidated', scope, (event) => {
-      if (!untrack(diffKey).split(',').includes(event.worktreeId)) return
-      clearTimeout(timer)
-      timer = setTimeout(() => setDiffTick((tick) => tick + 1), DIFF_INVALIDATION_DEBOUNCE_MS)
-    })
-    onCleanup(() => {
-      clearTimeout(timer)
-      unsubscribe()
-    })
-  })
+  createEffect(
+    () => {
+      const scope = props.scope
+      const events = production() && scope ? props.runtime.events?.() : undefined
+      return events && scope ? { events, scope } : undefined
+    },
+    (subscription) => {
+      if (!subscription) return
+      const { events, scope } = subscription
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const unsubscribe = events.on('git.statusInvalidated', scope, (event) => {
+        if (!untrack(diffKey).split(',').includes(event.worktreeId)) return
+        clearTimeout(timer)
+        timer = setTimeout(() => setDiffTick((tick) => tick + 1), DIFF_INVALIDATION_DEBOUNCE_MS)
+      })
+      return () => {
+        clearTimeout(timer)
+        unsubscribe()
+      }
+    }
+  )
 
-  onMount(() => props.registerAddProject?.(() => openNewProject()))
-  onMount(() => props.registerNewWorktree?.(() => openNewWorktreeFromShortcut()))
-  onMount(() =>
+  onSettled(() => props.registerAddProject?.(() => openNewProject()))
+  onSettled(() => props.registerNewWorktree?.(() => openNewWorktreeFromShortcut()))
+  onSettled(() =>
     props.registerNewSession?.((projectId) => {
       const project = source()
         .tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
@@ -1496,11 +1527,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     project.leaves.filter((leaf) => (source().targets.get(leaf.id)?.sessions.length ?? 0) > 0)
   // Each project reopens on the session it last showed.
   const lastLeafByProject = new Map<string, string>()
-  createEffect(() => {
-    const leafId = selectedLeafId()
-    const target = leafId ? source().targets.get(leafId) : undefined
-    if (leafId && target) lastLeafByProject.set(target.projectId, leafId)
-  })
+  createEffect(
+    () => {
+      const leafId = selectedLeafId()
+      const target = leafId ? source().targets.get(leafId) : undefined
+      return leafId && target ? { leafId, projectId: target.projectId } : undefined
+    },
+    (selected) => {
+      if (selected) lastLeafByProject.set(selected.projectId, selected.leafId)
+    }
+  )
   /** Selecting a project opens its last (or first) session; with none it selects the project. */
   const selectProject = (project: NavProject, closeSheet: () => void) => {
     const leaves = sessionLeavesOf(project)
@@ -1534,7 +1570,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
     if (project && leaf) leafAction('archive', leaf, project)
   }
-  onMount(() =>
+  onSettled(() =>
     props.registerSessionTabs?.({
       selectNeighbor: (step) => {
         const tabs = sessionTabs()
@@ -1554,10 +1590,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
   )
   // Files and Source control show the selected project's main checkout until a session is open.
-  createEffect(() =>
-    props.onProjectCheckoutChange?.(
-      props.selectedProjectId ? primaryCheckout(props.selectedProjectId)?.id : undefined
-    )
+  createEffect(
+    () => ({
+      notify: props.onProjectCheckoutChange,
+      checkoutId: props.selectedProjectId
+        ? primaryCheckout(props.selectedProjectId)?.id
+        : undefined,
+    }),
+    ({ notify, checkoutId }) => {
+      notify?.(checkoutId)
+    }
   )
 
   const workspaceName = () =>
@@ -1659,7 +1701,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           </Portal>
         )}
       </Show>
-      <Suspense fallback={null}>
+      <Loading fallback={null}>
         <Show when={consentCard()} keyed>
           {(state) => (
             <Show when={consentClient()}>
@@ -1669,8 +1711,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             </Show>
           )}
         </Show>
-      </Suspense>
-      <Suspense fallback={null}>
+      </Loading>
+      <Loading fallback={null}>
         <Show when={dialog()} keyed>
           {(state) => {
             // Captures the dialog signal from the component scope.
@@ -1903,7 +1945,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             )
           }}
         </Show>
-      </Suspense>
+      </Loading>
     </>
   )
 }

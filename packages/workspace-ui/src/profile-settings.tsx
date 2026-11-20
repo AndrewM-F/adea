@@ -2,7 +2,7 @@ import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Avatar, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { UserRound } from 'lucide-solid'
+import { UserRound } from '@lucide/solid'
 import { createSignal, onCleanup, Show } from 'solid-js'
 
 import {
@@ -70,7 +70,7 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
             class="sr-only"
-            tabIndex={-1}
+            tabindex={-1}
             aria-label="Profile photo file"
             onChange={(event) => {
               const input = event.currentTarget
@@ -92,7 +92,7 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
           class="w-48"
           aria-label="Username"
           placeholder="Optional"
-          maxLength={PROFILE_NAME_MAX_LENGTH}
+          maxlength={PROFILE_NAME_MAX_LENGTH}
           value={nameDraft() ?? localProfile().name}
           onInput={(event) => setNameDraft(event.currentTarget.value)}
           onBlur={commitName}

@@ -1,7 +1,7 @@
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, onMount, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 
 import { ExternalAppIcon } from './external-app-icon'
 import type { DefaultEditorService, DefaultTerminalService } from './platform'
@@ -29,7 +29,7 @@ function DefaultAppSetting(props: {
   const [state, setState] = createSignal<InstalledApps | undefined>()
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
-  onMount(() => {
+  onSettled(() => {
     void props.service.get().then(setState, () => setState(undefined))
   })
   const choose = async (select: HTMLSelectElement) => {

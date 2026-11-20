@@ -11,8 +11,9 @@ import {
   Map,
   Plug,
   SquareKanban,
-} from 'lucide-solid'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+} from '@lucide/solid'
+import { createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { WorkspaceView } from './workspace-view-toggle'
 import type { WorkspaceAppId } from './workspace-apps'
@@ -139,7 +140,7 @@ export function globalWorkspaceRailSlots(props: {
           label="Workspace views"
           role="group"
           aria-label="Workspace views"
-          data-reordering={draggingId() !== undefined || undefined}
+          data-reordering={draggingId() !== undefined ? 'true' : undefined}
         >
           <Show when={props.onOpenHome}>
             {(openHome) => (
@@ -147,7 +148,7 @@ export function globalWorkspaceRailSlots(props: {
                 as="button"
                 type="button"
                 active={props.homeActive}
-                aria-pressed={props.homeActive || undefined}
+                aria-pressed={props.homeActive ? 'true' : undefined}
                 label="Home"
                 aria-label="Home"
                 onClick={() => openHome()()}
@@ -169,7 +170,7 @@ export function globalWorkspaceRailSlots(props: {
                 <div
                   class="global-rail__intent global-rail__slot"
                   data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
-                  data-drop-target={dropTargetId() === view || undefined}
+                  data-drop-target={dropTargetId() === view ? 'true' : undefined}
                   onPointerEnter={onIntent}
                   onFocusIn={onIntent}
                   onDragOver={(event) => {
@@ -196,12 +197,12 @@ export function globalWorkspaceRailSlots(props: {
                     as="button"
                     type="button"
                     active={active()}
-                    aria-pressed={active() || undefined}
+                    aria-pressed={active() ? 'true' : undefined}
                     label={VIEW_LABELS[view] ?? view}
                     aria-label={VIEW_LABELS[view] ?? view}
                     aria-description={reorderable() ? RAIL_REORDER_HINT : undefined}
                     data-row-id={rowId}
-                    draggable={reorderable()}
+                    draggable={reorderable() ? 'true' : 'false'}
                     onClick={() => props.onViewChange(view)}
                     onKeyDown={(event) =>
                       props.reorder &&
@@ -235,7 +236,7 @@ export function globalWorkspaceRailSlots(props: {
             as="button"
             type="button"
             active={props.libraryActive}
-            aria-pressed={props.libraryActive || undefined}
+            aria-pressed={props.libraryActive ? 'true' : undefined}
             label="App Library"
             aria-label="App Library"
             onClick={props.onOpenAppLibrary}

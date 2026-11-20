@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL('.', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
 
 /**
- * Dev-only alias for the bare `lucide-solid` specifier. The package's barrel
+ * Dev-only alias for the bare `@lucide/solid` specifier. The package's barrel
  * statically imports the whole icon catalogue, so the default resolution
  * (through the `solid` condition to the source tree) floods dev: ~2,100 icon
  * requests per fresh browser context (7-10s hydration minimum, 30-120s cold
@@ -42,7 +42,7 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replace
  */
 function lucideDevShimAlias() {
   return {
-    find: /^lucide-solid$/,
+    find: /^@lucide\/solid$/,
     replacement: fileURLToPath(new URL('./start/lucide-solid-dev-shim.jsx', import.meta.url)),
   }
 }
@@ -87,8 +87,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
           '@adea-ai/dev-view > @xterm/addon-web-links',
           '@adea-ai/dev-view > @xterm/xterm',
           'solid-js',
-          'solid-js/store',
-          'solid-js/web',
+          '@solidjs/web',
         ],
         // Home's WebP encoder loads its wasm beside its own module
         // (`new URL('*.wasm', import.meta.url)`); pre-bundling would move the
@@ -128,7 +127,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
         find: /^server-only$/,
         replacement: fileURLToPath(new URL('./src/start/server-only-shim.mjs', import.meta.url)),
       },
-      // Dev-only: route lucide-solid through the curated dev shim (see
+      // Dev-only: route @lucide/solid through the curated dev shim (see
       // lucideDevShimAlias above). The production build keeps the `solid`
       // condition so build output is unchanged.
       ...(command === 'serve' ? [lucideDevShimAlias()] : []),

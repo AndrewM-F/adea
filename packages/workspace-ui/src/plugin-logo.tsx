@@ -1,5 +1,5 @@
-import { Sparkles } from 'lucide-solid'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { Sparkles } from '@lucide/solid'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 export function PluginLogo(props: { iconKey?: string; iconUrl?: string; name: string }) {
   const [failed, setFailed] = createSignal(false)
@@ -12,14 +12,13 @@ export function PluginLogo(props: { iconKey?: string; iconUrl?: string; name: st
     }
   }
 
-  createEffect(() => {
-    const current = source()
+  createEffect(source, (current) => {
     setFailed(false)
     clearFallbackTimer()
     if (current) {
       timeout = setTimeout(() => setFailed(true), 5_000)
     }
-    onCleanup(clearFallbackTimer)
+    return clearFallbackTimer
   })
 
   return (

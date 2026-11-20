@@ -14,8 +14,9 @@ import {
   Plus,
   Search,
   SquareKanban,
-} from 'lucide-solid'
-import { createEffect, createSignal, For, lazy, Show, Suspense } from 'solid-js'
+} from '@lucide/solid'
+import { createEffect, createSignal, For, lazy, Loading, Show } from 'solid-js'
+import { Dynamic } from '@solidjs/web'
 import type { CortanaAddOnLibraryService } from './cortana-add-on'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
@@ -64,15 +65,14 @@ function AppLibraryTile(props: {
   onOpen(id: WorkspaceAppId): void
   onSetEnabled(id: WorkspaceAppId, enabled: boolean): void
 }) {
-  const Icon = APP_ICONS[props.app.id]
   return (
     <div
       class="workspace-app-library__tile"
       data-app-id={props.app.id}
       data-enabled={props.enabled ? 'true' : 'false'}
-      data-drop-target={props.dropTargetId === props.app.id || undefined}
+      data-drop-target={props.dropTargetId === props.app.id ? 'true' : undefined}
       data-drop-position={props.dropTargetId === props.app.id ? props.dropPosition : undefined}
-      draggable={props.reorderable}
+      draggable={props.reorderable ? 'true' : 'false'}
       onDragStart={(event) => {
         props.onDragStart(props.app.id)
         event.dataTransfer?.setData('text/plain', props.app.id)
@@ -84,7 +84,7 @@ function AppLibraryTile(props: {
     >
       <div class="workspace-app-library__tile-media">
         <span class="workspace-app-library__tile-icon" aria-hidden="true">
-          <Icon />
+          <Dynamic component={APP_ICONS[props.app.id]} />
         </span>
         <ActionButton
           variant={props.enabled ? 'default' : 'outline'}
@@ -183,13 +183,17 @@ export function AppLibraryPage(props: {
   cortanaAddOn?: CortanaAddOnLibraryService
 }) {
   let searchInput: HTMLInputElement | undefined
-  createEffect(() => {
-    const request = props.focusSearchRequest
-    if (request > props.focusSearchRequestHandled && searchInput) {
+  createEffect(
+    () =>
+      props.focusSearchRequest > props.focusSearchRequestHandled
+        ? props.focusSearchRequest
+        : undefined,
+    (request) => {
+      if (request === undefined || !searchInput) return
       searchInput.focus()
       props.onFocusSearchRequestHandled(request)
     }
-  })
+  )
   const [localEnabledOnly, setLocalEnabledOnly] = createSignal(false)
   const [localSearch, setLocalSearch] = createSignal('')
   const enabledOnly = () => props.enabledOnly ?? localEnabledOnly()
@@ -278,7 +282,7 @@ export function AppLibraryPage(props: {
           <ActionButton
             variant={enabledOnly() ? 'secondary' : 'outline'}
             size="sm"
-            aria-pressed={enabledOnly()}
+            aria-pressed={enabledOnly() ? 'true' : 'false'}
             tooltip={enabledOnly() ? 'Show every available app' : 'Show only apps in your sidebar'}
             onClick={() => setEnabledOnly(!enabledOnly())}
           >
@@ -332,9 +336,9 @@ export function AppLibraryPage(props: {
               <Heading as="h2" size="section" id="workspace-app-library-add-ons">
                 Add-ons
               </Heading>
-              <Suspense fallback={null}>
+              <Loading fallback={null}>
                 <CortanaAddOnCard service={service()} />
-              </Suspense>
+              </Loading>
             </section>
           )}
         </Show>

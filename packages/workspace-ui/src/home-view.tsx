@@ -28,20 +28,19 @@ import {
   ListTodo,
   SlidersHorizontal,
   X,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import {
   createEffect,
   createMemo,
   createSignal,
   For,
   lazy,
-  on,
+  Loading,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  Suspense,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import {
   formatHomeClock,
   homeGaugeColumns,
@@ -206,19 +205,19 @@ const documentTheme = () =>
 
 function useDocumentTheme() {
   const [theme, setTheme] = createSignal(documentTheme())
-  onMount(() => {
+  onSettled(() => {
     const observer = new MutationObserver(() => setTheme(documentTheme()))
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
   return theme
 }
 
 function useNow() {
   const [now, setNow] = createSignal(new Date())
-  onMount(() => {
+  onSettled(() => {
     const timer = setInterval(() => setNow(new Date()), 15_000)
-    onCleanup(() => clearInterval(timer))
+    return () => clearInterval(timer)
   })
   return now
 }
@@ -229,16 +228,16 @@ function useWide() {
   const [wide, setWide] = createSignal(
     typeof matchMedia === 'undefined' ? true : matchMedia(query).matches
   )
-  onMount(() => {
+  onSettled(() => {
     if (typeof matchMedia === 'undefined') return
     const list = matchMedia(query)
     const change = () => setWide(list.matches)
     list.addEventListener('change', change)
     window.addEventListener('resize', change)
-    onCleanup(() => {
+    return () => {
       list.removeEventListener('change', change)
       window.removeEventListener('resize', change)
-    })
+    }
   })
   return wide
 }
@@ -473,7 +472,9 @@ function Widget(props: {
         class={cn('flex min-h-7 min-w-0 items-center gap-1.5 rounded-sm', {
           'cursor-grab active:cursor-grabbing': props.drag?.draggable,
         })}
-        draggable={props.drag?.draggable}
+        draggable={
+          props.drag?.draggable === undefined ? undefined : props.drag.draggable ? 'true' : 'false'
+        }
         onDragStart={(event) => props.drag?.onDragStart(event)}
         onDragEnd={() => props.drag?.onDragEnd()}
       >
@@ -558,7 +559,7 @@ function RowList<T>(props: {
             class={cn('flex min-w-0 flex-col', {
               'invisible absolute inset-x-0 top-0': index() >= props.visible,
             })}
-            aria-hidden={index() >= props.visible || undefined}
+            aria-hidden={index() >= props.visible ? 'true' : undefined}
           >
             {props.children(item)}
           </div>
@@ -635,7 +636,8 @@ export function HomeView(props: HomeViewProps) {
   // Customize Home is a side sheet like Appearance and Runtime resources: one open at a time.
   exclusiveSideSheet(customizing, () => setCustomizing(false))
   const [focusMode, setFocusMode] = createSignal(false)
-  const [reminders, setReminders] = createSignal<Reminder[]>(
+  // A workspace switch reads that workspace's reminders; edits save to the current one.
+  const [reminders, setReminders] = createSignal<Reminder[]>(() =>
     readReminders(remindersKey(props.storageScope))
   )
   const [draft, setDraft] = createSignal('')
@@ -644,9 +646,8 @@ export function HomeView(props: HomeViewProps) {
   const theme = useDocumentTheme()
   const now = useNow()
   const today = createMemo(() => focusKey(now()))
-  const [focusText, setFocusText] = createSignal(storage()?.getItem(today()) ?? '')
   // A new day clears the field: each day's focus is stored under that day.
-  createEffect(on(today, (key) => setFocusText(storage()?.getItem(key) ?? ''), { defer: true }))
+  const [focusText, setFocusText] = createSignal(() => storage()?.getItem(today()) ?? '')
 
   const loadUpload = async () => {
     const blob = await readHomeUpload()
@@ -655,20 +656,17 @@ export function HomeView(props: HomeViewProps) {
       return blob ? URL.createObjectURL(blob) : undefined
     })
   }
-  onMount(() => void loadUpload())
+  onSettled(() => void loadUpload())
   onCleanup(() => {
     const url = uploadUrl()
     if (url) URL.revokeObjectURL(url)
   })
-  // A workspace switch reads that workspace's reminders; edits save to the current one.
-  let remindersScope = props.storageScope
-  createEffect(() => {
-    const scope = props.storageScope
-    if (scope === remindersScope) return
-    remindersScope = scope
-    setReminders(readReminders(remindersKey(scope)))
-  })
-  createEffect(() => save(remindersKey(remindersScope), JSON.stringify(reminders())))
+  createEffect(
+    () => ({ key: remindersKey(props.storageScope), value: JSON.stringify(reminders()) }),
+    ({ key, value }) => {
+      save(key, value)
+    }
+  )
 
   const background = createMemo(() =>
     resolveHomeBackground(settings(), {
@@ -693,13 +691,14 @@ export function HomeView(props: HomeViewProps) {
   }
   // The picked color is a runtime value, not a token, so it reaches CSS as a custom property.
   const [homeRoot, setHomeRoot] = createSignal<HTMLDivElement>()
-  createEffect(() => {
-    const element = homeRoot()
-    const color = customColor()
-    if (!element) return
-    if (color) element.style.setProperty('--home-custom-color', color)
-    else element.style.removeProperty('--home-custom-color')
-  })
+  createEffect(
+    () => ({ element: homeRoot(), color: customColor() }),
+    ({ element, color }) => {
+      if (!element) return
+      if (color) element.style.setProperty('--home-custom-color', color)
+      else element.style.removeProperty('--home-custom-color')
+    }
+  )
   // A dark custom color reads like a scene: the header switches to the light scrim foreground.
   const onScene = () => {
     const bg = background()
@@ -826,21 +825,24 @@ export function HomeView(props: HomeViewProps) {
     const keys = new Set([...Object.keys(current), ...Object.keys(next)]) as Set<HomeWidgetId>
     if ([...keys].some((key) => current[key] !== next[key])) setAllocation(next)
   }
-  onMount(() => {
-    const observer = new ResizeObserver(() => measure())
-    createEffect(() => {
+  let observer: ResizeObserver | undefined
+  onCleanup(() => observer?.disconnect())
+  createEffect(
+    () => {
       // Re-measure when what Home shows changes: data, widgets, layout, Focus, width.
       void [props.data, props.loading, settings(), focusMode(), wide(), reminders(), answered()]
-      observer.disconnect()
-      const root = grid()
+      return grid()
+    },
+    (root) => {
+      const resizes = (observer ??= new ResizeObserver(() => measure()))
+      resizes.disconnect()
       queueMicrotask(() => {
         if (!root) return
-        for (const column of root.querySelectorAll('[data-home-column]')) observer.observe(column)
+        for (const column of root.querySelectorAll('[data-home-column]')) resizes.observe(column)
         measure()
       })
-    })
-    onCleanup(() => observer.disconnect())
-  })
+    }
+  )
 
   const visible = (id: HomeWidgetId) => (wide() ? (allocation()[id] ?? DEFAULT_ROWS) : DEFAULT_ROWS)
   /** A header link names its surface, plus how many items Home could not show. */
@@ -1031,7 +1033,7 @@ export function HomeView(props: HomeViewProps) {
                     variant="ghost"
                     size="icon-2xs"
                     aria-label="Bars"
-                    aria-pressed={settings().usageView === 'bars'}
+                    aria-pressed={settings().usageView === 'bars' ? 'true' : 'false'}
                     tooltip="Bars"
                     onClick={() => update({ ...settings(), usageView: 'bars' })}
                   >
@@ -1041,7 +1043,7 @@ export function HomeView(props: HomeViewProps) {
                     variant="ghost"
                     size="icon-2xs"
                     aria-label="Rings"
-                    aria-pressed={settings().usageView === 'gauges'}
+                    aria-pressed={settings().usageView === 'gauges' ? 'true' : 'false'}
                     tooltip="Rings"
                     onClick={() => update({ ...settings(), usageView: 'gauges' })}
                   >
@@ -1309,7 +1311,7 @@ export function HomeView(props: HomeViewProps) {
           variant="ghost"
           size="icon-sm"
           aria-label={focusMode() ? 'Show widgets' : 'Focus'}
-          aria-pressed={focusMode()}
+          aria-pressed={focusMode() ? 'true' : 'false'}
           tooltip={focusMode() ? 'Show widgets' : 'Focus'}
           onClick={() => setFocusMode((value) => !value)}
         >
@@ -1434,7 +1436,7 @@ export function HomeView(props: HomeViewProps) {
       </div>
 
       <Show when={customizing()}>
-        <Suspense>
+        <Loading>
           <HomeCustomizeSheet
             open={customizing()}
             onOpenChange={setCustomizing}
@@ -1445,7 +1447,7 @@ export function HomeView(props: HomeViewProps) {
             uploadUrl={uploadUrl()}
             onUploaded={() => void loadUpload()}
           />
-        </Suspense>
+        </Loading>
       </Show>
     </div>
   )

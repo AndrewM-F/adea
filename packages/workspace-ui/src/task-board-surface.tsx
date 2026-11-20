@@ -1,5 +1,6 @@
-import { createSignal, onMount, Show, type ComponentProps } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+import { createSignal, onSettled, Show } from 'solid-js'
+import { type ComponentProps } from '@solidjs/web'
+import { Dynamic } from '@solidjs/web'
 
 import { createLazyModule } from './lazy-module'
 import type { TaskBoard } from './task-board'
@@ -17,11 +18,14 @@ const taskBoardModule = createLazyModule(() =>
  * URL and drafts are persisted) rather than importing again in place.
  */
 export function TaskBoardSurface(props: ComponentProps<typeof TaskBoard>) {
-  const [board, setBoard] = createSignal<typeof TaskBoard | undefined>(taskBoardModule.current())
+  // A function argument is a compute, so the component is returned from one.
+  const [board, setBoard] = createSignal<typeof TaskBoard | undefined>(() =>
+    taskBoardModule.current()
+  )
   const [failure, setFailure] = createSignal<{ error: unknown } | undefined>()
   // Browser-only, like the other deferred surfaces: a server render never
   // starts the import.
-  onMount(() => {
+  onSettled(() => {
     if (board()) return
     taskBoardModule.load().then(
       (component) => setBoard(() => component),

@@ -1,7 +1,7 @@
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, onMount, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 
 import type { LoginItemService, LoginItemStatus } from './platform'
 
@@ -13,7 +13,7 @@ export function LoginItemSetting(props: { service: LoginItemService }) {
   const [status, setStatus] = createSignal<LoginItemStatus | undefined>()
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
-  onMount(() => {
+  onSettled(() => {
     void props.service.status().then(setStatus, () => setStatus(undefined))
   })
   const change = async (enabled: boolean) => {

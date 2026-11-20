@@ -9,7 +9,7 @@ import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal, For } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
 

@@ -2,7 +2,7 @@ import './harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { LeadTurnControls } from '../../../../packages/workspace-ui/src/lead-turn-controls'
 
 // Scripted product reads isolate mounted Solid reactivity; no runtime/provider claim.

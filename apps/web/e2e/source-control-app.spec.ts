@@ -1020,8 +1020,13 @@ test.describe('source control app', () => {
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(dialog).toBeVisible()
     // Opening the dialog checks every provider; the disconnected GitLab
-    // check reports its refusal as an error toast.
-    const toast = page.getByRole('status').filter({ hasText: 'GitLab:' }).first()
+    // check reports its refusal as an error toast. The card itself carries no
+    // live role (the stack announces through shared live regions), so it is
+    // found in the toast stack.
+    const toast = page
+      .locator('[data-slot="toast-region"] li')
+      .filter({ hasText: 'GitLab:' })
+      .first()
     await page.getByRole('button', { name: 'Check GitLab again' }).click()
     await expect(toast).toBeVisible()
     // The toast layer outranks the dialog layer on the named overlay scale:

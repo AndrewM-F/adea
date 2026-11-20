@@ -1,4 +1,5 @@
-import { onMount, type Component, type JSX } from 'solid-js'
+import { onSettled, type Component } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import lazyComponent from '../components/lazy-component'
 
@@ -20,7 +21,7 @@ export function workspaceMount(loading: () => JSX.Element): Component {
     : __ADEA_DESKTOP_COMPONENTS__
       ? loading
       : () => {
-          onMount(() => window.location.replace('/today'))
+          onSettled(() => window.location.replace('/today'))
           return loading()
         }
 }

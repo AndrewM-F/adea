@@ -10,8 +10,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { HistoryPane } = await import('../src/history/history-pane')
 const { AllSessionsResults } = await import('../src/history/all-sessions-results')
 const { createTranscriptAccumulator } = await import('../src/chat/model/transcript')
@@ -53,18 +53,22 @@ test('a streamed reply keeps the other turn rows and the expanded prompt', () =>
     () => <HistoryPane status="ready" events={events()} runs={[]} runActive />,
     host
   )
+  flush()
   const rows = () => [...host.querySelectorAll('li')]
   expect(rows()).toHaveLength(2)
   const [latest, older] = rows()
   latest!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+  flush()
   expect(latest!.querySelector('button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('true')
 
   setEvents((current) => [...current, eventOf(4, 'tool.completed', 'bash')])
+  flush()
   // Nothing in the window changed what either row shows.
   expect(rows()[0] === latest).toBe(true)
   expect(rows()[1] === older).toBe(true)
 
   setEvents((current) => [...current, eventOf(5, 'turn.result', 'second reply')])
+  flush()
   expect(rows()[1] === older).toBe(true)
   expect(rows()[0]!.textContent).toContain('second reply')
   expect(rows()[0]!.querySelector('button[aria-expanded]')!.getAttribute('aria-expanded')).toBe(
@@ -82,13 +86,16 @@ test('a streamed event keeps the search result rows', () => {
   const host = document.createElement('div')
   document.body.append(host)
   const dispose = render(() => <HistoryPane status="ready" events={events()} runs={[]} />, host)
+  flush()
   const input = host.querySelector<HTMLInputElement>('input')!
   input.value = 'needle'
   input.dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
   const results = () => [...host.querySelectorAll('li')]
   expect(results()).toHaveLength(2)
   const before = results()
   setEvents((current) => [...current, eventOf(3, 'session.status', 'idle')])
+  flush()
   expect(results()).toHaveLength(before.length)
   expect(results()[0] === before[0]!).toBe(true)
   dispose()
@@ -150,16 +157,20 @@ test('a streamed event in a session keeps its open resume confirmation', () => {
     ),
     host
   )
+  flush()
   host.querySelector<HTMLButtonElement>('button[aria-label="Resume Bound session"]')!.click()
+  flush()
   const confirmation = host.querySelector('[role="group"]')
   expect(confirmation).not.toBeNull()
   const resume = [...confirmation!.querySelectorAll('button')].find(
     (button) => button.textContent === 'Resume'
   )!
   resume.click()
+  flush()
   expect(resume.textContent).toBe('Resuming')
 
   setLive((current) => [...current, eventOf(2, 'turn.user_input', 'live prompt')])
+  flush()
   expect(host.textContent).toContain('live prompt')
   expect(host.querySelector('[role="group"]') === confirmation).toBe(true)
   expect(resume.textContent).toBe('Resuming')

@@ -3,7 +3,8 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from '@adea-ai/ui/components/ui/resizable'
-import { Show, createSignal, onCleanup, type JSX } from 'solid-js'
+import { Show, createSignal, onCleanup } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 /** Where the Projects / Files split is kept, as the top half's share of the sidebar. */
 /** v2: v1 could hold the smallest share the group settled on while it had no height. */
@@ -68,16 +69,18 @@ export function SidebarSplit(props: {
   const choose = (event: Event) => {
     if ((event.target as Element | null)?.closest('[data-corvu-resizable-handle]')) chosen = true
   }
-  const observe = (element: HTMLDivElement) => {
+  // Returns what lets go of the frame. Solid 2 refuses cleanup registered inside a ref callback,
+  // so the branch that renders the frame registers it.
+  const observe = (element: HTMLDivElement): (() => void) => {
     element.addEventListener('pointerdown', choose)
     element.addEventListener('keydown', choose)
-    onCleanup(() => {
+    const unlisten = () => {
       element.removeEventListener('pointerdown', choose)
       element.removeEventListener('keydown', choose)
-    })
+    }
     if (typeof ResizeObserver === 'undefined') {
       setMeasured(true)
-      return
+      return unlisten
     }
     const observer = new ResizeObserver(() => {
       if (element.clientHeight > 0) {
@@ -86,7 +89,10 @@ export function SidebarSplit(props: {
       } else setUnsized(true)
     })
     observer.observe(element)
-    onCleanup(() => observer.disconnect())
+    return () => {
+      unlisten()
+      observer.disconnect()
+    }
   }
   return (
     <Show
@@ -99,45 +105,55 @@ export function SidebarSplit(props: {
         </div>
       }
     >
-      {(bottom) => (
-        <div class="dev-sidebar-split" data-split="" ref={observe}>
-          <Show
-            when={measured()}
-            fallback={
-              <Show when={unsized()}>
-                <div class="dev-sidebar-split__section" data-sidebar-section="projects">
-                  {props.top}
-                </div>
-              </Show>
-            }
+      {(bottom) => {
+        let release: (() => void) | undefined
+        onCleanup(() => release?.())
+        return (
+          <div
+            class="dev-sidebar-split"
+            data-split=""
+            ref={(element) => {
+              release = observe(element)
+            }}
           >
-            <ResizablePanelGroup
-              orientation="vertical"
-              initialSizes={[initial, 1 - initial]}
-              onSizesChange={(sizes) => {
-                const top = sizes[0]
-                if (chosen && top !== undefined) writeSidebarSplit(clampSidebarSplit(top))
-              }}
+            <Show
+              when={measured()}
+              fallback={
+                <Show when={unsized()}>
+                  <div class="dev-sidebar-split__section" data-sidebar-section="projects">
+                    {props.top}
+                  </div>
+                </Show>
+              }
             >
-              <ResizablePanel minSize={MIN_SHARE}>
-                <div class="dev-sidebar-split__section" data-sidebar-section="projects">
-                  {props.top}
-                </div>
-              </ResizablePanel>
-              <ResizableHandle withHandle="rung" label="Resize Projects and Files" />
-              <ResizablePanel minSize={1 - MAX_SHARE}>
-                <div
-                  class="dev-sidebar-split__section"
-                  data-sidebar-section="files"
-                  id={props.bottomId}
-                >
-                  {bottom()}
-                </div>
-              </ResizablePanel>
-            </ResizablePanelGroup>
-          </Show>
-        </div>
-      )}
+              <ResizablePanelGroup
+                orientation="vertical"
+                initialSizes={[initial, 1 - initial]}
+                onSizesChange={(sizes) => {
+                  const top = sizes[0]
+                  if (chosen && top !== undefined) writeSidebarSplit(clampSidebarSplit(top))
+                }}
+              >
+                <ResizablePanel minSize={MIN_SHARE}>
+                  <div class="dev-sidebar-split__section" data-sidebar-section="projects">
+                    {props.top}
+                  </div>
+                </ResizablePanel>
+                <ResizableHandle withHandle="rung" label="Resize Projects and Files" />
+                <ResizablePanel minSize={1 - MAX_SHARE}>
+                  <div
+                    class="dev-sidebar-split__section"
+                    data-sidebar-section="files"
+                    id={props.bottomId}
+                  >
+                    {bottom()}
+                  </div>
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </Show>
+          </div>
+        )
+      }}
     </Show>
   )
 }

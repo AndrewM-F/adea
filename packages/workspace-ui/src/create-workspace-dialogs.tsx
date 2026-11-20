@@ -52,7 +52,7 @@ export function CreateWorkspaceDialog(props: {
             id="new-workspace-name"
             name="name"
             required
-            maxLength={80}
+            maxlength={80}
             autofocus
             value={name()}
             onInput={(event) => setName(event.currentTarget.value)}
@@ -108,7 +108,7 @@ export function RenameConversationDialog(props: {
             id="conversation-title"
             name="title"
             required
-            maxLength={120}
+            maxlength={120}
             autofocus
             value={props.initialTitle}
           />

@@ -51,7 +51,7 @@ const fakeClient = {
   }),
 }
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { SignInForm } = await import('../src/components/sign-in-form')
 
 // The injected loader is typed by the form's prop; the fake covers only the
@@ -88,6 +88,12 @@ function mount(loadAuthClient: Loader = loadFake) {
 
 function field(container: HTMLElement, name: string) {
   return container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+}
+
+/** Types into a field the way a person does: the value changes, then `input` fires. */
+function typeInto(input: HTMLInputElement, value: string) {
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 function submitButton(container: HTMLElement) {
@@ -149,9 +155,9 @@ describe('sign-in form submit', () => {
     const container = mount()
     modeButton(container, 'Create account').click()
     await settle()
-    field(container, 'name').value = 'Ada Person'
-    field(container, 'email').value = ' Person@Example.test '
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'name'), 'Ada Person')
+    typeInto(field(container, 'email'), ' Person@Example.test ')
+    typeInto(field(container, 'password'), 'correct-horse-1')
 
     submitButton(container).click()
     await settle()
@@ -168,8 +174,8 @@ describe('sign-in form submit', () => {
 
   test('a failure before the request releases pending and shows a message', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     normalizeFails = true
 
     submitButton(container).click()
@@ -183,8 +189,8 @@ describe('sign-in form submit', () => {
 
   test('a provider rejection is announced in the form status region', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'wrong-password-1234'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'wrong-password-1234')
     providerError = { code: 'invalid_credentials' }
 
     submitButton(container).click()
@@ -198,9 +204,9 @@ describe('sign-in form submit', () => {
     const container = mount()
     modeButton(container, 'Create account').click()
     await settle()
-    field(container, 'name').value = 'Ada Person'
-    field(container, 'email').value = 'Person@Example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'name'), 'Ada Person')
+    typeInto(field(container, 'email'), 'Person@Example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
 
     submitButton(container).click()
@@ -221,8 +227,8 @@ describe('sign-in form submit', () => {
 
   test('an unverified sign-in uses the same state and can return to sign in', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_confirmed' }
 
     submitButton(container).click()
@@ -247,9 +253,9 @@ describe('sign-in form submit', () => {
     const container = mount()
     modeButton(container, 'Create account').click()
     await settle()
-    field(container, 'name').value = '  Ada Person  '
-    field(container, 'email').value = 'Person@Example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'name'), '  Ada Person  ')
+    typeInto(field(container, 'email'), 'Person@Example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
 
     submitButton(container).click()
@@ -273,9 +279,9 @@ describe('sign-in form submit', () => {
     const container = mount()
     modeButton(container, 'Create account').click()
     await settle()
-    field(container, 'name').value = 'Ada Person'
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'name'), 'Ada Person')
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'internal_server_error' }
 
     submitButton(container).click()
@@ -289,8 +295,8 @@ describe('sign-in form submit', () => {
 
   test('resend preserves normalized mixed-case email and sends no password, then reports generically', async () => {
     const container = mount()
-    field(container, 'email').value = ' Person@Example.test '
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), ' Person@Example.test ')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -306,8 +312,8 @@ describe('sign-in form submit', () => {
 
   test('resend provider failures use the same anti-enumeration response', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -324,8 +330,8 @@ describe('sign-in form submit', () => {
 
   test('resend says so when the email could not be sent, so the person retries (#247)', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -343,8 +349,8 @@ describe('sign-in form submit', () => {
 
   test('resend explains provider rate limits without exposing account state', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -360,8 +366,8 @@ describe('sign-in form submit', () => {
 
   test('a resend is single-flight and its completion cannot overwrite the edit-email flow', async () => {
     const container = mount()
-    field(container, 'email').value = 'Person@Example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'Person@Example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -393,8 +399,8 @@ describe('sign-in form submit', () => {
 
   test('changing auth mode invalidates an older credential completion', async () => {
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     let resolveSignIn!: () => void
     const signInGate = new Promise<void>((resolve) => {
@@ -427,8 +433,8 @@ describe('sign-in form submit', () => {
       })
     }
     const container = mount(delayedLoader)
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     submitButton(container).click()
     await settle()
     modeButton(container, 'Create account').click()
@@ -443,8 +449,8 @@ describe('sign-in form submit', () => {
   test('an unmounted check-email view ignores a pending resend completion', async () => {
     const initialPath = window.location.pathname
     const container = mount()
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -473,8 +479,8 @@ describe('sign-in form submit', () => {
     disposers.push(
       render(() => <SignInForm returnTo={returnTo()} loadAuthClient={loadFake} />, container)
     )
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
     providerError = { code: 'email_not_verified' }
     submitButton(container).click()
     await settle()
@@ -501,8 +507,8 @@ describe('sign-in form submit', () => {
     // The warm-up on mount also rejects; it must be handled, or bun reports an
     // unhandled rejection and fails this test.
     const container = mount(loadRejected)
-    field(container, 'email').value = 'person@example.test'
-    field(container, 'password').value = 'correct-horse-1'
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
 
     submitButton(container).click()
     await settle()

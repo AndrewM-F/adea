@@ -1,5 +1,6 @@
-import type { LucideProps } from 'lucide-solid'
-import { createRoot, type Component, type JSX } from 'solid-js'
+import type { LucideProps } from '@lucide/solid'
+import { createRoot, type Component } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 /**
  * A decorative icon drawn once and copied for every later use.

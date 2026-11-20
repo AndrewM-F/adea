@@ -9,7 +9,7 @@ import type { TaskSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { TaskBoard } = await import('../../src/task-board')
 

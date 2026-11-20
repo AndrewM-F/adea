@@ -3,7 +3,7 @@
 // readers when `ready` settles; otherwise a pane that rendered "runtime unavailable" stays that
 // way until an unrelated view change.
 import { expect, test } from 'bun:test'
-import { createEffect, createRoot } from 'solid-js'
+import { createEffect, createRoot, flush } from 'solid-js'
 
 import type { DevRuntimeService } from '../src/platform'
 import { createSharedDevUtilityOwner } from '../src/utility-owner'
@@ -51,11 +51,18 @@ function observe(runtime: DevRuntimeService) {
   createRoot((d) => {
     dispose = d
     const owner = createSharedDevUtilityOwner(runtime)
-    createEffect(() => {
-      const context = owner.context()
-      seen.push({ status: context.runtime.state().status, revision: context.revision })
-    })
+    createEffect(
+      () => {
+        const context = owner.context()
+        return { status: context.runtime.state().status, revision: context.revision }
+      },
+      (entry) => {
+        seen.push(entry)
+      }
+    )
   })
+  // Solid 2 runs the effect's first pass when the root's work flushes.
+  flush()
   return { seen, dispose: () => dispose() }
 }
 

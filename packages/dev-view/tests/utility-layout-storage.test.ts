@@ -146,12 +146,14 @@ function waitForLayoutRevision(
 ) {
   return new Promise<void>((resolve) => {
     createRoot((dispose) => {
-      createEffect(() => {
-        if (owner.layoutLoadRevision() >= target) {
+      createEffect(
+        () => owner.layoutLoadRevision(),
+        (revision) => {
+          if (revision < target) return
           dispose()
           resolve()
         }
-      })
+      )
     })
   })
 }
@@ -162,12 +164,14 @@ function waitForLayoutState(
 ) {
   return new Promise<void>((resolve) => {
     createRoot((dispose) => {
-      createEffect(() => {
-        if (owner.layoutLoadState() === target) {
+      createEffect(
+        () => owner.layoutLoadState(),
+        (state) => {
+          if (state !== target) return
           dispose()
           resolve()
         }
-      })
+      )
     })
   })
 }
@@ -193,12 +197,15 @@ describe('lazy shared layout storage', () => {
       observed = resolve
     })
     createRoot((dispose) => {
-      createEffect(() => {
-        if (testOwner.owner.layoutLoadState() !== 'empty') return
-        testOwner.owner.setView('workspace')
-        observed()
-        dispose()
-      })
+      createEffect(
+        () => testOwner.owner.layoutLoadState(),
+        (state) => {
+          if (state !== 'empty') return
+          testOwner.owner.setView('workspace')
+          observed()
+          dispose()
+        }
+      )
     })
 
     testOwner.bind()
@@ -223,12 +230,15 @@ describe('lazy shared layout storage', () => {
     const testOwner = createOwner(storage, layoutModule, visibilityTarget)
     const sawRevision = new Promise<void>((resolve) => {
       createRoot((dispose) => {
-        createEffect(() => {
-          if (testOwner.owner.layoutLoadRevision() === 0) return
-          testOwner.owner.dispose()
-          resolve()
-          dispose()
-        })
+        createEffect(
+          () => testOwner.owner.layoutLoadRevision(),
+          (revision) => {
+            if (revision === 0) return
+            testOwner.owner.dispose()
+            resolve()
+            dispose()
+          }
+        )
       })
     })
 

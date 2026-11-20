@@ -1,6 +1,6 @@
 // Browser-side harness for the REAL dev-view terminal pane (#538 Playwright
 // lane). This module is served through the app's own Vite dev server (loaded
-// via /@fs/ so vite-plugin-solid compiles it exactly like application code)
+// via /@fs/ so @solidjs/vite-plugin compiles it exactly like application code)
 // and mounts packages/dev-view/src/terminal/terminal-pane.tsx against a
 // scripted terminal-bytes-v1 socket the spec drives through
 // window.__adeaTerminalPaneHarness. It is never imported by the Playwright
@@ -11,7 +11,7 @@
 // provides, including a close/reopen cycle that stands in for a sidecar
 // restart: the pane's transport reconnects with a fresh grant and a bumped
 // generation, exactly as it would against a restarted sidecar.
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 // Production provides canonical terminal roles through this theme stylesheet.
 import './harness.css'
 import {

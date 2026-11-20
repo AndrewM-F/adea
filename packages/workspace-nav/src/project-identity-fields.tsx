@@ -42,7 +42,7 @@ export function ProjectIdentityFields(props: {
         <Input
           id={nameId}
           value={props.name}
-          maxLength={120}
+          maxlength={120}
           autofocus={props.autofocus}
           disabled={props.disabled || props.nameDisabled}
           onInput={(event) => props.onNameChange(event.currentTarget.value)}

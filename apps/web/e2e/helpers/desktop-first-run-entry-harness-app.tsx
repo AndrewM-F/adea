@@ -1,6 +1,6 @@
 import './harness.css'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'

@@ -2,7 +2,7 @@
 // (apps/desktop/shell/src/cortana-add-on/host.ts). The shell answers for the authorized
 // workspace as its Agent HQ approver; the approver's token never reaches this window. The shell
 // offers the add-on only while it runs, so this service exists only then.
-import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
+import { createSignal, onSettled, type Accessor } from 'solid-js'
 import {
   cortanaProposalDecision,
   type CortanaMemoryProposalService,
@@ -54,7 +54,7 @@ export function useDesktopCortanaMemoryProposals(): Accessor<
     approver = next
     setService(next ? desktopCortanaMemoryProposals(next) : undefined)
   }
-  onMount(() => {
+  onSettled(() => {
     void read()
     // A hidden window skips its reads and reads once when it shows again.
     const timer = setInterval(() => {
@@ -64,10 +64,10 @@ export function useDesktopCortanaMemoryProposals(): Accessor<
       if (document.visibilityState !== 'hidden') void read()
     }
     document.addEventListener('visibilitychange', onVisibility)
-    onCleanup(() => {
+    return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
-    })
+    }
   })
   return service
 }

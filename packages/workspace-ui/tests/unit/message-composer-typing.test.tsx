@@ -4,7 +4,7 @@ import type { AgentSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 

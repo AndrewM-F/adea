@@ -1,5 +1,6 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from './platform'
+import { untrack } from 'solid-js'
 
 /** The visible workspace surface that currently owns the contextual utilities. */
 export type DevUtilityView = 'dev' | 'workspace'
@@ -146,7 +147,9 @@ export function createDevUtilityFenceSource(read: () => DevUtilityContext) {
   return {
     capture(requirement: DevUtilityFenceRequirement = 'scope'): DevUtilityFence | undefined {
       if (disposed) return undefined
-      const context = read()
+      // A fence is a point-in-time check, never a dependency: effects capture one in their apply
+      // phase and handlers check it after an await.
+      const context = untrack(read)
       if (!context.scope) return undefined
       if (
         requirement === 'session' &&
@@ -160,7 +163,7 @@ export function createDevUtilityFenceSource(read: () => DevUtilityContext) {
       return {
         context,
         key,
-        isCurrent: () => !disposed && key === identityKey(read()),
+        isCurrent: () => !disposed && key === identityKey(untrack(read)),
       }
     },
     dispose(): void {

@@ -6,7 +6,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const { OCTY_FACE_SRC } = await import('@adea-ai/app-ui/lib/octy')
 const {
   AGENT_AVATARS_STORAGE_KEY,
@@ -26,6 +27,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   setAgentAvatar('agent-1', '')
   setAgentAvatar('lead', '')
+  flush()
 })
 
 afterAll(async () => {
@@ -42,11 +44,13 @@ describe('agent avatars', () => {
   test('an upload wins over the stored reference and the default, and removing it restores them', () => {
     setAgentAvatar('lead', PHOTO)
     setAgentAvatar('agent-1', PHOTO)
+    flush()
     expect(agentAvatarSrc({ id: 'lead', isWorkspaceLead: true })).toBe(PHOTO)
     expect(agentAvatarSrc({ id: 'agent-1', avatarRef: 'https://example.test/a.png' })).toBe(PHOTO)
     expect(readAgentAvatars()).toEqual({ lead: PHOTO, 'agent-1': PHOTO })
     setAgentAvatar('lead', '')
     setAgentAvatar('agent-1', '')
+    flush()
     expect(uploadedAgentAvatar('agent-1')).toBe('')
     expect(agentAvatarSrc({ id: 'lead', isWorkspaceLead: true })).toBe(OCTY_FACE_SRC)
     expect(agentAvatarSrc({ id: 'agent-1', avatarRef: 'https://example.test/a.png' })).toBe(

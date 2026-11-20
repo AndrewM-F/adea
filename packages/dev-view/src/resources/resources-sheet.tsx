@@ -14,7 +14,7 @@
  * composition renders the same SheetContent shape with a loading body, and
  * the loaded pane swaps in its full chrome.
  */
-import { Suspense, lazy } from 'solid-js'
+import { Loading, lazy } from 'solid-js'
 import {
   Sheet,
   SheetBody,
@@ -100,7 +100,7 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
         if (!open) props.onClose()
       }}
     >
-      <Suspense fallback={<ResourcesSheetPending restoreFocusTo={props.restoreFocusTo} />}>
+      <Loading fallback={<ResourcesSheetPending restoreFocusTo={props.restoreFocusTo} />}>
         <ResourcesPane
           runtime={props.runtime ?? unavailableRuntime}
           restoreFocusTo={props.restoreFocusTo}
@@ -116,7 +116,7 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
               }
             : {})}
         />
-      </Suspense>
+      </Loading>
     </Sheet>
   )
 }

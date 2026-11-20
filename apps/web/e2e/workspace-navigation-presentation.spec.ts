@@ -307,7 +307,8 @@ test('the embedded source-control app sends its notices to the frame stack, not 
   // had one of its own. The frame's default stack is the only notification region on the page.
   await expect(page.getByText('Source control needs the ADEA desktop runtime')).toHaveCount(0)
   await expect(page.locator('.dev-scm').first()).toBeVisible()
-  await expect(page.locator('[aria-label^="Notifications ("]')).toHaveCount(1)
+  // Every stack is in the page from mount; it is named (and a landmark) only while it holds a toast.
+  await expect(page.locator('[data-slot="toast-region"]')).toHaveCount(1)
 })
 
 // This suite exercises explicitly enabled optional views in an existing profile.

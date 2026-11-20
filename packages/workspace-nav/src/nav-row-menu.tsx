@@ -27,9 +27,9 @@ import {
   Share2,
   SquareTerminal,
   Trash2,
-} from 'lucide-solid'
-import { For, onMount, Show, untrack, type Component, type JSX } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+} from '@lucide/solid'
+import { For, onSettled, Show, untrack, type Component } from 'solid-js'
+import { Dynamic, type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId } from './adapters'
 import { RowActionPlaceholder, type RowActions } from './row-actions'
@@ -98,20 +98,29 @@ export function NavRowMenu(props: NavRowMenuProps) {
         </RowActionPlaceholder>
       }
     >
-      <RowMenu {...props} openOnMount={rowActions.takePress('menu')} />
+      {(_mounted) => {
+        // Taken once as the menu mounts: `takePress` is true only on its first call.
+        const openOnMount = rowActions.takePress('menu')
+        return <RowMenu {...props} openOnMount={openOnMount} />
+      }}
     </Show>
   )
 }
 
 function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
-  onMount(() => {
+  onSettled(() => {
     if (props.openOnMount && props.onOpenChange) props.onOpenChange(true)
   })
   return (
     <DropdownMenu
       open={props.open}
       onOpenChange={props.onOpenChange}
-      defaultOpen={untrack(() => !props.onOpenChange && props.openOnMount)}
+      // Only an uncontrolled menu that should open as it mounts names `defaultOpen`; ui-sdk
+      // refuses a root given both `open` and `defaultOpen`. A default applies at mount only, so it
+      // is read once (untracked) and never changes under the open menu.
+      defaultOpen={untrack(() => !props.onOpenChange && props.openOnMount) || undefined}
+      placement="bottom-end"
+      gutter={4}
     >
       <DropdownMenuTrigger
         as={ActionButton}
@@ -123,12 +132,14 @@ function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
       >
         <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
+      {/* The menu opens in the top layer but stays inside the row in the DOM, so the tree would
+          take a click or a key in it as the row's own. `data-tree-keyboard-stop` is the tree's
+          marker for content that handles its own input: a menu item acts, the row does not. */}
       <DropdownMenuContent
         hideArrow
-        placement="bottom-end"
-        gutter={4}
         portalMount={props.portalMount}
-        class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
+        data-tree-keyboard-stop=""
+        class="max-h-(--available-height) overflow-x-hidden overflow-y-auto"
       >
         <NavMenuItems
           items={props.items}

@@ -3,7 +3,7 @@
 // transcript, when one is mounted, scrolls to the event and marks it. A host
 // without a transcript (Dev, where the center is the terminal) has no consumer,
 // and the pane then reveals the event in its own Turns list instead.
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
 type EventRevealRequest = Readonly<{
   token: number
@@ -11,7 +11,7 @@ type EventRevealRequest = Readonly<{
   eventId: string
 }>
 
-const [request, setRequest] = createSignal<EventRevealRequest | undefined>()
+const [request, setRequest] = createCurrentSignal<EventRevealRequest | undefined>()
 let nextToken = 0
 let consumers = 0
 

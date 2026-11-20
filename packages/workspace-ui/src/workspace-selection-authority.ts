@@ -23,3 +23,10 @@ export function isWorkspaceSelectionAuthorityCurrent(
 ): boolean {
   return authority.workspaceId === workspaceId && authority.epoch === currentEpoch(workspaceId)
 }
+
+/** Writes the selected project and channel (from effect applies and handlers). */
+export function setStoreSelection(projectId: string | null, channelId: string | null): void {
+  const store = workspaceStore.getState()
+  store.setSelectedProjectId(projectId)
+  store.setSelectedChannelId(channelId)
+}

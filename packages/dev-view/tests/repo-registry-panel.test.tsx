@@ -21,7 +21,7 @@ mock.module('@adea-ai/ui/components/ui/toast', () => ({
   toast: { error: shown, warning: shown, info: shown, success: shown, dismiss: () => undefined },
 }))
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { RepoRegistryPanel } = await import('../src/sidebar/repo-registry-panel')
 
 afterAll(async () => {

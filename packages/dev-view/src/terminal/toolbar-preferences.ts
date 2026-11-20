@@ -2,7 +2,7 @@
 // layout, and the shell a new terminal starts with. Preferences
 // are a presentation default for this device; the host still decides which
 // shells exist, and nothing here is authority over what a terminal runs.
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
 /**
  * Adea view: command blocks in the terminal, Adea's prompt chips and input
@@ -407,18 +407,17 @@ export function writeToolbarPreferences(
   }
 }
 
-const [preferences, setPreferences] = createSignal<TerminalToolbarPreferences | undefined>()
+const [preferences, setPreferences] = createCurrentSignal<TerminalToolbarPreferences | undefined>()
+let savedPreferences: TerminalToolbarPreferences | undefined
 
 /**
  * The shared device preferences. Every terminal pane reads the same signal, so
  * changing the toolbar in one pane updates the others without a reload.
  */
 export function toolbarPreferences(): TerminalToolbarPreferences {
-  const current = preferences()
-  if (current) return current
-  const loaded = readToolbarPreferences()
-  setPreferences(loaded)
-  return loaded
+  // Before the first change the saved record is read once and kept here, not written into the
+  // signal: a read can happen during render, where Solid 2 forbids writes.
+  return preferences() ?? (savedPreferences ??= readToolbarPreferences())
 }
 
 export function updateToolbarPreferences(

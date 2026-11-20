@@ -1,4 +1,5 @@
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 /**
  * The marks that identify each harness in a list. They are drawn with `currentColor`, so a mark

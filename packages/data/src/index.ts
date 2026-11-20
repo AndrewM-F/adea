@@ -2,14 +2,9 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
 import type { AgentSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
-import { workspaceStore } from '@adea-ai/state'
-import {
-  type QueryClient,
-  type QueryFunctionContext,
-  useMutation,
-  useQueryClient,
-} from '@tanstack/solid-query'
-import { useQuery } from './use-query'
+import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
+import { useMutation, useQuery } from './use-query'
+import { audienceEpochNow } from './audience-epoch'
 import {
   accountQueryKeys,
   agentQueryKeys,
@@ -35,7 +30,15 @@ import {
 export * from './query-keys'
 
 export { AgentHqQueryProvider, releaseWorkspaceCache } from './provider'
-export { useQuery } from './use-query'
+export {
+  useMutation,
+  useQueries,
+  useQuery,
+  type WorkspaceMutationResult,
+  type WorkspaceQueriesOptions,
+  type WorkspaceQueryOptions,
+  type WorkspaceQueryResult,
+} from './use-query'
 export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'
 export * from './dev-runtime'
 export { settledConversationPage } from './conversation-audience'
@@ -132,15 +135,11 @@ export const workspaceSearchQueryOptions = {
 type ConversationMutationContext = Readonly<{ audienceEpoch: number }>
 
 function conversationMutationContext(workspaceId: string): ConversationMutationContext {
-  return { audienceEpoch: workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0 }
+  return { audienceEpoch: audienceEpochNow(workspaceId) }
 }
 
 function currentConversationMutation(workspaceId: string, context?: ConversationMutationContext) {
-  return (
-    context !== undefined &&
-    context.audienceEpoch ===
-      (workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0)
-  )
+  return context !== undefined && context.audienceEpoch === audienceEpochNow(workspaceId)
 }
 
 function readStateMutationSuccess(queryClient: QueryClient, workspaceId: string) {
@@ -225,8 +224,7 @@ export const channelQueryOptions = {
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: channelQueryKeys.list(workspaceId ?? ''),
     queryFn: async (context?: QueryFunctionContext): Promise<ChannelList> => {
-      const conversationAudienceEpoch =
-        workspaceStore.getState().conversationAudienceEpochs[workspaceId!] ?? 0
+      const conversationAudienceEpoch = audienceEpochNow(workspaceId)
       const listed = await client.listChannels(workspaceId!)
       const previous = context?.client.getQueryData<ChannelList>(context.queryKey)
       const channels = shareRecords(previous, listed.map(querySnapshot))
@@ -273,8 +271,7 @@ export const messageQueryOptions = {
         ? messageQueryKeys.list(workspaceId ?? '', channelId ?? '')
         : messageQueryKeys.page(workspaceId ?? '', channelId ?? '', options),
     queryFn: async (context?: QueryFunctionContext): Promise<MessagePage> => {
-      const conversationAudienceEpoch =
-        workspaceStore.getState().conversationAudienceEpochs[workspaceId!] ?? 0
+      const conversationAudienceEpoch = audienceEpochNow(workspaceId)
       const page = await client.listMessages(workspaceId!, channelId!, options)
       const previous = context?.client.getQueryData<MessagePage>(context.queryKey)
       const messages = shareRecords(previous?.messages, page.messages)

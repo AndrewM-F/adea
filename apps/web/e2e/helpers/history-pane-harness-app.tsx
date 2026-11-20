@@ -1,7 +1,7 @@
 import './harness.css'
 import type { HarnessRun, RuntimeEvent, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 // The History pane is mounted by the utility host behind a live runtime. The
 // harness mounts the pure pane directly over one session whose title repeats

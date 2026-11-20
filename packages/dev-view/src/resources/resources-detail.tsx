@@ -4,7 +4,7 @@
  * the proven launch record; for everything else it says Adea did not start
  * it and why it is or is not stoppable.
  */
-import { ChevronLeft, ExternalLink, RotateCcw, Square, SquareTerminal } from 'lucide-solid'
+import { ChevronLeft, ExternalLink, RotateCcw, Square, SquareTerminal } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'

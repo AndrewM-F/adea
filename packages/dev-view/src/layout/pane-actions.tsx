@@ -4,8 +4,8 @@
  */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from 'lucide-solid'
-import type { JSX } from 'solid-js'
+import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
+import type { JSX } from '@solidjs/web'
 
 import { chordCaps } from '../shortcuts'
 
@@ -56,7 +56,7 @@ function PaneAction(props: {
       tooltipShortcut={caps()}
       aria-label={props.label}
       aria-keyshortcuts={ariaKeys(caps())}
-      aria-pressed={props.pressed}
+      aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
       disabled={props.disabled}
       data-pane-action={props.shortcut}
       onClick={() => props.onClick()}

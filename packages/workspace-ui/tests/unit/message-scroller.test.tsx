@@ -3,8 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal, For } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush, For } = await import('solid-js')
 const { MessageScroller: SharedMessageScroller } =
   await import('@adea-ai/ui/components/composites/message-scroller')
 const { MessageScroller } = await import('../../../ui/src/components/message-scroller')
@@ -31,6 +31,7 @@ function transcriptBuilds(Scroller: typeof MessageScroller) {
     root
   )
   setRows(['a', 'b', 'c'])
+  flush()
   const result = { builds, shown: root.querySelectorAll('[data-row]').length }
   dispose()
   root.remove()

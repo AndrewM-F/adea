@@ -7,10 +7,12 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { delegateEvents, render } = await import('solid-js/web')
+const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click'])
 const { FirstRunOnboarding } = await import('../src/chat/onboarding/first-run-onboarding')
 const { gitButlerOfferOpen, holdGitButlerOfferOpen } = await import('../src/gitbutler/offer-open')
+// Solid 2 applies writes in a batch; the hold and its release are read once applied.
+const { flush: applyWrites } = await import('solid-js')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -71,11 +73,13 @@ describe('first-run harness picker', () => {
 
   test('waits while the GitButler offer is open, then opens once it closes', async () => {
     const release = holdGitButlerOfferOpen()
+    applyWrites()
     expect(gitButlerOfferOpen()).toBe(true)
     mount()
     await flush()
     expect(pickerOpen()).toBe(false)
     release()
+    applyWrites()
     await flush()
     expect(gitButlerOfferOpen()).toBe(false)
     expect(pickerOpen()).toBe(true)
@@ -95,6 +99,7 @@ describe('first-run harness picker', () => {
     const release = holdGitButlerOfferOpen()
     release()
     release()
+    applyWrites()
     await flush()
     expect(gitButlerOfferOpen()).toBe(false)
     expect(pickerOpen()).toBe(false)

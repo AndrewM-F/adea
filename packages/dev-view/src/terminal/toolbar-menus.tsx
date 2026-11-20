@@ -4,8 +4,9 @@
 // host reported; picking an agent types its command at the prompt. Claude Code,
 // Codex and Pi, when not installed here, follow with Install, and More harnesses
 // opens the install picker with the rest.
-import { SquareTerminal } from 'lucide-solid'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { SquareTerminal } from '@lucide/solid'
+import { createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { HarnessMark } from '../harness-mark'
 import {
@@ -79,7 +80,7 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
   const label = () => (props.shell ? `${props.shell}. Launch an agent` : 'Launch an agent')
   return (
     <>
-      <DropdownMenu open={open()} onOpenChange={setOpen}>
+      <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start">
         <DropdownMenuTrigger
           as={ActionButton}
           type="button"
@@ -93,7 +94,7 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
         >
           <SquareTerminal aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow placement="top-start">
+        <DropdownMenuContent hideArrow>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
             <Show

@@ -13,7 +13,7 @@ import type {
   UsageReport,
   UsageTokenCounts,
 } from '@adea-ai/types/dev-runtime'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { UsageApp } from '../../../../packages/dev-view/src/usage-app/app'
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'

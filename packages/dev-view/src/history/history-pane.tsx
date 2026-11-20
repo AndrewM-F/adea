@@ -5,8 +5,9 @@
  * canonical event log the caller read; the pane keeps no index and no copy.
  */
 import type { HarnessRun, RuntimeEvent, RuntimeSession } from '@adea-ai/types/dev-runtime'
-import { ChevronDown, ChevronRight, History, Search, X } from 'lucide-solid'
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js'
+import { ChevronDown, ChevronRight, History, Search, X } from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { searchConversationHistory, type ConversationSearchJump } from '../chat/search'
 import { keepEqual } from '../source-control-app/model/keep-equal'
@@ -134,7 +135,7 @@ function TurnRow(props: {
           size="icon-sm"
           tooltip={expanded() ? 'Show less' : 'Show full prompt and reply'}
           aria-label={expanded() ? 'Show less of this prompt' : 'Show full prompt and reply'}
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? 'true' : 'false'}
           aria-controls={bodyId()}
           onClick={() => props.onToggle()}
         >
@@ -209,7 +210,7 @@ function Segmented<T extends string>(props: {
             type="button"
             size="sm"
             variant={props.value === value ? 'secondary' : 'ghost'}
-            aria-pressed={props.value === value}
+            aria-pressed={props.value === value ? 'true' : 'false'}
             onClick={() => props.onChange(value)}
           >
             {text}
@@ -285,27 +286,40 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
   let highlightEnd: ReturnType<typeof setTimeout> | undefined
   // Waits for the feed of the session the host is opening: until it is ready the
   // events here belong to the session being left, so nothing is judged missing.
-  createEffect(() => {
-    const eventId = props.focusEventId
-    if (!eventId || props.status !== 'ready') return
-    const turnId = turnIdForEvent(turns(), props.events, eventId)
-    // Absent from a replay that is not proven finished is not absent: wait.
-    if (turnId === undefined && props.confirmed === false) return
-    if (turnId === undefined) return props.onFocusResult?.(false)
-    setTab('turns')
-    updateQuery('')
-    setScopeOverride('session')
-    // The request is consumed once the row is shown: handing it back sooner
-    // re-runs this effect and cancels the scroll it scheduled.
-    const frame = requestAnimationFrame(() => {
-      body?.querySelector(`[id="${idPrefix}-${turnId}-row"]`)?.scrollIntoView({ block: 'center' })
-      setHighlightedTurn(turnId)
-      clearTimeout(highlightEnd)
-      highlightEnd = setTimeout(() => setHighlightedTurn(undefined), REVEAL_MS)
-      props.onFocusResult?.(true)
-    })
-    onCleanup(() => cancelAnimationFrame(frame))
-  })
+  createEffect(
+    () => {
+      const eventId = props.focusEventId
+      if (!eventId || props.status !== 'ready') return undefined
+      return {
+        turnId: turnIdForEvent(turns(), props.events, eventId),
+        confirmed: props.confirmed,
+        onFocusResult: props.onFocusResult,
+      }
+    },
+    (focus) => {
+      if (!focus) return
+      const { turnId, onFocusResult } = focus
+      // Absent from a replay that is not proven finished is not absent: wait.
+      if (turnId === undefined && focus.confirmed === false) return
+      if (turnId === undefined) {
+        onFocusResult?.(false)
+        return
+      }
+      setTab('turns')
+      updateQuery('')
+      setScopeOverride('session')
+      // The request is consumed once the row is shown: handing it back sooner
+      // re-runs this effect and cancels the scroll it scheduled.
+      const frame = requestAnimationFrame(() => {
+        body?.querySelector(`[id="${idPrefix}-${turnId}-row"]`)?.scrollIntoView({ block: 'center' })
+        setHighlightedTurn(turnId)
+        clearTimeout(highlightEnd)
+        highlightEnd = setTimeout(() => setHighlightedTurn(undefined), REVEAL_MS)
+        onFocusResult?.(true)
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+  )
   onCleanup(() => clearTimeout(highlightEnd))
 
   // Up and Down walk the "Go to" buttons; Enter and Space press the focused one.

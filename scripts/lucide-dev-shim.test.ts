@@ -17,12 +17,12 @@ function filesUnder(directory: string, extension: RegExp): string[] {
   return files
 }
 
-// The dev-only lucide-solid alias (apps/web/vite.config.ts) routes the bare
+// The dev-only @lucide/solid alias (apps/web/vite.config.ts) routes the bare
 // specifier to start/lucide-solid-dev-shim.mjs in dev. The shim re-exports
 // exactly the icons the client graph imports by name; a missed icon surfaces
 // as "does not provide an export named" errors in dev.
 // This boundary keeps the shim in lock-step with the sources and with the
-// installed lucide-solid version. Every workspace package is scanned (not
+// installed @lucide/solid version. Every workspace package is scanned (not
 // just the obvious UI ones) because any of them can enter the web client
 // graph — e.g. packages/audio imports Music2.
 
@@ -42,7 +42,7 @@ function runtimeLucideNames(source: string, file = 'icons.tsx'): string[] {
   return parsed.program.body.flatMap((statement) => {
     if (
       statement.type !== 'ImportDeclaration' ||
-      statement.source.value !== 'lucide-solid' ||
+      statement.source.value !== '@lucide/solid' ||
       statement.importKind === 'type'
     )
       return []
@@ -187,21 +187,21 @@ const shimPath = join(root, 'apps/web/start/lucide-solid-dev-shim.jsx')
 const shimSource = readFileSync(shimPath, 'utf8')
 const shimExports = new Map<string, string>()
 for (const [, name, file] of shimSource.matchAll(
-  /export \{ default as ([\w$]+) \} from 'lucide-solid\/icons\/([\w-]+)'/g
+  /export \{ default as ([\w$]+) \} from '@lucide\/solid\/icons\/([\w-]+)'/g
 )) {
   shimExports.set(name, file)
 }
 
-describe('lucide-solid dev shim', () => {
+describe('@lucide/solid dev shim', () => {
   test('only runtime icon imports require dev-shim exports', () => {
     expect(
       runtimeLucideNames(`
-      import type { LucideIcon } from 'lucide-solid'
+      import type { LucideIcon } from '@lucide/solid'
       import {
         ArrowUp as Up,
         type LucideIcon as Icon,
         /* a runtime icon */ ArrowDown,
-      } from 'lucide-solid'
+      } from '@lucide/solid'
     `)
     ).toEqual(['ArrowUp', 'ArrowDown'])
   })
@@ -209,13 +209,13 @@ describe('lucide-solid dev shim', () => {
   test('ignores non-import lookalikes and rejects malformed source', () => {
     expect(
       runtimeLucideNames(`
-      const text = "import { Fake } from 'lucide-solid'"
-      // import { Commented } from 'lucide-solid'
-      import { "ArrowUp" as Up } from 'lucide-solid'
+      const text = "import { Fake } from '@lucide/solid'"
+      // import { Commented } from '@lucide/solid'
+      import { "ArrowUp" as Up } from '@lucide/solid'
       import { ArrowDown } from 'other-package'
     `)
     ).toEqual(['ArrowUp'])
-    expect(() => runtimeLucideNames("import { Broken from 'lucide-solid'")).toThrow()
+    expect(() => runtimeLucideNames("import { Broken from '@lucide/solid'")).toThrow()
   })
 
   test('resolves every imported published UI entry', () => {
@@ -236,7 +236,7 @@ describe('lucide-solid dev shim', () => {
     expect(
       missing.length > 0
         ? `start/lucide-solid-dev-shim.mjs is missing exports used in dev SSR: ${missing.join(', ')}. ` +
-            `Add lines of the form "export { default as <Name> } from 'lucide-solid/icons/<kebab-file>'" ` +
+            `Add lines of the form "export { default as <Name> } from '@lucide/solid/icons/<kebab-file>'" ` +
             '(the kebab file for <Name> is the module the installed barrel re-exports it from).'
         : ''
     ).toBe('')
@@ -247,15 +247,15 @@ describe('lucide-solid dev shim', () => {
     expect(shimExports.get('ArrowUpRight')).toBe('arrow-up-right')
   })
 
-  test('every shim icon module exists in the installed lucide-solid', () => {
+  test('every shim icon module exists in the installed @lucide/solid', () => {
     const require = createRequire(shimPath)
-    const packageDir = resolve(dirname(require.resolve('lucide-solid')), '..', '..')
+    const packageDir = resolve(dirname(require.resolve('@lucide/solid')), '..', '..')
     const stale = [...shimExports].filter(
       ([, file]) => !existsSync(join(packageDir, 'dist/esm/icons', `${file}.mjs`))
     )
     expect(
       stale.length > 0
-        ? `lucide-solid no longer ships icon module(s) referenced by start/lucide-solid-dev-shim.mjs: ${stale
+        ? `@lucide/solid no longer ships icon module(s) referenced by start/lucide-solid-dev-shim.mjs: ${stale
             .map(([name, file]) => `${name} -> ${file}`)
             .join(', ')}. Regenerate the shim against the installed barrel.`
         : ''

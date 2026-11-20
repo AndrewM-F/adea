@@ -24,17 +24,14 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import {
-  createComputed,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   For,
   lazy,
-  onCleanup,
-  onMount,
+  Loading,
+  onSettled,
   Show,
-  Suspense,
   type Accessor,
 } from 'solid-js'
 
@@ -213,11 +210,9 @@ export function GroupAddressingController(props: {
   // A failed background refresh puts the query in its error state, which settledConversationPage hides.
   // The turns last read for this audience are still the best account there is, so they stay shown (with
   // their Cancel buttons) and an alert says the refresh failed. A replaced audience never shows them.
-  const [lastRead, setLastRead] = createSignal<AddressedTurnReplay>()
-  createComputed(() => {
-    const fresh = settledConversationPage(turnsQuery, props.audienceEpoch)
-    if (fresh) setLastRead(fresh)
-  })
+  const lastRead = createMemo(
+    (kept?: AddressedTurnReplay) => settledConversationPage(turnsQuery, props.audienceEpoch) ?? kept
+  )
   const page = () => {
     const fresh = settledConversationPage(turnsQuery, props.audienceEpoch)
     if (fresh) return fresh
@@ -418,24 +413,24 @@ export function GroupAddressingController(props: {
   }
 
   // A new human message supersedes live turns in the same transaction as the post: read again.
-  let seenSequence = props.latestSequence
-  createEffect(() => {
-    const latest = props.latestSequence
-    if (latest === seenSequence) return
-    seenSequence = latest
-    void turnsQuery.refetch()
-  })
+  createEffect(
+    () => props.latestSequence,
+    () => void turnsQuery.refetch(),
+    { defer: true }
+  )
   // Reconnect: re-read the committed turns and retry what never reached the server. A retried request
   // is identical, and the server answers a repeat with the turn it already holds.
   const reconnect = () => {
     void turnsQuery.refetch()
     void queue.retryTransient()
   }
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener('online', reconnect)
-    onCleanup(() => window.removeEventListener('online', reconnect))
     props.onReady(api)
-    onCleanup(() => props.onReady(undefined))
+    return () => {
+      window.removeEventListener('online', reconnect)
+      props.onReady(undefined)
+    }
   })
   return null
 }
@@ -497,7 +492,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
         Manage group
       </Button>
       <Show when={managing()}>
-        <Suspense fallback={null}>
+        <Loading fallback={null}>
           <GroupManageDialog
             audience={props.addressing.manage.audience()}
             channel={props.addressing.manage.channel()}
@@ -507,7 +502,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
             onStale={props.addressing.manage.refresh}
             open
           />
-        </Suspense>
+        </Loading>
       </Show>
     </nav>
   )
@@ -782,40 +777,69 @@ function TurnRow(props: {
   )
 }
 
+type AddressRequestRead = Readonly<{
+  loading: boolean
+  error?: unknown
+  value?: Readonly<{ epoch: number; value: ApiGroupAddressRequest | null }>
+}>
+
 /** The Agents a human message addressed, in the order the server committed them. */
 export function MessageTurns(props: {
   addressing: GroupAddressing
   messageId: string
   hasRequest?: boolean
 }) {
-  const [request, { refetch }] = createResource(
-    () =>
-      props.hasRequest && !props.addressing.unavailable()
+  // The message's address request, read beside the transcript rather than through a Loading
+  // boundary: the rows say themselves that the status is loading or could not be read.
+  // Loading from the start: a message with a request reads it as soon as it shows.
+  const [request, setRequest] = createSignal<AddressRequestRead>({ loading: true })
+  const [reads, setReads] = createSignal(0)
+  const refetch = () => setReads((count) => count + 1)
+  createEffect(
+    () => {
+      void reads()
+      return props.hasRequest && !props.addressing.unavailable()
         ? {
             messageId: props.messageId,
             epoch: props.addressing.audienceEpoch(),
             revision: props.addressing.requestRevision(),
           }
-        : false,
-    async ({ messageId, epoch }) => ({
-      epoch,
-      value: await props.addressing.readAddressRequest(messageId),
-    })
+        : undefined
+    },
+    (source) => {
+      // Without a source the last read stays, as it did when the request stopped being read.
+      if (!source) return
+      let current = true
+      setRequest((previous) => ({ loading: true, value: previous.value }))
+      props.addressing.readAddressRequest(source.messageId).then(
+        (value) => {
+          if (current) setRequest({ loading: false, value: { epoch: source.epoch, value } })
+        },
+        (error: unknown) => {
+          if (current) setRequest((previous) => ({ loading: false, error, value: previous.value }))
+        }
+      )
+      return () => {
+        current = false
+      }
+    }
   )
   const outcomes = () =>
-    !request.loading && !request.error && request()?.epoch === props.addressing.audienceEpoch()
-      ? (request()?.value?.outcomes ?? [])
+    !request().loading &&
+    !request().error &&
+    request().value?.epoch === props.addressing.audienceEpoch()
+      ? (request().value?.value?.outcomes ?? [])
       : []
   const requestStatus = (
     agentId: string
   ): 'pending' | 'not_lead' | 'admitted' | 'unknown' | undefined => {
     if (
       props.hasRequest &&
-      (request.loading ||
-        request.error ||
-        !request() ||
-        request()?.epoch !== props.addressing.audienceEpoch() ||
-        !request()?.value)
+      (request().loading ||
+        request().error ||
+        !request().value ||
+        request().value?.epoch !== props.addressing.audienceEpoch() ||
+        !request().value?.value)
     )
       return 'unknown'
     const match = outcomes().find((entry) => entry.agentId === agentId)
@@ -844,7 +868,7 @@ export function MessageTurns(props: {
         (turns().length ||
           intents().length ||
           outcomes().some((entry) => entry.status === 'unavailable') ||
-          (props.hasRequest && (request.loading || request.error)))
+          (props.hasRequest && (request().loading || request().error)))
       }
     >
       <ul
@@ -861,7 +885,11 @@ export function MessageTurns(props: {
               requestStatus={requestStatus(turn.agentId)}
               retryAdmission={() =>
                 void props.addressing
-                  .retryAdmission(props.messageId, turn.agentId, request()?.value?.requestedPayer)
+                  .retryAdmission(
+                    props.messageId,
+                    turn.agentId,
+                    request().value?.value?.requestedPayer
+                  )
                   .then(() => refetch())
               }
             />
@@ -879,14 +907,14 @@ export function MessageTurns(props: {
             </li>
           )}
         </For>
-        <Show when={props.hasRequest && request.loading}>
+        <Show when={props.hasRequest && request().loading}>
           <li>
             <Text variant="caption" tone="muted">
               Loading addressing status…
             </Text>
           </li>
         </Show>
-        <Show when={props.hasRequest && request.error}>
+        <Show when={props.hasRequest && request().error}>
           <li>
             <Text variant="caption" tone="muted">
               Addressing status could not be read.

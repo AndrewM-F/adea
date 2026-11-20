@@ -4,7 +4,7 @@ import type { ChannelSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { delegateEvents, render } = await import('solid-js/web')
+const { delegateEvents, render } = await import('@solidjs/web')
 // Solid delegates these on the document current when a module first loads; in a full run that
 // can be an earlier test file's document, so register them on this one.
 delegateEvents(['click', 'focusin', 'pointerover'])
@@ -78,17 +78,19 @@ const rowOf = (title: string) =>
   ) as HTMLElement
 const control = (label: string) =>
   document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!
-/** Mounted Kobalte menu triggers (placeholders carry no generated id). */
-const menuTriggers = () => document.querySelectorAll('[id*="dropdownmenu"][id$="-trigger"]')
+/** Mounted menu triggers (a placeholder draws the same slot, marked as a placeholder). */
+const menuTriggers = () =>
+  document.querySelectorAll('[data-slot="menu-trigger"]:not([data-row-action-placeholder])')
 const menuItem = (name: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
     item.textContent?.includes(name)
   )
 
-/** Picks a menu item the way a mouse does: Kobalte selects on the pointer's release. */
+/** Picks a menu item the way a mouse does: press, release, then the click the release makes. */
 const choose = (item: HTMLElement) => {
   for (const type of ['pointerdown', 'pointerup'])
     item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
 }
 
 /** The attributes a control shows to CSS and assistive technology, without generated ids. */
@@ -109,7 +111,7 @@ test('no row menu, tooltip or action button mounts until the row is used', async
   expect(menuTriggers()).toHaveLength(0)
   expect(document.querySelectorAll('[data-row-action-placeholder]')).toHaveLength(80)
   // Keyboard and screen-reader users still find both actions by name.
-  expect(control('Conversation options for Topic 7').getAttribute('aria-haspopup')).toBe('true')
+  expect(control('Conversation options for Topic 7').getAttribute('aria-haspopup')).toBe('menu')
   expect(control('Delete Topic 7').tagName).toBe('BUTTON')
 
   // A mouse over one row mounts that row's controls only.

@@ -2,13 +2,13 @@ import {
   createEffect,
   createMemo,
   For,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
   createSignal,
-  type JSX,
+  untrack,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { ChatConversation, ChatConversationModel, TranscriptAccumulator } from './model'
 import {
@@ -259,11 +259,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const generation = createMemo(() => props.conversation.generation)
   const lifecycle = createMemo(() => props.conversation.status)
   const projection = createMemo(() => props.conversation.projection)
+  // Both start from the conversation as it opens; the attach effect below resets them per session.
   const [transcript, setTranscript] = createSignal<TranscriptAccumulator>(
-    initialTranscript(props.conversation)
+    untrack(() => initialTranscript(props.conversation))
   )
   const [streamState, setStreamState] = createSignal<StreamState>(
-    props.connected === false ? 'disconnected' : 'idle'
+    untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
   )
   const [streamError, setStreamError] = createSignal<string | undefined>()
   const [mounted, setMounted] = createSignal(false)
@@ -282,25 +283,32 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // here asked the host for its runs on every token (and never again once the
   // window was full).
   const runCursor = createMemo(() => runStateCursor(transcript().events))
-  createEffect(() => {
-    const model = props.model
-    const runtimeSessionId = sessionId()
-    // A new turn-moving event, status or generation can change the run's state, so each one asks again.
-    void runCursor()
-    void lifecycle()
-    void generation()
-    if (!model?.runState) return setRunWaiting(false)
-    let current = true
-    onCleanup(() => {
-      current = false
-    })
-    model
-      .runState(runtimeSessionId)
-      .then((state) => {
-        if (current) setRunWaiting(state === 'awaiting_input')
-      })
-      .catch(() => undefined)
-  })
+  createEffect(
+    () => {
+      // A new turn-moving event, status or generation can change the run's state, so each one
+      // asks again.
+      void runCursor()
+      void lifecycle()
+      void generation()
+      return { model: props.model, runtimeSessionId: sessionId() }
+    },
+    ({ model, runtimeSessionId }) => {
+      if (!model?.runState) {
+        setRunWaiting(false)
+        return
+      }
+      let current = true
+      model
+        .runState(runtimeSessionId)
+        .then((state) => {
+          if (current) setRunWaiting(state === 'awaiting_input')
+        })
+        .catch(() => undefined)
+      return () => {
+        current = false
+      }
+    }
+  )
   const [handoffEpoch, setHandoffEpoch] = createSignal(0)
   const [handoffAction, setHandoffAction] = createSignal(initialHandoffActionState)
   // Earlier turns: the stream owns the history; this only mirrors whether more remain,
@@ -425,19 +433,22 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     }
   }
 
-  onMount(() => setMounted(true))
+  onSettled(() => {
+    setMounted(true)
+  })
   createEffect(
-    on(
-      () => [mounted(), sessionId(), generation(), props.model, props.autoAttach] as const,
-      ([ready]) => {
-        if (!ready) return
+    () => [mounted(), sessionId(), generation(), props.model, props.autoAttach] as const,
+    ([ready]) => {
+      if (!ready) return
+      // A point-in-time restart: what it reads is the state at this change, not a dependency.
+      untrack(() => {
         detach()
         setTranscript(initialTranscript(props.conversation))
         setStreamState(props.connected === false ? 'disconnected' : 'idle')
         setStreamError(undefined)
         if (props.autoAttach !== false) void attach()
-      }
-    )
+      })
+    }
   )
   onCleanup(detach)
 
@@ -472,9 +483,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // actions — currency against the canonical generation decides. A bare
   // `on(id)` effect cannot express this: it refires on every new object
   // even with an identical id, wiping a busy transfer mid-flight.
-  let lastHandoffSessionId = props.conversation.runtimeSessionId
-  createEffect(() => {
-    const current = sessionId()
+  let lastHandoffSessionId = untrack(() => props.conversation.runtimeSessionId)
+  createEffect(sessionId, (current) => {
     if (current === lastHandoffSessionId) return
     lastHandoffSessionId = current
     setHandoffAction(initialHandoffActionState)
@@ -683,18 +693,22 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       composer={
         <For each={[`${sessionId()}:${generation()}`]}>
           {() => {
-            const identity = { runtimeSessionId: sessionId(), generation: generation() }
-            const queuePort = props.followUps ?? props.model?.followUps
+            // Each session's bindings are made once, from the session as it is now: the list is
+            // keyed on the session, so a new one makes new bindings.
+            const identity = untrack(() => ({
+              runtimeSessionId: sessionId(),
+              generation: generation(),
+            }))
+            const queuePort = untrack(() => props.followUps ?? props.model?.followUps)
             const followUps = queuePort
               ? createFollowUpsBinding({ port: queuePort, identity })
               : undefined
             // A prompt-free `queue.updated` event in the displayed window says the host's queue
             // changed; the binding re-reads when its version is newer than the one shown.
-            createEffect(() => {
-              const version = queueVersion()
+            createEffect(queueVersion, (version) => {
               if (version !== undefined) followUps?.observeVersion(version)
             })
-            const attachmentPort = props.attachments ?? props.model?.attachments
+            const attachmentPort = untrack(() => props.attachments ?? props.model?.attachments)
             const attachments = attachmentPort
               ? createAttachmentsBinding({ port: attachmentPort, identity })
               : undefined
@@ -761,11 +775,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     >
       <For each={[`${sessionId()}:${generation()}`]}>
         {(scopeKey) => {
-          const readingIdentity = {
+          // Made once per session, from the session as it is now (the list is keyed on it).
+          const readingIdentity = untrack(() => ({
             runtimeSessionId: props.conversation.runtimeSessionId,
             generation: props.conversation.generation,
-          }
-          const restorePort = props.checkpointRestore ?? props.model?.checkpointRestore
+          }))
+          const restorePort = untrack(
+            () => props.checkpointRestore ?? props.model?.checkpointRestore
+          )
           const restorer = restorePort
             ? createCheckpointRestorer({ port: restorePort, identity: readingIdentity })
             : undefined

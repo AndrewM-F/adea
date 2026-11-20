@@ -1,6 +1,6 @@
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show } from 'solid-js'
 
 import type { ServiceCli, ServiceClisService } from './platform'
 import { ServiceRow } from './service-mark'
@@ -12,7 +12,7 @@ import { ServiceRow } from './service-mark'
  */
 export function ServiceClisSection(props: { service: ServiceClisService }) {
   const [installed, setInstalled] = createSignal<readonly ServiceCli[]>([])
-  onMount(() => {
+  onSettled(() => {
     void props.service.scan().then(setInstalled, () => setInstalled([]))
   })
   return (

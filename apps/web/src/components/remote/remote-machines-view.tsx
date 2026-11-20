@@ -1,5 +1,7 @@
-import { createResource, For, Match, Switch, type JSX } from 'solid-js'
-import { Laptop, RefreshCw } from 'lucide-solid'
+import { createAsyncResource } from '../../lib/async-resource'
+import { For, Match, Switch } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { Laptop, RefreshCw } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
@@ -22,7 +24,7 @@ const STATE: Record<RemoteMachineState, { tone: StatusTone; label: string }> = {
 
 /** The account's machines, read once per page visit. Both Today and Machines use it. */
 export function useRemoteMachines() {
-  const [machines, { refetch }] = createResource(loadRemoteMachines)
+  const [machines, { refetch }] = createAsyncResource(loadRemoteMachines)
   return { machines, refetch }
 }
 

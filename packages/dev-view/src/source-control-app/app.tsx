@@ -32,7 +32,7 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Toaster, toast } from '@adea-ai/ui/components/ui/toast'
 import { TOAST_REGION_HOTKEY } from '../shortcuts'
-import { RefreshCw, Search } from 'lucide-solid'
+import { RefreshCw, Search } from '@lucide/solid'
 import {
   For,
   Match,
@@ -41,10 +41,11 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onMount,
-  type JSX,
+  onSettled,
+  untrack,
 } from 'solid-js'
-import { Portal } from 'solid-js/web'
+import { type JSX } from '@solidjs/web'
+import { Portal } from '@solidjs/web'
 
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createScmClient, errorText } from './client'
@@ -287,13 +288,16 @@ function ConnectedApp(
   }
 ) {
   const now = props.now ?? Date.now
-  const client = createScmClient(props.runtime, props.scope)
-  const storage = createAppStorage(props.storage ?? defaultStorage(), props.scope)
+  // The client, its storage and its cache are built for the scope this app opened in, once, as
+  // they always were: the scope is read here deliberately, not followed.
+  const scope = untrack(() => props.scope)
+  const client = createScmClient(props.runtime, scope)
+  const storage = createAppStorage(props.storage ?? defaultStorage(), scope)
   const state = createSourceControlState({
     client,
     storage,
     now,
-    cacheKey: `${props.scope.accountId}:${props.scope.workspaceId}:${props.scope.runtimeNodeId}`,
+    cacheKey: `${scope.accountId}:${scope.workspaceId}:${scope.runtimeNodeId}`,
     projectNames: () => props.projectNames,
   })
   const sidebarOpen = useWorkspaceState((store) => store.mobileSidebarOpen)
@@ -326,8 +330,8 @@ function ConnectedApp(
   // Opening the dialog answers "which is it?" for every listed provider:
   // both are checked immediately, so a row reads Connected/Not connected with
   // a reason instead of an indefinite "not checked".
-  createEffect(() => {
-    if (!providersOpen()) return
+  createEffect(providersOpen, (open) => {
+    if (!open) return
     void state.checkProvider('github')
     void state.checkProvider('gitlab')
   })
@@ -347,9 +351,11 @@ function ConnectedApp(
     notify,
   }
 
-  onMount(() => {
+  // The polls are owned by this component, so they start in its body: they create their own
+  // effects and cleanups, which onSettled does not allow. Neither runs before its first interval.
+  state.startPolling()
+  onSettled(() => {
     void state.sync()
-    state.startPolling()
   })
 
   const disconnected = () => state.disconnected()
@@ -755,7 +761,7 @@ function ConnectedApp(
           Embedded (hostToaster), the host's default stack carries these instead. */}
       <Show when={!props.hostToaster}>
         <Portal>
-          <Toaster region={TOAST_REGION} position="bottom-right" hotkey={TOAST_REGION_HOTKEY} />
+          <Toaster region={TOAST_REGION} position="bottom-right" shortcut={TOAST_REGION_HOTKEY} />
         </Portal>
       </Show>
     </main>

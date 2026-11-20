@@ -1,5 +1,6 @@
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { createSignal, Show, type JSX } from 'solid-js'
+import { createSignal, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { IconEngine } from './engine'
 
@@ -10,7 +11,8 @@ let loading: Promise<void> | undefined
 
 /** Starts loading the icon set once; resolves when lookups are ready. */
 function preloadFileIcons(): Promise<void> {
-  if (engine()) return Promise.resolve()
+  // A point-in-time check from a component body, not a dependency.
+  if (untrack(engine)) return Promise.resolve()
   loading ??= import('./engine').then(
     (module) => {
       setEngine(() => module.iconEngine)

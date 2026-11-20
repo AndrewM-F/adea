@@ -1,7 +1,8 @@
 import '@adea-ai/app-ui/workspace-nav.css'
 
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
-import { paintWorkspaceAccent } from '@adea-ai/app-ui/components/workspace-accent'
+import { workspaceAccentRoles } from '@adea-ai/app-ui/components/workspace-accent'
+import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -15,7 +16,7 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { ChevronDown, FolderPlus, ListFilter } from 'lucide-solid'
+import { ChevronDown, FolderPlus, ListFilter } from '@lucide/solid'
 import {
   For,
   Show,
@@ -24,8 +25,8 @@ import {
   children as resolveChildren,
   createSignal,
   createUniqueId,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createViewAdapter, type NavMenuItemId, type ViewAdapter } from './adapters'
 import {
@@ -149,10 +150,12 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
   // focus rings follow its accent; a null accent inherits the app's.
   const theme = useOptionalTheme()
   const [host, setHost] = createSignal<HTMLElement>()
-  createEffect(() => {
-    const element = host()
-    if (element) paintWorkspaceAccent(element, workspace()?.accent ?? null, theme)
-  })
+  createEffect(
+    () => ({ element: host(), roles: workspaceAccentRoles(workspace()?.accent ?? null, theme) }),
+    ({ element, roles }) => {
+      if (element) paintAccentRoles(element, roles)
+    }
+  )
 
   return (
     <nav
@@ -182,7 +185,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             data-slot="workspace-nav-actions"
           >
             <Show when={!props.projectsOnly}>
-              <DropdownMenu>
+              <DropdownMenu placement="bottom-end" gutter={4}>
                 {/* The current grouping is visible text, not only a tooltip. */}
                 <DropdownMenuTrigger
                   as={Button}
@@ -196,12 +199,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
                   <span class="truncate">{groupLabel()}</span>
                   <ChevronDown aria-hidden="true" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  hideArrow
-                  placement="bottom-end"
-                  gutter={4}
-                  portalMount={props.portalMount}
-                >
+                <DropdownMenuContent hideArrow portalMount={props.portalMount}>
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>Group by</DropdownMenuLabel>
                     <DropdownMenuRadioGroup

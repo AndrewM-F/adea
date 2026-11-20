@@ -4,16 +4,16 @@
 // surface; the workspace itself renders through the shared
 // `WorkspaceNavigation`.
 import {
-  createComputed,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
+  Loading,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  Suspense,
 } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { createAsyncResource } from '../lib/async-resource'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -171,7 +171,7 @@ export function DesktopWorkspaceEntry(props: {
   // desktop session. `desktop_update_status` answers from (or lazily starts)
   // the same check the version dialog drives — no second update-checker — so
   // the rail dot lights before the user ever opens the dialog.
-  onMount(() => {
+  onSettled(() => {
     void invoke<{ phase: string }>('desktop_update_status')
       .then((snapshot) => noteUpdatePhase(snapshot.phase))
       .catch(() => noteUpdatePhase(undefined))
@@ -246,7 +246,7 @@ export function DesktopWorkspaceEntry(props: {
     requestedHarness: 'codex',
   })
 
-  createEffect(() => {
+  onSettled(() => {
     void runtime
       .getUserVersion()
       .then((version) => setAppVersion(version))
@@ -381,18 +381,18 @@ export function DesktopWorkspaceEntry(props: {
 
   // Startup and the shell event subscriptions run once per mount. (An effect's
   // return value is not a cleanup in Solid: the listeners used to outlive it.)
-  onMount(() => {
+  onSettled(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
     let unlistenRefused: (() => void) | undefined
-    onCleanup(() => {
+    const cleanup = () => {
       disposed = true
       unlisten?.()
       unlistenSettings?.()
       unlistenRefused?.()
       signInWait.settle()
-    })
+    }
 
     const startupRequestIsCurrent = workspaceRequestGuard.begin()
     const startupIsCurrent = () => !disposed && !authCallbackObserved && startupRequestIsCurrent()
@@ -452,13 +452,16 @@ export function DesktopWorkspaceEntry(props: {
       if (disposed) return dispose()
       unlistenRefused = dispose
     })
+    return cleanup
   })
 
-  createEffect(() => {
-    const workspace = activeWorkspace()
-    if (!workspace) return
-    void localContentAuthority.authorizeWorkspace(workspace.id).catch(() => undefined)
-  })
+  createEffect(
+    () => activeWorkspace()?.id,
+    (workspaceId) => {
+      if (!workspaceId) return
+      void localContentAuthority.authorizeWorkspace(workspaceId).catch(() => undefined)
+    }
+  )
 
   // Stable identity: every reactive reader must get the same client for a
   // given session/workspace — creating one per call means each accessor read
@@ -717,8 +720,9 @@ function DesktopWorkspace(props: {
   // Without an Adea account the workspace's conversations live on this machine: its own store and
   // its own Pi host serve the Agent view, so nothing here waits on a sign-in. A signed-in session
   // keeps using Adea's workspace. Registered while the component is built, so the surfaces below
-  // find the machine's port the first time they connect.
-  createComputed(() => {
+  // find the machine's port the first time they connect (a memo computes when it is created; an
+  // effect would only apply once the surfaces had already connected).
+  createMemo(() => {
     const client = props.client
     const workspaceId = props.activeWorkspace.id
     if (signedIn()) {
@@ -738,12 +742,12 @@ function DesktopWorkspace(props: {
     | (RemoteChildSelection & Readonly<{ kind: 'remote-child' }>)
     | (AgentSessionSelection & Readonly<{ kind: 'agent-session' }>)
   >()
-  createEffect(() => {
-    void props.activeWorkspace.id
-    void props.session?.sessionId
-    void props.accountPrincipalId()
-    setRemoteDevSelection(undefined)
-  })
+  createEffect(
+    () => [props.activeWorkspace.id, props.session?.sessionId, props.accountPrincipalId()],
+    () => {
+      setRemoteDevSelection(undefined)
+    }
+  )
   const devRuntime = createDesktopDevRuntimeService({
     scopeSelection: props.devScope.ensure(props.devScopeWorkspaceId),
     retrySelection: () => props.devScope.select(props.devScopeWorkspaceId),
@@ -791,7 +795,7 @@ function DesktopWorkspace(props: {
   // The chat model is Dev's alone: it loads with the session chat (once the workspace is idle, or
   // when Dev first shows a chat), not with the workspace.
   const [chatModelWanted, setChatModelWanted] = createSignal(false)
-  const [chatModelHost] = createResource(chatModelWanted, () =>
+  const [chatModelHost] = createAsyncResource(chatModelWanted, () =>
     import('../lib/desktop-chat-host').then(({ createDesktopChatModelHost }) =>
       createDesktopChatModelHost(devRuntime, {
         initialModel: async () => {
@@ -838,13 +842,23 @@ function DesktopWorkspace(props: {
   }
   // A Dev link that names a lead's or child's session (a reload, or a link opened from elsewhere)
   // shows that session too, instead of Dev's project picker.
-  onMount(() => {
+  onSettled(() => {
     const linked = linkedAgentSessionId(window.location.href)
     if (linked) void openAgentSession(linked).catch(() => undefined)
   })
-  const chatModel = () => {
-    if (!chatModelWanted()) setChatModelWanted(true)
-    return chatModelHost()
+  // Dev asks for the chat model by showing a chat: wanting it starts the load once it is shown.
+  const WithChatModel = (gate: {
+    fallback?: JSX.Element
+    children: (modelHost: DesktopChatModelHost) => JSX.Element
+  }) => {
+    onSettled(() => {
+      setChatModelWanted(true)
+    })
+    return (
+      <Show when={chatModelHost()} fallback={gate.fallback}>
+        {(modelHost) => gate.children(modelHost())}
+      </Show>
+    )
   }
   const chatHost = (modelHost: DesktopChatModelHost): DevSessionChatHost => ({
     client: props.client,
@@ -860,14 +874,14 @@ function DesktopWorkspace(props: {
   // Dictation exists only where the shell can recognize speech on this device; until it answers,
   // and on a shell that cannot, there is no provider and the app says dictation is not available.
   const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
-  onMount(() => void loadDesktopTranscriptionProvider().then(setTranscription))
+  onSettled(() => void loadDesktopTranscriptionProvider().then(setTranscription))
   // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
   // opening Dev does not wait on it.
   const prefetchDevChat = () => {
     prefetchDevSessionChat()
     setChatModelWanted(true)
   }
-  onMount(() => {
+  onSettled(() => {
     if (typeof requestIdleCallback === 'function')
       requestIdleCallback(prefetchDevChat, { timeout: 5_000 })
     else setTimeout(prefetchDevChat, 2_000)
@@ -946,7 +960,7 @@ function DesktopWorkspace(props: {
           const selection = remoteDevSelection()
           if (!selection) return undefined
           return (
-            <Suspense>
+            <Loading>
               {selection.kind === 'agent-session' ? (
                 <AgentSessionDevView
                   runtime={devRuntime}
@@ -960,7 +974,7 @@ function DesktopWorkspace(props: {
                   onClose={() => setRemoteDevSelection(undefined)}
                 />
               )}
-            </Suspense>
+            </Loading>
           )
         }}
         devSessionChat={{
@@ -976,11 +990,11 @@ function DesktopWorkspace(props: {
               })
             ),
           renderSessionChat: (target) => (
-            <Suspense>
-              <Show when={chatModel()}>
+            <Loading>
+              <WithChatModel>
                 {(modelHost) => (
                   <DevSessionChat
-                    {...chatHost(modelHost())}
+                    {...chatHost(modelHost)}
                     target={target}
                     onShowTerminal={() => {
                       if (!isCurrentSelectionAuthority(mountedAuthority)) return
@@ -995,15 +1009,15 @@ function DesktopWorkspace(props: {
                     }}
                   />
                 )}
-              </Show>
-            </Suspense>
+              </WithChatModel>
+            </Loading>
           ),
           renderFirstRun: (context) => (
-            <Suspense fallback={context.fallback}>
-              <Show when={chatModel()} fallback={context.fallback}>
+            <Loading fallback={context.fallback}>
+              <WithChatModel fallback={context.fallback}>
                 {(modelHost) => (
                   <DevFirstRun
-                    {...chatHost(modelHost())}
+                    {...chatHost(modelHost)}
                     fallback={context.fallback}
                     onAddProject={context.onAddProject}
                     onNewSession={context.onNewSession}
@@ -1019,8 +1033,8 @@ function DesktopWorkspace(props: {
                     }}
                   />
                 )}
-              </Show>
-            </Suspense>
+              </WithChatModel>
+            </Loading>
           ),
         }}
         client={props.client}
@@ -1078,7 +1092,11 @@ export function DesktopStartSurface(props: {
   const recoverable = () => props.status === 'offline' || props.status === 'failed'
   return (
     <main class="auth-shell">
-      <section class="auth-panel" aria-labelledby="desktop-title" aria-busy={props.busy}>
+      <section
+        class="auth-panel"
+        aria-labelledby="desktop-title"
+        aria-busy={props.busy ? 'true' : 'false'}
+      >
         <p class="auth-eyebrow">ADEA desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-title">
           Your workspace, ready when you are.

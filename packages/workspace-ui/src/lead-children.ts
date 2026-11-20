@@ -21,10 +21,12 @@ export function useLeadChildren(input: {
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
   let epoch = 0
-  const refresh = async () => {
+  // The effect passes the ids its compute read; a poll or a handler reads the current ones.
+  const refresh = async (
+    ids: readonly [string | undefined, string | undefined] = [input.workspaceId(), input.intentId()]
+  ) => {
     const current = ++epoch
-    const workspaceId = input.workspaceId()
-    const intentId = input.intentId()
+    const [workspaceId, intentId] = ids
     if (!workspaceId || !intentId) return
     try {
       const response = await input.client.getLeadTurnChildren(workspaceId, intentId, {
@@ -39,19 +41,23 @@ export function useLeadChildren(input: {
         })
     }
   }
-  createEffect(() => {
-    void input.workspaceId()
-    void input.intentId()
-    setRead(null)
-    setPending(new Set<string>())
-    setNotice(null)
-    void refresh()
-  })
-  createEffect(() => {
-    if (!input.live() || !input.intentId()) return
-    const timer = setInterval(() => void refresh(), 5_000)
-    onCleanup(() => clearInterval(timer))
-  })
+  createEffect(
+    () => [input.workspaceId(), input.intentId()] as const,
+    (ids) => {
+      setRead(null)
+      setPending(new Set<string>())
+      setNotice(null)
+      void refresh(ids)
+    }
+  )
+  createEffect(
+    () => input.live() && Boolean(input.intentId()),
+    (polling) => {
+      if (!polling) return
+      const timer = setInterval(() => void refresh(), 5_000)
+      return () => clearInterval(timer)
+    }
+  )
   onCleanup(() => {
     epoch += 1
   })

@@ -4,7 +4,7 @@ import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-co
 import { AgentHqQueryProvider } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { ConversationSurface } from '../../../../packages/workspace-ui/src/conversation-surface'
 
 /**

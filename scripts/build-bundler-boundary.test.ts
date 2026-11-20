@@ -62,7 +62,7 @@ describe('build and bundler boundary', () => {
       expect(pkg.scripts?.build).toBe('vite build && tsc -p tsconfig.json --emitDeclarationOnly')
       expect(pkg.scripts?.dev).toBe('vite build --watch')
       expect(pkg.devDependencies?.vite).toBeDefined()
-      expect(pkg.devDependencies?.['vite-plugin-solid']).toBeDefined()
+      expect(pkg.devDependencies?.['@solidjs/vite-plugin']).toBeDefined()
 
       const viteConfig = readFileSync(resolve(root, `packages/${name}/vite.config.ts`), 'utf8')
       const buildConfig =
@@ -70,7 +70,7 @@ describe('build and bundler boundary', () => {
           ? viteConfig
           : readFileSync(resolve(root, 'scripts/solid-library-vite-config.mts'), 'utf8')
       if (name !== 'dev-view') expect(viteConfig).toContain('solidLibraryConfig(import.meta.url)')
-      expect(buildConfig).toContain("from 'vite-plugin-solid'")
+      expect(buildConfig).toContain("from '@solidjs/vite-plugin'")
       // The published tree mirrors `src`; a chunking bundler cannot express it.
       expect(buildConfig).toContain('preserveModules: true')
     }
@@ -91,7 +91,7 @@ describe('build and bundler boundary', () => {
     expect(serverConfig).toContain("from './start/solid-compile.ts'")
     expect(serverConfig).toContain('...solidPlugins()')
     const solidCompile = readFileSync(resolve(root, 'apps/web/start/solid-compile.ts'), 'utf8')
-    expect(solidCompile).toContain("from 'vite-plugin-solid'")
+    expect(solidCompile).toContain("from '@solidjs/vite-plugin'")
     const desktopConfig = readFileSync(resolve(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
     expect(desktopConfig).toContain("from '@tanstack/solid-start/plugin/vite'")
     expect(desktopConfig).toContain('spa:')

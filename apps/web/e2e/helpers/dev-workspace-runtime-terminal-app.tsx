@@ -17,7 +17,7 @@ import type {
   Scope,
   TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 const scope: Scope = {
   accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

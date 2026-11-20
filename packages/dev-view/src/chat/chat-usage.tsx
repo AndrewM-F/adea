@@ -1,4 +1,5 @@
-import { Show, type JSX } from 'solid-js'
+import { Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { Context, hasContextFigures } from '@adea-ai/ui/components/composites/context'
 
 import type { ChatUsageFigures } from './model/usage'

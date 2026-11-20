@@ -16,8 +16,9 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { ChevronDown } from 'lucide-solid'
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
+import { ChevronDown } from '@lucide/solid'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
 import type { LeadRequestedChoices } from './lead-model-request'

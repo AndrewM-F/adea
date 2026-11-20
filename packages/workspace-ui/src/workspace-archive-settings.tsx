@@ -97,7 +97,7 @@ export function WorkspaceArchiveSettings(props: {
               <div class="flex items-center gap-2">
                 <Button
                   disabled={archive.isPending}
-                  aria-busy={archive.isPending}
+                  aria-busy={archive.isPending ? 'true' : 'false'}
                   onClick={() => void confirmArchive()}
                 >
                   {archive.isPending ? 'Archiving…' : 'Archive workspace'}

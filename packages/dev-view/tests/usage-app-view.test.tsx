@@ -9,8 +9,8 @@ import type { DevRuntimeService } from '../src/platform'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
 const { UsageApp } = await import('../src/usage-app/app')
 
 const scope = {
@@ -172,7 +172,7 @@ describe('Usage app view (#251)', () => {
     expect(view.text()).not.toContain('Usage is unavailable')
   })
 
-  // The app sits under the workspace's per-view Suspense boundary. A Refresh, or a new period,
+  // The app sits under the workspace's per-view Loading boundary. A Refresh, or a new period,
   // re-reads the reports; each read suspended that boundary, so the whole app was swapped for the
   // workspace loading state and back (and the period's own scanning state never showed).
   test('a refresh or a new period never suspends the view', async () => {
@@ -187,9 +187,9 @@ describe('Usage app view (#251)', () => {
     disposers.push(
       render(
         () => (
-          <Suspense fallback={<Fallback />}>
+          <Loading fallback={<Fallback />}>
             <UsageApp runtime={runtime} storage={storage} />
-          </Suspense>
+          </Loading>
         ),
         container
       )

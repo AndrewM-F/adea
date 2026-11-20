@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { flush } from 'solid-js'
 import { workspaceStore } from '@adea-ai/state'
 import { createWorkspaceSelectionAuthorityGuard } from '../src/lib/workspace-selection-authority'
 import { openThreadSessionWithFallback } from '../src/lib/workspace-thread-session'
@@ -84,6 +85,8 @@ describe('Thread session Dev fallback', () => {
     let devFallbacks = 0
 
     workspaceStore.getState().switchWorkspace(workspaceB)
+    // The switch has landed (store reads follow writes at the flush).
+    flush()
     await openThreadSessionWithFallback({
       authority,
       isCurrentAuthority: guard.isCurrent,

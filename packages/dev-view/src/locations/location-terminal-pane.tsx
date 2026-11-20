@@ -9,7 +9,7 @@ import type { MachineHarness, Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { For, Show, Suspense, lazy } from 'solid-js'
+import { For, Show, Loading, lazy } from 'solid-js'
 
 import { DevEmptyView } from '../dev-empty-view'
 import type { DevRuntimeService } from '../platform'
@@ -105,7 +105,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               type="button"
               size="sm"
               variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
-              aria-pressed={controller.selectedId() === terminal.id}
+              aria-pressed={controller.selectedId() === terminal.id ? 'true' : 'false'}
               onClick={() => controller.select(terminal.id)}
             >
               Terminal {index() + 1}
@@ -165,7 +165,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
         }
       >
         {(terminalId) => (
-          <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
+          <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
             <RuntimeTerminalPane
               runtime={props.runtime}
               scope={props.scope}
@@ -179,7 +179,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               canManage={props.canManage}
               onNewTerminal={() => void controller.newTerminal()}
             />
-          </Suspense>
+          </Loading>
         )}
       </Show>
     </section>

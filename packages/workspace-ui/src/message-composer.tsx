@@ -1,15 +1,7 @@
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
-import { AtSign, Check, Mic, MicOff } from 'lucide-solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-  type JSX,
-} from 'solid-js'
+import { AtSign, Check, Mic, MicOff } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import { dictationAutoSend } from './dictation-auto-send'
@@ -83,15 +75,17 @@ export function MessageComposer(props: {
   retainedFailure?: string
   transcription?: TranscriptionProvider
 }) {
+  // Seeded from a retained submission present at mount; one that arrives later is taken below.
   const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
-    props.retained?.artifactIds ?? []
+    untrack(() => props.retained?.artifactIds ?? [])
   )
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
   const [transcriptionError, setTranscriptionError] = createSignal<string | null>(null)
+  // Whether dictation exists is fixed for the composer's life: the provider is read once.
   const [transcriptionState, setTranscriptionState] = createSignal<TranscriptionState>(
-    props.transcription ? 'idle' : 'unavailable'
+    untrack(() => (props.transcription ? 'idle' : 'unavailable'))
   )
   let textarea: HTMLTextAreaElement | undefined
   let transcriptionSession: TranscriptionSession | null = null
@@ -99,13 +93,11 @@ export function MessageComposer(props: {
   const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
   // A retained submission that arrives after mount restores its attachments too.
   createEffect(
-    on(
-      () => props.retained,
-      (retained) => {
-        if (retained) setAttachmentIds(retained.artifactIds)
-      },
-      { defer: true }
-    )
+    () => props.retained,
+    (retained) => {
+      if (retained) setAttachmentIds(retained.artifactIds)
+    },
+    { defer: true }
   )
   const artifactRows = keyedRows(
     () => props.artifacts,
@@ -131,13 +123,22 @@ export function MessageComposer(props: {
   // empty or non-empty (what its send control reads), and any other draft the
   // field does not already hold (a send cleared it, a mention was inserted, the
   // conversation changed) is written to the field directly.
-  const fieldValue = createMemo(() => props.draft, undefined, {
+  const draftShape = createMemo(() => props.draft, {
     equals: (previous, next) => !previous?.trim() === !next.trim(),
   })
-  createEffect(() => {
-    const draft = props.draft
-    if (textarea && textarea.value !== draft) textarea.value = draft
-  })
+  // Subscribes to the draft's shape only, but always hands over the current draft: Solid 2
+  // re-applies a bound `value` whenever the field's spread re-runs for any prop, so a value
+  // that kept an older draft would write it back over what the field holds.
+  const fieldValue = () => {
+    void draftShape()
+    return untrack(() => props.draft)
+  }
+  createEffect(
+    () => props.draft,
+    (draft) => {
+      if (textarea && textarea.value !== draft) textarea.value = draft
+    }
+  )
 
   const mentionSuggestions = createMemo(() => {
     const match = props.draft.match(/(?:^|\s)@([^\n]*)$/)
@@ -366,7 +367,7 @@ export function MessageComposer(props: {
                       return (
                         <ComposerMenuItem
                           type="button"
-                          aria-pressed={attached()}
+                          aria-pressed={attached() ? 'true' : 'false'}
                           disabled={attachment().status !== 'ready'}
                           onClick={() =>
                             attached()
@@ -412,7 +413,7 @@ export function MessageComposer(props: {
                 ? 'Cancel dictation'
                 : 'Start dictation'
             }
-            aria-pressed={transcriptionState() === 'listening' || undefined}
+            aria-pressed={transcriptionState() === 'listening' ? 'true' : undefined}
             disabled={props.disabled || sending() || transcriptionState() === 'unavailable'}
             onClick={() => void dictate()}
           >

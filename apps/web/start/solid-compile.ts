@@ -11,7 +11,7 @@
  * rendered page imports, so the build fails if a client-only module is in it:
  * the client could not adopt that markup.
  */
-import viteSolid from 'vite-plugin-solid'
+import viteSolid from '@solidjs/vite-plugin'
 import type { Plugin } from 'vite'
 
 /** Shared UI the server-rendered pages import; these keep the hydratable compile. */

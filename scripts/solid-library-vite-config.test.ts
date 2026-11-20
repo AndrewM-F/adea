@@ -83,7 +83,7 @@ describe('the shared Solid library Vite config', () => {
     for (const id of ['./local', '../up', '/abs/path', '#alias', '\0virtual']) {
       expect(external?.(id)).toBe(false)
     }
-    for (const id of ['solid-js', 'solid-js/web', '@adea-ai/types']) {
+    for (const id of ['solid-js', '@solidjs/web', '@adea-ai/types']) {
       expect(external?.(id)).toBe(true)
     }
   })

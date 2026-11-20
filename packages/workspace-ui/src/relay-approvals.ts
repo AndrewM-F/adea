@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
+import { createSignal, onSettled, type Accessor } from 'solid-js'
 
 import type {
   RelayApprovalRequest,
@@ -39,10 +39,10 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
       await refresh()
     }
   }
-  onMount(() => {
+  onSettled(() => {
     if (!service) return
     void refresh()
-    onCleanup(visibleInterval(() => void refresh(), POLL_MS))
+    return visibleInterval(() => void refresh(), POLL_MS)
   })
   return {
     approvals,
@@ -64,7 +64,7 @@ export function useSpendAlert(service: SpendAlertService | undefined): Readonly<
 }> {
   const [latest, setLatest] = createSignal<SpendAlertNotice | undefined>()
   const [dismissedAt, setDismissedAt] = createSignal<string | undefined>()
-  onMount(() => {
+  onSettled(() => {
     if (!service) return
     const refresh = async () => {
       try {
@@ -74,7 +74,7 @@ export function useSpendAlert(service: SpendAlertService | undefined): Readonly<
       }
     }
     void refresh()
-    onCleanup(visibleInterval(() => void refresh(), SPEND_POLL_MS))
+    return visibleInterval(() => void refresh(), SPEND_POLL_MS)
   })
   return {
     notice: () => {

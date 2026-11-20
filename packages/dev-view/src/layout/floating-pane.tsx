@@ -4,8 +4,9 @@
  */
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import type { Accessor, JSX } from 'solid-js'
-import { onCleanup, onMount } from 'solid-js'
+import type { Accessor } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { onSettled } from 'solid-js'
 
 const EDGE_GAP = 12
 
@@ -31,7 +32,7 @@ export function FloatingPane(props: {
     frame.style.setProperty('top', `${Math.min(Math.max(top, EDGE_GAP), maxTop)}px`)
   }
 
-  onMount(() => {
+  onSettled(() => {
     // It opens at the top right of the center, over the panes it left.
     const bounds = (frame?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
     if (frame && bounds) place(bounds.width - frame.offsetWidth - EDGE_GAP, EDGE_GAP)
@@ -41,7 +42,7 @@ export function FloatingPane(props: {
       if (frame) place(frame.offsetLeft, frame.offsetTop)
     })
     observer.observe(parent)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
 
   const start = (event: PointerEvent) => {

@@ -1,7 +1,8 @@
 /* Renders the small Markdown tree from model/markdown.ts with Solid text
  * nodes only. Links show their text and keep the address in a tooltip;
  * provider content never becomes HTML or a navigation. */
-import { For, Match, Switch, type JSX } from 'solid-js'
+import { For, Match, Switch } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { parseMarkdown, type Block, type Inline } from '../model/markdown'
 
@@ -10,7 +11,7 @@ function Inlines(props: { inlines: readonly Inline[] }): JSX.Element {
     <For each={props.inlines}>
       {(inline) => (
         <Switch>
-          <Match when={inline.kind === 'text' && inline}>{(item) => item().text}</Match>
+          <Match when={inline.kind === 'text' && inline}>{(item) => <>{item().text}</>}</Match>
           <Match when={inline.kind === 'code' && inline}>
             {(item) => <code class="dev-scm-md__code">{item().text}</code>}
           </Match>

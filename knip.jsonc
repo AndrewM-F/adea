@@ -26,10 +26,13 @@
         "@tailwindcss/postcss",
         // Scripts load these through createRequire from the workspace that
         // declares them: postgres from packages/db, electrobun from
-        // apps/desktop/shell. lucide-solid appears only in test source text.
+        // apps/desktop/shell. @lucide/solid appears only in test source text.
         "postgres",
         "electrobun",
-        "lucide-solid",
+        "@lucide/solid",
+        // Pins the Solid compiler that @solidjs/vite-plugin resolves to the exact version
+        // @adea-ai/ui's test transform compiles with, so builds and tests emit the same code.
+        "@solidjs/compiler",
       ],
       "ignoreUnresolved": [
         // Spawned by path from the repository root, not imported.
@@ -83,31 +86,31 @@
     },
     "packages/app-core": { "project": ["src/**/*.{ts,tsx}"] },
     // These library packages build through scripts/solid-library-vite-config.mts,
-    // which imports vite-plugin-solid on their behalf, so knip cannot see their
+    // which imports @solidjs/vite-plugin on their behalf, so knip cannot see their
     // declared dependency on it.
     "packages/audio": {
       "project": ["src/**/*.{ts,tsx}"],
-      "ignoreDependencies": ["vite-plugin-solid"],
+      "ignoreDependencies": ["@solidjs/vite-plugin"],
     },
     "packages/data": {
       "entry": ["tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
-      "ignoreDependencies": ["vite-plugin-solid"],
+      "ignoreDependencies": ["@solidjs/vite-plugin"],
     },
     "packages/ui": {
       "entry": ["tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
-      "ignoreDependencies": ["vite-plugin-solid"],
+      "ignoreDependencies": ["@solidjs/vite-plugin"],
     },
     "packages/workspace-nav": {
       "entry": ["tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
-      "ignoreDependencies": ["vite-plugin-solid"],
+      "ignoreDependencies": ["@solidjs/vite-plugin"],
     },
     "packages/workspace-ui": {
       "entry": ["tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
-      "ignoreDependencies": ["vite-plugin-solid"],
+      "ignoreDependencies": ["@solidjs/vite-plugin"],
     },
     "packages/spatial": { "project": ["src/**/*.{ts,tsx}"] },
     "packages/config": {},

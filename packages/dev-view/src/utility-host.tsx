@@ -11,8 +11,8 @@ import {
   SideRailItem,
   SideRailSection,
 } from '@adea-ai/ui/components/layout/side-rail'
-import { Maximize2, Minimize2, X } from 'lucide-solid'
-import { For, Show, Suspense, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
+import { Maximize2, Minimize2, X } from '@lucide/solid'
+import { For, Show, Loading, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
 
 import { createShownResource } from './shown-resource'
 import {
@@ -139,6 +139,11 @@ export function SharedDevUtilityHost(props: {
   // pane body: only a different pane, or the runtime coming and going, re-creates it.
   const selected = createMemo(() => visiblePane()?.pane ?? 'browser')
   const visibleSize = createMemo(() => visiblePane()?.size ?? defaultRightUtilitySize)
+  // The width is a free number of pixels, so it is set as a custom property, not a class.
+  let aside: HTMLElement | undefined
+  createEffect(visibleSize, (size) => {
+    aside?.style.setProperty('--dev-utility-size', `${size}px`)
+  })
   const title = () => paneItems().find((item) => item.pane === selected())?.title ?? 'Utilities'
   const runtimeReady = createMemo(() => context().runtime.state().status === 'ready')
   const fullWidthLabel = () =>
@@ -160,7 +165,7 @@ export function SharedDevUtilityHost(props: {
     if (pane === 'devices') return <DevicesPane context={context} />
     if (pane === 'agents')
       return (
-        <Suspense fallback={placeholder(false)}>
+        <Loading fallback={placeholder(false)}>
           {/* One scroller for the three sections: the panel content area clips, so without it the
               Add machine form and the activity list run past the pane with no way to reach them. */}
           <div class="dev-agents-pane">
@@ -168,15 +173,15 @@ export function SharedDevUtilityHost(props: {
             <MachinesSection context={context} />
             <ActivityPane context={context} />
           </div>
-        </Suspense>
+        </Loading>
       )
     return (
-      <Suspense fallback={placeholder(false)}>
+      <Loading fallback={placeholder(false)}>
         <SessionHistorySection
           context={context}
           {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
         />
-      </Suspense>
+      </Loading>
     )
   }
 
@@ -185,10 +190,7 @@ export function SharedDevUtilityHost(props: {
       class={cn('dev-utility dev-utility--right dev-utility--open', {
         'dev-utility--cross-view-full': visiblePane()?.fullWidth,
       })}
-      ref={(element) => {
-        // The width is a free number of pixels, so it is set as a custom property, not a class.
-        createEffect(() => element.style.setProperty('--dev-utility-size', `${visibleSize()}px`))
-      }}
+      ref={(element) => (aside = element)}
       id="dev-utility-right"
       aria-label="Shared developer utilities"
     >
@@ -236,7 +238,7 @@ export function SharedDevUtilityHost(props: {
             size="icon-sm"
             tooltip={fullWidthLabel()}
             aria-label={fullWidthLabel()}
-            aria-expanded={visiblePane()?.fullWidth ?? false}
+            aria-expanded={(visiblePane()?.fullWidth ?? false) ? 'true' : 'false'}
             onClick={() =>
               props.owner.setUtilityPaneFullWidth(
                 selected(),
@@ -290,9 +292,9 @@ export function SharedDevUtilityHost(props: {
               </Show>
             </Alert>
           </Show>
-          <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
+          <Loading fallback={<LoadingIndicator label="Loading pane" />}>
             {paneBody(selected())}
-          </Suspense>
+          </Loading>
         </div>
       </section>
       <Show when={visiblePane() && !visiblePane()?.fullWidth}>

@@ -30,7 +30,7 @@ const fakeClient = {
   }),
 }
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { PasswordResetForm } = await import('../src/components/password-reset-form')
 const { SignInForm } = await import('../src/components/sign-in-form')
 

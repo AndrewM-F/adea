@@ -7,8 +7,9 @@
  */
 import type { DevStreamGrant, FileEntry, FileIdentity } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { RefreshCw, Save } from 'lucide-solid'
-import { For, Show, createEffect, onCleanup, onMount, createSignal, type JSX } from 'solid-js'
+import { RefreshCw, Save } from '@lucide/solid'
+import { For, Show, createEffect, onCleanup, onSettled, createSignal, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createAutosave, type AutosaveController } from './editor-autosave'
 import {
@@ -105,7 +106,9 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   // The compare-and-swap chain (#677): the identity the next save pins and
   // whether a conflict against an external writer is being surfaced — one
   // model state, transitioned only through the save-conflict records.
-  const [cas, setCas] = createSignal<EditorCasState>(initialEditorCas(props.identity))
+  const [cas, setCas] = createSignal<EditorCasState>(
+    untrack(() => initialEditorCas(props.identity))
+  )
   const [dirty, setDirty] = createSignal(false)
   const [readOnlyReason, setReadOnlyReason] = createSignal<string | undefined>()
   const [notice, setNotice] = createSignal<string | undefined>()
@@ -156,7 +159,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   let loads = 0
   let disposed = false
 
-  onMount(() => {
+  onSettled(() => {
     void load(props.identity)
     const stopPreferences = subscribeEditorPreferences(() => {
       const preferences = editorPreferences()
@@ -165,7 +168,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       mirror()?.setHighlightActiveLine(preferences.highlightActiveLine)
       autosave.setMode(preferences.autosave)
     })
-    onCleanup(stopPreferences)
+    return stopPreferences
   })
 
   onCleanup(() => {
@@ -182,19 +185,25 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     setMediaUrl(undefined)
   }
 
-  createEffect(() => props.onDirtyChange?.(dirty()))
+  createEffect(
+    () => ({ notify: props.onDirtyChange, isDirty: dirty() }),
+    ({ notify, isDirty }) => {
+      notify?.(isDirty)
+    }
+  )
 
   // A search hit opens at its line; opening the same hit again moves there again.
   let revealedSerial: number | undefined
-  createEffect(() => {
-    const handle = mirror()
-    const reveal = props.reveal
-    if (!handle || !reveal || reveal.serial === revealedSerial) return
-    revealedSerial = reveal.serial
-    // A line only means something in the source.
-    setView('source')
-    handle.revealLine(reveal.line, reveal.column)
-  })
+  createEffect(
+    () => ({ handle: mirror(), reveal: props.reveal }),
+    ({ handle, reveal }) => {
+      if (!handle || !reveal || reveal.serial === revealedSerial) return
+      revealedSerial = reveal.serial
+      // A line only means something in the source.
+      setView('source')
+      handle.revealLine(reveal.line, reveal.column)
+    }
+  )
 
   function scopeOf() {
     const scope = props.runtime.preferenceScope?.()

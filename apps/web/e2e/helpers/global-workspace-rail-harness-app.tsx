@@ -1,7 +1,7 @@
 import './harness.css'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { createSignal, onCleanup, onMount } from 'solid-js'
-import { render } from 'solid-js/web'
+import { createSignal, onSettled } from 'solid-js'
+import { render } from '@solidjs/web'
 import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
 import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
 import { globalWorkspaceRailSlots } from '../../../../packages/workspace-ui/src/global-workspace-rail'
@@ -39,9 +39,10 @@ function StandaloneChatShortcut(props: { active: () => boolean; onSearch: () => 
       props.onSearch()
     }
   }
-  onMount(() => {
+  // onSettled takes its cleanup as a return value; onCleanup is not allowed inside it.
+  onSettled(() => {
     window.addEventListener('keydown', listener)
-    onCleanup(() => window.removeEventListener('keydown', listener))
+    return () => window.removeEventListener('keydown', listener)
   })
   return null
 }

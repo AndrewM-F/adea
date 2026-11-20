@@ -28,21 +28,20 @@ import {
   RefreshCw,
   Undo2,
   X,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import {
   For,
   Show,
   createEffect,
   createMemo,
-  createSelector,
+  createProjection,
   createSignal,
-  on,
   onCleanup,
-  type JSX,
+  untrack,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { isMacPlatform } from '../keyboard'
-import { createStore, reconcile } from 'solid-js/store'
 
 import type { DevRuntimeService } from '../platform'
 import { createDebouncedRefresh, createLatest } from '../polling'
@@ -168,13 +167,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // DOM focus between the buttons and the visual highlight follows.
   const [diffFocus, setDiffFocus] = createSignal<DiffPosition | undefined>()
   // A j/k move updates the two hunks it leaves and enters, not every hunk.
-  const isFocusedHunk = createSelector(
-    () => {
-      const focus = diffFocus()
-      return focus ? `${focus.group}:${focus.hunk}` : undefined
-    },
-    (key: string, focused) => key === focused
-  )
+  let focusedHunkKey: string | undefined
+  const focusedHunks = createProjection<Record<string, true>>((draft) => {
+    const focus = diffFocus()
+    const key = focus ? `${focus.group}:${focus.hunk}` : undefined
+    if (focusedHunkKey !== undefined && focusedHunkKey !== key) delete draft[focusedHunkKey]
+    if (key !== undefined) draft[key] = true
+    focusedHunkKey = key
+  }, {})
+  const isFocusedHunk = (key: string) => focusedHunks[key] === true
   const hunkButtons = new Map<string, HTMLButtonElement>()
   onCleanup(() => hunkButtons.clear())
   function moveKeyboardFocus(move: DiffMove): void {
@@ -489,12 +490,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
 
   // Rows are reconciled by path, so a status re-read (every stage, unstage and watcher push)
   // updates a row in place: the row keeps its DOM node, and with it keyboard focus.
-  const [rowStore, setRowStore] = createStore<{ items: ChangeEntry[] }>({ items: [] })
-  createEffect(() => {
-    const current = status()
-    setRowStore('items', reconcile(current ? [...changeEntries(current)] : [], { key: 'path' }))
-  })
-  const rows = (): readonly ChangeEntry[] => rowStore.items
+  const rowItems = createProjection<ChangeEntry[]>(
+    () => {
+      const current = status()
+      return current ? [...changeEntries(current)] : []
+    },
+    [],
+    { key: 'path' }
+  )
+  const rows = (): readonly ChangeEntry[] => rowItems
   const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
   const listCheck = () => listCheckState(rows())
   const canCommit = () => stagedCount() > 0 && message().trim().length > 0 && !busy()
@@ -894,7 +898,7 @@ function SectionHead(props: {
         variant="ghost"
         size="sm"
         class="min-w-0 flex-1 justify-start"
-        aria-expanded={props.open}
+        aria-expanded={props.open ? 'true' : 'false'}
         onClick={() => props.onToggle()}
       >
         <ChevronRight
@@ -1051,31 +1055,31 @@ function createRemote(input: {
   })
   // One remote read per worktree and repository; a switch retires the last.
   const remoteRead = createLatest()
-  createEffect(
-    on(remoteKey, (key) => {
-      const isLatest = remoteRead.begin()
-      setRemoteNotice(undefined)
-      setRepository(undefined)
-      setPullRequest(undefined)
-      setChecks([])
-      setPushArmed(false)
-      setUpdateArmed(false)
-      const activeScope = props.scope
-      if (key === undefined || !activeScope) return
-      void (async () => {
-        try {
-          await executeOperation(props.runtime, activeScope, 'dev.github.account', {})
-        } catch (reply) {
-          if (isLatest()) setRemoteNotice(describeError(reply))
-          return
-        }
-        if (!isLatest()) return
-        await loadRepository()
-        if (!isLatest()) return
-        await loadPullRequest()
-      })()
-    })
-  )
+  createEffect(remoteKey, (key) => {
+    const isLatest = remoteRead.begin()
+    setRemoteNotice(undefined)
+    setRepository(undefined)
+    setPullRequest(undefined)
+    setChecks([])
+    setPushArmed(false)
+    setUpdateArmed(false)
+    // remoteKey decides a reread (main's `on`); the scope and runtime are read as they are now.
+    const activeScope = untrack(() => props.scope)
+    const runtime = untrack(() => props.runtime)
+    if (key === undefined || !activeScope) return
+    void (async () => {
+      try {
+        await executeOperation(runtime, activeScope, 'dev.github.account', {})
+      } catch (reply) {
+        if (isLatest()) setRemoteNotice(describeError(reply))
+        return
+      }
+      if (!isLatest()) return
+      await loadRepository()
+      if (!isLatest()) return
+      await loadPullRequest()
+    })()
+  })
 
   async function loadRepository(): Promise<void> {
     const isLatest = remoteRead.join()

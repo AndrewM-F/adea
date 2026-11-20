@@ -28,12 +28,13 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import {
   For,
   Show,
-  Suspense,
+  Loading,
   createSignal,
   createUniqueId,
   lazy,
-  onMount,
+  onSettled,
   type Accessor,
+  untrack,
 } from 'solid-js'
 
 import type { NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters'
@@ -89,7 +90,7 @@ export function DevNameDialog(props: {
   recovery?: Accessor<{ label: string; run: (value: string) => Outcome } | undefined>
   onClose: () => void
 }) {
-  const [value, setValue] = createSignal(props.initialValue ?? '')
+  const [value, setValue] = createSignal(untrack(() => props.initialValue ?? ''))
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   const inputId = `dev-name-dialog-${createUniqueId()}`
@@ -116,7 +117,7 @@ export function DevNameDialog(props: {
             id={inputId}
             value={value()}
             placeholder={props.placeholder}
-            maxLength={props.maxLength ?? 120}
+            maxlength={props.maxLength ?? 120}
             autofocus
             onInput={(event) => setValue(event.currentTarget.value)}
           />
@@ -286,9 +287,11 @@ export function DevProjectSettingsDialog(
     onClose: () => void
   }
 ) {
-  const [name, setName] = createSignal(props.identity.name)
-  const [iconKey, setIconKey] = createSignal(props.identity.iconKey)
-  const [accent, setAccent] = createSignal<WorkspaceAccent | null>(props.identity.accent)
+  const [name, setName] = createSignal(untrack(() => props.identity.name))
+  const [iconKey, setIconKey] = createSignal(untrack(() => props.identity.iconKey))
+  const [accent, setAccent] = createSignal<WorkspaceAccent | null>(
+    untrack(() => props.identity.accent)
+  )
   const [defaults, setDefaults] = createSignal<ProjectDefaults>()
   const [defaultsUnavailable, setDefaultsUnavailable] = createSignal(false)
   const [harnessId, setHarnessId] = createSignal('')
@@ -311,7 +314,7 @@ export function DevProjectSettingsDialog(
   const directoryId = `dev-project-directory-${createUniqueId()}`
   const runtimeReady = () => Boolean(props.scope && props.execute)
 
-  onMount(() => {
+  onSettled(() => {
     const { scope, execute } = props
     if (!scope || !execute) return
     void readProjectDefaults(execute, scope, props.projectId).then((value) => {
@@ -400,7 +403,7 @@ export function DevProjectSettingsDialog(
                 id={directoryId}
                 class="min-w-0 flex-1"
                 aria-label="Project directory"
-                readOnly={props.remote}
+                readonly={props.remote}
                 placeholder="No directory on this device yet"
                 value={shownDirectory()}
                 onInput={(event) => setTypedDirectory(event.currentTarget.value)}
@@ -512,7 +515,7 @@ export function DevProjectSettingsDialog(
             <Heading as="h3" size="subsection">
               Repositories
             </Heading>
-            <Suspense
+            <Loading
               fallback={
                 <Text variant="caption" tone="muted">
                   Loading repositories…
@@ -525,7 +528,7 @@ export function DevProjectSettingsDialog(
                 announce={props.announce ?? (() => {})}
                 projectNames={props.projectNames}
               />
-            </Suspense>
+            </Loading>
           </section>
         </Show>
         <ProjectActionsSection

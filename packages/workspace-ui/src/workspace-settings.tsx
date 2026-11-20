@@ -12,8 +12,8 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
-import { Bell } from 'lucide-solid'
-import { createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js'
+import { Bell } from '@lucide/solid'
+import { createSignal, For, lazy, Loading, onCleanup, onSettled, Show } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
@@ -320,7 +320,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void props.services?.settings
       ?.load()
       .then((loaded) => {
@@ -553,16 +553,20 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
       </Show>
       <Show when={props.section === 'source-control'}>
-        <SourceControlPanel
-          runtime={props.services?.devRuntime}
-          worktrees={preferences().worktrees}
-          worktreeCopyEnv={preferences().worktreeCopyEnv}
-          onWorktreesChange={(worktrees) => save({ ...preferences(), worktrees })}
-          onWorktreeCopyEnvChange={(worktreeCopyEnv) => save({ ...preferences(), worktreeCopyEnv })}
-          worktreeFolder={preferences().worktreeFolder}
-          onWorktreeFolderChange={(worktreeFolder) => save({ ...preferences(), worktreeFolder })}
-          {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
-        />
+        <Loading fallback={null}>
+          <SourceControlPanel
+            runtime={props.services?.devRuntime}
+            worktrees={preferences().worktrees}
+            worktreeCopyEnv={preferences().worktreeCopyEnv}
+            onWorktreesChange={(worktrees) => save({ ...preferences(), worktrees })}
+            onWorktreeCopyEnvChange={(worktreeCopyEnv) =>
+              save({ ...preferences(), worktreeCopyEnv })
+            }
+            worktreeFolder={preferences().worktreeFolder}
+            onWorktreeFolderChange={(worktreeFolder) => save({ ...preferences(), worktreeFolder })}
+            {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
+          />
+        </Loading>
       </Show>
       <Show when={props.section === 'input-notifications'}>
         <Section title="Composer">
@@ -584,7 +588,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <Button
               type="button"
               disabled={!props.services?.transcription || permissionBusy()}
-              aria-busy={permissionBusy()}
+              aria-busy={permissionBusy() ? 'true' : 'false'}
               onClick={() => void checkMicrophone()}
             >
               {permissionState() === 'idle' ? 'Check microphone' : permissionState()}
@@ -604,7 +608,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               aria-label="Dictation language"
               value={dictationLocaleDraft() ?? preferences().dictationLocale}
               placeholder="System default"
-              maxLength={35}
+              maxlength={35}
               onInput={(event) => setDictationLocaleDraft(event.currentTarget.value)}
               onBlur={(event) => {
                 const dictationLocale = event.currentTarget.value
@@ -687,14 +691,18 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <DeviceSyncSettings service={props.services?.deviceSync} />
       </Show>
       <Show when={props.section === 'archived-sessions'}>
-        <ArchivedSessionsSettings
-          runtime={props.services?.devRuntime}
-          projectNames={props.projectNames}
-          sessionTitle={props.sessionTitle}
-        />
+        <Loading fallback={null}>
+          <ArchivedSessionsSettings
+            runtime={props.services?.devRuntime}
+            projectNames={props.projectNames}
+            sessionTitle={props.sessionTitle}
+          />
+        </Loading>
       </Show>
       <Show when={props.section === 'permissions'}>
-        <PermissionsPane service={props.permissionsService} />
+        <Loading fallback={null}>
+          <PermissionsPane service={props.permissionsService} />
+        </Loading>
         <Show when={capabilities()}>
           {(snapshot) => (
             <Section title="Capabilities" bodyLayout="content">

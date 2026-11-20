@@ -7,7 +7,9 @@ import type {
   PaneNode,
   Scope,
 } from '@adea-ai/types/dev-runtime'
-import { batch, createComputed, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
+
+import { createCurrentSignal } from './current-signal'
 
 import type { DevRuntimeService } from './platform'
 
@@ -266,11 +268,19 @@ export function createSharedDevUtilityOwner(
     ? undefined
     : globalThis.document
 ): SharedDevUtilityOwner {
-  const [view, setViewState] = createSignal<DevUtilityView>('workspace')
-  const [binding, setBinding] = createSignal<CanonicalRuntimeBinding>()
-  const [contextEpoch, setContextEpoch] = createSignal(0)
+  // A Dev surface claims the owner while it sets up (`setView('dev')` in its component body),
+  // so the state `setView` writes allows writes from an owned scope.
+  const claim = { ownedWrite: true } as const
+  const [view, setViewState] = createCurrentSignal<DevUtilityView>('workspace', claim)
+  const [binding, setBinding] = createCurrentSignal<CanonicalRuntimeBinding | undefined>(
+    undefined,
+    claim
+  )
+  const [contextEpoch, setContextEpoch] = createCurrentSignal(0, claim)
   const publishBinding = (next: CanonicalRuntimeBinding | undefined) => {
-    const current = untrack(binding)
+    // Outside a tracking scope this is the latest published binding, so two publishes in one
+    // frame compare with each other, not with the committed one.
+    const current = binding()
     if (
       current === next ||
       (current &&
@@ -282,21 +292,23 @@ export function createSharedDevUtilityOwner(
         current.worktreeId === next.worktreeId)
     )
       return
-    batch(() => {
-      setContextEpoch((epoch) => epoch + 1)
-      setBinding(next)
-    })
+    setContextEpoch((epoch) => epoch + 1)
+    setBinding(next)
   }
-  const [preferences, setPreferences] = createSignal<DevLayoutPreferencesV2>()
+  const [preferences, setPreferences] = createCurrentSignal<DevLayoutPreferencesV2>()
   const [layoutLoadRevision, setLayoutLoadRevision] = createSignal(0)
-  const [layoutLoadState, setLayoutLoadState] = createSignal<LayoutLoadState>()
+  const [layoutLoadState, setLayoutLoadState] = createCurrentSignal<LayoutLoadState>()
   const [layoutLoadRetryRevision, setLayoutLoadRetryRevision] = createSignal(0)
-  const [utilityState, setUtilityState] = createSignal<readonly DevUtilityPreference[]>(
+  const [utilityState, setUtilityState] = createCurrentSignal<readonly DevUtilityPreference[]>(
     defaultUtilityPreferences()
   )
-  const [lastRightPane, setLastRightPane] = createSignal<DevUtilityPane>('browser')
-  const [archiveState, setArchiveState] = createSignal<ArchiveShelfState>(beginArchiveShelfLoad())
-  const [archiveHandoff, setArchiveHandoff] = createSignal<string>()
+  const [lastRightPane, setLastRightPane] = createCurrentSignal<DevUtilityPane>('browser')
+  const [archiveState, setArchiveState] =
+    createCurrentSignal<ArchiveShelfState>(beginArchiveShelfLoad())
+  const [archiveHandoff, setArchiveHandoff] = createCurrentSignal<string | undefined>(
+    undefined,
+    claim
+  )
   const [archiveRestoreRevision, setArchiveRestoreRevision] = createSignal(0)
   let disposed = false
   type LayoutController = ReturnType<LayoutStorageModule['createLayoutStorageController']>
@@ -321,8 +333,9 @@ export function createSharedDevUtilityOwner(
   let archiveRequestRevision = 0
   let fixtureArchiveActive = false
 
-  // Observe reactive authority transitions synchronously, even when no pane
-  // reads its context between A -> B -> A. The context read also observes
+  // Observe reactive authority transitions even when no pane reads its context
+  // between A -> B -> A (an eager memo re-runs on every flush that changes the
+  // scope; it only counts, it writes no signal). The context read also observes
   // nonreactive host adapters when they publish their next snapshot.
   let scopeTransitionRevision = 0
   let observedScopeIdentity = archiveScopeIdentity(runtime.preferenceScope?.())
@@ -335,7 +348,7 @@ export function createSharedDevUtilityOwner(
     }
     return scope
   }
-  createComputed(observeRuntimeScope)
+  createMemo(observeRuntimeScope)
 
   // A desktop runtime becomes ready when the shell's scope projection settles, which is after
   // the first render of any pane that reads it, and its state is a plain function, not a signal.
@@ -914,20 +927,10 @@ export function createSharedDevUtilityOwner(
         closeLayoutLoadJob(job)
         return
       }
-      batch(() => {
-        if (
-          !job.active ||
-          disposed ||
-          activeLayoutLoadJob !== job ||
-          controller !== nextController ||
-          controllerIdentity !== job.identity
-        )
-          return
-        if (hadUnboundUtilityChange) utilityChangedWithoutSession = false
-        commit(document, schedule)
-        setLayoutLoadState(loaded.state)
-        setLayoutLoadRevision((revision) => revision + 1)
-      })
+      if (hadUnboundUtilityChange) utilityChangedWithoutSession = false
+      commit(document, schedule)
+      setLayoutLoadState(loaded.state)
+      setLayoutLoadRevision((revision) => revision + 1)
       if (
         !job.active ||
         disposed ||
@@ -945,51 +948,54 @@ export function createSharedDevUtilityOwner(
     if (!boundPreferences()) utilityChangedWithoutSession = true
   }
 
-  createEffect(() => {
-    const activeView = view()
-    const candidate = binding()
-    const scope = runtime.preferenceScope?.()
-    const retryRevision = layoutLoadRetryRevision()
-    const valid =
-      !disposed &&
-      activeView === 'dev' &&
-      accepts(candidate) &&
-      Boolean(scope && sameDevUtilityScope(candidate.scope, scope))
-    const nextIdentity = valid ? preferenceIdentity(candidate!, scope!) : undefined
-    if (nextIdentity === controllerIdentity && retryRevision === controllerAttemptRevision) return
-    if (activeLayoutLoadJob) closeLayoutLoadJob(activeLayoutLoadJob)
-    controller?.dispose()
-    controller = undefined
-    controllerIdentity = nextIdentity
-    controllerAttemptRevision = retryRevision
-    setPreferences(undefined)
-    setLayoutLoadState(undefined)
-    if (!nextIdentity) return
-    if (!utilityChangedWithoutSession) setUtilityState(defaultUtilityPreferences())
-    if (!storage || !candidate || !scope) return
-    setLayoutLoadState('loading')
-    const job: LayoutLoadJob = {
-      identity: nextIdentity,
-      scope,
-      projectId: candidate.projectId,
-      runtimeSessionId: candidate.runtimeSessionId,
-      active: true,
+  createEffect(
+    () => {
+      const activeView = view()
+      const candidate = binding()
+      const scope = runtime.preferenceScope?.()
+      const retryRevision = layoutLoadRetryRevision()
+      const valid =
+        !disposed &&
+        activeView === 'dev' &&
+        accepts(candidate) &&
+        Boolean(scope && sameDevUtilityScope(candidate.scope, scope))
+      const nextIdentity = valid ? preferenceIdentity(candidate!, scope!) : undefined
+      return { candidate, scope, retryRevision, nextIdentity }
+    },
+    ({ candidate, scope, retryRevision, nextIdentity }) => {
+      if (nextIdentity === controllerIdentity && retryRevision === controllerAttemptRevision) return
+      if (activeLayoutLoadJob) closeLayoutLoadJob(activeLayoutLoadJob)
+      controller?.dispose()
+      controller = undefined
+      controllerIdentity = nextIdentity
+      controllerAttemptRevision = retryRevision
+      setPreferences(undefined)
+      setLayoutLoadState(undefined)
+      if (!nextIdentity) return
+      if (!utilityChangedWithoutSession) setUtilityState(defaultUtilityPreferences())
+      if (!storage || !candidate || !scope) return
+      setLayoutLoadState('loading')
+      const job: LayoutLoadJob = {
+        identity: nextIdentity,
+        scope,
+        projectId: candidate.projectId,
+        runtimeSessionId: candidate.runtimeSessionId,
+        active: true,
+      }
+      activeLayoutLoadJob = job
+      startLayoutStorageLoad(job, retryRevision)
+      return () => closeLayoutLoadJob(job)
     }
-    activeLayoutLoadJob = job
-    onCleanup(() => closeLayoutLoadJob(job))
-    startLayoutStorageLoad(job, retryRevision)
-  })
+  )
 
   return {
     context,
     setView(nextView) {
       if (disposed || view() === nextView) return
       archiveViewEpoch += 1
-      batch(() => {
-        setContextEpoch((epoch) => epoch + 1)
-        setViewState(nextView)
-        publishBinding(undefined)
-      })
+      setContextEpoch((epoch) => epoch + 1)
+      setViewState(nextView)
+      publishBinding(undefined)
       if (nextView !== 'dev' && fixtureArchiveActive) {
         fixtureArchiveActive = false
         archiveScopeIdentityValue = undefined
@@ -1019,6 +1025,9 @@ export function createSharedDevUtilityOwner(
         return committed
       }
       setLayoutLoadRetryRevision((revision) => revision + 1)
+      // The reload starts when the effect below runs (next flush); it is already under way for
+      // anyone asking now, so a second retry in the same frame is a no-op, as before.
+      setLayoutLoadState('loading')
       return true
     },
     utilityPreferences: utilityState,
@@ -1197,12 +1206,10 @@ export function createSharedDevUtilityOwner(
       controller?.dispose()
       controller = undefined
       controllerIdentity = undefined
-      batch(() => {
-        setViewState('workspace')
-        publishBinding(undefined)
-        setPreferences(undefined)
-        setLayoutLoadState(undefined)
-      })
+      setViewState('workspace')
+      publishBinding(undefined)
+      setPreferences(undefined)
+      setLayoutLoadState(undefined)
     },
   }
 }

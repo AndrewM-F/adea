@@ -1,5 +1,6 @@
 // Small row parts the History pane's Turns, search and All sessions views share.
-import { For, Show, createMemo, type JSX } from 'solid-js'
+import { For, Show, createMemo } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   conversationSearchRowLabel,

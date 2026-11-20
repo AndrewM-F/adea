@@ -3,18 +3,18 @@
 // nothing is typed, and the resume confirmation. Pure presentation over the
 // scan the section read; every action is a caller-owned callback.
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { History, Search } from 'lucide-solid'
+import { History, Search } from '@lucide/solid'
 import {
   For,
   Show,
   createEffect,
   createMemo,
   createSignal,
-  on,
   onCleanup,
-  onMount,
-  type JSX,
+  onSettled,
+  untrack,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { ConversationSearchJump } from '../chat/search'
 import {
@@ -67,7 +67,7 @@ function ResumeConfirm(props: {
   onClose: () => void
 }): JSX.Element {
   // The confirmation is keyed to one target, so its facts are read once.
-  const { target } = props
+  const target = untrack(() => props.target)
   const [phase, setPhase] = createSignal<'idle' | 'starting' | 'failed'>('idle')
   const [refusal, setRefusal] = createSignal('the runtime did not accept the request.')
   let alive = true
@@ -75,7 +75,7 @@ function ResumeConfirm(props: {
   onCleanup(() => {
     alive = false
   })
-  onMount(() => cancel?.focus())
+  onSettled(() => cancel?.focus())
   const start = async () => {
     setPhase('starting')
     try {
@@ -129,7 +129,7 @@ function ResumeConfirm(props: {
           type="button"
           size="sm"
           disabled={phase() === 'starting'}
-          aria-busy={phase() === 'starting'}
+          aria-busy={phase() === 'starting' ? 'true' : 'false'}
           onClick={() => void start()}
         >
           {phase() === 'starting' ? 'Resuming' : phase() === 'failed' ? 'Try again' : 'Resume'}
@@ -208,11 +208,11 @@ export function AllSessionsResults(props: {
   // header and an open resume confirmation (its focus and its progress).
   const groupIds = createMemo(() => view()?.groups.map((group) => group.runtimeSessionId) ?? [])
   createEffect(
-    on(
-      () => props.query,
-      () => setConfirming(undefined),
-      { defer: true }
-    )
+    () => props.query,
+    () => {
+      setConfirming(undefined)
+    },
+    { defer: true }
   )
   const searching = () => props.query.trim().length > 0
   const confirmingIn = (group: SessionGroup) => {

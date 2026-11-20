@@ -10,7 +10,7 @@ GlobalRegistrator.register()
 // would take the toasts of every test file that runs after it.
 await import('./toast-recorder')
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { ArchivedSessionsSettings } = await import('../../src/archived-sessions-settings')
 
 afterAll(() => GlobalRegistrator.unregister())

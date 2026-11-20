@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 
 /*
  * One stored width for every contextual workspace sidebar (Dev, Chat and
@@ -108,6 +108,7 @@ export function createSidebarWidth(
   options: Readonly<{ fallbackRootSelector?: string }> = {}
 ): SidebarWidthController {
   const [sidebar, setSidebar] = createSignal<HTMLElement>()
+  let latest: HTMLElement | undefined
   const [width, setWidth] = createSignal(readStoredSidebarWidth() ?? SIDEBAR_DEFAULT_WIDTH)
   const [rootTick, setRootTick] = createSignal(0)
   const root = createMemo(() => {
@@ -116,8 +117,9 @@ export function createSidebarWidth(
     return element?.isConnected ? sidebarWidthRootFor(element, options.fallbackRootSelector) : null
   })
 
-  createEffect(() => {
-    const element = root() ?? documentFrame()
+  // The frame is looked up when the effect applies, after the view's DOM is in the document.
+  createEffect(root, (found) => {
+    const element = found ?? documentFrame()
     if (!element) return
     const stored = readStoredSidebarWidth()
     if (stored === undefined) return
@@ -127,8 +129,7 @@ export function createSidebarWidth(
 
   // Keep the handle on the sidebar's real edge. A collapsed or detached aside
   // measures zero and is ignored; a live drag already writes the same width.
-  createEffect(() => {
-    const element = sidebar()
+  createEffect(sidebar, (element) => {
     if (!element || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
       const measured = Math.round(element.getBoundingClientRect().width)
@@ -136,7 +137,7 @@ export function createSidebarWidth(
       if (measured !== width()) setWidth(measured)
     })
     observer.observe(element)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
 
   return {
@@ -144,15 +145,17 @@ export function createSidebarWidth(
     root,
     onSidebarElement: (element, mobile) => {
       if (mobile) return
+      latest = element
       setSidebar(element)
       // Solid refs run before insertion; the root memo needs a nudge once the
       // aside is attached to observe its frame ancestor. A view that mounts
-      // behind Suspense attaches the aside frames later than the next
+      // behind a Loading boundary attaches the aside frames later than the next
       // microtask, so keep nudging each frame until it is connected.
       if (element) {
         let frames = 0
         const nudge = () => {
-          if (sidebar() !== element) return
+          // `latest`, not `sidebar()`: a signal read lags its write until the flush.
+          if (latest !== element) return
           setRootTick((tick) => tick + 1)
           if (!element.isConnected && ++frames < 120) requestAnimationFrame(nudge)
         }

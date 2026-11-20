@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -22,10 +23,17 @@ export function RemoteChildDevView(
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   let epoch = 0
-  const read = async () => {
+  // What a check starts from. The effect below tracks these, so a check that found the runtime
+  // not ready (or on another scope) runs again when it is.
+  const readInput = () => ({
+    selection: props.selection,
+    scope: props.runtime.preferenceScope?.(),
+    ready: props.runtime.state().status === 'ready',
+  })
+  const read = async (input = readInput()) => {
     const token = ++epoch
-    const selection = props.selection
-    const currentScope = props.runtime.preferenceScope?.()
+    const selection = input.selection
+    const currentScope = input.scope
     setSession(undefined)
     setFailed(false)
     setBusy(true)
@@ -35,7 +43,7 @@ export function RemoteChildDevView(
         currentScope.accountId !== selection.scope.accountId ||
         currentScope.workspaceId !== selection.scope.workspaceId ||
         currentScope.runtimeNodeId !== selection.scope.runtimeNodeId ||
-        props.runtime.state().status !== 'ready'
+        !input.ready
       )
         throw new Error('scope unavailable')
       const value = await openRemoteChild(props.runtime, currentScope, {
@@ -59,9 +67,8 @@ export function RemoteChildDevView(
       if (token === epoch) setBusy(false)
     }
   }
-  createEffect(() => {
-    void props.selection
-    void read()
+  createEffect(readInput, (input) => {
+    void read(input)
   })
   onCleanup(() => {
     epoch++

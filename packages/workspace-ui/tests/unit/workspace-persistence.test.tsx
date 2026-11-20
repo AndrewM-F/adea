@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
-import { createComponent, createRoot, createSignal } from 'solid-js'
+import { createComponent, createRenderEffect, createRoot, createSignal, flush } from 'solid-js'
 import { workspaceStore } from '@adea-ai/state'
 
 import {
@@ -171,12 +171,28 @@ function recordState(overrides: Partial<PersistedWorkspaceState> = {}): Persiste
   return { ...emptyPersistedWorkspaceState(), ...overrides }
 }
 
+/**
+ * Solid 2 builds a provider's or a Show's children when they are read. Reading the view from a
+ * render effect, unwrapping each accessor the way an insert does, builds them and runs the
+ * effects they create.
+ */
+function readAsInserted(view: unknown) {
+  const read = (value: unknown): unknown => {
+    while (typeof value === 'function') value = (value as () => unknown)()
+    return Array.isArray(value) ? value.map(read) : value
+  }
+  createRenderEffect(
+    () => read(view),
+    () => {}
+  )
+}
+
 function mountPersistenceProvider(owner: () => WorkspacePersistenceOwner | undefined) {
   let ready: (() => boolean) | undefined
   let status: ReturnType<typeof useWorkspacePersistenceStatus> | undefined
   let continueSessionOnly: ReturnType<typeof useContinueWorkspaceSessionOnly> | undefined
   const dispose = createRoot((rootDispose) => {
-    createComponent(WorkspacePersistenceProvider, {
+    const view = createComponent(WorkspacePersistenceProvider, {
       owner,
       get children() {
         return createComponent(() => {
@@ -187,6 +203,7 @@ function mountPersistenceProvider(owner: () => WorkspacePersistenceOwner | undef
         }, {})
       },
     })
+    readAsInserted(view)
     return rootDispose
   })
   return {
@@ -357,11 +374,13 @@ test('session-only continuation preserves volatile edits and never writes or res
     expect(probe.ready()).toBe(false)
     expect(probe.status().problem).toBe('storage-unavailable')
     probe.continueSessionOnly()
+    flush()
     expect(probe.ready()).toBe(true)
     expect(probe.status().problem).toBe('session-only')
     expect(browser.storageListenerCount()).toBe(0)
     const readsBeforeStorageEvent = storage.readKeys.length
     browser.dispatchStorage(`${workspacePersistenceRecordPrefix(ownerA)}external-record`)
+    flush()
     expect(storage.readKeys).toHaveLength(readsBeforeStorageEvent)
     expect(storage.readKeys).not.toContain(LEGACY_WORKSPACE_STORAGE_KEY)
     expect(storage.values.get(LEGACY_WORKSPACE_STORAGE_KEY)).toBe(legacyRaw)
@@ -422,6 +441,7 @@ test('cross-tab storage events refresh only the active owner conflict status', a
     expect(otherOwnerKey).toBeDefined()
     const readsBeforeUnrelatedEvent = storage.readKeys.length
     browser.dispatchStorage(otherOwnerKey!)
+    flush()
     expect(storage.readKeys).toHaveLength(readsBeforeUnrelatedEvent)
     expect(probe.status().conflicts.shared).toBeUndefined()
 
@@ -432,6 +452,7 @@ test('cross-tab storage events refresh only the active owner conflict status', a
     )
     expect(sameOwnerKey).toBeDefined()
     browser.dispatchStorage(sameOwnerKey!)
+    flush()
     expect(
       probe
         .status()
@@ -475,7 +496,7 @@ test('owner-sensitive children stay unmounted until persistence restores success
   storage.failEnumeration = true
   let mounts = 0
   const disposeContent = createRoot((rootDispose) => {
-    createComponent(WorkspacePersistenceProvider, {
+    const view = createComponent(WorkspacePersistenceProvider, {
       owner: () => owner,
       get children() {
         return createComponent(() => {
@@ -491,6 +512,7 @@ test('owner-sensitive children stay unmounted until persistence restores success
         }, {})
       },
     })
+    readAsInserted(view)
     return rootDispose
   })
 
@@ -790,6 +812,7 @@ test('session-only continuation pauses a persistently failing retired owner queu
     expect(probe.status().problem).toBe('storage-write-failed')
 
     probe.continueSessionOnly()
+    flush()
     expect(probe.ready()).toBe(true)
     expect(probe.status().problem).toBe('session-only')
     const writesAtSessionStart = storage.writes

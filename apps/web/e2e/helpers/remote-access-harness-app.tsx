@@ -8,7 +8,7 @@ import {
   RouterProvider,
 } from '@tanstack/solid-router'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { ApprovalsPage } from '../../src/components/remote/approvals-page'
 import { ChatPage } from '../../src/components/remote/chat-page'

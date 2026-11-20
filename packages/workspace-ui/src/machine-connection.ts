@@ -1,7 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
 import { useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
 
 import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
 import {
@@ -99,27 +99,26 @@ export function createMachineConnection(options: {
 
   // A workspace served by this machine itself needs no account, no relay and no presence: its
   // content key, turns, events and model connections are the machine's own, registered once.
-  createEffect(
-    on([options.workspaceId], ([workspaceId]) => {
-      if (!workspaceId) return
-      const port = options.client.localAgentPort(workspaceId)
-      if (!port) return
-      void import('@adea-ai/api-client/local-agent').then(({ localAgentDrivers }) => {
-        if (options.client.localAgentPort(workspaceId) !== port) return
-        const drivers = localAgentDrivers(port)
-        options.client.useMachineContent(workspaceId, drivers.content)
-        options.client.useMachineLeadTurns(workspaceId, drivers.turns)
-        options.client.useMachineLeadEvents(workspaceId, drivers.events)
-        options.client.useMachineModelConnections(workspaceId, drivers.models)
-        publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
-        publishSyncedLibrary(workspaceId, null)
-        void refetchSealedMessages(workspaceId)
-      })
+  createEffect(options.workspaceId, (workspaceId) => {
+    if (!workspaceId) return
+    const port = options.client.localAgentPort(workspaceId)
+    if (!port) return
+    void import('@adea-ai/api-client/local-agent').then(({ localAgentDrivers }) => {
+      if (options.client.localAgentPort(workspaceId) !== port) return
+      const drivers = localAgentDrivers(port)
+      options.client.useMachineContent(workspaceId, drivers.content)
+      options.client.useMachineLeadTurns(workspaceId, drivers.turns)
+      options.client.useMachineLeadEvents(workspaceId, drivers.events)
+      options.client.useMachineModelConnections(workspaceId, drivers.models)
+      publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
+      publishSyncedLibrary(workspaceId, null)
+      void refetchSealedMessages(workspaceId)
     })
-  )
+  })
 
   createEffect(
-    on([options.workspaceId, options.userId], ([workspaceId, userId]) => {
+    () => [options.workspaceId(), options.userId()] as const,
+    ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
       if (options.client.hasLocalAgent(workspaceId)) return
       const timer = setInterval(() => {
@@ -139,55 +138,53 @@ export function createMachineConnection(options: {
           })
           .catch(() => undefined)
       }, presenceMs)
-      onCleanup(() => clearInterval(timer))
-    })
+      return () => clearInterval(timer)
+    }
   )
 
   createEffect(
-    on(
-      [
-        options.workspaceId,
-        options.userId,
-        () => {
-          const workspaceId = options.workspaceId()
-          return workspaceId ? chosenMachine(workspaceId) : null
-        },
-        route,
-      ],
-      ([workspaceId, userId, chosenDeviceId]) => {
-        if (!workspaceId || !userId) return
-        if (options.client.hasLocalAgent(workspaceId)) return
-        const generation = ++connectGeneration
-        const canManage = async () =>
-          (await import('./project-share-model')).canManageSharing(
-            (await options.client.listWorkspaceMembers(workspaceId)).members,
-            userId
-          )
-        const service = options.selfRelaySession
-        void (
-          service
-            ? approveOwn({ client: options.client, workspaceId, service }).catch(() => false)
-            : Promise.resolve(false)
+    () => {
+      const workspaceId = options.workspaceId()
+      return [
+        workspaceId,
+        options.userId(),
+        workspaceId ? chosenMachine(workspaceId) : null,
+        route(),
+      ] as const
+    },
+    ([workspaceId, userId, chosenDeviceId]) => {
+      if (!workspaceId || !userId) return
+      if (options.client.hasLocalAgent(workspaceId)) return
+      const generation = ++connectGeneration
+      const canManage = async () =>
+        (await import('./project-share-model')).canManageSharing(
+          (await options.client.listWorkspaceMembers(workspaceId)).members,
+          userId
         )
-          .then(() =>
-            connect({
-              client: options.client,
-              workspaceId,
-              chosenDeviceId,
-              canManage,
-            })
-          )
-          .then((connection) => {
-            if (generation !== connectGeneration) return
-            publishMachineSelection(workspaceId, {
-              machines: connection.machines,
-              choice: connection.choice,
-            })
-            publishSyncedLibrary(workspaceId, connection.synced)
-            if (connection.historyOpens) void refetchSealedMessages(workspaceId)
+      const service = options.selfRelaySession
+      void (
+        service
+          ? approveOwn({ client: options.client, workspaceId, service }).catch(() => false)
+          : Promise.resolve(false)
+      )
+        .then(() =>
+          connect({
+            client: options.client,
+            workspaceId,
+            chosenDeviceId,
+            canManage,
           })
-          .catch(() => undefined)
-      }
-    )
+        )
+        .then((connection) => {
+          if (generation !== connectGeneration) return
+          publishMachineSelection(workspaceId, {
+            machines: connection.machines,
+            choice: connection.choice,
+          })
+          publishSyncedLibrary(workspaceId, connection.synced)
+          if (connection.historyOpens) void refetchSealedMessages(workspaceId)
+        })
+        .catch(() => undefined)
+    }
   )
 }

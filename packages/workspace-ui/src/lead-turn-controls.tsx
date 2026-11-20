@@ -4,8 +4,8 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
-import { Check, CircleStop, RefreshCw, SlidersHorizontal } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import {
   createLeadTurnViewController,
   leadChildAllowanceChip,
@@ -106,14 +106,14 @@ export function LeadTurnControls(props: {
       cancel: (scope, intentId) => props.client.cancelLeadTurn(scope.workspaceId, intentId),
     },
   })
-  createEffect(() => {
-    void props.workspaceId
-    void props.channelId
-    void props.audienceEpoch
-    controller.reset(props.receipt ?? null)
-    setConfirmed(false)
-    void controller.refresh()
-  })
+  createEffect(
+    () => [props.workspaceId, props.channelId, props.audienceEpoch, props.receipt ?? null] as const,
+    ([, , , receipt]) => {
+      controller.reset(receipt)
+      setConfirmed(false)
+      void controller.refresh()
+    }
+  )
   const funding = createMemo(() => {
     const binding = leadFundingBinding(view().turn)
     if (!binding) return null
@@ -147,52 +147,62 @@ export function LeadTurnControls(props: {
   // and reads as preparing, not as blocked setup, until a refusal or that time says otherwise.
   const [settleUntil, setSettleUntil] = createSignal(0)
   let settlingIntent: string | undefined
-  createEffect(() => {
-    const turn = view().turn
-    if (!turn || turn.intentId === settlingIntent) return
-    settlingIntent = turn.intentId
-    setSettleUntil(
-      turn.state === 'blocked' && !turn.dispatchId ? Date.now() + LEAD_TURN_SETTLE_MS : 0
-    )
-  })
+  createEffect(
+    () => view().turn,
+    (turn) => {
+      if (!turn || turn.intentId === settlingIntent) return
+      settlingIntent = turn.intentId
+      setSettleUntil(
+        turn.state === 'blocked' && !turn.dispatchId ? Date.now() + LEAD_TURN_SETTLE_MS : 0
+      )
+    }
+  )
   const settling = () =>
     view().turn?.state === 'blocked' && !view().turn?.dispatchId && now() < settleUntil()
   const presentation = createMemo(() =>
     leadTurnPresentation(view().turn, preparationCurrent(), view().lastRefusal, settling())
   )
-  createEffect(() => {
-    const disclosure = readyFunding()
-    const preparationExpiry = Date.parse(view().turn?.preparationExpiresAt ?? '')
-    const deadlines = [
-      disclosure ? Date.parse(disclosure.expiresAt) : NaN,
-      preparationExpiry,
-    ].filter((deadline) => Number.isFinite(deadline) && deadline > now())
-    if (!deadlines.length) return
-    const deadline = Math.min(...deadlines)
-    const timer = setTimeout(
-      () => {
-        setNow(Date.now())
-        setConfirmed(false)
-      },
-      Math.min(deadline - Date.now(), 2_147_483_647)
-    )
-    onCleanup(() => clearTimeout(timer))
-  })
-  let disclosureKey = ''
-  createEffect(() => {
-    const next = JSON.stringify(funding())
-    if (next !== disclosureKey) {
-      disclosureKey = next
-      setConfirmed(false)
+  createEffect(
+    () => {
+      const disclosure = readyFunding()
+      const preparationExpiry = Date.parse(view().turn?.preparationExpiresAt ?? '')
+      const current = now()
+      return [disclosure ? Date.parse(disclosure.expiresAt) : NaN, preparationExpiry].filter(
+        (deadline) => Number.isFinite(deadline) && deadline > current
+      )
+    },
+    (deadlines) => {
+      if (!deadlines.length) return
+      const deadline = Math.min(...deadlines)
+      const timer = setTimeout(
+        () => {
+          setNow(Date.now())
+          setConfirmed(false)
+        },
+        Math.min(deadline - Date.now(), 2_147_483_647)
+      )
+      return () => clearTimeout(timer)
     }
-  })
+  )
+  let disclosureKey = ''
+  createEffect(
+    () => JSON.stringify(funding()),
+    (next) => {
+      if (next !== disclosureKey) {
+        disclosureKey = next
+        setConfirmed(false)
+      }
+    }
+  )
   let lastPublished: string | undefined
-  createEffect(() => {
-    const published = view().turn?.publishedMessageId
-    if (!published || published === lastPublished) return
-    lastPublished = published
-    props.onTimelineChange()
-  })
+  createEffect(
+    () => view().turn?.publishedMessageId,
+    (published) => {
+      if (!published || published === lastPublished) return
+      lastPublished = published
+      props.onTimelineChange()
+    }
+  )
   // The turn is followed only while it is on screen: a hidden view or window
   // skips its ticks and catches up once when it is shown again.
   const active = useViewActive()
@@ -212,15 +222,21 @@ export function LeadTurnControls(props: {
     )
       void controller.refresh()
   }
-  onMount(() => {
+  onSettled(() => {
     const timer = setInterval(tick, 5_000)
     document.addEventListener('visibilitychange', tick)
-    onCleanup(() => {
+    return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', tick)
-    })
+    }
   })
-  createEffect(on(active, tick, { defer: true }))
+  createEffect(
+    active,
+    () => {
+      tick()
+    },
+    { defer: true }
+  )
   onCleanup(controller.dispose)
   const canStart = () =>
     view().turn?.state === 'prepared' &&
@@ -376,7 +392,7 @@ export function LeadTurnControls(props: {
               <Button
                 size="sm"
                 variant={confirmed() ? 'success' : 'outline'}
-                aria-pressed={confirmed()}
+                aria-pressed={confirmed() ? 'true' : 'false'}
                 disabled={view().loading || view().busy}
                 onClick={() => setConfirmed(!confirmed())}
               >

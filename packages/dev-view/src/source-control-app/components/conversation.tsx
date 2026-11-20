@@ -24,17 +24,9 @@ import {
   MessageSquare,
   Upload,
   UserPlus,
-} from 'lucide-solid'
-import {
-  For,
-  Match,
-  Show,
-  Switch,
-  createMemo,
-  createSignal,
-  type Component,
-  type JSX,
-} from 'solid-js'
+} from '@lucide/solid'
+import { For, Match, Show, Switch, createMemo, createSignal, type Component } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { errorText, type ScmClient } from '../client'
 import { threadExcerpt } from '../model/diff'

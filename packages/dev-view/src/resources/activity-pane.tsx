@@ -9,7 +9,7 @@
 import type { DevError, HarnessRun } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
 import './resources-pane.css'
-import { Square } from 'lucide-solid'
+import { Square } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { cn } from '@adea-ai/ui/lib/utils'
 
@@ -68,8 +68,7 @@ export function ActivityPane(props: ActivityPaneProps) {
 
   const [actionError, setActionError] = createSignal<DevError | undefined>(undefined)
   const [busy, setBusy] = createSignal(false)
-  createEffect(() => {
-    void contextKey()
+  createEffect(contextKey, () => {
     setActionError(undefined)
     setBusy(false)
   })

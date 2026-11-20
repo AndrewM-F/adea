@@ -22,18 +22,10 @@ import {
   ListTodo,
   MessageSquare,
   Settings,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-  untrack,
-  type JSX,
-} from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { keyedRows } from './keyed-rows'
 import { staticIcon } from './static-icon'
 
@@ -138,10 +130,9 @@ export function WorkspaceSearchDialog(props: {
     props.onChannelIntent?.(channelId)
   }
 
-  createEffect(() => {
-    const value = query()
+  createEffect(query, (value) => {
     const timeout = window.setTimeout(() => setDebouncedQuery(value.trim()), 180)
-    onCleanup(() => window.clearTimeout(timeout))
+    return () => window.clearTimeout(timeout)
   })
 
   // The server matches names only, so a search inside one conversation is all local.
@@ -174,81 +165,85 @@ export function WorkspaceSearchDialog(props: {
     }))
   })
 
-  createEffect(() => {
-    let active = true
-    const workspaceId = props.workspaceId
-    const privateContent = props.privateContent
-    const scopeChannelId = props.scopeChannelId
-    const client = props.client
-    const term = debouncedQuery()
-    if (!privateContent?.search || term.length < 2) {
-      setLocalResults([])
-      setLocalSearching(false)
-      return
-    }
-    setLocalSearching(true)
-    void privateContent
-      .search({ limit: 20, query: term, workspaceId })
-      .then(async (matches) => {
-        const resolved = await Promise.all(
-          matches.map(async (match): Promise<SearchResult | null> => {
-            if (match.messageId) {
-              try {
-                // Through the query cache: a message already read, or matched by an earlier
-                // query in this palette, is not fetched again.
-                const { message } = await queryClient.fetchQuery({
-                  ...messageQueryOptions.detail(client, workspaceId, match.messageId),
-                  staleTime: PRIVATE_MATCH_STALE_MS,
-                })
-                if (scopeChannelId && message.channelId !== scopeChannelId) return null
-                return {
-                  channelId: message.channelId,
-                  id: match.contentId,
-                  kind: 'message',
-                  label: match.snippet,
-                  messageId: message.id,
-                  secondary: 'Private message · this device only',
-                  ...(message.taskId ? { taskId: message.taskId } : {}),
-                  ...(message.threadRootMessageId
-                    ? { threadRootMessageId: message.threadRootMessageId }
-                    : {}),
-                  workspaceId,
-                }
-              } catch {
-                return null
-              }
-            }
-            if (match.taskId) {
-              // Read when the matches land: a task-list refresh while the palette is open
-              // does not search the device again.
-              const task = untrack(() => props.tasks).find(({ id }) => id === match.taskId)
-              return task
-                ? {
-                    id: task.id,
-                    kind: 'task',
-                    label: task.title,
-                    secondary: `${match.snippet} · private task content on this device`,
-                    taskId: task.id,
+  createEffect(
+    () => ({
+      workspaceId: props.workspaceId,
+      privateContent: props.privateContent,
+      scopeChannelId: props.scopeChannelId,
+      client: props.client,
+      term: debouncedQuery(),
+    }),
+    ({ workspaceId, privateContent, scopeChannelId, client, term }) => {
+      let active = true
+      if (!privateContent?.search || term.length < 2) {
+        setLocalResults([])
+        setLocalSearching(false)
+        return
+      }
+      setLocalSearching(true)
+      void privateContent
+        .search({ limit: 20, query: term, workspaceId })
+        .then(async (matches) => {
+          const resolved = await Promise.all(
+            matches.map(async (match): Promise<SearchResult | null> => {
+              if (match.messageId) {
+                try {
+                  // Through the query cache: a message already read, or matched by an earlier
+                  // query in this palette, is not fetched again.
+                  const { message } = await queryClient.fetchQuery({
+                    ...messageQueryOptions.detail(client, workspaceId, match.messageId),
+                    staleTime: PRIVATE_MATCH_STALE_MS,
+                  })
+                  if (scopeChannelId && message.channelId !== scopeChannelId) return null
+                  return {
+                    channelId: message.channelId,
+                    id: match.contentId,
+                    kind: 'message',
+                    label: match.snippet,
+                    messageId: message.id,
+                    secondary: 'Private message · this device only',
+                    ...(message.taskId ? { taskId: message.taskId } : {}),
+                    ...(message.threadRootMessageId
+                      ? { threadRootMessageId: message.threadRootMessageId }
+                      : {}),
                     workspaceId,
                   }
-                : null
-            }
-            return null
-          })
-        )
-        if (active)
-          setLocalResults(resolved.filter((result): result is SearchResult => Boolean(result)))
-      })
-      .catch(() => {
-        if (active) setLocalResults([])
-      })
-      .finally(() => {
-        if (active) setLocalSearching(false)
-      })
-    onCleanup(() => {
-      active = false
-    })
-  })
+                } catch {
+                  return null
+                }
+              }
+              if (match.taskId) {
+                // Read when the matches land: a task-list refresh while the palette is open
+                // does not search the device again.
+                const task = untrack(() => props.tasks).find(({ id }) => id === match.taskId)
+                return task
+                  ? {
+                      id: task.id,
+                      kind: 'task',
+                      label: task.title,
+                      secondary: `${match.snippet} · private task content on this device`,
+                      taskId: task.id,
+                      workspaceId,
+                    }
+                  : null
+              }
+              return null
+            })
+          )
+          if (active)
+            setLocalResults(resolved.filter((result): result is SearchResult => Boolean(result)))
+        })
+        .catch(() => {
+          if (active) setLocalResults([])
+        })
+        .finally(() => {
+          if (active) setLocalSearching(false)
+        })
+      return () => {
+        active = false
+      }
+    }
+  )
 
   // Every in-memory destination. Filtering runs over the whole list and only the shown rows are
   // capped, so a match past the first screenful (or the palette actions at the end) stays findable.
@@ -362,12 +357,12 @@ export function WorkspaceSearchDialog(props: {
   // scroll position) stable for results that survive the merge.
   const resultRows = keyedRows(results, searchResultKey)
 
-  createEffect(() => {
-    void query().trim()
-    void debouncedQuery()
-    void props.scopeChannelId
-    setSelectedIndex(0)
-  })
+  createEffect(
+    () => [query().trim(), debouncedQuery(), props.scopeChannelId] as const,
+    () => {
+      setSelectedIndex(0)
+    }
+  )
 
   const select = (result: SearchResult) => {
     props.onSelect(result)
@@ -407,7 +402,7 @@ export function WorkspaceSearchDialog(props: {
           }
           autofocus
         />
-        <CommandList class="max-h-72" label="Search results" aria-live="polite">
+        <CommandList class="max-h-72" aria-label="Search results" aria-live="polite">
           <For each={resultRows()}>
             {(entry) => {
               const result = entry.item

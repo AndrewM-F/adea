@@ -68,7 +68,10 @@ function readAll(storage: Storage | undefined): Record<string, Identity> {
 export function createDeviceLocalIdentity(
   storage: Storage | undefined = typeof window === 'undefined' ? undefined : safeStorage()
 ) {
-  const [identities, setIdentities] = createSignal(readAll(storage))
+  // What was last saved, which the next update builds on: the signal's read lags its write
+  // until the flush, so two updates in one turn would otherwise drop the first.
+  let saved = readAll(storage)
+  const [identities, setIdentities] = createSignal(saved)
   return {
     /** The workspace as this device has customized it. Reactive. */
     apply(workspace: WorkspaceSummary): WorkspaceSummary {
@@ -79,9 +82,9 @@ export function createDeviceLocalIdentity(
     async update(workspaceId: string, update: WorkspaceUpdate): Promise<void> {
       const changes = sanitize(update)
       if (Object.keys(changes).length === 0) throw new Error('Nothing valid to save')
-      const current = identities()
-      const next = { ...current, [workspaceId]: { ...current[workspaceId], ...changes } }
+      const next = { ...saved, [workspaceId]: { ...saved[workspaceId], ...changes } }
       if (storage) storage.setItem(deviceLocalWorkspaceStorageKey, JSON.stringify(next))
+      saved = next
       setIdentities(next)
     },
   }

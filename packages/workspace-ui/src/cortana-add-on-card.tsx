@@ -1,10 +1,10 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Brain, Download } from 'lucide-solid'
+import { Brain, Download } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, For, Match, onMount, Show, Switch } from 'solid-js'
+import { createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 
 import {
   addOnPermissionCopy,
@@ -110,7 +110,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
       setUnreadable(true)
     }
   }
-  onMount(() => void refresh())
+  onSettled(() => void refresh())
 
   async function run(action: () => Promise<void>) {
     if (busy()) return
@@ -384,11 +384,11 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                       name="project"
                       class="max-w-sm"
                       required
-                      maxLength={200}
+                      maxlength={200}
                       autocomplete="off"
                       spellcheck={false}
                       disabled={busy()}
-                      aria-invalid={!projectValid() || undefined}
+                      aria-invalid={!projectValid() ? 'true' : undefined}
                       aria-describedby="cortana-add-on-project-help"
                       value={project()}
                       onInput={(event) => {

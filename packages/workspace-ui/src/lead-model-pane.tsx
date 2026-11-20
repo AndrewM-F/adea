@@ -19,8 +19,9 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { RefreshCw } from 'lucide-solid'
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
+import { RefreshCw } from '@lucide/solid'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { createClientRequestId } from './request-id'
 import { providerModelNotice } from './lead-model-notices'
 import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
@@ -394,7 +395,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         </ActionButton>
       }
     >
-      <div class="flex flex-col gap-3" aria-busy={loading() || undefined}>
+      <div class="flex flex-col gap-3" aria-busy={loading() ? 'true' : undefined}>
         <Show when={notice()}>
           {(shown) => (
             <ModelPaneNotice tone={shown().tone} text={shown().text} action={shown().action} />

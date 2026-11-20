@@ -2,8 +2,8 @@ import './harness.css'
 import type { DevCommand, DevReply } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { Show, Suspense, createSignal, lazy } from 'solid-js'
-import { render } from 'solid-js/web'
+import { Loading, Show, createSignal, lazy } from 'solid-js'
+import { render } from '@solidjs/web'
 
 // The Dev sidebar's dialogs over content as long as a real project produces: a
 // worktree delete that names dozens of cleanup steps, and project settings
@@ -53,7 +53,7 @@ function Harness() {
       <Button type="button" onClick={() => setOpen('unsized')}>
         Unsized dialog
       </Button>
-      <Suspense fallback={null}>
+      <Loading fallback={null}>
         <Show when={open() === 'unsized'}>
           {/* A shared dialog whose author set no height: the host keeps it in the window. */}
           <ModalDialog open onClose={close} title="Unsized dialog">
@@ -111,7 +111,7 @@ function Harness() {
             onClose={close}
           />
         </Show>
-      </Suspense>
+      </Loading>
       <output data-testid="actions">{JSON.stringify(actions())}</output>
       <output data-testid="ready">ready</output>
     </>

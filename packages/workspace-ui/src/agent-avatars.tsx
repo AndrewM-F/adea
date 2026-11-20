@@ -1,7 +1,7 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { AgentSummary } from '@adea-ai/types'
-import { Bot } from 'lucide-solid'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { Bot } from '@lucide/solid'
+import { createSignal, Show } from 'solid-js'
 
 import { isProfilePhoto } from './local-profile'
 
@@ -80,11 +80,14 @@ export function uploadedAgentAvatar(agentId: string): string {
 
 /** Stores an Agent's uploaded image; an empty `photo` removes it. */
 export function setAgentAvatar(agentId: string, photo: string): boolean {
-  const next: Record<string, string> = { ...signal()[0]() }
-  if (photo) next[agentId] = photo
-  else delete next[agentId]
-  const normalized = normalizeAgentAvatars(next)
-  signal()[1](normalized)
+  // The updater sees an earlier change not flushed yet; a read of the signal would not.
+  let normalized: AgentAvatars = {}
+  signal()[1]((current) => {
+    const next: Record<string, string> = { ...current }
+    if (photo) next[agentId] = photo
+    else delete next[agentId]
+    return (normalized = normalizeAgentAvatars(next))
+  })
   return writeAgentAvatars(normalized)
 }
 
@@ -103,11 +106,15 @@ export function agentAvatarSrc(agent: AvatarAgent | undefined): string | undefin
 
 /** An Agent's image filling its box, or the bot icon when it has none or the image fails. */
 export function AgentAvatarMark(props: { src?: string; class?: string }) {
-  const [failed, setFailed] = createSignal(false)
-  createEffect(() => {
-    void props.src
-    setFailed(false)
-  })
+  // Derived from the source: a new image gets its own chance to load. `ownedWrite`: a DOM may
+  // dispatch `error` synchronously while the `src` attribute is set during render.
+  const [failed, setFailed] = createSignal(
+    () => {
+      void props.src
+      return false
+    },
+    { ownedWrite: true }
+  )
   return (
     <Show when={props.src && !failed()} fallback={<Bot aria-hidden="true" class={props.class} />}>
       <img

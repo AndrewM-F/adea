@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { createRoot, createSignal } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 
 import { createDebouncedRefresh, createLatest, createPoll } from '../src/polling'
 
@@ -16,9 +16,11 @@ afterAll(() => {
   ;(globalThis as { document?: unknown }).document = previousDocument
 })
 
+// Solid 2 applies the visibility write, and the effects it wakes, on the next flush.
 function setHidden(hidden: boolean): void {
   fakeDocument.hidden = hidden
   fakeDocument.dispatchEvent(new Event('visibilitychange'))
+  flush()
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -41,6 +43,8 @@ describe('createPoll', () => {
       }, 10)
       return stop
     })
+    // The poll starts from an effect, which first runs when the owner's work flushes.
+    flush()
     expect(runs).toBe(1)
     await waitFor(() => runs >= 3)
     dispose()
@@ -90,16 +94,17 @@ describe('createPoll', () => {
   test('never overlaps a slow run; refresh joins the run in flight', async () => {
     let started = 0
     let release!: () => void
-    const dispose = createRoot((stop) => {
-      const poll = createPoll(() => {
+    const { dispose, poll } = createRoot((stop) => ({
+      dispose: stop,
+      poll: createPoll(() => {
         started += 1
         return new Promise<void>((resolve) => {
           release = resolve
         })
-      }, 5)
-      void poll.refresh()
-      return stop
-    })
+      }, 5),
+    }))
+    // A refresh comes from a handler, outside the owner that made the poll.
+    void poll.refresh()
     await sleep(25)
     expect(started).toBe(1)
     release()
@@ -121,9 +126,11 @@ describe('createPoll', () => {
     await sleep(20)
     expect(runs).toBe(0)
     setInterval(5)
+    flush()
     expect(runs).toBe(1)
     await waitFor(() => runs > 1)
     setInterval(false)
+    flush()
     const stopped = runs
     await sleep(20)
     expect(runs).toBe(stopped)

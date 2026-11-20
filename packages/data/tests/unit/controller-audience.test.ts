@@ -6,8 +6,8 @@ import type { ChannelSummary } from '@adea-ai/types'
 import { channelQueryKeys, channelQueryOptions, workspaceQueryKeys } from '@adea-ai/data'
 import { workspaceStore } from '@adea-ai/state'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { createComponent, createRoot } from 'solid-js'
-import { isServer } from 'solid-js/web'
+import { createComponent, createEffect, createRoot, flush } from 'solid-js'
+import { isServer } from '@solidjs/web'
 import { useWorkspaceController } from '../../../workspace-ui/src/use-workspace-controller'
 
 const tick = () => new Promise<void>((done) => setTimeout(done, 0))
@@ -66,13 +66,22 @@ function mount(initialChannels: readonly ChannelSummary[]) {
   })
   let controller!: ReturnType<typeof useWorkspaceController>
   const dispose = createRoot((cleanup) => {
-    createComponent(QueryClientProvider, {
+    const view = createComponent(QueryClientProvider, {
       client,
+      // A component, as in the app: its setup runs once, untracked.
       get children() {
-        controller = useWorkspaceController(api)
-        return null
+        return createComponent(() => {
+          controller = useWorkspaceController(api)
+          return null
+        }, {})
       },
     })
+    // A provider's children are built when its output is read, and live while it is observed:
+    // this effect stands in for the insert that would show them.
+    createEffect(
+      () => (typeof view === 'function' ? (view as () => unknown)() : view),
+      () => undefined
+    )
     return cleanup
   })
   return {
@@ -129,6 +138,8 @@ if (isServer) {
         .find({ queryKey: channelQueryKeys.list(workspaceId) })!
         .setState({ data: undefined, status: 'pending', fetchStatus: 'idle' })
       workspaceStore.getState().invalidateConversationAudience(workspaceId)
+      // Store writes land at the flush; the selection clears in that same flush.
+      flush()
       expect(workspaceStore.getState().selectedChannelId).toBeNull()
       expect(mounted.controller.channels).toEqual([])
       mounted.setRows([])
@@ -168,6 +179,7 @@ if (isServer) {
       await tick()
       mounted.setRows([])
       mounted.controller.selectWorkspace('other')
+      flush()
       expect(mounted.controller.channels).toEqual([])
       expect(workspaceStore.getState().selectedChannelId).toBeNull()
       await tick()
@@ -233,6 +245,7 @@ if (isServer) {
       await tick()
       mounted.complete(channel('new-topic'))
       await pending
+      flush()
       expect(workspaceStore.getState().selectedChannelId).toBe('new-topic')
       workspaceStore.setState({ threadRootMessageId: 'thread' })
       mounted.setRows([channel('new-topic')])

@@ -38,12 +38,13 @@ export function createLeadChildSupply(
   }>({ key: '' })
   let epoch = 0
   let disposed = false
-  createEffect(() => {
-    const currentKey = key()
-    const currentReader = reader()
-    epoch += 1
-    setSupply({ key: currentKey, reader: currentReader })
-  })
+  createEffect(
+    () => ({ key: key(), reader: reader() }),
+    (next) => {
+      epoch += 1
+      setSupply(next)
+    }
+  )
   const read = (): void => {
     // createLeadStatusPoll calls this inside a tracked effect. Only its explicit
     // key/eligibility read may track; the conversation object and its draft do not.

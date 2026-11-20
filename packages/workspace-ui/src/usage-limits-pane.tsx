@@ -12,7 +12,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { For, Show, createSignal, onMount } from 'solid-js'
+import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import type { UsageLimitAccount, UsageLimitProvider, UsageLimitsService } from './platform'
 import { ProviderMark } from './provider-mark'
@@ -48,7 +48,7 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
   const [keyFor, setKeyFor] = createSignal<UsageLimitProvider>()
   const [key, setKey] = createSignal('')
 
-  onMount(() => {
+  onSettled(() => {
     void props.service
       .read()
       .then(setAccounts)
@@ -243,7 +243,7 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                         aria-label={KEY_LABELS[account.provider] ?? 'Key'}
                         autocomplete="new-password"
                         spellcheck={false}
-                        maxLength={8192}
+                        maxlength={8192}
                         value={key()}
                         onInput={(event) => setKey(event.currentTarget.value)}
                       />

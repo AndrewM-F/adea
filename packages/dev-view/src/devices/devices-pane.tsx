@@ -10,7 +10,7 @@ import type {
   DeviceInventoryItem,
   DeviceSession,
 } from '@adea-ai/types/dev-runtime'
-import { MonitorSmartphone, Play, Smartphone, Square } from 'lucide-solid'
+import { MonitorSmartphone, Play, Smartphone, Square } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 
 import { createShownResource } from '../shown-resource'

@@ -17,8 +17,8 @@ import {
   Utensils,
   Wrench,
   type LucideIcon,
-} from 'lucide-solid'
-import { Dynamic } from 'solid-js/web'
+} from '@lucide/solid'
+import { Dynamic } from '@solidjs/web'
 
 /**
  * The icon a project wears. A key from the shell's curated set (what the

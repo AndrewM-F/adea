@@ -64,8 +64,8 @@ describe('isClientOnlySolidSource', () => {
     expect(isClientOnlySolidSource('/repo/packages/dev-view/src/history/turns-model.ts')).toBe(
       false
     )
-    expect(isClientOnlySolidSource('/repo/node_modules/lucide-solid/dist/source/icons/x.jsx')).toBe(
-      false
-    )
+    expect(
+      isClientOnlySolidSource('/repo/node_modules/@lucide/solid/dist/source/icons/x.jsx')
+    ).toBe(false)
   })
 })

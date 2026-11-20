@@ -1,6 +1,6 @@
 import './harness.css'
 import type { DevCommand, DevReply, DiffHunk, Scope } from '@adea-ai/types/dev-runtime'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'
 import { SourceControlPane } from '../../../../packages/dev-view/src/source-control/source-control-pane'

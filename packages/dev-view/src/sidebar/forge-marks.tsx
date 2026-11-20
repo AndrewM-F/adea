@@ -6,7 +6,7 @@
  * Both marks take the text colour (the theme colour contract allows no literal
  * colours), so they read in every theme.
  */
-import type { JSX } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 
 type MarkProps = Readonly<{ class?: string }>
 

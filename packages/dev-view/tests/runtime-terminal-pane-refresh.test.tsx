@@ -17,7 +17,7 @@ if (!('fonts' in document))
     value: { check: () => true, load: async () => [] },
   })
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
 const { cachedShellProfiles } = await import('../src/terminal/shell-profiles')

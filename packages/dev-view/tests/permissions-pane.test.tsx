@@ -8,7 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { PermissionsPane } = await import('../src/permissions/permissions-pane')
 const { macPermissionIds } = await import('@adea-ai/types/desktop-permissions')
 type Service = import('../src/permissions/service').MacPermissionsPageService

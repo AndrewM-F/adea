@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
-import { createRoot, createSignal } from 'solid-js'
+// `applyWrites` is Solid's flush: a changed dispatch reaches the reader on the next flush.
+import { createRoot, createSignal, flush as applyWrites } from 'solid-js'
 
 import {
   LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
@@ -155,6 +156,7 @@ test('a dispatch change resets the events, and dispose stops reading', async () 
   await flush()
   expect(hook.events().map((item) => item.eventId)).toEqual(['dsp_1-1', 'dsp_1-2'])
   hook.setDispatchId('dsp_2')
+  applyWrites()
   expect(hook.events()).toEqual([])
   expect(hook.state()).toBe('loading')
   await flush()
@@ -164,6 +166,8 @@ test('a dispatch change resets the events, and dispose stops reading', async () 
   expect(first.reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1, 2])
 
   hook.setDispatchId(undefined)
+
+  applyWrites()
   expect(hook.state()).toBe('unavailable')
   expect(hook.events()).toEqual([])
 
@@ -177,6 +181,8 @@ test('a dispatch change resets the events, and dispose stops reading', async () 
       schedule: clock.schedule,
     }),
   }))
+  // The read starts on the flush; it is in flight when the hook is disposed.
+  applyWrites()
   late.dispose()
   answer(page([event(1, 'dsp_3')], 1, true))
   await flush()

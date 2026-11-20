@@ -15,7 +15,7 @@ import type {
   AccountDirectoryAgent,
 } from '@adea-ai/types/account-directory'
 import { createRoot, createSignal } from 'solid-js'
-import { isServer as isServerSolid } from 'solid-js/web'
+import { isServer as isServerSolid } from '@solidjs/web'
 import { QueryClient } from '@tanstack/solid-query'
 
 import {

@@ -1,5 +1,5 @@
 import './harness.css'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { WorkspaceSkeleton } from '../../../../packages/workspace-ui/src/workspace-states'
 render(
   () => <WorkspaceSkeleton label="Loading messages" />,

@@ -1,6 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ProjectSummary } from '@adea-ai/types'
-import { createSignal, lazy, Show, Suspense } from 'solid-js'
+import { createSignal, lazy, Loading, Show } from 'solid-js'
 
 // The dialog and the data hooks it pulls in load only when Share is chosen.
 const ProjectShareDialog = lazy(() =>
@@ -34,7 +34,7 @@ export function ProjectShareHost(
   props: Readonly<{ context: ProjectShareContext; share: ProjectShare }>
 ) {
   return (
-    <Suspense fallback={null}>
+    <Loading fallback={null}>
       <Show when={props.share.project()}>
         {(project) => (
           <ProjectShareDialog
@@ -47,6 +47,6 @@ export function ProjectShareHost(
           />
         )}
       </Show>
-    </Suspense>
+    </Loading>
   )
 }

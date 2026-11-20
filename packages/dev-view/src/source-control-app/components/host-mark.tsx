@@ -5,7 +5,7 @@
  * so a mark follows the text colour in light and dark; each is the company's
  * own mark, shown only to name that company.
  */
-import type { JSX } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 
 export type GitHostId =
   | 'github'

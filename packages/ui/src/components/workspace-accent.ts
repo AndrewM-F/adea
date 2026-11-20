@@ -16,7 +16,7 @@ export type WorkspaceAccentTheme = Pick<ThemeContextValue, 'accentRolesFor'>
  * a preset, or no theme provider is mounted. The shared provider derives the
  * roles through the same contrast-gated derivation the document uses (its
  * `accentRolesFor`, held to the provider's floor); nothing is authored here.
- * Read inside an effect, it follows the selected theme.
+ * Read in an effect's compute, it follows the selected theme.
  */
 export function workspaceAccentRoles(
   accent: string | null,

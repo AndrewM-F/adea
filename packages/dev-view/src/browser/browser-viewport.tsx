@@ -5,7 +5,8 @@
  * The lane's viewport follows the pane's size, so the page is laid out for the space it has.
  */
 import type { BrowserInspection, BrowserLane } from '@adea-ai/types/dev-runtime'
-import { Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid-js'
+import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevStreamTransport } from '../platform'
@@ -119,89 +120,94 @@ export function BrowserViewport(props: {
     stream?.send(value)
   }
 
-  createEffect(() => {
-    attempt()
-    const laneId = props.lane.id
-    const generation = props.lane.generation
-    const streams = props.streams
-    if (!streams) {
-      setState('unavailable')
-      return
-    }
-    setState('connecting')
-    let disposed = false
-    const current = connectBrowserViewportStream({
-      laneId,
-      generation,
-      streams,
+  createEffect(
+    () => ({
+      attempt: attempt(),
+      laneId: props.lane.id,
+      generation: props.lane.generation,
+      streams: props.streams,
       attach: props.attach,
-      setState,
-      draw: async (frame) => {
-        if (disposed || !canvas) return false
-        const bitmap = await createImageBitmap(new Blob([frame.bytes as BlobPart]))
-        if (disposed) {
+    }),
+    ({ laneId, generation, streams, attach }) => {
+      if (!streams) {
+        setState('unavailable')
+        return
+      }
+      setState('connecting')
+      let disposed = false
+      const current = connectBrowserViewportStream({
+        laneId,
+        generation,
+        streams,
+        attach,
+        setState,
+        draw: async (frame) => {
+          if (disposed || !canvas) return false
+          const bitmap = await createImageBitmap(new Blob([frame.bytes as BlobPart]))
+          if (disposed) {
+            bitmap.close()
+            return false
+          }
+          if (canvas.width !== bitmap.width) canvas.width = bitmap.width
+          if (canvas.height !== bitmap.height) canvas.height = bitmap.height
+          canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
           bitmap.close()
-          return false
-        }
-        if (canvas.width !== bitmap.width) canvas.width = bitmap.width
-        if (canvas.height !== bitmap.height) canvas.height = bitmap.height
-        canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
-        bitmap.close()
-        setFrameSize({ width: frame.width, height: frame.height })
-        return true
-      },
-    })
-    stream = current
+          setFrameSize({ width: frame.width, height: frame.height })
+          return true
+        },
+      })
+      stream = current
 
-    onCleanup(() => {
-      disposed = true
-      if (stream === current) stream = undefined
-      current.dispose()
-    })
-  })
+      return () => {
+        disposed = true
+        if (stream === current) stream = undefined
+        current.dispose()
+      }
+    }
+  )
 
   // The lane's viewport follows the pane, once the person stops resizing it.
-  createEffect(() => {
-    const fit = props.fitViewport
-    const box = frameBox
-    if (!fit || !box || typeof ResizeObserver === 'undefined') return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let last = ''
-    const observer = new ResizeObserver(() => {
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        const rect = box.getBoundingClientRect()
-        const width = Math.max(1, Math.min(4096, Math.round(rect.width)))
-        const height = Math.max(1, Math.min(4096, Math.round(rect.height)))
-        const key = `${width}x${height}`
-        if (key === last || rect.width < 40 || rect.height < 40) return
-        last = key
-        fit({ width, height })
-      }, RESIZE_SETTLE_MS)
-    })
-    observer.observe(box)
-    onCleanup(() => {
-      clearTimeout(timer)
-      observer.disconnect()
-    })
-  })
+  createEffect(
+    () => props.fitViewport,
+    (fit) => {
+      const box = frameBox
+      if (!fit || !box || typeof ResizeObserver === 'undefined') return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let last = ''
+      const observer = new ResizeObserver(() => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          const rect = box.getBoundingClientRect()
+          const width = Math.max(1, Math.min(4096, Math.round(rect.width)))
+          const height = Math.max(1, Math.min(4096, Math.round(rect.height)))
+          const key = `${width}x${height}`
+          if (key === last || rect.width < 40 || rect.height < 40) return
+          last = key
+          fit({ width, height })
+        }, RESIZE_SETTLE_MS)
+      })
+      observer.observe(box)
+      return () => {
+        clearTimeout(timer)
+        observer.disconnect()
+      }
+    }
+  )
 
   // Responsive closed: the page takes the pane's size again, though the pane kept its size.
   createEffect(
-    on(
-      () => props.refitKey,
-      (key) => {
-        const fit = props.fitViewport
-        if (key === undefined || key === 0 || !fit || !frameBox) return
-        const rect = frameBox.getBoundingClientRect()
-        if (rect.width < 40 || rect.height < 40) return
-        fit({
-          width: Math.max(1, Math.min(4096, Math.round(rect.width))),
-          height: Math.max(1, Math.min(4096, Math.round(rect.height))),
-        })
-      },
-      { defer: true }
-    )
+    () => props.refitKey,
+    (key) => {
+      const fit = untrack(() => props.fitViewport)
+      if (key === undefined || key === 0 || !fit || !frameBox) return
+      const rect = frameBox.getBoundingClientRect()
+      if (rect.width < 40 || rect.height < 40) return
+      fit({
+        width: Math.max(1, Math.min(4096, Math.round(rect.width))),
+        height: Math.max(1, Math.min(4096, Math.round(rect.height))),
+      })
+    },
+    { defer: true }
   )
 
   // ── Element picker ──────────────────────────────────────────────────────────
@@ -225,20 +231,23 @@ export function BrowserViewport(props: {
         if (pickerPoint) inspectHover()
       })
   }
-  createEffect(() => {
-    if (!props.picker) {
-      setHovered(undefined)
-      pickerPoint = undefined
-      return
+  const onPickerKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    props.picker?.onCancel()
+  }
+  createEffect(
+    () => props.picker !== undefined,
+    (picking) => {
+      if (!picking) {
+        setHovered(undefined)
+        pickerPoint = undefined
+        return
+      }
+      window.addEventListener('keydown', onPickerKey, true)
+      return () => window.removeEventListener('keydown', onPickerKey, true)
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      props.picker?.onCancel()
-    }
-    window.addEventListener('keydown', onKey, true)
-    onCleanup(() => window.removeEventListener('keydown', onKey, true))
-  })
+  )
   /** The hovered element's box in the viewport's own pixels. */
   const highlight = () => {
     const bounds = hovered()?.bounds
@@ -281,6 +290,28 @@ export function BrowserViewport(props: {
     }
   }
 
+  // The zoomed size and the pick outline are measured pixels, so they are set as custom
+  // properties on the elements, not as classes.
+  createEffect(zoomedSize, (size) => {
+    if (!canvas) return
+    if (size) {
+      canvas.style.setProperty('--page-width', size.width)
+      canvas.style.setProperty('--page-height', size.height)
+    } else {
+      canvas.style.removeProperty('--page-width')
+      canvas.style.removeProperty('--page-height')
+    }
+  })
+  let outline: HTMLDivElement | undefined
+  const paintOutline = (box: ReturnType<typeof highlight>) => {
+    if (!box || !outline) return
+    outline.style.setProperty('--pick-left', box.left)
+    outline.style.setProperty('--pick-top', box.top)
+    outline.style.setProperty('--pick-width', box.width)
+    outline.style.setProperty('--pick-height', box.height)
+  }
+  createEffect(() => (props.picker ? highlight() : undefined), paintOutline)
+
   return (
     <div
       class="dev-browser__viewport"
@@ -294,19 +325,9 @@ export function BrowserViewport(props: {
         ref={(element) => {
           canvas = element
           props.canvasRef?.(element)
-          createEffect(() => {
-            const size = zoomedSize()
-            if (size) {
-              element.style.setProperty('--page-width', size.width)
-              element.style.setProperty('--page-height', size.height)
-            } else {
-              element.style.removeProperty('--page-width')
-              element.style.removeProperty('--page-height')
-            }
-          })
         }}
         class="dev-browser__page"
-        tabIndex={0}
+        tabindex={0}
         role="img"
         aria-label="Browser page"
         aria-roledescription="live page"
@@ -353,16 +374,11 @@ export function BrowserViewport(props: {
       <Show when={props.picker && highlight()}>
         {(box) => (
           <div
+            ref={(element) => {
+              outline = element
+              paintOutline(untrack(box))
+            }}
             class="dev-browser__pick-outline"
-            ref={(element) =>
-              createEffect(() => {
-                const current = box()
-                element.style.setProperty('--pick-left', current.left)
-                element.style.setProperty('--pick-top', current.top)
-                element.style.setProperty('--pick-width', current.width)
-                element.style.setProperty('--pick-height', current.height)
-              })
-            }
             aria-hidden="true"
           >
             <span class="dev-browser__pick-label">

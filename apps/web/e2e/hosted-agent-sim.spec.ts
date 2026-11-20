@@ -8,7 +8,7 @@ import { type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { createServer, type Plugin, type ViteDevServer } from 'vite'
-import solid from 'vite-plugin-solid'
+import solid from '@solidjs/vite-plugin'
 
 const fixtureRoot = fileURLToPath(
   new URL('../../../packages/workspace-ui/tests/fixtures/hosted-agent-sim/', import.meta.url)

@@ -10,7 +10,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/solid-router'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { WorkspaceNavigation } from '../../src/components/workspace-navigation'
 import type { WorkspaceShellProps } from '../../src/components/workspace-shell'

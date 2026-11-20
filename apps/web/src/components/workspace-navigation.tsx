@@ -5,21 +5,18 @@
 import { createKeptViewMode } from '../lib/kept-view-mode'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
-  createComputed,
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
-  onMount,
   For,
+  Loading,
+  onCleanup,
+  onSettled,
   Show,
-  Suspense,
   type Accessor,
-  type ComponentProps,
-  type JSX,
 } from 'solid-js'
-import { Portal } from 'solid-js/web'
+import { type ComponentProps, type JSX } from '@solidjs/web'
+import { Portal } from '@solidjs/web'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
 import type {
   AgentHqApiClient,
@@ -51,7 +48,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
+import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
@@ -132,7 +129,11 @@ import {
   appLibraryNavigationForRequestedView,
 } from '../lib/app-library-navigation'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
-import { paintWorkspaceAccent } from '@adea-ai/app-ui/components/workspace-accent'
+import {
+  paintWorkspaceAccent,
+  workspaceAccentRoles,
+} from '@adea-ai/app-ui/components/workspace-accent'
+import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import {
   enabledWorkspaceApps,
   orderedWorkspaceApps,
@@ -736,11 +737,11 @@ const relayApprovalLabel = (count: number) =>
 
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 /**
- * The toast stack's focus hotkey. The library default, Alt+T, also fires on Dev view's New agent
- * terminal chord. Dev view keeps the same value; it is repeated here because this file may load
+ * The toast stack's focus shortcut, Alt+Shift+T as before: plain Alt+T fires Dev view's New agent
+ * terminal chord. Dev view keeps the same keys; they are repeated here because this file may load
  * the Dev package only through its dynamic import.
  */
-const TOAST_REGION_HOTKEY: string[] = ['altKey', 'shiftKey', 'KeyT']
+const TOAST_REGION_SHORTCUT = 'alt+shift+t'
 
 /**
  * Agent view's Threads sidebar starts open; a device remembers closing it. A
@@ -832,7 +833,8 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // A device-local Home has no hosted workspace: its bootstrap and workspace list are the host's
   // already-authorized answer, so a stale-cache re-read (Agent view mounting after Dev view) never
   // reaches Adea. Registered before the principal-scoped queries below mount.
-  createComputed(() => {
+  // A memo computes when it is created, so the answer is in place before those queries subscribe.
+  createMemo(() => {
     const client = props.client
     if (props.deviceLocal !== true || !props.initialBootstrap) return
     onCleanup(answerWorkspaceMembershipLocally(client, () => props.initialBootstrap?.()))
@@ -976,8 +978,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const openInTerminal = isDesktopRuntime() ? defaultTerminalChoice : undefined
   const externalOpen = isDesktopRuntime() ? { openerFor: openerForPath } : undefined
   // The composers send on Enter; a person who chose ⌘/Ctrl+Enter in Settings has that applied here.
-  onMount(() => onCleanup(installComposerSendKey()))
-  onMount(() => {
+  onSettled(() => installComposerSendKey())
+  onSettled(() => {
     if (isDesktopRuntime()) {
       void desktopDefaultEditorService.get().catch(() => undefined)
       void desktopDefaultTerminalService.get().catch(() => undefined)
@@ -991,10 +993,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // trailing slot, which hides when no view supplies it).
   const [agentShellBootstrapFallback, setAgentShellBootstrapFallback] = createSignal(false)
   const [utilityOpener, setUtilityOpener] = createSignal<HTMLButtonElement>()
-  const [characterDesignerEnabled, setCharacterDesignerEnabled] = createSignal(
-    props.characterDesigner ?? false
+  const [characterDesignerEnabled, setCharacterDesignerEnabled] = createSignal<boolean>(
+    () => props.characterDesigner ?? false
   )
-  const [roomDesignerEnabled, setRoomDesignerEnabled] = createSignal(props.roomDesigner ?? false)
+  const [roomDesignerEnabled, setRoomDesignerEnabled] = createSignal<boolean>(
+    () => props.roomDesigner ?? false
+  )
   const globalPanel = useWorkspaceState((state) => state.globalPanel)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   // Dev View records its resolved selection in the shared store (it is the
@@ -1018,7 +1022,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     defaultRailPreferences,
     { equals: false }
   )
-  createEffect(() => {
+  onSettled(() => {
     setRailPreferences(
       readRailPreferences(() => (typeof window === 'undefined' ? undefined : window.localStorage))
     )
@@ -1106,14 +1110,23 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     !utilityOwner
       .utilityPreferences()
       .some((item) => item.side === 'left' && item.visible && item.fullWidth)
-  createEffect(() =>
-    utilityOwner.setView(contextualUtilitiesAvailable() && view() === 'dev' ? 'dev' : 'workspace')
+  createEffect(
+    () => (contextualUtilitiesAvailable() && view() === 'dev' ? 'dev' : 'workspace'),
+    (next) => {
+      utilityOwner.setView(next)
+    }
   )
   const [threadsOpen, setThreadsOpen] = createSignal(readThreadsOpen())
   // A window narrowed past the overlay width closes Threads rather than covering
   // the conversation; widening it again restores the device's remembered choice.
   const overlayViewport = createMediaQuery(AGENT_THREADS_OVERLAY_QUERY)
-  createEffect(on(overlayViewport, () => setThreadsOpen(readThreadsOpen()), { defer: true }))
+  createEffect(
+    overlayViewport,
+    () => {
+      setThreadsOpen(readThreadsOpen())
+    },
+    { defer: true }
+  )
   const toggleThreads = () => {
     const next = !threadsOpen()
     setThreadsOpen(next)
@@ -1181,15 +1194,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (views.has('virtual')) void SpatialWorkspace.preload()
     if (views.has('dev')) void DevWorkspace.preload()
   }
-  onMount(() => {
+  onSettled(() => {
     const idle = globalThis.requestIdleCallback
     if (idle) {
       const handle = idle(preloadEnabledViews, { timeout: 5_000 })
-      onCleanup(() => globalThis.cancelIdleCallback?.(handle))
-    } else {
-      const handle = setTimeout(preloadEnabledViews, 2_000)
-      onCleanup(() => clearTimeout(handle))
+      return () => globalThis.cancelIdleCallback?.(handle)
     }
+    const handle = setTimeout(preloadEnabledViews, 2_000)
+    return () => clearTimeout(handle)
   })
   const scene = () => {
     const value = currentSearch().scene
@@ -1197,13 +1209,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   }
   const currentCharacter = () =>
     parseSimCharacterValue(currentSearch().character) ?? props.virtualProps.initialCharacter
-  createEffect(() => {
-    const query = currentSearch()
-    setRoomDesignerEnabled(query.roomDesigner !== undefined && query.roomDesigner !== '0')
-    setCharacterDesignerEnabled(
-      query.characterDesigner !== undefined && query.characterDesigner !== '0'
-    )
-  })
+  createEffect(
+    () => {
+      const query = currentSearch()
+      return {
+        room: query.roomDesigner !== undefined && query.roomDesigner !== '0',
+        character: query.characterDesigner !== undefined && query.characterDesigner !== '0',
+      }
+    },
+    ({ room, character }) => {
+      setRoomDesignerEnabled(room)
+      setCharacterDesignerEnabled(character)
+    }
+  )
   // Dev selection is presentation-only, whether the session shows as a
   // terminal or a chat; leaving Dev clears it.
   bindDesktopChatPresentation(() =>
@@ -1417,36 +1435,44 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     { key: 'workspace-persistence', tone: 'warning', persistent: true }
   )
-  createEffect(() => {
-    if (!persistenceReady()) return
-    const requestedWorkspace = currentSearch().workspace
-    if (!requestedWorkspace) {
-      deepLinks.release()
-      return
-    }
-    if (requestedWorkspace === props.activeWorkspace?.id) {
-      // Already there: drop the param unless channel/task deep links still
-      // need it as a scoping guard for the surface.
-      const query = currentSearch()
-      if (!query.channel && !query.task && !query.thread && !query.message) {
-        // An updater, not a captured copy: the scene write lands in the same tick, and a copy of
-        // the search taken before it would put the old scene back (and that write this param).
-        void navigate({
-          search: ((previous: WorkspaceSearch) => {
-            const rest = { ...previous }
-            delete rest.workspace
-            return rest
-          }) as never,
-          hash: window.location.hash.replace(/^#/, ''),
-          replace: true,
-        })
+  createEffect(
+    () => ({
+      ready: persistenceReady(),
+      query: currentSearch(),
+      activeWorkspaceId: props.activeWorkspace?.id,
+      workspaces: orderedWorkspaces(),
+      switching: switchingWorkspaceId(),
+    }),
+    ({ ready, query, activeWorkspaceId, workspaces, switching }) => {
+      if (!ready) return
+      const requestedWorkspace = query.workspace
+      if (!requestedWorkspace) {
+        deepLinks.release()
+        return
       }
-      return
+      if (requestedWorkspace === activeWorkspaceId) {
+        // Already there: drop the param unless channel/task deep links still
+        // need it as a scoping guard for the surface.
+        if (!query.channel && !query.task && !query.thread && !query.message) {
+          // An updater, not a captured copy: the scene write lands in the same tick, and a copy of
+          // the search taken before it would put the old scene back (and that write this param).
+          void navigate({
+            search: ((previous: WorkspaceSearch) => {
+              const rest = { ...previous }
+              delete rest.workspace
+              return rest
+            }) as never,
+            hash: window.location.hash.replace(/^#/, ''),
+            replace: true,
+          })
+        }
+        return
+      }
+      const workspace = workspaces.find(({ id }) => id === requestedWorkspace)
+      if (!workspace || switching) return
+      deepLinks.start(workspace.id)
     }
-    const workspace = orderedWorkspaces().find(({ id }) => id === requestedWorkspace)
-    if (!workspace || switchingWorkspaceId()) return
-    deepLinks.start(workspace.id)
-  })
+  )
 
   // The top bar's title slot shows Workspace › Project › Leaf (ADR 0011) in
   // Dev, from its selected project and branch, and Workspace › Conversation in
@@ -1503,10 +1529,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // the document element the appearance provider writes, so portalled menus
   // and dialogs follow it and clearing it hands the roles straight back.
   const theme = useOptionalTheme()
-  createEffect(() => {
-    if (typeof document === 'undefined') return
-    paintWorkspaceAccent(document.body, props.activeWorkspace?.accent ?? null, theme)
-  })
+  createEffect(
+    // The roles are read here so a theme change repaints them.
+    () => workspaceAccentRoles(props.activeWorkspace?.accent ?? null, theme),
+    (roles) => {
+      if (typeof document === 'undefined') return
+      paintAccentRoles(document.body, roles)
+    }
+  )
   onCleanup(() => {
     if (typeof document !== 'undefined') paintWorkspaceAccent(document.body, null, undefined)
   })
@@ -1529,35 +1559,33 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // deferred aria-hidden write can land after the dialog closes (notably when
   // the workspace behind it changes, as after an archive) and stick, so the
   // frame's state from before the open is restored after the close.
-  createEffect(
-    on(settingsOpen, (isOpen, wasOpen) => {
-      if (typeof document === 'undefined') return
-      if (isOpen && !wasOpen) {
-        const frame = document.querySelector<HTMLElement>('.workspace-frame')
-        const captured = captureDialogBackgroundState(frame, document.body)
-        const release = () =>
-          releaseFrameBackgroundAfterModal({
-            frame,
-            captured,
-            root: document,
-            observe: (target, onMutation) => {
-              const observer = new MutationObserver(onMutation)
-              observer.observe(target as HTMLElement, {
-                attributes: true,
-                attributeFilter: ['aria-hidden', 'inert'],
-              })
-              return () => observer.disconnect()
-            },
-          })
-        stopFrameRelease = undefined
-        pendingFrameRelease = release
-      } else if (!isOpen && wasOpen) {
-        stopFrameRelease?.()
-        stopFrameRelease = pendingFrameRelease?.()
-        pendingFrameRelease = undefined
-      }
-    })
-  )
+  createEffect(settingsOpen, (isOpen, wasOpen) => {
+    if (typeof document === 'undefined') return
+    if (isOpen && !wasOpen) {
+      const frame = document.querySelector<HTMLElement>('.workspace-frame')
+      const captured = captureDialogBackgroundState(frame, document.body)
+      const release = () =>
+        releaseFrameBackgroundAfterModal({
+          frame,
+          captured,
+          root: document,
+          observe: (target, onMutation) => {
+            const observer = new MutationObserver(onMutation)
+            observer.observe(target as HTMLElement, {
+              attributes: true,
+              attributeFilter: ['aria-hidden', 'inert'],
+            })
+            return () => observer.disconnect()
+          },
+        })
+      stopFrameRelease = undefined
+      pendingFrameRelease = release
+    } else if (!isOpen && wasOpen) {
+      stopFrameRelease?.()
+      stopFrameRelease = pendingFrameRelease?.()
+      pendingFrameRelease = undefined
+    }
+  })
   onCleanup(() => stopFrameRelease?.())
   const [creatingWorkspace, setCreatingWorkspace] = createSignal(false)
   const createWorkspace = useCreateWorkspaceMutation(props.client)
@@ -1575,35 +1603,38 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     onOpened: closeSettings,
   })
-  createEffect(
-    on(settingsOpen, (isOpen) => {
-      if (!isOpen) restoredWorkspaceOpener.cancel()
-    })
-  )
-
-  createEffect(() => {
-    const activeWorkspace = props.activeWorkspace
-    if (!activeWorkspace) return
-    // Reconcile the store with the server-authoritative active workspace. The
-    // summary lands asynchronously, so this is a fill-in, not a user switch:
-    // `switchWorkspace` resets per-workspace context (drafts, panels, the Dev
-    // selection) and would wipe a deep-linked Dev selection seeded and
-    // recovered before the summary arrived. User-initiated switches (rail
-    // menu, `?workspace=`) go through `switchToWorkspace`, which performs the
-    // full reset deliberately.
-    if (selectedWorkspaceId() !== activeWorkspace.id)
-      workspaceStore.getState().switchWorkspace(activeWorkspace.id, {
-        // A summary arrival that lands after a Dev deep link seeded (and
-        // Dev View recovered) the selection must reconcile the workspace
-        // without wiping that freshly recovered selection.
-        preserveDevSelection: true,
-      })
-    // The scene is a router fact. The workspace summary is the fact's
-    // authority; the URL below is its single mirror, and this one navigation
-    // (not a store write plus a param write) is what keeps it there.
-    const currentScene = (search() as WorkspaceSearch).scene
-    if (currentScene !== activeWorkspace.scene) void setScene(activeWorkspace.scene)
+  createEffect(settingsOpen, (isOpen) => {
+    if (!isOpen) restoredWorkspaceOpener.cancel()
   })
+
+  createEffect(
+    () => ({
+      activeWorkspace: props.activeWorkspace,
+      selected: selectedWorkspaceId(),
+      currentScene: (search() as WorkspaceSearch).scene,
+    }),
+    ({ activeWorkspace, selected, currentScene }) => {
+      if (!activeWorkspace) return
+      // Reconcile the store with the server-authoritative active workspace. The
+      // summary lands asynchronously, so this is a fill-in, not a user switch:
+      // `switchWorkspace` resets per-workspace context (drafts, panels, the Dev
+      // selection) and would wipe a deep-linked Dev selection seeded and
+      // recovered before the summary arrived. User-initiated switches (rail
+      // menu, `?workspace=`) go through `switchToWorkspace`, which performs the
+      // full reset deliberately.
+      if (selected !== activeWorkspace.id)
+        workspaceStore.getState().switchWorkspace(activeWorkspace.id, {
+          // A summary arrival that lands after a Dev deep link seeded (and
+          // Dev View recovered) the selection must reconcile the workspace
+          // without wiping that freshly recovered selection.
+          preserveDevSelection: true,
+        })
+      // The scene is a router fact. The workspace summary is the fact's
+      // authority; the URL below is its single mirror, and this one navigation
+      // (not a store write plus a param write) is what keeps it there.
+      if (currentScene !== activeWorkspace.scene) void setScene(activeWorkspace.scene)
+    }
+  )
 
   // While Settings is open the address names its section on the canonical
   // `#settings/<section>` link (a retired link is rewritten). Re-writing an
@@ -1611,24 +1642,26 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // changed link is written, and each link at most once per open: a write that does not take
   // (a host that drops history calls) must not re-run the router into the same write forever.
   let writtenSettingsHash: string | undefined
-  createEffect(() => {
-    if (!settingsOpen()) {
-      writtenSettingsHash = undefined
-      return
+  createEffect(
+    () => (settingsOpen() ? settingsSectionHash(settingsSection()) : undefined),
+    (canonical) => {
+      if (canonical === undefined) {
+        writtenSettingsHash = undefined
+        return
+      }
+      if (window.location.hash === canonical || writtenSettingsHash === canonical) return
+      writtenSettingsHash = canonical
+      window.history.replaceState(null, '', canonical)
     }
-    const canonical = settingsSectionHash(settingsSection())
-    if (window.location.hash === canonical || writtenSettingsHash === canonical) return
-    writtenSettingsHash = canonical
-    window.history.replaceState(null, '', canonical)
-  })
+  )
   // Leaving the settings link (history back) closes a link-opened dialog.
-  createEffect(() => {
+  onSettled(() => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const closeOnLinkExit = () => {
       if (!isSettingsLink(window.location.hash)) setHashSettingsOpen(false)
     }
     window.addEventListener('hashchange', closeOnLinkExit)
-    onCleanup(() => window.removeEventListener('hashchange', closeOnLinkExit))
+    return () => window.removeEventListener('hashchange', closeOnLinkExit)
   })
 
   const changeApp = (id: WorkspaceAppId, replace = false) => {
@@ -1709,7 +1742,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       view() === 'agent' &&
       !(import.meta.env.DEV && currentSearch().chatE2e === 'visual')
   )
-  const agentMounted = createMemo((mounted: boolean) => mounted || agentShowing(), false)
+  const agentMounted = createMemo<boolean>((mounted) => mounted === true || agentShowing())
   // The shell's mode follows the app only while it shows, so leaving Kanban for
   // another view keeps the hidden board instead of rebuilding the Agent surface.
   const taskBoardOnly = createKeptViewMode(agentShowing, () => activeAppId() === 'kanban')
@@ -1756,7 +1789,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     })
   }
   // "Open ADEA on Home": a launch without a requested surface lands on Home.
-  onMount(() => {
+  onSettled(() => {
     const requested = currentSearch()
     if (requested.app || requested.view || typeof window === 'undefined') return
     if (homeOpensOnLaunch(() => window.localStorage)) openHome(true)
@@ -1772,50 +1805,59 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const homeChannels = useChannelListQuery(props.client, homeWorkspaceId)
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
-  createEffect(() => {
-    if (!homeOpen()) return
-    let cancelled = false
-    const read = async () => {
-      const workspaceId = props.activeWorkspace?.id
-      const channels = settledData(homeChannels)
-      // Only the owner decides lead approvals; others see them in the conversation.
-      if (workspaceId && channels && viewerOwnsWorkspace())
-        void readHomeLeadApprovals(props.client, workspaceId, channels)
-          .then((found) => !cancelled && setHomeLead(found))
-          .catch(() => undefined)
-      try {
-        const snapshot = await readHomeDev(utilityRuntime)
-        if (!cancelled) setHomeDev(snapshot)
-      } catch {
-        if (!cancelled) setHomeDev((previous) => previous ?? { targets: new Map() })
+  createEffect(
+    // Home's workspace, channels and ownership restart the reads, as the first read uses them.
+    () =>
+      homeOpen()
+        ? [props.activeWorkspace?.id, settledData(homeChannels), viewerOwnsWorkspace()]
+        : undefined,
+    (open) => {
+      if (!open) return
+      let cancelled = false
+      const read = async () => {
+        const workspaceId = props.activeWorkspace?.id
+        const channels = settledData(homeChannels)
+        // Only the owner decides lead approvals; others see them in the conversation.
+        if (workspaceId && channels && viewerOwnsWorkspace())
+          void readHomeLeadApprovals(props.client, workspaceId, channels)
+            .then((found) => !cancelled && setHomeLead(found))
+            .catch(() => undefined)
+        try {
+          const snapshot = await readHomeDev(utilityRuntime)
+          if (!cancelled) setHomeDev(snapshot)
+        } catch {
+          if (!cancelled) setHomeDev((previous) => previous ?? { targets: new Map() })
+        }
+      }
+      void read()
+      const timer = setInterval(() => void read(), 30_000)
+      return () => {
+        cancelled = true
+        clearInterval(timer)
       }
     }
-    void read()
-    const timer = setInterval(() => void read(), 30_000)
-    onCleanup(() => {
-      cancelled = true
-      clearInterval(timer)
-    })
-  })
+  )
   // Usage left: each connected subscription's plan usage, from the desktop shell. It caches for a
   // couple of minutes and answers from its last reading at once, so this poll stays cheap.
   const [homeLimits, setHomeLimits] = createSignal<readonly UsageLimitAccount[]>()
-  createEffect(() => {
-    const service = props.services.usageLimits
-    if (!homeOpen() || !service) return
-    let cancelled = false
-    const read = () =>
-      void service
-        .read()
-        .then((accounts) => !cancelled && setHomeLimits(accounts))
-        .catch(() => undefined)
-    read()
-    const timer = setInterval(read, 30_000)
-    onCleanup(() => {
-      cancelled = true
-      clearInterval(timer)
-    })
-  })
+  createEffect(
+    () => (homeOpen() ? props.services.usageLimits : undefined),
+    (service) => {
+      if (!service) return
+      let cancelled = false
+      const read = () =>
+        void service
+          .read()
+          .then((accounts) => !cancelled && setHomeLimits(accounts))
+          .catch(() => undefined)
+      read()
+      const timer = setInterval(read, 30_000)
+      return () => {
+        cancelled = true
+        clearInterval(timer)
+      }
+    }
+  )
   const homeLiveData = createMemo(() =>
     homeData({
       limits: homeLimits(),
@@ -1904,73 +1946,85 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // page. Consume them into the canonical Agent surfaces and remove the legacy
   // key so a reload can never recreate a duplicate page. Unknown values are
   // discarded without changing the user's current surface.
-  createEffect(() => {
-    const sourceSearch = currentSearch()
-    const value = sourceSearch.directory
-    if (value === undefined) return
-    const { section, search: normalized } = normalizeLegacyDirectorySearch(sourceSearch)
-    const sourceKey = workspaceSearchKey(sourceSearch)
-    if (!section) {
+  createEffect(
+    () => ({
+      sourceSearch: currentSearch(),
+      preferences: railPreferences(),
+      activeWorkspaceId: props.activeWorkspace?.id,
+      principalId: props.accountPrincipalId?.() ?? null,
+    }),
+    ({ sourceSearch, preferences, activeWorkspaceId, principalId }) => {
+      const value = sourceSearch.directory
+      if (value === undefined) return
+      const { section, search: normalized } = normalizeLegacyDirectorySearch(sourceSearch)
+      const sourceKey = workspaceSearchKey(sourceSearch)
+      if (!section) {
+        void navigate({
+          search: ((previous: WorkspaceSearch) => {
+            if (workspaceSearchKey(previous) !== sourceKey) return previous
+            const next = { ...previous }
+            delete next.directory
+            return next
+          }) as never,
+          hash: window.location.hash.replace(/^#/, ''),
+          replace: true,
+        })
+        return
+      }
+      const agent = resolveWorkspaceApp(preferences, 'agent')
+      const nextSearch = {
+        ...normalized,
+        ...(agent?.id !== 'agent' ? { app: 'library' } : {}),
+      }
+      const targetWorkspaceId =
+        typeof nextSearch.workspace === 'string' ? nextSearch.workspace : undefined
+      if (targetWorkspaceId && targetWorkspaceId !== activeWorkspaceId) {
+        setLegacyDirectoryIntent({
+          accountPrincipalId: principalId,
+          routeKey: legacyDirectoryIntentRouteKey(nextSearch),
+          section,
+          sourceSearchKey: sourceKey,
+          workspaceId: targetWorkspaceId,
+        })
+      } else {
+        setLegacyDirectoryIntent(undefined)
+        applyLegacyDirectorySection(section)
+      }
       void navigate({
         search: ((previous: WorkspaceSearch) => {
           if (workspaceSearchKey(previous) !== sourceKey) return previous
-          const next = { ...previous }
-          delete next.directory
+          const { search: normalizedPrevious } = normalizeLegacyDirectorySearch(previous)
+          const next = { ...normalizedPrevious }
+          if (agent?.id !== 'agent') next.app = 'library'
           return next
         }) as never,
-        hash: window.location.hash.replace(/^#/, ''),
+        hash: '',
         replace: true,
       })
-      return
     }
-    const agent = resolveWorkspaceApp(railPreferences(), 'agent')
-    const nextSearch = {
-      ...normalized,
-      ...(agent?.id !== 'agent' ? { app: 'library' } : {}),
-    }
-    const targetWorkspaceId =
-      typeof nextSearch.workspace === 'string' ? nextSearch.workspace : undefined
-    if (targetWorkspaceId && targetWorkspaceId !== props.activeWorkspace?.id) {
-      setLegacyDirectoryIntent({
+  )
+  createEffect(
+    () => {
+      const intent = legacyDirectoryIntent()
+      if (!intent) return undefined
+      return resolveLegacyDirectoryIntent(intent, {
         accountPrincipalId: props.accountPrincipalId?.() ?? null,
-        routeKey: legacyDirectoryIntentRouteKey(nextSearch),
-        section,
-        sourceSearchKey: sourceKey,
-        workspaceId: targetWorkspaceId,
+        activeWorkspaceId: props.activeWorkspace?.id,
+        search: currentSearch(),
       })
-    } else {
-      setLegacyDirectoryIntent(undefined)
-      applyLegacyDirectorySection(section)
+    },
+    (resolution) => {
+      if (!resolution) return
+      if (resolution.status === 'superseded') {
+        setLegacyDirectoryIntent(undefined)
+        return
+      }
+      if (resolution.status === 'settled') {
+        setLegacyDirectoryIntent(undefined)
+        applyLegacyDirectorySection(resolution.section)
+      }
     }
-    void navigate({
-      search: ((previous: WorkspaceSearch) => {
-        if (workspaceSearchKey(previous) !== sourceKey) return previous
-        const { search: normalizedPrevious } = normalizeLegacyDirectorySearch(previous)
-        const next = { ...normalizedPrevious }
-        if (agent?.id !== 'agent') next.app = 'library'
-        return next
-      }) as never,
-      hash: '',
-      replace: true,
-    })
-  })
-  createEffect(() => {
-    const intent = legacyDirectoryIntent()
-    if (!intent) return
-    const resolution = resolveLegacyDirectoryIntent(intent, {
-      accountPrincipalId: props.accountPrincipalId?.() ?? null,
-      activeWorkspaceId: props.activeWorkspace?.id,
-      search: currentSearch(),
-    })
-    if (resolution.status === 'superseded') {
-      setLegacyDirectoryIntent(undefined)
-      return
-    }
-    if (resolution.status === 'settled') {
-      setLegacyDirectoryIntent(undefined)
-      applyLegacyDirectorySection(resolution.section)
-    }
-  })
+  )
 
   const setRoomDesignerRoute = (enabled: boolean) => {
     setRoomDesignerEnabled(enabled)
@@ -1995,7 +2049,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const virtualShowing = createMemo(
     () => surface() === 'workspace' && view() === 'virtual' && !designerActive()
   )
-  const virtualMounted = createMemo((mounted: boolean) => mounted || virtualShowing(), false)
+  const virtualMounted = createMemo<boolean>((mounted) => mounted === true || virtualShowing())
   const spatialWorkspace = () => (
     <SpatialWorkspace
       {...props.virtualProps}
@@ -2060,17 +2114,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (libraryOpen() || view() !== 'agent') changeView('agent')
     workspaceStore.getState().setGlobalPanel('search')
   }
-  createEffect(() => {
+  createEffect(
     // Recovery is a real destination. Enabling the first app must not dismiss
     // Library before the user chooses Open, including stale disabled links.
-    const navigation = appLibraryNavigationForRecovery({
-      preferences: railPreferences(),
-      requestedAppId: requestedAppId(),
-      libraryOpen: currentSearch().app === 'library',
-    })
-    if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
-    else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
-  })
+    () =>
+      appLibraryNavigationForRecovery({
+        preferences: railPreferences(),
+        requestedAppId: requestedAppId(),
+        libraryOpen: currentSearch().app === 'library',
+      }),
+    (navigation) => {
+      if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
+      else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
+    }
+  )
   // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
   // Appearance, Account and the rest of the device-local sections work with no account or cloud.
   const settingsOnDevice = () => props.deviceLocal === true || !props.activeWorkspace
@@ -2100,7 +2157,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     >
       <Show when={settingsWorkspace()}>
         {(workspace) => (
-          <Suspense fallback={<LoadingIndicator label="Loading settings" />}>
+          <Loading fallback={<LoadingIndicator label="Loading settings" />}>
             <WorkspaceSettingsSection
               section={section}
               accountAuthenticated={props.account.authenticated}
@@ -2167,7 +2224,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 <DesktopAccountDeletionSettings busy={props.account.busy} deletion={deletion()} />
               )}
             </Show>
-          </Suspense>
+          </Loading>
         )}
       </Show>
     </Show>
@@ -2185,9 +2242,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // After the dialog has released focus, so the panel keeps it.
       setTimeout(() => requestAppearancePanel(tab), 0)
     })
-  createEffect(() => provideAppearanceRuntime(props.services.devRuntime))
-  createEffect(() => {
-    if (!settingsOpen()) return
+  createEffect(
+    () => props.services.devRuntime,
+    (runtime) => {
+      provideAppearanceRuntime(runtime)
+    }
+  )
+  createEffect(settingsOpen, (isOpen) => {
+    if (!isOpen) return
     // Settings can hand over to the panel at any moment: have its code ready by then.
     prefetchAppearancePanel()
     // The tab list selects on pointer down, before any click: taking the press itself keeps the
@@ -2212,10 +2274,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     }
     document.addEventListener('pointerdown', onTabPress, { capture: true })
     document.addEventListener('click', onTabClick, { capture: true })
-    onCleanup(() => {
+    return () => {
       document.removeEventListener('pointerdown', onTabPress, { capture: true })
       document.removeEventListener('click', onTabClick, { capture: true })
-    })
+    }
   })
   // One settings config for the frame's lifetime. The framework rebuilds its
   // section list whenever this prop is read again with new values, which remounts
@@ -2407,7 +2469,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   })
   // The desktop shell draws no title bar on macOS, so the bar reserves the traffic
   // lights. The workspace mount is browser-only, so navigator is readable at first render.
-  const macosInset =
+  const macosInset = () =>
     props.platform === 'desktop' &&
     typeof navigator !== 'undefined' &&
     /Mac/.test(navigator.platform)
@@ -2426,7 +2488,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   )
   // The views size themselves below the bar: publish its height, which grows when text
   // sizing wraps its control groups.
-  onMount(() => {
+  onSettled(() => {
     const bar = document.querySelector<HTMLElement>('.workspace-frame [data-slot="shell-top-bar"]')
     const frame = bar?.closest<HTMLElement>('.workspace-frame')
     if (!bar || !frame) return
@@ -2437,12 +2499,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const observer = new ResizeObserver(measure)
     observer.observe(bar)
     measure()
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
   return (
     <ApplicationShell
       class={cn(`workspace-frame workspace-frame--${view()}`, {
-        'workspace-frame--macos': macosInset,
+        'workspace-frame--macos': macosInset(),
         'workspace-frame--right-open': contextualUtilitiesAvailable() && rightSidebarOpen(),
       })}
       name="ADEA"
@@ -2457,7 +2519,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       searchLabel="Search workspace"
       searchKeys={[platformModifierKey(), 'K']}
       draggable={props.platform === 'desktop'}
-      macosInset={macosInset}
+      macosInset={macosInset()}
       pane={framePane()}
       // Each view renders its own main; the skip link lands on the active one.
       viewLandmark={view() === 'dev' ? 'dev-center' : 'workspace-main'}
@@ -2485,7 +2547,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             </Alert>
           </Show>
           <Portal>
-            <Toaster position="bottom-right" hotkey={TOAST_REGION_HOTKEY} />
+            <Toaster position="bottom-right" shortcut={TOAST_REGION_SHORTCUT} />
           </Portal>
           <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
             {(mount) => (
@@ -2507,7 +2569,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                     </Show>
                   }
                   aria-label={rightSidebarLabel()}
-                  aria-expanded={rightSidebarOpen()}
+                  aria-expanded={rightSidebarOpen() ? 'true' : 'false'}
                   onClick={toggleRightSidebar}
                 >
                   <Show when={rightSidebarOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>
@@ -2524,7 +2586,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           </Show>
           <div
             class="workspace-frame__surface"
-            aria-busy={switchingWorkspaceId() ? true : undefined}
+            aria-busy={switchingWorkspaceId() ? 'true' : undefined}
           >
             <Show when={switchingWorkspaceId()}>
               <p class="workspace-switching" role="status">
@@ -2551,7 +2613,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                     class="workspace-view-keepalive"
                     data-kept-hidden={agentShowing() ? undefined : ''}
                   >
-                    <Suspense fallback={<WorkspaceEntryLoading />}>{agentWorkspace()}</Suspense>
+                    <Loading fallback={<WorkspaceEntryLoading />}>{agentWorkspace()}</Loading>
                   </div>
                 </Show>
                 <Show when={virtualMounted()}>
@@ -2559,10 +2621,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                     class="workspace-view-keepalive"
                     data-kept-hidden={virtualShowing() ? undefined : ''}
                   >
-                    <Suspense fallback={<WorkspaceEntryLoading />}>{spatialWorkspace()}</Suspense>
+                    <Loading fallback={<WorkspaceEntryLoading />}>{spatialWorkspace()}</Loading>
                   </div>
                 </Show>
-                <Suspense fallback={<WorkspaceEntryLoading />}>
+                <Loading fallback={<WorkspaceEntryLoading />}>
                   <Show when={surface() === 'home'}>
                     <HomeView
                       data={homeLiveData()}
@@ -2735,7 +2797,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       </Show>
                     </Show>
                   </Show>
-                </Suspense>
+                </Loading>
               </div>
               <Show when={devUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
                 <SharedDevUtilityHost

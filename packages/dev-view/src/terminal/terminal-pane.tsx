@@ -12,12 +12,12 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  type JSX,
+  untrack,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -108,7 +108,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Toggle } from '@adea-ai/ui/components/ui/toggle'
-import { ArrowDown, ArrowUp, X } from 'lucide-solid'
+import { ArrowDown, ArrowUp, X } from '@lucide/solid'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type TerminalPaneProps = {
@@ -235,7 +235,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const policy = createRendererPolicy()
   const [policyVersion, setPolicyVersion] = createSignal(0)
   const [blocks, setBlocks] = createSignal(createBlocksState())
-  const [editor] = createSignal(createEditorState(props.commandHistory ?? []))
+  const [editor] = createSignal(untrack(() => createEditorState(props.commandHistory ?? [])))
   const [connection, setConnection] = createSignal('connecting')
   const [connectionError, setConnectionError] = createSignal<{
     code: DevErrorCode
@@ -243,8 +243,9 @@ export function TerminalPane(props: TerminalPaneProps) {
   } | null>(null)
   const [clipboard, setClipboard] = createSignal(createClipboardState())
   const [search, setSearch] = createSignal(createSearchState())
+  // These start from the props as the pane opens; the pane follows the terminal from then on.
   const [integration, setIntegration] = createSignal(
-    createIntegrationState(props.hostFeatures ?? [])
+    untrack(() => createIntegrationState(props.hostFeatures ?? []))
   )
   const [cwd, setCwd] = createSignal<
     { cwd: string; source: 'authenticated' | 'stream' } | undefined
@@ -253,10 +254,12 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [surfacePaste, setSurfacePaste] = createSignal<string | undefined>(undefined)
   const [announcement, setAnnouncement] = createSignal('')
   const [shellSelection, setShellSelection] = createSignal(
-    createShellSelection({
-      preferredShell: props.preferredShell,
-      profiles: props.shellProfiles ?? [],
-    })
+    untrack(() =>
+      createShellSelection({
+        preferredShell: props.preferredShell,
+        profiles: props.shellProfiles ?? [],
+      })
+    )
   )
 
   const terminal = new Terminal({
@@ -278,7 +281,9 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
   const [altScreen, setAltScreen] = createSignal(false)
-  const [history, setHistory] = createSignal<readonly string[]>(props.commandHistory ?? [])
+  const [history, setHistory] = createSignal<readonly string[]>(
+    untrack(() => props.commandHistory ?? [])
+  )
   const [inputDraft, setInputDraft] = createSignal('')
   const [inputHistoryIndex, setInputHistoryIndex] = createSignal<number | null>(null)
   let commandInputElement: HTMLTextAreaElement | undefined
@@ -326,28 +331,39 @@ export function TerminalPane(props: TerminalPaneProps) {
    * the toolbar shows the agent's logo either way.
    */
   const [hintedAgent, setHintedAgent] = createSignal<CliAgent>()
+  let previousBlockState: string | undefined
   createEffect(
-    on(
-      () => (gridBlocks() ? currentBlock()?.state : undefined),
-      (state, previous) => {
-        // Back at the prompt: whatever ran has exited.
-        if (state === 'prompt' && previous === 'running') setHintedAgent(undefined)
-      }
-    )
+    () => (gridBlocks() ? currentBlock()?.state : undefined),
+    (state) => {
+      const previous = previousBlockState
+      previousBlockState = state
+      // Back at the prompt: whatever ran has exited.
+      if (state === 'prompt' && previous === 'running') setHintedAgent(undefined)
+    }
   )
   const toolbarAgent = createMemo(
     () =>
       runningAgent() ??
       (!gridBlocks() || currentBlock()?.state === 'running' ? hintedAgent() : undefined)
   )
-  createEffect(() => props.onAgent?.(toolbarAgent()))
+  createEffect(
+    () => ({ notify: props.onAgent, agent: toolbarAgent() }),
+    ({ notify, agent }) => {
+      notify?.(agent)
+    }
+  )
   onCleanup(() => props.onAgent?.(undefined))
-  createEffect(() =>
-    props.onRunningCommand?.(
-      gridBlocks() && currentBlock()?.state === 'running'
-        ? (toolbarAgent()?.name ?? currentBlock()?.command?.trim() ?? undefined) || undefined
-        : undefined
-    )
+  createEffect(
+    () => ({
+      notify: props.onRunningCommand,
+      command:
+        gridBlocks() && currentBlock()?.state === 'running'
+          ? (toolbarAgent()?.name ?? currentBlock()?.command?.trim() ?? undefined) || undefined
+          : undefined,
+    }),
+    ({ notify, command }) => {
+      notify?.(command)
+    }
   )
   onCleanup(() => props.onRunningCommand?.(undefined))
   // Keys typed straight into the terminal, kept only to read the command line at Enter.
@@ -404,9 +420,10 @@ export function TerminalPane(props: TerminalPaneProps) {
     },
   })
 
+  // The pane is keyed on its terminal, so the connection it opens with is the one it keeps.
   const transport = createTerminalTransport({
-    connect: props.connect,
-    heartbeatMode: props.heartbeatMode,
+    connect: untrack(() => props.connect),
+    heartbeatMode: untrack(() => props.heartbeatMode),
     onOutput: (_sequence, bytes) => {
       terminal.write(bytes)
     },
@@ -831,8 +848,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   // Playwright lane, #538.) The controller applies the latest inputs once the
   // lazily loaded addon is attached.
   let lastFindKey = ''
-  createEffect(() => {
-    const state = search()
+  createEffect(search, (state) => {
     const key = `${state.open}\u0000${state.query}\u0000${state.caseSensitive}`
     if (key === lastFindKey) return
     lastFindKey = key
@@ -902,9 +918,8 @@ export function TerminalPane(props: TerminalPaneProps) {
   // ── Integration announcements ─────────────────────────────────────────────
 
   const integrationPresent = createMemo(() => integrationPresentation(integration()))
-  let previousIntegration = integrationPresent()
-  createRenderEffect(() => {
-    const after = integrationPresent()
+  let previousIntegration = untrack(integrationPresent)
+  createRenderEffect(integrationPresent, (after) => {
     const message = integrationAnnouncement(previousIntegration, after)
     if (message) setAnnouncement(message)
     previousIntegration = after
@@ -935,7 +950,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     // the same range is not announced (it matches the last range xterm reported), so read it again.
     setHasSelection(terminal.hasSelection())
     if (
-      props.resizeEnabled !== false &&
+      // Effects and observers call this; whether resizing is on is read as it is now.
+      untrack(() => props.resizeEnabled) !== false &&
       (!resizeReported || terminal.cols !== cols || terminal.rows !== rows)
     ) {
       resizeReported = true
@@ -954,9 +970,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
   }
 
-  onMount(() => {
+  const [opened, setOpened] = createSignal(false)
+  onSettled(() => {
     const element = surface()
     if (!element) return
+    // Teardown for what this setup attaches, run in reverse when the pane goes.
+    const cleanups: (() => void)[] = []
     terminal.open(element)
     // The typeface is Appearance's Terminal font, read from the surface's computed style.
     const applyTypography = (typography: { fontFamily: string; fontSize: number }) => {
@@ -969,20 +988,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       })
     }
     const fontBinding = createTerminalFontBinding(element.ownerDocument.fonts, applyTypography)
-    onCleanup(() => fontBinding.dispose())
-    createEffect(() => {
-      const current = appearance()
-      if (terminal.options.lineHeight !== current.lineHeight)
-        fitAndReportResize(() => {
-          terminal.options.lineHeight = current.lineHeight
-        })
-      terminal.options.cursorStyle = current.cursorStyle
-      terminal.options.cursorBlink = current.cursorBlink
-      // ADEA view: the input above the toolbar holds the caret, so the grid draws none while the
-      // terminal is not focused (a block cursor on the blank prompt line would be a second caret).
-      terminal.options.cursorInactiveStyle = view() === 'adea' ? 'none' : 'outline'
-    })
-    onCleanup(
+    cleanups.push(() => fontBinding.dispose())
+    cleanups.push(
       observeTerminalTheme(element, (theme, styles) => {
         terminal.options.theme = theme
         fontBinding.update(styles)
@@ -1047,12 +1054,11 @@ export function TerminalPane(props: TerminalPaneProps) {
         setScrollVersion((version) => version + 1)
       })
     })
-    createEffect(() => blockTracker.setFramesVisible(view() === 'adea'))
     const resized = terminal.onResize(() => {
       blockTracker.decorate(selectedBlock())
       setBlockVersion((version) => version + 1)
     })
-    onCleanup(() => {
+    cleanups.push(() => {
       bufferChange.dispose()
       scrolled.dispose()
       written.dispose()
@@ -1117,7 +1123,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     })
     // Captured before xterm's textarea: the pane owns the paste path.
     element.addEventListener('paste', onSurfacePaste, true)
-    onCleanup(() => element.removeEventListener('paste', onSurfacePaste, true))
+    cleanups.push(() => element.removeEventListener('paste', onSurfacePaste, true))
     // Raw typing (and committed IME composition) rides the transport's bounded
     // input queue — generation-stamped, queued across a reconnect, and reported
     // through onInputOverflow instead of dropped. Pane shortcuts were already
@@ -1129,7 +1135,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       noteTypedInput(data)
       transport.write(ENCODER.encode(data))
     })
-    onCleanup(() => typedInput.dispose())
+    cleanups.push(() => typedInput.dispose())
     transport.start(props.fromSequence)
     // Input queues until the stream opens, so the command reaches the shell once it reads.
     const initialCommand = props.initialCommand
@@ -1138,7 +1144,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     const unsubscribe = props.subscribeToObservations?.((observation) =>
       recordObservation(observation, transport.snapshot().nextOutputSeq)
     )
-    onCleanup(unsubscribe ?? (() => undefined))
+    if (unsubscribe) cleanups.push(unsubscribe)
     // WebGL is an enhancement over the DOM renderer that is already live: fetch
     // it only now that the terminal is open, fitted and attached. A failed
     // import, a failed context or an unmount mid-download leaves DOM drawing.
@@ -1149,7 +1155,35 @@ export function TerminalPane(props: TerminalPaneProps) {
       isDisposed: () => terminalDisposed,
       onPolicyChange: () => setPolicyVersion((version) => version + 1),
     })
+    setOpened(true)
+    return () => {
+      for (const cleanup of cleanups.toReversed()) cleanup()
+    }
   })
+  // These follow their settings once the terminal is open; Solid 2 creates no effect inside the
+  // settle callback above, so they live here and wait for it.
+  createEffect(
+    () => (opened() ? { current: appearance(), adea: view() === 'adea' } : undefined),
+    (state) => {
+      if (!state) return
+      const { current, adea } = state
+      if (terminal.options.lineHeight !== current.lineHeight)
+        fitAndReportResize(() => {
+          terminal.options.lineHeight = current.lineHeight
+        })
+      terminal.options.cursorStyle = current.cursorStyle
+      terminal.options.cursorBlink = current.cursorBlink
+      // ADEA view: the input above the toolbar holds the caret, so the grid draws none while the
+      // terminal is not focused (a block cursor on the blank prompt line would be a second caret).
+      terminal.options.cursorInactiveStyle = adea ? 'none' : 'outline'
+    }
+  )
+  createEffect(
+    () => (opened() ? view() === 'adea' : undefined),
+    (framesVisible) => {
+      if (framesVisible !== undefined) blockTracker.setFramesVisible(framesVisible)
+    }
+  )
 
   const observer = new ResizeObserver(() => {
     if (surface()) scheduleFit()
@@ -1238,6 +1272,9 @@ export function TerminalPane(props: TerminalPaneProps) {
     />
   )
 
+  // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
+  let stopInsertText: (() => void) | undefined
+  onCleanup(() => stopInsertText?.())
   return (
     <section
       class="dev-terminal-pane"
@@ -1249,7 +1286,9 @@ export function TerminalPane(props: TerminalPaneProps) {
       data-worktree-id={props.worktreeId}
       data-attach-from={props.fromSequence}
       data-insert-text=""
-      ref={(element) => onCleanup(listenInsertText(element, insertFromWorkspace))}
+      ref={(element) => {
+        stopInsertText = listenInsertText(element, insertFromWorkspace)
+      }}
       onKeyDown={onSectionKeyDown}
       data-terminal-view={view()}
       data-block-density={appearance().blockDensity}
@@ -1453,7 +1492,9 @@ export function TerminalPane(props: TerminalPaneProps) {
                   variant={shellSelection().selectedProfileId === profile.id ? 'subtle' : 'outline'}
                   class="w-full justify-between"
                   onClick={() => pickShellProfile(profile.id)}
-                  aria-pressed={shellSelection().selectedProfileId === profile.id}
+                  aria-pressed={
+                    shellSelection().selectedProfileId === profile.id ? 'true' : 'false'
+                  }
                 >
                   {profile.label}
                   <Text variant="code" tone="muted">

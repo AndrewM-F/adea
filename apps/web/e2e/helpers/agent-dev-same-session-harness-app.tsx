@@ -1,7 +1,7 @@
 import './harness.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal, Match, Switch } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'

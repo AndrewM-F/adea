@@ -34,8 +34,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
-import { ArchiveRestore, GitBranch, Trash2 } from 'lucide-solid'
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
+import { ArchiveRestore, GitBranch, Trash2 } from '@lucide/solid'
+import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 
 /** What a pending Delete removes: one session, one project's sessions, or every listed one. */
 type DeleteTarget =
@@ -137,7 +137,8 @@ function ArchivedSessionsPanel(props: {
   projectNames?: ReadonlyMap<string, string>
   sessionTitle?: (runtimeSessionId: string) => string
 }) {
-  const client = createArchivedSessionsClient(props.runtime)
+  // The runtime is fixed for the panel's life; the client is built once from it.
+  const client = createArchivedSessionsClient(untrack(() => props.runtime))
   const [items, setItems] = createSignal<readonly ArchivedSessionSummary[]>([])
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = createSignal('')
@@ -177,7 +178,7 @@ function ArchivedSessionsPanel(props: {
       setStatus('error')
     }
   }
-  onMount(() => void load())
+  onSettled(() => void load())
 
   const projects = createMemo(() => archivedSessionProjects(items(), names()))
   const projectOptions = createMemo<ProjectOption[]>(() => [

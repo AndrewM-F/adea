@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { Scope } from '@adea-ai/types/dev-runtime'
@@ -30,17 +31,24 @@ export function AgentSessionDevView(
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   let epoch = 0
-  const sameScope = (scope: Scope | undefined) =>
-    scope?.accountId === props.selection.scope.accountId &&
-    scope.workspaceId === props.selection.scope.workspaceId &&
-    scope.runtimeNodeId === props.selection.scope.runtimeNodeId
-  const load = async () => {
+  const sameScope = (scope: Scope | undefined, selection = props.selection) =>
+    scope?.accountId === selection.scope.accountId &&
+    scope.workspaceId === selection.scope.workspaceId &&
+    scope.runtimeNodeId === selection.scope.runtimeNodeId
+  // What a read starts from: the selection and the runtime it reads through. The effect below
+  // tracks these, so a read that found the runtime not ready (or on another scope) runs again
+  // when it is; a poll tick reads them as they are.
+  const loadInput = () => ({
+    selection: props.selection,
+    scope: props.runtime.preferenceScope?.(),
+    ready: props.runtime.state().status === 'ready',
+  })
+  const load = async (input = loadInput()) => {
     const token = ++epoch
-    const selection = props.selection
+    const selection = input.selection
     setBusy(true)
     try {
-      if (!sameScope(props.runtime.preferenceScope?.()) || props.runtime.state().status !== 'ready')
-        throw new Error('scope unavailable')
+      if (!sameScope(input.scope, selection) || !input.ready) throw new Error('scope unavailable')
       const value = await readAgentSession(
         props.runtime,
         selection.scope,
@@ -57,17 +65,16 @@ export function AgentSessionDevView(
       if (token === epoch) setBusy(false)
     }
   }
-  createEffect(() => {
-    void props.selection
+  createEffect(loadInput, (input) => {
     setRead(undefined)
     setFailed(false)
-    void load()
+    void load(input)
   })
-  createEffect(() => {
+  const live = createMemo(() => {
     const value = read()
-    if (!value || !LIVE.has(value.session.lifecycle)) return
-    onCleanup(visibleInterval(load, LIVE_REFRESH_MS))
+    return value !== undefined && LIVE.has(value.session.lifecycle)
   })
+  createEffect(live, (isLive) => (isLive ? visibleInterval(load, LIVE_REFRESH_MS) : undefined))
   onCleanup(() => {
     epoch++
   })

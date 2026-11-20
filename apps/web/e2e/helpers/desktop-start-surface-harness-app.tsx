@@ -1,7 +1,7 @@
 import './harness.css'
 import { createUnavailableMacPermissionsService } from '@adea-ai/dev-view/permissions'
 import type { DeviceSyncService, DeviceSyncStatus } from '@adea-ai/workspace-ui/platform'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { DesktopStartSurface } from '../../src/components/desktop-workspace-entry'
 

@@ -5,7 +5,8 @@
  * never fabricates a state — an `unknown` run says unknown, a fallback-only
  * transport offers jump-to-terminal instead of implying structured events.
  */
-import { For, Show, type JSX } from 'solid-js'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   capabilityLabel,
@@ -262,7 +263,7 @@ export function HarnessStatusPane(props: {
                         variant="ghost"
                         size="sm"
                         disabled={props.busy}
-                        aria-pressed={row.nativeSettings}
+                        aria-pressed={row.nativeSettings ? 'true' : 'false'}
                         aria-label={`Use my own Claude settings with ${row.name} in this workspace`}
                         title="Your Claude hooks, MCP servers and permission rules. Off by default."
                         onClick={() => props.onSetNativeSettings?.(row, !row.nativeSettings)}

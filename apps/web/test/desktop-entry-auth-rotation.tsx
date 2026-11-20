@@ -1,5 +1,5 @@
 import '../src/start/globals.css'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import type { WorkspaceShellProps } from '../src/components/workspace-shell'
 import {
   recordEntryMount,

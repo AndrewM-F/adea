@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
-import solid from 'vite-plugin-solid'
+import solid from '@solidjs/vite-plugin'
 
 /** Every module in `src`, so `preserveModules` mirrors the published tree. */
 function sourceEntries(directory: string): string[] {
@@ -14,7 +14,7 @@ function sourceEntries(directory: string): string[] {
 }
 
 /**
- * The library build compiles the Solid JSX to `solid-js/web` template calls, so
+ * The library build compiles the Solid JSX to `@solidjs/web` template calls, so
  * the published `dist` runs in Node, Bun, and any bundler. Declarations come
  * from `tsc --emitDeclarationOnly` (see the build script).
  */

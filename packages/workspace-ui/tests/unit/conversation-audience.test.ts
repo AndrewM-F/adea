@@ -8,13 +8,20 @@ test('retained transcripts are workspace and audience scoped, and revoked genera
   expect(compact).toContain(
     'useWorkspaceState((state)=>state.conversationAudienceEpochs[props.workspaceId]??0)'
   )
-  expect(source).toContain('conversationAudienceEpochs[workspaceId] ?? 0) !== audienceEpoch')
-  expect(source).toContain(
-    'cached.workspaceId === props.workspaceId && cached.audienceEpoch !== epoch'
+  // A retained transcript is saved only while its audience epoch is still the current one.
+  expect(compact).toContain(
+    'constcurrentEpoch=untrack(()=>workspaceStore.getState().conversationAudienceEpochs[workspaceId]??0)'
   )
+  expect(source).toContain('if (currentEpoch !== audienceEpoch) return')
+  // The switch effect reads the workspace once in its compute and works from that value.
+  expect(source).toContain('workspaceId: props.workspaceId,')
+  expect(source).toContain('cached.workspaceId === workspaceId && cached.audienceEpoch !== epoch')
   expect(source).toContain('transcriptCache.delete(key)')
   expect(source).toContain('loadedAudienceEpoch = epoch')
-  expect(source).toContain('setMessages(cached?.messages ?? [])')
+  expect(source).toContain(
+    'history = { messages: cached?.messages ?? [], olderBefore: cached?.olderBefore }'
+  )
+  expect(source).toContain('setMessages(history.messages)')
   expect(source).toContain('setOptimisticMessage(null)')
   expect(source).not.toContain('placeholderData:')
   expect(source).toContain('settledConversationPage(messageQuery, epoch)')

@@ -2,11 +2,11 @@ import { afterEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { messageQueryOptions, settledConversationPage } from '../../src'
+import { messageQueryOptions, settledConversationPage, useQuery } from '../../src'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
-import { QueryClient, useQuery } from '@tanstack/solid-query'
-import { createEffect, createRoot, createSignal } from 'solid-js'
-import { isServer } from 'solid-js/web'
+import { QueryClient } from '@tanstack/solid-query'
+import { createEffect, createRoot, createSignal, flush } from 'solid-js'
+import { isServer } from '@solidjs/web'
 
 const tick = () => new Promise<void>((done) => setTimeout(done, 0))
 
@@ -37,7 +37,10 @@ if (isServer) {
     ...workspaceStore.getState(),
     conversationAudienceEpochs: { ...workspaceStore.getState().conversationAudienceEpochs },
   }
-  afterEach(() => workspaceStore.setState(previousState, true))
+  afterEach(() => {
+    workspaceStore.setState(previousState, true)
+    flush()
+  })
 
   test('unstamped resident pages wait for an authoritative audience-qualified fetch', () => {
     const resident: { messages: string[]; conversationAudienceEpoch?: number } = {
@@ -51,6 +54,7 @@ if (isServer) {
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     })
     workspaceStore.setState({ conversationAudienceEpochs: { [workspaceId]: 0 } })
+    flush()
     const oldPage = { messages: ['REVOKED-RESOURCE-CANARY'], conversationAudienceEpoch: 0 }
     const key = ['workspaces', workspaceId, 'channels', 'channel', 'messages']
     const mounted = createRoot((dispose) => {
@@ -67,28 +71,35 @@ if (isServer) {
         () => client
       )
       const [transcript, setTranscript] = createSignal<string[]>([])
-      let loadedEpoch = epoch()
-      createEffect(() => {
-        const currentEpoch = epoch()
-        if (currentEpoch !== loadedEpoch) {
+      let loadedEpoch: number | undefined
+      createEffect(
+        () => ({
+          epoch: epoch(),
+          messages: settledConversationPage(query, epoch())?.messages,
+        }),
+        ({ epoch: currentEpoch, messages }) => {
+          if (loadedEpoch !== undefined && currentEpoch !== loadedEpoch) setTranscript([])
           loadedEpoch = currentEpoch
-          setTranscript([])
+          if (messages) setTranscript(messages)
         }
-        const page = settledConversationPage(query, currentEpoch)
-        if (page) setTranscript(page.messages)
-      })
+      )
       return { dispose, query, transcript, epoch }
     })
+    flush()
     try {
       await tick()
       expect(mounted.transcript()).toEqual(oldPage.messages)
       const cached = client.getQueryCache().find({ queryKey: key })!
-      // Solid Query queues the observer->resource update in a microtask. The UI
-      // audience signal is synchronous and can run while the old success remains.
+      // The cache reset and the audience change are two writes in one turn. Solid 2 commits
+      // them in the same flush, so no reader sees the new epoch beside the old success: until
+      // the flush everything still reads the old turn, and after it the old page is gone.
       cached.setState({ data: undefined, status: 'pending', fetchStatus: 'idle' })
       workspaceStore.getState().invalidateConversationAudience(workspaceId)
-      expect(mounted.query.isSuccess).toBe(true)
-      expect(mounted.query.data).toEqual(oldPage)
+      expect(mounted.epoch()).toBe(0)
+      expect(mounted.transcript()).toEqual(oldPage.messages)
+      flush()
+      expect(mounted.epoch()).toBe(1)
+      expect(mounted.query.isSuccess).toBe(false)
       expect(settledConversationPage(mounted.query, mounted.epoch())).toBeUndefined()
       expect(mounted.transcript()).toEqual([])
       await tick()

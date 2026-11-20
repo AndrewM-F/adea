@@ -63,10 +63,13 @@ const machine = (page: Page) =>
 
 const leadState = (page: Page) => page.getByTestId('lead-setup-state')
 
-/** The select trigger of one default-model row; its accessible name starts with the row label. */
+/**
+ * The select trigger of one default-model row; its accessible name starts with the row label. The
+ * trigger is a select-only combobox (the ui SDK's Select follows the ARIA pattern for it).
+ */
 const defaultTrigger = (page: Page, label: string) =>
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-  page.getByRole('button', { name: new RegExp(`^${label}\\b`) })
+  page.getByRole('combobox', { name: new RegExp(`^${label}\\b`) })
 
 /**
  * Adds a key the way a person does: Add provider, API key, pick the provider from the list, paste

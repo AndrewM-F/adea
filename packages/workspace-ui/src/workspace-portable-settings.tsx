@@ -5,8 +5,9 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Check, Download, FileText, Upload, X } from 'lucide-solid'
-import { createSignal, For, type JSX, Show } from 'solid-js'
+import { Check, Download, FileText, Upload, X } from '@lucide/solid'
+import { createSignal, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   countPortableRecords,
@@ -184,7 +185,7 @@ export function WorkspaceExportSettings(props: {
         <div class="flex items-center gap-2">
           <Button
             disabled={state().kind === 'preparing'}
-            aria-busy={state().kind === 'preparing'}
+            aria-busy={state().kind === 'preparing' ? 'true' : 'false'}
             onClick={() => void download()}
           >
             <Download aria-hidden="true" />
@@ -320,7 +321,7 @@ export function WorkspaceRestoreSettings(props: {
         type="file"
         accept=".json,application/json"
         class="sr-only"
-        tabIndex={-1}
+        tabindex={-1}
         aria-label="Export file to restore"
         onChange={(event) => {
           const input = event.currentTarget
@@ -416,7 +417,7 @@ export function WorkspaceRestoreSettings(props: {
                 <div class="flex items-center gap-2">
                   <Button
                     disabled={current().kind === 'restoring'}
-                    aria-busy={current().kind === 'restoring'}
+                    aria-busy={current().kind === 'restoring' ? 'true' : 'false'}
                     onClick={() => void restore()}
                   >
                     <Upload aria-hidden="true" />
@@ -460,7 +461,7 @@ export function WorkspaceRestoreSettings(props: {
                     {(onOpen) => (
                       <Button
                         disabled={opening()}
-                        aria-busy={opening()}
+                        aria-busy={opening() ? 'true' : 'false'}
                         onClick={() => void open(current().result.workspaceId, onOpen())}
                       >
                         {opening() ? 'Opening…' : 'Open workspace'}

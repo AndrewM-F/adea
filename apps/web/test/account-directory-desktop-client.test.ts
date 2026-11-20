@@ -29,7 +29,7 @@ import type {
 } from '@adea-ai/types/account-directory'
 import { QueryClient } from '@tanstack/solid-query'
 import { createRoot, createSignal, type Accessor } from 'solid-js'
-import { isServer as isServerSolid } from 'solid-js/web'
+import { isServer as isServerSolid } from '@solidjs/web'
 
 import {
   createAccountDirectoryPages,

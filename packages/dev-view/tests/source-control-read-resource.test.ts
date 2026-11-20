@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { createMemo, createResource, createRoot } from 'solid-js'
+import { createMemo, createRoot } from 'solid-js'
 
 import { createReadResource } from '../src/source-control-app/resource'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+const plainSource = () => 1
 
 describe('createReadResource', () => {
   test('a failed read leaves the value undefined and exposes the error without throwing', async () => {
@@ -27,14 +29,12 @@ describe('createReadResource', () => {
     })
   })
 
-  test('the plain Solid resource throws on the same read, which is what this guards against', async () => {
+  test('a plain Solid async memo throws on the same read, which is what this guards against', async () => {
     await createRoot(async (dispose) => {
-      const [plain] = createResource(
-        () => 1,
-        async () => {
-          throw new Error('rate limited')
-        }
-      )
+      const plain = createMemo(async () => {
+        plainSource()
+        throw new Error('rate limited')
+      })
       await settle()
       expect(() => plain()).toThrow('rate limited')
       dispose()

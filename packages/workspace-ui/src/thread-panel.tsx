@@ -3,8 +3,8 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData, useCreateMessageMutation, useMessageListQuery } from '@adea-ai/data'
 import { ThreadPanel as SharedThreadPanel } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { MailOpen } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { MailOpen } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 
 import { sameShownMessage } from './transcript-history'
 import { keyedRows } from './keyed-rows'
@@ -45,11 +45,13 @@ export function ThreadPanel(props: {
   // thread page — deduplicated by id once the authoritative list catches up.
   const [committedReplies, setCommittedReplies] = createSignal<readonly OpenedMessage[]>([])
 
-  createEffect(() => {
-    void props.root.id
-    lastMarkedRead = 0
-    setCommittedReplies([])
-  })
+  createEffect(
+    () => props.root.id,
+    () => {
+      lastMarkedRead = 0
+      setCommittedReplies([])
+    }
+  )
 
   const markVisible = () => {
     if (!active()) return
@@ -67,26 +69,32 @@ export function ThreadPanel(props: {
       if (lastMarkedRead === lastReadSequence) lastMarkedRead = 0
     })
   }
-  createEffect(markVisible)
-  onMount(() => {
+  createEffect(() => [active(), settledData(replies)?.messages] as const, markVisible)
+  onSettled(() => {
     window.addEventListener('focus', markVisible)
     document.addEventListener('visibilitychange', markVisible)
-    onCleanup(() => {
+    return () => {
       window.removeEventListener('focus', markVisible)
       document.removeEventListener('visibilitychange', markVisible)
-    })
+    }
   })
 
-  createEffect(() => {
-    const target = props.searchTargetMessageId
-    if (!target) return
-    void settledData(replies)?.messages
-    requestAnimationFrame(() =>
-      panel()
-        ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    )
-  })
+  createEffect(
+    () => {
+      const target = props.searchTargetMessageId
+      if (!target) return
+      void settledData(replies)?.messages
+      return target
+    },
+    (target) => {
+      if (!target) return
+      requestAnimationFrame(() =>
+        panel()
+          ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      )
+    }
+  )
 
   const createMessage = useCreateMessageMutation(
     props.client,

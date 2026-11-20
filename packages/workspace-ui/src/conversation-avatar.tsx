@@ -1,5 +1,5 @@
-import { Bot, CircleUserRound } from 'lucide-solid'
-import { children as resolveChildren, createEffect, createSignal, Show } from 'solid-js'
+import { Bot, CircleUserRound } from '@lucide/solid'
+import { children as resolveChildren, createSignal, Show } from 'solid-js'
 import { ConversationAvatar as SharedConversationAvatar } from '@adea-ai/ui/components/conversation'
 import { staticIcon } from './static-icon'
 
@@ -13,11 +13,10 @@ const agentGlyph = staticIcon(Bot)
  * carries in Adea, where every speaker may have a remote avatar reference.
  */
 function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'system' | 'user' }) {
-  const [imageFailed, setImageFailed] = createSignal(false)
-
-  createEffect(() => {
+  // A new reference gets a fresh try: the failure resets whenever the reference changes.
+  const [imageFailed, setImageFailed] = createSignal(() => {
     void props.avatarRef
-    setImageFailed(false)
+    return false
   })
 
   return (

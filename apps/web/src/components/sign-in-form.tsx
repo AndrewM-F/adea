@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -83,7 +83,6 @@ export function SignInForm(props: {
   let checkEmailTitle: HTMLHeadingElement | undefined
   let operationVersion = 0
   let isMounted = true
-  let lastReturnTo = props.returnTo
 
   // Async auth completions must not change state or navigate after this view is
   // replaced. UI transitions also advance the version to invalidate work that
@@ -101,14 +100,15 @@ export function SignInForm(props: {
     setResendPending(false)
   }
 
-  createEffect(() => {
-    const returnTo = props.returnTo
-    if (returnTo !== lastReturnTo) {
-      lastReturnTo = returnTo
+  // A new return target leaves behind the work started for the old one.
+  createEffect(
+    () => props.returnTo,
+    (returnTo, previous) => {
+      if (previous === undefined || returnTo === previous) return
       invalidateOperations()
       setResendStatus('')
     }
-  })
+  )
 
   // The auth client is a deferred chunk (it stays out of the workspace boot
   // graph on purpose); warm it at form mount so submit doesn't pay the import.
@@ -116,7 +116,7 @@ export function SignInForm(props: {
   // shows the load message if it still fails. Auth controls also stay disabled
   // until this mount: the browser can paint server HTML before the app's async
   // hydration finishes, and accepting a click in that gap silently loses it.
-  onMount(() => {
+  onSettled(() => {
     setInteractiveReady(true)
     loadAuthClient().catch(() => undefined)
   })
@@ -258,6 +258,9 @@ export function SignInForm(props: {
                     disabled={!interactiveReady() || pending()}
                     size="lg"
                     value={displayName()}
+                    // Typing writes the draft, so a re-applied binding (the field disables while
+                    // a submit runs) writes back what was typed, not an older value.
+                    onInput={(event) => setDisplayName(event.currentTarget.value)}
                   />
                 </FormField>
               </Show>
@@ -273,6 +276,7 @@ export function SignInForm(props: {
                   disabled={!interactiveReady() || pending()}
                   size="lg"
                   value={emailValue()}
+                  onInput={(event) => setEmailValue(event.currentTarget.value)}
                 />
               </FormField>
 
@@ -281,7 +285,7 @@ export function SignInForm(props: {
                   name="password"
                   type="password"
                   autocomplete={mode() === 'sign-up' ? 'new-password' : 'current-password'}
-                  minLength={8}
+                  minlength={8}
                   required
                   disabled={!interactiveReady() || pending()}
                   size="lg"
@@ -324,7 +328,7 @@ export function SignInForm(props: {
             as="h2"
             size="subsection"
             id="check-email-title"
-            tabIndex={-1}
+            tabindex={-1}
             ref={(element) => (checkEmailTitle = element)}
           >
             Check your email

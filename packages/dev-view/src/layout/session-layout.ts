@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
 /**
  * How the Dev view lists sessions, a device preference set in Appearance › Global:
@@ -39,7 +39,8 @@ export function readDevSessionLayout(
   return 'vertical'
 }
 
-const [layout, setLayout] = createSignal<DevSessionLayout | undefined>()
+const [layout, setLayout] = createCurrentSignal<DevSessionLayout | undefined>()
+let savedLayout: DevSessionLayout | undefined
 
 /**
  * Said on the window whenever the layout changes. Appearance and the Dev view can load this module
@@ -69,11 +70,9 @@ function listen(): void {
 /** The Dev view's session layout. Every reader shares one signal. */
 export function devSessionLayout(): DevSessionLayout {
   listen()
-  const current = layout()
-  if (current !== undefined) return current
-  const saved = readDevSessionLayout()
-  setLayout(saved)
-  return saved
+  // Before the first change the saved layout is read once and kept here, not written into the
+  // signal: a read can happen during render, where Solid 2 forbids writes.
+  return layout() ?? (savedLayout ??= readDevSessionLayout())
 }
 
 export function setDevSessionLayout(next: DevSessionLayout): void {

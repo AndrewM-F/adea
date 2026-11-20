@@ -7,7 +7,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { delegateEvents, render } = await import('solid-js/web')
+const { delegateEvents, render } = await import('@solidjs/web')
 // Another file in the same run may have loaded these components under an earlier happy-dom
 // document, so Solid's click delegation is attached to this file's document here.
 delegateEvents(['click'])

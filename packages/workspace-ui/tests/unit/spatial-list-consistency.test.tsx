@@ -17,7 +17,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { queryKeysForEvent, workspaceScopeKeys } = await import('@adea-ai/data/events')
 const { workspaceStore } = await import('@adea-ai/state')

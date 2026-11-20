@@ -9,7 +9,7 @@ import type { DefaultEditorService, DefaultEditorState } from '../../src/platfor
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { DefaultEditorSetting } = await import('../../src/default-app-setting')
 
 const disposers: Array<() => void> = []

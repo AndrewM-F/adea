@@ -1,5 +1,5 @@
 import type { ArtifactSummary } from '@adea-ai/types'
-import { FileText, X } from 'lucide-solid'
+import { FileText, X } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'

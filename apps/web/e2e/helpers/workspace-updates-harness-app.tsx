@@ -1,6 +1,6 @@
 import './harness.css'
-import { createSignal, onMount } from 'solid-js'
-import { render } from 'solid-js/web'
+import { createSignal, onSettled } from 'solid-js'
+import { render } from '@solidjs/web'
 import { ApplicationUtilities } from '@adea-ai/app-framework/app-utilities'
 import { VersionDialog } from '../../src/components/version-dialog'
 import { getDesktopUpdateStatus } from '../../src/lib/desktop-update'
@@ -115,7 +115,7 @@ function Harness() {
   // Mirror DesktopWorkspaceEntry's one native boot probe. The dialog is now
   // mounted closed before its visual module is loaded, so this fixture keeps
   // the existing update-pending badge contract explicit.
-  onMount(() => {
+  onSettled(() => {
     void getDesktopUpdateStatus()
       .then((snapshot) => noteUpdatePhase(snapshot.phase))
       .catch(() => noteUpdatePhase(undefined))

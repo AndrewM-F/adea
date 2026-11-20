@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { RelaySessionPanel } = await import('../../src/relay-session-panel')
 
 let dispose: (() => void) | undefined

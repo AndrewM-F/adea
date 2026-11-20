@@ -1,5 +1,5 @@
 import './harness.css'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { WorkspaceEmpty } from '../../src/components/workspace-empty'
 
 let calls = 0

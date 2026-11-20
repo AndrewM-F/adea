@@ -3,7 +3,7 @@
   "compilerOptions": {
     "declaration": true,
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
+    "jsxImportSource": "@solidjs/web",
     "outDir": "dist",
     "rootDir": "src"
   },

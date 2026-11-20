@@ -1,7 +1,7 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import type { Accessor } from 'solid-js'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
@@ -47,11 +47,14 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
   const [result, setResult] = createSignal<DevPullResult>()
   // Pull is offered only when origin/main is ahead; the count is read each time the dialog opens.
   const [status, setStatus] = createSignal<DevPullStatus | 'checking'>()
-  createEffect(() => {
-    if (!props.open) return
-    setStatus('checking')
-    devPullStatus().then(setStatus, () => setStatus({ message: 'Could not check origin/main.' }))
-  })
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return
+      setStatus('checking')
+      devPullStatus().then(setStatus, () => setStatus({ message: 'Could not check origin/main.' }))
+    }
+  )
   const behind = () => {
     const current = status()
     return current && current !== 'checking' ? current.behind : undefined
@@ -131,10 +134,7 @@ export function VersionDialog(props: {
   // the visual updater only once the user opens it, then keep that same
   // mounted component across closes so reopen state and focus behavior match
   // the eagerly-mounted dialog.
-  const [hasOpened, setHasOpened] = createSignal(props.open ?? false)
-  createEffect(() => {
-    if (props.open) setHasOpened(true)
-  })
+  const hasOpened = createMemo<boolean>((opened) => opened === true || props.open === true)
 
   if (developerApp)
     return <DeveloperAppVersion open={props.open} onOpenChange={props.onOpenChange} />

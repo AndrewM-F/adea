@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import { AgentHqApiClient } from '@adea-ai/api-client'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'

@@ -89,7 +89,7 @@ Workspace dialogs import `ModalDialog` directly from the published
 `@adea-ai/ui` package. Product hooks provide layout and workspace-specific
 content; the shared component owns the overlay, header, close action, and
 background containment. These controlled dialogs keep `modal={false}` for
-their existing Kobalte interaction mode while the shared modal manages inert
+their existing nonmodal interaction mode while the shared modal manages inert
 background elements and restores their previous state on close or unmount.
 
 Task and creation forms retain domain validation, labels, submission, and layout.

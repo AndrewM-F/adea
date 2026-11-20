@@ -7,7 +7,7 @@
  * process; nothing here can confirm in bulk or remember a choice.
  */
 import type { DevError, ForeignStopResult, MutationPlan } from '@adea-ai/types/dev-runtime'
-import { createEffect, createSignal, For, on, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -133,13 +133,12 @@ export function StopDialog(props: {
   }
 
   createEffect(
-    on(
-      () => props.intent,
-      (intent) => {
-        setForce(false)
-        if (intent) void requestPlan()
-      }
-    )
+    () => props.intent,
+    (intent) => {
+      setForce(false)
+      // A plan is asked for once per intent; what the request reads is not a dependency.
+      if (intent) void untrack(requestPlan)
+    }
   )
 
   async function confirm(): Promise<void> {

@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { MusicToggle, SoundProvider, useSound } = await import('../../../audio/src/sound')
 
 let dispose: (() => void) | undefined

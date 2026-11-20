@@ -9,7 +9,8 @@ import { createContext, useContext, type Accessor } from 'solid-js'
  */
 const ViewActiveContext = createContext<Accessor<boolean>>(() => true)
 
-export const ViewActiveProvider = ViewActiveContext.Provider
+// A Solid 2 context is its own provider: `<ViewActiveProvider value={...}>`.
+export const ViewActiveProvider = ViewActiveContext
 
 export function useViewActive(): Accessor<boolean> {
   return useContext(ViewActiveContext)

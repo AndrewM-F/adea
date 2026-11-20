@@ -1,4 +1,5 @@
-import { createMemo, For, Show, type JSX } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { Trace, TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
@@ -104,7 +105,7 @@ function CallLines(props: {
   entries: () => readonly ChatTurnCall[]
   live: () => boolean
 }): JSX.Element {
-  const ids = createMemo<readonly string[]>(() => props.entries().map((entry) => entry.id), [], {
+  const ids = createMemo<readonly string[]>(() => props.entries().map((entry) => entry.id), {
     equals: sameIds,
   })
   const byId = createMemo(() => new Map(props.entries().map((entry) => [entry.id, entry])))

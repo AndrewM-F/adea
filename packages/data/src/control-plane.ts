@@ -3,8 +3,8 @@ import type {
   ApiProviderKeyCreateInput,
   ApiProviderKeyRotateInput,
 } from '@adea-ai/api-client'
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
-import { useQuery } from './use-query'
+import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { useMutation, useQuery } from './use-query'
 
 /**
  * Workspace provider keys, answered by the desktop app on the workspace's
