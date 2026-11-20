@@ -45,7 +45,7 @@ function onShell(worktrees: HeadlessWorktrees, options: { gitButlerVersion?: str
         found.state === 'installed'
           ? `${found.version} at ${found.path}${found.supported ? '' : ' (unsupported)'}`
           : found.state
-      }; harnesses ${shell.harnesses.join(', ') || 'none'}`,
+      }`,
     })
   })
   test.afterEach(async () => {
@@ -74,7 +74,6 @@ async function addProjectWithRepository(page: Page) {
   await input.press('Enter')
   await expect(dialog).toBeHidden()
   await answerGitButlerOffer(page)
-  await answerHarnessPicker(page)
 }
 
 /**
@@ -90,29 +89,8 @@ async function answerGitButlerOffer(page: Page) {
   await expect(offer.or(inUse).or(outdated).first()).toBeVisible()
   if (!(await offer.isVisible())) return
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
-  // A device with no harness also has the harness picker to show; it waits for this card.
-  await expect(harnessPicker(page)).toHaveCount(0)
   await offer.getByRole('button', { name: 'Skip' }).click()
   await expect(offer).toBeHidden()
-}
-
-const harnessPicker = (page: Page) =>
-  page.getByRole('dialog', { name: 'Install a harness to start' })
-
-/**
- * A device with no harness (the CI image has none; a developer's computer often has one) opens the
- * harness picker by itself once, after the GitButler offer has closed. Not now closes it for good.
- */
-async function answerHarnessPicker(page: Page) {
-  const picker = harnessPicker(page)
-  if (shell.harnesses.length > 0) {
-    await expect(picker).toHaveCount(0)
-    return
-  }
-  await expect(picker).toBeVisible()
-  await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
-  await picker.getByRole('button', { name: 'Not now' }).click()
-  await expect(picker).toBeHidden()
 }
 
 /**
@@ -170,7 +148,6 @@ for (const window of MAC_WINDOWS) {
       await input.press('Enter')
       await expect(dialog).toBeHidden()
       await answerGitButlerOffer(page)
-      await answerHarnessPicker(page)
 
       const tree = page.getByRole('tree')
       await expect(tree.getByText(project())).toBeVisible()
