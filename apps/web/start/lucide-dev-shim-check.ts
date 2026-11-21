@@ -15,7 +15,7 @@ export function lucideImportRequirements(linked: LinkedImport[]): LucideImportRe
     if (selection.kind === 'all' || selection.kind === 'side-effect') {
       const reason = selection.kind === 'all' ? 'opaque or namespace' : 'side-effect-only'
       throw new Error(
-        `[adea-lucide-dev-shim] ${reason} runtime import of '@lucide/solid' in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
+        `[adea-lucide-dev-shim] ${reason} runtime import of 'lucide-solid' or '@lucide/solid' in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
       )
     }
     if (selection.kind !== 'named') continue
@@ -37,7 +37,7 @@ export function missingLucideDevShimExports(
   for (const statement of shim.program.body) {
     if (
       statement.type !== 'ExportNamedDeclaration' ||
-      !statement.source?.value.startsWith('@lucide/solid/icons/')
+      !/^(?:@lucide\/solid|lucide-solid)\/icons\//u.test(statement.source?.value ?? '')
     )
       continue
     for (const element of statement.specifiers) {
@@ -84,14 +84,22 @@ const lucideDevShimPath = (webRoot: string) => resolve(webRoot, 'start/lucide-so
 
 /**
  * The dev server aliases `@lucide/solid` to the curated shim, so every icon the
- * linked shared UI graph names must be one of its exports. Builds use the real
+ * linked shared UI graph names must be one of its exports. The older
+ * `lucide-solid` spelling is checked against the same shim. Builds use the real
  * package and skip the check.
  */
 export function lucideDevShimCheck(webRoot: string) {
   return async ({ command, repositoryRoot, linkedImports }: GraphCheckContext) => {
     if (command !== 'serve') return
+    // Both spellings are in circulation: published shared UI imports
+    // `@lucide/solid`, while app and test sources may still import the older
+    // `lucide-solid` name. Either graph must be covered by the one shim.
+    const requirements = [
+      ...lucideImportRequirements(await linkedImports('@lucide/solid')),
+      ...lucideImportRequirements(await linkedImports('lucide-solid')),
+    ]
     assertLucideDevShimCoverage(
-      lucideImportRequirements(await linkedImports('@lucide/solid')),
+      requirements,
       readFileSync(lucideDevShimPath(webRoot), 'utf8'),
       repositoryRoot
     )

@@ -19,7 +19,7 @@ export type AsyncResourceActions = {
 
 type Snapshot<T> = Readonly<{ state: AsyncResourceState; value: T | undefined; error: unknown }>
 
-type Options<T> = Readonly<{ initialValue?: T }>
+type Options<T> = Readonly<{ initialValue?: T; eager?: boolean }>
 
 /**
  * A promise read shown in place, for pages that show their own loading, empty and error states.
@@ -92,10 +92,23 @@ export function createAsyncResource<S, T>(
   }
 
   if (source) {
+    let startedEagerly = false
+    if (options?.eager) {
+      const initialSource = untrack(source)
+      if (initialSource !== false && initialSource !== null && initialSource !== undefined) {
+        current = { source: initialSource }
+        read(initialSource)
+        startedEagerly = true
+      }
+    }
     createEffect(source, (next) => {
       if (next === false || next === null || next === undefined) {
         current = undefined
         generation++
+        return
+      }
+      if (startedEagerly && current?.source === next) {
+        startedEagerly = false
         return
       }
       current = { source: next }

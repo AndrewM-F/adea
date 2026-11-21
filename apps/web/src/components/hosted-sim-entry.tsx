@@ -1,5 +1,5 @@
 import { createAsyncResource } from '../lib/async-resource'
-import { createMemo, createSignal, Show, onCleanup, onSettled } from 'solid-js'
+import { createMemo, createSignal, Show, onCleanup, onSettled, untrack } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useWorkspaceState } from '@adea-ai/state'
 import {
@@ -15,6 +15,39 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { HostedAgentSim, type HostedSimFrame } from '@adea-ai/workspace-ui/hosted-agent-sim'
 import { useViewActive } from '@adea-ai/workspace-ui/view-active'
 import { commitSimCharacter, navigateSimDesigner } from '../lib/sim-route'
+
+/** The sim settings first read from one client, kept while the app runs. */
+type SimConfiguration = {
+  frameOrigin: string | null
+  allowLoopbackHttp?: boolean
+  failed?: boolean
+}
+type SimConfigurationCache =
+  | { settled: false; pending: Promise<SimConfiguration> }
+  | { settled: true; value: SimConfiguration }
+const simConfigurations = new WeakMap<object, SimConfigurationCache>()
+
+async function readSimConfiguration(api: AgentHqApiClient): Promise<SimConfiguration> {
+  try {
+    return await api.simConfiguration()
+  } catch {
+    return { frameOrigin: null, allowLoopbackHttp: false, failed: true }
+  }
+}
+
+function configurationFor(api: AgentHqApiClient): SimConfiguration | undefined {
+  const cached = simConfigurations.get(api)
+  if (cached?.settled) return cached.value
+  if (cached) return undefined
+  simConfigurations.set(api, {
+    settled: false,
+    pending: readSimConfiguration(api).then((value) => {
+      simConfigurations.set(api, { settled: true, value })
+      return value
+    }),
+  })
+  return undefined
+}
 
 /** App wiring only: Chat and Dev do not subscribe to this optional surface. */
 export function HostedSimEntry(props: {
@@ -58,18 +91,47 @@ export function HostedSimEntry(props: {
   // Read through `.latest`: a re-check (back online, Try again) keeps the configuration shown
   // instead of suspending the boundary around the sim, which took the whole surface out. Only the
   // first read, with nothing to show, suspends.
+  let configurationReads = 0
+  const initialConfiguration = configurationFor(client())
   const [configuration, { refetch }] = createAsyncResource(
     () => isOnline() && client(),
-    async (
-      api
-    ): Promise<{ frameOrigin: string | null; allowLoopbackHttp?: boolean; failed?: boolean }> => {
-      try {
-        return await api.simConfiguration()
-      } catch {
-        return { frameOrigin: null, allowLoopbackHttp: false, failed: true }
+    async (api) => {
+      configurationReads += 1
+      if (configurationReads === 1) {
+        const cached = simConfigurations.get(api)
+        if (cached?.settled) return cached.value
+        if (cached) return cached.pending
       }
-    }
+      const value = await readSimConfiguration(api)
+      simConfigurations.set(api, { settled: true, value })
+      return value
+    },
+    { eager: true, ...(initialConfiguration ? { initialValue: initialConfiguration } : {}) }
   )
+  // With nothing to show, this one read suspends into the boundary around the
+  // sim. A cached read has already settled, so a remount never suspends again.
+  const [initialConfigurationSettled, setInitialConfigurationSettled] = createSignal(
+    initialConfiguration !== undefined
+  )
+  const firstRead = createMemo<boolean>(() => {
+    if (initialConfigurationSettled()) return true
+    const state = configuration.state
+    if (state === 'ready' || state === 'errored') {
+      setInitialConfigurationSettled(true)
+      return true
+    }
+    return new Promise<boolean>((resolve) => {
+      const wait = () => {
+        const next = untrack(() => configuration.state)
+        if (next === 'ready' || next === 'errored') {
+          setInitialConfigurationSettled(true)
+          resolve(true)
+        } else setTimeout(wait, 0)
+      }
+      setTimeout(wait, 0)
+    })
+  })
+  firstRead()
   const origin = () =>
     canonicalBridgeOrigin(configuration.latest?.frameOrigin, {
       allowLoopbackHttp: configuration.latest?.allowLoopbackHttp === true,
