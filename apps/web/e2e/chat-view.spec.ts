@@ -625,7 +625,9 @@ test('persists typed drafts through remount and generation changes while fencing
   // failure without an unhandled page error.
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:reject-send')))
-  await expect(page.getByRole('alert')).toContainText('visual send failed')
+  await expect(page.locator('[data-chat-visual-state]').getByRole('alert')).toContainText(
+    'visual send failed'
+  )
   await expect(composer).toHaveValue('newer draft survives')
   await expect(page.locator('[data-chat-visual-state]')).toHaveAttribute(
     'data-chat-draft',
@@ -657,7 +659,9 @@ test('fences late sends when ChatView writes through the model fallback', async 
 
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:reject-send')))
-  await expect(page.getByRole('alert')).toContainText('visual send failed')
+  await expect(page.locator('[data-chat-visual-state]').getByRole('alert')).toContainText(
+    'visual send failed'
+  )
   await expect(composer).toHaveValue('new generation draft')
 })
 

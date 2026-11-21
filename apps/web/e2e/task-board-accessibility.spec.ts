@@ -57,6 +57,32 @@ async function openSignedInApp(page: Page): Promise<void> {
   })
 }
 
+/**
+ * Whether the open sheet holds the board out of the accessibility tree: every board control sits
+ * under an inert (or aria-hidden) ancestor. Kobalte hid the whole frame with aria-hidden; ui-sdk
+ * makes the background inert around the page's live regions (the transcript log among them),
+ * which stay reachable so their announcements are heard. The frame itself therefore keeps no
+ * attribute, and the isolation is read from the board's controls outside those regions (and
+ * outside the containers that hold them).
+ */
+async function boardIsolated(page: Page) {
+  return page.evaluate(() => {
+    const board = document.querySelector('.conventional-workspace--board')
+    const liveRegions =
+      '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"], output'
+    const controls = board
+      ? [...board.querySelectorAll('button, [href], input, select, textarea, [tabindex]')].filter(
+          // A container that holds a live region stays reachable around it.
+          (control) => !control.closest(liveRegions) && !control.querySelector(liveRegions)
+        )
+      : []
+    return (
+      controls.length > 0 &&
+      controls.every((control) => control.closest('[inert], [aria-hidden="true"]') !== null)
+    )
+  })
+}
+
 /** The frame state every close path must converge to. */
 async function frameAccessibilityState(page: Page) {
   return page.evaluate(() => {
@@ -205,12 +231,10 @@ test.describe('the task board stays in the accessibility tree across sheet close
     const railKanban = page
       .getByRole('navigation', { name: 'ADEA navigation' })
       .getByRole('button', { name: 'Kanban', exact: true })
-    // Modal state: while the sheet is open the frame is intentionally out of
-    // the accessibility tree, so only CSS locators can see the board. The
-    // close must restore it — that is what assertAccessibleBoard pins below.
-    await expect
-      .poll(async () => page.locator('.workspace-frame').getAttribute('aria-hidden'))
-      .toBe('true')
+    // Modal state: while the sheet is open the board is intentionally out of
+    // the accessibility tree, so only CSS locators can see it. The close must
+    // restore it — that is what assertAccessibleBoard pins below.
+    await expect.poll(async () => boardIsolated(page)).toBe(true)
 
     const assertAccessibleBoard = async () => {
       // The exact accessible lookup the linked-job flow uses: never weakened.
@@ -300,9 +324,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     // background state: the reopened sheet hides the frame and the previous
     // lease must not strip it. Escape then restores the accessible board.
     await openFromCard(TASK_TITLE)
-    await expect
-      .poll(async () => page.locator('.workspace-frame').getAttribute('aria-hidden'))
-      .toBe('true')
+    await expect.poll(async () => boardIsolated(page)).toBe(true)
     await page.keyboard.press('Escape')
     await expect(taskSheet).toHaveCount(0)
     await assertAccessibleBoard()
@@ -389,9 +411,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     const taskSheet = page.getByRole('dialog', { name: 'Edit task' })
     await expect(board).toBeVisible()
     await expect(taskSheet).toBeVisible()
-    await expect
-      .poll(async () => page.locator('.workspace-frame').getAttribute('aria-hidden'))
-      .toBe('true')
+    await expect.poll(async () => boardIsolated(page)).toBe(true)
 
     // Both clicks in one task, before any timer or frame can run: the second
     // panel mounts while the first panel's close callback has not finished —
@@ -411,9 +431,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     // inside it instead of following the first close out.
     const secondSheet = page.getByRole('dialog', { name: 'Edit task' })
     await expect(secondSheet).toBeVisible()
-    await expect
-      .poll(async () => page.locator('.workspace-frame').getAttribute('aria-hidden'))
-      .toBe('true')
+    await expect.poll(async () => boardIsolated(page)).toBe(true)
     const focusInsideSecond = await page.evaluate(() => {
       const dialog = document.querySelector('[role="dialog"]')
       return dialog instanceof HTMLElement ? dialog.contains(document.activeElement) : false

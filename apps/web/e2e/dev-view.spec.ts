@@ -353,7 +353,9 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
 async function expectDevTopbarBoundary(page: Page, width: number) {
   const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
   const divider = page.locator('[data-slot="shell-top-bar-divider"]')
-  const actionGroup = devToolbarControl(page, 'Reopen closed pane').locator('..').locator('..')
+  // The mount that holds the Dev actions. Solid 1's Portal wrapped them in a div inside it;
+  // Solid 2's inserts them directly, so the group is named, not reached by ancestry.
+  const actionGroup = page.locator('.workspace-topbar__view-actions')
   const rightUtilityToggle = devSidebarControl(page, 'Expand utility sidebar')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const rail = page.locator('[data-slot="shell-rail"]')

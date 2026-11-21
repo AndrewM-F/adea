@@ -132,6 +132,12 @@ export function globalWorkspaceRailSlots(props: {
           </SideRailItem>
         </div>
         {props.accountMenu}
+        {/* The reorder announcement sits here, outside the scrolling destinations: a modal keeps
+            live regions and their containers reachable, and inside the list it left a scroller of
+            inert controls in the accessibility tree while a dialog was open. */}
+        <p class="sr-only" role="status" aria-live="polite">
+          {announcement()}
+        </p>
       </>
     ),
     rail: (
@@ -244,9 +250,6 @@ export function globalWorkspaceRailSlots(props: {
             <LayoutGrid aria-hidden="true" />
           </SideRailItem>
         </SideRailSection>
-        <p class="sr-only" role="status" aria-live="polite">
-          {announcement()}
-        </p>
       </>
     ),
   }
