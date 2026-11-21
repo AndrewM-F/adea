@@ -362,7 +362,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   })
   // Control Plane #5 F-03 (adea#250): with a Control Plane id resolver, every grant change
   // rewrites the snapshot a Local Control Plane reads through CONTROL_PLANE_PROJECT_GRANTS_FILE.
-  // A failed write keeps the grant change and surfaces in the audit log.
+  // A failed write keeps the grant change, removes the stale snapshot so the Control Plane sees
+  // no grant (fail closed), and surfaces in the audit log.
   const controlPlaneGrants = input.controlPlaneProjectIds
     ? createControlPlaneGrantSync({
         dataDir: input.dataDir,
