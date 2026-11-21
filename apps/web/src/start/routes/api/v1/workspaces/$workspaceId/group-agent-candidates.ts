@@ -1,24 +1,22 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { listAuthorizedGroupAgentCandidates } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../server/request-scope'
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runRequest } from '../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+} from '../../../../../../server/effect/workspace-route'
 import {
   listGroupAgentCandidates,
   parseGroupAgentCandidateScope,
 } from '../../../../../../server/group-agent-candidates'
 import { readCandidateSourceWorkspaceIds } from '../../../../../../server/group-grant-requests'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../server/workspace-response'
+import { projectAgentRouteMapping } from '../../../../../../server/project-agent-request'
+import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 
 /**
  * GET the foreign Agents this workspace's groups may consider (#1178), from the source workspaces
@@ -27,32 +25,33 @@ import {
  * issuer re-proves source authority under a lock when a group is saved. A refused or failed read is
  * `status: 'unavailable'` with no candidates, so it cannot be read as "none".
  */
-async function get(request: Request, { params }: { params: { workspaceId: string } }) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  const sourceWorkspaceIds = readCandidateSourceWorkspaceIds(new URL(request.url))
-  if (!sourceWorkspaceIds) return workspaceInvalidRequestResponse(request)
-  const scope = parseGroupAgentCandidateScope(
-    { sourceWorkspaceIds, workspaceId },
-    resolution.principal
+function get(request: Request, workspaceId: string) {
+  return runRequest(
+    Effect.gen(function* () {
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      const sourceWorkspaceIds = readCandidateSourceWorkspaceIds(new URL(request.url))
+      if (!sourceWorkspaceIds) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const scope = parseGroupAgentCandidateScope(
+        { sourceWorkspaceIds, workspaceId },
+        resolution.principal
+      )
+      if (!scope) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const listing = yield* Effect.promise(() =>
+        listGroupAgentCandidates(scope, {
+          listCandidates: (validated) =>
+            listAuthorizedGroupAgentCandidates(applicationDatabase(), validated),
+        })
+      )
+      return workspaceJsonResponse(listing, resolution, request)
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
   )
-  if (!scope) return workspaceInvalidRequestResponse(request)
-  const listing = await listGroupAgentCandidates(scope, {
-    listCandidates: (validated) =>
-      listAuthorizedGroupAgentCandidates(applicationDatabase(), validated),
-  })
-  return workspaceJsonResponse(listing, resolution, request)
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/group-agent-candidates')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
+      GET: ({ request, params }) => withRequestScope(() => get(request, params.workspaceId)),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

@@ -2,78 +2,81 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiArtifactResponse } from '@adea-ai/api-client'
 import { createArtifact, listArtifactsForUser } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import {
   artifactErrorResponse,
   parseArtifactCreateInput,
 } from '../../../../../../server/artifact-request'
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../server/workspace-response'
+  admitWorkspaceRoute,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandStep,
+  workspaceRouteResponse,
+} from '../../../../../../server/effect/workspace-route'
+import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 
 type Context = { params: { workspaceId: string } }
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  const includeDeleted = new URL(request.url).searchParams.get('includeDeleted') === 'true'
-  try {
-    return workspaceJsonResponse(
-      await listArtifactsForUser(applicationDatabase(), workspaceId, resolution.principal, {
-        includeDeleted,
-      }),
-      resolution,
-      request,
-      { headers: { 'cache-control': 'private, no-store' } }
-    )
-  } catch (error) {
-    return artifactErrorResponse(error, resolution, request)
-  }
+
+function get(request: Request, { params }: Context) {
+  return runRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      const includeDeleted = new URL(request.url).searchParams.get('includeDeleted') === 'true'
+      return yield* workspaceRouteCommandStep(resolution, async () =>
+        workspaceJsonResponse(
+          await listArtifactsForUser(applicationDatabase(), workspaceId, resolution.principal, {
+            includeDeleted,
+          }),
+          resolution,
+          request,
+          { headers: { 'cache-control': 'private, no-store' } }
+        )
+      )
+    }),
+    { request, mapping: artifactRouteMapping(request) }
+  )
 }
 
-async function post(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let input
-  try {
-    input = parseArtifactCreateInput(await readJsonRequest(request))
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (!input) return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiArtifactResponse = {
-      artifact: await createArtifact(
-        applicationDatabase(),
-        workspaceId,
-        resolution.principal,
-        input
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-  } catch (error) {
-    return artifactErrorResponse(error, resolution, request)
-  }
+function post(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const input = yield* Effect.tryPromise({
+        try: async () => parseArtifactCreateInput(await readJsonRequest(request)),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const payload: ApiArtifactResponse = {
+          artifact: await createArtifact(
+            applicationDatabase(),
+            workspaceId,
+            resolution.principal,
+            input
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+      })
+    }),
+    { request, mapping: artifactRouteMapping(request) }
+  )
 }
+
+function artifactRouteMapping(request: Request) {
+  return (error: WorkspaceRouteFailure): Response =>
+    workspaceRouteResponse(error, request, (cause, resolution) =>
+      artifactErrorResponse(cause, resolution, request)
+    )
+}
+
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/artifacts')({
   server: {
     handlers: {

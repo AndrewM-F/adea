@@ -1,14 +1,21 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../server/database'
 import {
-  guardDesktopWorkspaceRequest,
+  desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
+  rejectUntrustedDesktopWorkspaceRequest,
 } from '../../../../../../server/desktop-workspace'
-import { portableWorkspaceExportResponse } from '../../../../../../server/portable-workspace-request'
+import { runRequest, settledStep } from '../../../../../../server/effect/boundary'
+import {
+  PortableGuardRejected,
+  PortableUnauthenticated,
+  portableExportEffect,
+  portableFailureResponse,
+} from '../../../../../../server/portable-workspace-request'
 import { withRequestScope } from '../../../../../../server/request-scope'
 import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import { workspaceUnavailableResponse } from '../../../../../../server/workspace-response'
 
 type Context = { params: { workspaceId: string } | Promise<{ workspaceId: string }> }
 
@@ -17,13 +24,19 @@ type Context = { params: { workspaceId: string } | Promise<{ workspaceId: string
  * is the current membership, checked at export start and rechecked under READ
  * COMMITTED before message pages and after the final read.
  */
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  return portableWorkspaceExportResponse(request, applicationDatabase(), resolution, workspaceId)
+function get(request: Request, { params }: Context) {
+  const trustedOrigins = desktopTrustedOrigins()
+  return runRequest(
+    Effect.gen(function* () {
+      const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
+      if (rejected) return yield* new PortableGuardRejected({ response: rejected })
+      const { workspaceId } = yield* Effect.promise(async () => await params)
+      const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
+      if (!resolution) return yield* new PortableUnauthenticated()
+      return yield* portableExportEffect(request, applicationDatabase(), resolution, workspaceId)
+    }),
+    { request, mapping: (failure) => portableFailureResponse(request, failure) }
+  )
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/portable-export')({

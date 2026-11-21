@@ -1,18 +1,11 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import type { ApiAccountSummaryResponse } from '@adea-ai/api-client'
-import { accountWorkspaceSummaries } from '@adea-ai/db'
 
-import { applicationDatabase } from '../../../../../server/database'
 import {
-  guardDesktopWorkspaceRequest,
+  desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
 } from '../../../../../server/desktop-workspace'
-import { withRequestScope } from '../../../../../server/request-scope'
-import { resolveWorkspacePrincipal } from '../../../../../server/workspace-principal'
-import {
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../server/workspace-response'
+import { runRequest } from '../../../../../server/effect/boundary'
+import { accountRouteMapping, accountSummaryProgram } from '../../../../../server/effect/account'
 
 /**
  * Counts-only unread status across every workspace the caller belongs to
@@ -20,23 +13,14 @@ import {
  * scoped to the caller's own memberships, so it can only ever describe
  * workspaces the caller could open.
  */
-async function get(request: Request) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const payload: ApiAccountSummaryResponse = {
-    workspaces: await accountWorkspaceSummaries(applicationDatabase(), resolution.principal),
-  }
-  return workspaceJsonResponse(payload, resolution, request, {
-    headers: { 'cache-control': 'private, no-store' },
-  })
-}
-
 export const Route = createFileRoute('/api/v1/account/summary')({
   server: {
     handlers: {
-      GET: ({ request }) => withRequestScope(() => get(request)),
+      GET: async ({ request }) =>
+        runRequest(accountSummaryProgram(request, desktopTrustedOrigins(process.env)), {
+          request,
+          mapping: accountRouteMapping,
+        }),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

@@ -2,55 +2,60 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiContentRefResponse } from '@adea-ai/api-client'
 import { createContentRef } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import {
   contentRefErrorResponse,
   parseContentRefCreateInput,
 } from '../../../../../../server/content-ref-request'
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../server/workspace-response'
+  admitWorkspaceRoute,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandStep,
+  workspaceRouteResponse,
+} from '../../../../../../server/effect/workspace-route'
+import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 
 type Context = { params: { workspaceId: string } }
-async function post(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let input
-  try {
-    input = parseContentRefCreateInput(await readJsonRequest(request))
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (!input) return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiContentRefResponse = {
-      contentRef: await createContentRef(
-        applicationDatabase(),
-        workspaceId,
-        resolution.principal,
-        input
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-  } catch (error) {
-    return contentRefErrorResponse(error, resolution, request)
-  }
+
+function post(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const input = yield* Effect.tryPromise({
+        try: async () => parseContentRefCreateInput(await readJsonRequest(request)),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const payload: ApiContentRefResponse = {
+          contentRef: await createContentRef(
+            applicationDatabase(),
+            workspaceId,
+            resolution.principal,
+            input
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+      })
+    }),
+    { request, mapping: contentRefRouteMapping(request) }
+  )
 }
+
+function contentRefRouteMapping(request: Request) {
+  return (error: WorkspaceRouteFailure): Response =>
+    workspaceRouteResponse(error, request, (cause, resolution) =>
+      contentRefErrorResponse(cause, resolution, request)
+    )
+}
+
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/content-refs')({
   server: {
     handlers: {

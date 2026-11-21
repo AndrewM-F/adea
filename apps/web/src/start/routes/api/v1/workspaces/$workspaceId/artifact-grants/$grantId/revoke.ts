@@ -1,23 +1,27 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { revokeArtifactReferenceGrant } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  authorizeWorkspaceRoute,
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  type WorkspaceRouteFailure,
+  workspaceRouteCommandStep,
+  workspaceRouteResponse,
+} from '../../../../../../../../server/effect/workspace-route'
 import {
   artifactGrantErrorResponse,
   artifactGrantView,
 } from '../../../../../../../../server/artifact-grant-request'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { isUuid } from '../../../../../../../../server/sharing-request'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
-  workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
 
 /**
@@ -27,39 +31,43 @@ import {
  * The store refuses a workspace that is not bound to the grant. Revoking twice
  * changes nothing.
  */
-async function post(request: Request, workspaceId: string, grantId: string) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (
-    !isUuid(workspaceId) ||
-    !(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed
+function post(request: Request, workspaceId: string, grantId: string) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      yield* authorizeWorkspaceRoute(resolution, 'workspace.read', workspaceId, isUuid(workspaceId))
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const state = await revokeArtifactReferenceGrant(
+          applicationDatabase(),
+          workspaceId,
+          resolution.principal,
+          grantId
+        )
+        if (!state)
+          return workspaceJsonResponse(
+            { code: 'grant_not_registered', message: 'Artifact reference grant not registered' },
+            resolution,
+            request,
+            { status: 404 }
+          )
+        return workspaceJsonResponse(
+          { grant: artifactGrantView(state, workspaceId) },
+          resolution,
+          request,
+          { headers: { 'cache-control': 'no-store' } }
+        )
+      })
+    }),
+    { request, mapping: artifactGrantRouteMapping(request) }
   )
-    return workspaceUnavailableResponse(request)
-  try {
-    const state = await revokeArtifactReferenceGrant(
-      applicationDatabase(),
-      workspaceId,
-      resolution.principal,
-      grantId
+}
+
+function artifactGrantRouteMapping(request: Request) {
+  return (error: WorkspaceRouteFailure): Response =>
+    workspaceRouteResponse(error, request, (cause, resolution) =>
+      artifactGrantErrorResponse(cause, resolution, request)
     )
-    if (!state)
-      return workspaceJsonResponse(
-        { code: 'grant_not_registered', message: 'Artifact reference grant not registered' },
-        resolution,
-        request,
-        { status: 404 }
-      )
-    return workspaceJsonResponse(
-      { grant: artifactGrantView(state, workspaceId) },
-      resolution,
-      request,
-      { headers: { 'cache-control': 'no-store' } }
-    )
-  } catch (error) {
-    return artifactGrantErrorResponse(error, resolution, request)
-  }
 }
 
 export const Route = createFileRoute(

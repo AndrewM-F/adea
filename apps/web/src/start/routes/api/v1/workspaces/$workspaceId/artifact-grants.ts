@@ -1,11 +1,19 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { registerArtifactReferenceGrant } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
+  authorizeWorkspaceRoute,
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandStep,
+  workspaceRouteResponse,
+} from '../../../../../../server/effect/workspace-route'
 import {
   artifactGrantErrorResponse,
   artifactGrantView,
@@ -14,12 +22,9 @@ import {
 } from '../../../../../../server/artifact-grant-request'
 import { withRequestScope } from '../../../../../../server/request-scope'
 import { isUuid } from '../../../../../../server/sharing-request'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
-  workspaceUnavailableResponse,
 } from '../../../../../../server/workspace-response'
 
 /**
@@ -29,38 +34,47 @@ import {
  * created at revision 1 (201). A replay after revocation is refused, never
  * restored: restoring access is the explicit regrant route's job.
  */
-async function post(request: Request, workspaceId: string) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (
-    !isUuid(workspaceId) ||
-    !(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed
+function post(request: Request, workspaceId: string) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      yield* authorizeWorkspaceRoute(
+        resolution,
+        'workspace.update',
+        workspaceId,
+        isUuid(workspaceId)
+      )
+      const body = yield* Effect.promise(() => readArtifactGrantBody(request))
+      const parsed = body && parseArtifactGrantRegistration(body, { regrant: false })
+      if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const result = await registerArtifactReferenceGrant(
+          applicationDatabase(),
+          workspaceId,
+          resolution.principal,
+          parsed.input
+        )
+        return workspaceJsonResponse(
+          { grant: artifactGrantView(result.state, workspaceId), outcome: result.outcome },
+          resolution,
+          request,
+          {
+            headers: { 'cache-control': 'no-store' },
+            status: result.outcome === 'registered' ? 201 : 200,
+          }
+        )
+      })
+    }),
+    { request, mapping: artifactGrantRouteMapping(request) }
   )
-    return workspaceUnavailableResponse(request)
-  const body = await readArtifactGrantBody(request)
-  const parsed = body && parseArtifactGrantRegistration(body, { regrant: false })
-  if (!parsed) return workspaceInvalidRequestResponse(request)
-  try {
-    const result = await registerArtifactReferenceGrant(
-      applicationDatabase(),
-      workspaceId,
-      resolution.principal,
-      parsed.input
+}
+
+function artifactGrantRouteMapping(request: Request) {
+  return (error: WorkspaceRouteFailure): Response =>
+    workspaceRouteResponse(error, request, (cause, resolution) =>
+      artifactGrantErrorResponse(cause, resolution, request)
     )
-    return workspaceJsonResponse(
-      { grant: artifactGrantView(result.state, workspaceId), outcome: result.outcome },
-      resolution,
-      request,
-      {
-        headers: { 'cache-control': 'no-store' },
-        status: result.outcome === 'registered' ? 201 : 200,
-      }
-    )
-  } catch (error) {
-    return artifactGrantErrorResponse(error, resolution, request)
-  }
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/artifact-grants')({

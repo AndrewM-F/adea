@@ -3,130 +3,122 @@ import { withRequestScope } from '../../../../../../../server/request-scope'
 import type { ApiMessageResponse } from '@adea-ai/api-client'
 import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
 import { deleteMessage, editMessage, getMessageForUser } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import {
-  conversationErrorResponse,
   isConversationUuid,
   readConversationVersion,
 } from '../../../../../../../server/conversation-request'
 import { applicationDatabase } from '../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../server/desktop-workspace'
+  admitConversationWriteRoute,
+  channelRouteMapping,
+} from '../../../../../../../server/effect/channel-route'
 import {
-  authorizeConversationWrite,
-  authorizeWorkspace,
-} from '../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../server/workspace-response'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandStep,
+} from '../../../../../../../server/effect/workspace-route'
+import { workspaceJsonResponse } from '../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../server/bounded-request-body'
 
 type Context = { params: { messageId: string; workspaceId: string } }
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { messageId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  try {
-    // One snapshot checks channel access, thread ancestry and, for a group, the reader's join
-    // point: earlier group entries answer exactly like missing ones.
-    const payload: ApiMessageResponse = {
-      message: await getMessageForUser(
-        applicationDatabase(),
-        workspaceId,
-        messageId,
-        resolution.principal
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  } catch (error) {
-    return conversationErrorResponse(error, resolution, request)
-  }
-}
 
-async function patch(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { messageId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeConversationWrite(resolution.principal, workspaceId, { messageId })))
-    return workspaceUnavailableResponse(request)
-  const expectedVersion = readConversationVersion(request)
-  let body: Record<string, unknown>
-  try {
-    body = (await readJsonRequest(request)) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
-  // An edit seals the new body for the message it changes; plain text is refused, never stored.
-  const hasBodySealed = body?.bodySealed !== undefined
-  if (
-    !expectedVersion ||
-    body?.bodyText !== undefined ||
-    [hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
-    (hasBodySealed &&
-      (!isSealedMessageBody(body.bodySealed) ||
-        body.bodySealed.field !== 'body' ||
-        body.bodySealed.messageId !== messageId))
+function get(request: Request, { params }: Context) {
+  return runRequest(
+    Effect.gen(function* () {
+      const { messageId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        // One snapshot checks channel access, thread ancestry and, for a group, the reader's join
+        // point: earlier group entries answer exactly like missing ones.
+        const payload: ApiMessageResponse = {
+          message: await getMessageForUser(
+            applicationDatabase(),
+            workspaceId,
+            messageId,
+            resolution.principal
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
   )
-    return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiMessageResponse = {
-      message: await editMessage(
-        applicationDatabase(),
-        workspaceId,
-        messageId,
-        resolution.principal,
-        {
-          ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-          ...(hasBodySealed ? { bodySealed: body.bodySealed as SealedMessageBody } : {}),
-        },
-        expectedVersion
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request)
-  } catch (error) {
-    return conversationErrorResponse(error, resolution, request)
-  }
 }
 
-async function remove(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { messageId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeConversationWrite(resolution.principal, workspaceId, { messageId })))
-    return workspaceUnavailableResponse(request)
-  const expectedVersion = readConversationVersion(request)
-  if (!expectedVersion) return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiMessageResponse = {
-      message: await deleteMessage(
-        applicationDatabase(),
-        workspaceId,
-        messageId,
-        resolution.principal,
-        expectedVersion
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request)
-  } catch (error) {
-    return conversationErrorResponse(error, resolution, request)
-  }
+function patch(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { messageId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitConversationWriteRoute(request, workspaceId, { messageId })
+      const expectedVersion = readConversationVersion(request)
+      const body = (yield* Effect.tryPromise({
+        try: async () => (await readJsonRequest(request)) as Record<string, unknown>,
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })) as Record<string, unknown>
+      const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
+      // An edit seals the new body for the message it changes; plain text is refused, never stored.
+      const hasBodySealed = body?.bodySealed !== undefined
+      if (
+        !expectedVersion ||
+        body?.bodyText !== undefined ||
+        [hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
+        (hasBodySealed &&
+          (!isSealedMessageBody(body.bodySealed) ||
+            body.bodySealed.field !== 'body' ||
+            body.bodySealed.messageId !== messageId))
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const payload: ApiMessageResponse = {
+          message: await editMessage(
+            applicationDatabase(),
+            workspaceId,
+            messageId,
+            resolution.principal,
+            {
+              ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
+              ...(hasBodySealed ? { bodySealed: body.bodySealed as SealedMessageBody } : {}),
+            },
+            expectedVersion
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request)
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
+  )
 }
+
+function remove(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { messageId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitConversationWriteRoute(request, workspaceId, { messageId })
+      const expectedVersion = readConversationVersion(request)
+      if (!expectedVersion) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const payload: ApiMessageResponse = {
+          message: await deleteMessage(
+            applicationDatabase(),
+            workspaceId,
+            messageId,
+            resolution.principal,
+            expectedVersion
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request)
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
+  )
+}
+
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/messages/$messageId')({
   server: {
     handlers: {

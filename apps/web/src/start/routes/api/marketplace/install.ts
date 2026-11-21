@@ -1,23 +1,24 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { Effect } from 'effect'
+
+import { runWriteRequest, settledStep } from '../../../../server/effect/boundary'
 import { withRequestScope } from '../../../../server/request-scope'
-import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../server/desktop-workspace'
+import { handleDesktopWorkspacePreflight } from '../../../../server/desktop-workspace'
 import { authorizeWorkspace } from '../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
-import {
-  workspaceUnavailableResponse,
-  workspaceJsonResponse,
-} from '../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../server/workspace-response'
 import { inboundCorrelation, proxyMarketplaceInstall } from '../../../../server/marketplace-proxy'
 import { controlPlaneScopeResolver } from '../../../../server/control-plane-scope'
 import {
+  guardMarketplaceRoute,
   isRecord,
-  marketplaceInvalidRequest,
-  marketplaceProxyErrorResponse,
+  marketplaceRouteResponse,
+  MarketplaceRouteForbidden,
+  MarketplaceRouteInvalidRequest,
+  MarketplaceRouteProxyFailed,
+  MarketplaceRouteUnauthenticated,
+  readMarketplaceJson,
 } from '../../../../server/marketplace-route'
-import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 function isInstallInput(value: unknown): value is {
   canonicalContentDigest: string
@@ -56,40 +57,40 @@ function isInstallInput(value: unknown): value is {
   )
 }
 
-async function post(request: Request) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request, { createTemporary: true })
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  let body: unknown
-  try {
-    body = await readJsonRequest(request)
-  } catch {
-    return marketplaceInvalidRequest(request)
-  }
-  if (!isInstallInput(body)) return marketplaceInvalidRequest(request)
-  const workspaceId = body.workspaceIdentity.workspaceId
-  const authorization = await authorizeWorkspace(
-    resolution.principal,
-    'workspace.update',
-    workspaceId
+function post(request: Request) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      yield* guardMarketplaceRoute(request)
+      const resolution = yield* settledStep(() =>
+        resolveWorkspacePrincipal(request, { createTemporary: true })
+      )
+      if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
+      const body = yield* readMarketplaceJson(request)
+      if (!isInstallInput(body)) return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
+      const workspaceId = body.workspaceIdentity.workspaceId
+      const authorization = yield* Effect.promise(() =>
+        authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)
+      )
+      if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const response = await proxyMarketplaceInstall(
+            {
+              ...body,
+              workspaceIdentity: { ...body.workspaceIdentity, userId: resolution.principal.userId },
+            },
+            inboundCorrelation(request),
+            { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId) }
+          )
+          return workspaceJsonResponse(await response.json(), resolution, request, {
+            headers: { 'cache-control': 'no-store' },
+          })
+        },
+        catch: (cause) => new MarketplaceRouteProxyFailed({ cause }),
+      })
+    }),
+    { request, mapping: (error) => marketplaceRouteResponse(error, request) }
   )
-  if (!authorization.allowed) return workspaceUnavailableResponse(request, 403)
-  try {
-    const response = await proxyMarketplaceInstall(
-      {
-        ...body,
-        workspaceIdentity: { ...body.workspaceIdentity, userId: resolution.principal.userId },
-      },
-      inboundCorrelation(request),
-      { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId) }
-    )
-    return workspaceJsonResponse(await response.json(), resolution, request, {
-      headers: { 'cache-control': 'no-store' },
-    })
-  } catch (error) {
-    return marketplaceProxyErrorResponse(request, error)
-  }
 }
 
 export const Route = createFileRoute('/api/marketplace/install')({

@@ -1,15 +1,14 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { findAccountConversation } from '@adea-ai/db'
 
-import { accountConversationLookupResponse } from '../../../../../../server/account-directory-request'
-import { applicationDatabase } from '../../../../../../server/database'
 import {
-  guardDesktopWorkspaceRequest,
+  desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
 } from '../../../../../../server/desktop-workspace'
-import { withRequestScope } from '../../../../../../server/request-scope'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import { workspaceUnavailableResponse } from '../../../../../../server/workspace-response'
+import { runRequest } from '../../../../../../server/effect/boundary'
+import {
+  accountConversationProgram,
+  accountRouteMapping,
+} from '../../../../../../server/effect/account'
 
 /**
  * One account-wide inbox conversation by stable id, for deep links (M11.03).
@@ -17,26 +16,14 @@ import { workspaceUnavailableResponse } from '../../../../../../server/workspace
  * membership makes the conversation 404 exactly like a missing id, without
  * leaking names or counts.
  */
-type Context = { params: { conversationId: string } }
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { conversationId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  return accountConversationLookupResponse(
-    request,
-    applicationDatabase(),
-    resolution,
-    findAccountConversation,
-    conversationId
-  )
-}
-
 export const Route = createFileRoute('/api/v1/account/conversations/$conversationId')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
+      GET: async ({ request, params }) =>
+        runRequest(
+          accountConversationProgram(request, desktopTrustedOrigins(process.env), params),
+          { request, mapping: accountRouteMapping }
+        ),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

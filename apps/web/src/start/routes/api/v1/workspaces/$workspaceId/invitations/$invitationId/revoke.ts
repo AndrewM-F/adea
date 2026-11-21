@@ -1,43 +1,43 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiWorkspaceInvitationResponse } from '@adea-ai/api-client'
 import { revokeWorkspaceInvitation } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  admitMembershipRoute,
+  membershipCommandStep,
+  MembershipUnavailable,
+  membershipRouteMapping,
+} from '../../../../../../../../server/membership-request'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { isUuid, sharingErrorResponse } from '../../../../../../../../server/sharing-request'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
+import { isUuid } from '../../../../../../../../server/sharing-request'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
-  workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
 
-async function post(request: Request, workspaceId: string, invitationId: string) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'membership.manage', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  if (!isUuid(invitationId)) return workspaceUnavailableResponse(request)
-  try {
-    const payload: ApiWorkspaceInvitationResponse = {
-      invitation: await revokeWorkspaceInvitation(
-        applicationDatabase(),
-        workspaceId,
-        invitationId,
-        resolution.principal
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request)
-  } catch (error) {
-    return sharingErrorResponse(error, resolution, request)
-  }
+function post(request: Request, workspaceId: string, invitationId: string) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const resolution = yield* admitMembershipRoute(request, 'membership.manage', workspaceId)
+      if (!isUuid(invitationId)) return yield* Effect.fail(new MembershipUnavailable())
+      return yield* membershipCommandStep(resolution, async () => {
+        const payload: ApiWorkspaceInvitationResponse = {
+          invitation: await revokeWorkspaceInvitation(
+            applicationDatabase(),
+            workspaceId,
+            invitationId,
+            resolution.principal
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request)
+      })
+    }),
+    { request, mapping: membershipRouteMapping(request) }
+  )
 }
 
 export const Route = createFileRoute(

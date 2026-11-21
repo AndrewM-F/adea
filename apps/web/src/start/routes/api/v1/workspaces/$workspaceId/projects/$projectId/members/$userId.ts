@@ -1,83 +1,98 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiProjectMemberRemoveResponse, ApiProjectMemberResponse } from '@adea-ai/api-client'
 import { isProjectMemberRole } from '@adea-ai/db'
+import { Effect } from 'effect'
 
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../../server/desktop-workspace'
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../../../server/effect/workspace-route'
 import { applicationManagementOperations } from '../../../../../../../../../server/management-composition'
 import { withRequestScope } from '../../../../../../../../../server/request-scope'
+import { projectAgentRouteMapping } from '../../../../../../../../../server/project-agent-request'
 import { isUuid } from '../../../../../../../../../server/sharing-request'
-import { resolveWorkspacePrincipal } from '../../../../../../../../../server/workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
-  workspaceUnavailableResponse,
 } from '../../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../../server/bounded-request-body'
 
 type Params = Readonly<{ projectId: string; userId: string; workspaceId: string }>
 
 /** Owners and admins (`membership.manage`) list people on a project and set their role. */
-async function authorized(request: Request, params: Params) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return { response: rejected }
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return { response: workspaceUnavailableResponse(request, 401) }
-  if (!isUuid(params.projectId) || !isUuid(params.userId))
-    return { response: workspaceUnavailableResponse(request) }
-  return { resolution }
-}
+const authorized = (request: Request, params: Params) =>
+  Effect.gen(function* () {
+    yield* guardWorkspaceRoute(request)
+    const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+    if (!isUuid(params.projectId) || !isUuid(params.userId))
+      return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    return resolution
+  })
 
-async function put(request: Request, params: Params) {
-  const { resolution, response } = await authorized(request, params)
-  if (!resolution) return response
-  let body: Record<string, unknown>
-  try {
-    body = (await readJsonRequest(request)) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    Object.keys(body).length !== 1 ||
-    !isProjectMemberRole(body.role)
+function put(request: Request, params: Params) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const resolution = yield* authorized(request, params)
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      const fields = body as Record<string, unknown>
+      const role = fields.role
+      if (
+        !fields ||
+        typeof fields !== 'object' ||
+        Object.keys(fields).length !== 1 ||
+        !isProjectMemberRole(role)
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const outcome = yield* Effect.promise(() =>
+        applicationManagementOperations().projectMemberSet({
+          principal: resolution.principal,
+          projectId: params.projectId,
+          role,
+          userId: params.userId,
+          workspaceId: params.workspaceId,
+        })
+      )
+      if (!outcome.ok) {
+        if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
+          return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return yield* Effect.die(new Error('Project member update failed'))
+      }
+      const payload: ApiProjectMemberResponse = { member: outcome.value }
+      return workspaceJsonResponse(payload, resolution, request)
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
   )
-    return workspaceInvalidRequestResponse(request)
-  const outcome = await applicationManagementOperations().projectMemberSet({
-    principal: resolution.principal,
-    projectId: params.projectId,
-    role: body.role,
-    userId: params.userId,
-    workspaceId: params.workspaceId,
-  })
-  if (!outcome.ok) {
-    if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
-      return workspaceUnavailableResponse(request)
-    throw new Error('Project member update failed')
-  }
-  const payload: ApiProjectMemberResponse = { member: outcome.value }
-  return workspaceJsonResponse(payload, resolution, request)
 }
 
-async function remove(request: Request, params: Params) {
-  const { resolution, response } = await authorized(request, params)
-  if (!resolution) return response
-  const outcome = await applicationManagementOperations().projectMemberRemove({
-    principal: resolution.principal,
-    projectId: params.projectId,
-    userId: params.userId,
-    workspaceId: params.workspaceId,
-  })
-  if (!outcome.ok) {
-    if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
-      return workspaceUnavailableResponse(request)
-    throw new Error('Project member removal failed')
-  }
-  const payload: ApiProjectMemberRemoveResponse = { removed: outcome.value }
-  return workspaceJsonResponse(payload, resolution, request)
+function remove(request: Request, params: Params) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const resolution = yield* authorized(request, params)
+      const outcome = yield* Effect.promise(() =>
+        applicationManagementOperations().projectMemberRemove({
+          principal: resolution.principal,
+          projectId: params.projectId,
+          userId: params.userId,
+          workspaceId: params.workspaceId,
+        })
+      )
+      if (!outcome.ok) {
+        if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
+          return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return yield* Effect.die(new Error('Project member removal failed'))
+      }
+      const payload: ApiProjectMemberRemoveResponse = { removed: outcome.value }
+      return workspaceJsonResponse(payload, resolution, request)
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
+  )
 }
 
 export const Route = createFileRoute(

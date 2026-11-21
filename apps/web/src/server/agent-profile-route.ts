@@ -1,5 +1,7 @@
+import { Data, Effect } from 'effect'
 import type { ApiAgentProfileInput, ApiAgentResponse } from '@adea-ai/api-client'
 import type { AgentSummary, UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
+import { runWriteRequest, settledStep } from './effect/boundary'
 import { ControlPlaneProxyError } from './control-plane-client'
 import { admitAgentProfilePin } from './agent-profile-pin'
 import { parseAgentProfileChange } from './agent-profile-request'
@@ -36,57 +38,115 @@ type AgentProfileRouteDependencies = Readonly<{
   ): Promise<AgentSummary>
 }>
 
-export async function handleAgentProfileChange(
+/** The route's own failures on the Effect request boundary; each maps to the dependency's response. */
+class AgentProfileGuardRefused extends Data.TaggedError('AgentProfileGuardRefused')<{
+  readonly response: Response
+}> {}
+class AgentProfileUnauthenticated extends Data.TaggedError('AgentProfileUnauthenticated')<{}> {}
+class AgentProfileUnavailable extends Data.TaggedError('AgentProfileUnavailable')<{
+  readonly status: number
+}> {}
+class AgentProfileInvalid extends Data.TaggedError('AgentProfileInvalid')<{}> {}
+class AgentProfileFailure extends Data.TaggedError('AgentProfileFailure')<{
+  readonly code: string
+  readonly message: string
+  readonly status: number
+}> {}
+
+type AgentProfileError =
+  | AgentProfileGuardRefused
+  | AgentProfileUnauthenticated
+  | AgentProfileUnavailable
+  | AgentProfileInvalid
+  | AgentProfileFailure
+
+const PROFILE_CONFLICT_MESSAGE = 'Agent profile changed; refresh and retry'
+
+export function handleAgentProfileChange(
   request: Request,
   workspaceId: string,
   agentId: string,
   dependencies: AgentProfileRouteDependencies
 ): Promise<Response> {
-  const refused = dependencies.guard(request)
-  if (refused) return refused
-  const resolution = await dependencies.resolvePrincipal(request)
-  if (!resolution) return dependencies.unavailable(request, 401)
-  if (!(await dependencies.authorize(resolution.principal, 'workspace.read', workspaceId)))
-    return dependencies.unavailable(request)
-  if (!(await dependencies.authorize(resolution.principal, 'workspace.update', workspaceId)))
-    return dependencies.unavailable(request, 403)
-  const agent = await dependencies.read(workspaceId, agentId, resolution.principal)
-  if (!agent) return dependencies.unavailable(request)
-  const declaredSize = Number(request.headers.get('content-length') ?? 0)
-  if (declaredSize > 4096) return dependencies.invalid(request)
-  let input: ApiAgentProfileInput | null
-  try {
-    const text = await request.text()
-    input = text.length <= 4096 ? parseAgentProfileChange(JSON.parse(text)) : null
-  } catch {
-    return dependencies.invalid(request)
-  }
-  if (!input) return dependencies.invalid(request)
-  if ((agent.profile.revision ?? 0) !== input.expectedRevision)
-    return dependencies.failure(
-      request,
-      'AGENT_PROFILE_CONFLICT',
-      'Agent profile changed; refresh and retry',
-      409
+  const program = Effect.gen(function* () {
+    const refused = dependencies.guard(request)
+    if (refused) return yield* Effect.fail(new AgentProfileGuardRefused({ response: refused }))
+    const resolution = yield* settledStep(() => dependencies.resolvePrincipal(request))
+    if (!resolution) return yield* Effect.fail(new AgentProfileUnauthenticated())
+    const canRead = yield* Effect.promise(() =>
+      dependencies.authorize(resolution.principal, 'workspace.read', workspaceId)
     )
-  try {
-    admitAgentProfilePin(input)
-    const payload: ApiAgentResponse = {
-      agent: await dependencies.persist(workspaceId, agentId, resolution.principal, input),
-    }
-    return dependencies.json(payload, resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
+    if (!canRead) return yield* Effect.fail(new AgentProfileUnavailable({ status: 404 }))
+    const canUpdate = yield* Effect.promise(() =>
+      dependencies.authorize(resolution.principal, 'workspace.update', workspaceId)
+    )
+    if (!canUpdate) return yield* Effect.fail(new AgentProfileUnavailable({ status: 403 }))
+    const agent = yield* Effect.promise(() =>
+      dependencies.read(workspaceId, agentId, resolution.principal)
+    )
+    if (!agent) return yield* Effect.fail(new AgentProfileUnavailable({ status: 404 }))
+    const declaredSize = Number(request.headers.get('content-length') ?? 0)
+    if (declaredSize > 4096) return yield* Effect.fail(new AgentProfileInvalid())
+    const input = yield* Effect.tryPromise({
+      try: async () => {
+        const text = await request.text()
+        return text.length <= 4096 ? parseAgentProfileChange(JSON.parse(text)) : null
+      },
+      catch: () => new AgentProfileInvalid(),
     })
-  } catch (error) {
-    if (error instanceof ControlPlaneProxyError)
-      return dependencies.failure(request, error.code, error.message, error.status)
-    if (error instanceof Error && error.name === 'AgentProfileConflictError')
-      return dependencies.failure(
-        request,
-        'AGENT_PROFILE_CONFLICT',
-        'Agent profile changed; refresh and retry',
-        409
+    if (!input) return yield* Effect.fail(new AgentProfileInvalid())
+    if ((agent.profile.revision ?? 0) !== input.expectedRevision)
+      return yield* Effect.fail(
+        new AgentProfileFailure({
+          code: 'AGENT_PROFILE_CONFLICT',
+          message: PROFILE_CONFLICT_MESSAGE,
+          status: 409,
+        })
       )
-    return dependencies.unavailable(request)
-  }
+    return yield* Effect.tryPromise({
+      try: async () => {
+        admitAgentProfilePin(input)
+        const payload: ApiAgentResponse = {
+          agent: await dependencies.persist(workspaceId, agentId, resolution.principal, input),
+        }
+        return dependencies.json(payload, resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      },
+      catch: (error) => {
+        if (error instanceof ControlPlaneProxyError)
+          return new AgentProfileFailure({
+            code: error.code,
+            message: error.message,
+            status: error.status,
+          })
+        if (error instanceof Error && error.name === 'AgentProfileConflictError')
+          return new AgentProfileFailure({
+            code: 'AGENT_PROFILE_CONFLICT',
+            message: PROFILE_CONFLICT_MESSAGE,
+            status: 409,
+          })
+        return new AgentProfileUnavailable({ status: 404 })
+      },
+    })
+  })
+
+  return runWriteRequest(program, {
+    request,
+    mapping: (error: AgentProfileError): Response => {
+      // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
+      switch (error._tag) {
+        case 'AgentProfileGuardRefused':
+          return error.response
+        case 'AgentProfileUnauthenticated':
+          return dependencies.unavailable(request, 401)
+        case 'AgentProfileUnavailable':
+          return dependencies.unavailable(request, error.status)
+        case 'AgentProfileInvalid':
+          return dependencies.invalid(request)
+        case 'AgentProfileFailure':
+          return dependencies.failure(request, error.code, error.message, error.status)
+      }
+    },
+  })
 }
