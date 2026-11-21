@@ -383,10 +383,6 @@ e2e:
   artifacts:
     when: always
     expire_in: 7 days
-    # Failed tests' traces and screenshot actual/expected/diff images, so a baseline that changed on
-    # purpose can be taken from the arm64 run.
-    paths:
-      - test-results/
     reports:
       junit: junit-reports/*.xml
 
