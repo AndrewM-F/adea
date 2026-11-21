@@ -1,5 +1,5 @@
 import { createAsyncResource } from '../lib/async-resource'
-import { createMemo, createSignal, Show, onCleanup, onSettled, untrack } from 'solid-js'
+import { createMemo, createSignal, Show, onCleanup, onSettled } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useWorkspaceState } from '@adea-ai/state'
 import {
@@ -108,30 +108,6 @@ export function HostedSimEntry(props: {
     },
     { eager: true, ...(initialConfiguration ? { initialValue: initialConfiguration } : {}) }
   )
-  // With nothing to show, this one read suspends into the boundary around the
-  // sim. A cached read has already settled, so a remount never suspends again.
-  const [initialConfigurationSettled, setInitialConfigurationSettled] = createSignal(
-    initialConfiguration !== undefined
-  )
-  const firstRead = createMemo<boolean>(() => {
-    if (initialConfigurationSettled()) return true
-    const state = configuration.state
-    if (state === 'ready' || state === 'errored') {
-      setInitialConfigurationSettled(true)
-      return true
-    }
-    return new Promise<boolean>((resolve) => {
-      const wait = () => {
-        const next = untrack(() => configuration.state)
-        if (next === 'ready' || next === 'errored') {
-          setInitialConfigurationSettled(true)
-          resolve(true)
-        } else setTimeout(wait, 0)
-      }
-      setTimeout(wait, 0)
-    })
-  })
-  firstRead()
   const origin = () =>
     canonicalBridgeOrigin(configuration.latest?.frameOrigin, {
       allowLoopbackHttp: configuration.latest?.allowLoopbackHttp === true,
