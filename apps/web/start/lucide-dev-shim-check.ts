@@ -15,7 +15,7 @@ export function lucideImportRequirements(linked: LinkedImport[]): LucideImportRe
     if (selection.kind === 'all' || selection.kind === 'side-effect') {
       const reason = selection.kind === 'all' ? 'opaque or namespace' : 'side-effect-only'
       throw new Error(
-        `[adea-lucide-dev-shim] ${reason} runtime import of 'lucide-solid' or '@lucide/solid' in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
+        `[adea-lucide-dev-shim] ${reason} runtime import of '@lucide/solid' (or the legacy 'lucide-solid') in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
       )
     }
     if (selection.kind !== 'named') continue
