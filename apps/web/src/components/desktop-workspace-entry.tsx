@@ -724,6 +724,10 @@ function DesktopWorkspace(props: {
   onCleanup(() => {
     disposed = true
   })
+  // The provider's bound identity: the shell session and the principal the
+  // bootstrap authenticated.
+  const boundIdentity = () =>
+    [props.session?.sessionId ?? null, props.accountPrincipalId() ?? null] as const
   const selectionAuthority = () => ({
     audienceEpoch:
       workspaceStore.getState().conversationAudienceEpochs[props.activeWorkspace.id] ?? 0,
@@ -771,7 +775,7 @@ function DesktopWorkspace(props: {
     | (AgentSessionSelection & Readonly<{ kind: 'agent-session' }>)
   >()
   createEffect(
-    () => [props.activeWorkspace.id, props.session?.sessionId, props.accountPrincipalId()],
+    () => [props.activeWorkspace.id, ...boundIdentity()],
     () => {
       setRemoteDevSelection(undefined)
     }
