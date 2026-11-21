@@ -4,6 +4,7 @@ import { MusicToggle } from '@adea-ai/audio'
 import { DefaultEditorSetting, DefaultTerminalSetting } from './default-app-setting'
 import { FileOpenersSetting } from './file-openers-setting'
 import { ComposerSendKeySetting } from './composer-send-key-setting'
+import { PaneFocusSetting } from './pane-focus-setting'
 import { LoginItemSetting } from './login-item-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
@@ -544,6 +545,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       <Show when={props.section === 'input-notifications'}>
         <Section title="Composer">
           <ComposerSendKeySetting />
+        </Section>
+        <Section title="Panes">
+          <PaneFocusSetting />
         </Section>
         <FilesEditorSettings />
         <Section

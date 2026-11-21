@@ -4,6 +4,10 @@
  */
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  focusPaneOnHover,
+  rememberPaneFocus,
+} from '@adea-ai/ui/components/layout/split-layout/pane-focus'
 import type { Accessor } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { onSettled } from 'solid-js'
@@ -85,7 +89,11 @@ export function FloatingPane(props: {
       data-pane-id={props.leaf().id}
       data-floating=""
       data-focused={props.focused ? '' : undefined}
-      onFocusIn={() => props.onFocus()}
+      onFocusIn={(event) => {
+        rememberPaneFocus(event.currentTarget, event.target)
+        props.onFocus()
+      }}
+      onPointerMove={(event) => focusPaneOnHover(event, event.currentTarget)}
     >
       <header class="dev-floating-pane__header">
         <span class="dev-floating-pane__title">

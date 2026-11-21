@@ -435,6 +435,8 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     ],
   })
   const view = new EditorView({ state, parent: options.parent })
+  // Hover focus (Settings > Input) hands the keys to the editor when the pointer reaches its pane.
+  view.contentDOM.setAttribute('data-pane-focus-target', '')
   let destroyed = false
   if (options.filename) {
     // A grammar that fails to load leaves the file readable as plain text.
