@@ -28,7 +28,7 @@ import {
   SquareTerminal,
   Trash2,
 } from '@lucide/solid'
-import { For, onSettled, Show, untrack, type Component } from 'solid-js'
+import { flush, For, onSettled, Show, untrack, type Component } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId } from './adapters'
@@ -129,6 +129,14 @@ function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
         tooltip={props.tooltips === false ? undefined : props.label}
         aria-label={props.label}
         data-row-action="menu"
+        onKeyDown={(event) => {
+          // A native button gains its click from Enter in a browser; honour the
+          // same key press when it is delivered without that default action.
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          if (event.currentTarget.getAttribute('aria-expanded') === 'true') return
+          event.preventDefault()
+          event.currentTarget.click()
+        }}
       >
         <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
@@ -156,6 +164,7 @@ type MenuItemPart = Component<{
   variant?: 'default' | 'destructive'
   disabled?: boolean
   onSelect?: () => void
+  onKeyDown?: (event: KeyboardEvent & { currentTarget: HTMLElement }) => void
   children?: JSX.Element
   'data-menu-item-id'?: string
 }>
@@ -181,7 +190,17 @@ export function NavMenuItems(props: {
             variant={item.destructive ? 'destructive' : 'default'}
             data-menu-item-id={item.id}
             disabled={item.disabled}
-            onSelect={() => props.onSelect(item.id)}
+            onSelect={() => {
+              props.onSelect(item.id)
+              // A menu action is done as its row closes; do not leave the
+              // closing panel in front of the next press.
+              flush()
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              event.currentTarget.click()
+            }}
           >
             <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
             {item.label}

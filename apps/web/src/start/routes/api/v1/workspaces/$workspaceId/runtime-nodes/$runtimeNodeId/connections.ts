@@ -24,7 +24,14 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 
+function abortReason(request: Request): unknown {
+  return request.signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
+}
+
 function get(request: Request, workspaceId: string, runtimeNodeId: string) {
+  // A request that was already cancelled starts no work: reject with its abort
+  // reason rather than letting the interrupt become an empty 499 answer.
+  if (request.signal.aborted) throw abortReason(request)
   return runRequest(
     Effect.gen(function* () {
       const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
@@ -54,10 +61,7 @@ function get(request: Request, workspaceId: string, runtimeNodeId: string) {
       mapping: (error) =>
         workspaceRouteResponse(error, request, () => {
           // An aborted request rethrows the abort reason, as the Promise handler did.
-          if (request.signal.aborted)
-            throw (
-              request.signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
-            )
+          if (request.signal.aborted) throw abortReason(request)
           return workspaceUnavailableResponse(request)
         }),
     }

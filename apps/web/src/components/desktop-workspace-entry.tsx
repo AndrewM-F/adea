@@ -801,7 +801,15 @@ function DesktopWorkspace(props: {
       // or reads/copies the credential.
       authorizationContext: () => {
         const current = props.nativeInventoryContext?.()
-        return current ? JSON.stringify([current.identity, current.generation]) : undefined
+        if (!current) return undefined
+        // The binding names the shell session and account it was admitted under,
+        // not just the provider generation that replaced it.
+        return JSON.stringify([
+          props.session?.sessionId ?? null,
+          props.accountPrincipalId() ?? null,
+          current.identity,
+          current.generation,
+        ])
       },
     })
   })

@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 
 /**
  * The harnesses an order is kept for, in the order Adea prefers them until the person chooses
@@ -88,6 +88,10 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
     if (storage) storage.setItem(harnessOrderStorageKey, JSON.stringify(next))
     saved = next
     setOrder(next)
+    // Solid 2 applies signal writes on the next flush. The order is a persisted
+    // preference: a caller that goes on to launch a session in the same turn
+    // must see the order it just chose.
+    flush()
   }
   return {
     /** The full order. Reactive. */
