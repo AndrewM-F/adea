@@ -199,4 +199,32 @@ describe('Local Control Plane project grants snapshot', () => {
       rmSync(dataDir, { recursive: true, force: true })
     }
   })
+
+  test('a failed write removes the previous snapshot, so a stale grant fails closed', () => {
+    const { dataDir, roots, mint, grant, grants, snapshot } = setup()
+    try {
+      const root = mint('checkout')
+      const first = grant(desktopProject, root.id)
+      expect(snapshot().grants).toHaveLength(1)
+      const file = controlPlaneProjectGrantsFile(dataDir)
+      const failing = createControlPlaneGrantSync({
+        dataDir,
+        roots,
+        resolveIds,
+        write: () => {
+          throw new Error('disk full')
+        },
+      })
+      // The revocation cannot be written: the old snapshot, which still names the grant as
+      // active, must not survive for the Control Plane to read.
+      grants.revoke({ scope, grantId: first.id, expectedVersion: first.version })
+      expect(() => failing.sync(grants.all())).toThrow('disk full')
+      expect(() => statSync(file)).toThrow()
+      // With no snapshot left, a failure still reports the write error.
+      expect(() => failing.sync(grants.all())).toThrow('disk full')
+      expect(() => statSync(file)).toThrow()
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -11,6 +11,7 @@
 // The snapshot is fail closed: a grant is written only when the desktop knows its Control Plane
 // project id and its root bookmark still validates. Anything else is left out, and a project
 // with no entry is refused.
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ProjectGrantRecord } from './grants'
@@ -119,15 +120,20 @@ function writeControlPlaneProjectGrants(
 
 /**
  * Keeps the snapshot current: `sync` rewrites it from every desktop grant. Call it once at
- * startup and after every grant change. A failure to write leaves the previous snapshot, which
- * at worst still names a grant the desktop since revoked, so the caller surfaces it.
+ * startup and after every grant change. A failed write removes the previous snapshot before
+ * the error reaches the caller: left in place, it could still name a grant the desktop has
+ * since revoked, while a missing file holds no grant for the Control Plane, so a failure
+ * fails closed. The caller surfaces the error.
  */
 export function createControlPlaneGrantSync(input: {
   dataDir: string
   roots: Pick<RootBookmarkAuthority, 'validate'>
   resolveIds: ControlPlaneProjectIdResolver
+  /** Replaces the snapshot writer (tests script a failing write). */
+  write?: (file: string, grants: ReadonlyArray<ControlPlaneProjectGrant>) => void
 }) {
   const file = controlPlaneProjectGrantsFile(input.dataDir)
+  const write = input.write ?? writeControlPlaneProjectGrants
   return Object.freeze({
     file,
     sync(grants: ReadonlyArray<ProjectGrantRecord>): ControlPlaneProjectGrant[] {
@@ -136,8 +142,22 @@ export function createControlPlaneGrantSync(input: {
         roots: input.roots,
         resolveIds: input.resolveIds,
       })
-      writeControlPlaneProjectGrants(file, projected)
+      try {
+        write(file, projected)
+      } catch (error) {
+        removeStaleSnapshot(file)
+        throw error
+      }
       return projected
     },
   })
+}
+
+/** Best effort: a snapshot that cannot be removed either is reported through the write error. */
+function removeStaleSnapshot(file: string): void {
+  try {
+    rmSync(file, { force: true })
+  } catch {
+    // The write error the caller receives already reports the failed sync.
+  }
 }
