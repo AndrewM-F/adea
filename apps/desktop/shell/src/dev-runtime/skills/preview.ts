@@ -181,6 +181,8 @@ type Held = {
   preview: SkillPreview
   dispose: () => Promise<void>
   timer: ReturnType<typeof setTimeout>
+  handle: Awaited<ReturnType<SkillsUpstream['resolveSource']>>
+  upstream: SkillsUpstream
 }
 
 export type SkillPreviewService = Readonly<{
@@ -188,6 +190,20 @@ export type SkillPreviewService = Readonly<{
     input: Readonly<{ source: string; ref?: string; signal?: AbortSignal }>
   ): Promise<SkillPreview>
   get(previewId: string): SkillPreview | undefined
+  /**
+   * Copies the named skills of a held preview into `dir` for an install plan (#276), strictly:
+   * a skill holding a link or a name declared twice in the source is refused, never followed or
+   * picked. Returns each skill's staged folder by the name it was installed under.
+   */
+  stage(
+    previewId: string,
+    input: Readonly<{
+      names: readonly string[]
+      dir: string
+      rename?: Readonly<Record<string, string>>
+      signal?: AbortSignal
+    }>
+  ): Promise<ReadonlyMap<string, string>>
   disposeAll(): Promise<void>
 }>
 
@@ -312,7 +328,7 @@ export function createSkillPreviewService(
         while (held.size >= PREVIEWS_MAX) await release(held.keys().next().value!)
         const timer = setTimeout(() => void release(previewId), ttl)
         timer.unref?.()
-        held.set(previewId, { preview, dispose, timer })
+        held.set(previewId, { preview, dispose, timer, handle, upstream })
         return preview
       } catch (error) {
         await dispose()
@@ -325,6 +341,38 @@ export function createSkillPreviewService(
     get(previewId) {
       const entry = held.get(previewId)
       return entry && Date.parse(entry.preview.expiresAt) > now() ? entry.preview : undefined
+    },
+    async stage(previewId, { names, dir, rename, signal }) {
+      const entry = held.get(previewId)
+      if (!entry || Date.parse(entry.preview.expiresAt) <= now())
+        throw new SkillError('stale-plan', 'the preview expired; preview the source again')
+      // Upstream reads an empty list as every skill in the source.
+      if (names.length === 0) throw new SkillError('conflict', 'choose at least one skill')
+      try {
+        const result = await entry.upstream.installSkills(entry.handle, {
+          cwd: dir,
+          scope: 'project',
+          agents: ['universal'],
+          mode: 'copy',
+          lockfile: false,
+          duplicates: 'error',
+          symlinks: 'reject',
+          skills: names,
+          ...(rename ? { rename } : {}),
+          ...(signal ? { signal } : {}),
+        })
+        const failure = result.failed[0]
+        if (failure) throw new SkillError('upstream', `${failure.skill}: ${failure.message}`)
+        return new Map(result.installed.map((target) => [target.skill, target.path]))
+      } catch (error) {
+        if (signal?.aborted) throw new SkillError('cancelled', 'cancelled')
+        if (error instanceof SkillError) throw error
+        if (entry.upstream.isDiagnostic(error, 'SKILLS_SKILL_CONTAINS_SYMLINKS'))
+          throw new SkillError('unsafe-path', error.message)
+        if (entry.upstream.isDiagnostic(error, 'SKILLS_DUPLICATE_SKILL_NAME'))
+          throw new SkillError('conflict', error.message)
+        throw new SkillError('upstream', error instanceof Error ? error.message : String(error))
+      }
     },
     async disposeAll() {
       await Promise.all([...held.keys()].map(release))

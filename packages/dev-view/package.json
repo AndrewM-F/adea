@@ -66,6 +66,12 @@
       "development": "./src/installed-skills.ts",
       "import": "./dist/installed-skills.js"
     },
+    "./skills-client": {
+      "types": "./dist/skills-client.d.ts",
+      "solid": "./src/skills-client.ts",
+      "development": "./src/skills-client.ts",
+      "import": "./dist/skills-client.js"
+    },
     "./editor": {
       "types": "./dist/editor/code-editor.d.ts",
       "solid": "./src/editor/code-editor.tsx",

@@ -48,7 +48,7 @@ import { PluginLogo } from './plugin-logo'
 
 // The Skills tab loads with its tab, never with the catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
-type InstalledSkillsReader = import('./skills-pane').InstalledSkillsReader
+type SkillsClientLoader = import('./skills-pane').SkillsClientLoader
 import type { WorkspaceAppActivation, WorkspacePlugin, WorkspacePluginsProvider } from './platform'
 import { workspaceAppActivation } from './platform'
 import type { RailItem, RailPreferencesV1 } from './rail-preferences'
@@ -489,7 +489,8 @@ export function PluginsDialog(props: {
   open: boolean
   provider?: WorkspacePluginsProvider
   navigation?: AppLibraryNavigation
-  skills?: { installed?: InstalledSkillsReader }
+  /** Skills on this computer; without a client the tab says ADEA must be open on it. */
+  skills?: { client?: SkillsClientLoader; projectRoot?: string }
 }) {
   const [plugins, setPlugins] = createSignal<readonly WorkspacePlugin[]>([])
   const [loadedIdentity, setLoadedIdentity] = createSignal<string>()
@@ -553,9 +554,7 @@ export function PluginsDialog(props: {
   const tabs = (): readonly CatalogBrowserTab[] => [
     { id: 'marketplace', label: 'Discover' },
     { id: 'yours', label: 'Installed' },
-    ...(props.skills?.installed
-      ? [{ id: 'skills', label: 'Skills', kind: 'supplemental' as const }]
-      : []),
+    { id: 'skills', label: 'Skills', kind: 'supplemental' as const },
     ...(props.navigation
       ? [
           {
@@ -741,20 +740,19 @@ export function PluginsDialog(props: {
               {(navigation) => <NavigationPanel navigation={navigation()} />}
             </Show>
           ) : value === 'skills' ? (
-            <Show when={props.skills}>
-              {(skills) => (
-                // The tab's own scroller, as Navigation has: the dialog clips, so a long skill
-                // list had no way to scroll.
-                <div
-                  class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5"
-                  data-slot="plugins-skills-scroller"
-                >
-                  <Loading fallback={<p role="status">Loading skills…</p>}>
-                    <Show when={skills().installed}>{(read) => <SkillsPane read={read()} />}</Show>
-                  </Loading>
-                </div>
-              )}
-            </Show>
+            // The tab's own scroller, as Navigation has: the dialog clips, so a long skill
+            // list had no way to scroll.
+            <div
+              class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5"
+              data-slot="plugins-skills-scroller"
+            >
+              <Loading fallback={<p role="status">Loading skills…</p>}>
+                <SkillsPane
+                  {...(props.skills?.client ? { client: props.skills.client } : {})}
+                  {...(props.skills?.projectRoot ? { projectRoot: props.skills.projectRoot } : {})}
+                />
+              </Loading>
+            </div>
           ) : undefined
         }
         query={query()}

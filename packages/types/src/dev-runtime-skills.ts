@@ -143,6 +143,8 @@ export type SkillInventoryEntry = Readonly<{
   state: SkillState
   presence: SkillPresence
   provenance?: SkillProvenance
+  /** For a skill ADEA's manifest owns: the harnesses it was installed for. */
+  managedHarnesses?: readonly SkillHarness[]
   /** Other entries with the same name and different content. */
   conflictsWith: readonly string[]
   warnings: readonly SkillWarning[]
@@ -217,20 +219,81 @@ export const SKILL_ERROR_CODES = [
 ] as const
 export type SkillErrorCode = (typeof SKILL_ERROR_CODES)[number]
 
+/** `adopt` brings a skill found on the computer under ADEA's management: it records the folder as
+ *  it is in ADEA's manifest and writes nothing to a harness folder. */
+export const SKILL_PLAN_ACTIONS = ['install', 'update', 'remove', 'adopt'] as const
+export type SkillPlanAction = (typeof SKILL_PLAN_ACTIONS)[number]
+
+/** What to do with a skill whose bytes on disk differ from what ADEA recorded. */
+export const SKILL_CONFLICT_CHOICES = ['keep-local', 'replace', 'side-by-side'] as const
+export type SkillConflictChoice = (typeof SKILL_CONFLICT_CHOICES)[number]
+
+export const SKILL_CONFLICT_KINDS = ['external', 'modified', 'collision', 'shared'] as const
+export type SkillConflictKind = (typeof SKILL_CONFLICT_KINDS)[number]
+
 export type SkillPlanWrite = Readonly<{
   path: string
   kind: 'create' | 'replace' | 'link' | 'delete'
+  /** The skill this write belongs to. */
+  skill?: string
+  /** For a link: the folder it points at. */
+  target?: string
+}>
+
+export type SkillPlanSkill = Readonly<{
+  name: string
+  /** The folder the skill lands in (install, update), leaves (remove) or is adopted at (adopt). */
+  targetPath: string
+  /** The digest that will be on disk after apply; absent for a removal or a kept local copy. */
+  digest?: string
+  /** The digest on disk now, when there is a copy. */
+  currentDigest?: string
+  hasScripts: boolean
+  license?: SkillLicense
+}>
+
+export type SkillPlanConflict = Readonly<{
+  path: string
+  entryId?: string
+  kind: SkillConflictKind
+  reason: string
+  /** Choices that resolve it; none means the plan cannot apply until the conflict is gone. */
+  choices: readonly SkillConflictChoice[]
+}>
+
+/** What `dev.skills.plan` is asked to do. Every field is explicit: there is no default scope,
+ *  harness or "all skills". */
+export type SkillPlanRequest = Readonly<{
+  action: SkillPlanAction
+  previewId?: string
+  skills?: readonly string[]
+  entryIds?: readonly string[]
+  harnesses: readonly SkillHarness[]
+  skillScope: SkillScope
+  projectRoot?: string
+  onConflict?: SkillConflictChoice
+  operationId?: string
 }>
 
 export type SkillPlan = Readonly<{
   planId: string
-  previewId: string
+  action: SkillPlanAction
+  /** The pinned preview an install or update copies from. */
+  previewId?: string
+  source?: Readonly<{ input: string; type: SkillSourceType; commit?: string }>
   scope: SkillScope
   projectRoot?: string
   harnesses: readonly SkillHarness[]
+  /** Harnesses that read a target folder although they were not selected. */
+  alsoVisibleTo: readonly SkillHarness[]
+  skills: readonly SkillPlanSkill[]
   writes: readonly SkillPlanWrite[]
-  conflicts: readonly Readonly<{ path: string; entryId?: string; reason: string }>[]
+  conflicts: readonly SkillPlanConflict[]
+  /** The choice applied to `modified` conflicts, when one was given. */
+  resolution?: SkillConflictChoice
   reloadRequired: readonly SkillHarness[]
+  /** Untrusted content notes: scripts, restrictive or unknown licenses, preview warnings. */
+  warnings: readonly string[]
   expiresAt: string
 }>
 
@@ -324,7 +387,7 @@ function decodeInventoryEntry(value: unknown, path: string) {
       'conflictsWith',
       'warnings',
     ],
-    ['description', 'projectRoot', 'digest', 'provenance'],
+    ['description', 'projectRoot', 'digest', 'provenance', 'managedHarnesses'],
     path
   )
   digestValue(item.id, `${path}.id`)
@@ -355,6 +418,8 @@ function decodeInventoryEntry(value: unknown, path: string) {
   })
   oneOf(presence.loadedInSession, SKILL_SESSION_LOADS, `${path}.presence.loadedInSession`)
   if (item.provenance !== undefined) decodeProvenance(item.provenance, `${path}.provenance`)
+  if (item.managedHarnesses !== undefined)
+    harnessList(item.managedHarnesses, `${path}.managedHarnesses`)
   if (!Array.isArray(item.conflictsWith) || item.conflictsWith.length > 64)
     fail(`${path}.conflictsWith`, 'expected at most 64 ids')
   item.conflictsWith.forEach((id, index) => digestValue(id, `${path}.conflictsWith[${index}]`))
@@ -460,53 +525,96 @@ export function decodeSkillPreview(value: unknown, path = 'reply.value'): SkillP
   return value as SkillPreview
 }
 
+function harnessList(value: unknown, path: string) {
+  if (!Array.isArray(value) || value.length > SKILL_HARNESSES.length)
+    fail(path, 'expected a harness list')
+  value.forEach((harness, index) => oneOf(harness, SKILL_HARNESSES, `${path}[${index}]`))
+}
+
 export function decodeSkillPlan(value: unknown, path = 'reply.value'): SkillPlan {
   const item = record(value, path)
   exactKeys(
     item,
     [
       'planId',
-      'previewId',
+      'action',
       'scope',
       'harnesses',
+      'alsoVisibleTo',
+      'skills',
       'writes',
       'conflicts',
       'reloadRequired',
+      'warnings',
       'expiresAt',
     ],
-    ['projectRoot'],
+    ['previewId', 'source', 'projectRoot', 'resolution'],
     path
   )
   stringValue(item.planId, `${path}.planId`, 1, 128)
-  stringValue(item.previewId, `${path}.previewId`, 1, 128)
+  oneOf(item.action, SKILL_PLAN_ACTIONS, `${path}.action`)
+  if (item.previewId !== undefined) stringValue(item.previewId, `${path}.previewId`, 1, 128)
+  if (item.source !== undefined) {
+    const source = record(item.source, `${path}.source`)
+    exactKeys(source, ['input', 'type'], ['commit'], `${path}.source`)
+    stringValue(source.input, `${path}.source.input`, 1, 512)
+    oneOf(source.type, SKILL_SOURCE_TYPES, `${path}.source.type`)
+    if (source.commit !== undefined) stringValue(source.commit, `${path}.source.commit`, 40, 64)
+  }
   oneOf(item.scope, SKILL_SCOPES, `${path}.scope`)
   if (item.projectRoot !== undefined)
     stringValue(item.projectRoot, `${path}.projectRoot`, 1, PATH_MAX)
-  for (const key of ['harnesses', 'reloadRequired'] as const) {
-    const list = item[key]
-    if (!Array.isArray(list) || list.length > SKILL_HARNESSES.length)
-      fail(`${path}.${key}`, 'expected a harness list')
-    list.forEach((harness, index) => oneOf(harness, SKILL_HARNESSES, `${path}.${key}[${index}]`))
-  }
+  harnessList(item.harnesses, `${path}.harnesses`)
+  harnessList(item.alsoVisibleTo, `${path}.alsoVisibleTo`)
+  harnessList(item.reloadRequired, `${path}.reloadRequired`)
+  if (!Array.isArray(item.skills) || item.skills.length > 64)
+    fail(`${path}.skills`, 'expected at most 64 skills')
+  item.skills.forEach((entry, index) => {
+    const at = `${path}.skills[${index}]`
+    const skill = record(entry, at)
+    exactKeys(
+      skill,
+      ['name', 'targetPath', 'hasScripts'],
+      ['digest', 'currentDigest', 'license'],
+      at
+    )
+    stringValue(skill.name, `${at}.name`, 1, 128)
+    stringValue(skill.targetPath, `${at}.targetPath`, 1, PATH_MAX)
+    if (skill.digest !== undefined) digestValue(skill.digest, `${at}.digest`)
+    if (skill.currentDigest !== undefined) digestValue(skill.currentDigest, `${at}.currentDigest`)
+    if (typeof skill.hasScripts !== 'boolean') fail(`${at}.hasScripts`, 'expected boolean')
+    if (skill.license !== undefined) decodeLicense(skill.license, `${at}.license`)
+  })
   if (!Array.isArray(item.writes) || item.writes.length > 4096)
     fail(`${path}.writes`, 'expected at most 4096 writes')
   item.writes.forEach((entry, index) => {
     const at = `${path}.writes[${index}]`
     const write = record(entry, at)
-    exactKeys(write, ['path', 'kind'], [], at)
+    exactKeys(write, ['path', 'kind'], ['skill', 'target'], at)
     stringValue(write.path, `${at}.path`, 1, PATH_MAX)
     oneOf(write.kind, ['create', 'replace', 'link', 'delete'], `${at}.kind`)
+    if (write.skill !== undefined) stringValue(write.skill, `${at}.skill`, 1, 128)
+    if (write.target !== undefined) stringValue(write.target, `${at}.target`, 1, PATH_MAX)
   })
   if (!Array.isArray(item.conflicts) || item.conflicts.length > 256)
     fail(`${path}.conflicts`, 'expected at most 256 conflicts')
   item.conflicts.forEach((entry, index) => {
     const at = `${path}.conflicts[${index}]`
     const conflict = record(entry, at)
-    exactKeys(conflict, ['path', 'reason'], ['entryId'], at)
+    exactKeys(conflict, ['path', 'kind', 'reason', 'choices'], ['entryId'], at)
     stringValue(conflict.path, `${at}.path`, 1, PATH_MAX)
+    oneOf(conflict.kind, SKILL_CONFLICT_KINDS, `${at}.kind`)
     stringValue(conflict.reason, `${at}.reason`, 1, 512)
+    if (!Array.isArray(conflict.choices) || conflict.choices.length > 3)
+      fail(`${at}.choices`, 'expected at most 3 choices')
+    conflict.choices.forEach((choice, n) =>
+      oneOf(choice, SKILL_CONFLICT_CHOICES, `${at}.choices[${n}]`)
+    )
     if (conflict.entryId !== undefined) digestValue(conflict.entryId, `${at}.entryId`)
   })
+  if (item.resolution !== undefined)
+    oneOf(item.resolution, SKILL_CONFLICT_CHOICES, `${path}.resolution`)
+  stringArray(item.warnings, `${path}.warnings`, 256, 512)
   stringValue(item.expiresAt, `${path}.expiresAt`, 1, 64)
   return value as SkillPlan
 }

@@ -2902,9 +2902,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               onClose={() => workspaceStore.getState().setGlobalPanel(null)}
               provider={props.services.plugins}
               skills={{
-                installed: () =>
-                  import('@adea-ai/dev-view/installed-skills').then((module) =>
-                    module.readInstalledSkills(utilityRuntime)
+                client: () =>
+                  import('@adea-ai/dev-view/skills-client').then((module) =>
+                    module.createSkillsClient(utilityRuntime)
                   ),
               }}
             />
