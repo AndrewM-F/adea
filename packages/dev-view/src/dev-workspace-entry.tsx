@@ -950,12 +950,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       .filter((item) => item.side === side)
       .toSorted((first, second) => first.order - second.order)
 
-  const schedulePreferences = (state = layout()) => {
+  // A caller that has just changed focus mode passes it: the store's change reaches `focusMode`
+  // only at the next flush, so reading it here would save the value from before the toggle.
+  const schedulePreferences = (state = layout(), focus = focusMode()) => {
     const expected = selectedCanonicalBinding()
     utilityOwner.updateLayoutPreferences(
       {
         center: state.center,
-        focusMode: focusMode(),
+        focusMode: focus,
         focusTargetId: state.focusedLeafId,
       },
       expected ?? null
@@ -1511,7 +1513,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         toggleFocusMode: () => {
           const next = !focusMode()
           workspaceStore.getState().setDevFocusMode(next)
-          schedulePreferences()
+          schedulePreferences(layout(), next)
           setAnnouncement(next ? 'Focus mode enabled' : 'Focus mode disabled')
         },
         moveFocusedPane: ({ step, direction }) => {

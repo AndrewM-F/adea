@@ -236,6 +236,9 @@ test.describe('appearance', () => {
     await expect(await rowIn(inherited, 'Code')).toHaveText('Nord')
     await (await rowIn(inherited, 'Code')).click()
     await page.getByRole('menuitemradio', { name: 'UI theme', exact: true }).click()
+    // The Code menu stays in the page, inert, while its exit animation runs, and it lists the same
+    // palettes as the Dark theme menu: let it finish leaving before the next menu opens.
+    await expect(page.getByRole('menu')).toHaveCount(0)
     await (await rowIn(inherited, 'Dark theme')).click()
     await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
