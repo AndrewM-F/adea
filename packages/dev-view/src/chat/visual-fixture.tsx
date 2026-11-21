@@ -1,5 +1,5 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { createMemo, createSignal, For, onSettled } from 'solid-js'
+import { createMemo, createSignal, flush, For, onSettled } from 'solid-js'
 import { ChatView } from './chat-view'
 import type { ChatDraftChange } from './chat-composer'
 import {
@@ -691,12 +691,17 @@ export function ChatVisualFixture(props: Readonly<{ state?: ChatVisualFixtureSta
   onSettled(() => {
     // Captures this component's signals and pending-send state.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const remount = () => setMountKey((key) => key + 1)
+    const remount = () => {
+      setMountKey((key) => key + 1)
+      // The replaced composer is in the DOM before the caller's next action.
+      flush()
+    }
     // Captures this component's signals and pending-send state.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const nextGeneration = () => {
       setGeneration((value) => value + 1)
       setMountKey((key) => key + 1)
+      flush()
     }
     // Captures this component's signals and pending-send state.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
@@ -708,6 +713,7 @@ export function ChatVisualFixture(props: Readonly<{ state?: ChatVisualFixtureSta
     const switchSession = (selection: Event) => {
       setAway((selection as CustomEvent<{ away: boolean }>).detail.away)
       setMountKey((key) => key + 1)
+      flush()
     }
     window.addEventListener('chat-visual:remount', remount)
     window.addEventListener('chat-visual:switch-session', switchSession)

@@ -345,8 +345,8 @@ describe('desktop native session inventory diagnostic caller', () => {
 
     expect(composition).toContain('createDesktopNativeSessionInventoryDiagnosticService(')
     expect(composition).toContain('authorizationContext: () =>')
-    expect(composition).toContain('props.session?.sessionId ?? null')
-    expect(composition).toContain('props.accountPrincipalId() ?? null')
+    expect(composition).toContain('session()?.sessionId ?? null')
+    expect(composition).toContain('workspaceState()!.userId ?? null')
     expect(composition).not.toContain('props.session?.credential')
     expect(composition).toContain(
       'nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics()'

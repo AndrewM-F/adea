@@ -7,26 +7,24 @@ import { createSignal } from 'solid-js'
  */
 export type WorkspaceEventStreamStatus = 'connecting' | 'live' | 'reconnecting'
 
-const [statuses, setStatuses] = createSignal<ReadonlyMap<string, WorkspaceEventStreamStatus>>(
-  new Map()
-)
+const statuses = new Map<string, WorkspaceEventStreamStatus>()
+const [version, setVersion] = createSignal(0)
 
 /** Reactive: the status of the workspace's stream, or undefined while none is mounted for it. */
 export function workspaceEventStreamStatus(
   workspaceId: string | undefined
 ): WorkspaceEventStreamStatus | undefined {
-  return workspaceId ? statuses().get(workspaceId) : undefined
+  // The version is the reactive dependency; the map is the value current at the write.
+  version()
+  return workspaceId ? statuses.get(workspaceId) : undefined
 }
 
 export function setWorkspaceEventStreamStatus(
   workspaceId: string,
   status: WorkspaceEventStreamStatus | undefined
 ): void {
-  setStatuses((current) => {
-    if (current.get(workspaceId) === status) return current
-    const next = new Map(current)
-    if (status) next.set(workspaceId, status)
-    else next.delete(workspaceId)
-    return next
-  })
+  if (statuses.get(workspaceId) === status) return
+  if (status) statuses.set(workspaceId, status)
+  else statuses.delete(workspaceId)
+  setVersion((current) => current + 1)
 }
