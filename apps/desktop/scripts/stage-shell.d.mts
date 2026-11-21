@@ -6,3 +6,9 @@ export function stagePiHostBundle(options?: {
   directory?: string
   fetchImpl?: (url: string) => Promise<Response>
 }): Promise<string | undefined>
+export function stageVoiceHelpers(
+  env?: Record<string, string | undefined>,
+  stage?: (options: Record<string, unknown>) => Promise<unknown>
+): Promise<
+  { status: 'staged'; record: unknown } | { status: 'unavailable' | 'skipped'; reason: string }
+>

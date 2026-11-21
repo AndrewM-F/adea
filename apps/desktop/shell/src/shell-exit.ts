@@ -1,4 +1,5 @@
-// The shell's quit path for the processes it owns (the Pi host, the Cortana add-on). A quit by
+// The shell's quit path for the processes it owns (the Pi host, the Cortana add-on, the Voice
+// helpers). A quit by
 // signal (logout, Activity Monitor, `kill`) must stop them before the shell goes, and must not
 // depend on Bun running 'exit' listeners after `process.exit` from a signal handler: on the M27
 // run a SIGTERM to the shell left Cortana serving on its port, unsignalled.
@@ -10,14 +11,16 @@ const SHELL_EXIT_DRAIN_TIMEOUT_MS = 12_000
 /** Runs the host drain even if stopping the other supervised process throws synchronously. */
 export async function stopDesktopOwnedProcesses(
   stopCortana: () => void,
-  stopPiDevice: () => Promise<unknown>
+  stopPiDevice: () => Promise<unknown>,
+  stopVoice: () => Promise<unknown> = async () => undefined
 ): Promise<void> {
   try {
     stopCortana()
   } catch {
     // The host still needs its bounded drain even when add-on termination fails.
   }
-  await stopPiDevice()
+  // The voice helpers stop beside the Pi host's drain: a dictation must not outlive the app.
+  await Promise.all([stopPiDevice(), stopVoice().catch(() => undefined)])
 }
 
 /** The packaged app's native launcher, beside the bundled Bun binary in Contents/MacOS. */

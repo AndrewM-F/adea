@@ -26,6 +26,7 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { ReadAloudButton, type VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -252,6 +253,8 @@ export function MessageRow(props: {
   task?: TaskSummary
   /** What this message addressed, shown under its body (group conversations). */
   turns?: JSX.Element
+  /** Read aloud on agent replies; omitted, the action is not offered. */
+  voice?: VoiceClient
 }) {
   const own = () => props.message.sender.kind === 'user'
   const label = () => senderLabel(props.message, props.agents)
@@ -385,6 +388,18 @@ export function MessageRow(props: {
           <MessageActions>
             <Show when={!props.message.deleted && props.message.bodyText}>
               {(text) => <MessageCopyAction text={text()} />}
+            </Show>
+            <Show
+              when={
+                props.voice &&
+                !own() &&
+                props.message.sender.kind !== 'system' &&
+                !props.message.deleted &&
+                !props.pending &&
+                props.message.bodyText
+              }
+            >
+              {(text) => <ReadAloudButton client={props.voice} text={() => text()} />}
             </Show>
             <Show when={canOpenThread()}>
               <MessageAction

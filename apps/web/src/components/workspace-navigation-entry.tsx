@@ -7,8 +7,10 @@ import { settledData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
 import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
+import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
-import { createMemo } from 'solid-js'
+import { migrateLegacyDictationPreferences } from '../lib/app-voice'
+import { createMemo, onCleanup, onSettled } from 'solid-js'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
@@ -88,6 +90,11 @@ function WebNavigationEntry(props: {
   const accountAuthenticated = () => Boolean(principal() && !principal()!.temporary)
   const accountLabel = () =>
     accountAuthenticated() ? (principal()?.displayName ?? 'Account') : 'Not signed in'
+  // Dictation and read aloud in the browser: on-device recognition and the platform's voices.
+  const settings = createBrowserSettingsProvider()
+  const voice = createWebVoiceClient()
+  onSettled(() => void migrateLegacyDictationPreferences(voice, settings))
+  onCleanup(() => voice.dispose())
   // The plugins provider reads these lazily, so accessors deliver the current
   // ids directly — no mutable variables synchronized through an effect.
   const services: WorkspacePlatformServices = {
@@ -106,7 +113,8 @@ function WebNavigationEntry(props: {
       getUserId: () => principal()?.userId,
       requestedHarness: 'codex',
     }),
-    settings: createBrowserSettingsProvider(),
+    settings,
+    voice,
   }
 
   return (

@@ -10,7 +10,8 @@ import { sameShownMessage } from './transcript-history'
 import { keyedRows } from './keyed-rows'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
 import { MessageRow } from './message-row'
-import type { PrivateContentResolver, TranscriptionProvider } from './platform'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
+import type { PrivateContentResolver } from './platform'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { useViewActive } from './view-active'
 
@@ -29,7 +30,7 @@ export function ThreadPanel(props: {
   root: OpenedMessage
   searchTargetMessageId: string | null
   tasks: readonly TaskSummary[]
-  transcription?: TranscriptionProvider
+  voice?: VoiceClient
   workspaceId: string
 }) {
   const active = useViewActive()
@@ -154,7 +155,7 @@ export function ThreadPanel(props: {
         label: props.root.bodyText?.slice(0, 56) || 'private message',
         onDismiss: () => props.onClose(),
       }}
-      transcription={props.transcription}
+      voice={props.voice}
     />
   )
 
@@ -175,6 +176,7 @@ export function ThreadPanel(props: {
           onOpenTask={props.onOpenTask}
           privateContent={props.privateContent}
           task={props.root.taskId ? taskById().get(props.root.taskId) : undefined}
+          voice={props.voice}
         />
       }
       composer={composer}
@@ -195,6 +197,7 @@ export function ThreadPanel(props: {
             onOpenTask={props.onOpenTask}
             privateContent={props.privateContent}
             task={entry.item().taskId ? taskById().get(entry.item().taskId!) : undefined}
+            voice={props.voice}
           />
         )}
       </For>

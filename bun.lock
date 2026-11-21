@@ -75,6 +75,7 @@
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
         "@adea-ai/ui": "0.160.4",
+        "@adea-ai/voice": "0.4.0",
         "@adea-ai/workspace-nav": "workspace:*",
         "@adea-ai/workspace-ui": "workspace:*",
         "@lucide/solid": "1.77.0",

@@ -38,6 +38,7 @@ describe('Adea settings sections', () => {
       'agents',
       'source-control',
       'input-notifications',
+      'voice',
       'keyboard',
       'privacy-data',
       'device-sync',
@@ -80,6 +81,14 @@ describe('Adea settings sections', () => {
     expect(settingsSectionGroups['source-control']).toBe('Workflows')
     expect(settingsSectionLabels['source-control']).toBe('Source control')
     expect(settingsSections.indexOf('source-control')).toBe(settingsSections.indexOf('agents') + 1)
+  })
+
+  test('Voice sits in Workflows, after Input & notifications', () => {
+    expect(settingsSectionGroups.voice).toBe('Workflows')
+    expect(settingsSectionLabels.voice).toBe('Voice')
+    expect(settingsSections.indexOf('voice')).toBe(
+      settingsSections.indexOf('input-notifications') + 1
+    )
   })
 
   test('groups the sections in their listed order', () => {

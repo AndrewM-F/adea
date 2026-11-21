@@ -1,11 +1,12 @@
 // Inputs the Electrobun `copy` stage (shell/electrobun.config.ts) packages
 // beside the client, staged before every shell build.
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { stageAppVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 
 import { readCorePin, stageHerdrCore } from './herdr-core.mjs'
 
@@ -29,112 +30,37 @@ export async function stageShellBuildInputs(env = process.env) {
     join(shellRoot, 'build', 'update-helper.js')
   )
   await stagePiHostBundle()
-  stageDictationHelper(env)
+  await stageVoiceHelpers(env)
 }
 
 /**
- * Builds `adea-voice-helper` from an adea-ai/misc/voice checkout when one is provided.
- *
- * The package's `scripts/package-helper.sh` produces a binary with the helper's bundle
- * identity (microphone/speech usage text) linked into `__TEXT,__info_plist` and an ad-hoc
- * signature; this stage only places it where the shell looks for it. Returns whether a
- * helper was staged.
+ * Dictation and read aloud: the Voice helpers this app pins in `voice-helpers.lock.json`
+ * (version, archive sha256, executable sha256), staged into build/voice-helpers for the copy stage.
+ * A release build (`ADEA_DESKTOP_RELEASE_BUILD=true`) stages from the lock or fails; a development
+ * build that cannot (offline, a pin not yet released) stages nothing and records why, so the shell
+ * reports voice as unavailable with that reason. `ADEA_VOICE_HELPER_DIR` points a development build
+ * at helpers packaged from a voice checkout (`scripts/package-release-helpers.sh`); a release
+ * refuses it. Nothing here compiles speech code.
  */
-export function stageVoicePackageHelper(
-  env = process.env,
-  run = spawnSync,
-  directory = join(shellRoot, 'build', 'dictation-helper'),
-  platform = process.platform
-) {
-  const packageRoot = env.ADEA_VOICE_PACKAGE
-  if (!packageRoot || platform !== 'darwin') return false
-  const script = join(packageRoot, 'scripts', 'package-helper.sh')
-  if (!existsSync(script)) {
-    console.warn(`dictation helper: no packaging script at ${script}; using the built-in helper`)
-    return false
-  }
-  const staged = run('sh', [script, directory], { encoding: 'utf8' })
-  const output = join(directory, 'adea-voice-helper')
-  if (staged.status !== 0 || !existsSync(output)) {
-    console.warn(
-      `dictation helper: the voice package did not build (${(staged.stderr || staged.error || '').toString().trim()}); using the built-in helper`
-    )
-    return false
-  }
-  // The shell looks for `adea-dictate`: keep one filename across both helpers.
-  copyFileSync(output, join(directory, 'adea-dictate'))
-  rmSync(output, { force: true })
-  return true
-}
-
-/**
- * Composer dictation's helper (shell/native/dictation, run by shell/src/dictation.ts): compiled with
- * the Mac's own Swift toolchain and signed ad hoc, with its Info.plist (the microphone and speech
- * usage text) embedded in the binary. Only a macOS build host can compile it; anywhere else, or
- * without a Swift toolchain, the directory is left empty and the shipped app offers no dictation
- * (the shell reports it unavailable). Returns whether a helper was staged.
- */
-export function stageDictationHelper(
-  env = process.env,
-  run = spawnSync,
-  platform = process.platform
-) {
-  const directory = join(shellRoot, 'build', 'dictation-helper')
-  rmSync(directory, { recursive: true, force: true })
-  mkdirSync(directory, { recursive: true })
+export async function stageVoiceHelpers(env = process.env, stage = stageAppVoiceHelpers) {
   const crossTarget = env.ADEA_CORE_TARGET && !env.ADEA_CORE_TARGET.startsWith('macos-')
-  if (platform !== 'darwin' || crossTarget) return false
-
-  // The Apple-native helper (adea-ai/misc/voice) when its checkout is available: it speaks
-  // the superset protocol (partials, capabilities, model assets) through the same binary
-  // name. `ADEA_VOICE_PACKAGE` points at the checkout; without it — or if its packaging
-  // fails — the single-file helper below is built instead, so a build never loses dictation
-  // to a missing optional checkout.
-  if (stageVoicePackageHelper(env, run, directory, platform)) return true
-  const source = join(shellRoot, 'native', 'dictation')
-  const output = join(directory, 'adea-dictate')
-  const compile = run(
-    'swiftc',
-    [
-      '-O',
-      '-swift-version',
-      '5',
-      join(source, 'main.swift'),
-      '-o',
-      output,
-      '-Xlinker',
-      '-sectcreate',
-      '-Xlinker',
-      '__TEXT',
-      '-Xlinker',
-      '__info_plist',
-      '-Xlinker',
-      join(source, 'Info.plist'),
-    ],
-    { encoding: 'utf8' }
-  )
-  if (compile.status !== 0) {
-    rmSync(output, { force: true })
-    console.warn(
-      `dictation helper not built: ${(compile.stderr || compile.error || '').toString().trim()}`
-    )
-    return false
+  const outDir = join(shellRoot, 'build', 'voice-helpers')
+  if (crossTarget) {
+    rmSync(outDir, { recursive: true, force: true })
+    mkdirSync(outDir, { recursive: true })
+    return { status: 'skipped', reason: `no voice helpers for ${env.ADEA_CORE_TARGET}` }
   }
-  const sign = run(
-    'codesign',
-    ['--force', '--sign', '-', '--identifier', 'dev.adea.desktop.dictation', output],
-    {
-      encoding: 'utf8',
-    }
-  )
-  if (sign.status !== 0) {
-    rmSync(output, { force: true })
-    console.warn(
-      `dictation helper not signed: ${(sign.stderr || sign.error || '').toString().trim()}`
-    )
-    return false
-  }
-  return true
+  const result = await stage({
+    appRoot: desktopRoot,
+    outDir,
+    mode: env.ADEA_DESKTOP_RELEASE_BUILD === 'true' ? 'release' : 'development',
+    cacheDir: join(desktopRoot, '.cache', 'voice-helpers'),
+    env,
+    log: (message) => console.log(`voice helpers: ${message}`),
+  })
+  // The copy stage needs the directory even when nothing was staged.
+  mkdirSync(outDir, { recursive: true })
+  return result
 }
 
 const PI_HOST_RELEASES = 'https://adea.dev/releases/control-plane'

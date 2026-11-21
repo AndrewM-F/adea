@@ -1,10 +1,10 @@
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
-import { AtSign, Check, Mic, MicOff } from '@lucide/solid'
+import { AtSign, Check } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
-import { dictationAutoSend } from './dictation-auto-send'
+import { createDictation, DictationButton, type VoiceClient } from '@adea-ai/app-framework/voice'
 
 import {
   ComposerAttachmentButton,
@@ -12,10 +12,7 @@ import {
   ComposerMenuItem,
   MessageComposer as SharedMessageComposer,
 } from '@adea-ai/ui/components/conversation'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import type { TranscriptionProvider, TranscriptionSession, TranscriptionState } from './platform'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
@@ -73,7 +70,8 @@ export function MessageComposer(props: {
    * own send until the person sends again.
    */
   retainedFailure?: string
-  transcription?: TranscriptionProvider
+  /** Dictation; without a client the microphone button stays disabled and says why. */
+  voice?: VoiceClient
 }) {
   // Seeded from a retained submission present at mount; one that arrives later is taken below.
   const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
@@ -82,13 +80,7 @@ export function MessageComposer(props: {
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
-  const [transcriptionError, setTranscriptionError] = createSignal<string | null>(null)
-  // Whether dictation exists is fixed for the composer's life: the provider is read once.
-  const [transcriptionState, setTranscriptionState] = createSignal<TranscriptionState>(
-    untrack(() => (props.transcription ? 'idle' : 'unavailable'))
-  )
   let textarea: HTMLTextAreaElement | undefined
-  let transcriptionSession: TranscriptionSession | null = null
   let disposed = false
   const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
   // A retained submission that arrives after mount restores its attachments too.
@@ -106,7 +98,6 @@ export function MessageComposer(props: {
 
   onCleanup(() => {
     disposed = true
-    transcriptionSession?.cancel()
   })
 
   const focusDraft = (caret?: 'end') =>
@@ -204,82 +195,59 @@ export function MessageComposer(props: {
     focusDraft('end')
   }
 
-  const dictate = async () => {
-    if (!props.transcription) return
-    if (transcriptionState() === 'listening' || transcriptionState() === 'processing') {
-      transcriptionSession?.cancel()
-      transcriptionSession = null
-      setTranscriptionState('cancelled')
-      focusDraft()
-      return
-    }
-    setTranscriptionError(null)
-    let activeSession: TranscriptionSession | null = null
-    try {
-      const permission = await props.transcription.requestPermission()
-      if (permission !== 'granted') {
-        setTranscriptionState(permission === 'unavailable' ? 'unavailable' : 'error')
-        setTranscriptionError(
-          permission === 'denied'
-            ? 'Microphone is off. Allow it in system settings.'
-            : 'Dictation is unavailable on this device.'
-        )
-        return
+  // Dictation writes into the draft as it hears: each partial replaces the previous one after the
+  // draft as it stood when dictation started, and the final text settles it there, editable. A
+  // dictation that ends without text (cancelled, nothing heard) puts the draft back.
+  const dictation = createMemo(() => createDictation(props.voice))
+  let dictationBase = ''
+  let dictationShown: string | undefined
+  let dictationFinished = false
+  const showDictation = (text: string) => {
+    dictationShown = mergeTranscription(dictationBase, text)
+    props.onDraftChange(dictationShown)
+  }
+  const untouched = () => props.draft === (dictationShown ?? dictationBase)
+  createEffect(
+    () => dictation().state(),
+    (state, previous) => {
+      if (state !== 'idle' && (previous === undefined || previous === 'idle')) {
+        dictationBase = props.draft
+        dictationShown = undefined
+        dictationFinished = false
+      } else if (state === 'idle' && previous !== undefined && previous !== 'idle') {
+        // Cancelled or failed: the partial text goes and the draft as it was comes back.
+        if (!dictationFinished && dictationShown !== undefined && untouched())
+          props.onDraftChange(dictationBase)
+        else if (dictationFinished && untouched()) focusDraft('end')
+        dictationShown = undefined
       }
-      const session = await props.transcription.start()
-      activeSession = session
-      transcriptionSession = session
-      setTranscriptionState('listening')
-      const result = await session.completion
-      if (transcriptionSession !== session) return
-      setTranscriptionState('processing')
-      const before = props.draft
-      const merged = mergeTranscription(before, result.text)
-      props.onDraftChange(merged)
-      transcriptionSession = null
-      setTranscriptionState('idle')
-      focusDraft()
-      // Opted in: the message goes as soon as the transcript is in. Only a transcript that added
-      // words and a draft that still reads as the merged text is sent; anything else stays a draft.
-      if (dictationAutoSend() && merged !== before) {
-        await Promise.resolve()
-        if (!disposed && props.draft === merged) await submit()
-      }
-    } catch (caught) {
-      if (activeSession && transcriptionSession !== activeSession) return
-      transcriptionSession = null
-      setTranscriptionState('error')
-      setTranscriptionError(
-        caught instanceof DOMException && caught.name === 'NotAllowedError'
-          ? 'Microphone is off. Allow it in system settings.'
-          : 'Dictation stopped unexpectedly. Your existing draft is unchanged.'
-      )
     }
+  )
+  const onDictationText = (text: string, final: boolean) => {
+    if (disposed) return
+    if (final) dictationFinished = true
+    // Typing during dictation wins: the person's edits are never overwritten.
+    if (!untouched()) return
+    if (text.trim()) showDictation(text)
+    else if (final) props.onDraftChange(dictationBase)
+  }
+  // Opted in (Settings › Voice › Send after dictating): the message goes once the text is in, as
+  // long as it added words and the draft still reads as the dictated text.
+  const onDictationFinal = (text: string) => {
+    const merged = mergeTranscription(dictationBase, text)
+    if (merged === dictationBase) return
+    void Promise.resolve().then(() => {
+      if (!disposed && props.draft === merged) void submit()
+    })
   }
 
-  // Host progress rides the shared composer's own live region; sending and
-  // send-failure copy stay the composer's own, so only dictation lines live here.
   const dictationStatus = (
     <>
-      <Show when={transcriptionError()} keyed>
-        {(message) => (
-          <p role="alert" class="text-destructive px-2 text-xs">
-            {message}
-          </p>
-        )}
+      <Show when={dictation().error()}>
+        {(message) => <p class="text-destructive px-2 text-xs">{message()}</p>}
       </Show>
-      <Show when={!transcriptionError() && !sending() && transcriptionState() === 'listening'}>
-        <p class="text-muted-foreground px-2 text-xs">
-          Listening… Select the microphone again to cancel.
-        </p>
-      </Show>
-      <Show when={!transcriptionError() && !sending() && transcriptionState() === 'processing'}>
-        <p class="text-muted-foreground px-2 text-xs">Preparing editable transcript…</p>
-      </Show>
-      <Show when={!transcriptionError() && !sending() && transcriptionState() === 'cancelled'}>
-        <p class="text-muted-foreground px-2 text-xs">
-          Dictation cancelled. Your draft was preserved.
-        </p>
+      <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
+        <p class="text-muted-foreground px-2 text-xs">Listening…</p>
       </Show>
     </>
   )
@@ -399,35 +367,17 @@ export function MessageComposer(props: {
           </>
         }
         trailing={
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            tooltip={
-              props.transcription
-                ? `Dictate with ${props.transcription.label}`
-                : 'Dictation is available in ADEA Desktop'
-            }
-            tooltipSide="top"
-            aria-label={
-              transcriptionState() === 'listening' || transcriptionState() === 'processing'
-                ? 'Cancel dictation'
-                : 'Start dictation'
-            }
-            aria-pressed={transcriptionState() === 'listening' ? 'true' : undefined}
-            disabled={props.disabled || sending() || transcriptionState() === 'unavailable'}
-            onClick={() => void dictate()}
-          >
-            <Show
-              when={transcriptionState() === 'processing'}
-              fallback={
-                <Show when={transcriptionState() === 'listening'} fallback={<Mic />}>
-                  <MicOff />
-                </Show>
-              }
-            >
-              <Spinner size="sm" label={false} />
-            </Show>
-          </ActionButton>
+          <Show when={dictation()} keyed>
+            {(current) => (
+              <DictationButton
+                {...(props.voice ? { client: props.voice } : {})}
+                dictation={current}
+                disabled={props.disabled || sending()}
+                onText={onDictationText}
+                onFinal={onDictationFinal}
+              />
+            )}
+          </Show>
         }
       />
       {props.footer}

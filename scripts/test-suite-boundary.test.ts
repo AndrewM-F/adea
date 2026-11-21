@@ -891,15 +891,22 @@ describe('test suite boundaries', () => {
     expect(build).toContain('build-windows-electrobun-extractor.mjs')
     expect(build).toContain('hutch-cottontail-preflight.mjs')
     expect(build).toContain('verify-release-toolchain.mjs')
-    // Herdr Core and the framework's update helper are staged before
-    // Electrobun's copy stage picks them up.
-    expect(build).toContain('stageShellBuildInputs()')
+    // Herdr Core, the framework's update helper and the pinned Voice helpers are
+    // staged before Electrobun's copy stage picks them up; a release stages the
+    // Voice helpers in release mode, which fails instead of falling back.
+    expect(build).toContain(
+      "stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })"
+    )
     const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.mjs'), 'utf8')
     expect(stage).toContain('stageHerdrCore')
     expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
     // The device Pi host is staged only at its pinned release and digest.
     expect(stage).toContain('pi-host-pin.json')
     expect(stage).toContain('does not match its pinned sha256')
+    // The Voice helpers come only from the lock; no swiftc fallback remains.
+    expect(stage).toContain('stageAppVoiceHelpers')
+    expect(stage).not.toContain('swiftc')
+    expect(stage).not.toContain('ADEA_VOICE_PACKAGE')
     const electrobunConfig = readFileSync(
       resolve(root, 'apps/desktop/shell/electrobun.config.ts'),
       'utf8'

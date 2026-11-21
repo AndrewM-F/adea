@@ -4,9 +4,10 @@
 // what only Adea knows the bundle must carry.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
+import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
@@ -67,6 +68,26 @@ function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
 }
 
 /**
+ * Throws unless the macOS archive packages exactly the Voice helpers voice-helpers.lock.json pins
+ * (dictation and read aloud): present, the pinned version and code, never a local development
+ * staging, no symlinks, and each one starts (`--version`) and reports the pinned release. The
+ * framework's gate extracts and checks them; the app build signed them again, so it compares the
+ * signature-independent code digest, not the file sha256.
+ */
+function assertPinnedVoiceHelpers(archive, entries, resources, options) {
+  const prefix = `${resources}/app/voice-helpers/`
+  if (!entries.some((entry) => entry.replace(/^\.\//, '').startsWith(prefix)))
+    throw new Error('The app archive is missing the Voice helpers (voice-helpers)')
+  return verifyArchivedVoiceHelpers({
+    appRoot: options.voiceAppRoot ?? dirname(dirname(fileURLToPath(import.meta.url))),
+    archive,
+    appName: resources.split('.app/')[0],
+    target: 'macos-arm64',
+    env: archiveEnv,
+  })
+}
+
+/**
  * Throws unless `archive` is a release-built Adea app with every bundled component.
  * `stockCefHelperSha256` replaces the pinned stock helper digest (tests only).
  */
@@ -118,7 +139,8 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   const clientTarget = assertReleaseTarget(
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
-  return { files: listing.size, cloudOrigin: clientTarget.cloudOrigin, cefHelpers }
+  const voiceHelpers = mac ? assertPinnedVoiceHelpers(archive, entries, resources, options) : 0
+  return { files: listing.size, cloudOrigin: clientTarget.cloudOrigin, cefHelpers, voiceHelpers }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

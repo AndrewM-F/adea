@@ -677,34 +677,39 @@ for (const window of SETTINGS_WINDOWS) {
   })
 }
 
-// Dictation recognizes speech on this Mac, so only a shell with its helper offers it. The headless
-// shell here is not a Mac and has none: Settings says so plainly. A stubbed helper answer (the
-// bridge's `dictation_*` commands, which a Mac shell answers from the bundled helper) turns the row
-// on end to end through the real renderer. The live microphone check is a Mac check.
-async function openInputSettings(page: Page) {
+// Dictation and read aloud run on the shell's `voice` command (the framework voice services over
+// the bundled Voice helpers). Settings › Voice renders the framework panel through the real renderer
+// whatever this shell can do; a stubbed `voice.permission` answer checks the microphone row end to
+// end. The live microphone check is a Mac check.
+async function openVoiceSettings(page: Page) {
   await openDev(page)
   await page.getByRole('button', { name: 'User settings' }).click()
   await page.getByRole('menuitem', { name: /^Settings/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
+  await dialog.getByRole('tab', { name: 'Voice', exact: true }).click()
   return dialog.getByRole('tabpanel')
 }
 
-test.describe('dictation in Settings', () => {
+test.describe('voice in Settings', () => {
   onShell('on')
-  test('a shell without the helper says dictation is not available', async ({ page }) => {
-    test.skip(process.platform === 'darwin', 'a Mac shell has the helper; see the release list')
-    const panel = await openInputSettings(page)
-    await expect(panel).toContainText('Dictation is not available in this version of ADEA.')
-    await expect(panel.getByRole('button', { name: 'Check microphone' })).toBeDisabled()
+  test('the Voice section renders over the shell and Input & notifications has no dictation', async ({
+    page,
+  }) => {
+    const panel = await openVoiceSettings(page)
+    await expect(panel).toContainText('Send after dictating')
+    await expect(panel).toContainText('Read aloud')
+    await expect(panel).not.toContainText('available in ADEA Desktop')
+    const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
+    await expect(dialog.getByRole('tabpanel')).not.toContainText('Dictation language')
   })
 
-  test('a shell that reports dictation offers it and asks for the microphone', async ({ page }) => {
+  test('checking the microphone asks the shell through the voice command', async ({ page }) => {
     await page.addInitScript(() => {
-      const calls: string[] = []
-      Reflect.set(window, '__dictationCalls', calls)
-      // The shell defines its bridge once, frozen; wrap the definition to answer the dictation
-      // commands the way a Mac shell with the helper does, and pass everything else through.
+      const calls: unknown[] = []
+      Reflect.set(window, '__voiceCalls', calls)
+      // The shell defines its bridge once, frozen; wrap the definition to answer the permission
+      // service the way a Mac shell does, and pass everything else through.
       const define = Object.defineProperty
       Object.defineProperty = ((
         target: object,
@@ -717,12 +722,13 @@ test.describe('dictation in Settings', () => {
             ...descriptor,
             value: Object.freeze({
               ...real,
-              invoke: (cmd: string, args?: unknown) => {
-                if (cmd === 'dictation_status')
-                  return Promise.resolve({ available: true, label: 'on-device dictation' })
-                if (cmd === 'dictation_permission') {
-                  calls.push(cmd)
-                  return Promise.resolve('granted')
+              invoke: (cmd: string, args?: { service?: unknown; input?: unknown }) => {
+                if (cmd === 'voice' && args?.service === 'voice.permission') {
+                  calls.push(args.input)
+                  return Promise.resolve({
+                    ok: true,
+                    value: { state: 'granted', microphone: 'granted', speech: 'granted' },
+                  })
                 }
                 return real.invoke(cmd, args)
               },
@@ -732,15 +738,11 @@ test.describe('dictation in Settings', () => {
         return define(target, key, descriptor)
       }) as typeof Object.defineProperty
     })
-    const panel = await openInputSettings(page)
-    await expect(panel).toContainText('on-device dictation')
-    await expect(panel).not.toContainText('not available')
-    const check = panel.getByRole('button', { name: 'Check microphone' })
-    await expect(check).toBeEnabled()
-    await check.click()
-    await expect(panel.getByRole('button', { name: 'granted' })).toBeVisible()
-    expect(await page.evaluate(() => Reflect.get(window, '__dictationCalls'))).toEqual([
-      'dictation_permission',
-    ])
+    const panel = await openVoiceSettings(page)
+    await panel.locator('[data-voice-action="check-microphone"]').click()
+    await expect(panel.locator('[data-voice-permission="granted"]')).toBeVisible()
+    expect(await page.evaluate(() => Reflect.get(window, '__voiceCalls'))).toContainEqual({
+      request: true,
+    })
   })
 })

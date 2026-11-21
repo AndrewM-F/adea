@@ -1,6 +1,8 @@
 import type { ApplicationSettingsSection } from '@adea-ai/app-framework/app-settings'
+import { VoiceSettingsPanel, type VoiceClient } from '@adea-ai/app-framework/voice'
 import {
   ArchiveRestore,
+  AudioLines,
   Bot,
   Boxes,
   Brain,
@@ -37,6 +39,7 @@ const sectionIcons = {
   agents: MessagesSquare,
   'source-control': GitBranch,
   'input-notifications': Mic,
+  voice: AudioLines,
   terminal: SquareTerminal,
   code: Code2,
   keyboard: Keyboard,
@@ -59,7 +62,8 @@ const sectionDescriptions: Record<
   account: 'Session and installed product information.',
   agents: 'Sessions and agents on this device.',
   'source-control': 'Agent branches and worktrees.',
-  'input-notifications': 'Dictation, background music and notification preferences.',
+  'input-notifications': 'Composer, background music and notification preferences.',
+  voice: 'Dictation, read aloud and speech models.',
   terminal: 'Theme, font, shell and toolbar for terminals.',
   code: 'Theme, font and editor options for code.',
   keyboard: 'Every chord ADEA binds, and where it works.',
@@ -100,6 +104,8 @@ export function workspaceSectionDescription(
 export function workspaceSettingsSections(options: {
   workspaceName(): string
   render(section: SettingsSection): JSX.Element
+  /** The device's voice client; the Voice section renders the framework's panel over it. */
+  voice?: () => VoiceClient | undefined
 }): ApplicationSettingsSection[] {
   const describe = (section: keyof typeof workspaceScopedSettingsSections) =>
     workspaceSectionDescription(workspaceScopedSettingsSections[section], options.workspaceName())
@@ -111,6 +117,16 @@ export function workspaceSettingsSections(options: {
       group: settingsSectionGroups[section],
       icon: <Icon aria-hidden="true" />,
     }
+    if (section === 'voice')
+      return {
+        ...base,
+        description: sectionDescriptions[section],
+        render: () => (
+          <Show when={options.voice?.()} fallback={options.render(section)}>
+            {(client) => <VoiceSettingsPanel client={client()} />}
+          </Show>
+        ),
+      }
     if (!isWorkspaceScopedSection(section))
       return {
         ...base,

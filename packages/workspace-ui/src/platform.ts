@@ -3,6 +3,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
 import type {
@@ -98,32 +99,17 @@ export type SpendAlertService = Readonly<{
   read(): Promise<SpendAlertNotice | undefined>
 }>
 
-export type TranscriptionState =
-  | 'cancelled'
-  | 'error'
-  | 'idle'
-  | 'listening'
-  | 'processing'
-  | 'unavailable'
-
-export type TranscriptionSession = Readonly<{
-  cancel(): void
-  completion: Promise<Readonly<{ text: string }>>
-}>
-
-export type TranscriptionProvider = Readonly<{
-  id: string
-  label: string
-  requestPermission(): Promise<'denied' | 'granted' | 'prompt' | 'unavailable'>
-  start(input?: Readonly<{ locale?: string }>): Promise<TranscriptionSession>
-}>
-
 export type WorkspacePreferences = Readonly<{
   /**
    * The Dock and desktop icon colourway. Only the desktop shell acts on it;
    * the icon drawn inside the app follows light and dark appearance instead.
    */
   appIcon: AppIconVariant
+  /**
+   * @deprecated Migration only. The dictation language moved to the per-device Voice settings
+   * (`stt.locale`); the app folds a stored value in once at startup and never reads it again. Kept
+   * so stored preferences written by older builds still round-trip.
+   */
   dictationLocale: string
   /**
    * Native desktop notifications, one switch per event: a turn finished, a session needs approval,
@@ -523,7 +509,8 @@ export type WorkspacePlatformServices = Readonly<{
   cortanaAddOn?: CortanaAddOnLibraryService
   plugins?: WorkspacePluginsProvider
   settings?: WorkspaceSettingsProvider
-  transcription?: TranscriptionProvider
+  /** Dictation and read aloud: the desktop shell's voice services, or the browser's. */
+  voice?: VoiceClient
   /** The desktop update channel; omitted on surfaces with no update service
    * (the web app updates by refresh, not by channel). */
   updates?: UpdatesService

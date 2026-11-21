@@ -100,7 +100,7 @@ import {
 } from './boot-credential-store'
 import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
 import { createNativeDockIcon } from '../dock-icon-native'
-import { createDictation, readDictationLocale } from '../dictation'
+import { createShellVoice } from '../voice'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import {
@@ -642,6 +642,10 @@ const usageLimits = createUsageLimitsHost({
     delete: (provider) => usageLimitKeys.delete(provider),
   },
 })
+const shellVoice = createShellVoice({
+  bundleDir: import.meta.dir,
+  log: (message) => console.error(`desktop shell: ${message}`),
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
   usageLimits,
   authStore,
@@ -670,15 +674,10 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
     home: homedir(),
     appBundle: appBundleFromExecutable(process.execPath),
   }),
-  // The helper is staged by `build.copy` as `Resources/app/dictation-helper`; a development shell
-  // has none, so it offers no dictation.
-  dictation: createDictation({
-    platform: process.platform,
-    helperPath: existsSync(join(import.meta.dir, '../dictation-helper/adea-dictate'))
-      ? join(import.meta.dir, '../dictation-helper/adea-dictate')
-      : undefined,
-    locale: () => readDictationLocale(DATA_DIR),
-  }),
+  // The pinned Voice helpers, staged by `build.copy` as `Resources/app/voice-helpers`. A build
+  // without them (a development build that could not stage, a non-macOS host) reports voice as
+  // unavailable with its reason; nothing falls back to other speech code.
+  voice: shellVoice,
   pickFolder,
   pickFiles,
   deviceSync: deviceSyncSettings,
@@ -1239,7 +1238,8 @@ installShellExit({
   stopOwned: () =>
     stopDesktopOwnedProcesses(
       () => cortanaAddOn.terminateOnExit(),
-      () => piDevice.stop()
+      () => piDevice.stop(),
+      () => shellVoice.dispose()
     ),
   execPath: process.execPath,
   parentPid: () => process.ppid,

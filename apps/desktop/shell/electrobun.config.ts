@@ -73,9 +73,10 @@ export default {
       // The device Pi host at the pin in src/pi-device/pi-host-pin.json, downloaded from its
       // Control Plane release and digest-checked by apps/desktop/scripts; empty while unpinned.
       'build/pi-host': 'pi-host',
-      // Composer dictation's on-device recognizer, compiled on a Mac build host
-      // (scripts/stage-shell.mjs). Empty elsewhere: the app then offers no dictation.
-      'build/dictation-helper': 'dictation-helper',
+      // The pinned Voice helpers for dictation and read aloud (scripts/stage-shell.mjs,
+      // voice-helpers.lock.json). Empty where none are published: the app reports voice
+      // unavailable.
+      'build/voice-helpers': 'voice-helpers',
     },
     mac: {
       ...cef.build.mac,

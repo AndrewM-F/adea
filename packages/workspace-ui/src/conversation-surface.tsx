@@ -104,7 +104,8 @@ const DirectConversationAddPeople = lazy(() =>
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
-import type { PrivateContentResolver, TranscriptionProvider } from './platform'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
+import type { PrivateContentResolver } from './platform'
 import { AgentStatusBadge } from './agent-status'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationPeople, CURRENT_USER_ID, type ConversationPerson } from './conversation-people'
@@ -278,7 +279,7 @@ export function ConversationSurface(props: {
   tasks: readonly TaskSummary[]
   threadDraft: string
   threadRootMessageId: string | null
-  transcription?: TranscriptionProvider
+  voice?: VoiceClient
   workspaceId: string
 }) {
   const active = useViewActive()
@@ -654,7 +655,7 @@ export function ConversationSurface(props: {
               root={rootMessage()}
               searchTargetMessageId={props.searchTargetMessageId}
               tasks={props.tasks}
-              transcription={props.transcription}
+              voice={props.voice}
               workspaceId={props.workspaceId}
             />
           )}
@@ -962,7 +963,7 @@ export function ConversationSurface(props: {
                 }
                 onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
                 submissionContext={submissionContext()}
-                transcription={props.transcription}
+                voice={props.voice}
                 controls={
                   <Show
                     when={
@@ -1185,6 +1186,7 @@ export function ConversationSurface(props: {
                           onThreadIntent={prefetchThread}
                           privateContent={props.privateContent}
                           rowSizes={rowSizes}
+                          voice={props.voice}
                           task={
                             entry.item().message.taskId
                               ? taskById().get(entry.item().message.taskId!)

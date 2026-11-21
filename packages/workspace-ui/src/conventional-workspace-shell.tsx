@@ -681,7 +681,7 @@ export function ConventionalWorkspaceShell(props: {
                         }
                         onStart={startConversation}
                         projects={controller.projects}
-                        transcription={services()?.transcription}
+                        voice={services()?.voice}
                         workspaceId={controller.workspaceId!}
                       />
                     </Loading>
@@ -756,7 +756,7 @@ export function ConventionalWorkspaceShell(props: {
                     searchTargetMessageId={searchTargetMessageId()}
                     threadDraft={selectedThreadDraft()}
                     threadRootMessageId={threadRootMessageId()}
-                    transcription={services()?.transcription}
+                    voice={services()?.voice}
                     workspaceId={controller.workspaceId!}
                   />
                 </Show>
