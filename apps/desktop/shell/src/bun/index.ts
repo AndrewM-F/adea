@@ -14,6 +14,7 @@ import {
 // request and enforced at the gate before any privileged dispatch.
 import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-window'
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
+import { isDeveloperApp } from '@adea-ai/app-framework/developer-app'
 import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -33,6 +34,7 @@ import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   DESKTOP_AUTH_CALLBACK_REFUSED_EVENT,
   createDesktopAuthCallbackReceiver,
+  desktopAuthCallbackUrl,
   writeDesktopAuthCallback,
   type DesktopAuthorizationAttempt,
 } from '../auth-callback'
@@ -385,6 +387,12 @@ const CLOUD_ORIGIN = resolveCloudOrigin(CLIENT_ROOT)
 const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
   process.env.ADEA_CLIENT_DEV_URL,
   isReleaseDesktopBuild(CLIENT_ROOT)
+)
+// The sign-in callback this app receives. The developer app registers `adea-dev://`
+// (electrobun.config.ts), so its sign-in never lands in an installed Adea. A release
+// build always uses `adea://`.
+const AUTH_CALLBACK_URL = desktopAuthCallbackUrl(
+  isDeveloperApp() && !isReleaseDesktopBuild(CLIENT_ROOT)
 )
 if (!packagedManifest.ok && packagedManifest.appBundle) {
   console.error(
@@ -762,6 +770,7 @@ const gateway = createChannelGateway({
 // surface the renderer uses; the receiver never consumes it.
 const authCallbackInstanceId = crypto.randomUUID()
 const authCallbackReceiver = createDesktopAuthCallbackReceiver({
+  callbackUrl: AUTH_CALLBACK_URL,
   instanceId: authCallbackInstanceId,
   loadAttempt: async () => {
     const loaded = await baseInvoke('desktop_auth_attempt_load')
@@ -1280,7 +1289,9 @@ function injectBridge(html: string, request: Request): string {
   const bootstrap = shouldInjectBootstrap(request)
     ? `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
     : ''
-  return insertHeadScripts(html, `${bootstrap}<script src="/__adea/bridge.js"></script>`)
+  // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
+  const callback = `<script>window.__ADEA_DESKTOP_AUTH_CALLBACK__=${JSON.stringify(AUTH_CALLBACK_URL)}</script>`
+  return insertHeadScripts(html, `${bootstrap}${callback}<script src="/__adea/bridge.js"></script>`)
 }
 
 bootComplete()

@@ -12,7 +12,7 @@ export type StoredDesktopAuthorizationCode = Readonly<{
   nonce: string
   providerExpiresAt: number
   providerSessionId: string
-  redirectUri: 'adea://auth/callback'
+  redirectUri: StoredDesktopRedirectUri
   userId: string
 }>
 
@@ -28,10 +28,18 @@ export type StoredDesktopSession = Readonly<{
   userId: string
 }>
 
+/** The installed app's and the live development app's sign-in callbacks. */
+const STORED_DESKTOP_REDIRECT_URIS = ['adea://auth/callback', 'adea-dev://auth/callback'] as const
+type StoredDesktopRedirectUri = (typeof STORED_DESKTOP_REDIRECT_URIS)[number]
+
+function isStoredDesktopRedirectUri(value: string): value is StoredDesktopRedirectUri {
+  return (STORED_DESKTOP_REDIRECT_URIS as readonly string[]).includes(value)
+}
+
 function authorizationCodeFromRow(
   row: typeof desktopAuthorizationCodes.$inferSelect
 ): StoredDesktopAuthorizationCode {
-  if (row.redirectUri !== 'adea://auth/callback') {
+  if (!isStoredDesktopRedirectUri(row.redirectUri)) {
     throw new Error('Stored desktop authorization redirect is invalid')
   }
   return Object.freeze({

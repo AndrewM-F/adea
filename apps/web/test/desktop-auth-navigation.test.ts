@@ -112,3 +112,30 @@ test('denial browser handoff preserves attempt binding and rejects unbound varia
     expect(parseDesktopCallbackFragment(`#${new URLSearchParams({ callback: url })}`)).toBeNull()
   }
 })
+
+test('the live development app gets its sign-in back on its own adea-dev callback', async () => {
+  const { createDesktopErrorCompletionUrl } = await import('../src/lib/desktop-auth-navigation')
+  const callback =
+    'adea-dev://auth/callback?code=one-time-code&nonce=nonce-value-12345&state=state-value-12345'
+  const completion = createDesktopCompletionUrl(
+    new URL('https://adea.example/api/auth/desktop/authorize'),
+    callback
+  )
+  expect(parseDesktopCallbackFragment(completion.hash)).toBe(callback)
+
+  const denial = createDesktopErrorCompletionUrl(
+    new URL(
+      'https://adea.example/api/auth/desktop/authorize?nonce=nonce-value-12345&redirect_uri=adea-dev%3A%2F%2Fauth%2Fcallback&state=state-value-12345'
+    ),
+    'early_access'
+  )
+  expect(parseDesktopCallbackFragment(denial.hash)).toBe(
+    'adea-dev://auth/callback?error=early_access&nonce=nonce-value-12345&state=state-value-12345'
+  )
+
+  expect(
+    parseDesktopCallbackFragment(
+      `#${new URLSearchParams({ callback: callback.replace('adea-dev://', 'adea-evil://') })}`
+    )
+  ).toBeNull()
+})

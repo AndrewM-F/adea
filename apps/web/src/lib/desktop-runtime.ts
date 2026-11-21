@@ -5,10 +5,13 @@
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import {
+  createDesktopAuthorizationAttempt,
   createDesktopAuthorizationManager,
   createDesktopAuthorizationUrl,
   createDesktopHttpSessionBroker,
   createDesktopSessionManager,
+  DESKTOP_CALLBACK_URI,
+  isDesktopCallbackUri,
   type DesktopAuthorizationAttempt,
   type DesktopAuthorizationExchange,
   type DesktopSession,
@@ -34,6 +37,18 @@ function desktopCloudOrigin(value = __ADEA_DESKTOP_CLOUD_ORIGIN__): string {
     throw new Error('Desktop cloud origin is unavailable in this build')
   }
   return value
+}
+
+/**
+ * The sign-in callback of the app hosting this page. The shell names it
+ * (`window.__ADEA_DESKTOP_AUTH_CALLBACK__`): the live development app uses
+ * `adea-dev://`, so its sign-in never lands in an installed Adea.
+ */
+export function desktopAuthCallbackUri(
+  value = (globalThis as { __ADEA_DESKTOP_AUTH_CALLBACK__?: unknown })
+    .__ADEA_DESKTOP_AUTH_CALLBACK__
+) {
+  return isDesktopCallbackUri(value) ? value : DESKTOP_CALLBACK_URI
 }
 
 export type DesktopRuntime = Readonly<{
@@ -121,6 +136,8 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     save: (credential: string) => invoke<void>('desktop_temporary_workspace_save', { credential }),
   })
   const authorizationManager = createDesktopAuthorizationManager({
+    createAttempt: () =>
+      createDesktopAuthorizationAttempt({ redirectUri: desktopAuthCallbackUri() }),
     vault: {
       clear: () => invoke('desktop_auth_attempt_clear'),
       load: () => invoke<DesktopAuthorizationAttempt | null>('desktop_auth_attempt_load'),

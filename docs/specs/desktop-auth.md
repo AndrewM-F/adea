@@ -359,6 +359,14 @@ single-instance handoff in `main.rs`.
 > itself is declared in `electrobun.config.ts` and registered at install time by
 > the packaging lane.
 
+**The live development app** (`bun run desktop:live`, Adea (Dev)) registers `adea-dev://`
+instead of `adea://` and starts its sign-in with `redirect_uri=adea-dev://auth/callback`, so the
+callback returns to the app that started it even when an installed Adea, which also registers
+`adea://`, is running. The shell names its callback to the page
+(`window.__ADEA_DESKTOP_AUTH_CALLBACK__`); each shell accepts only its own target. The cloud
+accepts exactly these two targets, binds the issued code to the one requested, and refuses an
+exchange whose `redirect_uri` differs. A release build always uses `adea://`.
+
 The completion page also shows the validated return link in a read-only field, for `adea login`
 on a machine without a desktop, which finishes the same handoff by pasting it (see
 [the `adea` CLI](./adea-cli.md)). The link carries only the one-time code; it is useless without

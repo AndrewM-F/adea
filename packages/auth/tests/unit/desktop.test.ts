@@ -7,6 +7,8 @@ import {
   createDesktopHttpSessionBroker,
   createDesktopSessionManager,
   consumeDesktopAuthorizationCallback,
+  DESKTOP_CALLBACK_URIS,
+  isDesktopCallbackUri,
   type DesktopSession,
   type DesktopSessionBroker,
   type DesktopSessionVault,
@@ -101,6 +103,70 @@ describe('desktop authorization boundary', () => {
     expect(() => consumeDesktopAuthorizationCallback(attempt, callbackUrl(attempt), 1_002)).toThrow(
       'already consumed'
     )
+  })
+
+  test('binds a live development attempt to its own adea-dev callback', async () => {
+    const attempt = await createDesktopAuthorizationAttempt({
+      now: 1_000,
+      redirectUri: 'adea-dev://auth/callback',
+    })
+    expect(
+      new URL(createDesktopAuthorizationUrl(cloudOrigin, attempt)).searchParams.get('redirect_uri')
+    ).toBe('adea-dev://auth/callback')
+
+    // The installed app's callback never completes the dev app's sign-in.
+    expect(() =>
+      consumeDesktopAuthorizationCallback({ ...attempt }, callbackUrl(attempt), 1_001)
+    ).toThrow('not trusted')
+
+    const devCallback = callbackUrl(attempt).replace('adea://', 'adea-dev://')
+    expect(consumeDesktopAuthorizationCallback(attempt, devCallback, 1_001)).toMatchObject({
+      redirectUri: 'adea-dev://auth/callback',
+    })
+
+    // And the dev callback never completes an installed app's sign-in.
+    const installed = await createDesktopAuthorizationAttempt({ now: 1_000 })
+    expect(() =>
+      consumeDesktopAuthorizationCallback(
+        installed,
+        callbackUrl(installed).replace('adea://', 'adea-dev://'),
+        1_001
+      )
+    ).toThrow('not trusted')
+  })
+
+  test('trusts exactly the installed and live development callbacks', () => {
+    expect(DESKTOP_CALLBACK_URIS).toEqual(['adea://auth/callback', 'adea-dev://auth/callback'])
+    expect(isDesktopCallbackUri('adea://auth/callback')).toBe(true)
+    expect(isDesktopCallbackUri('adea-dev://auth/callback')).toBe(true)
+    for (const candidate of [
+      'ADEA-DEV://auth/callback',
+      'adea-dev://auth/callback/',
+      'adea-dev://auth/callback?code=x',
+      'adea-dev://auth/callback#x',
+      'adea-dev://evil/callback',
+      'adea-dev://auth/other',
+      'adea-dev:auth/callback',
+      'adea-devx://auth/callback',
+      'adea-staging://auth/callback',
+      'https://evil.example/auth/callback',
+      '//evil.example/auth/callback',
+      'javascript:alert(1)',
+      '',
+      null,
+      undefined,
+      ['adea://auth/callback'],
+    ]) {
+      expect(isDesktopCallbackUri(candidate)).toBe(false)
+    }
+  })
+
+  test('refuses an attempt for a callback that is not a desktop app', async () => {
+    await expect(
+      createDesktopAuthorizationAttempt({
+        redirectUri: 'https://evil.example/callback' as 'adea://auth/callback',
+      })
+    ).rejects.toThrow('not trusted')
   })
 
   test('rejects wrong-state, expired, untrusted, and credential-bearing callbacks', async () => {

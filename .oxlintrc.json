@@ -73,6 +73,7 @@
       "error",
       {
         "allow": [
+          "__ADEA_DESKTOP_AUTH_CALLBACK__",
           "__ADEA_DESKTOP_CLOUD_ORIGIN__",
           "__ADEA_DESKTOP_COMPONENTS__",
           "__ADEA_DEVELOPER_APP__",

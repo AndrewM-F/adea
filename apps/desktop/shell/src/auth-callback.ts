@@ -25,14 +25,24 @@ import { join } from 'node:path'
 
 import {
   consumeDesktopAuthorizationCallback,
+  DESKTOP_CALLBACK_URI,
+  DESKTOP_DEV_CALLBACK_URI,
   DesktopAuthorizationDeniedError,
   type DesktopAuthorizationAttempt,
+  type DesktopCallbackUri,
 } from '../../../../packages/auth/src/desktop'
 
-export type { DesktopAuthorizationAttempt }
+export type { DesktopAuthorizationAttempt, DesktopCallbackUri }
 
-/** The one callback target the packaged shell accepts. */
-const DESKTOP_AUTH_CALLBACK_URL = 'adea://auth/callback'
+/**
+ * The one callback target this shell accepts. The live development app
+ * (`bun run desktop:live`) registers `adea-dev://` instead of `adea://`
+ * (electrobun.config.ts), so a sign-in it starts comes back to it and never
+ * to an installed Adea.
+ */
+export function desktopAuthCallbackUrl(live: boolean): DesktopCallbackUri {
+  return live ? DESKTOP_DEV_CALLBACK_URI : DESKTOP_CALLBACK_URI
+}
 /** The shell event that tells the renderer a callback is waiting in the handoff. */
 export const DESKTOP_AUTH_CALLBACK_READY_EVENT = 'desktop-auth-callback-ready'
 /**
@@ -105,19 +115,23 @@ export type ParsedDesktopAuthCallback =
     }>
 
 /**
- * Strict callback parsing. Only `adea://auth/callback` with exactly `code`,
+ * Strict callback parsing. Only this shell's callback target
+ * (`adea://auth/callback`, or `adea-dev://auth/callback` in the live app) with exactly `code`,
  * `nonce`, and `state` (or `error=early_access` in place of `code`) survives;
  * every other URL is either foreign (another
  * scheme — file associations and ordinary links also arrive as open-url) or a
  * typed refusal. The returned `bindingKey` keys the receiver's replay ledger.
  */
-export function parseDesktopAuthCallback(rawUrl: string): ParsedDesktopAuthCallback {
+export function parseDesktopAuthCallback(
+  rawUrl: string,
+  expectedTarget: DesktopCallbackUri = DESKTOP_CALLBACK_URI
+): ParsedDesktopAuthCallback {
   if (typeof rawUrl !== 'string' || rawUrl.length === 0) {
     return { detail: 'callback url is empty', kind: 'rejected', reason: 'malformed' }
   }
   // A different scheme is not ours: Electrobun also emits file:// URLs for
   // registered document types and ordinary links may reach the same channel.
-  if (!/^adea:/iu.test(rawUrl)) return { kind: 'foreign' }
+  if (!/^adea(?:-dev)?:/iu.test(rawUrl)) return { kind: 'foreign' }
 
   let url: URL
   try {
@@ -133,9 +147,9 @@ export function parseDesktopAuthCallback(rawUrl: string): ParsedDesktopAuthCallb
       reason: 'credential-bearing',
     }
   }
-  if (`${url.protocol}//${url.host}${url.pathname}` !== DESKTOP_AUTH_CALLBACK_URL) {
+  if (`${url.protocol}//${url.host}${url.pathname}` !== expectedTarget) {
     return {
-      detail: 'callback target is not adea://auth/callback',
+      detail: `callback target is not ${expectedTarget}`,
       kind: 'rejected',
       reason: 'untrusted-target',
     }
@@ -229,12 +243,15 @@ export interface DesktopAuthCallbackReceiver {
  * `failed` delivery outcome), so a legitimate retry cannot double-queue.
  */
 export function createDesktopAuthCallbackReceiver({
+  callbackUrl = DESKTOP_CALLBACK_URI,
   instanceId,
   loadAttempt,
   deliver,
   now = Date.now,
   onReceipt,
 }: {
+  /** This shell's callback target; any other target is refused. */
+  callbackUrl?: DesktopCallbackUri
   instanceId: string
   loadAttempt: () =>
     | Promise<DesktopAuthorizationAttempt | null>
@@ -268,7 +285,7 @@ export function createDesktopAuthCallbackReceiver({
     rawUrl,
     targetInstanceId,
   }: DesktopAuthCallbackDelivery): Promise<DesktopAuthCallbackReceipt> {
-    const parsed = parseDesktopAuthCallback(rawUrl)
+    const parsed = parseDesktopAuthCallback(rawUrl, callbackUrl)
     if (parsed.kind === 'foreign') return { reason: 'foreign-target', status: 'ignored' }
     if (parsed.kind === 'rejected') {
       return {

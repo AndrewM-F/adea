@@ -33,8 +33,9 @@ export default {
     // 2.0.5). This is the source declaration the signed packaging lane reads to
     // register `adea://`; the shell's receiver subscribes to the resulting
     // `open-url` event (`src/auth-callback-channel.ts`). See
-    // docs/specs/desktop-auth.md "The callback".
-    urlSchemes: ['adea'],
+    // docs/specs/desktop-auth.md "The callback". The live app registers
+    // `adea-dev://` so its sign-in returns to it, not to an installed Adea.
+    urlSchemes: live ? ['adea-dev'] : ['adea'],
   },
   scripts: {
     // The framework's checksum-guarded Windows runtime correction (no-op on

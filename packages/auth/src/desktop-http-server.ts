@@ -1,4 +1,4 @@
-import { DESKTOP_CALLBACK_URI, type DesktopSessionExchangeInput } from './desktop'
+import { isDesktopCallbackUri, type DesktopSessionExchangeInput } from './desktop'
 import { DesktopSessionRefusedError, type DesktopSessionCredential } from './desktop-server'
 
 const BASE64_URL = /^[A-Za-z0-9_-]+$/u
@@ -43,10 +43,11 @@ export function parseDesktopAuthorizationRequest(request: Request) {
   const codeChallenge = url.searchParams.get('code_challenge')
   const nonce = url.searchParams.get('nonce')
   const state = url.searchParams.get('state')
+  const redirectUri = url.searchParams.get('redirect_uri')
   if (
     url.searchParams.get('client') !== 'desktop' ||
     url.searchParams.get('code_challenge_method') !== 'S256' ||
-    url.searchParams.get('redirect_uri') !== DESKTOP_CALLBACK_URI ||
+    !isDesktopCallbackUri(redirectUri) ||
     url.searchParams.get('response_type') !== 'code' ||
     !bounded(codeChallenge, 43, 128) ||
     !bounded(nonce, 16, 512) ||
@@ -58,7 +59,7 @@ export function parseDesktopAuthorizationRequest(request: Request) {
   return Object.freeze({
     codeChallenge,
     nonce,
-    redirectUri: DESKTOP_CALLBACK_URI,
+    redirectUri,
     state,
   })
 }
@@ -143,7 +144,7 @@ export async function parseDesktopExchangeRequest(
     !bounded(candidate.code, 8, 512) ||
     !bounded(candidate.codeVerifier, 43, 128) ||
     !bounded(candidate.nonce, 16, 512) ||
-    candidate.redirectUri !== DESKTOP_CALLBACK_URI
+    !isDesktopCallbackUri(candidate.redirectUri)
   ) {
     throw new Error('Desktop exchange body is invalid')
   }
@@ -151,7 +152,7 @@ export async function parseDesktopExchangeRequest(
     code: candidate.code,
     codeVerifier: candidate.codeVerifier,
     nonce: candidate.nonce,
-    redirectUri: DESKTOP_CALLBACK_URI,
+    redirectUri: candidate.redirectUri,
   })
 }
 

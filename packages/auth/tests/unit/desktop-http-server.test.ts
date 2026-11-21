@@ -133,6 +133,25 @@ describe('desktop HTTP boundary', () => {
     expect(() => parseDesktopAuthorizationRequest(new Request(url))).toThrow('invalid')
   })
 
+  test('accepts the live development callback and no other custom scheme', () => {
+    const url = new URL('https://agent-hq.example/api/auth/desktop/authorize')
+    url.searchParams.set('client', 'desktop')
+    url.searchParams.set('code_challenge', 'c'.repeat(43))
+    url.searchParams.set('code_challenge_method', 'S256')
+    url.searchParams.set('nonce', 'n'.repeat(32))
+    url.searchParams.set('redirect_uri', 'adea-dev://auth/callback')
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('state', 's'.repeat(32))
+    expect(parseDesktopAuthorizationRequest(new Request(url)).redirectUri).toBe(
+      'adea-dev://auth/callback'
+    )
+
+    for (const redirect of ['adea-dev://auth/other', 'evil://auth/callback']) {
+      url.searchParams.set('redirect_uri', redirect)
+      expect(() => parseDesktopAuthorizationRequest(new Request(url))).toThrow('invalid')
+    }
+  })
+
   test('requires a trusted shell origin and bounded exchange body', async () => {
     const body = {
       code: 'one-time-code',
