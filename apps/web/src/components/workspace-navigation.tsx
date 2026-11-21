@@ -2512,7 +2512,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const observer = new ResizeObserver(measure)
     observer.observe(bar)
     measure()
-    return () => observer.disconnect()
+    // A condensed rail can scroll at large text sizes. Keep it in the tab order so
+    // the scroll region is reachable when the rest of the frame is inert behind a
+    // modal dialog.
+    const rail = document.querySelector<HTMLElement>(
+      '.workspace-frame [data-slot="shell-rail-content"]'
+    )
+    rail?.setAttribute('tabindex', '0')
+    return () => {
+      observer.disconnect()
+      rail?.removeAttribute('tabindex')
+    }
   })
   return (
     <ApplicationShell

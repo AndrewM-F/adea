@@ -77,7 +77,7 @@ export function StopDialog(props: {
     return current?.kind === 'owned' ? current : undefined
   }
 
-  async function requestPlan(): Promise<void> {
+  async function requestPlan(forceOverride?: boolean): Promise<void> {
     const intent = props.intent
     if (!intent) return
     setPlan(undefined)
@@ -92,7 +92,7 @@ export function StopDialog(props: {
             {
               foreignProcessId: record.id,
               expectedGeneration: record.observationGeneration,
-              force: force(),
+              force: forceOverride ?? force(),
               reason: `Stop ${record.label} (PID ${record.pid})`,
             },
             { kind: 'foreign_process', id: record.id, generation: record.observationGeneration }
@@ -289,7 +289,7 @@ export function StopDialog(props: {
             disabled={busy()}
             onChange={(value: boolean) => {
               setForce(value)
-              void requestPlan()
+              void requestPlan(value)
             }}
             label="Force stop if it is still running after 10 seconds"
             description="Skips the process’s clean shutdown."
