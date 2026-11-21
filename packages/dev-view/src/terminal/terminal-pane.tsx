@@ -977,6 +977,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     // Teardown for what this setup attaches, run in reverse when the pane goes.
     const cleanups: (() => void)[] = []
     terminal.open(element)
+    // Hover focus (Settings > Input) hands the keys to this input when the pointer reaches the pane.
+    terminal.textarea?.setAttribute('data-pane-focus-target', '')
     // The typeface is Appearance's Terminal font, read from the surface's computed style.
     const applyTypography = (typography: { fontFamily: string; fontSize: number }) => {
       const familyChanged = typography.fontFamily !== terminal.options.fontFamily

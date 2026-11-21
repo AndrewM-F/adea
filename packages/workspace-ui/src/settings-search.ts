@@ -142,6 +142,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'input-notifications': [
     ['Composer', ['message box', 'chat input']],
     ['Send messages with', ['enter', 'ctrl enter', 'cmd enter', 'newline', 'send key', 'return']],
+    ['Panes', ['pane', 'split', 'terminal', 'focus']],
+    [
+      'Focus panes on',
+      ['focus follows mouse', 'hover', 'click to focus', 'mouse', 'active pane', 'terminal focus'],
+    ],
     ['Files', ['editor', 'code editor', 'files', 'tree', 'explorer']],
     [
       'Show hidden and ignored files',
