@@ -2502,6 +2502,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The views size themselves below the bar: publish its height, which grows when text
   // sizing wraps its control groups.
   onSettled(() => {
+    // The global rail's content scrolls once its labels grow at large text
+    // sizes. Keep that scroll region itself keyboard-focusable, as the
+    // scrollable-region rule requires even while a modal inerts its rows.
+    document
+      .querySelector<HTMLElement>('[data-slot="shell-rail-content"]')
+      ?.setAttribute('tabindex', '0')
+  })
+  onSettled(() => {
     const bar = document.querySelector<HTMLElement>('.workspace-frame [data-slot="shell-top-bar"]')
     const frame = bar?.closest<HTMLElement>('.workspace-frame')
     if (!bar || !frame) return
@@ -2512,17 +2520,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const observer = new ResizeObserver(measure)
     observer.observe(bar)
     measure()
-    // A condensed rail can scroll at large text sizes. Keep it in the tab order so
-    // the scroll region is reachable when the rest of the frame is inert behind a
-    // modal dialog.
-    const rail = document.querySelector<HTMLElement>(
-      '.workspace-frame [data-slot="shell-rail-content"]'
-    )
-    rail?.setAttribute('tabindex', '0')
-    return () => {
-      observer.disconnect()
-      rail?.removeAttribute('tabindex')
-    }
+    return () => observer.disconnect()
   })
   return (
     <ApplicationShell

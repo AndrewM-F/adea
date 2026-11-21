@@ -18,7 +18,15 @@ import {
   Send,
   Square,
 } from '@lucide/solid'
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Dynamic } from '@solidjs/web'
 
@@ -277,6 +285,18 @@ export function TaskPanel(props: CreateProps | EditProps) {
   // nor any lease built from it may restore the frame back into hiding.
   const capturedWhileOtherModalOpen =
     typeof document === 'undefined' ? false : hasVisibleModal(document)
+  // The shared Sheet marks the page inert element by element instead of hiding
+  // the workspace frame with aria-hidden. The frame still leaves the
+  // accessibility tree while this modal is up: the close paths below restore
+  // exactly the state captured before it opened.
+  createEffect(
+    () => sheetOpen(),
+    (open) => {
+      if (!open || typeof document === 'undefined' || !frameElement) return
+      if (capturedBackground?.ariaHidden === null && !frameElement.hasAttribute('aria-hidden'))
+        frameElement.setAttribute('aria-hidden', 'true')
+    }
+  )
   // Capture the opener synchronously at panel setup: the dialog's own
   // auto-focus can otherwise win the race and make the shared restoration
   // target an element inside the closing content.
@@ -594,6 +614,21 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 placeholder="What needs doing?"
                 disabled={fieldsDisabled()}
                 aria-invalid={titleError() ? 'true' : undefined}
+                // The sheet's first-control focus selects a filled text field.
+                // The title is a short label, not a value to replace wholesale:
+                // keep the caret at the end of it instead.
+                onFocus={(event) => {
+                  const field = event.currentTarget
+                  requestAnimationFrame(() => {
+                    if (
+                      field === document.activeElement &&
+                      field.selectionStart !== field.selectionEnd
+                    ) {
+                      const end = field.value.length
+                      field.setSelectionRange(end, end)
+                    }
+                  })
+                }}
                 onInput={(event) => {
                   setTitle(event.currentTarget.value)
                   if (titleError()) setTitleError(undefined)

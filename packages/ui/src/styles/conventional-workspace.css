@@ -1038,6 +1038,13 @@
   align-items: center;
   gap: 0.375rem;
 }
+/* The mounted view's actions grouped as one flex item inside the actions
+   mount, so the mount's measured edge is the action group's edge. */
+.workspace-topbar__view-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
 
 /* Below the shared 48rem breakpoint the title gives its room to the controls, and
    Dev's pane actions keep their focus-aware horizontal scroller (focusing an
@@ -1052,6 +1059,9 @@
   }
   .workspace-topbar__content > .workspace-topbar__view-actions {
     flex-shrink: 0;
+    gap: 0.25rem;
+  }
+  .workspace-topbar__view-actions-group {
     gap: 0.25rem;
   }
   /* With the title gone, a view without Dev actions has nothing in the content
