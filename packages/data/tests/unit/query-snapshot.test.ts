@@ -58,7 +58,7 @@ const message = (id: string, sequence: number) =>
   }) as unknown as MessageSummary
 
 // Solid's store walks and proxies only objects whose prototype is Object.prototype, null, or an
-// array (`isWrappable` in solid-js/store).
+// array (`isWrappable` in solid-js).
 const solidWalks = (value: object) => {
   const prototype = Object.getPrototypeOf(value)
   return prototype === null || prototype === Object.prototype || Array.isArray(value)
