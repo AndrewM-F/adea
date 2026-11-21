@@ -1,0 +1,15 @@
+diff --git a/dist/foundation/platform/announce.js b/dist/foundation/platform/announce.js
+index bd7558f73de73a701771aa20ae26bf4657bec83c..5156ed55d1aea4e6570043facbaea90b27a210a8 100644
+--- a/dist/foundation/platform/announce.js
++++ b/dist/foundation/platform/announce.js
+@@ -15,7 +15,9 @@ function regionIn(doc, priority) {
+     return existing;
+   }
+   const region = doc.createElement("div");
+-  region.setAttribute("role", priority === "assertive" ? "alert" : "status");
++  if (priority !== "assertive") {
++    region.setAttribute("role", "status");
++  }
+   region.setAttribute("aria-live", priority);
+   region.setAttribute("aria-atomic", "true");
+   region.setAttribute(

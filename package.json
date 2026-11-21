@@ -105,6 +105,7 @@
   },
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {
-    "postgres@4.1.0": "patches/postgres@4.1.0.patch"
+    "postgres@4.1.0": "patches/postgres@4.1.0.patch",
+    "@ui-sdk/core@0.1.0-beta.13": "patches/@ui-sdk%2Fcore@0.1.0-beta.13.patch"
   }
 }
