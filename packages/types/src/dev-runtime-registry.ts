@@ -1808,7 +1808,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.skills.plan': {
-    body: '{ previewId: string(1..128); skills: string[]<=64; harnesses: SkillHarness[]<=3; skillScope: SkillScope; projectRoot?: string(1..4096); operationId?: string(1..128) }',
+    body: "{ action: 'install'|'update'|'remove'|'adopt'; previewId?: string(1..128); skills?: string(1..128)[]<=64; entryIds?: sha256[]<=64; harnesses: SkillHarness[]<=3; skillScope: SkillScope; projectRoot?: string(1..4096); onConflict?: 'keep-local'|'replace'|'side-by-side'; operationId?: string(1..128) }",
     capabilities: ['dev.harness.manage'],
     reply: 'SkillPlan',
     resource: null,

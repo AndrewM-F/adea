@@ -39,6 +39,27 @@ regression or a win.
 | Terminal input drain poll                                 | flat 100Hz while any input was queued (~50 wake-ups per keystroke burst against a full window, doing nothing) → **backoff to 10Hz when stalled, immediate on the credit frame**                      | **kept** (M12 audit)                                                 | The one wake signal no inbound frame reports is the LOCAL socket buffer draining, so a fallback poll still has to exist. A `data` frame does report credit, so the common case now wakes on that frame instead of the next tick. The fallback only backs off when a tick makes no progress, and resets on any drain or reconnect. Worst case adds 90ms of latency in a fully-stalled queue; the common path is unchanged. Guarded by a test that stalls the window, then frees it with a data frame. |
 | Chat transcript re-render (M13)                           | `ChatView` re-read its own accumulator on a 100ms interval for as long as the surface was mounted; a timer that ran while nothing streamed, and still rendered a tick stale                          | **kept** (M13 audit)                                                 | The stream already delivers every accepted frame through `onFrame`. `openTranscript` now returns `subscribe(listener)` and the view renders from that, so there is no timer at all when idle. Guarded by `chat-conversation-model.test.ts` (per-frame delivery, unsubscribe, release on close).                                                                                                                                                                                                      |
 
+## Plugins › Skills chunk (2026-11-21, #278)
+
+Measured on the cloud Linux runner (Bun 1.4.4, Vite 8.3.8, Solid 2) from the desktop client build
+(`bun run --cwd apps/desktop shell:client:build`), with the sizes Vite reports for
+`apps/web/dist-desktop/client/assets`. The pane loads through the Plugins dialog's lazy
+`import('./skills-pane')` and the client through `import('@adea-ai/dev-view/skills-client')`, so
+neither is in the entry chunk or in the Plugins dialog chunk; nothing in the entry or the Plugins
+dialog chunk carries the Skills copy.
+
+| Chunk                                                | Raw          | Gzip         |
+| ---------------------------------------------------- | ------------ | ------------ |
+| `skills-pane` (pane, Browse, Installed, plan dialog) | 27.99 kB     | 8.49 kB      |
+| `skills-client`                                      | 1.80 kB      | 0.82 kB      |
+| `radio-group`, `radio` (not loaded before Skills)    | 12.92 kB     | 4.95 kB      |
+| `input`, `input-control`, `field-context`            | 3.23 kB      | 1.61 kB      |
+| **Loaded when Skills first opens**                   | **45.94 kB** | **15.87 kB** |
+
+"Loaded when Skills first opens" is every chunk the two lazy imports reach that the desktop entry,
+the workspace navigation and the Plugins dialog do not already load. The Dev Runtime chunks the
+client imports are already loaded by the desktop entry, so they are not counted.
+
 ## Virtual view scene budget (2026-10-31, #27)
 
 Measured on the cloud Linux runner (Bun 1.4.4), not the reference Mac. The workload is a large

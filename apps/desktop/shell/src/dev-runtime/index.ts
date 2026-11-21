@@ -468,8 +468,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const gitButler: GitButlerHost =
     input.gitButlerHost ?? createGitButlerHost({ dataDir: input.dataDir })
   registerGitButlerRuntime({ authority: input.authority, host: gitButler })
-  // Plugins › Skills: the skills installed on this machine, with no account behind the read.
-  registerSkillsRuntime({ authority: input.authority })
+  // Plugins › Skills: inventory, search and preview with no account behind them, and plan and
+  // apply for installs ADEA records in its own data folder.
+  registerSkillsRuntime({ authority: input.authority, dataDir: input.dataDir })
   /** Non-throwing lookup for the resolver seams: an unknown or out-of-scope
    *  worktree is `undefined`; every other failure (corrupt state) surfaces. */
   const lookupWorktree = (worktreeId: string): WorktreeRecord | undefined => {

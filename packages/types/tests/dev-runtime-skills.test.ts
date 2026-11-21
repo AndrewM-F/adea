@@ -124,17 +124,46 @@ describe('skills manager contracts', () => {
     expect(() => decodeSkillPreview({ ...preview, commit: 'main' })).toThrow('commit')
     const plan = {
       planId: 'q',
+      action: 'install',
       previewId: 'p1',
+      source: { input: '/src', type: 'local' },
       scope: 'project',
       projectRoot: '/p',
-      harnesses: ['pi'],
-      writes: [{ path: '/p/.agents/skills/hello', kind: 'create' }],
-      conflicts: [],
-      reloadRequired: ['pi'],
+      harnesses: ['codex'],
+      alsoVisibleTo: ['pi'],
+      skills: [
+        {
+          name: 'hello',
+          targetPath: '/p/.agents/skills/hello',
+          digest,
+          hasScripts: false,
+          license: { status: 'unknown' },
+        },
+      ],
+      writes: [
+        { path: '/p/.agents/skills/hello', kind: 'create', skill: 'hello' },
+        { path: '/p/skills-lock.json', kind: 'create' },
+      ],
+      conflicts: [
+        {
+          path: '/p/.claude/skills/hello',
+          kind: 'modified',
+          reason: 'Changed on disk',
+          choices: ['keep-local', 'replace'],
+        },
+      ],
+      resolution: 'keep-local',
+      reloadRequired: ['codex', 'pi'],
+      warnings: ['hello has no license ADEA recognises'],
       expiresAt: 'x',
     }
     expect(decodeSkillPlan(plan)).toBe(plan)
     expect(() => decodeSkillPlan({ ...plan, harnesses: ['cursor'] })).toThrow('harnesses')
+    expect(decodeSkillPlan({ ...plan, action: 'adopt' }).action).toBe('adopt')
+    expect(() => decodeSkillPlan({ ...plan, action: 'overwrite' })).toThrow('action')
+    expect(() =>
+      decodeSkillPlan({ ...plan, conflicts: [{ ...plan.conflicts[0], choices: ['overwrite'] }] })
+    ).toThrow('choices')
     const receipt = {
       status: 'partial',
       written: ['/p/a'],
@@ -164,19 +193,59 @@ describe('skills manager contracts', () => {
     expect(() => body('dev.skills.search', { query: 'react', limit: 21 })).toThrow()
     expect(() =>
       body('dev.skills.plan', {
+        action: 'install',
         previewId: 'p',
         skills: [],
         harnesses: ['amp'],
         skillScope: 'global',
       })
     ).toThrow()
+    const install = {
+      action: 'install',
+      previewId: 'p',
+      skills: ['a'],
+      harnesses: ['pi'],
+      skillScope: 'global',
+    }
+    expect(() => body('dev.skills.plan', install)).not.toThrow()
+    // Nothing is defaulted: no action, no scope or an unknown conflict choice is refused.
+    expect(() => body('dev.skills.plan', { ...install, action: undefined })).toThrow()
+    expect(() => body('dev.skills.plan', { ...install, skillScope: undefined })).toThrow()
+    expect(() => body('dev.skills.plan', { ...install, onConflict: 'overwrite' })).toThrow()
     expect(() =>
       body('dev.skills.plan', {
-        previewId: 'p',
-        skills: ['a'],
+        action: 'remove',
+        entryIds: [digest],
+        harnesses: ['codex'],
+        skillScope: 'project',
+        projectRoot: '/p',
+      })
+    ).not.toThrow()
+    expect(() =>
+      body('dev.skills.plan', {
+        action: 'adopt',
+        entryIds: [digest],
         harnesses: ['pi'],
         skillScope: 'global',
       })
     ).not.toThrow()
+    expect(() =>
+      body('dev.skills.plan', {
+        action: 'adopt',
+        entryIds: [digest],
+        harnesses: ['cursor'],
+        skillScope: 'global',
+      })
+    ).toThrow()
+    expect(() =>
+      body('dev.skills.plan', {
+        action: 'update',
+        previewId: 'p',
+        entryIds: ['not-a-digest'],
+        harnesses: ['codex'],
+        skillScope: 'global',
+        onConflict: 'side-by-side',
+      })
+    ).toThrow()
   })
 })

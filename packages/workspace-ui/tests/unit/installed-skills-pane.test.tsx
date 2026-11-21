@@ -1,149 +1,444 @@
+// Plugins › Skills over a fake client: the needs-desktop state, Installed (ADEA then External,
+// badges, provenance, rescan, remove and adopt through the plan dialog), Browse (debounced search,
+// popularity apart from trust, preview, no harness chosen for the person) and the plan dialog's
+// conflict choice and receipt.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type {
+  SkillInventoryEntry,
+  SkillPlan,
+  SkillPlanRequest,
+  SkillPreview,
+  SkillReceipt,
+} from '@adea-ai/types/dev-runtime'
+import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 
 GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { default: SkillsPane } = await import('../../src/skills-pane')
+const { SKILL_SEARCH_DEBOUNCE_MS } = await import('../../src/skills-browse-pane')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-test('shows and rescans skills installed on this device', async () => {
-  let reads = 0
+const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms))
+const DIGEST = 'a'.repeat(64)
+
+const entry = (
+  overrides: Partial<SkillInventoryEntry> & { name: string }
+): SkillInventoryEntry => ({
+  id: overrides.name.padEnd(64, '0').slice(0, 64),
+  realPath: `/home/me/.agents/skills/${overrides.name}`,
+  linkPaths: [`/home/me/.agents/skills/${overrides.name}`],
+  scope: 'global',
+  digest: DIGEST,
+  state: 'tracked',
+  presence: {
+    onDisk: true,
+    managedByAdea: false,
+    visibleTo: ['pi', 'codex'],
+    loadedInSession: 'unknown',
+  },
+  conflictsWith: [],
+  warnings: [],
+  ...overrides,
+})
+
+const managed = entry({
+  name: 'review',
+  description: 'Review changes',
+  presence: {
+    onDisk: true,
+    managedByAdea: true,
+    visibleTo: ['pi', 'codex'],
+    loadedInSession: 'unknown',
+  },
+  managedHarnesses: ['codex', 'pi'],
+  provenance: {
+    source: 'acme/skills',
+    sourceType: 'github',
+    commit: 'c'.repeat(40),
+    recordedDigest: DIGEST,
+    recordedIn: '/home/me/.agents/.skill-lock.json',
+    license: { status: 'known', spdx: 'MIT' },
+  },
+})
+const external = entry({ name: 'deploy', state: 'modified' })
+
+const plan = (request: SkillPlanRequest, overrides: Partial<SkillPlan> = {}): SkillPlan => ({
+  planId: 'plan-1',
+  action: request.action,
+  scope: request.skillScope,
+  harnesses: request.harnesses,
+  alsoVisibleTo: [],
+  skills: [{ name: 'review', targetPath: '/home/me/.agents/skills/review', hasScripts: false }],
+  writes: [
+    {
+      path: '/home/me/.agents/skills/review',
+      kind: request.action === 'remove' ? 'delete' : 'create',
+    },
+    { path: '/home/me/.agents/.skill-lock.json', kind: 'replace' },
+  ],
+  conflicts: [],
+  reloadRequired: request.harnesses,
+  warnings: [],
+  expiresAt: '2026-11-20T10:10:00Z',
+  ...overrides,
+})
+
+const preview: SkillPreview = {
+  previewId: 'preview-1',
+  source: { input: 'acme/skills', type: 'github', url: 'https://github.com/acme/skills' },
+  commit: 'd'.repeat(40),
+  skills: [
+    {
+      name: 'review',
+      description: 'Review changes',
+      path: 'skills/review',
+      digest: DIGEST,
+      fileCount: 2,
+      hasScripts: true,
+      license: { status: 'unknown' },
+    },
+    {
+      name: 'lint',
+      path: 'skills/lint',
+      digest: 'b'.repeat(64),
+      fileCount: 1,
+      hasScripts: false,
+      license: { status: 'known', spdx: 'MIT' },
+    },
+  ],
+  duplicates: [],
+  warnings: [],
+  expiresAt: '2026-11-20T10:10:00Z',
+}
+
+function fakeClient(
+  options: {
+    entries?: SkillInventoryEntry[]
+    plan?: (request: SkillPlanRequest) => SkillPlan
+    search?: () => Promise<never>
+  } = {}
+) {
+  const calls = {
+    inventory: [] as { refresh?: boolean }[],
+    search: [] as string[],
+    preview: [] as string[],
+    plan: [] as SkillPlanRequest[],
+    apply: [] as string[],
+    cancel: [] as string[],
+  }
+  const receipt: SkillReceipt = {
+    status: 'applied',
+    written: [],
+    removed: ['/home/me/.agents/skills/review'],
+    lockWritten: true,
+    manifestWritten: true,
+    failures: [],
+  }
+  const client: SkillsClient = {
+    available: () => true,
+    inventory: async (input) => {
+      calls.inventory.push(input.refresh ? { refresh: true } : {})
+      return {
+        entries: options.entries ?? [external, managed],
+        scopes: input.scopes,
+        truncated: false,
+        warnings: [],
+        observedAt: '2026-11-20T10:00:00Z',
+      }
+    },
+    search: async (input) => {
+      calls.search.push(input.query)
+      if (options.search) return options.search()
+      return {
+        query: input.query,
+        provider: 'skills.sh',
+        cached: false,
+        observedAt: '2026-11-20T10:00:00Z',
+        results: [
+          {
+            id: 'acme/skills/review',
+            name: 'review',
+            source: 'acme/skills',
+            sourceKind: 'github',
+            installs: 1234,
+            url: 'https://github.com/acme/skills',
+          },
+        ],
+      }
+    },
+    preview: async (input) => {
+      calls.preview.push(input.source)
+      return preview
+    },
+    plan: async (request) => {
+      calls.plan.push(request)
+      return (options.plan ?? plan)(request)
+    },
+    apply: async (input) => {
+      calls.apply.push(input.planId)
+      return receipt
+    },
+    cancel: async (id) => {
+      calls.cancel.push(id)
+      return true
+    },
+  }
+  return { client, calls }
+}
+
+function mount(client: SkillsClient | undefined) {
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(
-    () => (
-      <SkillsPane
-        read={async () => {
-          reads += 1
-          return [
-            {
-              name: 'Review',
-              description: 'Review changes',
-              path: '/skills/review',
-              source: 'Agents',
-            },
-          ]
-        }}
-      />
-    ),
+    () => <SkillsPane {...(client ? { client: async () => client } : {})} />,
     root
   )
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  expect(root.textContent).toContain('Review changes')
-  ;(root.querySelector('[aria-label="Rescan installed skills"]') as HTMLButtonElement).click()
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  expect(reads).toBe(2)
-  dispose()
-  root.remove()
+  return {
+    root,
+    done: () => {
+      dispose()
+      root.remove()
+    },
+  }
+}
+
+const button = (scope: ParentNode, name: string) =>
+  [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+    (item) => item.getAttribute('aria-label') === name || item.textContent?.trim() === name
+  )
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+
+test('without a desktop runtime the tab asks for ADEA on the computer', async () => {
+  const { root, done } = mount(undefined)
+  await settle()
+  expect(root.querySelector('[data-skills-state="needs-desktop"]')?.textContent).toBe(
+    'Open ADEA on your computer to manage skills.'
+  )
+  done()
+  const off = mount({ ...fakeClient().client, available: () => false })
+  await settle()
+  expect(off.root.querySelector('[data-skills-state="needs-desktop"]')).not.toBeNull()
+  off.done()
 })
 
-const skill = (name: string, source: string, path = `/${source}/${name}`) => ({
-  name,
-  source,
-  path,
+test('Installed lists ADEA skills first, with badges, and rescans from disk', async () => {
+  const { client, calls } = fakeClient()
+  const { root, done } = mount(client)
+  await settle()
+  const tabs = [...root.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
+  expect(tabs).toEqual(['Installed', 'Browse'])
+  const groups = [...root.querySelectorAll<HTMLElement>('[data-skill-group]')]
+  expect(groups.map((group) => group.dataset.skillGroup)).toEqual(['managed', 'external'])
+  expect(groups[0]!.textContent).toContain('Managed')
+  expect(groups[1]!.textContent).toContain('External')
+  expect(groups[1]!.textContent).toContain('Modified')
+  expect(groups[0]!.textContent).toContain('Pi, Codex')
+  button(root, 'Rescan installed skills')!.click()
+  await settle()
+  expect(calls.inventory).toEqual([{}, { refresh: true }])
+  done()
 })
 
-test('groups skills as Global then by harness, listing each name once', async () => {
-  const { groupInstalledSkills } = await import('../../src/skills-pane')
-  const groups = groupInstalledSkills([
-    skill('review', 'Agents, Claude Code'),
-    skill('agents-sdk', 'Claude Code plugins', '/cache/1.0/agents-sdk'),
-    skill('agents-sdk', 'Claude Code plugins', '/cache/1.1/agents-sdk'),
-    skill('deploy', 'Claude Code'),
-    skill('lint', 'Codex'),
+test('an external skill is read-only; a managed one shows provenance and removes by plan', async () => {
+  const { client, calls } = fakeClient()
+  const { root, done } = mount(client)
+  await settle()
+  root.querySelector<HTMLButtonElement>('[data-skill-entry="deploy"]')!.click()
+  await settle()
+  const detail = root.querySelector('[data-skill-detail="deploy"]')!
+  expect(detail.textContent).toContain('Found on this computer. ADEA leaves it as it is.')
+  expect(button(detail, 'Remove')).toBeUndefined()
+  button(detail, 'Back to skills')!.click()
+  await settle()
+
+  root.querySelector<HTMLButtonElement>('[data-skill-entry="review"]')!.click()
+  await settle()
+  const mine = root.querySelector('[data-skill-detail="review"]')!
+  expect(mine.textContent).toContain('acme/skills')
+  expect(mine.textContent).toContain('cccccccccccc')
+  expect(mine.textContent).toContain('MIT')
+  button(mine, 'Remove')!.click()
+  await settle()
+  expect(calls.plan[0]).toMatchObject({
+    action: 'remove',
+    entryIds: [managed.id],
+    harnesses: ['codex', 'pi'],
+    skillScope: 'global',
+  })
+  const open = dialog()!
+  expect(open.textContent).toContain('Remove review')
+  expect(open.textContent).toContain('/home/me/.agents/.skill-lock.json')
+  expect(open.textContent).toContain('Restart Codex, Pi sessions to load the change.')
+  button(open, 'Remove')!.click()
+  await settle()
+  expect(calls.apply).toEqual(['plan-1'])
+  expect(dialog()!.textContent).toContain('Done.')
+  expect(calls.inventory.at(-1)).toEqual({ refresh: true })
+  button(dialog()!, 'Done')!.click()
+  await settle()
+  expect(dialog()).toBeNull()
+  done()
+})
+
+test('an external skill is adopted only through a plan the person confirms', async () => {
+  const invalid = entry({ name: 'broken', state: 'invalid' })
+  const { client, calls } = fakeClient({
+    entries: [external, invalid],
+    plan: (request) =>
+      plan(request, {
+        skills: [
+          {
+            name: 'deploy',
+            targetPath: external.realPath,
+            currentDigest: DIGEST,
+            hasScripts: false,
+          },
+        ],
+        writes: [{ path: '/data/dev-runtime/skills/managed.json', kind: 'create' }],
+        reloadRequired: [],
+      }),
+  })
+  const { root, done } = mount(client)
+  await settle()
+  root.querySelector<HTMLButtonElement>('[data-skill-entry="broken"]')!.click()
+  await settle()
+  expect(button(root.querySelector('[data-skill-detail="broken"]')!, 'Adopt')).toBeUndefined()
+  button(root, 'Back to skills')!.click()
+  await settle()
+
+  root.querySelector<HTMLButtonElement>('[data-skill-entry="deploy"]')!.click()
+  await settle()
+  const detail = root.querySelector('[data-skill-detail="deploy"]')!
+  button(detail, 'Adopt')!.click()
+  await settle()
+  expect(calls.plan).toEqual([
+    {
+      action: 'adopt',
+      entryIds: [external.id],
+      harnesses: ['pi', 'codex'],
+      skillScope: 'global',
+      operationId: expect.stringMatching(/^skills-plan-/),
+    },
   ])
-  expect(groups.map((group) => [group.title, group.skills.map((item) => item.name)])).toEqual([
-    ['Global', ['review']],
-    ['Claude Code', ['agents-sdk', 'deploy']],
-    ['Codex', ['lint']],
-  ])
+  expect(calls.apply).toEqual([])
+  const open = dialog()!
+  expect(open.textContent).toContain('Adopt deploy')
+  expect(open.textContent).toContain('/data/dev-runtime/skills/managed.json')
+  // Nothing changes on disk, so there is no license badge and no restart notice.
+  expect(open.textContent).not.toContain('license')
+  expect(open.textContent).not.toContain('Restart')
+  button(open, 'Adopt')!.click()
+  await settle()
+  expect(calls.apply).toEqual(['plan-1'])
+  expect(dialog()!.textContent).toContain('Done.')
+  button(dialog()!, 'Done')!.click()
+  await settle()
+  done()
 })
 
-test('Global is the first tab and the one shown; each harness is a tab with its mark', async () => {
-  const root = document.createElement('div')
-  document.body.append(root)
-  const dispose = render(
-    () => (
-      <SkillsPane
-        read={async () => [
-          { name: 'Review', path: '/a', source: 'Agents' },
-          { name: 'Plan', path: '/b', source: 'Codex' },
-          { name: 'Ship', path: '/c', source: 'Pi' },
-        ]}
-      />
-    ),
-    root
-  )
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  const tabs = [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
-  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
-    'Global, 1',
-    'Codex, 1',
-    'Pi, 1',
-  ])
-  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
-  expect(tabs[1]!.querySelector('[data-harness-mark="codex"]')).not.toBeNull()
-  expect(tabs[2]!.querySelector('[data-harness-mark="pi"]')).not.toBeNull()
-  expect(root.querySelector('[data-skill-group="Global"]')?.textContent).toContain('Review')
-  expect(root.textContent).not.toContain('Plan')
-  expect(root.querySelectorAll('[aria-label="Rescan installed skills"]')).toHaveLength(1)
-  dispose()
-  root.remove()
+test('Browse searches after a pause, previews, and leaves harnesses to the person', async () => {
+  const { client, calls } = fakeClient()
+  const { root, done } = mount(client)
+  await settle()
+  ;[...root.querySelectorAll<HTMLElement>('[role="tab"]')].at(1)!.click()
+  await settle()
+  const search = root.querySelector<HTMLInputElement>('[aria-label="Search skills"]')!
+  for (const text of ['r', 're', 'rev']) {
+    search.value = text
+    search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+  await settle(SKILL_SEARCH_DEBOUNCE_MS + 30)
+  expect(calls.search).toEqual(['rev'])
+  const hit = root.querySelector('[data-skill-hit="review"]')!
+  expect(hit.textContent).toContain('acme/skills')
+  expect(hit.textContent).toContain('1.2k installs')
+  button(hit, 'Preview review')!.click()
+  await settle()
+  expect(calls.preview).toEqual(['acme/skills'])
+  const view = root.querySelector('[data-skill-preview]')!
+  expect(view.textContent).toContain('Not reviewed by ADEA.')
+  expect(view.textContent).toContain('Unknown license')
+  expect(view.textContent).toContain('Scripts')
+  const harnesses = view.querySelector('[aria-label="Harnesses"]')!
+  expect(
+    [...harnesses.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].some(
+      (box) => box.checked
+    )
+  ).toBe(false)
+  const review = button(view, 'Review install')!
+  expect(review.disabled).toBe(true)
+  harnesses.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+  await settle()
+  expect(review.disabled).toBe(false)
+  review.click()
+  await settle()
+  expect(calls.plan[0]).toMatchObject({
+    action: 'install',
+    previewId: 'preview-1',
+    skills: ['review'],
+    harnesses: ['pi'],
+    skillScope: 'global',
+  })
+  button(dialog()!, 'Cancel')!.click()
+  await settle()
+  done()
 })
 
-test('Global stays the first tab when only harness folders hold skills', async () => {
-  const root = document.createElement('div')
-  document.body.append(root)
-  const dispose = render(
-    () => <SkillsPane read={async () => [{ name: 'Plan', path: '/b', source: 'Codex' }]} />,
-    root
-  )
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  const tabs = [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
-  expect(tabs.map((tab) => tab.dataset.skillTab)).toEqual(['Global', 'Codex'])
-  expect(root.textContent).toContain('No skills shared by every harness.')
-  dispose()
-  root.remove()
+test('a rate-limited search says when to try again', async () => {
+  const { client } = fakeClient({
+    search: () =>
+      Promise.reject(
+        Object.assign(new Error('slow'), { code: 'rate-limited', retryAfterMs: 4200 })
+      ),
+  })
+  const { root, done } = mount(client)
+  await settle()
+  ;[...root.querySelectorAll<HTMLElement>('[role="tab"]')].at(1)!.click()
+  await settle()
+  const search = root.querySelector<HTMLInputElement>('[aria-label="Search skills"]')!
+  search.value = 'review'
+  search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle(SKILL_SEARCH_DEBOUNCE_MS + 30)
+  expect(root.textContent).toContain('Too many searches. Try again in 5 s.')
+  done()
 })
 
-test('skills are cards in a two-column grid; a card opens the skill in full', async () => {
-  const description = 'Review changes. '.repeat(40).trim()
-  const root = document.createElement('div')
-  document.body.append(root)
-  const dispose = render(
-    () => (
-      <SkillsPane
-        read={async () => [
-          { name: 'Review', description, path: '/skills/review/SKILL.md', source: 'Agents' },
-          { name: 'Plan', path: '/skills/plan/SKILL.md', source: 'Agents' },
-        ]}
-      />
-    ),
-    root
-  )
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  const grid = root.querySelector('[role="list"]')!
-  expect(grid.className).toContain('md:grid-cols-2')
-  const cards = [...root.querySelectorAll<HTMLButtonElement>('[data-skill-card]')]
-  expect(cards.map((card) => card.dataset.skillCard)).toEqual(['Plan', 'Review'])
-  expect(cards[1]!.querySelector('.line-clamp-2')?.textContent).toBe(description)
-  cards[1]!.click()
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  const detail = root.querySelector('[data-skill-detail="Review"]')!
-  expect(detail.textContent).toContain(description)
-  expect(detail.textContent).toContain('/skills/review/SKILL.md')
-  expect(detail.textContent).toContain('From Agents')
-  expect(root.querySelector('[role="tab"]')).toBeNull()
-  const back = [...detail.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('Back to skills')
-  )!
-  back.click()
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  expect(root.querySelector('[data-skill-detail]')).toBeNull()
-  expect(root.querySelectorAll('[data-skill-card]')).toHaveLength(2)
-  dispose()
-  root.remove()
+test('a modified skill blocks Apply until a choice re-plans with it', async () => {
+  const { client, calls } = fakeClient({
+    plan: (request) =>
+      plan(request, {
+        conflicts: [
+          {
+            path: '/home/me/.agents/skills/review',
+            kind: 'modified',
+            reason: 'Changed on disk since ADEA installed it',
+            choices: ['keep-local', 'replace', 'side-by-side'],
+          },
+        ],
+        ...(request.onConflict ? { resolution: request.onConflict } : {}),
+      }),
+  })
+  const { root, done } = mount(client)
+  await settle()
+  root.querySelector<HTMLButtonElement>('[data-skill-entry="review"]')!.click()
+  await settle()
+  button(root.querySelector('[data-skill-detail="review"]')!, 'Update')!.click()
+  await settle()
+  expect(calls.plan[0]).toMatchObject({ action: 'update', previewId: 'preview-1' })
+  const open = dialog()!
+  expect(open.textContent).toContain('Changed on disk since ADEA installed it')
+  expect(button(open, 'Apply')!.disabled).toBe(true)
+  const choices = [...open.querySelectorAll<HTMLElement>('[role="radio"]')]
+  expect(choices).toHaveLength(3)
+  choices[2]!.click()
+  await settle()
+  expect(calls.plan.at(-1)?.onConflict).toBe('side-by-side')
+  expect(button(dialog()!, 'Apply')!.disabled).toBe(false)
+  button(dialog()!, 'Cancel')!.click()
+  await settle()
+  done()
 })

@@ -14,6 +14,7 @@ import {
   type SkillInventoryEntry,
   type SkillInventorySnapshot,
   type SkillProvenance,
+  type SkillHarness,
   type SkillScope,
   type SkillState,
   type SkillVisibility,
@@ -64,8 +65,10 @@ export type SkillInventoryInput = Readonly<{
   env?: Readonly<Record<string, string | undefined>>
   rules?: readonly SkillPathRule[]
   limits?: Partial<SkillInventoryLimits>
-  /** Whether ADEA's manifest owns this folder at this digest (#276); nothing is managed yet. */
+  /** Whether ADEA's manifest owns this folder (#276). */
   managed?: (realPath: string, digest: string | undefined) => boolean
+  /** The harnesses ADEA installed a managed folder for. */
+  managedHarnesses?: (realPath: string) => readonly SkillHarness[] | undefined
   /** What running harness sessions have loaded; `unknown` unless the caller can tell. */
   sessionLoad?: (
     id: string,
@@ -427,6 +430,10 @@ export async function inventorySkills(input: SkillInventoryInput): Promise<Skill
     }
   }
 
+  const managedFor = (realPath: string) => {
+    const harnesses = input.managedHarnesses?.(realPath)
+    return harnesses && harnesses.length > 0 ? { managedHarnesses: [...harnesses] } : {}
+  }
   const entries: SkillInventoryEntry[] = drafts.map((draft) => {
     const { sighting } = draft
     return {
@@ -446,6 +453,7 @@ export async function inventorySkills(input: SkillInventoryInput): Promise<Skill
         loadedInSession: input.sessionLoad?.(draft.id, draft.digest) ?? 'unknown',
       },
       ...(draft.provenance ? { provenance: draft.provenance } : {}),
+      ...managedFor(sighting.realPath),
       conflictsWith: conflicts.get(draft.id) ?? [],
       warnings: draft.warnings,
     }

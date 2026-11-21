@@ -10419,11 +10419,59 @@ All of these are local reads under `dev.harness.read` with no account behind the
   AGPL, non-commercial and similar terms). Previews expire after 10 minutes and their folders are
   removed. A failed search never blocks a preview.
 - `dev.skills.cancel { operationId }` aborts a search or preview started with that id.
-- `dev.skills.plan` and `dev.skills.apply` (`dev.harness.manage`) are declared with their
-  `SkillPlan` and `SkillReceipt` contracts and land with #276; until then the channel answers that
-  no provider is registered. Errors map to channel codes with the skills code in
-  `remediation.action` (`rate-limited` carries `retryAfterMs`), and messages are redacted of URL
-  credentials and tokens.
+- Errors map to channel codes with the skills code in `remediation.action` (`rate-limited`
+  carries `retryAfterMs`), and messages are redacted of URL credentials and tokens.
+
+### Skills manager: plan, apply and recovery
+
+`dev.skills.plan` and `dev.skills.apply` (`dev.harness.manage`) change skill folders, and only
+through a plan the person has seen. `skills/register.ts` registers them when the runtime has a data
+folder; `skills/lifecycle.ts` implements both.
+
+- `dev.skills.plan { action, previewId?, skills?, entryIds?, harnesses, skillScope, projectRoot?,
+  onConflict?, operationId? }` writes nothing in a harness folder. `install` and `update` stage the
+  previewed skills with the upstream installer in strict mode (copy, no upstream lock, duplicate
+  names and symlinks refused) into a private staging folder, then `skills/stage.ts` re-reads every
+  staged file: links, special files, unsafe names, more than 512 files or 8 MiB, or a missing or
+  mismatched `SKILL.md` refuse the plan with `unsafe-path`, and the staged digest must equal the
+  preview's. `skills/targets.ts` resolves where the folder lands: Pi and Codex together share
+  `.agents/skills`; Pi alone uses `~/.pi/agent/skills` (`.pi/skills` in a project); Codex alone
+  uses `$CODEX_HOME/skills` (`.agents/skills` in a project, which Pi also reads); Claude Code gets
+  a link in `$CLAUDE_CONFIG_DIR/skills` (`.claude/skills`). The plan lists every folder, link and
+  lock file it will create, replace or remove, the harnesses that will see the change
+  (`alsoVisibleTo`) and the ones to restart (`reloadRequired`).
+- Conflicts are never resolved silently. A folder ADEA did not install is `external` and has no
+  choice: ADEA does not touch it. A managed folder whose digest no longer matches ADEA's record is
+  `modified`, with `keep-local`, `replace` or (on update) `side-by-side`, which installs the new
+  version beside it as `<name>-<commit7>`; the plan is blocked until `onConflict` names one. Update
+  and removal only act on skills ADEA's manifest owns and never widen the harnesses a skill was
+  installed for; removal can narrow them, and keeps a shared folder another link still uses.
+- `dev.skills.apply { planId, operationId? }` re-checks every target and lock file against the
+  plan first (`stale-plan` when anything moved) and runs one apply at a time. Each step is
+  journaled to `<data>/dev-runtime/skills/journal/<planId>.jsonl` before it happens: new folders
+  are written beside the target and renamed into place, replaced ones are kept as
+  `.adea-old-<id>` until the commit. ADEA's ownership manifest
+  (`<data>/dev-runtime/skills/managed.json`) is written, then the upstream lock files
+  (`skills-lock.json` v2 in the project, `.skill-lock.json` v3 globally) under their `.lock`
+  mutex, keeping every other entry. Any failure or cancel rolls every step back and
+  the receipt says `rolled-back`; a rollback only removes a folder whose digest is the one it
+  wrote. On start the runtime replays any journal left by a crash: it finishes a committed apply
+  or rolls back one that was not. Plans and staging folders expire after 10 minutes.
+- `adopt` takes `entryIds` of skills ADEA did not install and records each in the manifest as it
+  is: its folder, the digest on disk and, when a lock entry vouches for those bytes, the lock's
+  source; otherwise the folder itself is the source. It writes nothing in a harness folder, so the
+  plan lists only the manifest file and asks for no restart. The harnesses must be ones that read
+  the folder now. A managed or invalid folder is a conflict with no choice. Apply checks the digest
+  again first (`stale-plan` when the bytes changed). From then on the skill is managed: update and
+  removal work as for an install, and removal keeps the folder while a link ADEA did not make
+  still points at it.
+- Inventory entries owned by the manifest carry `managedHarnesses`, the harnesses an update keeps.
+
+Plugins › Skills (`packages/workspace-ui/src/skills-pane.tsx`) always shows the tab. Over
+`createSkillsClient` (`@adea-ai/dev-view/skills-client`) it offers Installed and Browse for the
+Global or a Project scope; without a desktop runtime it says ADEA must be open on the computer.
+`dev.skills.installed` stays for callers of the earlier read. An external skill's detail offers
+Adopt, which opens the same plan dialog.
 
 ### GitButler: one checkout, a branch per session
 

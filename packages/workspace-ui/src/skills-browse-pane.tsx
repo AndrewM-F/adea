@@ -1,0 +1,356 @@
+// Browse: search the skills directory or name a source, preview exactly what it holds, then pick
+// skills and harnesses for the plan. Popularity is shown as it is reported and never as trust;
+// license, scripts and digest come from the preview, which pins the source.
+import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
+import type {
+  SkillHarness,
+  SkillPlanRequest,
+  SkillPreview,
+  SkillSearchHit,
+} from '@adea-ai/types/dev-runtime'
+import { ArrowLeft } from '@lucide/solid'
+import { For, Show, createSignal, onCleanup } from 'solid-js'
+
+import {
+  MANAGED_SKILL_HARNESSES,
+  SKILL_HARNESS_LABELS,
+  licenseLabel,
+  popularityLabel,
+  shortDigest,
+  skillsErrorCopy,
+} from './skills-model'
+import type { SkillsTarget } from './skills-pane'
+import { createSkillsResource } from './skills-resource'
+
+type Failure = { code?: string; retryAfterMs?: number }
+const failureOf = (error: unknown): Failure =>
+  typeof error === 'object' && error !== null ? (error as Failure) : {}
+
+/** Search waits this long after the last keystroke. */
+export const SKILL_SEARCH_DEBOUNCE_MS = 300
+const MIN_QUERY = 2
+
+let operations = 0
+const operationId = (kind: string) => `skills-${kind}-${Date.now()}-${(operations += 1)}`
+
+const toggle = <T,>(list: T[], item: T) =>
+  list.includes(item) ? list.filter((value) => value !== item) : [...list, item]
+
+const FailureAlert = (props: { failure: Failure }) => (
+  <Alert variant={props.failure.code === 'cancelled' ? 'default' : 'destructive'}>
+    <AlertDescription>
+      {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
+    </AlertDescription>
+  </Alert>
+)
+
+function HitRow(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () => void }) {
+  return (
+    <li class="flex min-w-0 items-center gap-2" data-skill-hit={props.hit.name}>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <strong class="min-w-0 truncate">{props.hit.name}</strong>
+        <span class="min-w-0 truncate text-xs text-muted-foreground">{props.hit.source}</span>
+      </div>
+      <Show when={popularityLabel(props.hit)}>
+        {(label) => <span class="shrink-0 text-xs text-muted-foreground">{label()}</span>}
+      </Show>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`Preview ${props.hit.name}`}
+        disabled={props.disabled}
+        onClick={() => props.onPreview()}
+      >
+        Preview
+      </Button>
+    </li>
+  )
+}
+
+function PreviewView(props: {
+  preview: SkillPreview
+  picked?: string
+  target?: SkillsTarget
+  onBack: () => void
+  onPlan: (request: SkillPlanRequest) => void
+}) {
+  const [skills, setSkills] = createSignal<string[]>(
+    props.preview.skills.some((skill) => skill.name === props.picked)
+      ? [props.picked!]
+      : props.preview.skills.length === 1
+        ? [props.preview.skills[0]!.name]
+        : []
+  )
+  // No harness is chosen for the person.
+  const [harnesses, setHarnesses] = createSignal<SkillHarness[]>([])
+  const ready = () => skills().length > 0 && harnesses().length > 0 && !!props.target
+  const source = () => props.preview.source
+  return (
+    <div class="flex min-w-0 flex-col gap-3" data-skill-preview={props.preview.previewId}>
+      <div>
+        <Button
+          ref={(button) => queueMicrotask(() => button.focus())}
+          variant="ghost"
+          size="sm"
+          onClick={() => props.onBack()}
+        >
+          <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+          Back to results
+        </Button>
+      </div>
+      <div class="flex min-w-0 flex-col gap-1">
+        <strong class="min-w-0 break-all">{source().url}</strong>
+        <span class="text-xs text-muted-foreground">
+          {props.preview.commit
+            ? `Commit ${props.preview.commit.slice(0, 12)}`
+            : 'Local folder, pinned by digest'}
+        </span>
+      </div>
+      <Alert variant="warning">
+        <AlertDescription>
+          Not reviewed by ADEA. Read a skill before you install it.
+        </AlertDescription>
+      </Alert>
+      <div role="group" aria-label="Skills" class="flex min-w-0 flex-col gap-2">
+        <Show
+          when={props.preview.skills.length > 0}
+          fallback={<EmptyDescription role="status">No skills in this source.</EmptyDescription>}
+        >
+          <For each={props.preview.skills}>
+            {(skill) => (
+              <div class="flex min-w-0 flex-col gap-1" data-preview-skill={skill.name}>
+                <Checkbox
+                  label={skill.name}
+                  description={skill.description}
+                  checked={skills().includes(skill.name)}
+                  onChange={() => setSkills((current) => toggle(current, skill.name))}
+                />
+                <div class="flex flex-wrap gap-1.5">
+                  <Badge
+                    variant={skill.license.status === 'known' ? 'secondary' : 'warning'}
+                    size="sm"
+                  >
+                    {licenseLabel(skill.license)}
+                  </Badge>
+                  <Show when={skill.hasScripts}>
+                    <Badge variant="warning" size="sm">
+                      Scripts
+                    </Badge>
+                  </Show>
+                  <Badge variant="secondary" size="sm" title={skill.digest}>
+                    {shortDigest(skill.digest)}
+                  </Badge>
+                </div>
+              </div>
+            )}
+          </For>
+        </Show>
+      </div>
+      <Show when={props.preview.duplicates.length > 0 || props.preview.warnings.length > 0}>
+        <ul aria-label="Warnings" class="flex flex-col gap-1 text-sm text-muted-foreground">
+          <For each={props.preview.duplicates}>
+            {(duplicate) => <li>{`${duplicate.name} appears more than once.`}</li>}
+          </For>
+          <For each={props.preview.warnings}>{(warning) => <li>{warning}</li>}</For>
+        </ul>
+      </Show>
+      <div role="group" aria-label="Harnesses" class="flex flex-wrap gap-3">
+        <For each={MANAGED_SKILL_HARNESSES}>
+          {(harness) => (
+            <Checkbox
+              label={SKILL_HARNESS_LABELS[harness]}
+              checked={harnesses().includes(harness)}
+              onChange={() => setHarnesses((current) => toggle(current, harness))}
+            />
+          )}
+        </For>
+      </div>
+      <Show when={!props.target}>
+        <p class="text-sm text-muted-foreground">Choose a project folder.</p>
+      </Show>
+      <div>
+        <Button
+          type="button"
+          disabled={!ready()}
+          onClick={() =>
+            props.onPlan({
+              action: 'install',
+              previewId: props.preview.previewId,
+              skills: skills(),
+              harnesses: harnesses(),
+              skillScope: props.target!.scope,
+              ...(props.target!.projectRoot ? { projectRoot: props.target!.projectRoot } : {}),
+            })
+          }
+        >
+          Review install
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export default function SkillsBrowsePane(props: {
+  client: SkillsClient
+  target?: SkillsTarget
+  onPlan: (request: SkillPlanRequest) => void
+}) {
+  const [query, setQuery] = createSignal('')
+  const [settled, setSettled] = createSignal('')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let searching: string | undefined
+  const cancel = (id: string | undefined) => {
+    if (id) void props.client.cancel(id).catch(() => {})
+  }
+  const type = (value: string) => {
+    setQuery(value)
+    clearTimeout(timer)
+    timer = setTimeout(() => setSettled(value.trim()), SKILL_SEARCH_DEBOUNCE_MS)
+  }
+  const [results] = createSkillsResource(
+    () => (settled().length >= MIN_QUERY ? settled() : undefined),
+    async (text) => {
+      cancel(searching)
+      const id = operationId('search')
+      searching = id
+      try {
+        return await props.client.search({ query: text, operationId: id })
+      } finally {
+        if (searching === id) searching = undefined
+      }
+    }
+  )
+
+  const [source, setSource] = createSignal('')
+  const [previewing, setPreviewing] = createSignal<string>()
+  const [preview, setPreview] = createSignal<{ preview: SkillPreview; picked?: string }>()
+  const [previewFailure, setPreviewFailure] = createSignal<Failure>()
+  const openPreview = async (input: string, picked?: string) => {
+    cancel(previewing())
+    const id = operationId('preview')
+    setPreviewing(id)
+    setPreviewFailure(undefined)
+    try {
+      const loaded = await props.client.preview({ source: input, operationId: id })
+      if (previewing() === id) setPreview({ preview: loaded, ...(picked ? { picked } : {}) })
+    } catch (error) {
+      if (previewing() === id) setPreviewFailure(failureOf(error))
+    } finally {
+      if (previewing() === id) setPreviewing(undefined)
+    }
+  }
+  onCleanup(() => {
+    clearTimeout(timer)
+    cancel(searching)
+    cancel(previewing())
+  })
+
+  return (
+    <div class="flex min-w-0 flex-col gap-3" data-skills-browse>
+      <Show
+        when={preview()}
+        fallback={
+          <>
+            <Input
+              type="search"
+              aria-label="Search skills"
+              placeholder="Search skills"
+              value={query()}
+              onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+                type(event.currentTarget.value)
+              }
+            />
+            <form
+              class="flex min-w-0 gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (source().trim()) void openPreview(source().trim())
+              }}
+            >
+              <Input
+                class="min-w-0 flex-1"
+                aria-label="Source"
+                placeholder="owner/repo, URL or folder"
+                value={source()}
+                onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+                  setSource(event.currentTarget.value)
+                }
+              />
+              <Button type="submit" variant="outline" disabled={!source().trim() || !!previewing()}>
+                Preview
+              </Button>
+            </form>
+            <Show when={previewing()}>
+              <div class="flex items-center gap-2">
+                <EmptyDescription role="status">Reading source…</EmptyDescription>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    cancel(previewing())
+                    setPreviewing(undefined)
+                    setPreviewFailure({ code: 'cancelled' })
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </Show>
+            <Show when={previewFailure()}>{(failure) => <FailureAlert failure={failure()} />}</Show>
+            <Show when={settled().length >= MIN_QUERY}>
+              <Show
+                when={!results.error}
+                fallback={<FailureAlert failure={failureOf(results.error)} />}
+              >
+                <Show
+                  when={!results.loading}
+                  fallback={<EmptyDescription role="status">Searching…</EmptyDescription>}
+                >
+                  <Show
+                    when={(results()?.results.length ?? 0) > 0}
+                    fallback={<EmptyDescription role="status">No skills found.</EmptyDescription>}
+                  >
+                    <ul aria-label="Results" class="flex min-w-0 flex-col gap-2">
+                      <For each={results()!.results}>
+                        {(hit) => (
+                          <HitRow
+                            hit={hit}
+                            disabled={!!previewing()}
+                            onPreview={() =>
+                              void openPreview(
+                                hit.sourceKind === 'github' ? hit.source : hit.url,
+                                hit.name
+                              )
+                            }
+                          />
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                </Show>
+              </Show>
+            </Show>
+          </>
+        }
+      >
+        {(current) => (
+          <PreviewView
+            preview={current().preview}
+            {...(current().picked ? { picked: current().picked } : {})}
+            {...(props.target ? { target: props.target } : {})}
+            onBack={() => setPreview(undefined)}
+            onPlan={props.onPlan}
+          />
+        )}
+      </Show>
+    </div>
+  )
+}
