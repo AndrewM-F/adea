@@ -950,8 +950,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       .filter((item) => item.side === side)
       .toSorted((first, second) => first.order - second.order)
 
-  // A caller that has just changed focus mode passes it: the store's change reaches `focusMode`
-  // only at the next flush, so reading it here would save the value from before the toggle.
   const schedulePreferences = (state = layout(), focus = focusMode()) => {
     const expected = selectedCanonicalBinding()
     utilityOwner.updateLayoutPreferences(
@@ -1513,7 +1511,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         toggleFocusMode: () => {
           const next = !focusMode()
           workspaceStore.getState().setDevFocusMode(next)
-          schedulePreferences(layout(), next)
+          // Persist the value this gesture chose. The store write lands on the
+          // next flush, so reading focusMode() here would save the previous one.
+          schedulePreferences(undefined, next)
           setAnnouncement(next ? 'Focus mode enabled' : 'Focus mode disabled')
         },
         moveFocusedPane: ({ step, direction }) => {
@@ -2137,7 +2137,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           </header>
         }
       >
-        {(mount) => <Portal mount={mount()}>{devPaneActions()}</Portal>}
+        {(mount) => (
+          <Portal mount={mount()}>
+            <div class="workspace-topbar__view-actions-group">{devPaneActions()}</div>
+          </Portal>
+        )}
       </Show>
       {/* The right utility collapse action stays in the trailing global slot;
           direct hosts keep a local fallback for the runtime integration harness. */}

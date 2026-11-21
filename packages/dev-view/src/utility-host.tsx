@@ -195,7 +195,7 @@ export function SharedDevUtilityHost(props: {
       aria-label="Shared developer utilities"
     >
       <SideRail collapsed aria-label="Right utility panes">
-        <SideRailContent>
+        <SideRailContent tabindex="0">
           <SideRailSection label="Utilities">
             <For each={paneItems()}>
               {(item) => {

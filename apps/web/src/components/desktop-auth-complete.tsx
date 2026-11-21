@@ -28,10 +28,22 @@ export function DesktopAuthComplete() {
     }
   }
 
-  function openDesktopApp() {
+  function openDesktopApp(completed: CompletionStatus = 'opened') {
     if (!callbackUrl) return
     window.location.assign(callbackUrl)
-    setStatus('opened')
+    setStatus(completed)
+  }
+
+  // Handing an `adea://` URL to the system browser aborts the page's own
+  // navigation. Doing that while the document is still loading stops the load
+  // event from ever firing, so the handoff waits until the page has loaded.
+  function openDesktopAppWhenLoaded(completed: CompletionStatus = 'opened') {
+    const open = () => openDesktopApp(completed)
+    if (typeof document === 'undefined' || document.readyState === 'complete') {
+      open()
+      return
+    }
+    window.addEventListener('load', open, { once: true })
   }
 
   // Client-only: the callback fragment, the history cleanup, and the
@@ -60,12 +72,12 @@ export function DesktopAuthComplete() {
       return
     }
     if (new URL(callbackUrl).searchParams.get('error') === 'early_access') {
-      openDesktopApp()
+      openDesktopAppWhenLoaded('early_access')
       setStatus('early_access')
       return
     }
     setReturnLink(callbackUrl)
-    openDesktopApp()
+    openDesktopAppWhenLoaded()
   })
 
   return (
@@ -125,7 +137,7 @@ export function DesktopAuthComplete() {
           ADEA {status() === 'opening' ? 'is opening' : 'has been opened'}. You can close this tab
           and continue in the desktop app.
         </p>
-        <Button variant="outline" type="button" onClick={openDesktopApp}>
+        <Button variant="outline" type="button" onClick={() => openDesktopApp()}>
           Open ADEA
           <ExternalLink aria-hidden="true" />
         </Button>
