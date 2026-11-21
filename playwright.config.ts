@@ -121,6 +121,10 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     ...devices['Desktop Chrome'],
+    // Run the full Chromium instead of its headless shell. The shell leaves out
+    // browser-client binders such as on-device speech recognition, and the web
+    // voice client's availability probe then terminates the renderer.
+    channel: 'chromium',
     baseURL,
     headless,
     navigationTimeout: 120_000,
