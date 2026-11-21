@@ -23,7 +23,11 @@ export default async function warmDevServer(config: FullConfig): Promise<void> {
   if (!baseURL) return
   assertE2eDatabaseReady(config.webServer?.env?.DATABASE_URL ?? process.env.DATABASE_URL)
   const started = Date.now()
-  const browser = await chromium.launch()
+  // Launch the browser the tests will: the headless shell lacks some of Chrome's
+  // browser-client binders, and warming it can terminate the renderer mid-walk.
+  const browser = await chromium.launch(
+    project?.use.channel ? { channel: project.use.channel } : {}
+  )
   try {
     const page = await browser.newPage({ baseURL })
     await page.goto('/')
