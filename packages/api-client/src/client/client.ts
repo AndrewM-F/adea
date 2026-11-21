@@ -2000,10 +2000,20 @@ export class AgentHqApiClient {
   }
 
   protected async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const signal = init.signal
+    throwIfAborted(signal)
     const response = await this.send(path, init)
+    // A transport may resolve a raced response after cancellation arrived; the
+    // caller's cancellation still wins over that answer.
+    throwIfAborted(signal)
     if (!response.ok) throw await this.failure(response)
     return (await response.json()) as T
   }
+}
+
+function throwIfAborted(signal: AbortSignal | null | undefined): void {
+  if (signal?.aborted)
+    throw signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
 }
 
 function controlPlanePath(workspaceId: string, path: string) {

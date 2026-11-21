@@ -113,6 +113,22 @@ function pinOptions(
   ]
 }
 
+function sameDraft(left: ChatDraftValue, right: ChatDraftValue): boolean {
+  return (
+    left.text === right.text &&
+    left.blocks.length === right.blocks.length &&
+    left.blocks.every((block, index) => {
+      const other = right.blocks[index]
+      return (
+        other?.id === block.id &&
+        other.seq === block.seq &&
+        other.lines === block.lines &&
+        other.content === block.content
+      )
+    })
+  )
+}
+
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   // The draft and mode start from the props as they are now; the effects below follow them.
   // The draft is a current signal: JSX reads the committed draft, while a handler (Send, Steer,
@@ -205,17 +221,27 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   })
   const currentDraftKey = () =>
     `${chatDraftScopeKey(props.conversation.scope)}:${props.conversation.runtimeSessionId}:${props.conversation.generation}`
+  let observedDraftKey: string | undefined
+  let observedExternalDraft: ChatDraftValue | undefined
   createEffect(
-    () => {
-      void currentDraftKey()
-      void props.draftRevision
-      return normalizeChatDraft({
+    () => ({
+      key: currentDraftKey(),
+      draft: normalizeChatDraft({
         text: props.conversation.draft,
         blocks: props.conversation.draftBlocks,
-      })
-    },
-    (next) => {
-      setDraft(next)
+      }),
+    }),
+    ({ key, draft: hostDraft }) => {
+      const keyChanged = key !== observedDraftKey
+      // A host write can land a flush after the local edit that caused it. Only
+      // the host's value (or a new session generation) replaces the local draft,
+      // never a stale copy of the same value the composer already has.
+      const externalChanged =
+        observedExternalDraft === undefined || !sameDraft(observedExternalDraft, hostDraft)
+      observedDraftKey = key
+      if (!keyChanged && !externalChanged) return
+      observedExternalDraft = hostDraft
+      setDraft(hostDraft)
     }
   )
   let observedDecisionEpoch: number | undefined
