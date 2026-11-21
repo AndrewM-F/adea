@@ -884,6 +884,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   )
 }
 
+// Every search key the address carries, including ones the router does not validate.
+const urlSearch = () =>
+  Object.fromEntries(new URLSearchParams(window.location.search)) as WorkspaceSearch
+
 function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const workspaceList = useWorkspaceListQuery(props.client)
   // The Home that lives only on this device keeps its look on the device: the listed copy
@@ -1297,14 +1301,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // typed seam instead of restating the generated search schema.
   // An updater, so a patch lands on the latest search: two writes in one tick (the scene and a
   // deep link's strip) would otherwise each restore the other's old value, without end.
-  const applySearch = (patch: Partial<WorkspaceSearch>) =>
-    void navigate({
-      search: ((previous: WorkspaceSearch) => ({ ...previous, ...patch })) as never,
-      // Carry the hash through: a search update must not drop a deep link such
-      // as `#settings/privacy-data` while the dialog it opened is mounting.
-      hash: window.location.hash.replace(/^#/, ''),
-      replace: true,
-    })
+  // The router keeps only the search keys its destination route validates; an
+  // unserialised key such as `app` can therefore be missing from the updater's
+  // previous value even while the address still carries it. Merge the address
+  // too, and run the writes in order so two patches in one tick both land.
+  let searchNavigation: Promise<unknown> = Promise.resolve()
+  const applySearch = (patch: Partial<WorkspaceSearch>) => {
+    searchNavigation = searchNavigation
+      .catch(() => undefined)
+      .then(() =>
+        navigate({
+          search: { ...urlSearch(), ...(search() as WorkspaceSearch), ...patch } as never,
+          // Carry the hash through: a search update must not drop a deep link such
+          // as `#settings/privacy-data` while the dialog it opened is mounting.
+          hash: window.location.hash.replace(/^#/, ''),
+          replace: true,
+        })
+      )
+    return searchNavigation
+  }
   const setViewParam = (nextView: WorkspaceView) => applySearch({ view: nextView })
   const setScene = (nextScene: 'home' | 'work') => applySearch({ scene: nextScene })
 

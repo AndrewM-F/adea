@@ -7,6 +7,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  flush,
   Loading,
   onCleanup,
   onSettled,
@@ -163,6 +164,24 @@ export function DesktopWorkspaceEntry(props: {
   const [session, setSession] = createSignal<DesktopSession | undefined>()
   const [nativeInventoryAuthorizationContext, setNativeInventoryAuthorizationContext] =
     createSignal<string | undefined>()
+  // Lives with the Entry rather than the keyed resource view: a provider retired
+  // by a rotation must still see the generation that replaced it.
+  const nativeInventoryContext = createMemo(
+    (
+      previous: { identity: string; admission: string | undefined; generation: number } | undefined
+    ) => {
+      const identity = JSON.stringify([
+        session()?.sessionId ?? null,
+        workspaceState() ? (workspaceState()!.userId ?? null) : undefined,
+      ])
+      const admission = nativeInventoryAuthorizationContext()
+      if (previous && previous.identity === identity && previous.admission === admission)
+        return previous
+      // A retired provider cannot revive if the same identity returns, or a
+      // bootstrap replaces its signed binding without changing that identity.
+      return { identity, admission, generation: (previous?.generation ?? 0) + 1 }
+    }
+  )
   const [appVersion, setAppVersion] = createSignal('0.0.0')
   const [updatesOpen, setUpdatesOpen] = createSignal(false)
   // Set when Settings › Delete account finds the account gone and this app signs out.
@@ -305,6 +324,9 @@ export function DesktopWorkspaceEntry(props: {
         identityEpoch += 1
         clientRef = undefined
         setWorkspaceState(null)
+        // Dispose the retired principal-bound view before the replacement session
+        // is visible to the client factory.
+        flush()
       },
       setSession,
     })
@@ -631,6 +653,7 @@ export function DesktopWorkspaceEntry(props: {
                 roomDesigner={props.roomDesigner ?? false}
                 session={session()}
                 nativeInventoryAuthorizationContext={nativeInventoryAuthorizationContext()}
+                nativeInventoryContext={nativeInventoryContext}
                 onBeginSignIn={beginSignIn}
                 onSignOut={signOut}
                 onSessionEnded={signOutEndedSession}
@@ -681,6 +704,11 @@ function DesktopWorkspace(props: {
   roomDesigner: boolean
   session: DesktopSession | undefined
   nativeInventoryAuthorizationContext?: string
+  nativeInventoryContext?: () => {
+    identity: string
+    admission: string | undefined
+    generation: number
+  }
   onBeginSignIn: () => Promise<void>
   onSignOut: () => Promise<void>
   /** Signs out of a session the cloud no longer resolves, only while it is still this app's. */
@@ -754,25 +782,9 @@ function DesktopWorkspace(props: {
     expectedWorkspaceId: props.devScopeWorkspaceId,
   })
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
-  const nativeInventoryContext = createMemo(
-    (
-      previous: { identity: string; admission: string | undefined; generation: number } | undefined
-    ) => {
-      const identity = JSON.stringify([
-        props.session?.sessionId ?? null,
-        props.accountPrincipalId() ?? null,
-      ])
-      const admission = props.nativeInventoryAuthorizationContext
-      if (previous && previous.identity === identity && previous.admission === admission)
-        return previous
-      // A retired provider cannot revive if the same identity returns, or a
-      // bootstrap replaces its signed binding without changing that identity.
-      return { identity, admission, generation: (previous?.generation ?? 0) + 1 }
-    }
-  )
   const nativeSessionInventoryDiagnostics = createMemo(() => {
-    const context = nativeInventoryContext()
-    if (context.admission !== context.identity) return undefined
+    const context = props.nativeInventoryContext?.()
+    if (!context || context.admission !== context.identity) return undefined
     // Re-read the shell's signed scope after the current bootstrap selection.
     // The previous provider keeps its original, permanently invalidated fence.
     const inventoryRuntime = createDesktopDevRuntimeService({
@@ -784,8 +796,8 @@ function DesktopWorkspace(props: {
       // App identity invalidates the provider; it never declares runtime scope
       // or reads/copies the credential.
       authorizationContext: () => {
-        const current = nativeInventoryContext()
-        return JSON.stringify([current.identity, current.generation])
+        const current = props.nativeInventoryContext?.()
+        return current ? JSON.stringify([current.identity, current.generation]) : undefined
       },
     })
   })
