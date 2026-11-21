@@ -1,9 +1,23 @@
 # Releasing Adea
 
-Feature branches publish checked draft pull requests. Root reviews the exact source
-head; Queue owns readiness and protected merge. Release Please maintains the
-lockstep source package versions and the canonical root CHANGELOG.md. Its public
-publication is deferred so source version updates cannot bypass platform qualification.
+Adea releases once a day, and only after the nightly test-suite fleet run passed it. That run is
+Adea's only test gate: merge request and merge train pipelines run static checks, the build and the
+security scans, and no test lane (`.gitlab-ci.yml`). Release Please maintains the lockstep source
+package versions and the canonical root CHANGELOG.md:
+
+- On each push to main, CircleCI's `release` job (`.circleci/config.yml`, script
+  `circleci/release-please-gitlab.mjs` from adea-ai/misc/ci-templates at `release_tooling_ref`)
+  keeps Adea's release merge request up to date as a draft, so the ready queue never merges it.
+- test-suite's scheduled fleet run qualifies the head of main. Its `fleet-release` job marks the
+  draft release merge request ready and adds it to the merge train, only when Adea and its
+  dependencies passed on the commit still at the head of main.
+- Once it has merged, the next `release` job checks that the landed commit holds only Release
+  Please's edits, that its pipeline passed and that the fleet qualified it, then creates the
+  GitLab release and the `v<version>` tag. The `publish` job then publishes `@adea-ai/audio` and
+  `@adea-ai/spatial` to npm. The tag starts the desktop release lane below.
+
+Library repositories are different: they release to npm as soon as their release merge request
+lands, with no fleet check. Cortana is the only other repository gated like Adea.
 
 ## Desktop release lane
 
@@ -78,8 +92,12 @@ gates.
 
 Promotion takes the batch of qualified dailies published since the last stable;
 once its oldest member has soaked for 96 hours, the newest qualified member is
-marked stable. Setting the `STABLE_PROMOTION_HELD` project variable to `true`
-holds promotion. There is no soak bypass.
+marked stable. Setting `STABLE_PROMOTION_HELD` to `true` in the `release-feed`
+context holds promotion. `STABLE_SOAK_BYPASS_TAG=<tag>` in the same context names
+the one pending daily (newer than stable) the next promotion may take; a tag that
+is not a pending daily is refused, and a hold still wins. Despite its name it does
+not skip the soak: app-framework 0.46.11 still requires the named daily to soak 96
+hours and qualify. Clear it after the release.
 
 Updates follow the channel the user picked in the app; see
 [the updater spec](specs/updater.md). Installs of the old dated builds need one
