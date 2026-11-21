@@ -20,10 +20,8 @@ import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import type { HarnessAccountProfile, WorkspaceConnections } from '@adea-ai/types/dev-runtime'
-import type {
-  TranscriptionProvider,
-  WorkspaceConnectionsService,
-} from '@adea-ai/workspace-ui/platform'
+import type { WorkspaceConnectionsService } from '@adea-ai/workspace-ui/platform'
+import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import { createDesktopPreferencesBridgeFixture } from '../../test/desktop-preferences-bridge-fixture'
 import {
   createDesktopSettingsProvider,
@@ -33,25 +31,9 @@ import { localContentAuthority } from '../../src/lib/desktop-local-content'
 import { desktopMacPermissionsService } from '../../src/lib/desktop-permissions'
 import { controlPlaneSettingsClient } from './control-plane-settings-fixture'
 
-let permissionRequests = 0
-let resolvePermission: ((state: 'granted') => void) | undefined
-const transcription: TranscriptionProvider = {
-  id: 'microphone-retry-fixture',
-  label: 'Desktop dictation fixture',
-  async requestPermission() {
-    if (document.querySelector('#harness-root')?.hasAttribute('data-microphone-delayed')) {
-      return new Promise<'granted'>((resolve) => {
-        resolvePermission = resolve
-      })
-    }
-    permissionRequests += 1
-    if (permissionRequests === 1) throw new Error('Host permission service failed')
-    return 'granted'
-  },
-  async start() {
-    throw new Error('Transcription is outside this permission fixture')
-  },
-}
+// The browser's voice client, as the web app builds it: the Voice section renders the framework
+// panel over it.
+const voice = createWebVoiceClient()
 
 const harnessRoot = () => document.querySelector('#harness-root')!
 const countCall = (name: string) => {
@@ -396,11 +378,7 @@ function Harness() {
       ...(missingDesktopBridge
         ? { privateContent: localContentAuthority, deviceSync: desktopDeviceSyncService }
         : {}),
-      ...(document
-        .querySelector('#harness-root')
-        ?.matches('[data-microphone-retry], [data-microphone-delayed]')
-        ? { transcription }
-        : {}),
+      voice,
       ...(document.querySelector('#harness-root')?.hasAttribute('data-desktop-preferences')
         ? { settings: desktopSettings, appIcon: { apply: async () => true } }
         : {}),
@@ -412,6 +390,7 @@ function Harness() {
   const adeaSections = workspaceSettingsSections({
     workspaceName: () => workspace().name,
     render: (panel) => <WorkspaceSettingsPanel {...panelProps()} section={panel} />,
+    voice: () => voice,
   })
   // The framework's Appearance section needs its theme provider, which the app always
   // mounts; with one present the harness lists it where the frame places it.
@@ -451,9 +430,6 @@ function Harness() {
         </Button>
       </Show>
       <Toaster position="bottom-right" />
-      <Button id="resolve-permission-fixture" onClick={() => resolvePermission?.('granted')}>
-        Resolve permission fixture
-      </Button>
       <ApplicationSettings
         open={open()}
         onClose={closeSettings}

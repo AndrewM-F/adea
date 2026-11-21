@@ -36,7 +36,8 @@ run('bun', ['scripts/client.mjs'], resolve(shellRoot, '..'), {
   ADEA_DESKTOP_RELEASE_BUILD: 'true',
 })
 run('bun', ['install', '--frozen-lockfile'], shellRoot)
-await stageShellBuildInputs()
+// A release stages the pinned Voice helpers or fails (no development fallback).
+await stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })
 run('node', [join(repositoryRoot, 'scripts', 'verify-release-toolchain.mjs')], shellRoot)
 
 // On macOS, Hutch's built-in release signer gets `-` for an ad-hoc seal unless a

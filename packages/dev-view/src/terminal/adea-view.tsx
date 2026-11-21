@@ -481,15 +481,24 @@ function Elapsed(props: { since: number }): JSX.Element {
   return <>{elapsed() < 1000 ? '0s' : formatDuration(elapsed())}</>
 }
 
+/**
+ * One toolbar's dictation, as the host's voice client drives it (the framework's `createDictation`
+ * has this shape): `start` asks for the microphone when needed and resolves with the final text.
+ */
+export type TerminalDictation = Readonly<{
+  state: () => 'idle' | 'starting' | 'listening' | 'stopping'
+  /** A short message for the last failure; cleared when a dictation starts. */
+  error: () => string | undefined
+  start(): Promise<string | undefined>
+  /** Finishes listening and keeps what was said. */
+  stop(): Promise<void>
+  cancel(): Promise<void>
+}>
+
 /** What the host lends the agent toolbar: speech to text and a native file picker. */
 export type TerminalAgentTools = Readonly<{
-  /**
-   * Starts dictation. Resolves the session, or a reason it cannot run (no microphone permission,
-   * no dictation on this device).
-   */
-  dictate?: () => Promise<
-    { cancel(): void; completion: Promise<Readonly<{ text: string }>> } | { unavailable: string }
-  >
+  /** Makes a dictation for one toolbar; called once, inside the toolbar's owner. */
+  dictation?: () => TerminalDictation
   /** Absolute paths the person picked; empty when they cancelled. */
   pickFiles?: () => Promise<readonly string[]>
 }>
@@ -630,40 +639,15 @@ function createToolbarClock(): () => Date {
 export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const [composing, setComposing] = createSignal(false)
   const now = createToolbarClock()
-  const [voice, setVoice] = createSignal<'idle' | 'listening' | 'error'>('idle')
-  const [voiceNote, setVoiceNote] = createSignal('')
-  let voiceSession: { cancel(): void } | null = null
-  onCleanup(() => voiceSession?.cancel())
+  const dictation = props.tools?.dictation?.()
+  const voice = () => dictation?.state() ?? 'idle'
 
   async function toggleVoice(): Promise<void> {
-    const dictate = props.tools?.dictate
-    if (!dictate) return
-    if (voice() === 'listening') {
-      voiceSession?.cancel()
-      voiceSession = null
-      setVoice('idle')
-      return
-    }
-    setVoiceNote('')
-    try {
-      const session = await dictate()
-      if ('unavailable' in session) {
-        setVoice('error')
-        setVoiceNote(session.unavailable)
-        return
-      }
-      voiceSession = session
-      setVoice('listening')
-      const { text } = await session.completion
-      if (voiceSession !== session) return
-      voiceSession = null
-      setVoice('idle')
-      if (text.trim() !== '') props.onInsert(text.trim())
-    } catch {
-      voiceSession = null
-      setVoice('error')
-      setVoiceNote('Dictation stopped unexpectedly.')
-    }
+    if (!dictation) return
+    if (voice() === 'listening') return void dictation.stop()
+    if (voice() !== 'idle') return
+    const text = (await dictation.start())?.trim()
+    if (text) props.onInsert(text)
   }
 
   async function attachFiles(): Promise<void> {
@@ -748,7 +732,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         )
       case 'voice':
         return (
-          <Show when={props.tools?.dictate}>
+          <Show when={dictation}>
             <ActionButton
               type="button"
               variant={voice() === 'listening' ? 'secondary' : 'outline'}
@@ -756,10 +740,10 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
               tooltip={
                 voice() === 'listening'
                   ? 'Stop listening'
-                  : voiceNote() !== ''
-                    ? voiceNote()
-                    : 'Voice input: speak to the agent'
+                  : (dictation?.error() ?? 'Voice input: speak to the agent')
               }
+              busy={voice() === 'starting' || voice() === 'stopping'}
+              busyLabel={voice() === 'starting' ? 'Starting voice input' : 'Finishing voice input'}
               aria-label={voice() === 'listening' ? 'Stop voice input' : 'Voice input'}
               aria-pressed={voice() === 'listening' ? 'true' : 'false'}
               data-state={voice()}

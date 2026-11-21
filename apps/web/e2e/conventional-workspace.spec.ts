@@ -987,7 +987,8 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
     `Enter to send · Shift+Enter newline · ${await modifierKey(page)}+Shift+M focus`
   )
   await expect(composer).toHaveAttribute('id', 'composer-channel-product')
-  await expect(page.getByRole('button', { name: 'Start dictation' })).toBeDisabled()
+  // The browser's voice client drives the microphone; whether it can run depends on the browser.
+  await expect(page.getByRole('button', { name: 'Dictate', exact: true }).first()).toBeVisible()
   await composerForm.evaluate((form) => {
     form.dataset.submitEventCount = '0'
     form.addEventListener(
@@ -1045,8 +1046,8 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   // Dictation progress rides the shared composer's own live region — one
   // region per composer, never a second one racing the sending copy. The
   // muted/alert rungs are static utilities on the adapter's status lines
-  // (lint-held), and the desktop transcription provider cannot run in this
-  // lane, so the contract pinned here is the region itself.
+  // (lint-held), and speech recognition cannot run in this lane, so the
+  // contract pinned here is the region itself.
   const composerStatus = page
     .locator('form[data-slot="message-composer"] > [role="status"]')
     .first()
@@ -3034,7 +3035,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await expect(settings.getByText('Unavailable in this app or on this device.')).toBeVisible()
 
   await settings.getByRole('tab', { name: 'Input & notifications' }).click()
-  await expect(settings.getByRole('button', { name: 'Check microphone' })).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Check microphone' })).toHaveCount(0)
   const mentionSwitch = settings.getByRole('switch', { name: 'Approval needed' })
   const mentionSwitchControl = mentionSwitch.locator('xpath=following-sibling::*[1]')
   await mentionSwitchControl.click()

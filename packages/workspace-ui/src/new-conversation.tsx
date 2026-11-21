@@ -33,7 +33,7 @@ import {
   newConversationAgents,
   newConversationProjects,
 } from './new-conversation-model'
-import type { TranscriptionProvider } from './platform'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
 
 const DEFAULT_MODEL = 'workspace-default'
 const ANY_PAYER = 'any'
@@ -87,7 +87,7 @@ export function NewConversationSurface(props: {
   onDraftChange: (value: string) => void
   onStart: (start: NewConversationStart) => Promise<void>
   projects: readonly ProjectSummary[]
-  transcription?: TranscriptionProvider
+  voice?: VoiceClient
   workspaceId: string
 }) {
   const choices = createMemo(() => newConversationAgents(props.agents))
@@ -175,7 +175,7 @@ export function NewConversationSurface(props: {
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
           submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${payer()?.fundingSource ?? ''}|${project()?.id ?? ''}`}
-          transcription={props.transcription}
+          voice={props.voice}
           onSubmit={async (submission) => {
             const chosen = agent()
             if (!chosen) return { clearDraft: false }

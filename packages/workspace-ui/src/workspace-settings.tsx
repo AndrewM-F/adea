@@ -32,7 +32,6 @@ import {
   workspaceScopedSettingsSections,
   type SettingsSection,
 } from './settings-section'
-import { DictationAutoSendSetting } from './dictation-auto-send-setting'
 import { ChatTimesSetting } from './chat-times-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
@@ -41,7 +40,6 @@ import { ProfileSettings } from './profile-settings'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import {
@@ -263,45 +261,20 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   const [preferences, setPreferences] = createSignal<WorkspacePreferences>(
     defaultWorkspacePreferences
   )
-  const [dictationLocaleDraft, setDictationLocaleDraft] = createSignal<string>()
   const [saveState, setSaveState] = createSignal<'idle' | 'saving' | 'saved' | 'error' | 'unknown'>(
     'idle'
   )
   const [checkingSavedSettings, setCheckingSavedSettings] = createSignal(false)
   const [savedSettingsCheckFailed, setSavedSettingsCheckFailed] = createSignal(false)
-  const [permissionState, setPermissionState] = createSignal<
-    'denied' | 'granted' | 'idle' | 'prompt' | 'unavailable'
-  >('idle')
-  const [permissionBusy, setPermissionBusy] = createSignal(false)
-  const [permissionError, setPermissionError] = createSignal<string | null>(null)
   const [privateHealth, setPrivateHealth] = createSignal<'available' | 'checking' | 'unavailable'>(
     props.services?.privateContent ? 'checking' : 'unavailable'
   )
   const [capabilities, setCapabilities] = createSignal<CapabilitySnapshot | undefined>()
   const [capabilitiesBusy, setCapabilitiesBusy] = createSignal(false)
   let disposed = false
-  let permissionRequest = 0
   onCleanup(() => {
     disposed = true
   })
-
-  const checkMicrophone = async () => {
-    const transcription = props.services?.transcription
-    if (!transcription || permissionBusy()) return
-    const request = ++permissionRequest
-    setPermissionBusy(true)
-    setPermissionError(null)
-    const current = () =>
-      !disposed && permissionRequest === request && props.services?.transcription === transcription
-    try {
-      const state = await transcription.requestPermission()
-      if (current()) setPermissionState(state)
-    } catch {
-      if (current()) setPermissionError('Microphone access could not be checked. Try again.')
-    } finally {
-      if (!disposed && permissionRequest === request) setPermissionBusy(false)
-    }
-  }
 
   const topAgentRows = keyedRows(
     () => props.agents.slice(0, 5),
@@ -573,51 +546,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <ComposerSendKeySetting />
         </Section>
         <FilesEditorSettings />
-        <Section title="Dictation">
-          <SettingsRow
-            label="Composer dictation"
-            description={
-              props.services?.transcription
-                ? props.services.transcription.label
-                : props.services?.app?.platform === 'desktop'
-                  ? 'Dictation is not available in this version of ADEA.'
-                  : 'Install ADEA Desktop to use system dictation.'
-            }
-            help="Dictation stays editable."
-          >
-            <Button
-              type="button"
-              disabled={!props.services?.transcription || permissionBusy()}
-              aria-busy={permissionBusy() ? 'true' : 'false'}
-              onClick={() => void checkMicrophone()}
-            >
-              {permissionState() === 'idle' ? 'Check microphone' : permissionState()}
-            </Button>
-          </SettingsRow>
-          <Show when={permissionError()}>
-            <Alert variant="destructive" class="m-4">
-              <AlertDescription>{permissionError()}</AlertDescription>
-            </Alert>
-          </Show>
-          <DictationAutoSendSetting />
-          <SettingsRow
-            label="Dictation language"
-            help="Leave blank to follow the operating-system language."
-          >
-            <Input
-              aria-label="Dictation language"
-              value={dictationLocaleDraft() ?? preferences().dictationLocale}
-              placeholder="System default"
-              maxlength={35}
-              onInput={(event) => setDictationLocaleDraft(event.currentTarget.value)}
-              onBlur={(event) => {
-                const dictationLocale = event.currentTarget.value
-                setDictationLocaleDraft(undefined)
-                void save({ ...preferences(), dictationLocale })
-              }}
-            />
-          </SettingsRow>
-        </Section>
         <Section
           title="Notifications"
           help="The desktop app sends these when ADEA is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."

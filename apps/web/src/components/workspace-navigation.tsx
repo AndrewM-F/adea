@@ -117,6 +117,8 @@ import {
 } from '@adea-ai/dev-view/utility-owner'
 import { globalWorkspaceRailSlots } from '@adea-ai/workspace-ui/global-workspace-rail'
 import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
+import { createDictation, ReadAloudButton } from '@adea-ai/app-framework/voice'
+import { ChatReadAloudContext, type ChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import type {
@@ -839,6 +841,12 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (props.deviceLocal !== true || !props.initialBootstrap) return
     onCleanup(answerWorkspaceMembershipLocally(client, () => props.initialBootstrap?.()))
   })
+  // Dev View's chat transcripts offer read aloud on agent replies through this.
+  const readAloud: ChatReadAloud = (text) => (
+    <Show when={props.services.voice}>
+      {(client) => <ReadAloudButton client={client()} text={text} />}
+    </Show>
+  )
   return (
     <WorkspacePrincipalQueryProvider
       enabled={identityKnown}
@@ -877,7 +885,9 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     >
       <WorkspacePersistenceProvider owner={persistenceOwner}>
         <WorkspacePersistenceGate fallback={<WorkspacePersistenceLoading />}>
-          <WorkspaceNavigationContent {...props} />
+          <ChatReadAloudContext value={readAloud}>
+            <WorkspaceNavigationContent {...props} />
+          </ChatReadAloudContext>
         </WorkspacePersistenceGate>
       </WorkspacePersistenceProvider>
     </WorkspacePrincipalQueryProvider>
@@ -952,28 +962,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // only on the desktop runtime; on web the typed path input stays the sole
   // way in.
   const pickFolder = isDesktopRuntime() ? () => pickDesktopFolder() : undefined
-  // The terminal agent toolbar's Voice and Attach chips: the desktop's dictation (when this device
-  // has it) and native file picker. Neither exists on web, so the chips stay hidden there.
+  // The terminal agent toolbar's Voice and Attach chips: dictation over the desktop's voice client
+  // and the native file picker. Terminals are desktop-only, so the chips are too.
   const terminalAgentTools = () => {
     if (!isDesktopRuntime()) return undefined
-    const transcription = props.services.transcription
+    const voice = props.services.voice
     return {
       pickFiles: pickDesktopFiles,
-      ...(transcription
-        ? {
-            dictate: async () => {
-              const permission = await transcription.requestPermission()
-              if (permission !== 'granted')
-                return {
-                  unavailable:
-                    permission === 'denied'
-                      ? 'Microphone is off. Allow it in system settings.'
-                      : 'Dictation is unavailable on this device.',
-                }
-              return transcription.start()
-            },
-          }
-        : {}),
+      ...(voice ? { dictation: () => createDictation(voice) } : {}),
     }
   }
   // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
@@ -2301,6 +2297,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     sections: workspaceSettingsSections({
       workspaceName: () => props.activeWorkspace?.name ?? '',
       render: settingsSectionPanel,
+      voice: () => props.services.voice,
     }),
     appearance: appearanceSettingsPlacement,
     defaultSection: 'account',

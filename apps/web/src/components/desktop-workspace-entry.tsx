@@ -20,7 +20,6 @@ import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/a
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type {
   WorkspacePlatformServices,
-  TranscriptionProvider,
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
@@ -55,7 +54,8 @@ import {
 } from '../lib/desktop-relay-approvals'
 import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
-import { loadDesktopTranscriptionProvider } from '../lib/desktop-dictation'
+import { createDesktopVoice } from '../lib/desktop-voice'
+import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import {
   desktopAppIconService,
   desktopLoginItemService,
@@ -895,10 +895,11 @@ function DesktopWorkspace(props: {
   })
   // Offered only while the Cortana add-on runs for this workspace.
   const cortanaMemoryProposals = useDesktopCortanaMemoryProposals()
-  // Dictation exists only where the shell can recognize speech on this device; until it answers,
-  // and on a shell that cannot, there is no provider and the app says dictation is not available.
-  const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
-  onSettled(() => void loadDesktopTranscriptionProvider().then(setTranscription))
+  // Dictation and read aloud over the shell's voice services. The controls ask the shell what can
+  // run here and stay disabled, with the reason, when nothing can.
+  const voice = createDesktopVoice()
+  onSettled(() => void migrateLegacyDictationPreferences(voice, desktopSettingsProvider))
+  onCleanup(() => voice.dispose())
   // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
   // opening Dev does not wait on it.
   const prefetchDevChat = () => {
@@ -944,7 +945,7 @@ function DesktopWorkspace(props: {
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
-    ...(transcription() ? { transcription: transcription()! } : {}),
+    voice,
     relayApprovals: desktopRelayApprovals,
     // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
     selfRelaySession: desktopSelfRelaySession,

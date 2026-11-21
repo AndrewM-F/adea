@@ -5,7 +5,15 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -22,6 +30,47 @@ const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
 type Platform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
+// The macOS archive carries the Voice helpers its lock pins: a stand-in executable that answers
+// the version handshake with the pinned release, the staged record, and a lock (in its own app
+// root) naming its digest.
+const VOICE_HELPER = `#!/bin/sh\necho '{"event":"version","wire":1,"contract":"1.0","contractMajor":1,"release":"1.2.3"}'\n`
+const VOICE_LOCK = {
+  schema: 1,
+  version: '1.2.3',
+  base: 'https://adea.dev/releases/voice/',
+  helpers: {
+    'adea-voice-helper': {
+      'macos-arm64': {
+        file: 'adea-voice-helper-1.2.3-macos-arm64.tar.gz',
+        sha256: 'a'.repeat(64),
+        executableSha256: sha256(VOICE_HELPER),
+      },
+    },
+  },
+}
+const VOICE_RECORD = JSON.stringify({
+  schema: 1,
+  version: '1.2.3',
+  target: 'macos-arm64',
+  helpers: {
+    'adea-voice-helper': { sha256: 'a'.repeat(64), executableSha256: sha256(VOICE_HELPER) },
+  },
+})
+/** An app root whose lock pins the helper with this executable digest. */
+function lockRoot(executableSha256 = sha256(VOICE_HELPER)) {
+  const root = mkdtempSync(join(tmpdir(), 'adea-voice-lock-'))
+  const lock = structuredClone(VOICE_LOCK)
+  lock.helpers['adea-voice-helper']['macos-arm64'].executableSha256 = executableSha256
+  writeFileSync(join(root, 'voice-helpers.lock.json'), JSON.stringify(lock))
+  return root
+}
+const VOICE_APP_ROOT = lockRoot()
+const verify = (
+  platform: string,
+  path: string,
+  options: Parameters<typeof verifyReleasePayload>[2] = {}
+) => verifyReleasePayload(platform, path, { voiceAppRoot: VOICE_APP_ROOT, ...options })
+
 function archive(
   directory: string,
   platform: Platform,
@@ -31,6 +80,8 @@ function archive(
     omitPaths?: string[]
     extra?: string
     replace?: Record<string, string>
+    /** Symlinks to add: path → target. */
+    links?: Record<string, string>
   } = {}
 ) {
   const mac = platform === 'macos-arm64'
@@ -60,6 +111,8 @@ function archive(
           'Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework':
             'cef',
           'Contents/Resources/AppIcon.icns': 'icon',
+          'Contents/Resources/app/voice-helpers/adea-voice-helper': VOICE_HELPER,
+          'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD,
         }
       : {}),
   }
@@ -73,6 +126,11 @@ function archive(
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(stage, path)), { recursive: true })
     writeFileSync(join(stage, path), content)
+    if (path.endsWith('/adea-voice-helper')) chmodSync(join(stage, path), 0o755)
+  }
+  for (const [path, linkTarget] of Object.entries(options.links ?? {})) {
+    mkdirSync(dirname(join(stage, path)), { recursive: true })
+    symlinkSync(linkTarget, join(stage, path))
   }
   const output = join(directory, `${platform}.tar.zst`)
   const packed = spawnSync('tar', ['--zstd', '-cf', output, '-C', join(directory, 'stage'), top])
@@ -96,17 +154,17 @@ function withArchive<T>(
 describe('verifyReleasePayload', () => {
   for (const platform of ['macos-arm64', 'linux-x64', 'windows-x64'] as const) {
     test(`passes a release-built ${platform} archive`, () => {
-      const result = withArchive(platform, {}, (path) => verifyReleasePayload(platform, path))
+      const result = withArchive(platform, {}, (path) => verify(platform, path))
       expect(result.cloudOrigin).toBe('https://octy.ink')
     })
 
     test(`rejects a ${platform} client built as local or hosted-dev, or with no record`, () => {
       for (const target of [LOCAL, HOSTED_DEV])
         withArchive(platform, { target }, (path) =>
-          expect(() => verifyReleasePayload(platform, path)).toThrow('not as a release build')
+          expect(() => verify(platform, path)).toThrow('not as a release build')
         )
       withArchive(platform, { target: null }, (path) =>
-        expect(() => verifyReleasePayload(platform, path)).toThrow('adea-desktop-target.json')
+        expect(() => verify(platform, path)).toThrow('adea-desktop-target.json')
       )
     })
 
@@ -120,7 +178,7 @@ describe('verifyReleasePayload', () => {
           : []),
       ])
         withArchive(platform, { omit }, (path) =>
-          expect(() => verifyReleasePayload(platform, path)).toThrow('missing')
+          expect(() => verify(platform, path)).toThrow('missing')
         )
     })
   }
@@ -130,7 +188,7 @@ describe('verifyReleasePayload', () => {
     try {
       // A Linux-layout archive checked as macOS has no Adea.app tree at all.
       const path = archive(directory, 'linux-x64')
-      expect(() => verifyReleasePayload('macos-arm64', path)).toThrow('Chromium Embedded Framework')
+      expect(() => verify('macos-arm64', path)).toThrow('Chromium Embedded Framework')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -138,7 +196,7 @@ describe('verifyReleasePayload', () => {
 
   test('rejects an archive carrying Agent Sim payload', () => {
     withArchive('linux-x64', { extra: 'Resources/app/client/assets/agent-sim/engine.js' }, (path) =>
-      expect(() => verifyReleasePayload('linux-x64', path)).toThrow('Sim payload')
+      expect(() => verify('linux-x64', path)).toThrow('Sim payload')
     )
   })
 
@@ -148,7 +206,7 @@ describe('verifyReleasePayload', () => {
 
     test(`passes ${platform} CEF helpers that are not the stock build (#1834)`, () => {
       const result = withArchive(platform, {}, (path) =>
-        verifyReleasePayload(platform, path, { stockCefHelperSha256 })
+        verify(platform, path, { stockCefHelperSha256 })
       )
       expect(result.cefHelpers).toBe(2)
     })
@@ -158,7 +216,7 @@ describe('verifyReleasePayload', () => {
         platform,
         { replace: { [`bin/bun Helper (Renderer)${exe}`]: STOCK_HELPER } },
         (path) =>
-          expect(() => verifyReleasePayload(platform, path, { stockCefHelperSha256 })).toThrow(
+          expect(() => verify(platform, path, { stockCefHelperSha256 })).toThrow(
             'stock CEF helper Adea/bin/bun Helper (Renderer)'
           )
       )
@@ -166,12 +224,12 @@ describe('verifyReleasePayload', () => {
 
     test(`rejects a ${platform} archive without CEF or its helpers`, () => {
       withArchive(platform, { omitPaths: [`bin/libcef.${exe ? 'dll' : 'so'}`] }, (path) =>
-        expect(() => verifyReleasePayload(platform, path)).toThrow('bundled CEF runtime')
+        expect(() => verify(platform, path)).toThrow('bundled CEF runtime')
       )
       withArchive(
         platform,
         { omitPaths: [`bin/bun Helper${exe}`, `bin/bun Helper (Renderer)${exe}`] },
-        (path) => expect(() => verifyReleasePayload(platform, path)).toThrow('CEF helpers')
+        (path) => expect(() => verify(platform, path)).toThrow('CEF helpers')
       )
     })
   }
@@ -199,8 +257,87 @@ describe('verifyReleasePayload', () => {
   })
 
   test('rejects an unknown platform', () => {
-    expect(() => verifyReleasePayload('macos-x64', '/nonexistent')).toThrow(
-      'Unsupported release platform'
+    expect(() => verify('macos-x64', '/nonexistent')).toThrow('Unsupported release platform')
+  })
+})
+
+describe('the pinned Voice helpers in the macOS archive', () => {
+  test('an archive without the Voice helpers is refused', () => {
+    withArchive(
+      'macos-arm64',
+      {
+        omitPaths: [
+          'Contents/Resources/app/voice-helpers/adea-voice-helper',
+          'Contents/Resources/app/voice-helpers/voice-helpers.json',
+        ],
+      },
+      (path) => expect(() => verify('macos-arm64', path)).toThrow('Voice helpers')
+    )
+  })
+
+  test('a helper that is not the pinned one is refused', () => {
+    withArchive(
+      'macos-arm64',
+      {
+        replace: {
+          'Contents/Resources/app/voice-helpers/adea-voice-helper': `${VOICE_HELPER}# changed\n`,
+        },
+      },
+      (path) => expect(() => verify('macos-arm64', path)).toThrow('not the pinned')
+    )
+  })
+
+  test('an archive that packages a symlink among the helpers is refused', () => {
+    withArchive(
+      'macos-arm64',
+      {
+        links: {
+          'Contents/Resources/app/voice-helpers/Frameworks/Engine.framework/Versions/Current': 'A',
+        },
+      },
+      (path) => expect(() => verify('macos-arm64', path)).toThrow('symlinks')
+    )
+  })
+
+  test.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')(
+    'a helper that does not report the pinned release is refused',
+    () => {
+      withArchive(
+        'macos-arm64',
+        {
+          replace: {
+            'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD.replace(
+              /"executableSha256":"[0-9a-f]+"/,
+              `"executableSha256":"${sha256(VOICE_HELPER.replace('1.2.3', '1.2.2'))}"`
+            ),
+            'Contents/Resources/app/voice-helpers/adea-voice-helper': VOICE_HELPER.replace(
+              '1.2.3',
+              '1.2.2'
+            ),
+          },
+        },
+        (path) =>
+          expect(() =>
+            verifyReleasePayload('macos-arm64', path, {
+              voiceAppRoot: lockRoot(sha256(VOICE_HELPER.replace('1.2.3', '1.2.2'))),
+            })
+          ).toThrow('reports release 1.2.2')
+      )
+    }
+  )
+
+  test('a development staging (local helpers) never passes the release gate', () => {
+    withArchive(
+      'macos-arm64',
+      {
+        replace: {
+          'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD.replace(
+            '"version":"1.2.3"',
+            '"version":"local+1.2.3"'
+          ),
+        },
+      },
+      (path) => expect(() => verify('macos-arm64', path)).toThrow('local+1.2.3')
     )
   })
 })

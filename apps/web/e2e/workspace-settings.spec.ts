@@ -39,7 +39,6 @@ async function expectTabControlsPanel(
  */
 async function openSettingsHarness(
   page: Page,
-  microphoneMode: 'retry' | 'delayed' | undefined = undefined,
   desktopPreferences = false,
   desktopWriteFailure = false,
   missingDesktopBridge = false,
@@ -55,14 +54,6 @@ async function openSettingsHarness(
     })
   )
   await page.goto(`${path}#settings/input-notifications`)
-  if (microphoneMode) {
-    await page
-      .locator('#harness-root')
-      .evaluate(
-        (element, mode) => element.setAttribute(`data-microphone-${mode}`, ''),
-        microphoneMode
-      )
-  }
   if (desktopPreferences) {
     await page
       .locator('#harness-root')
@@ -94,7 +85,7 @@ async function openSettingsHarness(
 test('every settings section survives missing desktop services and repeated navigation', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, undefined, true, false, true)
+  const errors = await openSettingsHarness(page, true, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   for (const section of [...settingsSections, ...settingsSections.toReversed()]) {
@@ -152,7 +143,7 @@ test('a profile photo and username are set in Account & app and kept on this dev
 })
 
 test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {
-  const errors = await openSettingsHarness(page, undefined, true)
+  const errors = await openSettingsHarness(page, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
@@ -164,23 +155,6 @@ test('the app icon choice sits in Account & app and saves from there', async ({ 
   await second.click()
   await expect(second).toHaveAttribute('aria-pressed', 'true')
   await expect(panel.getByText('Could not save the app icon.')).toHaveCount(0)
-  expect(errors).toEqual([])
-})
-
-test('a rejected microphone permission check stays recoverable and retries', async ({ page }) => {
-  const errors = await openSettingsHarness(page, 'retry')
-  const dialog = page.getByRole('dialog', { name: 'Settings' })
-  const microphone = dialog.getByRole('button', { name: 'Check microphone', exact: true })
-  await microphone.click()
-  await expect(dialog.getByRole('alert')).toHaveText(
-    'Microphone access could not be checked. Try again.'
-  )
-  await expect(microphone).toBeEnabled()
-  await microphone.click()
-  await expect(dialog.getByRole('button', { name: 'granted', exact: true })).toBeVisible()
-  await expect(dialog.getByRole('alert')).toHaveCount(0)
-  await dialog.getByRole('tab', { name: 'Privacy & data' }).click()
-  await expect(settingsPanel(page, 'Privacy & data')).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -295,22 +269,26 @@ test('Show hidden and ignored files is on by default and kept on this device onl
   expect(errors).toEqual([])
 })
 
-test('Send after dictating is off by default and kept on this device once chosen', async ({
+test('Send after dictating lives in the Voice section and is kept in the voice settings', async ({
   page,
 }) => {
   const errors = await openSettingsHarness(page)
-  const panel = settingsPanel(page, 'Input & notifications')
-  const sendAfter = panel.getByRole('switch', { name: 'Send after dictating' })
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await expect(
+    settingsPanel(page, 'Input & notifications').getByText('Send after dictating')
+  ).toHaveCount(0)
+  await dialog.getByRole('tab', { name: 'Voice', exact: true }).click()
+  const sendAfter = settingsPanel(page, 'Voice').locator('[data-voice-switch="auto-send"]')
   await expect(sendAfter).not.toBeChecked()
   await sendAfter.press('Space')
   await expect(sendAfter).toBeChecked()
   await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('adea:dictation-auto-send:v1')))
-    .toBe('on')
-  await sendAfter.press('Space')
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('adea:dictation-auto-send:v1')))
-    .toBeNull()
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem('adea:voice-settings:v2') ?? '{}').dictation?.autoSend
+      )
+    )
+    .toBe(true)
   expect(errors).toEqual([])
 })
 
@@ -336,33 +314,12 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
 test('Device sync without a reachable desktop shell says its status is unavailable', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, undefined, false, false, true)
+  const errors = await openSettingsHarness(page, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Device sync', exact: true }).click()
   await expect(settingsPanel(page, 'Device sync')).toContainText(
     "Sync status isn't available right now."
   )
-  expect(errors).toEqual([])
-})
-
-test('a permission result from a closed dialog cannot change the reopened dialog', async ({
-  page,
-}) => {
-  const errors = await openSettingsHarness(page, 'delayed')
-  const dialog = page.getByRole('dialog', { name: 'Settings' })
-  await dialog.getByRole('button', { name: 'Check microphone', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Check microphone', exact: true })).toBeDisabled()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-  await page.getByRole('button', { name: 'Open settings fixture', exact: true }).click()
-  await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Check microphone', exact: true })).toBeEnabled()
-  // Simulate host completion while the outside fixture control is inert behind the dialog.
-  await page
-    .locator('#resolve-permission-fixture')
-    .evaluate((element: HTMLButtonElement) => element.click())
-  await expect(dialog.getByRole('button', { name: 'Check microphone', exact: true })).toBeEnabled()
-  await expect(dialog.getByRole('button', { name: 'granted', exact: true })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -378,8 +335,7 @@ test('the Input & notifications section renders without the app sound providers'
   )
   const panel = settingsPanel(page, 'Input & notifications')
   await expect(panel).toBeVisible()
-  await expect(panel.getByText('Composer dictation')).toBeVisible()
-  await expect(panel.getByText('Dictation language')).toBeVisible()
+  await expect(panel.getByText('Dictation language')).toHaveCount(0)
   await expect(panel.getByText('Workspace soundtrack')).toBeVisible()
   await expect(panel.getByText('Approval needed')).toBeVisible()
   // The soundtrack row composes the shared music toggle, which must render
@@ -400,25 +356,20 @@ test('leaving and re-entering the section keeps the dialog operable', async ({ p
   await page.getByRole('tab', { name: 'Input & notifications' }).click()
   await expect(dialog).toBeVisible()
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Check microphone' })).toBeVisible()
+  await expect(page.getByText('Workspace soundtrack')).toBeVisible()
   expect(errors).toEqual([])
 })
 
 test('desktop settings persist changes after loading a missing preferences file', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, undefined, true)
+  const errors = await openSettingsHarness(page, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const inputPanel = settingsPanel(page, 'Input & notifications')
-  const locale = inputPanel.getByRole('textbox', { name: 'Dictation language' })
-  await expect(locale).toHaveValue('')
   const mentions = inputPanel.getByRole('switch', { name: 'Approval needed' })
   await expect(mentions).toBeChecked()
   await mentions.press('Space')
   await expect(mentions).not.toBeChecked()
-  await expect(dialog.getByText('Settings saved', { exact: true })).toHaveCount(1)
-  await locale.fill('es-PR')
-  await locale.press('Tab')
   await expect(dialog.getByText('Settings saved', { exact: true })).toHaveCount(1)
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   const previews = dialog.getByRole('switch', { name: 'Private notification previews' })
@@ -429,7 +380,6 @@ test('desktop settings persist changes after loading a missing preferences file'
   await expect(dialog).toBeHidden()
   await page.getByRole('button', { name: 'Open settings fixture', exact: true }).click()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-  await expect(locale).toHaveValue('es-PR')
   await expect(mentions).not.toBeChecked()
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   await expect(previews).toBeChecked()
@@ -437,7 +387,7 @@ test('desktop settings persist changes after loading a missing preferences file'
 })
 
 test('an uncertain native settings write can be checked before another save', async ({ page }) => {
-  const errors = await openSettingsHarness(page, undefined, true, true)
+  const errors = await openSettingsHarness(page, true, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const mentions = dialog.getByRole('switch', { name: 'Approval needed' })
   await mentions.press('Space')
@@ -464,7 +414,7 @@ test('an uncertain native settings write can be checked before another save', as
 test('missing desktop bridge degrades private health and offers no System Settings actions without crashing', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, undefined, false, false, true)
+  const errors = await openSettingsHarness(page, false, false, true)
   expect(await page.evaluate(() => Reflect.get(window, '__adeaDesktop'))).toBeUndefined()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
@@ -484,7 +434,7 @@ test('missing desktop bridge degrades private health and offers no System Settin
 
 test('Settings holds a Workspaces group between Account and Workflows', async ({ page }) => {
   // With the theme provider the framework's Appearance section is listed too, after Account.
-  const errors = await openSettingsHarness(page, undefined, false, false, false, true)
+  const errors = await openSettingsHarness(page, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
   const adeaLabels = settingsSections.map((section) => settingsSectionLabels[section])

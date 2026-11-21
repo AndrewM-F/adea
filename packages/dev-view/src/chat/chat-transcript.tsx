@@ -81,6 +81,7 @@ import { ChatApproval } from './chat-approval'
 import { CallLine } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
+import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 
 export type ChatTranscriptProps = Readonly<{
   events: readonly RuntimeEvent[]
@@ -479,6 +480,7 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
   onCleanup(subscribeChatPreferences(() => setShowTimes(chatPreferences().showTimes)))
   const hasReply = () => props.turn().entries.length > 0 || live()
+  const readAloud = useChatReadAloud()
   // What Copy takes from a finished reply: its prose, not the tool calls between it.
   const replyText = () =>
     props
@@ -548,6 +550,7 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
               <MessageFooter>
                 <MessageActions>
                   <MessageCopyAction text={text()} />
+                  {readAloud?.(text)}
                 </MessageActions>
               </MessageFooter>
             )}

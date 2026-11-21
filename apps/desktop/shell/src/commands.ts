@@ -30,7 +30,8 @@ import {
 } from './external-editors'
 import { installedServiceClis, type ServiceCli } from './service-clis'
 import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
-import { DICTATION_LABEL, type Dictation } from './dictation'
+import type { VoiceHost } from '@adea-ai/app-framework/voice-host'
+import { runVoiceCommand } from './voice'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
@@ -371,10 +372,10 @@ export function createCommandSurface(
      */
     loginItem?: LoginItem
     /**
-     * Composer dictation (`dictation_*`, dictation.ts). Absent, `dictation_status` answers
-     * unavailable and the other commands refuse with `dictation_unavailable`.
+     * Dictation and read aloud (`voice`, voice.ts): the framework voice host over the pinned
+     * Voice helpers. Absent, every voice service answers `unavailable`.
      */
-    dictation?: Dictation
+    voice?: VoiceHost
     /**
      * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
      * Defaults to the apps found in `/Applications`; tests inject a list.
@@ -866,23 +867,7 @@ export function createCommandSurface(
       if (!options?.loginItem) throw new Error('login_item_unavailable')
       return options.loginItem.set(args.enabled)
     },
-    dictation_status: () =>
-      options?.dictation?.status() ?? {
-        available: false,
-        label: DICTATION_LABEL,
-      },
-    dictation_permission: (args) => {
-      if (!options?.dictation) return Promise.reject(new Error('dictation_unavailable'))
-      return options.dictation.permission(args?.request === true)
-    },
-    dictation_start: () => {
-      if (!options?.dictation) return Promise.reject(new Error('dictation_unavailable'))
-      return options.dictation.start()
-    },
-    dictation_cancel: () => {
-      options?.dictation?.cancel()
-      return null
-    },
+    voice: (args) => runVoiceCommand(options?.voice, args),
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
       if (callback) clear('auth-callback.json')

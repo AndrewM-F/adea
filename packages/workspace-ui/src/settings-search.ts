@@ -149,9 +149,6 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Word wrap', ['wrap', 'long lines', 'soft wrap', 'editor']],
     ['Autosave', ['auto save', 'save automatically', 'editor', 'files']],
-    ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],
-    ['Send after dictating', ['auto send', 'voice send', 'dictation submit', 'speak to send']],
-    ['Dictation language', ['voice language', 'speech language']],
     [
       'Approval needed',
       ['notify', 'alert', 'permission request'],
@@ -162,6 +159,28 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Errors', ['notify', 'alert', 'failure'], { title: 'Notify: errors' }],
     ['Play a sound', ['notification sound', 'chime', 'mute', 'silent', 'audio']],
     ['Workspace soundtrack', ['music', 'ambient', 'sound']],
+  ],
+  // The framework's Voice panel: opened, not flashed (its labels are not Adea's sources).
+  voice: [
+    [
+      'Dictation',
+      ['microphone', 'voice', 'speech', 'dictate', 'speech to text', 'composer dictation'],
+      { flash: false },
+    ],
+    [
+      'Send after dictating',
+      ['auto send', 'voice send', 'dictation submit', 'speak to send'],
+      { flash: false },
+    ],
+    [
+      'Language',
+      ['dictation language', 'voice language', 'speech language', 'locale'],
+      { title: 'Dictation language', flash: false },
+    ],
+    ['Read aloud', ['text to speech', 'tts', 'speak', 'voice', 'narrate'], { flash: false }],
+    ['Speaking rate', ['speech speed', 'voice speed', 'rate'], { flash: false }],
+    ['Offline only', ['on device', 'network', 'private speech'], { flash: false }],
+    ['Microphone', ['microphone access', 'check microphone', 'permission'], { flash: false }],
   ],
   // Terminal and Code open the Appearance panel on their tab: nothing to flash in the dialog.
   terminal: [

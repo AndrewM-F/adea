@@ -21,6 +21,7 @@
  * and tree-shakes the barrel as before.
  */
 export { default as Activity } from '@lucide/solid/icons/activity'
+export { default as AudioLines } from '@lucide/solid/icons/audio-lines'
 export { default as FileOutput } from '@lucide/solid/icons/file-output'
 export { default as FilePlus } from '@lucide/solid/icons/file-plus'
 export { default as FolderPlus } from '@lucide/solid/icons/folder-plus'

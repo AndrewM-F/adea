@@ -211,8 +211,8 @@ export const rotationBridge: DesktopShell = {
         throw new Error('fixture updater unavailable')
       case 'cortana_add_on_state':
         return { availability: 'unavailable', releaseKeyPublished: false }
-      case 'dictation_status':
-        return { available: false, label: 'Fixture dictation' }
+      case 'voice':
+        return { ok: false, code: 'unavailable', message: 'Fixture voice is unavailable.' }
       case 'desktop_dev_runtime_status':
         return { status: 'ready' }
       case 'desktop_preferences_snapshot':
