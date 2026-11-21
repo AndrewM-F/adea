@@ -10370,6 +10370,61 @@ read, for the frontmatter `name` and `description`; skill content is never retur
 folder reached through several links is one row whose `source` names each harness. The reply is
 capped at 2,000 skills and the scan is reused for 30 seconds.
 
+### Skills manager: inventory, search and preview
+
+The skills manager builds on the MIT `skills` package (vercel-labs/skills), pinned to exactly 1.9.0
+in `apps/desktop/package.json`. `apps/desktop/shell/src/dev-runtime/skills/upstream.ts` is the only
+module that imports it (`scripts/skills-upstream-boundary.test.ts`): it loads the package on the
+first skills operation, refuses any other version, and forces telemetry off on every call without
+touching the process environment, which every spawned harness inherits. Only the public API is
+used. `update` and `check` exist only in the package's CLI, which needs Node, so ADEA never runs
+it. The Bun compatibility record is [skills-upstream-runtime.md](../evidence/skills-upstream-runtime.md).
+
+All of these are local reads under `dev.harness.read` with no account behind them. Contracts live in
+`packages/types/src/dev-runtime-skills.ts`.
+
+- `dev.skills.inventory { projectRoot?, scopes, refresh? }` returns a `SkillInventorySnapshot`.
+  `skills/paths.ts` maps each harness to the folders it reads. Pi reads `~/.pi/agent/skills` and
+  `~/.agents/skills`, plus `.pi/skills` and `.agents/skills` in the project. Codex reads
+  `$CODEX_HOME/skills` (default `~/.codex/skills`), `~/.agents/skills` and project `.agents/skills`.
+  Claude Code reads `$CLAUDE_CONFIG_DIR/skills` (default `~/.claude/skills`) and project
+  `.claude/skills`. Other harnesses, from the earlier scan list and the upstream agent table, are
+  listed read-only as `other:<label>`. Project rules apply to the project folder and each ancestor up
+  to the git root (a `.git` folder, or a `.git` file in a worktree). `skills/inventory.ts` follows
+  links, keeps one entry per real path with every harness that sees it, and hashes each folder the
+  way the upstream lock does (`skills/digest.ts`). It reads `skills-lock.json` in each project
+  folder and the global lock (`$XDG_STATE_HOME/skills/.skill-lock.json`, else
+  `~/.agents/.skill-lock.json`), which may record a git tree id instead of a folder hash. An entry
+  is `tracked` with `provenance` only when a recorded digest equals the bytes on disk. A different
+  digest is `modified`, a lock entry with nothing on disk is `missing`, a folder without a readable
+  `name` and `description` or over the read budget is `invalid`, and same-name copies with
+  different bytes are kept apart, name each other in `conflictsWith`, and are `conflicting` unless
+  the lock vouches for them. Presence keeps four facts apart: on disk, managed by ADEA (always false
+  until #276 adds the manifest), visible to which harnesses, and `loadedInSession`, which turns
+  `reload-required` when a skill changed or appeared after the first inventory of this run. Locks
+  are never rewritten. A malformed lock, an unreadable folder or a broken link is a warning. The
+  scan is bounded per directory, per skill and in total. A result is reused for 30 seconds per
+  project and scopes; `refresh` reads again.
+- `dev.skills.search { query, limit?, operationId? }` runs the replaceable `SkillSearchProvider`.
+  Today that is the anonymous skills.sh keyword search (`GET /api/search`): 8 second timeout,
+  redirects refused, 256 KiB reply cap, at most 20 results, a 5 minute cache, and on 429 nothing is
+  sent until `Retry-After` (or a doubling backoff capped at 60 seconds) passes. Labels are cut to
+  plain text without control, bidi or markup characters; the only URL a hit carries is built on
+  skills.sh. Installs are popularity, never trust or license.
+- `dev.skills.preview { source, ref?, operationId? }` accepts an https GitHub or GitLab URL, an
+  `owner/repo[/path]` shorthand or an absolute local path. A Git source is pinned to a commit
+  (`git ls-remote` resolves the default branch when no ref is given) and fetched with the
+  machine's own Git credentials. Its skills are copied into a private staging folder, never a
+  harness folder, and reported with digest, file count, scripts and license (`restrictive` for
+  AGPL, non-commercial and similar terms). Previews expire after 10 minutes and their folders are
+  removed. A failed search never blocks a preview.
+- `dev.skills.cancel { operationId }` aborts a search or preview started with that id.
+- `dev.skills.plan` and `dev.skills.apply` (`dev.harness.manage`) are declared with their
+  `SkillPlan` and `SkillReceipt` contracts and land with #276; until then the channel answers that
+  no provider is registered. Errors map to channel codes with the skills code in
+  `remediation.action` (`rate-limited` carries `retryAfterMs`), and messages are redacted of URL
+  credentials and tokens.
+
 ### GitButler: one checkout, a branch per session
 
 `dev.gitbutler.status`, `dev.gitbutler.install`, `dev.gitbutler.cancelInstall`,

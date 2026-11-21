@@ -102,7 +102,17 @@ import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-repo
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
 export * from './dev-runtime-gitbutler'
-import { decodeInstalledSkillsSnapshot } from './dev-runtime-skills'
+import {
+  SKILL_HARNESSES,
+  SKILL_SCOPES,
+  decodeInstalledSkillsSnapshot,
+  decodeSkillCancelResult,
+  decodeSkillInventorySnapshot,
+  decodeSkillPlan,
+  decodeSkillPreview,
+  decodeSkillReceipt,
+  decodeSkillSearchResult,
+} from './dev-runtime-skills'
 export * from './dev-runtime-skills'
 export { decodeTerminalRecord } from './dev-runtime-terminal'
 export {
@@ -3560,6 +3570,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
   if (name === "ComputerUseLane['state']") return literal(value, computerUseLaneStates, path)
   if (name === 'DeviceGesture') return decodeDeviceGesture(value, path)
   if (name === 'CleanupStepKind') return literal(value, cleanupSteps, path)
+  if (name === 'SkillScope') return literal(value, SKILL_SCOPES, path)
+  if (name === 'SkillHarness') return literal(value, SKILL_HARNESSES, path)
   if (name === 'LeaseOwnerKind')
     return literal(value, ['terminal', 'harness', 'browser', 'device', 'server', 'editor'], path)
   if (name === 'WorkspacePath') {
@@ -5470,6 +5482,13 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.gitbutler.openApp': (value) => decodeGitButlerState(value),
   // Skills installed on this machine, for Plugins › Skills.
   'dev.skills.installed': (value) => decodeInstalledSkillsSnapshot(value),
+  // The skills manager (#273): inventory, search, preview; plan and apply land with #276.
+  'dev.skills.inventory': (value) => decodeSkillInventorySnapshot(value),
+  'dev.skills.search': (value) => decodeSkillSearchResult(value),
+  'dev.skills.preview': (value) => decodeSkillPreview(value),
+  'dev.skills.plan': (value) => decodeSkillPlan(value),
+  'dev.skills.apply': (value) => decodeSkillReceipt(value),
+  'dev.skills.cancel': (value) => decodeSkillCancelResult(value),
   'dev.resources.stopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),
   'dev.resources.stopCommit': (value) => namedType('ProcessRecord', value, 'reply.value'),
   'dev.resources.foreignStopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),
