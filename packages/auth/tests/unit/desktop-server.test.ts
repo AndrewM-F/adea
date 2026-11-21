@@ -106,6 +106,49 @@ describe('desktop server-side code exchange', () => {
     await expect(broker.exchange(input)).rejects.toThrow('unavailable')
   })
 
+  test('returns a live development sign-in to the adea-dev callback it started from', async () => {
+    const attempt = await createDesktopAuthorizationAttempt({
+      now: 1_000,
+      redirectUri: 'adea-dev://auth/callback',
+    })
+    const broker = createDesktopAuthorizationCodeBroker({
+      issueSession: async () => ({
+        credential: 'desktop:dev',
+        expiresAt: '2030-01-01T00:00:00.000Z',
+        sessionId: 'desktop-session-dev',
+      }),
+      now: () => 1_001,
+      store: memoryStore(),
+    })
+    const issue = {
+      codeChallenge: attempt.codeChallenge,
+      nonce: attempt.nonce,
+      providerExpiresAt: Date.parse('2030-01-01T00:00:00.000Z'),
+      providerSessionId: 'provider-session-dev',
+      redirectUri: attempt.redirectUri,
+      state: attempt.state,
+      userId: 'user-1',
+    }
+    const callback = new URL(await broker.issue(issue))
+    expect(`${callback.protocol}//${callback.host}${callback.pathname}`).toBe(
+      'adea-dev://auth/callback'
+    )
+
+    // The code is bound to the callback it was issued for.
+    await expect(
+      broker.exchange({
+        code: callback.searchParams.get('code')!,
+        codeVerifier: attempt.codeVerifier,
+        nonce: attempt.nonce,
+        redirectUri: 'adea://auth/callback',
+      })
+    ).rejects.toThrow('redirect mismatch')
+
+    await expect(
+      broker.issue({ ...issue, redirectUri: 'other://auth/callback' as 'adea://auth/callback' })
+    ).rejects.toThrow('not trusted')
+  })
+
   test('rejects an invalid verifier and an expired one-time code', async () => {
     const verifierAttempt = await createDesktopAuthorizationAttempt({ now: 1_000 })
     const verifierBroker = createDesktopAuthorizationCodeBroker({

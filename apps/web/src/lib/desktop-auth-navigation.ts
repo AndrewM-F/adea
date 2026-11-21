@@ -1,6 +1,6 @@
-const DESKTOP_AUTHORIZATION_PATH = '/api/auth/desktop/authorize'
-const DESKTOP_CALLBACK_TARGET = 'adea://auth/callback'
+import { DESKTOP_CALLBACK_URI, isDesktopCallbackUri } from '@adea-ai/auth/desktop'
 
+const DESKTOP_AUTHORIZATION_PATH = '/api/auth/desktop/authorize'
 /**
  * Product origins that installed desktop builds still call. Release builds bake
  * the cloud origin in at build time, so a build shipped before the product moved
@@ -40,7 +40,10 @@ export function createDesktopCompletionUrl(authorizationUrl: URL, callback: stri
 }
 
 export function createDesktopErrorCompletionUrl(authorizationUrl: URL, error: string) {
-  const callback = new URL(DESKTOP_CALLBACK_TARGET)
+  // Back to the app that started the sign-in: the request's own callback,
+  // which the authorize route has already checked is a desktop target.
+  const redirectUri = authorizationUrl.searchParams.get('redirect_uri')
+  const callback = new URL(isDesktopCallbackUri(redirectUri) ? redirectUri : DESKTOP_CALLBACK_URI)
   callback.searchParams.set('error', error)
   callback.searchParams.set('nonce', authorizationUrl.searchParams.get('nonce') ?? '')
   callback.searchParams.set('state', authorizationUrl.searchParams.get('state') ?? '')
@@ -62,7 +65,7 @@ export function parseDesktopCallbackFragment(fragment: string) {
 
   try {
     const callback = new URL(fragmentParams.get('callback') ?? '')
-    if (`${callback.protocol}//${callback.host}${callback.pathname}` !== DESKTOP_CALLBACK_TARGET) {
+    if (!isDesktopCallbackUri(`${callback.protocol}//${callback.host}${callback.pathname}`)) {
       return null
     }
     if (callback.username || callback.password || callback.hash) return null

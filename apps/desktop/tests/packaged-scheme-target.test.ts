@@ -162,7 +162,9 @@ describe('desktop packaged scheme declaration', () => {
   test('the shell config declares the scheme the packaged bundle must register', () => {
     // The source of the bundle's `CFBundleURLTypes` entry. The generated
     // plist is proved below; this keeps the two tied together.
-    expect(readFileSync(shellConfigPath, 'utf8')).toContain("urlSchemes: ['adea']")
+    expect(readFileSync(shellConfigPath, 'utf8')).toContain(
+      "urlSchemes: live ? ['adea-dev'] : ['adea']"
+    )
   })
 })
 

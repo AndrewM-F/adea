@@ -1,4 +1,18 @@
+/** The installed app's sign-in callback. */
 const DESKTOP_CALLBACK_URI = 'adea://auth/callback'
+/**
+ * The live development app's sign-in callback (`bun run desktop:live`). It has
+ * its own scheme so a sign-in started there returns there, not to an installed
+ * Adea that also registers `adea://`.
+ */
+const DESKTOP_DEV_CALLBACK_URI = 'adea-dev://auth/callback'
+const DESKTOP_CALLBACK_URIS = [DESKTOP_CALLBACK_URI, DESKTOP_DEV_CALLBACK_URI] as const
+export type DesktopCallbackUri = (typeof DESKTOP_CALLBACK_URIS)[number]
+
+/** Whether `value` is exactly one of the desktop callback targets. */
+export function isDesktopCallbackUri(value: unknown): value is DesktopCallbackUri {
+  return (DESKTOP_CALLBACK_URIS as readonly unknown[]).includes(value)
+}
 const DEFAULT_AUTHORIZATION_TTL_MS = 5 * 60 * 1_000
 const BASE64_URL = /^[A-Za-z0-9_-]+$/u
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
@@ -15,7 +29,7 @@ export type DesktopAuthorizationAttempt = {
   codeVerifier: string
   expiresAt: number
   nonce: string
-  redirectUri: typeof DESKTOP_CALLBACK_URI
+  redirectUri: DesktopCallbackUri
   state: string
   used: boolean
 }
@@ -24,7 +38,7 @@ export type DesktopAuthorizationExchange = Readonly<{
   code: string
   codeVerifier: string
   nonce: string
-  redirectUri: typeof DESKTOP_CALLBACK_URI
+  redirectUri: DesktopCallbackUri
 }>
 
 export interface DesktopAuthorizationAttemptVault {
@@ -68,13 +82,17 @@ function assertCloudOrigin(value: string) {
 export async function createDesktopAuthorizationAttempt({
   crypto = globalThis.crypto,
   now = Date.now(),
+  redirectUri = DESKTOP_CALLBACK_URI,
   ttlMs = DEFAULT_AUTHORIZATION_TTL_MS,
 }: {
   crypto?: Crypto
   now?: number
+  /** The callback the app that starts the sign-in receives. */
+  redirectUri?: DesktopCallbackUri
   ttlMs?: number
 } = {}): Promise<DesktopAuthorizationAttempt> {
   if (!crypto?.subtle) throw new Error('Web Crypto is required for desktop authentication')
+  if (!isDesktopCallbackUri(redirectUri)) throw new Error('Desktop callback is not trusted')
   if (!Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > DEFAULT_AUTHORIZATION_TTL_MS) {
     throw new Error('Desktop authorization TTL is invalid')
   }
@@ -86,7 +104,7 @@ export async function createDesktopAuthorizationAttempt({
     codeVerifier,
     expiresAt: now + ttlMs,
     nonce: randomUrlSafe(crypto),
-    redirectUri: DESKTOP_CALLBACK_URI,
+    redirectUri,
     state: randomUrlSafe(crypto),
     used: false,
   }
@@ -124,7 +142,10 @@ export function consumeDesktopAuthorizationCallback(
   if (attempt.expiresAt <= now) throw new Error('Desktop authorization expired')
 
   const callback = new URL(rawCallbackUrl)
-  if (`${callback.protocol}//${callback.host}${callback.pathname}` !== DESKTOP_CALLBACK_URI) {
+  if (
+    !isDesktopCallbackUri(attempt.redirectUri) ||
+    `${callback.protocol}//${callback.host}${callback.pathname}` !== attempt.redirectUri
+  ) {
     throw new Error('Desktop authorization callback is not trusted')
   }
   if (FORBIDDEN_CALLBACK_PARAMETERS.some((parameter) => callback.searchParams.has(parameter))) {
@@ -160,7 +181,7 @@ export function consumeDesktopAuthorizationCallback(
 
   attempt.used = true
   if (denial) throw new DesktopAuthorizationDeniedError()
-  return { code, codeVerifier: attempt.codeVerifier, nonce, redirectUri: DESKTOP_CALLBACK_URI }
+  return { code, codeVerifier: attempt.codeVerifier, nonce, redirectUri: attempt.redirectUri }
 }
 
 export function createDesktopAuthorizationManager({
@@ -450,7 +471,7 @@ export function decodeDesktopAuthorizationAttempt(
   if (!isBoundedBase64Url(candidate.codeVerifier, 43, 128)) return null
   if (!isBoundedBase64Url(candidate.nonce, 16, 512)) return null
   if (!isBoundedBase64Url(candidate.state, 16, 512)) return null
-  if (candidate.redirectUri !== DESKTOP_CALLBACK_URI) return null
+  if (!isDesktopCallbackUri(candidate.redirectUri)) return null
   if (
     typeof candidate.expiresAt !== 'number' ||
     !Number.isFinite(candidate.expiresAt) ||
@@ -463,7 +484,7 @@ export function decodeDesktopAuthorizationAttempt(
     codeVerifier: candidate.codeVerifier,
     expiresAt: candidate.expiresAt,
     nonce: candidate.nonce,
-    redirectUri: DESKTOP_CALLBACK_URI,
+    redirectUri: candidate.redirectUri,
     state: candidate.state,
     used: false,
   }
@@ -517,4 +538,4 @@ export function encodeTemporaryWorkspaceCredential(value: unknown): string {
   return credential
 }
 
-export { DESKTOP_CALLBACK_URI }
+export { DESKTOP_CALLBACK_URI, DESKTOP_CALLBACK_URIS, DESKTOP_DEV_CALLBACK_URI }

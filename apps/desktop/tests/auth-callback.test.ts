@@ -16,6 +16,7 @@ import {
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   createDesktopAuthCallbackReceiver,
+  desktopAuthCallbackUrl,
   parseDesktopAuthCallback,
   writeDesktopAuthCallback,
   type DesktopAuthCallbackDelivery,
@@ -530,12 +531,54 @@ describe('desktop auth callback routing', () => {
   }
 })
 
+describe('live development app callback', () => {
+  test('names adea-dev for the live app and adea for every other build', () => {
+    expect(desktopAuthCallbackUrl(true)).toBe('adea-dev://auth/callback')
+    expect(desktopAuthCallbackUrl(false)).toBe('adea://auth/callback')
+  })
+
+  test('the live app takes only its own adea-dev callback', async () => {
+    const attempt = await createDesktopAuthorizationAttempt({
+      now: 1_000,
+      redirectUri: 'adea-dev://auth/callback',
+    })
+    const devCallback = callbackFor(attempt).replace('adea://', 'adea-dev://')
+    const delivered: string[] = []
+    const receiver = createDesktopAuthCallbackReceiver({
+      callbackUrl: 'adea-dev://auth/callback',
+      deliver: (callback) => void delivered.push(callback),
+      instanceId: INSTANCE,
+      loadAttempt: () => attempt,
+      now: () => 2_000,
+    })
+
+    expect(await receive(receiver, callbackFor(attempt))).toMatchObject({
+      reason: 'untrusted-target',
+      status: 'rejected',
+    })
+    expect(await receive(receiver, devCallback)).toEqual({
+      callback: devCallback,
+      status: 'delivered',
+    })
+    expect(delivered).toEqual([devCallback])
+  })
+
+  test('an installed app refuses the adea-dev callback', async () => {
+    const attempt = await pendingAttempt()
+    const { delivered, receiver } = createReceiver(attempt)
+    expect(
+      await receive(receiver, callbackFor(attempt).replace('adea://', 'adea-dev://'))
+    ).toMatchObject({ reason: 'untrusted-target', status: 'rejected' })
+    expect(delivered).toHaveLength(0)
+  })
+})
+
 describe('desktop auth callback packaging', () => {
   const shellDir = join(import.meta.dir, '../shell')
 
   test('registers the adea scheme declaratively for packaged builds', () => {
     const config = readFileSync(join(shellDir, 'electrobun.config.ts'), 'utf8')
-    expect(config).toContain("urlSchemes: ['adea']")
+    expect(config).toContain("urlSchemes: live ? ['adea-dev'] : ['adea']")
   })
 
   test('wires the receiver into the shell entry behind the open-url event', () => {

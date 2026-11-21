@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 import {
-  DESKTOP_CALLBACK_URI,
+  isDesktopCallbackUri,
+  type DesktopCallbackUri,
   type DesktopSession,
   type DesktopSessionExchangeInput,
 } from './desktop'
@@ -17,7 +18,7 @@ export type DesktopAuthorizationCodeRecord = Readonly<{
   nonce: string
   providerExpiresAt: number
   providerSessionId: string
-  redirectUri: typeof DESKTOP_CALLBACK_URI
+  redirectUri: DesktopCallbackUri
   userId: string
 }>
 
@@ -34,7 +35,7 @@ export type DesktopAuthorizationCodeIssue = Readonly<{
   nonce: string
   providerExpiresAt: number
   providerSessionId: string
-  redirectUri: typeof DESKTOP_CALLBACK_URI
+  redirectUri: DesktopCallbackUri
   state: string
   userId: string
 }>
@@ -126,7 +127,7 @@ export function createDesktopAuthorizationCodeBroker({
       assertBounded(input.code, 'code', 8)
       assertBounded(input.codeVerifier, 'PKCE verifier', 43, 128)
       assertBounded(input.nonce, 'nonce')
-      if (input.redirectUri !== DESKTOP_CALLBACK_URI) {
+      if (!isDesktopCallbackUri(input.redirectUri)) {
         throw new Error('Desktop authorization redirect is not trusted')
       }
 
@@ -151,7 +152,7 @@ export function createDesktopAuthorizationCodeBroker({
       })
     },
     async issue(input: DesktopAuthorizationCodeIssue): Promise<string> {
-      if (input.redirectUri !== DESKTOP_CALLBACK_URI) {
+      if (!isDesktopCallbackUri(input.redirectUri)) {
         throw new Error('Desktop authorization redirect is not trusted')
       }
       assertBounded(input.codeChallenge, 'PKCE challenge', 43, 128)
@@ -177,11 +178,11 @@ export function createDesktopAuthorizationCodeBroker({
         nonce: input.nonce,
         providerExpiresAt: input.providerExpiresAt,
         providerSessionId: input.providerSessionId,
-        redirectUri: DESKTOP_CALLBACK_URI,
+        redirectUri: input.redirectUri,
         userId: input.userId,
       })
 
-      const callback = new URL(DESKTOP_CALLBACK_URI)
+      const callback = new URL(input.redirectUri)
       callback.searchParams.set('code', code)
       callback.searchParams.set('nonce', input.nonce)
       callback.searchParams.set('state', input.state)
