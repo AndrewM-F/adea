@@ -156,7 +156,10 @@ test('a failed save shows an error and keeps the order', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Move Beta up' }).click()
   await expect(dialog.getByRole('alert')).toHaveText('Could not save the order. Try again.')
   await expect(dialog.getByRole('listitem').first()).toContainText('Home')
-  await dialog.getByRole('button', { name: 'Dismiss' }).click()
+  // The footer button is named by its text. Kobalte named every dialog close
+  // button "Dismiss"; ui-sdk keeps the visible name.
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(dialog).toHaveCount(0)
   expect(await menuOrder(page)).toEqual(['Home', 'Alpha', 'Beta'])
 })
 

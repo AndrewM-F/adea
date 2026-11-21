@@ -405,7 +405,7 @@ test('a lead left on a profile no machine runs switches back to Octy in Customiz
   })
   await leadCard.getByRole('button', { name: /^Customize / }).click()
   const form = page.locator('form.conventional-agent-customization')
-  await form.getByRole('button', { name: 'Profile' }).click()
+  await form.getByRole('combobox', { name: 'Profile' }).click()
   await page.getByRole('option', { name: /^Octy/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
 

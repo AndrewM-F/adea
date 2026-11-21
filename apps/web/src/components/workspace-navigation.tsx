@@ -1022,15 +1022,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // and reset on reload.
   const [librarySearch, setLibrarySearch] = createSignal('')
   const [libraryEnabledOnly, setLibraryEnabledOnly] = createSignal(false)
+  // Read while the shell is built (it renders only on the client): the app recovery below
+  // runs on the first flush, and Solid 2's onSettled comes after it, so a deep link to an
+  // enabled optional app (`app=kanban`) was "recovered" against the defaults and dropped.
   const [railPreferences, setRailPreferences] = createSignal<RailPreferencesV1>(
-    defaultRailPreferences,
+    readRailPreferences(() => (typeof window === 'undefined' ? undefined : window.localStorage)),
     { equals: false }
   )
-  onSettled(() => {
-    setRailPreferences(
-      readRailPreferences(() => (typeof window === 'undefined' ? undefined : window.localStorage))
-    )
-  })
   const persistRailPreferences = (next: RailPreferencesV1) => {
     const requested = requestedAppId()
     const wasLibrary = libraryOpen()

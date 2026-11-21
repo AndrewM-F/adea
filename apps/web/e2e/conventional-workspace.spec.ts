@@ -1195,11 +1195,12 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   await openProjectConversation(page, 'Product')
 
   const pane = page.locator('[data-slot="conversation-pane"]').first()
-  await expect(pane).not.toHaveAttribute('data-conversation-thread-open', 'true')
+  // A marker attribute: Solid 2 renders `true` as present and empty (Solid 1 wrote "true").
+  await expect(pane).not.toHaveAttribute('data-conversation-thread-open')
   const projectComposer = page.getByRole('textbox', { name: 'Message' }).first()
   await projectComposer.fill('Project draft remains here.')
   await page.getByRole('button', { name: 'Thread', exact: true }).first().click()
-  await expect(pane).toHaveAttribute('data-conversation-thread-open', 'true')
+  await expect(pane).toHaveAttribute('data-conversation-thread-open')
   const threadComposer = page.getByRole('textbox', { name: 'Message' }).nth(1)
   await expect(threadComposer).toHaveAttribute('id', 'composer-thread-message-root')
   const threadDescribedBy = await threadComposer.getAttribute('aria-describedby')
@@ -1229,18 +1230,18 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   // The strip's dismissal closes the thread without touching the drafts.
   await page.getByRole('button', { name: 'Cancel reply' }).click()
   await expect(threadComposer).toHaveCount(0)
-  await expect(pane).not.toHaveAttribute('data-conversation-thread-open', 'true')
+  await expect(pane).not.toHaveAttribute('data-conversation-thread-open')
   await expect(projectComposer).toHaveValue('Project draft remains here.')
 
   // A closed thread must also restore the conversation at overlay widths.
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(projectComposer).toBeVisible()
   await page.getByRole('button', { name: 'Thread', exact: true }).first().click()
-  await expect(pane).toHaveAttribute('data-conversation-thread-open', 'true')
+  await expect(pane).toHaveAttribute('data-conversation-thread-open')
   await expect(page.locator('#composer-thread-message-root')).toBeVisible()
   await expect(pane.locator('form[data-slot="message-composer"]').first()).toBeHidden()
   await page.getByRole('button', { name: 'Cancel reply' }).click()
-  await expect(pane).not.toHaveAttribute('data-conversation-thread-open', 'true')
+  await expect(pane).not.toHaveAttribute('data-conversation-thread-open')
   await expect(projectComposer).toBeVisible()
   await expect(projectComposer).toHaveValue('Project draft remains here.')
 })
@@ -2421,29 +2422,35 @@ test('edits a Task with first-click selects and closes on Save without reopening
 
   // The Type and Priority rows carry the tint their card badge speaks as a
   // leading swatch dot (aria-hidden; the word carries the meaning).
-  await detail.getByRole('button', { name: /^Type/ }).click()
+  await detail.getByRole('combobox', { name: 'Type', exact: true }).click()
   const typeListbox = page.getByRole('listbox', { name: 'Type' })
   await expect(typeListbox).toBeVisible()
   const typeSwatch = (name: string) =>
-    typeListbox.getByRole('option', { name, exact: true }).locator('span[aria-hidden="true"]')
+    typeListbox
+      .getByRole('option', { name, exact: true })
+      .locator('span[aria-hidden="true"]:not([data-slot="select-indicator"])')
   await expect(typeSwatch('Feature')).toHaveClass(/bg-info/)
   await expect(typeSwatch('Bug')).toHaveClass(/bg-destructive/)
   await expect(typeSwatch('Chore')).toHaveClass(/bg-muted-foreground/)
   await typeListbox.getByRole('option', { name: 'Feature', exact: true }).click()
 
   // The Priority select opens on the first click and stays open.
-  await detail.getByRole('button', { name: /^Priority/ }).click()
+  await detail.getByRole('combobox', { name: 'Priority', exact: true }).click()
   const listbox = page.getByRole('listbox', { name: 'Priority' })
   await expect(listbox).toBeVisible()
   const prioritySwatch = (name: string) =>
-    listbox.getByRole('option', { name, exact: true }).locator('span[aria-hidden="true"]')
+    listbox
+      .getByRole('option', { name, exact: true })
+      .locator('span[aria-hidden="true"]:not([data-slot="select-indicator"])')
   await expect(prioritySwatch('Urgent')).toHaveClass(/bg-destructive/)
   await expect(prioritySwatch('High')).toHaveClass(/bg-warning/)
   await expect(prioritySwatch('Normal')).toHaveClass(/bg-muted-foreground/)
   await page.waitForTimeout(300)
   await expect(listbox).toBeVisible()
   await listbox.getByRole('option', { name: 'Urgent', exact: true }).click()
-  await expect(detail.getByRole('button', { name: /^Priority/ })).toContainText('Urgent')
+  await expect(detail.getByRole('combobox', { name: 'Priority', exact: true })).toContainText(
+    'Urgent'
+  )
   await expect(detail.getByText('Unsaved changes', { exact: true })).toBeVisible()
   await expect(save).toBeEnabled()
 
@@ -3112,7 +3119,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await form.getByLabel('Name').fill('Research Lead')
   await form.getByLabel('Role or persona').fill('Market evidence and customer research')
   await form.getByLabel('Project').selectOption('project-support')
-  await form.getByRole('button', { name: 'Profile' }).click()
+  await form.getByRole('combobox', { name: 'Profile' }).click()
   await page.getByRole('option', { name: /^Octy/ }).click()
   const presentation = page.waitForRequest((request) => request.url().endsWith('/presentation'))
   const project = page.waitForRequest((request) => request.url().endsWith('/project'))
@@ -3172,7 +3179,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     }, mode)
     for (const width of [320, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
-      const version = form.getByRole('button', { name: 'Profile' })
+      const version = form.getByRole('combobox', { name: 'Profile' })
       await version.focus()
       await page.keyboard.press('Tab')
       await expect(form.getByRole('button', { name: 'Save changes' })).toBeFocused()
@@ -3198,7 +3205,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
       json: { code: 'AGENT_PROFILE_CONFLICT', message: 'private-provider-canary' },
     })
   )
-  await form.getByRole('button', { name: 'Profile' }).click()
+  await form.getByRole('combobox', { name: 'Profile' }).click()
   await page.getByRole('option', { name: /^Octy/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText('review the current version')
@@ -3277,7 +3284,7 @@ test('Agent profile remediation preserves the exact pin across blocked states an
   await page.keyboard.press('Enter')
   const form = page.locator('form.conventional-agent-customization')
   // The blocked pin stays selected as the current profile; nothing re-pins it on open.
-  await expect(form.getByRole('button', { name: 'Profile' })).toContainText('Current profile')
+  await expect(form.getByRole('combobox', { name: 'Profile' })).toContainText('Current profile')
   await expect(form.locator('input[name="profile"]')).toHaveValue(`${profileId}|${profileVersion}`)
 })
 

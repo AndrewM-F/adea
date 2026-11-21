@@ -196,7 +196,7 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
 
 /** Picks a profile by name in the Customize form's Profile dropdown. */
 async function chooseProfile(page: Page, form: Locator, name: string) {
-  await form.getByRole('button', { name: 'Profile' }).click()
+  await form.getByRole('combobox', { name: 'Profile' }).click()
   await page.getByRole('option').filter({ hasText: name }).first().click()
 }
 

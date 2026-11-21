@@ -242,10 +242,17 @@ export function TaskPanel(props: CreateProps | EditProps) {
   // stale callback still fires — on a detached content element. It must then
   // do nothing: the newer panel owns the selection, the background, and focus.
   let disposed = false
-  const requestClose = () => {
-    if (saving() || closePending()) return
+  const closeSheet = () => {
+    if (closePending()) return
     setClosePending(true)
     setSheetOpen(false)
+  }
+  // A dismissal waits for a create in flight. The create's own close calls
+  // closeSheet: it runs in the tick that clears `saving`, and Solid 2 shows
+  // that write only after the next flush, so this guard would refuse it.
+  const requestClose = () => {
+    if (saving()) return
+    closeSheet()
   }
   // Capture the frame element and the state this panel found before its modal
   // hid it, and restore exactly that state once the modal is gone. Kobalte
@@ -469,7 +476,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
       }
       // Close through the dialog lifecycle so the modal restores the
       // background before the board unmounts this panel.
-      if (created) requestClose()
+      if (created) closeSheet()
       return
     }
     const edit = props

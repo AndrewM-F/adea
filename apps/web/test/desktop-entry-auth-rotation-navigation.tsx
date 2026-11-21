@@ -43,7 +43,8 @@ export function WorkspaceNavigation(props: {
     selectionAuthority.dispose()
     recordWorkspaceViewRetire(mountedAs.authenticated, mountedAs.workspaceId)
   })
-  createEffect(() => observeProvider(props.services.nativeSessionInventoryDiagnostics))
+  // Solid 2 effects take a tracked compute and an untracked apply.
+  createEffect(() => props.services.nativeSessionInventoryDiagnostics, observeProvider)
   const openThreadSession = (runtimeSessionId: string) =>
     openThreadSessionWithFallback({
       authority: selectionAuthority.capture(),

@@ -304,13 +304,10 @@
   cursor: pointer;
 }
 
-/* The contextual project sidebar's published resize ruler is an absolutely
-   positioned pointer-events-none overlay across the sidebar's full width; only
-   its 1px handle accepts the pointer. Lift it above the Dev center so the edge
-   stays grabbable, matching the utility splitter's --z-docked lift and pointer
-   cursor. */
-.dev-sidebar [data-corvu-resizable-root] {
-  z-index: var(--z-docked);
+/* The sidebar's Projects and Files divider shows the pointer cursor every other
+   workspace drag affordance shows (the published ruler carries its own). The
+   rule once keyed on corvu's resizable root; ui-sdk's handle names its slot. */
+.dev-sidebar [data-slot='resizable-handle'] {
   cursor: pointer;
 }
 
