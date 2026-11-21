@@ -142,6 +142,8 @@ describe('desktop packaging and single-UI client boundary', () => {
         apiManifest.dependencies['@adea-ai/runtime-gateway-protocol'],
       // The host notification preference projection shared with the web client.
       '@adea-ai/types': 'workspace:*',
+      // The skills manager's upstream adapter, pinned exactly (skills/upstream.ts).
+      skills: '1.9.0',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the

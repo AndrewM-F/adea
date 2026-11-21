@@ -1573,6 +1573,42 @@
       "body": "{}",
       "reply": "InstalledSkillsSnapshot"
     },
+    "dev.skills.inventory": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{ projectRoot?: string(1..4096); scopes: SkillScope[]<=2; refresh?: boolean }",
+      "reply": "SkillInventorySnapshot"
+    },
+    "dev.skills.search": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{ query: string(2..64); limit?: integer(1..20); operationId?: string(1..128) }",
+      "reply": "SkillSearchResult"
+    },
+    "dev.skills.preview": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{ source: string(1..512); ref?: string(1..128); operationId?: string(1..128) }",
+      "reply": "SkillPreview"
+    },
+    "dev.skills.plan": {
+      "capabilities": ["dev.harness.manage"],
+      "resource": null,
+      "body": "{ previewId: string(1..128); skills: string[]<=64; harnesses: SkillHarness[]<=3; skillScope: SkillScope; projectRoot?: string(1..4096); operationId?: string(1..128) }",
+      "reply": "SkillPlan"
+    },
+    "dev.skills.apply": {
+      "capabilities": ["dev.harness.manage"],
+      "resource": null,
+      "body": "{ planId: string(1..128); operationId?: string(1..128) }",
+      "reply": "SkillReceipt"
+    },
+    "dev.skills.cancel": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{ operationId: string(1..128) }",
+      "reply": "SkillCancelResult"
+    },
     "dev.summary.workspaces": {
       "capabilities": ["dev.summary.read"],
       "resource": null,

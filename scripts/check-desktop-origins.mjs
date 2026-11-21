@@ -113,6 +113,12 @@ export const BASELINED_ORIGINS = [
     files: ['apps/desktop/shell/src/dev-runtime/usage/online-prices.ts'],
   },
   {
+    origin: 'https://skills.sh',
+    reason:
+      'the anonymous skill keyword search the shell process reads for Plugins > Skills, no account or telemetry (never the webview)',
+    files: ['apps/desktop/shell/src/dev-runtime/skills/search.ts'],
+  },
+  {
     origin: 'https://adea.dev',
     reason:
       'the release store the desktop build stages the sha256-pinned pi-host bundle from (build script, never the webview)',
