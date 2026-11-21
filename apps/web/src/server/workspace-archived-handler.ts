@@ -1,10 +1,12 @@
 import { listArchivedWorkspacesForOwner } from '@adea-ai/db'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiArchivedWorkspacesResponse } from '@adea-ai/api-client'
+import { Effect } from 'effect'
 
-import { guardDesktopWorkspaceRequest } from './desktop-workspace'
+import { runRequest } from './effect/boundary'
+import { guardLifecycleRoute, lifecycleMapping, principalFrom } from './workspace-lifecycle-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
+import { workspaceJsonResponse } from './workspace-response'
 
 /**
  * The signed-in user's own archived workspaces, for discovery and durable reopen. The read is owner
@@ -18,16 +20,30 @@ export async function workspaceArchivedGet(
     resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
   }>
 ) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await dependencies.resolvePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const workspaces = await listArchivedWorkspacesForOwner(
-    dependencies.database(),
-    resolution.principal
-  )
-  const payload: ApiArchivedWorkspacesResponse = { workspaces }
-  return workspaceJsonResponse(payload, resolution, request, {
-    headers: { 'cache-control': 'no-store' },
+  return runRequest(archivedProgram(request, dependencies), {
+    request,
+    mapping: lifecycleMapping(request, (cause) => {
+      throw cause
+    }),
+  })
+}
+
+function archivedProgram(
+  request: Request,
+  dependencies: Readonly<{
+    database(): AgentHqDatabase
+    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  }>
+) {
+  return Effect.gen(function* () {
+    yield* guardLifecycleRoute(request)
+    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
+    const workspaces = yield* Effect.promise(() =>
+      listArchivedWorkspacesForOwner(dependencies.database(), resolution.principal)
+    )
+    const payload: ApiArchivedWorkspacesResponse = { workspaces }
+    return workspaceJsonResponse(payload, resolution, request, {
+      headers: { 'cache-control': 'no-store' },
+    })
   })
 }

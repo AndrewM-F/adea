@@ -5,22 +5,21 @@ import {
   revokeGroupGrant,
   shareGroupHistory,
 } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
+import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../../server/effect/workspace-route'
 import { revokeGroupGrantCommand } from '../../../../../../../../server/group-grant-commands'
 import { parseGroupRevokeRequest } from '../../../../../../../../server/group-grant-requests'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /**
@@ -30,51 +29,51 @@ import { readJsonRequest } from '../../../../../../../../server/bounded-request-
  * transaction, effective for the next read, turn and publication. Jobs the member owns keep running
  * and their late results are held by the publication gate. Every refusal is the same 404.
  */
-async function post(
+function post(
   request: Request,
   { params }: { params: { channelId: string; workspaceId: string } }
 ) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { channelId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let body: unknown
-  try {
-    body = await readJsonRequest(request)
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  const revoke = parseGroupRevokeRequest(body)
-  if (!revoke) return workspaceInvalidRequestResponse(request)
-  const database = applicationDatabase()
-  let target
-  try {
-    target = revoke.scope
-      ? await findGroupSharingGrant(
-          database,
-          workspaceId,
-          channelId,
-          revoke.participant,
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      const revoke = parseGroupRevokeRequest(body)
+      if (!revoke) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const database = applicationDatabase()
+      // A failed lookup answers the same refusal as a missing grant.
+      const target = yield* Effect.tryPromise({
+        try: () =>
           revoke.scope
+            ? findGroupSharingGrant(
+                database,
+                workspaceId,
+                channelId,
+                revoke.participant,
+                revoke.scope
+              )
+            : findGroupParticipationGrant(database, workspaceId, channelId, revoke.participant),
+        catch: () => new WorkspaceRouteUnavailable(),
+      })
+      if (!target) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const outcome = yield* Effect.promise(() =>
+        revokeGroupGrantCommand(
+          { grantId: target.grantId, groupId: channelId, kind: target.kind, workspaceId },
+          {
+            database,
+            operations: { revokeGroupGrant, shareGroupHistory },
+            principal: resolution.principal,
+          }
         )
-      : await findGroupParticipationGrant(database, workspaceId, channelId, revoke.participant)
-  } catch {
-    return workspaceUnavailableResponse(request)
-  }
-  if (!target) return workspaceUnavailableResponse(request)
-  const outcome = await revokeGroupGrantCommand(
-    { grantId: target.grantId, groupId: channelId, kind: target.kind, workspaceId },
-    {
-      database,
-      operations: { revokeGroupGrant, shareGroupHistory },
-      principal: resolution.principal,
-    }
+      )
+      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      return workspaceJsonResponse({ revoked: outcome.revoked }, resolution, request)
+    }),
+    { request, mapping: channelRouteMapping(request) }
   )
-  if (!outcome.ok) return workspaceUnavailableResponse(request)
-  return workspaceJsonResponse({ revoked: outcome.revoked }, resolution, request)
 }
 
 export const Route = createFileRoute(

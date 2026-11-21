@@ -1,64 +1,67 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import type { ApiAgentPresentationInput, ApiAgentResponse } from '@adea-ai/api-client'
+import type { ApiAgentResponse } from '@adea-ai/api-client'
 import { AgentRevisionConflictError, updateAgentPresentation } from '@adea-ai/db'
+import { Effect } from 'effect'
 import { applicationDatabase } from '../../../../../../../../server/database'
 import { parseAgentPresentationChange } from '../../../../../../../../server/agent-edit-request'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../../server/effect/workspace-route'
 import {
-  agentRevisionConflictResponse,
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../../server/workspace-response'
+  AgentRevisionConflict,
+  projectAgentRouteMapping,
+} from '../../../../../../../../server/project-agent-request'
+import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
-async function patch(
+
+function patch(
   request: Request,
-  { params }: { params: { agentId: string; workspaceId: string } }
+  { agentId, workspaceId }: { agentId: string; workspaceId: string }
 ) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { agentId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let input: ApiAgentPresentationInput | null
-  try {
-    if (Number(request.headers.get('content-length') ?? 0) > 16_384)
-      return workspaceInvalidRequestResponse(request)
-    input = parseAgentPresentationChange(await readJsonRequest(request))
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (!input) return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiAgentResponse = {
-      agent: await updateAgentPresentation(
-        applicationDatabase(),
-        workspaceId,
-        agentId,
-        resolution.principal,
-        input
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request)
-  } catch (error) {
-    if (error instanceof AgentRevisionConflictError) return agentRevisionConflictResponse(request)
-    return workspaceUnavailableResponse(request)
-  }
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const input = yield* Effect.tryPromise({
+        try: async () => {
+          if (Number(request.headers.get('content-length') ?? 0) > 16_384) return null
+          return parseAgentPresentationChange(await readJsonRequest(request))
+        },
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const payload: ApiAgentResponse = {
+            agent: await updateAgentPresentation(
+              applicationDatabase(),
+              workspaceId,
+              agentId,
+              resolution.principal,
+              input
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        },
+        catch: (error) =>
+          error instanceof AgentRevisionConflictError
+            ? new AgentRevisionConflict()
+            : new WorkspaceRouteUnavailable(),
+      })
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
+  )
 }
 export const Route = createFileRoute(
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
 )({
   server: {
     handlers: {
-      PATCH: ({ request, params }) => withRequestScope(() => patch(request, { params })),
+      PATCH: ({ request, params }) => withRequestScope(() => patch(request, params)),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

@@ -2,60 +2,61 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../server/request-scope'
 import type { ApiProjectResponse } from '@adea-ai/api-client'
 import { getProjectForUser } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../server/desktop-workspace'
+  admitWorkspaceRoute,
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../server/effect/workspace-route'
 import { applicationManagementOperations } from '../../../../../../../server/management-composition'
+import { projectAgentRouteMapping } from '../../../../../../../server/project-agent-request'
 import { updateProjectRequest } from '../../../../../../../server/project-management-request'
-import { authorizeWorkspace } from '../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
-import {
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../../../../server/workspace-response'
 
 type Context = { params: { projectId: string; workspaceId: string } }
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { projectId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const authorization = await authorizeWorkspace(
-    resolution.principal,
-    'workspace.read',
-    workspaceId
+
+function get(request: Request, { params }: Context) {
+  const { projectId, workspaceId } = params
+  return runRequest(
+    Effect.gen(function* () {
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      const project = yield* Effect.promise(() =>
+        getProjectForUser(applicationDatabase(), workspaceId, projectId, resolution.principal)
+      )
+      if (!project) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const payload: ApiProjectResponse = { project }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
   )
-  if (!authorization.allowed) return workspaceUnavailableResponse(request)
-  const project = await getProjectForUser(
-    applicationDatabase(),
-    workspaceId,
-    projectId,
-    resolution.principal
-  )
-  if (!project) return workspaceUnavailableResponse(request)
-  const payload: ApiProjectResponse = { project }
-  return workspaceJsonResponse(payload, resolution, request, {
-    headers: { 'cache-control': 'private, no-store' },
-  })
 }
 
-async function remove(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { projectId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const outcome = await applicationManagementOperations().projectArchive({
-    principal: resolution.principal,
-    projectId,
-    workspaceId,
-  })
-  if (!outcome.ok) return workspaceUnavailableResponse(request)
-  return workspaceJsonResponse({ archived: true as const }, resolution, request)
+/** Soft-archive: the project leaves the active listing; the restore flow brings it back. */
+function remove(request: Request, { params }: Context) {
+  const { projectId, workspaceId } = params
+  return runWriteRequest(
+    Effect.gen(function* () {
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      const outcome = yield* Effect.promise(() =>
+        applicationManagementOperations().projectArchive({
+          principal: resolution.principal,
+          projectId,
+          workspaceId,
+        })
+      )
+      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      return workspaceJsonResponse({ archived: true as const }, resolution, request)
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
+  )
 }
 
 function options(request: Request) {

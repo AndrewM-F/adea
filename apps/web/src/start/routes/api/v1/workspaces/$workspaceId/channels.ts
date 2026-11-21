@@ -10,118 +10,144 @@ import {
   createProjectChannel,
   listChannelsForUser,
 } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import {
-  conversationErrorResponse,
   isConversationUuid,
   parseGroupSelection,
 } from '../../../../../../server/conversation-request'
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
+import { channelRouteMapping } from '../../../../../../server/effect/channel-route'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../server/workspace-response'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandStep,
+} from '../../../../../../server/effect/workspace-route'
+import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 
 type Context = { params: { workspaceId: string } }
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  return workspaceJsonResponse(
-    await listChannelsForUser(applicationDatabase(), workspaceId, resolution.principal),
-    resolution,
-    request,
-    { headers: { 'cache-control': 'private, no-store' } }
+
+const invalid = () => Effect.fail(new WorkspaceRouteInvalidRequest())
+
+function get(request: Request, { params }: Context) {
+  return runRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      // The lookup was never inside the route's try: a throw here stays a defect.
+      const channels = yield* Effect.promise(() =>
+        listChannelsForUser(applicationDatabase(), workspaceId, resolution.principal)
+      )
+      return workspaceJsonResponse(channels, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
   )
 }
 
-async function post(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  const idempotencyKey = request.headers.get('idempotency-key')?.trim()
-  let body: Record<string, unknown>
-  try {
-    body = (await request.json()) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (
-    !body ||
-    !idempotencyKey ||
-    idempotencyKey.length > 128 ||
-    !['project', 'direct_agent', 'group'].includes(String(body.kind)) ||
-    typeof body.title !== 'string' ||
-    !body.title.trim() ||
-    body.title.length > 120 ||
-    (body.taskId !== undefined && !isConversationUuid(body.taskId))
-  )
-    return workspaceInvalidRequestResponse(request)
-  try {
-    let channel
-    if (body.kind === 'project') {
-      if (!isConversationUuid(body.projectId)) return workspaceInvalidRequestResponse(request)
-      channel = await createProjectChannel(
-        applicationDatabase(),
-        workspaceId,
-        body.projectId,
-        resolution.principal,
-        {
-          idempotencyKey,
-          ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
-          title: body.title,
-        }
-      )
-    } else if (body.kind === 'direct_agent') {
+function post(request: Request, { params }: Context) {
+  // The id a group create mints when the body names none. Minted outside the program, as the
+  // Promise handler minted it at the same point of the request.
+  const mintedChannelId = randomUUID()
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const idempotencyKey = request.headers.get('idempotency-key')?.trim()
+      const body = (yield* Effect.tryPromise({
+        try: async () => (await request.json()) as Record<string, unknown>,
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })) as Record<string, unknown>
       if (
-        !isConversationUuid(body.agentId) ||
-        (body.mode !== undefined && body.mode !== 'new_topic') ||
-        // Only a new topic takes a project, and only by id; the database checks it is active.
-        (body.projectId !== undefined &&
-          (body.mode !== 'new_topic' || !isConversationUuid(body.projectId))) ||
-        Object.keys(body).some(
-          (key) => !['kind', 'mode', 'agentId', 'projectId', 'title'].includes(key)
-        )
+        !body ||
+        !idempotencyKey ||
+        idempotencyKey.length > 128 ||
+        !['project', 'direct_agent', 'group'].includes(String(body.kind)) ||
+        typeof body.title !== 'string' ||
+        !body.title.trim() ||
+        body.title.length > 120 ||
+        (body.taskId !== undefined && !isConversationUuid(body.taskId))
       )
-        return workspaceInvalidRequestResponse(request)
-      if (body.mode === 'new_topic') {
-        channel = await createDirectAgentTopic(
-          applicationDatabase(),
-          workspaceId,
-          body.agentId,
-          resolution.principal,
-          {
-            idempotencyKey,
-            ...(isConversationUuid(body.projectId) ? { projectId: body.projectId } : {}),
-            title: body.title,
-          }
-        )
-      } else {
-        if (idempotencyKey !== `direct-agent:${body.agentId}`)
-          return workspaceInvalidRequestResponse(request)
-        channel = await createDirectAgentChannel(
-          applicationDatabase(),
-          workspaceId,
-          body.agentId,
-          resolution.principal
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      if (body.kind === 'project') {
+        if (!isConversationUuid(body.projectId)) return yield* invalid()
+        const projectId = body.projectId
+        return yield* workspaceRouteCommandStep(resolution, async () =>
+          workspaceJsonResponse(
+            {
+              channel: await createProjectChannel(
+                applicationDatabase(),
+                workspaceId,
+                projectId,
+                resolution.principal,
+                {
+                  idempotencyKey,
+                  ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
+                  title: body.title as string,
+                }
+              ),
+            } satisfies ApiChannelResponse,
+            resolution,
+            request,
+            { status: 201 }
+          )
         )
       }
-    } else {
+      if (body.kind === 'direct_agent') {
+        if (
+          !isConversationUuid(body.agentId) ||
+          (body.mode !== undefined && body.mode !== 'new_topic') ||
+          // Only a new topic takes a project, and only by id; the database checks it is active.
+          (body.projectId !== undefined &&
+            (body.mode !== 'new_topic' || !isConversationUuid(body.projectId))) ||
+          Object.keys(body).some(
+            (key) => !['kind', 'mode', 'agentId', 'projectId', 'title'].includes(key)
+          )
+        )
+          return yield* invalid()
+        const agentId = body.agentId
+        if (body.mode === 'new_topic') {
+          return yield* workspaceRouteCommandStep(resolution, async () =>
+            workspaceJsonResponse(
+              {
+                channel: await createDirectAgentTopic(
+                  applicationDatabase(),
+                  workspaceId,
+                  agentId,
+                  resolution.principal,
+                  {
+                    idempotencyKey,
+                    ...(isConversationUuid(body.projectId) ? { projectId: body.projectId } : {}),
+                    title: body.title as string,
+                  }
+                ),
+              } satisfies ApiChannelResponse,
+              resolution,
+              request,
+              { status: 201 }
+            )
+          )
+        }
+        if (idempotencyKey !== `direct-agent:${body.agentId}`) return yield* invalid()
+        return yield* workspaceRouteCommandStep(resolution, async () =>
+          workspaceJsonResponse(
+            {
+              channel: await createDirectAgentChannel(
+                applicationDatabase(),
+                workspaceId,
+                agentId,
+                resolution.principal
+              ),
+            } satisfies ApiChannelResponse,
+            resolution,
+            request,
+            { status: 201 }
+          )
+        )
+      }
       // Grant-gated groups: task bindings are rejected (groups isolate from
       // task authority) and the creator is founded explicitly. Everyone else
       // arrives as a qualified selection; the server issues their grants and
@@ -131,35 +157,37 @@ async function post(request: Request, { params }: Context) {
         body.taskId !== undefined ||
         Object.keys(body).some((key) => !['kind', 'title', 'channelId', 'selection'].includes(key))
       )
-        return workspaceInvalidRequestResponse(request)
+        return yield* invalid()
       const channelId =
         body.channelId !== undefined
           ? isConversationUuid(body.channelId)
             ? (body.channelId as string)
             : null
-          : randomUUID()
+          : mintedChannelId
       const selection = parseGroupSelection(body.selection)
-      if (channelId === null || !selection) return workspaceInvalidRequestResponse(request)
-      const created = await createGroupChannelFromSelection(
-        applicationDatabase(),
-        workspaceId,
-        resolution.principal,
-        {
-          channelId,
-          idempotencyKey,
-          now: new Date().toISOString(),
-          selection,
-          title: body.title,
-        }
-      )
-      channel = created.channel
-    }
-    const payload: ApiChannelResponse = { channel }
-    return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-  } catch (error) {
-    return conversationErrorResponse(error, resolution, request)
-  }
+      if (channelId === null || !selection) return yield* invalid()
+      const title = body.title as string
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const created = await createGroupChannelFromSelection(
+          applicationDatabase(),
+          workspaceId,
+          resolution.principal,
+          {
+            channelId,
+            idempotencyKey,
+            now: new Date().toISOString(),
+            selection,
+            title,
+          }
+        )
+        const payload: ApiChannelResponse = { channel: created.channel }
+        return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
+  )
 }
+
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/channels')({
   server: {
     handlers: {

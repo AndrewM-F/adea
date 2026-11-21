@@ -6,22 +6,21 @@ import {
   shareGroupHistory,
   sharingGrantIdFor,
 } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
+import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../../server/effect/workspace-route'
 import { shareGroupHistoryCommand } from '../../../../../../../../server/group-grant-commands'
 import { parseGroupShareRequest } from '../../../../../../../../server/group-grant-requests'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /**
@@ -31,61 +30,57 @@ import { readJsonRequest } from '../../../../../../../../server/bounded-request-
  * clock. A share binds to the member's current admission: if they are removed and readmitted, it
  * no longer applies. The store proves group-management authority. Every refusal is the same 404.
  */
-async function post(
+function post(
   request: Request,
   { params }: { params: { channelId: string; workspaceId: string } }
 ) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { channelId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let body: unknown
-  try {
-    body = await readJsonRequest(request)
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  const share = parseGroupShareRequest(body)
-  if (!share) return workspaceInvalidRequestResponse(request)
-  const database = applicationDatabase()
-  let revision: number
-  try {
-    // Shares go to current members only, so nobody can pre-stage earlier history for a future
-    // admission.
-    const admission = await loadGroupAdmission(database, workspaceId, channelId, share.participant)
-    if (!admission) return workspaceUnavailableResponse(request)
-    const stored = await findGroupSharingGrant(
-      database,
-      workspaceId,
-      channelId,
-      share.participant,
-      share.scope
-    )
-    revision = (stored?.revision ?? 0) + 1
-  } catch {
-    return workspaceUnavailableResponse(request)
-  }
-  const outcome = await shareGroupHistoryCommand(
-    {
-      expiresInMs: share.expiresInMs,
-      grantId: sharingGrantIdFor(share.participant, share.scope),
-      groupId: channelId,
-      participant: share.participant,
-      revision,
-      scope: share.scope,
-      workspaceId,
-    },
-    {
-      database,
-      operations: { revokeGroupGrant, shareGroupHistory },
-      principal: resolution.principal,
-    }
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      const share = parseGroupShareRequest(body)
+      if (!share) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const database = applicationDatabase()
+      // Shares go to current members only, so nobody can pre-stage earlier history for a future
+      // admission. A missing admission and a failed lookup answer the same refusal.
+      const admission = yield* Effect.tryPromise({
+        try: () => loadGroupAdmission(database, workspaceId, channelId, share.participant),
+        catch: () => new WorkspaceRouteUnavailable(),
+      })
+      if (!admission) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const stored = yield* Effect.tryPromise({
+        try: () =>
+          findGroupSharingGrant(database, workspaceId, channelId, share.participant, share.scope),
+        catch: () => new WorkspaceRouteUnavailable(),
+      })
+      const revision = (stored?.revision ?? 0) + 1
+      const outcome = yield* Effect.promise(() =>
+        shareGroupHistoryCommand(
+          {
+            expiresInMs: share.expiresInMs,
+            grantId: sharingGrantIdFor(share.participant, share.scope),
+            groupId: channelId,
+            participant: share.participant,
+            revision,
+            scope: share.scope,
+            workspaceId,
+          },
+          {
+            database,
+            operations: { revokeGroupGrant, shareGroupHistory },
+            principal: resolution.principal,
+          }
+        )
+      )
+      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      return workspaceJsonResponse({ shared: true }, resolution, request)
+    }),
+    { request, mapping: channelRouteMapping(request) }
   )
-  if (!outcome.ok) return workspaceUnavailableResponse(request)
-  return workspaceJsonResponse({ shared: true }, resolution, request)
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/channels/$channelId/shares')({

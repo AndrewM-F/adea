@@ -1,55 +1,64 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiProjectResponse } from '@adea-ai/api-client'
 import { isProjectVisibility } from '@adea-ai/db'
+import { Effect } from 'effect'
 
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../../server/effect/workspace-route'
 import { applicationManagementOperations } from '../../../../../../../../server/management-composition'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
+import { projectAgentRouteMapping } from '../../../../../../../../server/project-agent-request'
 import { isUuid } from '../../../../../../../../server/sharing-request'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
-  workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /** Owners and admins (`membership.manage`) decide who can see a project. */
-async function patch(request: Request, workspaceId: string, projectId: string) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!isUuid(projectId)) return workspaceUnavailableResponse(request)
-  let body: Record<string, unknown>
-  try {
-    body = (await readJsonRequest(request)) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    Object.keys(body).length !== 1 ||
-    !isProjectVisibility(body.visibility)
+function patch(request: Request, workspaceId: string, projectId: string) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      if (!isUuid(projectId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      const fields = body as Record<string, unknown>
+      const visibility = fields.visibility
+      if (
+        !fields ||
+        typeof fields !== 'object' ||
+        Object.keys(fields).length !== 1 ||
+        !isProjectVisibility(visibility)
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const outcome = yield* Effect.promise(() =>
+        applicationManagementOperations().projectVisibilitySet({
+          principal: resolution.principal,
+          projectId,
+          visibility,
+          workspaceId,
+        })
+      )
+      if (!outcome.ok) {
+        if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
+          return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return yield* Effect.die(new Error('Project visibility update failed'))
+      }
+      const payload: ApiProjectResponse = { project: outcome.value }
+      return workspaceJsonResponse(payload, resolution, request)
+    }),
+    { request, mapping: projectAgentRouteMapping(request) }
   )
-    return workspaceInvalidRequestResponse(request)
-  const outcome = await applicationManagementOperations().projectVisibilitySet({
-    principal: resolution.principal,
-    projectId,
-    visibility: body.visibility,
-    workspaceId,
-  })
-  if (!outcome.ok) {
-    if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
-      return workspaceUnavailableResponse(request)
-    throw new Error('Project visibility update failed')
-  }
-  const payload: ApiProjectResponse = { project: outcome.value }
-  return workspaceJsonResponse(payload, resolution, request)
 }
 
 export const Route = createFileRoute(

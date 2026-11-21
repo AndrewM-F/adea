@@ -2,6 +2,7 @@ import 'server-only'
 
 import { listRuntimeNodesForUser } from '@adea-ai/db'
 import { SYNC_REQUEST_HEADER } from '@adea-ai/runtime-gateway-protocol/device-sync'
+import { Effect } from 'effect'
 
 import { readBoundedRequestBytes } from './bounded-request-body'
 import {
@@ -27,6 +28,8 @@ import {
 } from './pi-device-relay-routes'
 import { relayPrimaryDevice, type RelayPrimaryDevice } from './pi-device-relay-primary'
 import { relayObject } from './pi-device-relay'
+import { runWriteRequest } from './effect/boundary'
+import { workspaceRouteCommandStep, workspaceRouteResponse } from './effect/workspace-route'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
@@ -80,93 +83,116 @@ async function primaryDevice(workspaceId: string): Promise<RelayPrimaryDevice | 
   return relayPrimaryDevice(await listRuntimeNodesForUser(applicationDatabase(), workspaceId))
 }
 
-/** `POST /api/v1/workspaces/:workspaceId/sync/:action`. */
-export async function handleDeviceSync(
+/**
+ * `POST /api/v1/workspaces/:workspaceId/sync/:action`. The sync route writes (it forwards
+ * commands to the Control Plane), so it runs on {@link runWriteRequest}: a client that goes away
+ * does not interrupt the forward, as the Promise handler it replaces did.
+ */
+export function handleDeviceSync(
   request: Request,
   params: Readonly<{ workspaceId: string; action: string }>,
   dependencies: DeviceSyncRouteDependencies = {}
 ): Promise<Response> {
-  const action = Object.hasOwn(SYNC_ACTIONS, params.action)
-    ? SYNC_ACTIONS[params.action]
-    : undefined
-  if (!action || request.method !== 'POST') return workspaceUnavailableResponse(request, 404)
-  const access = await relayAccess(request, params.workspaceId, dependencies)
-  if (access instanceof Response) return access
-  // Before the body is read or any signature checked: a flood costs one counter step each.
-  let limited: Readonly<{ retryAfterSeconds?: number }> | null
-  try {
-    limited = await (dependencies.takeRateToken ?? relayRateToken)(access)
-  } catch {
-    return workspaceUnavailableResponse(request, 503)
-  }
-  if (limited)
-    return workspaceJsonResponse({ code: 'SYNC_RATE_LIMITED' }, access.resolution, request, {
-      status: 429,
-      headers: { 'retry-after': String(limited.retryAfterSeconds ?? 60) },
-    })
-  const body = await readBoundedRequestBytes(request, MAX_SYNC_REQUEST_BYTES)
-  if (!body) return workspaceInvalidRequestResponse(request)
-  const nowMs = dependencies.now?.() ?? Date.now()
-  let keyring: unknown
-  let primary: RelayPrimaryDevice | null
-  try {
-    ;[keyring, primary] = await Promise.all([
-      (dependencies.readKeyring ?? storedKeyring)(access),
-      (dependencies.readPrimary ?? primaryDevice)(params.workspaceId),
-    ])
-  } catch {
-    return workspaceUnavailableResponse(request, 503)
-  }
-  const authorized = await authorizeSyncRequest({
-    action,
-    method: request.method,
-    path: new URL(request.url).pathname,
-    header: request.headers.get(SYNC_REQUEST_HEADER),
-    body,
-    keyring,
-    primary,
-    workspaceId: access.workspaceId,
-    principalId: access.principalId,
-    now: new Date(nowMs),
-    readerKeyIdOnLog: syncReaderKeyIdOnLog(dependencies.hop?.environment),
+  return runWriteRequest(deviceSyncProgram(request, params, dependencies), {
+    request,
+    // The only failure the program lets through is a store or relay step that threw, which the
+    // route answers as unavailable (503). Every other failure stays a defect, as before.
+    mapping: (error) =>
+      workspaceRouteResponse(error, request, () => workspaceUnavailableResponse(request, 503)),
   })
-  if (!('author' in authorized))
-    return workspaceJsonResponse({ code: authorized.code }, access.resolution, request, {
-      status: authorized.status,
-    })
-  const hop: ControlPlaneHopDependencies = {
-    ...dependencies.hop,
-    now: () => nowMs,
-    resolveControlPlaneScope: async () => ({ workspaceId: access.workspaceId }),
-  }
-  try {
-    const credential = await scopedAdminCredential([action.scope], hop)
-    const correlation = adminCorrelation(request, nowMs)
-    const envelope =
-      action.kind === 'read'
-        ? readEnvelope(credential, correlation, action.operation, authorized.payload, nowMs)
-        : await commandEnvelope(credential, correlation, {
-            operation: action.operation,
-            // Every sync command is idempotent in the Control Plane's own tables.
-            idempotencyKey: `device-sync:${crypto.randomUUID()}`,
-            payload: authorized.payload,
-            now: nowMs,
-          })
-    const data = await postControlPlane(
-      credential,
-      action.controlPlanePath,
-      envelope,
-      hop,
-      action.operation
+}
+
+function deviceSyncProgram(
+  request: Request,
+  params: Readonly<{ workspaceId: string; action: string }>,
+  dependencies: DeviceSyncRouteDependencies
+) {
+  return Effect.gen(function* () {
+    const action = Object.hasOwn(SYNC_ACTIONS, params.action)
+      ? SYNC_ACTIONS[params.action]
+      : undefined
+    if (!action || request.method !== 'POST') return workspaceUnavailableResponse(request, 404)
+    const access = yield* Effect.promise(() =>
+      relayAccess(request, params.workspaceId, dependencies)
     )
-    return workspaceJsonResponse(data, access.resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  } catch (error) {
-    if (error instanceof ControlPlaneProxyError)
-      return workspaceJsonResponse({ code: error.code }, access.resolution, request, {
-        status: error.status,
+    if (access instanceof Response) return access
+    // Before the body is read or any signature checked: a flood costs one counter step each.
+    const limited = yield* workspaceRouteCommandStep(access.resolution, () =>
+      (dependencies.takeRateToken ?? relayRateToken)(access)
+    )
+    if (limited)
+      return workspaceJsonResponse({ code: 'SYNC_RATE_LIMITED' }, access.resolution, request, {
+        status: 429,
+        headers: { 'retry-after': String(limited.retryAfterSeconds ?? 60) },
       })
-    throw error
-  }
+    const body = yield* Effect.promise(() =>
+      readBoundedRequestBytes(request, MAX_SYNC_REQUEST_BYTES)
+    )
+    if (!body) return workspaceInvalidRequestResponse(request)
+    const nowMs = yield* Effect.sync(() => dependencies.now?.() ?? Date.now())
+    const [keyring, primary] = yield* workspaceRouteCommandStep(access.resolution, () =>
+      Promise.all([
+        (dependencies.readKeyring ?? storedKeyring)(access),
+        (dependencies.readPrimary ?? primaryDevice)(params.workspaceId),
+      ])
+    )
+    const authorized = yield* Effect.promise(() =>
+      authorizeSyncRequest({
+        action,
+        method: request.method,
+        path: new URL(request.url).pathname,
+        header: request.headers.get(SYNC_REQUEST_HEADER),
+        body,
+        keyring,
+        primary,
+        workspaceId: access.workspaceId,
+        principalId: access.principalId,
+        now: new Date(nowMs),
+        readerKeyIdOnLog: syncReaderKeyIdOnLog(dependencies.hop?.environment),
+      })
+    )
+    if (!('author' in authorized))
+      return workspaceJsonResponse({ code: authorized.code }, access.resolution, request, {
+        status: authorized.status,
+      })
+    const hop: ControlPlaneHopDependencies = {
+      ...dependencies.hop,
+      now: () => nowMs,
+      resolveControlPlaneScope: async () => ({ workspaceId: access.workspaceId }),
+    }
+    // The Control Plane's own refusal is the answer; any other failure rethrows, so it stays a
+    // defect exactly as the Promise handler let it propagate.
+    return yield* Effect.promise(async () => {
+      try {
+        const credential = await scopedAdminCredential([action.scope], hop)
+        const correlation = adminCorrelation(request, nowMs)
+        const envelope =
+          action.kind === 'read'
+            ? readEnvelope(credential, correlation, action.operation, authorized.payload, nowMs)
+            : await commandEnvelope(credential, correlation, {
+                operation: action.operation,
+                // Every sync command is idempotent in the Control Plane's own tables.
+                idempotencyKey: `device-sync:${crypto.randomUUID()}`,
+                payload: authorized.payload,
+                now: nowMs,
+              })
+        const data = await postControlPlane(
+          credential,
+          action.controlPlanePath,
+          envelope,
+          hop,
+          action.operation
+        )
+        return workspaceJsonResponse(data, access.resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      } catch (error) {
+        if (error instanceof ControlPlaneProxyError)
+          return workspaceJsonResponse({ code: error.code }, access.resolution, request, {
+            status: error.status,
+          })
+        throw error
+      }
+    })
+  })
 }

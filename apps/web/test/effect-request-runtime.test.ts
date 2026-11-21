@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { Data, Effect, Layer } from 'effect'
 
 import { forbiddenClientModule } from '../start/client-policy.mjs'
-import { CLIENT_CLOSED_STATUS, runRequest } from '../src/server/effect/boundary'
+import { CLIENT_CLOSED_STATUS, runRequest, runWriteRequest } from '../src/server/effect/boundary'
 import {
   BackgroundWork,
   backgroundWorkLayer,
@@ -81,6 +81,39 @@ describe('runRequest', () => {
     const response = await pending
     expect(response.status).toBe(CLIENT_CLOSED_STATUS)
     expect(events).toEqual(['open db', 'close db'])
+  })
+
+  test('a client abort does not interrupt a write route: it runs to its end', async () => {
+    const { events, resource } = counter()
+    const controller = new AbortController()
+    const response = await runWriteRequest(
+      Effect.gen(function* () {
+        yield* resource('db')
+        yield* Effect.sync(() => {
+          events.push('first write')
+          controller.abort()
+        })
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+        yield* Effect.sync(() => events.push('second write'))
+        return new Response('committed', { status: 201 })
+      }),
+      { request: makeRequest(controller.signal), mapping }
+    )
+    expect(response.status).toBe(201)
+    expect(await response.text()).toBe('committed')
+    expect(events).toEqual(['open db', 'first write', 'second write', 'close db'])
+  })
+
+  test('a write route maps failures and defects like runRequest', async () => {
+    const failed = await runWriteRequest(Effect.fail(new NotFound({ id: 'x' })), {
+      request: makeRequest(),
+      mapping,
+    })
+    expect(failed.status).toBe(404)
+    const boom = new Error('boom')
+    await expect(
+      runWriteRequest(Effect.die(boom), { request: makeRequest(), mapping })
+    ).rejects.toBe(boom)
   })
 
   test('a defect rethrows the original error; a RequestAnsweredError answers itself', async () => {

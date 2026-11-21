@@ -1,4 +1,5 @@
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
+import { Data, Effect } from 'effect'
 
 import type { ControlPlaneScopeIds } from './control-plane-credential'
 import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './desktop-workspace'
@@ -14,6 +15,7 @@ import {
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
+import { runRequest, runWriteRequest, settledStep } from './effect/boundary'
 
 /**
  * The `/api/marketplace/installations/{get,uninstall}` boundary (ADR 0013).
@@ -81,42 +83,80 @@ export function parseMarketplaceInstallationInput(
   return { installationId, workspaceId }
 }
 
-export async function handleMarketplaceInstallationRequest(
+export function handleMarketplaceInstallationRequest(
   operation: MarketplaceInstallationOperation,
   request: Request,
   dependencies: MarketplaceInstallationRequestDependencies
 ): Promise<Response> {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await dependencies.resolvePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  let body: unknown
-  try {
-    body = await readJsonRequest(request)
-  } catch {
-    return invalidRequest(request)
-  }
-  const input = parseMarketplaceInstallationInput(body)
-  if (!input) return invalidRequest(request)
-  const authorization = await dependencies.authorize(
-    resolution.principal,
-    permissions[operation],
-    input.workspaceId
-  )
-  if (!authorization.allowed) return workspaceUnavailableResponse(request, 403)
-  try {
-    const response = await (dependencies.proxy ?? proxies[operation])(
-      { installationId: input.installationId, userId: resolution.principal.userId },
-      inboundCorrelation(request),
-      { resolveControlPlaneScope: dependencies.scopeResolver(input.workspaceId) }
-    )
-    return workspaceJsonResponse(await response.json(), resolution, request, {
-      headers: { 'cache-control': 'no-store' },
+  const program = Effect.gen(function* () {
+    const rejected = guardDesktopWorkspaceRequest(request)
+    if (rejected) return yield* Effect.fail(new InstallationRouteRefused({ response: rejected }))
+    const resolution = yield* settledStep(() => dependencies.resolvePrincipal(request))
+    if (!resolution) return yield* Effect.fail(new InstallationRouteUnauthenticated())
+    const body = yield* Effect.tryPromise({
+      try: () => readJsonRequest(request),
+      catch: () => new InstallationRouteInvalidRequest(),
     })
-  } catch (error) {
-    return proxyError(request, error)
+    const input = parseMarketplaceInstallationInput(body)
+    if (!input) return yield* Effect.fail(new InstallationRouteInvalidRequest())
+    const authorization = yield* Effect.promise(() =>
+      dependencies.authorize(resolution.principal, permissions[operation], input.workspaceId)
+    )
+    if (!authorization.allowed) return yield* Effect.fail(new InstallationRouteForbidden())
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const response = await (dependencies.proxy ?? proxies[operation])(
+          { installationId: input.installationId, userId: resolution.principal.userId },
+          inboundCorrelation(request),
+          { resolveControlPlaneScope: dependencies.scopeResolver(input.workspaceId) }
+        )
+        return workspaceJsonResponse(await response.json(), resolution, request, {
+          headers: { 'cache-control': 'no-store' },
+        })
+      },
+      catch: (cause) => new InstallationRouteProxyFailed({ cause }),
+    })
+  })
+  const mapping = (error: InstallationRouteFailure): Response => {
+    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
+    switch (error._tag) {
+      case 'InstallationRouteRefused':
+        return error.response
+      case 'InstallationRouteUnauthenticated':
+        return workspaceUnavailableResponse(request, 401)
+      case 'InstallationRouteInvalidRequest':
+        return invalidRequest(request)
+      case 'InstallationRouteForbidden':
+        return workspaceUnavailableResponse(request, 403)
+      case 'InstallationRouteProxyFailed':
+        return proxyError(request, error.cause)
+    }
   }
+  // Uninstall writes, so a client that goes away does not interrupt it; get is a read.
+  return (operation === 'uninstall' ? runWriteRequest : runRequest)(program, { request, mapping })
 }
+
+/** The request's expected failures, each answered by the one mapping below. */
+class InstallationRouteRefused extends Data.TaggedError('InstallationRouteRefused')<{
+  readonly response: Response
+}> {}
+class InstallationRouteUnauthenticated extends Data.TaggedError(
+  'InstallationRouteUnauthenticated'
+)<{}> {}
+class InstallationRouteInvalidRequest extends Data.TaggedError(
+  'InstallationRouteInvalidRequest'
+)<{}> {}
+class InstallationRouteForbidden extends Data.TaggedError('InstallationRouteForbidden')<{}> {}
+class InstallationRouteProxyFailed extends Data.TaggedError('InstallationRouteProxyFailed')<{
+  readonly cause: unknown
+}> {}
+
+type InstallationRouteFailure =
+  | InstallationRouteRefused
+  | InstallationRouteUnauthenticated
+  | InstallationRouteInvalidRequest
+  | InstallationRouteForbidden
+  | InstallationRouteProxyFailed
 
 function invalidRequest(request: Request) {
   return withDesktopWorkspaceCors(

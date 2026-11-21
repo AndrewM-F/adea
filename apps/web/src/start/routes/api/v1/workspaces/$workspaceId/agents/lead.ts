@@ -1,51 +1,60 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { ensureWorkspaceLead, getWorkspaceLeadForUser } from '@adea-ai/db'
+import { Effect } from 'effect'
 import { applicationDatabase } from '../../../../../../../server/database'
 import { withRequestScope } from '../../../../../../../server/request-scope'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../server/desktop-workspace'
-import { authorizeWorkspace } from '../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../server/workspace-response'
+  admitWorkspaceRoute,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../../../server/effect/workspace-route'
+import { projectAgentRouteMapping } from '../../../../../../../server/project-agent-request'
+import { workspaceJsonResponse } from '../../../../../../../server/workspace-response'
 
-async function handle(request: Request, workspaceId: string, provision: boolean) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const permission = provision ? 'workspace.update' : 'workspace.read'
-  if (!(await authorizeWorkspace(resolution.principal, permission, workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  if (provision) {
-    try {
-      if (Number(request.headers.get('content-length') ?? 0) > 512)
-        return workspaceInvalidRequestResponse(request)
-      const text = await request.text()
-      if (text.length > 512) return workspaceInvalidRequestResponse(request)
-      const body = JSON.parse(text)
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
-        return workspaceInvalidRequestResponse(request)
-    } catch {
-      return workspaceInvalidRequestResponse(request)
-    }
-  }
+/** Provisioning takes no fields: an empty JSON object, within 512 bytes, and nothing else. */
+async function isEmptyObjectBody(request: Request): Promise<boolean> {
   try {
-    // Structural provisioning and reads do not call a model or resolve credentials.
-    const lead = provision
-      ? await ensureWorkspaceLead(applicationDatabase(), workspaceId, resolution.principal)
-      : await getWorkspaceLeadForUser(applicationDatabase(), workspaceId, resolution.principal)
-    return workspaceJsonResponse({ lead }, resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
+    if (Number(request.headers.get('content-length') ?? 0) > 512) return false
+    const text = await request.text()
+    if (text.length > 512) return false
+    const body = JSON.parse(text)
+    return (
+      Boolean(body) &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      Object.keys(body).length === 0
+    )
   } catch {
-    return workspaceUnavailableResponse(request)
+    return false
   }
+}
+
+function handle(request: Request, workspaceId: string, provision: boolean) {
+  const program = Effect.gen(function* () {
+    const resolution = yield* admitWorkspaceRoute(
+      request,
+      provision ? 'workspace.update' : 'workspace.read',
+      workspaceId
+    )
+    if (provision && !(yield* Effect.promise(() => isEmptyObjectBody(request))))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    // Structural provisioning and reads do not call a model or resolve credentials.
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const lead = provision
+          ? await ensureWorkspaceLead(applicationDatabase(), workspaceId, resolution.principal)
+          : await getWorkspaceLeadForUser(applicationDatabase(), workspaceId, resolution.principal)
+        return workspaceJsonResponse({ lead }, resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      },
+      catch: () => new WorkspaceRouteUnavailable(),
+    })
+  })
+  const options = { request, mapping: projectAgentRouteMapping(request) }
+  return provision ? runWriteRequest(program, options) : runRequest(program, options)
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/agents/lead')({

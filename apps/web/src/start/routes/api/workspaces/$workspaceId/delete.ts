@@ -1,44 +1,51 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { workspaceDeletionState } from '@adea-ai/db'
+import { Effect } from 'effect'
 import { applicationDatabase } from '../../../../../server/database'
-import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../server/desktop-workspace'
 import { resolveWorkspacePrincipal } from '../../../../../server/workspace-principal'
+import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
+import { runRequest } from '../../../../../server/effect/boundary'
 import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../server/workspace-response'
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from '../../../../../server/effect/workspace-route'
+import {
+  guardLifecycleRoute,
+  isWorkspaceUuid,
+  lifecycleMapping,
+  resolveLifecyclePrincipal,
+} from '../../../../../server/workspace-lifecycle-request'
 import { workspaceDeletionPost } from '../../../../../server/workspace-deletion-handler'
+import { workspaceJsonResponse } from '../../../../../server/workspace-response'
 import { withRequestScope } from '../../../../../server/request-scope'
+
+function deletionStateProgram(request: Request, workspaceId: string) {
+  return Effect.gen(function* () {
+    yield* guardLifecycleRoute(request)
+    const resolution = yield* resolveLifecyclePrincipal(request)
+    if (!isWorkspaceUuid(workspaceId)) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const state = yield* Effect.promise(() =>
+      workspaceDeletionState(applicationDatabase(), workspaceId, resolution.principal)
+    )
+    if (!state) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    return workspaceJsonResponse({ workspaceId, state }, resolution, request, {
+      headers: { 'cache-control': 'no-store' },
+    })
+  })
+}
 
 export const Route = createFileRoute('/api/workspaces/$workspaceId/delete')({
   server: {
     handlers: {
       GET: ({ request, params }) =>
-        withRequestScope(async () => {
-          const rejected = guardDesktopWorkspaceRequest(request)
-          if (rejected) return rejected
-          const resolution = await resolveWorkspacePrincipal(request)
-          if (!resolution) return workspaceUnavailableResponse(request, 401)
-          if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(params.workspaceId))
-            return workspaceInvalidRequestResponse(request)
-          const state = await workspaceDeletionState(
-            applicationDatabase(),
-            params.workspaceId,
-            resolution.principal
-          )
-          return state
-            ? workspaceJsonResponse(
-                { workspaceId: params.workspaceId, state },
-                resolution,
-                request,
-                { headers: { 'cache-control': 'no-store' } }
-              )
-            : workspaceUnavailableResponse(request)
-        }),
+        withRequestScope(() =>
+          runRequest(deletionStateProgram(request, params.workspaceId), {
+            request,
+            mapping: lifecycleMapping(request, (cause) => {
+              throw cause
+            }),
+          })
+        ),
       POST: ({ request, params }) =>
         withRequestScope(() =>
           workspaceDeletionPost(request, params.workspaceId, {

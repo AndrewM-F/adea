@@ -1,20 +1,25 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiWorkspaceInvitationAcceptResponse } from '@adea-ai/api-client'
 import { acceptWorkspaceInvitation, isInvitationToken } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../server/desktop-workspace'
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnauthenticated,
+} from '../../../../server/effect/workspace-route'
 import { withRequestScope } from '../../../../server/request-scope'
 import { sharingErrorResponse } from '../../../../server/sharing-request'
-import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
 import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../server/workspace-response'
+  guardLifecycleRoute,
+  LifecycleCommandFailed,
+  lifecycleMapping,
+  readLifecycleBody,
+  resolveLifecyclePrincipal,
+} from '../../../../server/workspace-lifecycle-request'
+import { workspaceJsonResponse } from '../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 /**
@@ -24,36 +29,43 @@ import { readJsonRequest } from '../../../../server/bounded-request-body'
  * after authentication — unknown, expired, revoked, already used by someone
  * else, or another email — answers the same 404, so a token cannot be probed.
  */
-async function post(request: Request) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution || resolution.temporary) return workspaceUnavailableResponse(request, 401)
-  let body: Record<string, unknown>
-  try {
-    body = (await readJsonRequest(request)) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    Object.keys(body).length !== 1 ||
-    !isInvitationToken(body.token)
-  )
-    return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiWorkspaceInvitationAcceptResponse = await acceptWorkspaceInvitation(
-      applicationDatabase(),
-      resolution.principal,
-      { email: resolution.email ?? null, token: body.token }
+function acceptProgram(request: Request) {
+  return Effect.gen(function* () {
+    yield* guardLifecycleRoute(request)
+    const resolution = yield* resolveLifecyclePrincipal(request)
+    if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+    const body = (yield* readLifecycleBody(() => readJsonRequest(request))) as Record<
+      string,
+      unknown
+    >
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Object.keys(body).length !== 1 ||
+      !isInvitationToken(body.token)
     )
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const payload: ApiWorkspaceInvitationAcceptResponse = yield* Effect.tryPromise({
+      try: () =>
+        acceptWorkspaceInvitation(applicationDatabase(), resolution.principal, {
+          email: resolution.email ?? null,
+          token: body.token as string,
+        }),
+      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+    })
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'no-store' },
     })
-  } catch (error) {
-    return sharingErrorResponse(error, resolution, request)
-  }
+  })
+}
+
+async function post(request: Request) {
+  return runWriteRequest(acceptProgram(request), {
+    request,
+    mapping: lifecycleMapping(request, (cause, resolution) =>
+      sharingErrorResponse(cause, resolution, request)
+    ),
+  })
 }
 
 export const Route = createFileRoute('/api/workspace-invitations/accept')({

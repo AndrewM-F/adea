@@ -15,9 +15,18 @@ import {
   PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
+import { Data, Effect } from 'effect'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
+import { runRequest, runWriteRequest } from './effect/boundary'
+import {
+  admitWorkspaceRoute,
+  type WorkspaceRouteGuardRefused,
+  WorkspaceRouteInvalidRequest,
+  type WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './effect/workspace-route'
 import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
 import { leadTurnDependencies } from './lead-turn-composition'
 import { createLeadTurnProduct } from './lead-turn-product'
@@ -36,7 +45,7 @@ import {
 } from './pi-device-relay'
 import { workerBindings } from './worker-bindings'
 import { authorizeWorkspace } from './workspace-authorization'
-import { resolveWorkspacePrincipal } from './workspace-principal'
+import { resolveWorkspacePrincipal, type WorkspacePrincipalResolution } from './workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
@@ -48,6 +57,60 @@ const REQUEST_ID = /^[0-9a-f]{32}$/
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 export type RelayRouteDependencies = Readonly<{ namespace?: RelayNamespace | undefined }>
+
+/**
+ * The relay routes' expected failures (adea#286). Each is answered by {@link relayFailureResponse},
+ * the one HTTP mapping of this module. Shared admission failures come from `workspace-route.ts`.
+ */
+
+/** The relay access check refused the request; the response it built is the answer. */
+class RelayAccessRefused extends Data.TaggedError('RelayAccessRefused')<{
+  readonly response: Response
+}> {}
+/** The worker has no relay binding, or the relay object did not answer 200 or 204: 503. */
+class RelayServiceUnavailable extends Data.TaggedError('RelayServiceUnavailable')<{}> {}
+/**
+ * A machine's attested publication refusal was retained while the publication unwound: 409
+ * PUBLICATION_WITHHELD. The response carries no state the refusal did not name.
+ */
+class RelayPublicationWithheld extends Data.TaggedError('RelayPublicationWithheld')<{
+  readonly resolution: WorkspacePrincipalResolution
+}> {}
+
+type RelayFailure =
+  | RelayAccessRefused
+  | RelayServiceUnavailable
+  | RelayPublicationWithheld
+  | WorkspaceRouteGuardRefused
+  | WorkspaceRouteUnauthenticated
+  | WorkspaceRouteUnavailable
+  | WorkspaceRouteInvalidRequest
+
+/** The one HTTP mapping of the relay routes' failures. */
+function relayFailureResponse(error: RelayFailure, request: Request): Response {
+  // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
+  switch (error._tag) {
+    case 'RelayAccessRefused':
+      return error.response
+    case 'WorkspaceRouteGuardRefused':
+      return error.response
+    case 'WorkspaceRouteUnauthenticated':
+      return workspaceUnavailableResponse(request, 401)
+    case 'WorkspaceRouteUnavailable':
+      return workspaceUnavailableResponse(request)
+    case 'RelayServiceUnavailable':
+      return workspaceUnavailableResponse(request, 503)
+    case 'WorkspaceRouteInvalidRequest':
+      return workspaceInvalidRequestResponse(request)
+    case 'RelayPublicationWithheld':
+      return workspaceJsonResponse(
+        { code: 'PUBLICATION_WITHHELD', retained: true },
+        error.resolution,
+        request,
+        { status: 409, headers: { 'cache-control': 'private, no-store' } }
+      )
+  }
+}
 
 /** The routing fields of a sealed envelope or keyring. Nothing else in it is read. */
 function routingFields(text: string): Readonly<Record<string, unknown>> | null {
@@ -66,86 +129,107 @@ async function readBody(request: Request): Promise<string | null> {
   return text.length > 0 && text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE ? text : null
 }
 
+/** The relay binding of the request: a test's injected namespace, else the worker's. */
+const relayNamespace = (dependencies: RelayRouteDependencies) =>
+  Effect.suspend(() => {
+    const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
+    return namespace ? Effect.succeed(namespace) : Effect.fail(new RelayServiceUnavailable())
+  })
+
 /**
  * Carries one sealed command from a signed-in session to one of the workspace's machines and
  * returns that machine's answer unchanged: a sealed result only the sender can open, or the Pi
  * host's rejection code. The worker checks that the session may run work in the workspace and
  * that the envelope names this workspace and this machine; it cannot read the command.
  */
-export async function handlePiDeviceRelayEnvelope(
+export function handlePiDeviceRelayEnvelope(
   request: Request,
   params: Readonly<{ workspaceId: string; runtimeNodeId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  if (!UUID.test(params.workspaceId) || !UUID.test(params.runtimeNodeId))
-    return workspaceUnavailableResponse(request)
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (
-    !(await authorizeWorkspace(resolution.principal, 'runtime.invoke', params.workspaceId)).allowed
-  )
-    return workspaceUnavailableResponse(request)
-  const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
-  if (!namespace) return workspaceUnavailableResponse(request, 503)
-  const envelope = await readBody(request)
-  const fields = envelope === null ? null : routingFields(envelope)
-  if (envelope === null || !fields) return workspaceInvalidRequestResponse(request)
-  const database = applicationDatabase()
-  const scope = await controlPlaneScopeIds(database, { workspaceId: params.workspaceId })
-  let node
-  try {
-    node = await readRuntimeNode(database, params.workspaceId, params.runtimeNodeId)
-  } catch (error) {
-    if (error instanceof RuntimeNodeError) return workspaceUnavailableResponse(request)
-    throw error
-  }
-  const targetDeviceId = node.controlPlaneRuntimeNodeRefId
-  if (
-    !scope ||
-    !targetDeviceId ||
-    node.pairingState !== 'paired' ||
-    fields.workspaceId !== scope.workspaceId ||
-    fields.targetDeviceId !== targetDeviceId
-  )
-    return workspaceInvalidRequestResponse(request)
-  // The session chooses whether a command waits for an offline machine; nothing is ever moved.
-  const queue = new URL(request.url).searchParams.get('queue') === '1'
-  let outcome
-  try {
-    outcome = await relayEnvelope(namespace, scope.workspaceId, {
-      targetDeviceId,
-      principalId: `user:${resolution.principal.userId}`,
-      envelope,
-      queue,
-    })
-  } catch (error) {
-    if (!(error instanceof Error) || error.message !== 'PI_DEVICE_RELAY_UNAVAILABLE') throw error
-    // The machine was sent the envelope but no answer came back (its socket dropped or it timed
-    // out), so it may have run the command. The session resends the same envelope, which the
-    // machine's replay store answers without running it again.
-    return workspaceJsonResponse({ code: 'RELAY_UNAVAILABLE' }, resolution, request, {
-      status: 502,
-    })
-  }
-  if (outcome.kind === 'answered') return relayAnswer(outcome, resolution, request)
-  if (outcome.kind === 'queued')
-    return workspaceJsonResponse(
-      { code: 'RELAY_DEVICE_OFFLINE', queued: true, expiresAt: outcome.expiresAt },
-      resolution,
-      request,
-      { status: 202 }
-    )
-  return workspaceJsonResponse(
-    {
-      code: 'RELAY_DEVICE_OFFLINE',
-      queued: false,
-      ...(outcome.kind === 'not_queued' ? { reason: outcome.code } : {}),
-    },
-    resolution,
-    request,
-    { status: 409 }
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const resolution = yield* admitWorkspaceRoute(
+        request,
+        'runtime.invoke',
+        params.workspaceId,
+        UUID.test(params.workspaceId) && UUID.test(params.runtimeNodeId)
+      )
+      const namespace = yield* relayNamespace(dependencies)
+      const envelope = yield* Effect.promise(() => readBody(request))
+      const fields = envelope === null ? null : routingFields(envelope)
+      if (envelope === null || !fields)
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const database = yield* Effect.sync(() => applicationDatabase())
+      const scope = yield* Effect.promise(() =>
+        controlPlaneScopeIds(database, { workspaceId: params.workspaceId })
+      )
+      // A node the store no longer has is the same answer as one that was never paired.
+      const read = yield* Effect.promise(() =>
+        readRuntimeNode(database, params.workspaceId, params.runtimeNodeId).then(
+          (node) => ({ node }),
+          (error: unknown) => {
+            if (error instanceof RuntimeNodeError) return null
+            throw error
+          }
+        )
+      )
+      if (read === null) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const node = read.node
+      const targetDeviceId = node.controlPlaneRuntimeNodeRefId
+      if (
+        !scope ||
+        !targetDeviceId ||
+        node.pairingState !== 'paired' ||
+        fields.workspaceId !== scope.workspaceId ||
+        fields.targetDeviceId !== targetDeviceId
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      // The session chooses whether a command waits for an offline machine; nothing is ever moved.
+      const queue = yield* Effect.sync(() => new URL(request.url).searchParams.get('queue') === '1')
+      const outcome = yield* Effect.promise(() =>
+        relayEnvelope(namespace, scope.workspaceId, {
+          targetDeviceId,
+          principalId: `user:${resolution.principal.userId}`,
+          envelope,
+          queue,
+        }).then(
+          (value) => ({ value }),
+          (error: unknown) => {
+            if (!(error instanceof Error) || error.message !== 'PI_DEVICE_RELAY_UNAVAILABLE')
+              throw error
+            // The machine was sent the envelope but no answer came back (its socket dropped or it
+            // timed out), so it may have run the command. The session resends the same envelope,
+            // which the machine's replay store answers without running it again.
+            return null
+          }
+        )
+      )
+      if (outcome === null)
+        return workspaceJsonResponse({ code: 'RELAY_UNAVAILABLE' }, resolution, request, {
+          status: 502,
+        })
+      const answer = outcome.value
+      if (answer.kind === 'answered') return relayAnswer(answer, resolution, request)
+      if (answer.kind === 'queued')
+        return workspaceJsonResponse(
+          { code: 'RELAY_DEVICE_OFFLINE', queued: true, expiresAt: answer.expiresAt },
+          resolution,
+          request,
+          { status: 202 }
+        )
+      return workspaceJsonResponse(
+        {
+          code: 'RELAY_DEVICE_OFFLINE',
+          queued: false,
+          ...(answer.kind === 'not_queued' ? { reason: answer.code } : {}),
+        },
+        resolution,
+        request,
+        { status: 409 }
+      )
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
   )
 }
 
@@ -153,18 +237,32 @@ export async function handlePiDeviceRelayEnvelope(
  * Which of the workspace's machines hold their relay socket now, and when each was last seen.
  * Web and mobile show it so a person sees that a machine is offline before choosing it.
  */
-export async function handlePiDeviceRelayPresence(
+export function handlePiDeviceRelayPresence(
   request: Request,
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
-  if (access instanceof Response) return access
-  const listed = await relayObject(access.namespace, access.workspaceId, '/presence')
-  if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
-  return workspaceJsonResponse(await listed.json(), access.resolution, request, {
-    headers: { 'cache-control': 'private, no-store' },
-  })
+  return runRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read'
+      )
+      const listed = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, '/presence')
+      )
+      if (listed.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse(
+        yield* Effect.promise(() => listed.json()),
+        access.resolution,
+        request,
+        { headers: { 'cache-control': 'private, no-store' } }
+      )
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 
 const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
@@ -174,40 +272,48 @@ const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
  * sealed answer, which only the sending session can open. DELETE withdraws a command still
  * waiting, so choosing another machine never leaves it to run later on the first.
  */
-export async function handlePiDeviceRelayQueued(
+export function handlePiDeviceRelayQueued(
   request: Request,
   params: Readonly<{ workspaceId: string; commandId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
-  if (access instanceof Response) return access
-  if (!COMMAND_ID.test(params.commandId)) return workspaceInvalidRequestResponse(request)
-  const path = `/queued?principal=${encodeURIComponent(access.principalId)}&command=${params.commandId}`
-  if (request.method === 'DELETE') {
-    const withdrawn = await relayObject(access.namespace, access.workspaceId, path, {
-      method: 'DELETE',
-    })
-    if (withdrawn.status === 404) return workspaceUnavailableResponse(request, 404)
-    if (withdrawn.status !== 204) return workspaceUnavailableResponse(request, 503)
-    return workspaceJsonResponse({ withdrawn: true }, access.resolution, request)
-  }
-  const read = await relayObject(access.namespace, access.workspaceId, path)
-  if (read.status === 404) return workspaceUnavailableResponse(request, 404)
-  if (read.status !== 200) return workspaceUnavailableResponse(request, 503)
-  const queued = (await read.json()) as PiDeviceRelayQueuedResult
-  return workspaceJsonResponse(
-    queued.state === 'answered'
-      ? {
-          state: 'answered',
-          deviceId: queued.deviceId,
-          status: queued.status,
-          result: parsed(queued.body),
-        }
-      : queued,
-    access.resolution,
-    request,
-    { headers: { 'cache-control': 'private, no-store' } }
-  )
+  const program = Effect.gen(function* () {
+    const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+    if (!COMMAND_ID.test(params.commandId))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const path = `/queued?principal=${encodeURIComponent(access.principalId)}&command=${params.commandId}`
+    if (request.method === 'DELETE') {
+      const withdrawn = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, path, { method: 'DELETE' })
+      )
+      if (withdrawn.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (withdrawn.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse({ withdrawn: true }, access.resolution, request)
+    }
+    const read = yield* Effect.promise(() =>
+      relayObject(access.namespace, access.workspaceId, path)
+    )
+    if (read.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    if (read.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+    const queued = (yield* Effect.promise(() => read.json())) as PiDeviceRelayQueuedResult
+    return workspaceJsonResponse(
+      queued.state === 'answered'
+        ? {
+            state: 'answered',
+            deviceId: queued.deviceId,
+            status: queued.status,
+            result: parsed(queued.body),
+          }
+        : queued,
+      access.resolution,
+      request,
+      { headers: { 'cache-control': 'private, no-store' } }
+    )
+  })
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'DELETE'
+    ? runWriteRequest(program, { request, mapping })
+    : runRequest(program, { request, mapping })
 }
 
 function parsed(body: string): unknown {
@@ -257,6 +363,25 @@ export async function relayAccess(
   }
 }
 
+/**
+ * {@link relayAccess} inside a route program: a refusal it built becomes the route's answer, and
+ * a failure it did not expect stays a defect. `relayAccess` keeps its Promise shape because the
+ * device sync route shares it.
+ */
+const relayAccessRoute = (
+  request: Request,
+  workspaceId: string,
+  dependencies: RelayRouteDependencies,
+  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke'
+) =>
+  Effect.promise(() => relayAccess(request, workspaceId, dependencies, permission)).pipe(
+    Effect.flatMap((access) =>
+      access instanceof Response
+        ? Effect.fail(new RelayAccessRefused({ response: access }))
+        : Effect.succeed(access)
+    )
+  )
+
 /** Whether the signed-in member manages the workspace, as its primary device's person does. */
 async function managesWorkspace(access: RelayAccess, workspaceId: string): Promise<boolean> {
   return (await authorizeWorkspace(access.resolution.principal, 'workspace.update', workspaceId))
@@ -268,42 +393,61 @@ async function managesWorkspace(access: RelayAccess, workspaceId: string): Promi
  * member who may run work in the workspace can publish; each machine accepts it only when it
  * verifies against the primary device key it pinned at pairing, so this route cannot add a sender.
  */
-export async function handlePiDeviceRelayKeyring(
+export function handlePiDeviceRelayKeyring(
   request: Request,
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
-  if (access instanceof Response) return access
-  const keyring = await readBody(request)
-  const fields = keyring === null ? null : routingFields(keyring)
-  if (keyring === null || !fields || fields.workspaceId !== access.workspaceId)
-    return workspaceInvalidRequestResponse(request)
-  const answer = await publishRelayKeyring(access.namespace, access.workspaceId, keyring)
-  // No machine is connected: the keyring is kept and handed to the machine when it connects.
-  if (!answer)
-    return workspaceJsonResponse({ delivered: false }, access.resolution, request, { status: 202 })
-  return relayAnswer(answer, access.resolution, request)
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+      const keyring = yield* Effect.promise(() => readBody(request))
+      const fields = keyring === null ? null : routingFields(keyring)
+      if (keyring === null || !fields || fields.workspaceId !== access.workspaceId)
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const answer = yield* Effect.promise(() =>
+        publishRelayKeyring(access.namespace, access.workspaceId, keyring)
+      )
+      // No machine is connected: the keyring is kept and handed to the machine when it connects.
+      if (!answer)
+        return workspaceJsonResponse({ delivered: false }, access.resolution, request, {
+          status: 202,
+        })
+      return relayAnswer(answer, access.resolution, request)
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 
 /**
  * Returns the newest signed sender keyring, so a session can see when the primary device approved
  * its key. The keyring holds public keys only; a session trusts it only after verifying it.
  */
-export async function handlePiDeviceRelayKeyringRead(
+export function handlePiDeviceRelayKeyringRead(
   request: Request,
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
-  if (access instanceof Response) return access
-  const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
-  if (stored.status === 404)
-    return workspaceJsonResponse({ keyring: null }, access.resolution, request)
-  if (stored.status !== 200) return workspaceUnavailableResponse(request, 503)
-  const keyring = routingFields(await stored.text())
-  if (!keyring) return workspaceUnavailableResponse(request, 503)
-  return workspaceJsonResponse({ keyring }, access.resolution, request)
+  return runRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read'
+      )
+      const stored = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, '/keyring')
+      )
+      if (stored.status === 404)
+        return workspaceJsonResponse({ keyring: null }, access.resolution, request)
+      if (stored.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      const keyring = routingFields(yield* Effect.promise(() => stored.text()))
+      if (!keyring) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse({ keyring }, access.resolution, request)
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 
 /** The most a content-key publication may carry: 256 wraps of about 700 bytes each. */
@@ -314,43 +458,55 @@ const MAX_CONTENT_KEY_WRAPS_BYTES = 256 * 1_024
  * one recipient its own wraps (GET). Each wrap is sealed to its recipient and signed by the primary
  * device, which the recipient checks, so this route can neither read a key nor hand out its own.
  */
-export async function handlePiDeviceRelayContentKeys(
+export function handlePiDeviceRelayContentKeys(
   request: Request,
   params: Readonly<{ workspaceId: string; recipientKeyId?: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(
-    request,
-    params.workspaceId,
-    dependencies,
-    request.method === 'GET' ? 'workspace.read' : 'runtime.invoke'
-  )
-  if (access instanceof Response) return access
-  if (request.method === 'GET') {
-    if (!isPiRelaySenderKeyId(params.recipientKeyId))
-      return workspaceInvalidRequestResponse(request)
-    const listed = await relayObject(
-      access.namespace,
-      access.workspaceId,
-      `/content-keys?recipient=${params.recipientKeyId}`
+  const program = Effect.gen(function* () {
+    const access = yield* relayAccessRoute(
+      request,
+      params.workspaceId,
+      dependencies,
+      request.method === 'GET' ? 'workspace.read' : 'runtime.invoke'
     )
-    if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
-    return workspaceJsonResponse(await listed.json(), access.resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  }
-  const wraps = await request.text()
-  if (wraps.length < 1 || wraps.length > MAX_CONTENT_KEY_WRAPS_BYTES)
-    return workspaceInvalidRequestResponse(request)
-  const kept = await relayObject(
-    access.namespace,
-    access.workspaceId,
-    `/content-keys?workspace=${encodeURIComponent(access.workspaceId)}`,
-    { method: 'POST', headers: { 'content-type': 'application/json' }, body: wraps }
-  )
-  if (kept.status === 400) return workspaceInvalidRequestResponse(request)
-  if (kept.status !== 204) return workspaceUnavailableResponse(request, 503)
-  return new Response(null, { status: 204 })
+    if (request.method === 'GET') {
+      if (!isPiRelaySenderKeyId(params.recipientKeyId))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const listed = yield* Effect.promise(() =>
+        relayObject(
+          access.namespace,
+          access.workspaceId,
+          `/content-keys?recipient=${params.recipientKeyId}`
+        )
+      )
+      if (listed.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse(
+        yield* Effect.promise(() => listed.json()),
+        access.resolution,
+        request,
+        { headers: { 'cache-control': 'private, no-store' } }
+      )
+    }
+    const wraps = yield* Effect.promise(() => request.text())
+    if (wraps.length < 1 || wraps.length > MAX_CONTENT_KEY_WRAPS_BYTES)
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const kept = yield* Effect.promise(() =>
+      relayObject(
+        access.namespace,
+        access.workspaceId,
+        `/content-keys?workspace=${encodeURIComponent(access.workspaceId)}`,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: wraps }
+      )
+    )
+    if (kept.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    if (kept.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())
+    return new Response(null, { status: 204 })
+  })
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'GET'
+    ? runRequest(program, { request, mapping })
+    : runWriteRequest(program, { request, mapping })
 }
 
 /**
@@ -360,68 +516,103 @@ export async function handlePiDeviceRelayContentKeys(
  * `?members=all`. Nothing here approves: the primary device signs a key into the keyring only
  * after its person compares the key's fingerprint on both screens.
  */
-export async function handlePiDeviceRelaySessionApprovals(
+export function handlePiDeviceRelaySessionApprovals(
   request: Request,
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
-  if (access instanceof Response) return access
-  const path = `/session-approvals?principal=${encodeURIComponent(access.principalId)}`
-  if (request.method === 'GET') {
-    const all = new URL(request.url).searchParams.get('members') === 'all'
-    if (all && !(await managesWorkspace(access, params.workspaceId)))
-      return workspaceUnavailableResponse(request)
-    const listed = await relayObject(
-      access.namespace,
-      access.workspaceId,
-      all ? '/session-approvals?all=1' : path
+  const program = Effect.gen(function* () {
+    const access = yield* relayAccessRoute(
+      request,
+      params.workspaceId,
+      dependencies,
+      'workspace.read'
     )
-    if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
-    return workspaceJsonResponse(await listed.json(), access.resolution, request)
-  }
-  const asked = await request.text()
-  if (asked.length > 1_024) return workspaceInvalidRequestResponse(request)
-  const created = await relayObject(access.namespace, access.workspaceId, path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: asked,
+    const path = `/session-approvals?principal=${encodeURIComponent(access.principalId)}`
+    if (request.method === 'GET') {
+      const all = new URL(request.url).searchParams.get('members') === 'all'
+      if (all && !(yield* Effect.promise(() => managesWorkspace(access, params.workspaceId))))
+        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const listed = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, all ? '/session-approvals?all=1' : path)
+      )
+      if (listed.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse(
+        yield* Effect.promise(() => listed.json()),
+        access.resolution,
+        request
+      )
+    }
+    const asked = yield* Effect.promise(() => request.text())
+    if (asked.length > 1_024) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const created = yield* Effect.promise(() =>
+      relayObject(access.namespace, access.workspaceId, path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: asked,
+      })
+    )
+    if (created.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    if (created.status === 429)
+      return workspaceJsonResponse({ code: 'RELAY_APPROVALS_FULL' }, access.resolution, request, {
+        status: 429,
+      })
+    if (created.status !== 201) return yield* Effect.fail(new RelayServiceUnavailable())
+    return workspaceJsonResponse(
+      yield* Effect.promise(() => created.json()),
+      access.resolution,
+      request,
+      { status: 201 }
+    )
   })
-  if (created.status === 400) return workspaceInvalidRequestResponse(request)
-  if (created.status === 429)
-    return workspaceJsonResponse({ code: 'RELAY_APPROVALS_FULL' }, access.resolution, request, {
-      status: 429,
-    })
-  if (created.status !== 201) return workspaceUnavailableResponse(request, 503)
-  return workspaceJsonResponse(await created.json(), access.resolution, request, { status: 201 })
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'GET'
+    ? runRequest(program, { request, mapping })
+    : runWriteRequest(program, { request, mapping })
 }
 
 /**
  * Removes an approval request once the primary device answered it: the member's own, or, for a
  * workspace manager, any member's named with `?principal=`.
  */
-export async function handlePiDeviceRelaySessionApproval(
+export function handlePiDeviceRelaySessionApproval(
   request: Request,
   params: Readonly<{ workspaceId: string; requestId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
-  if (access instanceof Response) return access
-  if (!REQUEST_ID.test(params.requestId)) return workspaceInvalidRequestResponse(request)
-  const named = new URL(request.url).searchParams.get('principal')
-  if (named !== null && !USER_PRINCIPAL.test(named)) return workspaceInvalidRequestResponse(request)
-  const principalId = named ?? access.principalId
-  if (principalId !== access.principalId && !(await managesWorkspace(access, params.workspaceId)))
-    return workspaceUnavailableResponse(request)
-  const closed = await relayObject(
-    access.namespace,
-    access.workspaceId,
-    `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`,
-    { method: 'DELETE' }
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read'
+      )
+      if (!REQUEST_ID.test(params.requestId))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const named = new URL(request.url).searchParams.get('principal')
+      if (named !== null && !USER_PRINCIPAL.test(named))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const principalId = named ?? access.principalId
+      if (
+        principalId !== access.principalId &&
+        !(yield* Effect.promise(() => managesWorkspace(access, params.workspaceId)))
+      )
+        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const closed = yield* Effect.promise(() =>
+        relayObject(
+          access.namespace,
+          access.workspaceId,
+          `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`,
+          { method: 'DELETE' }
+        )
+      )
+      if (closed.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (closed.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse({ closed: true }, access.resolution, request)
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
   )
-  if (closed.status === 404) return workspaceUnavailableResponse(request, 404)
-  if (closed.status !== 204) return workspaceUnavailableResponse(request, 503)
-  return workspaceJsonResponse({ closed: true }, access.resolution, request)
 }
 
 /**
@@ -429,52 +620,59 @@ export async function handlePiDeviceRelaySessionApproval(
  * machine inside a sealed command. Only the turn's own author reads it, and only while the turn is
  * unfenced and its intent lifetime lasts. The machine sets the audience itself.
  */
-export async function handlePiDeviceRelayLeadIntent(
+export function handlePiDeviceRelayLeadIntent(
   request: Request,
   params: Readonly<{ workspaceId: string; intentId: string }>,
   dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
-  if (access instanceof Response) return access
-  if (!UUID.test(params.intentId)) return workspaceUnavailableResponse(request)
-  const handover = await withCurrentLeadTurnProduct(
-    applicationDatabase(),
-    access.workspaceId,
-    params.intentId,
-    async (product) => {
-      const now = dependencies.now?.() ?? Date.now()
-      if (
-        product.workspaceId !== params.workspaceId ||
-        product.agentWorkspaceId !== product.workspaceId ||
-        product.actorUserId !== access.resolution.principal.userId ||
-        readFenceEnvelope(product, now) !== null
+  return runRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+      if (!UUID.test(params.intentId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const handover = yield* Effect.promise(() =>
+        withCurrentLeadTurnProduct(
+          applicationDatabase(),
+          access.workspaceId,
+          params.intentId,
+          async (product) => {
+            const now = dependencies.now?.() ?? Date.now()
+            if (
+              product.workspaceId !== params.workspaceId ||
+              product.agentWorkspaceId !== product.workspaceId ||
+              product.actorUserId !== access.resolution.principal.userId ||
+              readFenceEnvelope(product, now) !== null
+            )
+              return undefined
+            const intent = leadIntentEvidence(product, PI_DEVICE_RELAY_INTENT_LIFETIME_MS, now)
+            // The machine takes only a sealed prompt, so a prompt Adea could read never reaches it.
+            if (!intent) return undefined
+            // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
+            // The conversation's project rides beside the intent: the session adds it as the intent's
+            // `conversationProjectId` only for a machine that advertises it, and never as `projectId`,
+            // a Control Plane scope (see `leadIntentEvidence`).
+            return {
+              intent,
+              admittedAt: product.intentCreatedAt,
+              ...(product.conversationProjectId
+                ? { conversationProjectId: product.conversationProjectId }
+                : {}),
+            }
+          }
+        ).catch((error: unknown) => {
+          // An intent that is no longer current evidence (its lead was re-pinned, its audience or
+          // topic changed) is not handed out: the same refusal as one that does not exist, never a
+          // 500.
+          if (error instanceof Error && LEAD_TURN_REFUSALS.has(error.message)) return undefined
+          throw error
+        })
       )
-        return undefined
-      const intent = leadIntentEvidence(product, PI_DEVICE_RELAY_INTENT_LIFETIME_MS, now)
-      // The machine takes only a sealed prompt, so a prompt Adea could read never reaches it.
-      if (!intent) return undefined
-      // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
-      // The conversation's project rides beside the intent: the session adds it as the intent's
-      // `conversationProjectId` only for a machine that advertises it, and never as `projectId`,
-      // a Control Plane scope (see `leadIntentEvidence`).
-      return {
-        intent,
-        admittedAt: product.intentCreatedAt,
-        ...(product.conversationProjectId
-          ? { conversationProjectId: product.conversationProjectId }
-          : {}),
-      }
-    }
-  ).catch((error: unknown) => {
-    // An intent that is no longer current evidence (its lead was re-pinned, its audience or topic
-    // changed) is not handed out: the same refusal as one that does not exist, never a 500.
-    if (error instanceof Error && LEAD_TURN_REFUSALS.has(error.message)) return undefined
-    throw error
-  })
-  if (!handover) return workspaceUnavailableResponse(request, 404)
-  return workspaceJsonResponse(handover, access.resolution, request, {
-    headers: { 'cache-control': 'private, no-store' },
-  })
+      if (!handover) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      return workspaceJsonResponse(handover, access.resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 
 /** The repository's refusals of an intent that is not current evidence. */
@@ -508,142 +706,164 @@ function childrenPage(value: unknown) {
  * then runs the same lead runtime it always has with those answers as the Control Plane's. It
  * never opens a sealed payload, and a session cannot record a state its machine did not sign.
  */
-export async function handleLeadTurnRelay(
+export function handleLeadTurnRelay(
   request: Request,
   params: Readonly<{ workspaceId: string; intentId: string; step: string }>,
   dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
-  if (access instanceof Response) return access
-  const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
-  if (!operation || !UUID.test(params.intentId)) return workspaceUnavailableResponse(request)
-  const text = await request.text()
-  const body = text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE * 2 ? routingFields(text) : null
-  if (!body) return workspaceInvalidRequestResponse(request)
-  const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
-  const keyring = stored.status === 200 ? routingFields(await stored.text()) : null
-  const database = applicationDatabase()
-  const nodes = await listRuntimeNodesForUser(database, params.workspaceId)
-  const now = dependencies.now?.() ?? Date.now()
-  const attested = await attestedLeadAnswers({
-    answers: body.answers,
-    keyring,
-    primary: relayPrimaryDevice(nodes),
-    deviceIds: new Set(
-      nodes
-        .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
-        .map((node) => node.controlPlaneRuntimeNodeRefId!)
-    ),
-    workspaceId: access.workspaceId,
-    now: new Date(now),
-  })
-  if (!attested) return workspaceInvalidRequestResponse(request)
-  const scope = {
-    workspaceId: params.workspaceId,
-    intentId: params.intentId,
-    userId: access.resolution.principal.userId,
-  }
-  // A turn runs on the machine that prepared it for its whole life. An answer from any other
-  // machine is refused, never recorded as this turn's: retrying elsewhere is a new turn.
-  const bound = await readLeadTurnRuntime(database, params.workspaceId, params.intentId, {
-    kind: 'user',
-    userId: scope.userId,
-  }).catch(() => undefined)
-  if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)
-    return workspaceJsonResponse(
-      { code: 'LEAD_TURN_MACHINE_MISMATCH' },
-      access.resolution,
-      request,
-      { status: 409 }
-    )
-  const consumedRefusals = new Set<string>()
-  const service = createLeadTurnProduct(database, {
-    ...leadTurnDependencies(
-      access.workspaceId,
-      relayedLeadCall(attested.answers, (key) => consumedRefusals.add(key)),
-      undefined,
-      () => now
-    ),
-    runtimeNodeRefId: attested.deviceId,
-  })
-  const page = operation === 'children' ? childrenPage(body.page) : null
-  // Persist only attested final refusals, after publication work has committed or rolled back.
-  const retainRefusals = async () => {
-    let retained = 0
-    for (const [key, answer] of attested.answers) {
-      if (!consumedRefusals.has(key)) continue
-      const [name, delegationId] = key.split('#')
-      const refusal = publicationRefusalFromAnswer(name!, answer)
-      const evidence = attested.evidence.get(key)
-      if (!refusal || !evidence) continue
-      if (
-        refusal.code === 'PI_LEAD_PUBLICATION_REFUSED'
-          ? operation !== 'status' || delegationId !== undefined
-          : operation !== 'child-publication' || delegationId === undefined
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+      const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
+      if (!operation || !UUID.test(params.intentId))
+        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const text = yield* Effect.promise(() => request.text())
+      const body = text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE * 2 ? routingFields(text) : null
+      if (!body) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const stored = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, '/keyring')
       )
-        continue
-      await retainLeadPublicationRefusal(
-        database,
-        scope.workspaceId,
-        scope.intentId,
-        { kind: 'user', userId: scope.userId },
-        {
-          deviceId: attested.deviceId,
-          ...(delegationId ? { delegationId } : {}),
-          refusal,
-          evidence,
-        }
+      const keyring =
+        stored.status === 200 ? routingFields(yield* Effect.promise(() => stored.text())) : null
+      const database = yield* Effect.sync(() => applicationDatabase())
+      const nodes = yield* Effect.promise(() =>
+        listRuntimeNodesForUser(database, params.workspaceId)
       )
-      retained++
-    }
-    return retained
-  }
-  try {
-    // The page and child are the ones the session asked its machine about; the runtime checks the
-    // signed answer against them.
-    const delegationId =
-      typeof body.delegationId === 'string' && DELEGATION_ID.test(body.delegationId)
-        ? body.delegationId
-        : null
-    const afterSequence =
-      Number.isSafeInteger(body.afterSequence) && (body.afterSequence as number) >= 0
-        ? (body.afterSequence as number)
-        : null
-    const payload =
-      operation === 'progress'
-        ? afterSequence !== null && (await service.progress(scope, afterSequence))
-        : operation === 'children'
-          ? page && (await service.children(scope, page))
-          : operation === 'child-target'
-            ? delegationId && (await service.childTarget(scope, delegationId))
-            : operation === 'child-cancel'
-              ? delegationId && (await service.childCancel(scope, delegationId))
-              : operation === 'child-publication'
-                ? await service.publishChildren(scope)
-                : { leadTurn: await service[operation](scope) }
-    if (!payload) return workspaceInvalidRequestResponse(request)
-    const retained = await retainRefusals()
-    const projected =
-      retained && operation === 'status' ? { leadTurn: await service.snapshot(scope) } : payload
-    return workspaceJsonResponse(projected, access.resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  } catch {
-    // The publication transaction has unwound. A separate authorized transaction retains
-    // final evidence; failure to retain it must never be reported as a durable outcome.
-    try {
-      if (await retainRefusals())
+      const now = yield* Effect.sync(() => dependencies.now?.() ?? Date.now())
+      const attested = yield* Effect.promise(() =>
+        attestedLeadAnswers({
+          answers: body.answers,
+          keyring,
+          primary: relayPrimaryDevice(nodes),
+          deviceIds: new Set(
+            nodes
+              .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
+              .map((node) => node.controlPlaneRuntimeNodeRefId!)
+          ),
+          workspaceId: access.workspaceId,
+          now: new Date(now),
+        })
+      )
+      if (!attested) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const scope = {
+        workspaceId: params.workspaceId,
+        intentId: params.intentId,
+        userId: access.resolution.principal.userId,
+      }
+      // A turn runs on the machine that prepared it for its whole life. An answer from any other
+      // machine is refused, never recorded as this turn's: retrying elsewhere is a new turn.
+      const bound = yield* Effect.promise(() =>
+        readLeadTurnRuntime(database, params.workspaceId, params.intentId, {
+          kind: 'user',
+          userId: scope.userId,
+        }).catch(() => undefined)
+      )
+      if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)
         return workspaceJsonResponse(
-          { code: 'PUBLICATION_WITHHELD', retained: true },
+          { code: 'LEAD_TURN_MACHINE_MISMATCH' },
           access.resolution,
           request,
-          { status: 409, headers: { 'cache-control': 'private, no-store' } }
+          { status: 409 }
         )
-    } catch {
-      /* Fail closed, including revoked authority or a changed binding. */
-    }
-    return workspaceUnavailableResponse(request)
-  }
+      const consumedRefusals = new Set<string>()
+      const service = yield* Effect.sync(() =>
+        createLeadTurnProduct(database, {
+          ...leadTurnDependencies(
+            access.workspaceId,
+            relayedLeadCall(attested.answers, (key) => consumedRefusals.add(key)),
+            undefined,
+            () => now
+          ),
+          runtimeNodeRefId: attested.deviceId,
+        })
+      )
+      const page = operation === 'children' ? childrenPage(body.page) : null
+      // Persist only attested final refusals, after publication work has committed or rolled back.
+      const retainRefusals = async () => {
+        let retained = 0
+        for (const [key, answer] of attested.answers) {
+          if (!consumedRefusals.has(key)) continue
+          const [name, delegationId] = key.split('#')
+          const refusal = publicationRefusalFromAnswer(name!, answer)
+          const evidence = attested.evidence.get(key)
+          if (!refusal || !evidence) continue
+          if (
+            refusal.code === 'PI_LEAD_PUBLICATION_REFUSED'
+              ? operation !== 'status' || delegationId !== undefined
+              : operation !== 'child-publication' || delegationId === undefined
+          )
+            continue
+          await retainLeadPublicationRefusal(
+            database,
+            scope.workspaceId,
+            scope.intentId,
+            { kind: 'user', userId: scope.userId },
+            {
+              deviceId: attested.deviceId,
+              ...(delegationId ? { delegationId } : {}),
+              refusal,
+              evidence,
+            }
+          )
+          retained++
+        }
+        return retained
+      }
+      // The publication: any throw in it, synchronous or not, is the publication's failure, which
+      // the retention below answers. It is not a defect of the request.
+      const publication = async (): Promise<Response> => {
+        // The page and child are the ones the session asked its machine about; the runtime checks
+        // the signed answer against them.
+        const delegationId =
+          typeof body.delegationId === 'string' && DELEGATION_ID.test(body.delegationId)
+            ? body.delegationId
+            : null
+        const afterSequence =
+          Number.isSafeInteger(body.afterSequence) && (body.afterSequence as number) >= 0
+            ? (body.afterSequence as number)
+            : null
+        const payload =
+          operation === 'progress'
+            ? afterSequence !== null && (await service.progress(scope, afterSequence))
+            : operation === 'children'
+              ? page && (await service.children(scope, page))
+              : operation === 'child-target'
+                ? delegationId && (await service.childTarget(scope, delegationId))
+                : operation === 'child-cancel'
+                  ? delegationId && (await service.childCancel(scope, delegationId))
+                  : operation === 'child-publication'
+                    ? await service.publishChildren(scope)
+                    : { leadTurn: await service[operation](scope) }
+        if (!payload) return workspaceInvalidRequestResponse(request)
+        const retained = await retainRefusals()
+        const projected =
+          retained && operation === 'status' ? { leadTurn: await service.snapshot(scope) } : payload
+        return workspaceJsonResponse(projected, access.resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      }
+      const answered = yield* Effect.promise(() =>
+        publication().then(
+          (response) => ({ response }),
+          () => null
+        )
+      )
+      if (answered) return answered.response
+      // The publication transaction has unwound. A separate authorized transaction retains
+      // final evidence; failure to retain it must never be reported as a durable outcome.
+      const withheld = yield* Effect.promise(() =>
+        retainRefusals().then(
+          (retained) => retained > 0,
+          // Fail closed, including revoked authority or a changed binding.
+          () => false
+        )
+      )
+      if (withheld)
+        return yield* Effect.fail(new RelayPublicationWithheld({ resolution: access.resolution }))
+      return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    }),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 
 function relayAnswer(

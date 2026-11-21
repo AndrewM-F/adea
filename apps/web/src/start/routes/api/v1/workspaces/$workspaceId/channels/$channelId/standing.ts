@@ -1,20 +1,18 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { readGroupStandingModel } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { conversationErrorResponse } from '../../../../../../../../server/conversation-response'
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runRequest } from '../../../../../../../../server/effect/boundary'
+import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
+  admitWorkspaceRoute,
+  workspaceRouteCommandStep,
+} from '../../../../../../../../server/effect/workspace-route'
 import { readGroupStanding } from '../../../../../../../../server/group-standing-read'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
-import {
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 
 /**
  * GET a group's member standing (#1178): for each roster member, the grant state, whether it is in
@@ -22,30 +20,25 @@ import {
  * channel-read chain, so a non-member, a revoked member and a missing group all get the same 404.
  * No grant id, revision or content is ever in the answer.
  */
-async function get(
-  request: Request,
-  { params }: { params: { channelId: string; workspaceId: string } }
-) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { channelId, workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  try {
-    const standing = await readGroupStanding(resolution.principal, channelId, {
-      readStanding: ({ channelId: groupId, requester }) =>
-        readGroupStandingModel(applicationDatabase(), {
-          channelId: groupId,
-          requester,
-          workspaceId,
-        }),
-    })
-    return workspaceJsonResponse({ standing }, resolution, request)
-  } catch (error) {
-    return conversationErrorResponse(error, resolution, request)
-  }
+function get(request: Request, { params }: { params: { channelId: string; workspaceId: string } }) {
+  return runRequest(
+    Effect.gen(function* () {
+      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      return yield* workspaceRouteCommandStep(resolution, async () => {
+        const standing = await readGroupStanding(resolution.principal, channelId, {
+          readStanding: ({ channelId: groupId, requester }) =>
+            readGroupStandingModel(applicationDatabase(), {
+              channelId: groupId,
+              requester,
+              workspaceId,
+            }),
+        })
+        return workspaceJsonResponse({ standing }, resolution, request)
+      })
+    }),
+    { request, mapping: channelRouteMapping(request) }
+  )
 }
 
 export const Route = createFileRoute(

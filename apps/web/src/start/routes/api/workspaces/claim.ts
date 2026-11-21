@@ -1,48 +1,66 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../server/request-scope'
 import type { ApiWorkspaceClaimResponse } from '@adea-ai/api-client'
 import { claimTemporaryUserSessionForUser } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../server/database'
 import {
   desktopTrustedOrigins,
-  guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
   trustedDesktopWorkspaceRequest,
 } from '../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../server/effect/boundary'
+import { withRequestScope } from '../../../../server/request-scope'
 import {
-  parseTemporaryCredential,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from '../../../../server/effect/workspace-route'
+import {
   digestTemporaryCredential,
+  parseTemporaryCredential,
 } from '../../../../server/temporary-session'
-import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
 import {
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../server/workspace-response'
-async function post(request: Request) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  if (!trustedDesktopWorkspaceRequest(request, desktopTrustedOrigins())) {
-    return workspaceUnavailableResponse(request)
-  }
+  guardLifecycleRoute,
+  lifecycleMapping,
+  resolveLifecyclePrincipal,
+} from '../../../../server/workspace-lifecycle-request'
+import { workspaceJsonResponse } from '../../../../server/workspace-response'
 
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution || resolution.temporary) return workspaceUnavailableResponse(request, 401)
-  const credential = parseTemporaryCredential(request.headers.get('x-adea-temporary-session'))
-  if (!credential) return workspaceUnavailableResponse(request)
+function claimProgram(request: Request) {
+  return Effect.gen(function* () {
+    yield* guardLifecycleRoute(request)
+    if (!trustedDesktopWorkspaceRequest(request, desktopTrustedOrigins()))
+      return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-  try {
-    await claimTemporaryUserSessionForUser(applicationDatabase(), {
-      credentialDigest: await digestTemporaryCredential(credential),
-      target: resolution.principal,
+    const resolution = yield* resolveLifecyclePrincipal(request)
+    if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+    const credential = parseTemporaryCredential(request.headers.get('x-adea-temporary-session'))
+    if (!credential) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+
+    // Any failure of the claim, its digest included, answers the same 404.
+    yield* Effect.tryPromise({
+      try: async () => {
+        await claimTemporaryUserSessionForUser(applicationDatabase(), {
+          credentialDigest: await digestTemporaryCredential(credential),
+          target: resolution.principal,
+        })
+      },
+      catch: () => new WorkspaceRouteUnavailable(),
     })
     const payload: ApiWorkspaceClaimResponse = { claimed: true }
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'no-store' },
     })
-  } catch {
-    return workspaceUnavailableResponse(request)
-  }
+  })
+}
+
+async function post(request: Request) {
+  return runWriteRequest(claimProgram(request), {
+    request,
+    mapping: lifecycleMapping(request, (cause) => {
+      throw cause
+    }),
+  })
 }
 
 function options(request: Request) {

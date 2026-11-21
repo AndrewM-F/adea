@@ -2,59 +2,57 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import type { ApiReadStateResponse } from '@adea-ai/api-client'
 import { markChannelReadState } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../../../server/desktop-workspace'
-import {
-  parseReadStateInput,
-  readStateErrorResponse,
+  admitReadStateRoute,
+  ReadStateInvalidRequest,
+  readStateCommandStep,
+  readStateRouteMapping,
 } from '../../../../../../../../server/read-state-request'
+import { parseReadStateInput } from '../../../../../../../../server/read-state-request'
 import { isUuid } from '../../../../../../../../server/task-request'
-import { authorizeWorkspace } from '../../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../../server/workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from '../../../../../../../../server/workspace-response'
+import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 type Context = { params: { channelId: string; workspaceId: string } }
-async function post(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { channelId, workspaceId } = await params
-  if (!isUuid(channelId)) return workspaceUnavailableResponse(request)
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'workspace.update', workspaceId)).allowed)
-    return workspaceUnavailableResponse(request)
-  let input
-  try {
-    input = parseReadStateInput(await readJsonRequest(request))
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (!input) return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiReadStateResponse = {
-      readState: await markChannelReadState(
-        applicationDatabase(),
+
+function post(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitReadStateRoute(
+        request,
+        'workspace.update',
         workspaceId,
-        channelId,
-        resolution.principal,
-        input.action,
-        input.lastReadSequence
-      ),
-    }
-    return workspaceJsonResponse(payload, resolution, request)
-  } catch (error) {
-    return readStateErrorResponse(error, resolution, request)
-  }
+        isUuid(channelId)
+      )
+      const input = yield* Effect.tryPromise({
+        try: async () => parseReadStateInput(await readJsonRequest(request)),
+        catch: () => new ReadStateInvalidRequest(),
+      })
+      if (!input) return yield* Effect.fail(new ReadStateInvalidRequest())
+      return yield* readStateCommandStep(resolution, async () => {
+        const payload: ApiReadStateResponse = {
+          readState: await markChannelReadState(
+            applicationDatabase(),
+            workspaceId,
+            channelId,
+            resolution.principal,
+            input.action,
+            input.lastReadSequence
+          ),
+        }
+        return workspaceJsonResponse(payload, resolution, request)
+      })
+    }),
+    { request, mapping: readStateRouteMapping(request) }
+  )
 }
+
 export const Route = createFileRoute(
   '/api/v1/workspaces/$workspaceId/read-state/channels/$channelId'
 )({

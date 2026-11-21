@@ -1,48 +1,70 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { Effect } from 'effect'
 
 import {
   publishArtifactReferenceResponse,
   retrieveArtifactReferenceResponse,
 } from '../../../../../../server/artifact-reference-request'
 import { applicationDatabase } from '../../../../../../server/database'
+import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
+import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
-  guardDesktopWorkspaceRequest,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../../server/desktop-workspace'
+  guardWorkspaceRoute,
+  resolveWorkspaceRoutePrincipal,
+  type WorkspaceRouteFailure,
+  workspaceRouteResponse,
+} from '../../../../../../server/effect/workspace-route'
 import { withRequestScope } from '../../../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
-import { workspaceUnavailableResponse } from '../../../../../../server/workspace-response'
 
 type Context = { params: { workspaceId: string } }
 
-async function get(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  return retrieveArtifactReferenceResponse(
-    request,
-    applicationDatabase(),
-    resolution,
-    workspaceId,
-    authorizeWorkspace
+// The reference responders answer their own refusals and keep their store reads outside any try,
+// so only the guard and the principal are mapped here.
+function referenceRouteMapping(request: Request) {
+  return (error: WorkspaceRouteFailure): Response =>
+    workspaceRouteResponse(error, request, (cause) => {
+      throw cause
+    })
+}
+
+function get(request: Request, { params }: Context) {
+  return runRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      return yield* Effect.promise(() =>
+        retrieveArtifactReferenceResponse(
+          request,
+          applicationDatabase(),
+          resolution,
+          workspaceId,
+          authorizeWorkspace
+        )
+      )
+    }),
+    { request, mapping: referenceRouteMapping(request) }
   )
 }
 
-async function post(request: Request, { params }: Context) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  return publishArtifactReferenceResponse(
-    request,
-    applicationDatabase(),
-    resolution,
-    workspaceId,
-    authorizeWorkspace
+function post(request: Request, { params }: Context) {
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const { workspaceId } = yield* Effect.promise(async () => params)
+      yield* guardWorkspaceRoute(request)
+      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+      return yield* Effect.promise(() =>
+        publishArtifactReferenceResponse(
+          request,
+          applicationDatabase(),
+          resolution,
+          workspaceId,
+          authorizeWorkspace
+        )
+      )
+    }),
+    { request, mapping: referenceRouteMapping(request) }
   )
 }
 

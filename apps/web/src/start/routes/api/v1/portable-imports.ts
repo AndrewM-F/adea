@@ -1,31 +1,44 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { Effect } from 'effect'
 
 import { applicationDatabase } from '../../../../server/database'
 import {
-  guardDesktopWorkspaceRequest,
+  desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
+  rejectUntrustedDesktopWorkspaceRequest,
 } from '../../../../server/desktop-workspace'
-import { portableImportResponse } from '../../../../server/portable-workspace-request'
+import { runWriteRequest, settledStep } from '../../../../server/effect/boundary'
+import {
+  PortableGuardRejected,
+  PortableUnauthenticated,
+  portableFailureResponse,
+  portableImportEffect,
+} from '../../../../server/portable-workspace-request'
 import { withRequestScope } from '../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
-import { workspaceUnavailableResponse } from '../../../../server/workspace-response'
 
 /**
  * Restore a portable bundle as a new workspace owned by the caller (M18.02.2,
  * #1226). Creating a workspace requires the same permission as workspace
  * creation; the bundle itself grants nothing.
  */
-async function post(request: Request) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  return portableImportResponse(
-    request,
-    applicationDatabase(),
-    resolution,
-    async (principal) => (await authorizeWorkspace(principal, 'workspace.create', null)).allowed
+function post(request: Request) {
+  const trustedOrigins = desktopTrustedOrigins()
+  return runWriteRequest(
+    Effect.gen(function* () {
+      const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
+      if (rejected) return yield* new PortableGuardRejected({ response: rejected })
+      const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
+      if (!resolution) return yield* new PortableUnauthenticated()
+      return yield* portableImportEffect(
+        request,
+        applicationDatabase(),
+        resolution,
+        async (principal) => (await authorizeWorkspace(principal, 'workspace.create', null)).allowed
+      )
+    }),
+    { request, mapping: (failure) => portableFailureResponse(request, failure) }
   )
 }
 

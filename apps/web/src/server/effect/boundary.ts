@@ -41,6 +41,15 @@ export interface RunRequestOptions<E> {
 }
 
 /** Status used when the client went away before the program finished. Nobody reads the body. */
+/**
+ * A step that may change state and has no cancellation signal, such as resolving the principal
+ * (it can claim a temporary credential or provision a desktop principal). It runs to its end even
+ * when the client goes away: an interrupted read waits for it to settle before the request scope
+ * closes, so the step never outlives the resources it uses.
+ */
+export const settledStep = <A>(evaluate: () => PromiseLike<A>): Effect.Effect<A> =>
+  Effect.uninterruptible(Effect.promise(evaluate))
+
 export const CLIENT_CLOSED_STATUS = 499
 
 /**
@@ -52,14 +61,35 @@ export async function runRequest<E>(
   program: Effect.Effect<Response, E, RequestServices>,
   options: RunRequestOptions<E>
 ): Promise<Response> {
+  return runOwned(program, options, true)
+}
+
+/**
+ * {@link runRequest} for a route that writes durable state or sends outward. The client going away
+ * (`request.signal`) does NOT interrupt the program: once a write has started it runs to its end,
+ * exactly as the Promise handler it replaces did, and the response is produced even if nobody reads
+ * it. Use it for every route that writes; reads use {@link runRequest}.
+ */
+export async function runWriteRequest<E>(
+  program: Effect.Effect<Response, E, RequestServices>,
+  options: RunRequestOptions<E>
+): Promise<Response> {
+  return runOwned(program, options, false)
+}
+
+async function runOwned<E>(
+  program: Effect.Effect<Response, E, RequestServices>,
+  options: RunRequestOptions<E>,
+  interruptOnAbort: boolean
+): Promise<Response> {
   const existing = currentRequestEffectScope()
-  if (existing) return runInScope(program, options, existing)
+  if (existing) return runInScope(program, options, existing, interruptOnAbort)
   const owned: RequestScope = openRequestScope()
   try {
     return await owned.run(() => {
       const scope = currentRequestEffectScope()
       if (!scope) throw new Error('A new request scope must be open')
-      return runInScope(program, options, scope)
+      return runInScope(program, options, scope, interruptOnAbort)
     })
   } finally {
     await owned.end()
@@ -69,7 +99,8 @@ export async function runRequest<E>(
 async function runInScope<E>(
   program: Effect.Effect<Response, E, RequestServices>,
   options: RunRequestOptions<E>,
-  scope: Parameters<typeof requestResourcesLayer>[0]
+  scope: Parameters<typeof requestResourcesLayer>[0],
+  interruptOnAbort: boolean
 ): Promise<Response> {
   const layer = Layer.mergeAll(
     requestInfoLayer(options.request),
@@ -77,9 +108,10 @@ async function runInScope<E>(
     requestResourcesLayer(scope),
     backgroundWorkLayer()
   )
-  const exit = await Effect.runPromiseExit(program.pipe(Effect.provide(layer)), {
-    signal: options.request.signal,
-  })
+  const exit = await Effect.runPromiseExit(
+    program.pipe(Effect.provide(layer)),
+    interruptOnAbort ? { signal: options.request.signal } : undefined
+  )
   return responseFromExit(exit, options.mapping)
 }
 

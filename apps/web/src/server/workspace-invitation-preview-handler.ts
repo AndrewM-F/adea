@@ -1,15 +1,23 @@
 import type { ApiWorkspaceInvitationPreviewResponse } from '@adea-ai/api-client'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import { isInvitationToken, previewWorkspaceInvitation } from '@adea-ai/db'
+import { Effect } from 'effect'
 
-import { guardDesktopWorkspaceRequest } from './desktop-workspace'
+import { runRequest } from './effect/boundary'
+import {
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnauthenticated,
+} from './effect/workspace-route'
+import {
+  guardLifecycleRoute,
+  LifecycleCommandFailed,
+  lifecycleMapping,
+  principalFrom,
+  readLifecycleBody,
+} from './workspace-lifecycle-request'
 import { sharingErrorResponse } from './sharing-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from './workspace-response'
+import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 
 /**
@@ -26,33 +34,46 @@ export async function workspaceInvitationPreviewPost(
     resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
   }>
 ) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  const resolution = await dependencies.resolvePrincipal(request)
-  if (!resolution || resolution.temporary) return workspaceUnavailableResponse(request, 401)
-  let body: Record<string, unknown>
-  try {
-    body = (await readJsonRequest(request)) as Record<string, unknown>
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    Object.keys(body).length !== 1 ||
-    !isInvitationToken(body.token)
-  )
-    return workspaceInvalidRequestResponse(request)
-  try {
-    const payload: ApiWorkspaceInvitationPreviewResponse = await previewWorkspaceInvitation(
-      dependencies.database(),
-      resolution.principal,
-      { email: resolution.email ?? null, token: body.token }
+  return runRequest(previewProgram(request, dependencies), {
+    request,
+    mapping: lifecycleMapping(request, (cause, resolution) =>
+      sharingErrorResponse(cause, resolution, request)
+    ),
+  })
+}
+
+function previewProgram(
+  request: Request,
+  dependencies: Readonly<{
+    database(): AgentHqDatabase
+    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  }>
+) {
+  return Effect.gen(function* () {
+    yield* guardLifecycleRoute(request)
+    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
+    if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+    const body = (yield* readLifecycleBody(() => readJsonRequest(request))) as Record<
+      string,
+      unknown
+    >
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Object.keys(body).length !== 1 ||
+      !isInvitationToken(body.token)
     )
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const payload: ApiWorkspaceInvitationPreviewResponse = yield* Effect.tryPromise({
+      try: () =>
+        previewWorkspaceInvitation(dependencies.database(), resolution.principal, {
+          email: resolution.email ?? null,
+          token: body.token as string,
+        }),
+      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+    })
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'no-store' },
     })
-  } catch (error) {
-    return sharingErrorResponse(error, resolution, request)
-  }
+  })
 }
