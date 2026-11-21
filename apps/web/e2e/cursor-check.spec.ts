@@ -41,7 +41,9 @@ test('interactive controls show the pointer cursor', async ({ page }) => {
 test('resize separators show the pointer cursor on chat and dev surfaces', async ({ page }) => {
   const separatorCursors = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll('[role="separator"]')]
+      // A resize separator is focusable and carries its value; ui-sdk also gives the static
+      // dividers (the top bar's, a menu's) the separator role, which Kobalte's <hr> left implicit.
+      [...document.querySelectorAll('[role="separator"][aria-valuenow]')]
         .filter((element) => element.getClientRects().length > 0)
         .map((element) => ({
           label: element.getAttribute('aria-label') ?? '-',

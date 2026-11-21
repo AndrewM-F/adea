@@ -245,3 +245,45 @@ test('the handoff section keeps its child rows across streamed frames', async ()
   dispose()
   host.remove()
 })
+
+test('the surface reads the conversation prop only where it is owned', async () => {
+  // A host's conditional expression reaches the surface as a getter that builds a memo on each
+  // read. Read in an effect callback, that memo has no owner, which Solid 2 refuses: the
+  // agent view's error boundary then replaced the whole page.
+  const { getOwner } = await import('solid-js')
+  let opens = 0
+  const model = {
+    openTranscript: async () => {
+      opens += 1
+      const state = createTranscriptAccumulator({
+        runtimeSessionId: 'session-a',
+        generation: 1,
+        fromSequence: '1',
+      })
+      return { state: () => state, subscribe: () => () => {}, close: () => {} }
+    },
+    send: async () => {},
+    cancel: async () => {},
+  }
+  const unowned: number[] = []
+  let reads = 0
+  const conversation = conversationOf()
+  const props = {
+    get conversation() {
+      reads += 1
+      if (getOwner() === null) unowned.push(reads)
+      return conversation as never
+    },
+    model: model as never,
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => <ChatView {...props} />, host)
+  await flush()
+  await flush()
+  expect(opens).toBe(1)
+  expect(reads).toBeGreaterThan(0)
+  expect(unowned).toEqual([])
+  dispose()
+  host.remove()
+})

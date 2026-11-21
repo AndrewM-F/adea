@@ -67,7 +67,7 @@ export function SidebarSplit(props: {
   // on by itself (a window resize, a section mounting) is never written over it.
   let chosen = false
   const choose = (event: Event) => {
-    if ((event.target as Element | null)?.closest('[data-corvu-resizable-handle]')) chosen = true
+    if ((event.target as Element | null)?.closest('[data-slot="resizable-handle"]')) chosen = true
   }
   // Returns what lets go of the frame. Solid 2 refuses cleanup registered inside a ref callback,
   // so the branch that renders the frame registers it.

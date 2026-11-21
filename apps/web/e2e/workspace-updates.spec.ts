@@ -118,6 +118,15 @@ for (const selection of ['pointer', 'keyboard'] as const) {
         const item = page.getByRole('menuitem', { name: 'Updates', exact: true })
         if (selection === 'pointer') await item.click()
         else {
+          // A keyboard open focuses the first item. The disabled "Get ADEA
+          // mobile" stays focusable so it can be discovered, as the menu
+          // pattern asks (ui-sdk; Kobalte skipped it), and choosing it does nothing.
+          const mobile = page.getByRole('menuitem', { name: 'Get ADEA mobile', exact: true })
+          await expect(mobile).toBeFocused()
+          await expect(mobile).toHaveAttribute('aria-disabled', 'true')
+          await page.keyboard.press('Enter')
+          await expect(mobile).toBeFocused()
+          await page.keyboard.press('ArrowDown')
           await expect(page.getByRole('menuitem', { name: 'About', exact: true })).toBeFocused()
           await page.keyboard.press('ArrowDown')
           // Help Center and Send Feedback sit between About and Updates in

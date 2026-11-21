@@ -4,6 +4,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  flush,
   lazy,
   Loading,
   onSettled,
@@ -465,6 +466,9 @@ export function ConventionalWorkspaceShell(props: {
       // The section opens through its link, the way every other entry point reaches it; the row
       // is marked once the section has loaded.
       workspaceStore.getState().setGlobalPanel('settings')
+      // Opening Settings writes the open section's link; let that write land first, so the link
+      // to this setting's section (whose hashchange arrives later) is the one that stays.
+      flush()
       if (window.location.hash !== settingsSectionHash(setting.section))
         window.location.hash = settingsSectionHash(setting.section)
       if (setting.flash) highlightSetting(setting.label)

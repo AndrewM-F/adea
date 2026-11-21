@@ -255,13 +255,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // only a real change of session, generation, lifecycle or projection reaches them:
   // reading the object restarted the transcript stream and asked for the run state on
   // every keystroke.
-  const sessionId = createMemo(() => props.conversation.runtimeSessionId)
-  const generation = createMemo(() => props.conversation.generation)
-  const lifecycle = createMemo(() => props.conversation.status)
-  const projection = createMemo(() => props.conversation.projection)
+  // One read of the prop, in a tracked scope. A host's conditional expression reaches the
+  // surface as a getter that builds a memo on each read, and Solid 2 refuses to build one in an
+  // effect callback (the attach effect and the handoff fence read the conversation there).
+  const conversation = createMemo(() => props.conversation)
+  const sessionId = createMemo(() => conversation().runtimeSessionId)
+  const generation = createMemo(() => conversation().generation)
+  const lifecycle = createMemo(() => conversation().status)
+  const projection = createMemo(() => conversation().projection)
   // Both start from the conversation as it opens; the attach effect below resets them per session.
   const [transcript, setTranscript] = createSignal<TranscriptAccumulator>(
-    untrack(() => initialTranscript(props.conversation))
+    untrack(() => initialTranscript(conversation()))
   )
   const [streamState, setStreamState] = createSignal<StreamState>(
     untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
@@ -343,9 +347,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     setStreamError(undefined)
     const resumeFrom = cursorRejected
       ? '0'
-      : (transcript().retention.newestSequence ??
-        props.conversation.retention.newestSequence ??
-        '0')
+      : (transcript().retention.newestSequence ?? conversation().retention.newestSequence ?? '0')
     // The refusal is spent only by an attachment that gets going: a failed open, or a handle
     // that has already ended, leaves the next attempt starting from the beginning too.
     let settled = false
@@ -443,7 +445,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       // A point-in-time restart: what it reads is the state at this change, not a dependency.
       untrack(() => {
         detach()
-        setTranscript(initialTranscript(props.conversation))
+        setTranscript(initialTranscript(conversation()))
         setStreamState(props.connected === false ? 'disconnected' : 'idle')
         setStreamError(undefined)
         if (props.autoAttach !== false) void attach()
@@ -465,7 +467,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     const tray = currentAttachments
     const attachmentIds = tray?.stored() ?? []
     await props.model?.send(
-      props.conversation.runtimeSessionId,
+      conversation().runtimeSessionId,
       text,
       attachmentIds.length > 0 ? { attachmentIds } : undefined
     )
@@ -474,7 +476,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   let fallbackPasteBlockId = 0
   const stop = async () => {
     if (props.onStop) return props.onStop()
-    if (props.model) await props.model.cancel(props.conversation.runtimeSessionId)
+    if (props.model) await props.model.cancel(conversation().runtimeSessionId)
   }
 
   // Reset only when the SESSION changes: parent refreshes mint new
@@ -483,7 +485,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // actions — currency against the canonical generation decides. A bare
   // `on(id)` effect cannot express this: it refires on every new object
   // even with an identical id, wiping a busy transfer mid-flight.
-  let lastHandoffSessionId = untrack(() => props.conversation.runtimeSessionId)
+  let lastHandoffSessionId = untrack(() => conversation().runtimeSessionId)
   createEffect(sessionId, (current) => {
     if (current === lastHandoffSessionId) return
     lastHandoffSessionId = current
@@ -500,7 +502,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     // session switch or a newer admitted action invalidates this
     // invocation's epoch, so its late completion commits nothing (this is
     // what closes A -> B -> A).
-    const fenceId = props.conversation.runtimeSessionId
+    const fenceId = conversation().runtimeSessionId
     let admittedEpoch = -1
     return runHandoffActionOnce({
       current: handoffAction,
@@ -514,7 +516,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         })
       },
       isCurrent: () =>
-        props.conversation.runtimeSessionId === fenceId && handoffEpoch() === admittedEpoch,
+        conversation().runtimeSessionId === fenceId && handoffEpoch() === admittedEpoch,
       isUnknownOutcome: props.isHandoffOutcomeUnknown ?? isHandoffOutcomeUnknown,
       ...(props.isHandoffConflict
         ? { isConflict: props.isHandoffConflict, onConflict: () => void props.onRefreshLead?.() }
@@ -564,7 +566,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     return deriveDirectSessionHandoff(
       deriveHandoffInputFromConversation({
         conversation: {
-          ...props.conversation,
+          ...conversation(),
           events: displayed.events,
           retention: displayed.retention,
         },
@@ -623,10 +625,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   return (
     <Chat
       data-dev-chat=""
-      aria-label={`Conversation ${props.conversation.title}`}
+      aria-label={`Conversation ${conversation().title}`}
       header={
         <ChatHeader
-          title={<span data-chat-title="">{props.conversation.title}</span>}
+          title={<span data-chat-title="">{conversation().title}</span>}
           status={
             <StatusChip
               data-chat-status=""
@@ -730,7 +732,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                         ? 'Sending is not connected here.'
                         : !connected()
                           ? 'Reconnect to send a command.'
-                          : props.conversation.archived
+                          : conversation().archived
                             ? 'This conversation is archived.'
                             : undefined
                     }
@@ -743,7 +745,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 <ChatComposer
                   followUps={followUps}
                   attachments={attachments}
-                  conversation={props.conversation}
+                  conversation={conversation()}
                   usage={usage()}
                   authority={props.authority}
                   connected={connected()}
@@ -758,13 +760,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   customization={props.customization}
                   createPasteBlockId={() =>
                     props.model?.createPasteBlockId?.(
-                      props.conversation.runtimeSessionId,
-                      props.conversation.generation
+                      conversation().runtimeSessionId,
+                      conversation().generation
                     ) ?? `chat-paste-${++fallbackPasteBlockId}`
                   }
                   draftRevision={
                     props.draftRevision ??
-                    props.model?.draftRevision?.(props.conversation.runtimeSessionId)
+                    props.model?.draftRevision?.(conversation().runtimeSessionId)
                   }
                 />
               </>
@@ -777,8 +779,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         {(scopeKey) => {
           // Made once per session, from the session as it is now (the list is keyed on it).
           const readingIdentity = untrack(() => ({
-            runtimeSessionId: props.conversation.runtimeSessionId,
-            generation: props.conversation.generation,
+            runtimeSessionId: conversation().runtimeSessionId,
+            generation: conversation().generation,
           }))
           const restorePort = untrack(
             () => props.checkpointRestore ?? props.model?.checkpointRestore
@@ -792,8 +794,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 restorer,
                 identity: readingIdentity,
                 current: () => ({
-                  runtimeSessionId: props.conversation.runtimeSessionId,
-                  generation: props.conversation.generation,
+                  runtimeSessionId: conversation().runtimeSessionId,
+                  generation: conversation().generation,
                 }),
                 onRestored: (restored) => props.onCheckpointRestored?.(restored),
               })
