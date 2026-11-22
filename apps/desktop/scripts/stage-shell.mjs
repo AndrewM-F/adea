@@ -1,5 +1,6 @@
 // Inputs the Electrobun `copy` stage (shell/electrobun.config.ts) packages
 // beside the client, staged before every shell build.
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -9,9 +10,21 @@ import { fileURLToPath } from 'node:url'
 import { stageAppVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 
 import { readCorePin, stageHerdrCore } from './herdr-core.mjs'
+import { stageVoicePackageHelper as stageVoicePackage } from './voice-package.mjs'
 
 const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 export const shellRoot = join(desktopRoot, 'shell')
+
+// A development build can package a helper from a voice checkout; release staging below stays
+// lock-only. The implementation lives beside this file so the release path carries no such fallback.
+export function stageVoicePackageHelper(
+  env = process.env,
+  run = spawnSync,
+  directory = join(shellRoot, 'build', 'dictation-helper'),
+  platform = process.platform
+) {
+  return stageVoicePackage(env, run, directory, platform)
+}
 
 export async function stageShellBuildInputs(env = process.env) {
   // Herdr Core, the app's only terminal backend: the pinned release for the
