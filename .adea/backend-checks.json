@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "disposition": "backend",
+  "targets": [
+    {
+      "id": "web",
+      "root": "apps/web",
+      "runtime": "worker",
+      "tsconfig": "apps/web/tsconfig.json",
+      "effect": true
+    }
+  ],
+  "protected": [
+    {
+      "id": "types",
+      "root": "packages/types",
+      "reason": "Plain DTO and state shapes shared by browser, desktop and native clients; dto-effect-boundary pins it Effect-free."
+    },
+    {
+      "id": "api-client",
+      "root": "packages/api-client",
+      "reason": "Client API DTOs and fetch helpers that the browser and desktop shells import; dto-effect-boundary pins it Effect-free."
+    },
+    {
+      "id": "state",
+      "root": "packages/state",
+      "reason": "Client state package that the browser and desktop shells import; dto-effect-boundary pins it Effect-free."
+    },
+    {
+      "id": "app-core",
+      "root": "packages/app-core",
+      "reason": "Client application core consumed by the browser and desktop shells, so it must not carry the server runtime."
+    },
+    {
+      "id": "app-ui",
+      "root": "packages/ui",
+      "reason": "Solid UI package the browser and desktop shells render; the client policy keeps the server runtime out of it."
+    },
+    {
+      "id": "workspace-ui",
+      "root": "packages/workspace-ui",
+      "reason": "Workspace UI consumed by the browser and desktop shells, so it must not carry the server runtime."
+    },
+    {
+      "id": "workspace-nav",
+      "root": "packages/workspace-nav",
+      "reason": "Workspace navigation consumed by the browser and desktop shells, so it must not carry the server runtime."
+    },
+    {
+      "id": "dev-view",
+      "root": "packages/dev-view",
+      "reason": "Dev View client package rendered by the browser and desktop shells, so it must not carry the server runtime."
+    },
+    {
+      "id": "data",
+      "root": "packages/data",
+      "reason": "Client data package shared with the browser and desktop shells, so it must not carry the server runtime."
+    },
+    {
+      "id": "auth",
+      "root": "packages/auth",
+      "reason": "Auth client and desktop exports that run in the browser and native shells; the server entries sit in the same package and carry no Effect either."
+    },
+    {
+      "id": "config",
+      "root": "packages/config",
+      "reason": "Shared configuration package consumed by client and build code, so it must not carry the server runtime."
+    },
+    {
+      "id": "spatial",
+      "root": "packages/spatial",
+      "reason": "Published spatial package whose consumers must not inherit the server runtime."
+    },
+    {
+      "id": "audio",
+      "root": "packages/audio",
+      "reason": "Published audio package whose consumers must not inherit the server runtime."
+    },
+    {
+      "id": "desktop",
+      "root": "apps/desktop",
+      "reason": "Native desktop shell; the Adea server runtime must not enter the shell's dependency graph."
+    },
+    {
+      "id": "mobile",
+      "root": "apps/mobile",
+      "reason": "Native mobile shell; the Adea server runtime must not enter the shell's dependency graph."
+    }
+  ],
+  "commands": ["typecheck", "check:effect-closure"]
+}

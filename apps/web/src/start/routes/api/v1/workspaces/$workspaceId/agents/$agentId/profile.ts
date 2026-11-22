@@ -1,8 +1,12 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { changeAgentProfile, getAgentForUser } from '@adea-ai/db'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { applicationDatabase } from '../../../../../../../../server/database'
-import { handleAgentProfileChange } from '../../../../../../../../server/agent-profile-route'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import {
+  agentProfileChange,
+  agentProfileMapping,
+} from '../../../../../../../../server/agent-profile-route'
+import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
@@ -20,8 +24,8 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/agents/$ag
   server: {
     handlers: {
       POST: ({ request, params }) =>
-        withRequestScope(() =>
-          handleAgentProfileChange(request, params.workspaceId, params.agentId, {
+        withRequestScope(() => {
+          const dependencies: Parameters<typeof agentProfileChange>[3] = {
             authorize: async (principal, permission, workspaceId) =>
               (await authorizeWorkspace(principal, permission, workspaceId)).allowed,
             failure: (failed, code, message, status) =>
@@ -31,12 +35,18 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/agents/$ag
             json: workspaceJsonResponse,
             resolvePrincipal: (incoming) => resolveWorkspacePrincipal(incoming),
             unavailable: workspaceUnavailableResponse,
-            read: (workspaceId, agentId, principal) =>
-              getAgentForUser(applicationDatabase(), workspaceId, agentId, principal),
-            persist: (workspaceId, agentId, principal, input) =>
-              changeAgentProfile(applicationDatabase(), workspaceId, agentId, principal, input),
-          })
-        ),
+            read: (database, workspaceId, agentId, principal) =>
+              getAgentForUser(database, workspaceId, agentId, principal),
+            persist: (database, workspaceId, agentId, principal, input) =>
+              changeAgentProfile(database, workspaceId, agentId, principal, input),
+          }
+          return runWriteRequest(
+            provideRequestDatabase(
+              agentProfileChange(request, params.workspaceId, params.agentId, dependencies)
+            ),
+            { request, mapping: agentProfileMapping(request, dependencies) }
+          )
+        }),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },
