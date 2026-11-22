@@ -21,7 +21,7 @@ import {
   UserRound,
 } from '@lucide/solid'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Show } from 'solid-js'
+import { onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -90,6 +90,37 @@ export function workspaceSectionDescription(
     : undefined
 }
 
+function VoiceSettings(props: { client: VoiceClient }) {
+  let panel: HTMLDivElement | undefined
+  onSettled(() => {
+    const root = panel
+    if (!root) return
+    const moveSwitchHooks = () => {
+      for (const control of root.querySelectorAll<HTMLElement>('[data-voice-switch]')) {
+        const input = control.querySelector<HTMLInputElement>('input[role="switch"]')
+        if (!input) continue
+        const marker = control.getAttribute('data-voice-switch')
+        control.removeAttribute('data-voice-switch')
+        if (marker !== null) input.setAttribute('data-voice-switch', marker)
+      }
+    }
+    moveSwitchHooks()
+    const observer = new MutationObserver(moveSwitchHooks)
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-voice-switch'],
+    })
+    return () => observer.disconnect()
+  })
+  return (
+    <div class="contents" ref={(element) => (panel = element)}>
+      <VoiceSettingsPanel client={props.client} />
+    </div>
+  )
+}
+
 /**
  * Adea's sections for the shared settings dialog. The framework owns the dialog,
  * its navigation and the Appearance section; each section here only names
@@ -123,7 +154,7 @@ export function workspaceSettingsSections(options: {
         description: sectionDescriptions[section],
         render: () => (
           <Show when={options.voice?.()} fallback={options.render(section)}>
-            {(client) => <VoiceSettingsPanel client={client()} />}
+            {(client) => <VoiceSettings client={client()} />}
           </Show>
         ),
       }
