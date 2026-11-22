@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { revokeArtifactReferenceGrant } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -33,32 +34,41 @@ import {
  */
 function post(request: Request, workspaceId: string, grantId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      yield* guardWorkspaceRoute(request)
-      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-      yield* authorizeWorkspaceRoute(resolution, 'workspace.read', workspaceId, isUuid(workspaceId))
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const state = await revokeArtifactReferenceGrant(
-          applicationDatabase(),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        yield* guardWorkspaceRoute(request)
+        const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+        yield* authorizeWorkspaceRoute(
+          resolution,
+          'workspace.read',
           workspaceId,
-          resolution.principal,
-          grantId
+          isUuid(workspaceId)
         )
-        if (!state)
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const state = await revokeArtifactReferenceGrant(
+            db,
+            workspaceId,
+            resolution.principal,
+            grantId
+          )
+          if (!state)
+            return workspaceJsonResponse(
+              { code: 'grant_not_registered', message: 'Artifact reference grant not registered' },
+              resolution,
+              request,
+              { status: 404 }
+            )
           return workspaceJsonResponse(
-            { code: 'grant_not_registered', message: 'Artifact reference grant not registered' },
+            { grant: artifactGrantView(state, workspaceId) },
             resolution,
             request,
-            { status: 404 }
+            { headers: { 'cache-control': 'no-store' } }
           )
-        return workspaceJsonResponse(
-          { grant: artifactGrantView(state, workspaceId) },
-          resolution,
-          request,
-          { headers: { 'cache-control': 'no-store' } }
-        )
+        })
       })
-    }),
+    ),
     { request, mapping: artifactGrantRouteMapping(request) }
   )
 }

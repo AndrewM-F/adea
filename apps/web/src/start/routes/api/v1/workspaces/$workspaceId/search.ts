@@ -3,7 +3,8 @@ import { withRequestScope } from '../../../../../../server/request-scope'
 import { searchWorkspaceForUser } from '@adea-ai/db'
 import { Data, Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -42,38 +43,36 @@ function searchRouteMapping(request: Request) {
 
 function get(request: Request, { params }: Context) {
   return runRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitReadStateRoute(request, 'workspace.read', workspaceId)
-      const parameters = new URL(request.url).searchParams
-      const query = parameters.get('q') ?? ''
-      const limit = parameters.has('limit') ? Number(parameters.get('limit')) : undefined
-      const offset = parameters.has('offset') ? Number(parameters.get('offset')) : undefined
-      if (
-        (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) ||
-        (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 5_000))
-      )
-        return yield* Effect.fail(new ReadStateInvalidRequest())
-      return yield* Effect.tryPromise({
-        try: async () =>
-          workspaceJsonResponse(
-            await searchWorkspaceForUser(
-              applicationDatabase(),
-              workspaceId,
-              resolution.principal,
-              query,
-              {
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitReadStateRoute(request, 'workspace.read', workspaceId)
+        const parameters = new URL(request.url).searchParams
+        const query = parameters.get('q') ?? ''
+        const limit = parameters.has('limit') ? Number(parameters.get('limit')) : undefined
+        const offset = parameters.has('offset') ? Number(parameters.get('offset')) : undefined
+        if (
+          (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) ||
+          (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 5_000))
+        )
+          return yield* Effect.fail(new ReadStateInvalidRequest())
+        const db = yield* database.client
+        return yield* Effect.tryPromise({
+          try: async () =>
+            workspaceJsonResponse(
+              await searchWorkspaceForUser(db, workspaceId, resolution.principal, query, {
                 ...(limit !== undefined ? { limit } : {}),
                 ...(offset !== undefined ? { offset } : {}),
-              }
+              }),
+              resolution,
+              request,
+              { headers: { 'cache-control': 'private, no-store' } }
             ),
-            resolution,
-            request,
-            { headers: { 'cache-control': 'private, no-store' } }
-          ),
-        catch: (cause) => new SearchCommandFailed({ cause }),
+          catch: (cause) => new SearchCommandFailed({ cause }),
+        })
       })
-    }),
+    ),
     { request, mapping: searchRouteMapping(request) }
   )
 }

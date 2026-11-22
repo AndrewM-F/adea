@@ -40,6 +40,37 @@ describe('Control Plane identifier minting', () => {
     expect(values.size).toBe(10_000)
   })
 
+  test('defaults the timestamp to now and clamps or floors a non-integer or negative one', () => {
+    const before = Date.now()
+    const minted = decodeTime(mintControlPlaneIdentifier('wsp'))
+    const after = Date.now()
+    expect(minted).toBeGreaterThanOrEqual(before)
+    expect(minted).toBeLessThanOrEqual(after)
+    expect(decodeTime(mintControlPlaneIdentifier('wsp', 1.9))).toBe(1)
+    expect(decodeTime(mintControlPlaneIdentifier('wsp', -5))).toBe(0)
+  })
+
+  test('the reserved prefixes mint and validate like the others', () => {
+    for (const prefix of ['rnr', 'tsk', 'agt'] as const) {
+      const identifier = mintControlPlaneIdentifier(prefix, 0)
+      expect(identifier.startsWith(`${prefix}_`)).toBeTrue()
+      expect(isControlPlaneIdentifier(prefix, identifier)).toBeTrue()
+    }
+  })
+
+  test('rejects a wrong length, a non-string value and the ambiguous Crockford letters', () => {
+    const workspace = mintControlPlaneIdentifier('wsp', 0)
+    expect(isControlPlaneIdentifier('wsp', workspace.slice(0, -1))).toBeFalse()
+    expect(isControlPlaneIdentifier('wsp', `${workspace}0`)).toBeFalse()
+    expect(isControlPlaneIdentifier('wsp', '')).toBeFalse()
+    expect(isControlPlaneIdentifier('wsp', 42)).toBeFalse()
+    expect(isControlPlaneIdentifier('wsp', null)).toBeFalse()
+    expect(isControlPlaneIdentifier('wsp', { toString: () => workspace })).toBeFalse()
+    for (const letter of ['I', 'L', 'O', 'U']) {
+      expect(isControlPlaneIdentifier('wsp', `wsp_${'0'.repeat(25)}${letter}`)).toBeFalse()
+    }
+  })
+
   test('rejects a mismatched prefix and non-Crockford characters', () => {
     const workspace = mintControlPlaneIdentifier('wsp')
     expect(isControlPlaneIdentifier('prj', workspace)).toBeFalse()

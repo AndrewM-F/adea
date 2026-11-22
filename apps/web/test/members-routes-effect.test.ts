@@ -4,6 +4,9 @@
 // replaced; the route modules, the request scope, the desktop guard and the response helpers are
 // the real ones.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { requestDatabaseLayer } from '../src/server/effect/database'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const INVITATION_ID = '00000000-0000-4000-8000-0000000000ee'
@@ -60,11 +63,17 @@ mock.module('@adea-ai/db', () => ({
 }))
 
 const DATABASE = { label: 'application-database' }
+const mockApplicationDatabase = () => {
+  calls.push({ args: [], name: 'applicationDatabase' })
+  return DATABASE
+}
 mock.module('../src/server/database', () => ({
-  applicationDatabase: () => {
-    calls.push({ args: [], name: 'applicationDatabase' })
-    return DATABASE
-  },
+  applicationDatabase: mockApplicationDatabase,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(mockApplicationDatabase as unknown as () => AgentHqDatabase)
+    ),
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')

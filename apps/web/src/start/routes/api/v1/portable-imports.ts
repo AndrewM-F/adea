@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../server/database'
+import { provideRequestDatabase } from '../../../../server/database'
+import { RequestDatabase } from '../../../../server/effect/database'
 import {
   desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
@@ -26,18 +27,23 @@ import { resolveWorkspacePrincipal } from '../../../../server/workspace-principa
 function post(request: Request) {
   const trustedOrigins = desktopTrustedOrigins()
   return runWriteRequest(
-    Effect.gen(function* () {
-      const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
-      if (rejected) return yield* new PortableGuardRejected({ response: rejected })
-      const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-      if (!resolution) return yield* new PortableUnauthenticated()
-      return yield* portableImportEffect(
-        request,
-        applicationDatabase(),
-        resolution,
-        async (principal) => (await authorizeWorkspace(principal, 'workspace.create', null)).allowed
-      )
-    }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
+        if (rejected) return yield* new PortableGuardRejected({ response: rejected })
+        const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
+        if (!resolution) return yield* new PortableUnauthenticated()
+        const database = yield* RequestDatabase
+        const db = yield* database.client
+        return yield* portableImportEffect(
+          request,
+          db,
+          resolution,
+          async (principal) =>
+            (await authorizeWorkspace(principal, 'workspace.create', null)).allowed
+        )
+      })
+    ),
     { request, mapping: (failure) => portableFailureResponse(request, failure) }
   )
 }

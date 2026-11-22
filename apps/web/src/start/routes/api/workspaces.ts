@@ -8,7 +8,6 @@ import {
 import type { WorkspaceSceneId } from '@adea-ai/types'
 import { Effect } from 'effect'
 
-import { withRequestScope } from '../../../server/request-scope'
 import { applicationDatabase } from '../../../server/database'
 import { handleDesktopWorkspacePreflight } from '../../../server/desktop-workspace'
 import { runRequest, runWriteRequest } from '../../../server/effect/boundary'
@@ -124,9 +123,9 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces')({
   server: {
     handlers: {
-      GET: ({ request }) => withRequestScope(() => get(request)),
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      GET: ({ request }) => get(request),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

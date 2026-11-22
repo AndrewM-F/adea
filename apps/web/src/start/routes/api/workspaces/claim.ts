@@ -10,7 +10,6 @@ import {
   trustedDesktopWorkspaceRequest,
 } from '../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../server/effect/boundary'
-import { withRequestScope } from '../../../../server/request-scope'
 import {
   WorkspaceRouteUnauthenticated,
   WorkspaceRouteUnavailable,
@@ -69,8 +68,8 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces/claim')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

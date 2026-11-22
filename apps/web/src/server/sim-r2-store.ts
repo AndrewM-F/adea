@@ -1,3 +1,6 @@
+import { Cause, Context, Data, Effect, Exit, Option, Result } from 'effect'
+
+import type { SimPrivateAsset } from './sim-host'
 import type { SimPrivateAssetStore } from './sim-private-assets'
 
 /**
@@ -61,6 +64,88 @@ function contentTypeFor(key: string, stored: string | undefined): string {
     : FALLBACK_CONTENT_TYPE
 }
 
+/** The R2 read found no object for the key. Expected: the private reader answers it as absent. */
+export class SimR2ObjectNotFound extends Data.TaggedError('SimR2ObjectNotFound')<{
+  readonly key: string
+}> {}
+
+/** The prefix wrapper refused the key before any bucket read. Expected: answered as absent. */
+export class SimR2PrefixRejected extends Data.TaggedError('SimR2PrefixRejected')<{
+  readonly key: string
+}> {}
+
+/** The two expected, absent-answering failures of an R2 read. Anything else is a defect. */
+export type SimR2Absent = SimR2ObjectNotFound | SimR2PrefixRejected
+
+/**
+ * The typed Effect port for the one bucket operation. A bucket that fails is a defect, not a
+ * failure of this port; an absent object is `SimR2ObjectNotFound`.
+ */
+export type SimR2ObjectsShape = {
+  readonly get: (key: string) => Effect.Effect<SimR2Object, SimR2Absent>
+}
+
+export class SimR2Objects extends Context.Service<SimR2Objects, SimR2ObjectsShape>()(
+  '@adea/web/SimR2Objects'
+) {}
+
+/** The port for one bucket binding. */
+export function simR2ObjectsOf(bucket: SimR2Bucket): SimR2ObjectsShape {
+  return {
+    get: (key) =>
+      Effect.promise(() => bucket.get(key)).pipe(
+        Effect.flatMap((object) =>
+          object === null || object === undefined
+            ? Effect.fail(new SimR2ObjectNotFound({ key }))
+            : Effect.succeed(object)
+        )
+      ),
+  }
+}
+
+/**
+ * Reads one private asset through the port. Another location is absent and the port is not asked.
+ * An object without a body is a defect: it is neither absent nor an empty file.
+ */
+export function readSimR2Asset(
+  request: Readonly<{ location: string; key: string }>,
+  options: { readonly location: string; readonly prefix?: string }
+): Effect.Effect<SimPrivateAsset, SimR2Absent, SimR2Objects> {
+  return Effect.gen(function* () {
+    if (request.location !== options.location) {
+      return yield* Effect.fail(new SimR2ObjectNotFound({ key: request.key }))
+    }
+    const objects = yield* SimR2Objects
+    const { prefix } = options
+    const object = yield* objects.get(prefix ? `${prefix}/${request.key}` : request.key)
+    if (!object.body) {
+      return yield* Effect.die(new Error('the R2 object came back without a body'))
+    }
+    return {
+      body: object.body,
+      contentType: contentTypeFor(request.key, object.httpMetadata?.contentType),
+    }
+  })
+}
+
+/**
+ * The Promise facade over an Effect R2 read: an expected absence answers `null`, a defect rethrows
+ * the original error unchanged, and success answers the value.
+ */
+export async function runSimR2Facade<A>(
+  effect: Effect.Effect<A, SimR2Absent, SimR2Objects>,
+  bucket: SimR2Bucket
+): Promise<A | null> {
+  const exit = await Effect.runPromiseExit(
+    effect.pipe(Effect.provideService(SimR2Objects, simR2ObjectsOf(bucket)))
+  )
+  if (Exit.isSuccess(exit)) return exit.value
+  if (Option.isSome(Cause.findErrorOption(exit.cause))) return null
+  const defect = Cause.findDefect(exit.cause)
+  if (Result.isSuccess(defect)) throw defect.success
+  throw Cause.squash(exit.cause)
+}
+
 /**
  * Builds the private-asset store for one bucket and the one location name it holds.
  *
@@ -78,16 +163,5 @@ export function createSimR2AssetStore(options: {
   prefix?: string
 }): SimPrivateAssetStore {
   const { location, bucket, prefix } = options
-  return async (request) => {
-    if (request.location !== location) return null
-    const object = await bucket.get(prefix ? `${prefix}/${request.key}` : request.key)
-    if (object === null || object === undefined) return null
-    if (!object.body) {
-      throw new Error('the R2 object came back without a body')
-    }
-    return {
-      body: object.body,
-      contentType: contentTypeFor(request.key, object.httpMetadata?.contentType),
-    }
-  }
+  return (request) => runSimR2Facade(readSimR2Asset(request, { location, prefix }), bucket)
 }

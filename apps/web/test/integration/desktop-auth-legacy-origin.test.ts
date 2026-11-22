@@ -5,8 +5,10 @@
 // shaped like that old build, over in-memory stores, so the authorize redirect and the desktop
 // session lane are proven on the legacy origin and not only through the URL helper.
 import { createHash } from 'node:crypto'
+import { requestDatabaseLayer } from '../../src/server/effect/database'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
 
 const SHELL_ORIGIN = 'http://127.0.0.1:4789'
 const LEGACY_ORIGIN = 'https://adea.dev'
@@ -54,7 +56,14 @@ mock.module('@tanstack/solid-start/server', () => ({
 const actualDb = await import('@adea-ai/db')
 const actualAuthServer = await import('@adea-ai/auth/server')
 
-mock.module('../../src/server/database', () => ({ applicationDatabase: () => ({}) }))
+mock.module('../../src/server/database', () => ({
+  applicationDatabase: () => ({}),
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => ({}))
+    ),
+}))
 mock.module('../../src/server/auth-database', () => ({
   authDatabaseConnectionForRequest: () => undefined,
 }))

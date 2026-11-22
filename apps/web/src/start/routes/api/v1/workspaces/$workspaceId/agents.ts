@@ -3,7 +3,8 @@ import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiAgentCreateInput, ApiAgentResponse } from '@adea-ai/api-client'
 import { createAgent, listAgentsForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { isAgentProfilePin } from '../../../../../../server/agent-profile-request'
 import { admitAgentProfilePin } from '../../../../../../server/agent-profile-pin'
 import { withAgentProfileAvailability } from '../../../../../../server/agent-profile-availability'
@@ -23,76 +24,78 @@ import { workspaceJsonResponse } from '../../../../../../server/workspace-respon
 
 function get(request: Request, workspaceId: string) {
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
-      const agents = yield* Effect.promise(() =>
-        listAgentsForUser(applicationDatabase(), workspaceId, resolution.principal)
-      )
-      return workspaceJsonResponse(withAgentProfileAvailability(agents), resolution, request, {
-        headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+        const database = yield* RequestDatabase
+        const agents = yield* database.use((db) =>
+          listAgentsForUser(db, workspaceId, resolution.principal)
+        )
+        return workspaceJsonResponse(withAgentProfileAvailability(agents), resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
       })
-    }),
+    ),
     { request, mapping: projectAgentRouteMapping(request) }
   )
 }
 
 function post(request: Request, workspaceId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const input = yield* Effect.tryPromise({
-        try: async () => {
-          if (Number(request.headers.get('content-length') ?? 0) > 65_536) throw new RangeError()
-          const body = await request.text()
-          if (body.length > 65_536) throw new RangeError()
-          return JSON.parse(body) as ApiAgentCreateInput
-        },
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      if (
-        !input ||
-        typeof input.name !== 'string' ||
-        !input.name.trim() ||
-        !isAgentProfilePin(input) ||
-        Object.keys(input).some(
-          (key) =>
-            ![
-              'name',
-              'profileId',
-              'profileVersion',
-              'avatarRef',
-              'characterRef',
-              'presentationMetadata',
-              'roleSummary',
-              'projectId',
-            ].includes(key)
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+        const input = yield* Effect.tryPromise({
+          try: async () => {
+            if (Number(request.headers.get('content-length') ?? 0) > 65_536) throw new RangeError()
+            const body = await request.text()
+            if (body.length > 65_536) throw new RangeError()
+            return JSON.parse(body) as ApiAgentCreateInput
+          },
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })
+        if (
+          !input ||
+          typeof input.name !== 'string' ||
+          !input.name.trim() ||
+          !isAgentProfilePin(input) ||
+          Object.keys(input).some(
+            (key) =>
+              ![
+                'name',
+                'profileId',
+                'profileVersion',
+                'avatarRef',
+                'characterRef',
+                'presentationMetadata',
+                'roleSummary',
+                'projectId',
+              ].includes(key)
+          )
         )
-      )
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      return yield* Effect.tryPromise({
-        try: async () => {
-          admitAgentProfilePin(input)
-          const payload: ApiAgentResponse = {
-            agent: await createAgent(
-              applicationDatabase(),
-              workspaceId,
-              resolution.principal,
-              input
-            ),
-          }
-          return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-        },
-        catch: (error) =>
-          error instanceof ControlPlaneProxyError
-            ? new AgentCreateRefused({
-                code: error.code,
-                message: error.message,
-                resolution,
-                status: error.status,
-              })
-            : new WorkspaceRouteUnavailable(),
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        return yield* Effect.tryPromise({
+          try: async () => {
+            admitAgentProfilePin(input)
+            const payload: ApiAgentResponse = {
+              agent: await createAgent(database, workspaceId, resolution.principal, input),
+            }
+            return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+          },
+          catch: (error) =>
+            error instanceof ControlPlaneProxyError
+              ? new AgentCreateRefused({
+                  code: error.code,
+                  message: error.message,
+                  resolution,
+                  status: error.status,
+                })
+              : new WorkspaceRouteUnavailable(),
+        })
       })
-    }),
+    ),
     { request, mapping: projectAgentRouteMapping(request) }
   )
 }

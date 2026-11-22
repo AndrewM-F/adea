@@ -4,7 +4,8 @@ import type { ApiProjectResponse } from '@adea-ai/api-client'
 import { getProjectForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
 import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
@@ -23,17 +24,20 @@ type Context = { params: { projectId: string; workspaceId: string } }
 function get(request: Request, { params }: Context) {
   const { projectId, workspaceId } = params
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
-      const project = yield* Effect.promise(() =>
-        getProjectForUser(applicationDatabase(), workspaceId, projectId, resolution.principal)
-      )
-      if (!project) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const payload: ApiProjectResponse = { project }
-      return workspaceJsonResponse(payload, resolution, request, {
-        headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+        const database = yield* RequestDatabase
+        const project = yield* database.use((db) =>
+          getProjectForUser(db, workspaceId, projectId, resolution.principal)
+        )
+        if (!project) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const payload: ApiProjectResponse = { project }
+        return workspaceJsonResponse(payload, resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
       })
-    }),
+    ),
     { request, mapping: projectAgentRouteMapping(request) }
   )
 }
@@ -42,19 +46,21 @@ function get(request: Request, { params }: Context) {
 function remove(request: Request, { params }: Context) {
   const { projectId, workspaceId } = params
   return runWriteRequest(
-    Effect.gen(function* () {
-      yield* guardWorkspaceRoute(request)
-      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-      const outcome = yield* Effect.promise(() =>
-        applicationManagementOperations().projectArchive({
-          principal: resolution.principal,
-          projectId,
-          workspaceId,
-        })
-      )
-      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      return workspaceJsonResponse({ archived: true as const }, resolution, request)
-    }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        yield* guardWorkspaceRoute(request)
+        const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+        const outcome = yield* Effect.promise(() =>
+          applicationManagementOperations().projectArchive({
+            principal: resolution.principal,
+            projectId,
+            workspaceId,
+          })
+        )
+        if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return workspaceJsonResponse({ archived: true as const }, resolution, request)
+      })
+    ),
     { request, mapping: projectAgentRouteMapping(request) }
   )
 }

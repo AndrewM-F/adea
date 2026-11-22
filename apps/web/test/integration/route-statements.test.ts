@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { is, Relations } from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/postgres-js'
+import { Effect } from 'effect'
 
 import * as database from '@adea-ai/db'
 import {
@@ -31,6 +32,7 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
+import { requestDatabaseLayer } from '../../src/server/effect/database'
 import { sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -73,7 +75,14 @@ mock.module('../../src/server/workspace-principal', () => ({
     }
   },
 }))
-mock.module('../../src/server/database', () => ({ applicationDatabase: () => counted }))
+mock.module('../../src/server/database', () => ({
+  applicationDatabase: () => counted,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => counted as never)
+    ),
+}))
 
 type Handler = (input: { request: Request; params: Record<string, string> }) => Promise<Response>
 type RouteModule = { Route: { server: { handlers: Record<'GET', Handler> } } }

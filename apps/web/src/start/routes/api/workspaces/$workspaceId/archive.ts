@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../server/request-scope'
 import { applicationManagementOperations } from '../../../../../server/management-composition'
 import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
 import { workspaceArchivePost } from '../../../../../server/workspace-archive-handler'
@@ -9,13 +8,11 @@ export const Route = createFileRoute('/api/workspaces/$workspaceId/archive')({
   server: {
     handlers: {
       POST: ({ request, params }) =>
-        withRequestScope(() =>
-          workspaceArchivePost(request, params.workspaceId, {
-            operations: () => applicationManagementOperations(),
-            resolvePrincipal: resolveWorkspacePrincipal,
-          })
-        ),
-      OPTIONS: ({ request }) => withRequestScope(() => handleDesktopWorkspacePreflight(request)),
+        workspaceArchivePost(request, params.workspaceId, {
+          operations: () => applicationManagementOperations(),
+          resolvePrincipal: resolveWorkspacePrincipal,
+        }),
+      OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },
 })

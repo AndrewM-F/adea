@@ -2,6 +2,8 @@
 // backfill used to be an UPDATE round trip each time, although it almost never matches a row:
 // the lookup now reports which users already store a name, and the backfill is skipped for them.
 import { expect, mock, test } from 'bun:test'
+import { requestDatabaseLayer } from '../../src/server/effect/database'
+import { Effect } from 'effect'
 
 const updates: Array<Readonly<{ displayName: string; userId: string }>> = []
 const stored = new Map<string, string | null>([
@@ -28,7 +30,14 @@ mock.module('@adea-ai/db', () => ({
     updates.push(input)
   },
 }))
-mock.module('../../src/server/database', () => ({ applicationDatabase: () => ({}) }))
+mock.module('../../src/server/database', () => ({
+  applicationDatabase: () => ({}),
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => ({}))
+    ),
+}))
 
 const { desktopPrincipalMapping } = await import('../../src/server/desktop-auth')
 const { resolveOrProvisionDesktopPrincipal } = await import('../../src/server/desktop-principal')

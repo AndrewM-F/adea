@@ -1,9 +1,13 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../server/request-scope'
+import { Effect } from 'effect'
+import { runRequest } from '../../../server/effect/boundary'
 import { readWorkspaceEntryAccess } from '../../../server/workspace-entry-access'
 
+// This route has no expected failure: its only errors are defects, which runRequest rethrows.
+const noExpectedFailure = (error: never): Response => error
+
 // Never turn this per-request allowlist decision into a public/static cache.
-async function get() {
+const entryAccess = Effect.promise(async () => {
   const access = await readWorkspaceEntryAccess()
   return Response.json(
     { access },
@@ -12,11 +16,12 @@ async function get() {
       headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' },
     }
   )
-}
+})
+
 export const Route = createFileRoute('/api/web-entry')({
   server: {
     handlers: {
-      GET: () => withRequestScope(() => get()),
+      GET: ({ request }) => runRequest(entryAccess, { request, mapping: noExpectedFailure }),
     },
   },
 })

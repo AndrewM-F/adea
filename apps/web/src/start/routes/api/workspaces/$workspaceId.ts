@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../server/request-scope'
 import type { ApiWorkspaceResponse, ApiWorkspaceUpdateResponse } from '@adea-ai/api-client'
 import { getWorkspaceForUser, listAgentsForUser, listTasksForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -111,11 +110,9 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces/$workspaceId')({
   server: {
     handlers: {
-      GET: ({ request, params }) =>
-        withRequestScope(async () => get(request, (await params).workspaceId)),
-      PATCH: ({ request, params }) =>
-        withRequestScope(async () => patch(request, (await params).workspaceId)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      GET: async ({ request, params }) => get(request, (await params).workspaceId),
+      PATCH: async ({ request, params }) => patch(request, (await params).workspaceId),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

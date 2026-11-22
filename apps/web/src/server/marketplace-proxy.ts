@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 
+import { Cause, Data, Effect, Exit, Option } from 'effect'
+
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
   controlPlaneCredential,
@@ -384,44 +386,76 @@ async function marketplaceCredential(
   }
 }
 
-async function proxyControlPlane(
+/** One Control Plane hop's options: how the answer is read, and the caller's cache validator. */
+type HopOptions = Readonly<{
+  streamThrough?: boolean
+  forwardsContentEncoding?: boolean
+  ifNoneMatch?: string
+}>
+
+/** The Control Plane is not configured, or its origin is unusable: 503. */
+class MarketplaceControlPlaneNotConfigured extends Data.TaggedError(
+  'MarketplaceControlPlaneNotConfigured'
+)<{}> {}
+
+/** The Control Plane could not be reached, or answered something the proxy cannot use: 503. */
+class MarketplaceControlPlaneUnavailable extends Data.TaggedError(
+  'MarketplaceControlPlaneUnavailable'
+)<{ readonly message: string }> {}
+
+/** The Control Plane rejected the request with a status below 500. Its own code is kept, if well formed. */
+class MarketplaceRequestRejected extends Data.TaggedError('MarketplaceRequestRejected')<{
+  readonly status: number
+  readonly upstreamCode: string | undefined
+}> {}
+
+/** The expected failures of one Control Plane hop. */
+type MarketplaceHopFailure =
+  | MarketplaceControlPlaneNotConfigured
+  | MarketplaceControlPlaneUnavailable
+  | MarketplaceRequestRejected
+
+/** The Effect hop: one POST to a Control Plane path, with every expected failure typed. */
+function controlPlaneHop(
   credential: ControlPlaneCredential,
   path: string,
   body: Record<string, unknown>,
   requestId: string,
-  options: Readonly<{
-    streamThrough?: boolean
-    forwardsContentEncoding?: boolean
-    ifNoneMatch?: string
-  }> = {}
-): Promise<Response> {
-  const origin = process.env.CONTROL_PLANE_ORIGIN?.trim()
-  const token = credential.token
-  if (!origin || !token)
-    throw new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
-  let url: URL
-  try {
-    url = new URL(path, origin.endsWith('/') ? origin : `${origin}/`)
-  } catch {
-    throw new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
-  }
-  if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production')
-    throw new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
-  try {
-    const response = await fetch(url, {
-      body: JSON.stringify(body),
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-Request-ID': requestId,
-        ...(options.ifNoneMatch === undefined ? {} : { 'If-None-Match': options.ifNoneMatch }),
-      },
-      method: 'POST',
+  options: HopOptions = {}
+): Effect.Effect<Response, MarketplaceHopFailure> {
+  return Effect.gen(function* () {
+    const origin = process.env.CONTROL_PLANE_ORIGIN?.trim()
+    const token = credential.token
+    if (!origin || !token) return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
+    const url = yield* Effect.try({
+      try: () => new URL(path, origin.endsWith('/') ? origin : `${origin}/`),
+      catch: () => new MarketplaceControlPlaneNotConfigured(),
+    })
+    if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production')
+      return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
+    const unavailable = () =>
+      new MarketplaceControlPlaneUnavailable({ message: 'Control Plane is unavailable' })
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        fetch(url, {
+          body: JSON.stringify(body),
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'X-Request-ID': requestId,
+            ...(options.ifNoneMatch === undefined ? {} : { 'If-None-Match': options.ifNoneMatch }),
+          },
+          method: 'POST',
+        }),
+      catch: unavailable,
     })
     if (response.status === 304 && options.ifNoneMatch !== undefined) {
       // The caller's copy is current: answer with no body so it keeps it.
-      await response.body?.cancel()
+      yield* Effect.tryPromise({
+        try: () => response.body?.cancel() ?? Promise.resolve(),
+        catch: unavailable,
+      })
       return new Response(null, {
         status: 304,
         headers: {
@@ -433,14 +467,9 @@ async function proxyControlPlane(
     }
     if (!response.ok) {
       const status = response.status >= 500 ? 503 : response.status
-      throw new MarketplaceProxyError(
-        status === 503 ? 'CONTROL_PLANE_UNAVAILABLE' : 'MARKETPLACE_REQUEST_REJECTED',
-        status === 503
-          ? 'Control Plane is unavailable'
-          : 'Control Plane rejected the marketplace request',
-        status,
-        status === 503 ? undefined : await upstreamErrorCode(response)
-      )
+      if (status === 503) return yield* Effect.fail(unavailable())
+      const upstreamCode = yield* Effect.promise(() => upstreamErrorCode(response))
+      return yield* Effect.fail(new MarketplaceRequestRejected({ status, upstreamCode }))
     }
     // Large reads (the marketplace catalog is tens of megabytes) stream
     // through unparsed: buffering + re-serializing them in the worker
@@ -469,21 +498,55 @@ async function proxyControlPlane(
         },
       })
     }
-    const envelope = (await response.json()) as { data?: unknown }
+    const envelope = yield* Effect.tryPromise({
+      try: () => response.json() as Promise<{ data?: unknown } | null>,
+      catch: unavailable,
+    })
     if (!envelope || !('data' in envelope))
-      throw new MarketplaceProxyError(
-        'CONTROL_PLANE_UNAVAILABLE',
-        'Control Plane returned an invalid response'
+      return yield* Effect.fail(
+        new MarketplaceControlPlaneUnavailable({
+          message: 'Control Plane returned an invalid response',
+        })
       )
     return Response.json(envelope.data)
-  } catch (error) {
-    if (error instanceof MarketplaceProxyError) throw error
-    throw new MarketplaceProxyError(
-      'CONTROL_PLANE_UNAVAILABLE',
-      'Control Plane is unavailable',
-      503
-    )
+  })
+}
+
+/** The one mapping from a hop failure to the Promise error the proxy callers have always thrown. */
+function hopFailureError(failure: MarketplaceHopFailure): MarketplaceProxyError {
+  // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
+  switch (failure._tag) {
+    case 'MarketplaceControlPlaneNotConfigured':
+      return new MarketplaceProxyError(
+        'CONTROL_PLANE_UNAVAILABLE',
+        'Control Plane is not configured'
+      )
+    case 'MarketplaceControlPlaneUnavailable':
+      return new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', failure.message, 503)
+    case 'MarketplaceRequestRejected':
+      return new MarketplaceProxyError(
+        'MARKETPLACE_REQUEST_REJECTED',
+        'Control Plane rejected the marketplace request',
+        failure.status,
+        failure.upstreamCode
+      )
   }
+}
+
+async function proxyControlPlane(
+  credential: ControlPlaneCredential,
+  path: string,
+  body: Record<string, unknown>,
+  requestId: string,
+  options: HopOptions = {}
+): Promise<Response> {
+  const exit = await Effect.runPromiseExit(
+    controlPlaneHop(credential, path, body, requestId, options)
+  )
+  if (Exit.isSuccess(exit)) return exit.value
+  const expected = Cause.findErrorOption(exit.cause)
+  if (Option.isSome(expected)) throw hopFailureError(expected.value)
+  throw Cause.squash(exit.cause)
 }
 
 export class MarketplaceProxyError extends Error {

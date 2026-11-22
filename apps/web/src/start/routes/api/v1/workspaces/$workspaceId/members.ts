@@ -3,7 +3,8 @@ import type { ApiWorkspaceMembersResponse } from '@adea-ai/api-client'
 import { listWorkspaceMembersForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -20,21 +21,21 @@ import {
 /** Workspace members, for the Share dialog's picker. Display names and roles only. */
 function get(request: Request, workspaceId: string) {
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitMembershipRoute(request, 'membership.read', workspaceId)
-      return yield* membershipCommandStep(resolution, async () => {
-        const payload: ApiWorkspaceMembersResponse = {
-          members: await listWorkspaceMembersForUser(
-            applicationDatabase(),
-            workspaceId,
-            resolution.principal
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const resolution = yield* admitMembershipRoute(request, 'membership.read', workspaceId)
+        const db = yield* database.client
+        return yield* membershipCommandStep(resolution, async () => {
+          const payload: ApiWorkspaceMembersResponse = {
+            members: await listWorkspaceMembersForUser(db, workspaceId, resolution.principal),
+          }
+          return workspaceJsonResponse(payload, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     { request, mapping: membershipRouteMapping(request) }
   )
 }

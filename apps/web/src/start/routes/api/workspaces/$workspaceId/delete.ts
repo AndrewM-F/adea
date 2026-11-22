@@ -17,7 +17,6 @@ import {
 } from '../../../../../server/workspace-lifecycle-request'
 import { workspaceDeletionPost } from '../../../../../server/workspace-deletion-handler'
 import { workspaceJsonResponse } from '../../../../../server/workspace-response'
-import { withRequestScope } from '../../../../../server/request-scope'
 
 function deletionStateProgram(request: Request, workspaceId: string) {
   return Effect.gen(function* () {
@@ -38,22 +37,18 @@ export const Route = createFileRoute('/api/workspaces/$workspaceId/delete')({
   server: {
     handlers: {
       GET: ({ request, params }) =>
-        withRequestScope(() =>
-          runRequest(deletionStateProgram(request, params.workspaceId), {
-            request,
-            mapping: lifecycleMapping(request, (cause) => {
-              throw cause
-            }),
-          })
-        ),
+        runRequest(deletionStateProgram(request, params.workspaceId), {
+          request,
+          mapping: lifecycleMapping(request, (cause) => {
+            throw cause
+          }),
+        }),
       POST: ({ request, params }) =>
-        withRequestScope(() =>
-          workspaceDeletionPost(request, params.workspaceId, {
-            database: applicationDatabase,
-            resolvePrincipal: resolveWorkspacePrincipal,
-          })
-        ),
-      OPTIONS: ({ request }) => withRequestScope(() => handleDesktopWorkspacePreflight(request)),
+        workspaceDeletionPost(request, params.workspaceId, {
+          database: applicationDatabase,
+          resolvePrincipal: resolveWorkspacePrincipal,
+        }),
+      OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },
 })

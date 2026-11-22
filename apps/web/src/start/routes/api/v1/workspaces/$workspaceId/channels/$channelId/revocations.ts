@@ -8,7 +8,8 @@ import {
 import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
@@ -34,44 +35,41 @@ function post(
   { params }: { params: { channelId: string; workspaceId: string } }
 ) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const revoke = parseGroupRevokeRequest(body)
-      if (!revoke) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const database = applicationDatabase()
-      // A failed lookup answers the same refusal as a missing grant.
-      const target = yield* Effect.tryPromise({
-        try: () =>
-          revoke.scope
-            ? findGroupSharingGrant(
-                database,
-                workspaceId,
-                channelId,
-                revoke.participant,
-                revoke.scope
-              )
-            : findGroupParticipationGrant(database, workspaceId, channelId, revoke.participant),
-        catch: () => new WorkspaceRouteUnavailable(),
-      })
-      if (!target) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const outcome = yield* Effect.promise(() =>
-        revokeGroupGrantCommand(
-          { grantId: target.grantId, groupId: channelId, kind: target.kind, workspaceId },
-          {
-            database,
-            operations: { revokeGroupGrant, shareGroupHistory },
-            principal: resolution.principal,
-          }
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+        const database = yield* RequestDatabase
+        const body = yield* Effect.tryPromise({
+          try: () => readJsonRequest(request),
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })
+        const revoke = parseGroupRevokeRequest(body)
+        if (!revoke) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        // A failed lookup answers the same refusal as a missing grant.
+        const target = yield* Effect.tryPromise({
+          try: () =>
+            revoke.scope
+              ? findGroupSharingGrant(db, workspaceId, channelId, revoke.participant, revoke.scope)
+              : findGroupParticipationGrant(db, workspaceId, channelId, revoke.participant),
+          catch: () => new WorkspaceRouteUnavailable(),
+        })
+        if (!target) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const outcome = yield* Effect.promise(() =>
+          revokeGroupGrantCommand(
+            { grantId: target.grantId, groupId: channelId, kind: target.kind, workspaceId },
+            {
+              database: db,
+              operations: { revokeGroupGrant, shareGroupHistory },
+              principal: resolution.principal,
+            }
+          )
         )
-      )
-      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      return workspaceJsonResponse({ revoked: outcome.revoked }, resolution, request)
-    }),
+        if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return workspaceJsonResponse({ revoked: outcome.revoked }, resolution, request)
+      })
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }

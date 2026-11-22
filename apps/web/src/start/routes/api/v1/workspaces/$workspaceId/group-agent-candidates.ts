@@ -3,7 +3,8 @@ import { listAuthorizedGroupAgentCandidates } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../server/request-scope'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -27,23 +28,25 @@ import { workspaceJsonResponse } from '../../../../../../server/workspace-respon
  */
 function get(request: Request, workspaceId: string) {
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
-      const sourceWorkspaceIds = readCandidateSourceWorkspaceIds(new URL(request.url))
-      if (!sourceWorkspaceIds) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const scope = parseGroupAgentCandidateScope(
-        { sourceWorkspaceIds, workspaceId },
-        resolution.principal
-      )
-      if (!scope) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const listing = yield* Effect.promise(() =>
-        listGroupAgentCandidates(scope, {
-          listCandidates: (validated) =>
-            listAuthorizedGroupAgentCandidates(applicationDatabase(), validated),
-        })
-      )
-      return workspaceJsonResponse(listing, resolution, request)
-    }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+        const sourceWorkspaceIds = readCandidateSourceWorkspaceIds(new URL(request.url))
+        if (!sourceWorkspaceIds) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const scope = parseGroupAgentCandidateScope(
+          { sourceWorkspaceIds, workspaceId },
+          resolution.principal
+        )
+        if (!scope) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const listing = yield* database.use((db) =>
+          listGroupAgentCandidates(scope, {
+            listCandidates: (validated) => listAuthorizedGroupAgentCandidates(db, validated),
+          })
+        )
+        return workspaceJsonResponse(listing, resolution, request)
+      })
+    ),
     { request, mapping: projectAgentRouteMapping(request) }
   )
 }

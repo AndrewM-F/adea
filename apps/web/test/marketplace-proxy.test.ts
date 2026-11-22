@@ -730,3 +730,102 @@ describe('marketplace catalog installation paging', () => {
       expect(marketplaceInstallationsPage(invalid)).toBeNull()
   })
 })
+
+// Pins the code, message, status and upstream code of each read-path failure before the hop moves
+// onto typed Effect failures (adea#286 slice 10). The Promise facades keep these exact answers.
+const failureOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => {
+      throw new Error('expected the read to fail')
+    },
+    (error: unknown) => error as Record<string, unknown>
+  )
+const readCatalog = () =>
+  proxyMarketplaceCatalog({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
+
+describe('marketplace read failures keep their code, message and status', () => {
+  test('a missing origin is CONTROL_PLANE_UNAVAILABLE 503 "not configured"', async () => {
+    await configureSigning()
+    delete process.env.CONTROL_PLANE_ORIGIN
+    expect(await failureOf(readCatalog())).toMatchObject({
+      code: 'CONTROL_PLANE_UNAVAILABLE',
+      message: 'Control Plane is not configured',
+      status: 503,
+    })
+  })
+
+  test('an upstream 5xx is CONTROL_PLANE_UNAVAILABLE 503 and carries no upstream code', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () =>
+      Response.json({ error: { code: 'INTERNAL' } }, { status: 500 })) as typeof fetch
+    const failure = await failureOf(readCatalog())
+    expect(failure).toMatchObject({
+      code: 'CONTROL_PLANE_UNAVAILABLE',
+      message: 'Control Plane is unavailable',
+      status: 503,
+    })
+    expect(failure.upstreamCode).toBeUndefined()
+  })
+
+  test('an upstream 4xx keeps its status and its well-formed upstream code', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () =>
+      Response.json({ error: { code: 'BAD_THING' } }, { status: 422 })) as typeof fetch
+    expect(await failureOf(readCatalog())).toMatchObject({
+      code: 'MARKETPLACE_REQUEST_REJECTED',
+      message: 'Control Plane rejected the marketplace request',
+      status: 422,
+      upstreamCode: 'BAD_THING',
+    })
+  })
+
+  test('an upstream 4xx with a malformed code drops the upstream code', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () =>
+      Response.json({ error: { code: 'not valid' } }, { status: 409 })) as typeof fetch
+    const failure = await failureOf(readCatalog())
+    expect(failure).toMatchObject({ code: 'MARKETPLACE_REQUEST_REJECTED', status: 409 })
+    expect(failure.upstreamCode).toBeUndefined()
+  })
+
+  test('an answer without a data envelope is CONTROL_PLANE_UNAVAILABLE "invalid response"', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () => Response.json({ nope: true })) as typeof fetch
+    expect(
+      await failureOf(
+        proxyMarketplaceInstallations({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
+      )
+    ).toMatchObject({
+      code: 'CONTROL_PLANE_UNAVAILABLE',
+      message: 'Control Plane returned an invalid response',
+      status: 503,
+    })
+  })
+
+  test('a network failure is CONTROL_PLANE_UNAVAILABLE 503', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    expect(await failureOf(readCatalog())).toMatchObject({
+      code: 'CONTROL_PLANE_UNAVAILABLE',
+      message: 'Control Plane is unavailable',
+      status: 503,
+    })
+  })
+
+  test('an installations read keeps an upstream 404 as a rejected request', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () =>
+      Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 })) as typeof fetch
+    expect(
+      await failureOf(
+        proxyMarketplaceInstallations({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
+      )
+    ).toMatchObject({
+      code: 'MARKETPLACE_REQUEST_REJECTED',
+      status: 404,
+      upstreamCode: 'NOT_FOUND',
+    })
+  })
+})

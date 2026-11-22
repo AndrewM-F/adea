@@ -8,7 +8,8 @@ import {
   artifactErrorResponse,
   parseArtifactCreateInput,
 } from '../../../../../../server/artifact-request'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -25,47 +26,50 @@ type Context = { params: { workspaceId: string } }
 
 function get(request: Request, { params }: Context) {
   return runRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
-      const includeDeleted = new URL(request.url).searchParams.get('includeDeleted') === 'true'
-      return yield* workspaceRouteCommandStep(resolution, async () =>
-        workspaceJsonResponse(
-          await listArtifactsForUser(applicationDatabase(), workspaceId, resolution.principal, {
-            includeDeleted,
-          }),
-          resolution,
-          request,
-          { headers: { 'cache-control': 'private, no-store' } }
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+        const includeDeleted = new URL(request.url).searchParams.get('includeDeleted') === 'true'
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () =>
+          workspaceJsonResponse(
+            await listArtifactsForUser(db, workspaceId, resolution.principal, {
+              includeDeleted,
+            }),
+            resolution,
+            request,
+            { headers: { 'cache-control': 'private, no-store' } }
+          )
         )
-      )
-    }),
+      })
+    ),
     { request, mapping: artifactRouteMapping(request) }
   )
 }
 
 function post(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const input = yield* Effect.tryPromise({
-        try: async () => parseArtifactCreateInput(await readJsonRequest(request)),
-        catch: () => new WorkspaceRouteInvalidRequest(),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+        const input = yield* Effect.tryPromise({
+          try: async () => parseArtifactCreateInput(await readJsonRequest(request)),
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })
+        if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiArtifactResponse = {
+            artifact: await createArtifact(db, workspaceId, resolution.principal, input),
+          }
+          return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+        })
       })
-      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiArtifactResponse = {
-          artifact: await createArtifact(
-            applicationDatabase(),
-            workspaceId,
-            resolution.principal,
-            input
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-      })
-    }),
+    ),
     { request, mapping: artifactRouteMapping(request) }
   )
 }

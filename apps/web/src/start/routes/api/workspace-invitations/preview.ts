@@ -2,7 +2,6 @@ import { createFileRoute } from '@tanstack/solid-router'
 
 import { applicationDatabase } from '../../../../server/database'
 import { handleDesktopWorkspacePreflight } from '../../../../server/desktop-workspace'
-import { withRequestScope } from '../../../../server/request-scope'
 import { workspaceInvitationPreviewPost } from '../../../../server/workspace-invitation-preview-handler'
 import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
 
@@ -14,12 +13,10 @@ export const Route = createFileRoute('/api/workspace-invitations/preview')({
   server: {
     handlers: {
       POST: ({ request }) =>
-        withRequestScope(() =>
-          workspaceInvitationPreviewPost(request, {
-            database: applicationDatabase,
-            resolvePrincipal: resolveWorkspacePrincipal,
-          })
-        ),
+        workspaceInvitationPreviewPost(request, {
+          database: applicationDatabase,
+          resolvePrincipal: resolveWorkspacePrincipal,
+        }),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

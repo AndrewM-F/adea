@@ -99,8 +99,10 @@ describe('account directory route boundary', () => {
       expect(program).toContain('resolveWorkspacePrincipal(request)')
       expect(program).toContain('workspaceUnavailableResponse(error.request, 401)')
 
-      // The handler receives the application database and the matching query.
-      expect(body).toContain('applicationDatabase()')
+      // The program gets the request's database as RequestDatabase, and the handler receives it.
+      expect(body).toContain('provideRequestDatabase(')
+      expect(body).toContain('database.use(')
+      expect(body).not.toContain('applicationDatabase()')
       expect(program).toContain(`'@adea-ai/db'`)
       expect(program).toContain(route.query)
     })

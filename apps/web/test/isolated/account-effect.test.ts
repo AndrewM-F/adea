@@ -4,6 +4,9 @@
 // body below is decided here. This file runs in the integration lane's own process because it
 // replaces shared modules; it needs no database.
 import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
+
+import { requestDatabaseLayer } from '../../src/server/effect/database'
 
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: () => (options: unknown) => ({ options }),
@@ -36,6 +39,11 @@ mock.module('../../src/server/workspace-principal', () => ({
 
 mock.module('../../src/server/database', () => ({
   applicationDatabase: () => sentinelDatabase,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => sentinelDatabase)
+    ),
 }))
 
 const record = (name: string) => {
