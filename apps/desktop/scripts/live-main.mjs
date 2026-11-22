@@ -9,7 +9,8 @@
 //   bun apps/desktop/scripts/live-main.mjs --hosted
 //
 // The only update it performs is a fast-forward: `git fetch origin main` then `git reset --hard
-// origin/main`. Local edits in the worktree are never discarded; the launcher refuses instead.
+// origin/main`. Local edits in the worktree are never discarded; the launcher refuses instead,
+// except a lockfile only its own install rewrote, which is restored to HEAD first.
 // `desktop:live` in the main checkout still runs the workspace, for previewing a branch.
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

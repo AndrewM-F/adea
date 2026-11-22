@@ -9,7 +9,8 @@
 // launcher exports ADEA_DEV_WORKTREE=1 there — so a build running from the GitButler
 // workspace can never reset someone's checkout. And a worktree with local changes is
 // left alone: `reset --hard` would discard them, so the person is asked to commit or
-// discard them first instead.
+// discard them first instead. A lockfile only this app's install rewrote is the one
+// exception: restoring it to HEAD discards no work.
 //
 // Everything here is a decision over an injected command runner, so the tests drive it
 // without spawning git.
@@ -93,24 +94,28 @@ export function pullLatestMain(input: {
       message: 'This is not the managed worktree; pulling here would move the checkout itself.',
     }
 
-  // Local changes refuse first: a merge would either fail halfway or overwrite them.
+  // Local changes refuse first: a merge would either fail halfway or overwrite them. The one
+  // exception is a lockfile only this app's install rewrote: restoring it to HEAD discards no work
+  // and keeps the pull available.
   const dirty = run('git', ['status', '--porcelain'], checkout)
   if (dirty.status !== 0)
     return {
       ok: false,
       message: `Could not read the checkout${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
-  // bun.lock is no exception: every install here is `--frozen-lockfile` and never writes it, so a
-  // modified lockfile is someone's edit and is preserved (#283).
-  const localChanges = dirty.output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-  if (localChanges.length > 0)
+  const entries = dirty.output.split('\n').filter((line) => line.trim() !== '')
+  const lockfileOnly = entries.length > 0 && entries.every((line) => /^.. bun\.lock$/.test(line))
+  if (lockfileOnly) {
+    const restored = run('git', ['checkout', 'HEAD', '--', 'bun.lock'], checkout)
+    if (restored.status !== 0)
+      return { ok: false, message: `Could not restore bun.lock: ${lastLine(restored.output)}` }
+  } else if (entries.length > 0) {
+    const localChanges = entries.map((line) => line.trim())
     return {
       ok: false,
       message: `The checkout has local changes (${localChanges.slice(0, 3).join(', ')}); commit or discard them first.`,
     }
+  }
 
   const fetched = run('git', ['fetch', 'origin', 'main'], checkout)
   if (fetched.status !== 0)

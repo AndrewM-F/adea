@@ -12,3 +12,13 @@ export function stageVoiceHelpers(
 ): Promise<
   { status: 'staged'; record: unknown } | { status: 'unavailable' | 'skipped'; reason: string }
 >
+export function stageVoicePackageHelper(
+  env?: Record<string, string | undefined>,
+  run?: (
+    command: string,
+    args: readonly string[],
+    options?: Record<string, unknown>
+  ) => { status?: number | null; stderr?: unknown; error?: unknown },
+  directory?: string,
+  platform?: string
+): boolean
