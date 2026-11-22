@@ -15,7 +15,6 @@ import {
 } from '../../../../server/workspace-lifecycle-request'
 import { parseWorkspaceOrder } from '../../../../server/workspace-request'
 import { workspaceJsonResponse } from '../../../../server/workspace-response'
-import { withRequestScope } from '../../../../server/request-scope'
 import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 function isOrderConflict(error: unknown) {
@@ -70,8 +69,8 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces/reorder')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

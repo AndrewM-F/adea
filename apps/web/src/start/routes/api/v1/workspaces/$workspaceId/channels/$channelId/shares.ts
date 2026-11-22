@@ -9,7 +9,8 @@ import {
 import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
@@ -35,50 +36,53 @@ function post(
   { params }: { params: { channelId: string; workspaceId: string } }
 ) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const share = parseGroupShareRequest(body)
-      if (!share) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const database = applicationDatabase()
-      // Shares go to current members only, so nobody can pre-stage earlier history for a future
-      // admission. A missing admission and a failed lookup answer the same refusal.
-      const admission = yield* Effect.tryPromise({
-        try: () => loadGroupAdmission(database, workspaceId, channelId, share.participant),
-        catch: () => new WorkspaceRouteUnavailable(),
-      })
-      if (!admission) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const stored = yield* Effect.tryPromise({
-        try: () =>
-          findGroupSharingGrant(database, workspaceId, channelId, share.participant, share.scope),
-        catch: () => new WorkspaceRouteUnavailable(),
-      })
-      const revision = (stored?.revision ?? 0) + 1
-      const outcome = yield* Effect.promise(() =>
-        shareGroupHistoryCommand(
-          {
-            expiresInMs: share.expiresInMs,
-            grantId: sharingGrantIdFor(share.participant, share.scope),
-            groupId: channelId,
-            participant: share.participant,
-            revision,
-            scope: share.scope,
-            workspaceId,
-          },
-          {
-            database,
-            operations: { revokeGroupGrant, shareGroupHistory },
-            principal: resolution.principal,
-          }
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+        const database = yield* RequestDatabase
+        const body = yield* Effect.tryPromise({
+          try: () => readJsonRequest(request),
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })
+        const share = parseGroupShareRequest(body)
+        if (!share) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        // Shares go to current members only, so nobody can pre-stage earlier history for a future
+        // admission. A missing admission and a failed lookup answer the same refusal.
+        const admission = yield* Effect.tryPromise({
+          try: () => loadGroupAdmission(db, workspaceId, channelId, share.participant),
+          catch: () => new WorkspaceRouteUnavailable(),
+        })
+        if (!admission) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const stored = yield* Effect.tryPromise({
+          try: () =>
+            findGroupSharingGrant(db, workspaceId, channelId, share.participant, share.scope),
+          catch: () => new WorkspaceRouteUnavailable(),
+        })
+        const revision = (stored?.revision ?? 0) + 1
+        const outcome = yield* Effect.promise(() =>
+          shareGroupHistoryCommand(
+            {
+              expiresInMs: share.expiresInMs,
+              grantId: sharingGrantIdFor(share.participant, share.scope),
+              groupId: channelId,
+              participant: share.participant,
+              revision,
+              scope: share.scope,
+              workspaceId,
+            },
+            {
+              database: db,
+              operations: { revokeGroupGrant, shareGroupHistory },
+              principal: resolution.principal,
+            }
+          )
         )
-      )
-      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      return workspaceJsonResponse({ shared: true }, resolution, request)
-    }),
+        if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        return workspaceJsonResponse({ shared: true }, resolution, request)
+      })
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }

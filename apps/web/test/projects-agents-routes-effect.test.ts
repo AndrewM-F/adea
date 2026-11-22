@@ -4,6 +4,9 @@
 // authorization seams are replaced; the route modules, the request scope, the desktop guard and the
 // response helpers are the real ones.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { requestDatabaseLayer } from '../src/server/effect/database'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000bb'
@@ -123,11 +126,17 @@ mock.module('@adea-ai/db', () => ({
 }))
 
 const DATABASE = { label: 'application-database' }
+const mockApplicationDatabase = () => {
+  record('applicationDatabase', [])
+  return DATABASE
+}
 mock.module('../src/server/database', () => ({
-  applicationDatabase: () => {
-    record('applicationDatabase', [])
-    return DATABASE
-  },
+  applicationDatabase: mockApplicationDatabase,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(mockApplicationDatabase as unknown as () => AgentHqDatabase)
+    ),
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
@@ -456,6 +465,23 @@ describe('projects list and create', () => {
       params,
     })
     expect(await snapshot(anonymous)).toMatchObject({ body: unavailable, status: 401 })
+  })
+
+  test('POST authorizes before it resolves Control Plane scope or creates the project', async () => {
+    const denied = await projectsRoute.POST!({
+      request: send('POST', projectsPath, {
+        body: { iconKey: 'rocket', name: 'Atlas' },
+        deny: ['workspace.update'],
+      }),
+      params,
+    })
+    expect(await snapshot(denied)).toMatchObject({ body: unavailable, status: 404 })
+    await Promise.resolve()
+    expect(calls.map((call) => call.name)).not.toContain('projectCreate')
+    expect(projectStateCalls).toEqual([])
+    expect(calls.find((call) => call.name === 'authorizeWorkspace')?.args[0]).toBe(
+      'workspace.update'
+    )
   })
 
   test('a desktop request from an untrusted origin is refused by the guard', async () => {

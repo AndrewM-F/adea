@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { createRuntimeNodeChallenge, readRuntimeNode } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
@@ -11,7 +12,6 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import {
@@ -26,36 +26,39 @@ function challengeNonce(): string {
 
 function post(request: Request, workspaceId: string, runtimeNodeId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-      const body = (yield* Effect.promise(() => readJsonBody(request))) as
-        | Record<string, unknown>
-        | undefined
-      const purpose = body?.purpose
-      if (purpose !== 'rotate' && purpose !== 'proof')
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        const body = (yield* Effect.promise(() => readJsonBody(request))) as
+          | Record<string, unknown>
+          | undefined
+        const purpose = body?.purpose
+        if (purpose !== 'rotate' && purpose !== 'proof')
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      const database = applicationDatabase()
-      const node = yield* Effect.promise(() =>
-        readRuntimeNode(database, workspaceId, runtimeNodeId).catch(() => null)
-      )
-      if (!node || node.pairingState === 'revoked')
-        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        const node = yield* Effect.promise(() =>
+          readRuntimeNode(database, workspaceId, runtimeNodeId).catch(() => null)
+        )
+        if (!node || node.pairingState === 'revoked')
+          return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const challenge = await createRuntimeNodeChallenge(database, {
-          createdByUserId: resolution.principal.userId,
-          kind: node.kind,
-          nonce: challengeNonce(),
-          purpose,
-          runtimeNodeId: node.id,
-          workspaceId,
-        })
-        return workspaceJsonResponse({ challenge, node: null }, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const challenge = await createRuntimeNodeChallenge(database, {
+            createdByUserId: resolution.principal.userId,
+            kind: node.kind,
+            nonce: challengeNonce(),
+            purpose,
+            runtimeNodeId: node.id,
+            workspaceId,
+          })
+          return workspaceJsonResponse({ challenge, node: null }, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: (error) =>
@@ -71,8 +74,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => post(request, params.workspaceId, params.runtimeNodeId)),
+      POST: ({ request, params }) => post(request, params.workspaceId, params.runtimeNodeId),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

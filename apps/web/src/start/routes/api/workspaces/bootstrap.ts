@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../server/request-scope'
 import type { ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
 import { ensureBootstrapWorkspaces, getUserDisplayName } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -87,8 +86,8 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces/bootstrap')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

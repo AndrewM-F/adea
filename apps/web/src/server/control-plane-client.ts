@@ -11,6 +11,7 @@
  * and the compiled client-boundary guard keeps `src/server` out of browsers.
  */
 import { ControlPlaneClient, ControlPlaneClientError } from '@adea-ai/sdk'
+import { Cause, Effect, Exit, Option } from 'effect'
 
 import { callControlPlaneOperation } from './control-plane-sdk'
 
@@ -44,6 +45,40 @@ export class ControlPlaneProxyError extends Error {
     super(message)
     this.name = 'ControlPlaneProxyError'
   }
+}
+
+/**
+ * Runs one Control Plane read as an Effect. An error the caller maps to an expected failure
+ * becomes that typed failure; any other error is a defect, rethrown unchanged by the Promise facade.
+ */
+export function controlPlaneRead<A, E>(
+  run: () => Promise<A>,
+  expected: (cause: unknown) => E | undefined
+): Effect.Effect<A, E> {
+  return Effect.promise(() =>
+    run().then(
+      (value) => ({ ok: true, value }) as const,
+      (cause: unknown) => ({ ok: false, cause }) as const
+    )
+  ).pipe(
+    Effect.flatMap((outcome) => {
+      if (outcome.ok) return Effect.succeed(outcome.value)
+      const failure = expected(outcome.cause)
+      return failure === undefined ? Effect.die(outcome.cause) : Effect.fail(failure)
+    })
+  )
+}
+
+/** The Promise facade of an Effect read: an expected failure is thrown as `toError` makes it. */
+export async function controlPlanePromise<A, E>(
+  effect: Effect.Effect<A, E>,
+  toError: (failure: E) => Error
+): Promise<A> {
+  const exit = await Effect.runPromiseExit(effect)
+  if (Exit.isSuccess(exit)) return exit.value
+  const expected = Cause.findErrorOption(exit.cause)
+  if (Option.isSome(expected)) throw toError(expected.value)
+  throw Cause.squash(exit.cause)
 }
 
 export type ControlPlaneHopDependencies = Readonly<{

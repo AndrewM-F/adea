@@ -3,7 +3,8 @@ import { readGroupStandingModel } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { withRequestScope } from '../../../../../../../../server/request-scope'
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
@@ -22,21 +23,25 @@ import { workspaceJsonResponse } from '../../../../../../../../server/workspace-
  */
 function get(request: Request, { params }: { params: { channelId: string; workspaceId: string } }) {
   return runRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const standing = await readGroupStanding(resolution.principal, channelId, {
-          readStanding: ({ channelId: groupId, requester }) =>
-            readGroupStandingModel(applicationDatabase(), {
-              channelId: groupId,
-              requester,
-              workspaceId,
-            }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+        const database = yield* RequestDatabase
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const standing = await readGroupStanding(resolution.principal, channelId, {
+            readStanding: ({ channelId: groupId, requester }) =>
+              readGroupStandingModel(db, {
+                channelId: groupId,
+                requester,
+                workspaceId,
+              }),
+          })
+          return workspaceJsonResponse({ standing }, resolution, request)
         })
-        return workspaceJsonResponse({ standing }, resolution, request)
       })
-    }),
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }

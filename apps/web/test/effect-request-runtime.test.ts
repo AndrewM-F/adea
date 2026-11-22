@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Data, Effect, Layer } from 'effect'
 
-import { forbiddenClientModule } from '../start/client-policy.mjs'
 import { CLIENT_CLOSED_STATUS, runRequest, runWriteRequest } from '../src/server/effect/boundary'
 import {
   BackgroundWork,
@@ -215,20 +214,5 @@ describe('BackgroundWork', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(logged).toEqual(['background_task_failure fails'])
-  })
-})
-
-describe('client boundary', () => {
-  test.each([
-    '/repo/node_modules/effect/dist/Effect.js',
-    '/repo/node_modules/.bun/effect@4.1.4/node_modules/effect/dist/index.js',
-    '/repo/node_modules/@effect/platform/dist/index.js',
-    '/repo/apps/web/src/server/effect/boundary.ts',
-  ])('the browser graph refuses %s', (path) => {
-    expect(forbiddenClientModule(path)).toBe(true)
-  })
-
-  test('similarly named packages stay allowed', () => {
-    expect(forbiddenClientModule('/repo/node_modules/effector/index.js')).toBe(false)
   })
 })

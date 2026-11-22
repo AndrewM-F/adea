@@ -8,7 +8,8 @@ import {
   isConversationUuid,
   readConversationVersion,
 } from '../../../../../../../server/conversation-request'
-import { applicationDatabase } from '../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
 import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
@@ -26,86 +27,93 @@ type Context = { params: { channelId: string; workspaceId: string } }
 
 function get(request: Request, { params }: Context) {
   return runRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitChannelDetailRoute(request, 'workspace.read', workspaceId)
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiChannelResponse = {
-          channel: await getChannelForUser(
-            applicationDatabase(),
-            workspaceId,
-            channelId,
-            resolution.principal
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitChannelDetailRoute(request, 'workspace.read', workspaceId)
+        const database = yield* RequestDatabase
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiChannelResponse = {
+            channel: await getChannelForUser(db, workspaceId, channelId, resolution.principal),
+          }
+          return workspaceJsonResponse(payload, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }
 
 function patch(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitChannelDetailRoute(request, 'workspace.update', workspaceId)
-      const expectedVersion = readConversationVersion(request)
-      const body = (yield* Effect.tryPromise({
-        try: async () => (await readJsonRequest(request)) as Record<string, unknown>,
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })) as Record<string, unknown>
-      if (
-        !expectedVersion ||
-        !body ||
-        !Object.keys(body).length ||
-        (body.title !== undefined &&
-          (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120)) ||
-        (body.visibility !== undefined &&
-          !['workspace', 'participants'].includes(String(body.visibility))) ||
-        (body.taskId !== undefined && body.taskId !== null && !isConversationUuid(body.taskId))
-      )
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiChannelResponse = {
-          channel: await updateChannel(
-            applicationDatabase(),
-            workspaceId,
-            channelId,
-            resolution.principal,
-            body as never,
-            expectedVersion
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request)
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitChannelDetailRoute(request, 'workspace.update', workspaceId)
+        const database = yield* RequestDatabase
+        const expectedVersion = readConversationVersion(request)
+        const body = (yield* Effect.tryPromise({
+          try: async () => (await readJsonRequest(request)) as Record<string, unknown>,
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })) as Record<string, unknown>
+        if (
+          !expectedVersion ||
+          !body ||
+          !Object.keys(body).length ||
+          (body.title !== undefined &&
+            (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120)) ||
+          (body.visibility !== undefined &&
+            !['workspace', 'participants'].includes(String(body.visibility))) ||
+          (body.taskId !== undefined && body.taskId !== null && !isConversationUuid(body.taskId))
+        )
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiChannelResponse = {
+            channel: await updateChannel(
+              db,
+              workspaceId,
+              channelId,
+              resolution.principal,
+              body as never,
+              expectedVersion
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        })
       })
-    }),
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }
 
 function remove(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { channelId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitChannelDetailRoute(request, 'workspace.update', workspaceId)
-      const expectedVersion = readConversationVersion(request)
-      if (!expectedVersion) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiChannelResponse = {
-          channel: await archiveChannel(
-            applicationDatabase(),
-            workspaceId,
-            channelId,
-            resolution.principal,
-            expectedVersion
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request)
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { channelId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitChannelDetailRoute(request, 'workspace.update', workspaceId)
+        const database = yield* RequestDatabase
+        const expectedVersion = readConversationVersion(request)
+        if (!expectedVersion) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiChannelResponse = {
+            channel: await archiveChannel(
+              db,
+              workspaceId,
+              channelId,
+              resolution.principal,
+              expectedVersion
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        })
       })
-    }),
+    ),
     { request, mapping: channelRouteMapping(request) }
   )
 }

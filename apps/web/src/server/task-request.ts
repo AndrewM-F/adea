@@ -3,6 +3,7 @@ import 'server-only'
 import { Data, Effect } from 'effect'
 
 import {
+  type AgentHqDatabase,
   archiveTask,
   assignTask,
   cancelTask,
@@ -17,7 +18,7 @@ import {
   type TaskCommand,
 } from '@adea-ai/db'
 
-import { applicationDatabase } from './database'
+import { provideRequestDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { isUuidV1ToV5 } from './uuid-input'
 import { authorizeWorkspace } from './workspace-authorization'
@@ -30,6 +31,7 @@ import {
 } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 import { runWriteRequest, settledStep } from './effect/boundary'
+import { RequestDatabase } from './effect/database'
 
 export function isUuid(value: unknown): value is string {
   return isUuidV1ToV5(value)
@@ -196,29 +198,32 @@ export async function handleTaskAction(
   params: { taskId: string; workspaceId: string }
 ) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { taskId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
-      const command = readTaskCommand(request, true)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new TaskInvalidRequest(),
-      }).pipe(Effect.map((value) => value as Record<string, unknown>))
-      if (!command || !body) return yield* invalidTaskRequest
-      const database = yield* Effect.sync(() => applicationDatabase())
-      const principal = resolution.principal
-      const task = yield* taskForAction(action, body, {
-        command,
-        database,
-        principal,
-        resolution,
-        taskId,
-        workspaceId,
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const { taskId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+        const command = readTaskCommand(request, true)
+        const body = yield* Effect.tryPromise({
+          try: () => readJsonRequest(request),
+          catch: () => new TaskInvalidRequest(),
+        }).pipe(Effect.map((value) => value as Record<string, unknown>))
+        if (!command || !body) return yield* invalidTaskRequest
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        const principal = resolution.principal
+        const task = yield* taskForAction(action, body, {
+          command,
+          database,
+          principal,
+          resolution,
+          taskId,
+          workspaceId,
+        })
+        return yield* commandStep(resolution, () =>
+          workspaceJsonResponse({ task }, resolution, request)
+        )
       })
-      return yield* commandStep(resolution, () =>
-        workspaceJsonResponse({ task }, resolution, request)
-      )
-    }),
+    ),
     { request, mapping: taskRouteMapping(request) }
   )
 }
@@ -228,7 +233,7 @@ function taskForAction(
   body: Record<string, unknown>,
   context: {
     command: TaskCommand
-    database: ReturnType<typeof applicationDatabase>
+    database: AgentHqDatabase
     principal: WorkspacePrincipalResolution['principal']
     resolution: WorkspacePrincipalResolution
     taskId: string

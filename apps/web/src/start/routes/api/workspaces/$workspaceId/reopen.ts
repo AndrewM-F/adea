@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../server/request-scope'
 import { Effect } from 'effect'
 
 import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
@@ -43,9 +42,8 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/workspaces/$workspaceId/reopen')({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(async () => post(request, (await params).workspaceId)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: async ({ request, params }) => post(request, (await params).workspaceId),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

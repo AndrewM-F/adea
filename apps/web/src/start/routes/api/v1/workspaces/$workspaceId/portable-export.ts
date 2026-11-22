@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import {
   desktopTrustedOrigins,
   handleDesktopWorkspacePreflight,
@@ -27,14 +28,18 @@ type Context = { params: { workspaceId: string } | Promise<{ workspaceId: string
 function get(request: Request, { params }: Context) {
   const trustedOrigins = desktopTrustedOrigins()
   return runRequest(
-    Effect.gen(function* () {
-      const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
-      if (rejected) return yield* new PortableGuardRejected({ response: rejected })
-      const { workspaceId } = yield* Effect.promise(async () => await params)
-      const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-      if (!resolution) return yield* new PortableUnauthenticated()
-      return yield* portableExportEffect(request, applicationDatabase(), resolution, workspaceId)
-    }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
+        if (rejected) return yield* new PortableGuardRejected({ response: rejected })
+        const { workspaceId } = yield* Effect.promise(async () => await params)
+        const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
+        if (!resolution) return yield* new PortableUnauthenticated()
+        const db = yield* database.client
+        return yield* portableExportEffect(request, db, resolution, workspaceId)
+      })
+    ),
     { request, mapping: (failure) => portableFailureResponse(request, failure) }
   )
 }

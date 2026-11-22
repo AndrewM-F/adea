@@ -10,7 +10,6 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnauthenticated,
 } from '../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../server/request-scope'
 import { sharingErrorResponse } from '../../../../server/sharing-request'
 import {
   guardLifecycleRoute,
@@ -71,7 +70,7 @@ async function post(request: Request) {
 export const Route = createFileRoute('/api/workspace-invitations/accept')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
+      POST: ({ request }) => post(request),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

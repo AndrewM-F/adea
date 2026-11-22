@@ -4,7 +4,8 @@ import type { ApiReadStateResponse } from '@adea-ai/api-client'
 import { markThreadReadState } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -22,36 +23,40 @@ type Context = { params: { threadRootMessageId: string; workspaceId: string } }
 
 function post(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { threadRootMessageId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitReadStateRoute(
-        request,
-        'workspace.update',
-        workspaceId,
-        isUuid(threadRootMessageId)
-      )
-      const input = yield* Effect.tryPromise({
-        try: async () =>
-          parseReadStateInput(await readJsonRequest(request), { requireChannelId: true }),
-        catch: () => new ReadStateInvalidRequest(),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { threadRootMessageId, workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitReadStateRoute(
+          request,
+          'workspace.update',
+          workspaceId,
+          isUuid(threadRootMessageId)
+        )
+        const input = yield* Effect.tryPromise({
+          try: async () =>
+            parseReadStateInput(await readJsonRequest(request), { requireChannelId: true }),
+          catch: () => new ReadStateInvalidRequest(),
+        })
+        const channelId = input?.channelId
+        if (!input || !channelId) return yield* Effect.fail(new ReadStateInvalidRequest())
+        const db = yield* database.client
+        return yield* readStateCommandStep(resolution, async () => {
+          const payload: ApiReadStateResponse = {
+            readState: await markThreadReadState(
+              db,
+              workspaceId,
+              channelId,
+              threadRootMessageId,
+              resolution.principal,
+              input.action,
+              input.lastReadSequence
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        })
       })
-      const channelId = input?.channelId
-      if (!input || !channelId) return yield* Effect.fail(new ReadStateInvalidRequest())
-      return yield* readStateCommandStep(resolution, async () => {
-        const payload: ApiReadStateResponse = {
-          readState: await markThreadReadState(
-            applicationDatabase(),
-            workspaceId,
-            channelId,
-            threadRootMessageId,
-            resolution.principal,
-            input.action,
-            input.lastReadSequence
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request)
-      })
-    }),
+    ),
     { request, mapping: readStateRouteMapping(request) }
   )
 }

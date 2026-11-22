@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { findRuntimeNodeChallenge, rotateRuntimeNodeKeys } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
@@ -11,7 +12,6 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { verifyRuntimeNodeProof } from '../../../../../../../../server/runtime-node-proof'
 import { parseRuntimeNodeRotation } from '../../../../../../../../server/runtime-node-request'
@@ -23,48 +23,51 @@ import {
 
 function post(request: Request, workspaceId: string, runtimeNodeId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-      const parsed = parseRuntimeNodeRotation(yield* Effect.promise(() => readJsonBody(request)))
-      if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        const parsed = parseRuntimeNodeRotation(yield* Effect.promise(() => readJsonBody(request)))
+        if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      const database = applicationDatabase()
-      const challenge = yield* Effect.promise(() =>
-        findRuntimeNodeChallenge(database, {
-          challengeId: parsed.challengeId,
-          workspaceId,
-        }).catch(() => null)
-      )
-      if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        const challenge = yield* Effect.promise(() =>
+          findRuntimeNodeChallenge(database, {
+            challengeId: parsed.challengeId,
+            workspaceId,
+          }).catch(() => null)
+        )
+        if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-      // The replacement key must prove possession of itself; a rotation signed with
-      // the key being retired is exactly what this refuses.
-      const verified = yield* Effect.promise(() =>
-        verifyRuntimeNodeProof({
-          challengeId: parsed.challengeId,
-          nonce: challenge.nonce,
-          publicKey: parsed.keys.find((key) => key.role === 'signing')!.publicKey,
-          purpose: 'rotate',
-          runtimeNodeId,
-          signature: parsed.signature,
-          workspaceId,
-        })
-      )
-      if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        // The replacement key must prove possession of itself; a rotation signed with
+        // the key being retired is exactly what this refuses.
+        const verified = yield* Effect.promise(() =>
+          verifyRuntimeNodeProof({
+            challengeId: parsed.challengeId,
+            nonce: challenge.nonce,
+            publicKey: parsed.keys.find((key) => key.role === 'signing')!.publicKey,
+            purpose: 'rotate',
+            runtimeNodeId,
+            signature: parsed.signature,
+            workspaceId,
+          })
+        )
+        if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const node = await rotateRuntimeNodeKeys(database, {
-          challengeId: parsed.challengeId,
-          keys: parsed.keys,
-          ownerUserId: resolution.principal.userId,
-          runtimeNodeId,
-          workspaceId,
-        })
-        return workspaceJsonResponse({ node }, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const node = await rotateRuntimeNodeKeys(database, {
+            challengeId: parsed.challengeId,
+            keys: parsed.keys,
+            ownerUserId: resolution.principal.userId,
+            runtimeNodeId,
+            workspaceId,
+          })
+          return workspaceJsonResponse({ node }, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: (error) =>
@@ -80,8 +83,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => post(request, params.workspaceId, params.runtimeNodeId)),
+      POST: ({ request, params }) => post(request, params.workspaceId, params.runtimeNodeId),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

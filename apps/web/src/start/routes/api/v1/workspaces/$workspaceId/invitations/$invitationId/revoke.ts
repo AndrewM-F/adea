@@ -3,7 +3,8 @@ import type { ApiWorkspaceInvitationResponse } from '@adea-ai/api-client'
 import { revokeWorkspaceInvitation } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -21,21 +22,25 @@ import {
 
 function post(request: Request, workspaceId: string, invitationId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitMembershipRoute(request, 'membership.manage', workspaceId)
-      if (!isUuid(invitationId)) return yield* Effect.fail(new MembershipUnavailable())
-      return yield* membershipCommandStep(resolution, async () => {
-        const payload: ApiWorkspaceInvitationResponse = {
-          invitation: await revokeWorkspaceInvitation(
-            applicationDatabase(),
-            workspaceId,
-            invitationId,
-            resolution.principal
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request)
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const resolution = yield* admitMembershipRoute(request, 'membership.manage', workspaceId)
+        if (!isUuid(invitationId)) return yield* Effect.fail(new MembershipUnavailable())
+        const db = yield* database.client
+        return yield* membershipCommandStep(resolution, async () => {
+          const payload: ApiWorkspaceInvitationResponse = {
+            invitation: await revokeWorkspaceInvitation(
+              db,
+              workspaceId,
+              invitationId,
+              resolution.principal
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        })
       })
-    }),
+    ),
     { request, mapping: membershipRouteMapping(request) }
   )
 }

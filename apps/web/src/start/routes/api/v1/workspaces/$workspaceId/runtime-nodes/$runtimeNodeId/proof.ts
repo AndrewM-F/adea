@@ -6,7 +6,8 @@ import {
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
@@ -15,7 +16,6 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { verifyRuntimeNodeProof } from '../../../../../../../../server/runtime-node-proof'
 import { parseRuntimeNodeProofBody } from '../../../../../../../../server/runtime-node-request'
@@ -27,51 +27,54 @@ import {
 
 function post(request: Request, workspaceId: string, runtimeNodeId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-      const parsed = parseRuntimeNodeProofBody(yield* Effect.promise(() => readJsonBody(request)))
-      if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        const parsed = parseRuntimeNodeProofBody(yield* Effect.promise(() => readJsonBody(request)))
+        if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      const database = applicationDatabase()
-      const challenge = yield* Effect.promise(() =>
-        findRuntimeNodeChallenge(database, {
-          challengeId: parsed.challengeId,
-          workspaceId,
-        }).catch(() => null)
-      )
-      if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        const challenge = yield* Effect.promise(() =>
+          findRuntimeNodeChallenge(database, {
+            challengeId: parsed.challengeId,
+            workspaceId,
+          }).catch(() => null)
+        )
+        if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-      // The node proves liveness with the signing key it actually registered, not
-      // with a key it presents on the spot.
-      const signing = yield* Effect.promise(() =>
-        activeRuntimeNodeSigningKey(database, workspaceId, runtimeNodeId).catch(() => null)
-      )
-      if (!signing) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        // The node proves liveness with the signing key it actually registered, not
+        // with a key it presents on the spot.
+        const signing = yield* Effect.promise(() =>
+          activeRuntimeNodeSigningKey(database, workspaceId, runtimeNodeId).catch(() => null)
+        )
+        if (!signing) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-      const verified = yield* Effect.promise(() =>
-        verifyRuntimeNodeProof({
-          challengeId: parsed.challengeId,
-          nonce: challenge.nonce,
-          publicKey: signing.publicKey,
-          purpose: 'proof',
-          runtimeNodeId,
-          signature: parsed.signature,
-          workspaceId,
-        })
-      )
-      if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const verified = yield* Effect.promise(() =>
+          verifyRuntimeNodeProof({
+            challengeId: parsed.challengeId,
+            nonce: challenge.nonce,
+            publicKey: signing.publicKey,
+            purpose: 'proof',
+            runtimeNodeId,
+            signature: parsed.signature,
+            workspaceId,
+          })
+        )
+        if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const proof = await recordRuntimeNodeProof(database, {
-          challengeId: parsed.challengeId,
-          runtimeNodeId,
-          workspaceId,
-        })
-        return workspaceJsonResponse({ proof }, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const proof = await recordRuntimeNodeProof(database, {
+            challengeId: parsed.challengeId,
+            runtimeNodeId,
+            workspaceId,
+          })
+          return workspaceJsonResponse({ proof }, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: (error) =>
@@ -87,8 +90,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => post(request, params.workspaceId, params.runtimeNodeId)),
+      POST: ({ request, params }) => post(request, params.workspaceId, params.runtimeNodeId),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

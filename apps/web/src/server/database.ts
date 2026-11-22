@@ -1,11 +1,13 @@
 import 'server-only'
 
 import { createDatabase } from '@adea-ai/db'
+import { Effect } from 'effect'
 
 import {
   resolveDatabaseConnectionString,
   shouldRegisterDatabaseShutdownHooks,
 } from './database-connection'
+import { RequestDatabase, requestDatabaseLayer } from './effect/database'
 import { registerRequestCleanup, requestScopedValue } from './request-scope'
 
 let shutdownRegistered = false
@@ -43,3 +45,9 @@ export function applicationDatabase() {
   // scope (tests, scripts) each call opens its own client as before.
   return requestScopedValue(requestDatabaseKey, openApplicationDatabase)
 }
+
+/** Gives `program` the request's database as {@link RequestDatabase}, over {@link applicationDatabase}. */
+export const provideRequestDatabase = <A, E, R>(
+  program: Effect.Effect<A, E, R>
+): Effect.Effect<A, E, Exclude<R, RequestDatabase>> =>
+  Effect.provide(program, requestDatabaseLayer(applicationDatabase))

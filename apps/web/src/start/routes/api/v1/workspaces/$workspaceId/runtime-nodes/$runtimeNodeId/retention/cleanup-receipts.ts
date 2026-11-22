@@ -1,6 +1,5 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../../server/desktop-workspace'
-import { withRequestScope } from '../../../../../../../../../server/request-scope'
 import { handleRuntimeNodeRetentionReceipt } from '../../../../../../../../../server/retention-receipt-request'
 
 export const Route = createFileRoute(
@@ -8,8 +7,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => handleRuntimeNodeRetentionReceipt(request, params)),
+      POST: ({ request, params }) => handleRuntimeNodeRetentionReceipt(request, params),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

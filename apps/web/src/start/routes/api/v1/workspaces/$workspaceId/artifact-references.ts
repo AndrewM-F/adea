@@ -5,7 +5,8 @@ import {
   publishArtifactReferenceResponse,
   retrieveArtifactReferenceResponse,
 } from '../../../../../../server/artifact-reference-request'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -30,40 +31,40 @@ function referenceRouteMapping(request: Request) {
 
 function get(request: Request, { params }: Context) {
   return runRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      yield* guardWorkspaceRoute(request)
-      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-      return yield* Effect.promise(() =>
-        retrieveArtifactReferenceResponse(
-          request,
-          applicationDatabase(),
-          resolution,
-          workspaceId,
-          authorizeWorkspace
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        yield* guardWorkspaceRoute(request)
+        const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+        return yield* database.use((db) =>
+          retrieveArtifactReferenceResponse(
+            request,
+            db,
+            resolution,
+            workspaceId,
+            authorizeWorkspace
+          )
         )
-      )
-    }),
+      })
+    ),
     { request, mapping: referenceRouteMapping(request) }
   )
 }
 
 function post(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      yield* guardWorkspaceRoute(request)
-      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-      return yield* Effect.promise(() =>
-        publishArtifactReferenceResponse(
-          request,
-          applicationDatabase(),
-          resolution,
-          workspaceId,
-          authorizeWorkspace
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        yield* guardWorkspaceRoute(request)
+        const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+        return yield* database.use((db) =>
+          publishArtifactReferenceResponse(request, db, resolution, workspaceId, authorizeWorkspace)
         )
-      )
-    }),
+      })
+    ),
     { request, mapping: referenceRouteMapping(request) }
   )
 }

@@ -8,7 +8,8 @@ import {
   contentRefErrorResponse,
   parseContentRefCreateInput,
 } from '../../../../../../server/content-ref-request'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../../server/effect/boundary'
 import {
@@ -25,26 +26,25 @@ type Context = { params: { workspaceId: string } }
 
 function post(request: Request, { params }: Context) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const { workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const input = yield* Effect.tryPromise({
-        try: async () => parseContentRefCreateInput(await readJsonRequest(request)),
-        catch: () => new WorkspaceRouteInvalidRequest(),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* RequestDatabase
+        const { workspaceId } = yield* Effect.promise(async () => params)
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+        const input = yield* Effect.tryPromise({
+          try: async () => parseContentRefCreateInput(await readJsonRequest(request)),
+          catch: () => new WorkspaceRouteInvalidRequest(),
+        })
+        if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const db = yield* database.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiContentRefResponse = {
+            contentRef: await createContentRef(db, workspaceId, resolution.principal, input),
+          }
+          return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+        })
       })
-      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiContentRefResponse = {
-          contentRef: await createContentRef(
-            applicationDatabase(),
-            workspaceId,
-            resolution.principal,
-            input
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-      })
-    }),
+    ),
     { request, mapping: contentRefRouteMapping(request) }
   )
 }

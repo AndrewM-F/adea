@@ -5,7 +5,9 @@
 //
 //   bun test --conditions=react-server apps/web/test/integration/application-database-scope.test.ts
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { Effect } from 'effect'
 
+import { CLIENT_CLOSED_STATUS, runRequest, runWriteRequest } from '../../src/server/effect/boundary'
 import {
   openRequestScope,
   registerRequestCleanup,
@@ -83,4 +85,123 @@ describe('applicationDatabase', () => {
     await Promise.resolve()
     expect(closes).toBe(1)
   })
+
+  test('a request run through runRequest closes its client on success', async () => {
+    const { applicationDatabase } = await import('../../src/server/database')
+    const closes: string[] = []
+    const response = await runRequest(
+      Effect.sync(() => {
+        watchClose(applicationDatabase(), closes)
+        return new Response('ok')
+      }),
+      { request: new Request('https://adea.test/api'), mapping }
+    )
+    expect(response.status).toBe(200)
+    expect(closes).toEqual(['close'])
+  })
+
+  test('a request run through runRequest closes its client on a thrown failure', async () => {
+    const { applicationDatabase } = await import('../../src/server/database')
+    const closes: string[] = []
+    await expect(
+      runRequest(
+        Effect.sync(() => {
+          watchClose(applicationDatabase(), closes)
+          throw new Error('defect')
+        }),
+        { request: new Request('https://adea.test/api'), mapping }
+      )
+    ).rejects.toThrow('defect')
+    expect(closes).toEqual(['close'])
+  })
+
+  test('a request run through runRequest closes its client on an expected failure', async () => {
+    const { applicationDatabase } = await import('../../src/server/database')
+    const closes: string[] = []
+    const response = await runRequest(
+      Effect.gen(function* () {
+        watchClose(applicationDatabase(), closes)
+        return yield* Effect.fail('expected' as const)
+      }),
+      {
+        request: new Request('https://adea.test/api'),
+        mapping: () => new Response('mapped', { status: 409 }),
+      }
+    )
+    expect(response.status).toBe(409)
+    expect(closes).toEqual(['close'])
+  })
+
+  test('a read interrupted by a client abort closes its client before the response settles', async () => {
+    const { applicationDatabase } = await import('../../src/server/database')
+    const closes: string[] = []
+    const controller = new AbortController()
+    const ready = deferred<void>()
+    const response = runRequest(
+      Effect.gen(function* () {
+        watchClose(applicationDatabase(), closes)
+        ready.resolve()
+        return yield* Effect.never
+      }),
+      { request: new Request('https://adea.test/api', { signal: controller.signal }), mapping }
+    ).then((value) => {
+      expect(closes).toEqual(['close'])
+      return value
+    })
+    await ready.promise
+    controller.abort()
+    const settled = await response
+    expect(settled.status).toBe(CLIENT_CLOSED_STATUS)
+    expect(closes).toEqual(['close'])
+  })
+
+  test('a write keeps its client until the write finishes, even when the client goes away', async () => {
+    const { applicationDatabase } = await import('../../src/server/database')
+    const events: string[] = []
+    const controller = new AbortController()
+    const ready = deferred<void>()
+    const finish = deferred<void>()
+    const pending = runWriteRequest(
+      Effect.gen(function* () {
+        watchClose(applicationDatabase(), events)
+        ready.resolve()
+        yield* Effect.promise(() => finish.promise)
+        events.push('write finished')
+        return new Response('written')
+      }),
+      { request: new Request('https://adea.test/api', { signal: controller.signal }), mapping }
+    )
+    await ready.promise
+    controller.abort()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(events).toEqual([])
+
+    finish.resolve()
+    const response = await pending
+    // A write is never answered as a client-closed read: it runs to its end.
+    expect(response.status).toBe(200)
+    expect(events).toEqual(['write finished', 'close'])
+  })
 })
+
+const mapping = () => new Response('mapped', { status: 500 })
+
+function deferred<A>() {
+  let resolve!: (value: A) => void
+  const promise = new Promise<A>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+// Records when the request's client closes. The drizzle handle exposes its postgres-js client as
+// `$client`, and `close` calls `client.end` on it, so wrapping `end` counts the close without a
+// server (the client never connected). The original `end` still runs.
+function watchClose(database: unknown, events: string[]) {
+  const client = (database as { $client: { end: (...args: unknown[]) => Promise<void> } }).$client
+  const end = client.end.bind(client)
+  client.end = (...args: unknown[]) => {
+    events.push('close')
+    return end(...args)
+  }
+}

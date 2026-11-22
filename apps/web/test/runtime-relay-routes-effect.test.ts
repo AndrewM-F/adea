@@ -4,6 +4,9 @@
 // connections read are replaced; the route modules, the request scope, the desktop guard and the
 // response helpers are the real ones.
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { requestDatabaseLayer } from '../src/server/effect/database'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const NODE_ID = '00000000-0000-4000-8000-0000000000bb'
@@ -123,12 +126,20 @@ mock.module('@adea-ai/db', () => ({
 const actualDatabase = await import('../src/server/database')
 const realDatabase = { ...actualDatabase }
 const DATABASE = { label: 'application-database' }
+const mockApplicationDatabase = (...args: unknown[]) => {
+  if (!pinning) return callActual(realDatabase, 'applicationDatabase', args)
+  record('applicationDatabase', [])
+  return DATABASE
+}
 mock.module('../src/server/database', () => ({
-  applicationDatabase: (...args: unknown[]) => {
-    if (!pinning) return callActual(realDatabase, 'applicationDatabase', args)
-    record('applicationDatabase', [])
-    return DATABASE
-  },
+  applicationDatabase: mockApplicationDatabase,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    pinning
+      ? Effect.provide(
+          program,
+          requestDatabaseLayer(mockApplicationDatabase as unknown as () => AgentHqDatabase)
+        )
+      : callActual(realDatabase, 'provideRequestDatabase', [program]),
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
@@ -894,5 +905,100 @@ describe('runtime-nodes boundary', () => {
     }
     expect(names()).not.toContain('resolveWorkspacePrincipal')
     expect(names()).not.toContain('applicationDatabase')
+  })
+
+  test('an unauthorized caller is refused after the permission check and before any scope or store call', async () => {
+    // admitWorkspaceRoute runs guard, principal, then permission. Scope ids and the database are
+    // resolved only after it, so a denied caller records exactly those two steps and nothing else.
+    const denied = { authz: 'deny' as const }
+    const cases: Array<[string, () => Promise<Response>]> = [
+      [
+        'index GET',
+        () => indexRoute.GET!({ request: send('GET', runtimeNodesPath, denied), params }),
+      ],
+      [
+        'index POST',
+        () =>
+          indexRoute.POST!({
+            request: send('POST', runtimeNodesPath, { ...denied, body: {} }),
+            params,
+          }),
+      ],
+      [
+        'pair',
+        () =>
+          pairRoute.POST!({
+            request: send('POST', `${runtimeNodesPath}/pair`, { ...denied, body: pairBody }),
+            params,
+          }),
+      ],
+      [
+        'challenges',
+        () =>
+          challengesRoute.POST!({
+            request: send('POST', `${nodePath}/challenges`, {
+              ...denied,
+              body: { purpose: 'rotate' },
+            }),
+            params: nodeParams,
+          }),
+      ],
+      [
+        'proof',
+        () =>
+          proofRoute.POST!({
+            request: send('POST', `${nodePath}/proof`, { ...denied, body: proofBody }),
+            params: nodeParams,
+          }),
+      ],
+      [
+        'rename',
+        () =>
+          renameRoute.POST!({
+            request: send('POST', `${nodePath}/rename`, {
+              ...denied,
+              body: { displayName: 'x' },
+            }),
+            params: nodeParams,
+          }),
+      ],
+      [
+        'revoke',
+        () =>
+          revokeRoute.POST!({
+            request: send('POST', `${nodePath}/revoke`, { ...denied, body: { reason: 'x' } }),
+            params: nodeParams,
+          }),
+      ],
+      [
+        'rotate',
+        () =>
+          rotateRoute.POST!({
+            request: send('POST', `${nodePath}/rotate`, { ...denied, body: rotateBody }),
+            params: nodeParams,
+          }),
+      ],
+      [
+        'connections',
+        () =>
+          connectionsRoute.GET!({
+            request: send('GET', `${nodePath}/connections`, denied),
+            params: nodeParams,
+          }),
+      ],
+    ]
+    for (const [name, call] of cases) {
+      calls.length = 0
+      const response = await call()
+      expect({ name, status: response.status, body: await response.json() }).toEqual({
+        name,
+        status: 404,
+        body: unavailable,
+      })
+      expect({ name, calls: names() }).toEqual({
+        name,
+        calls: ['resolveWorkspacePrincipal', 'authorizeWorkspace'],
+      })
+    }
   })
 })

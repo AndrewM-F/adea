@@ -10,8 +10,11 @@ import type {
   RuntimeConnectionDiscoveryReadModel,
   RuntimeConnectionListResponse,
 } from '@adea-ai/sdk'
+import { Data, Effect } from 'effect'
 import {
   ControlPlaneProxyError,
+  controlPlanePromise,
+  controlPlaneRead,
   postControlPlane,
   readEnvelope,
   scopedAdminCredential,
@@ -38,7 +41,40 @@ function unavailable() {
   return new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is unavailable')
 }
 
-export async function listNodeRuntimeConnections(
+/** The workspace has no registered node with this id: the 404 the route answers. */
+class RuntimeNodeUnregistered extends Data.TaggedError('RuntimeNodeUnregistered')<{}> {}
+
+/**
+ * The node's runtime connections as an Effect. An unregistered node is the typed failure; a
+ * cancelled request and any other fault are defects.
+ */
+function listNodeRuntimeConnectionsEffect(
+  input: Readonly<{ cursor?: string }>,
+  correlation: AdminCorrelation,
+  dependencies: RuntimeDiscoveryDependencies
+): Effect.Effect<ApiRuntimeNodeConnectionsResponse, RuntimeNodeUnregistered> {
+  return controlPlaneRead(
+    () => listNodeRuntimeConnectionsCore(input, correlation, dependencies),
+    (cause) =>
+      cause instanceof ControlPlaneProxyError && cause.code === 'workspace_unavailable'
+        ? new RuntimeNodeUnregistered()
+        : undefined
+  )
+}
+
+/** Lists one node's runtime connections; the Promise facade over the Effect read. */
+export function listNodeRuntimeConnections(
+  input: Readonly<{ cursor?: string }>,
+  correlation: AdminCorrelation,
+  dependencies: RuntimeDiscoveryDependencies
+): Promise<ApiRuntimeNodeConnectionsResponse> {
+  return controlPlanePromise(
+    listNodeRuntimeConnectionsEffect(input, correlation, dependencies),
+    () => new ControlPlaneProxyError('workspace_unavailable', 'Workspace unavailable', 404)
+  )
+}
+
+async function listNodeRuntimeConnectionsCore(
   input: Readonly<{ cursor?: string }>,
   correlation: AdminCorrelation,
   dependencies: RuntimeDiscoveryDependencies

@@ -116,3 +116,52 @@ describe('pure browser dependency boundaries', () => {
       expect(PRIVATE_ENV_NAMES).toContain(name)
   })
 })
+
+describe('Effect and server-only auth stay out of the browser graph', () => {
+  test.each([
+    '/repo/node_modules/effect/dist/Effect.js',
+    '/repo/node_modules/effect/unstable/http/index.js',
+    '/repo/node_modules/.bun/effect@4.1.4/node_modules/effect/dist/index.js',
+    '/repo/node_modules/@effect/platform/dist/index.js',
+    '/repo/node_modules/@effect/platform-node/dist/index.js',
+    '/repo/apps/web/src/server/effect/boundary.ts',
+  ])('refuses Effect runtime module %s', (path) => {
+    expect(forbiddenClientModule(path)).toBe(true)
+  })
+
+  test.each([
+    '/repo/packages/auth/src/server.ts',
+    '/repo/packages/auth/src/start.ts',
+    '/repo/packages/auth/src/config.ts',
+    '/repo/packages/auth/src/security.ts',
+    '/repo/packages/auth/src/desktop-server.ts',
+    '/repo/packages/auth/src/desktop-http-server.ts',
+    '/repo/packages/auth/src/better-auth-server.ts',
+    '/repo/packages/auth/dist/server.js',
+    '/repo/packages/auth/dist/start.js',
+    '/node_modules/@adea-ai/auth/dist/server.js',
+    '/node_modules/@adea-ai/auth/dist/start.js',
+    '/node_modules/@adea-ai/auth/dist/config.js',
+    '/node_modules/@adea-ai/auth/dist/security.js',
+    '/node_modules/@adea-ai/auth/dist/desktop-server.js',
+    '/node_modules/@adea-ai/auth/dist/desktop-http-server.js',
+    '/node_modules/@adea-ai/auth/dist/better-auth-server.js',
+  ])('refuses server-only auth subpath %s', (path) => {
+    expect(forbiddenClientModule(path)).toBe(true)
+  })
+
+  test.each([
+    '/repo/packages/auth/src/client.ts',
+    '/repo/packages/auth/src/authorization.ts',
+    '/node_modules/@adea-ai/auth/dist/client.js',
+    '/node_modules/@adea-ai/auth/dist/authorization.js',
+  ])('retains browser-safe auth subpath %s', (path) => {
+    expect(forbiddenClientModule(path)).toBe(false)
+  })
+
+  test('similarly named packages stay allowed', () => {
+    expect(forbiddenClientModule('/repo/node_modules/effector/index.js')).toBe(false)
+    expect(forbiddenClientModule('/repo/node_modules/effect-ui/index.js')).toBe(false)
+    expect(forbiddenClientModule('/repo/node_modules/@effectful/core/index.js')).toBe(false)
+  })
+})

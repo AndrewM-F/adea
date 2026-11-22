@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { createRuntimeNodeChallenge, listRuntimeNodesForUser, RuntimeNodeError } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
@@ -10,7 +11,6 @@ import {
   workspaceRouteResponse,
   WorkspaceRouteInvalidRequest,
 } from '../../../../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../../../../server/request-scope'
 import {
   handleDesktopWorkspacePreflight,
   withDesktopWorkspaceCors,
@@ -34,15 +34,19 @@ function runtimeNodeRefusalResponse(request: Request, error: unknown) {
 
 function get(request: Request, workspaceId: string) {
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const nodes = await listRuntimeNodesForUser(applicationDatabase(), workspaceId)
-        return workspaceJsonResponse({ nodes }, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const nodes = await listRuntimeNodesForUser(database, workspaceId)
+          return workspaceJsonResponse({ nodes }, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: (error) =>
@@ -56,27 +60,31 @@ function get(request: Request, workspaceId: string) {
 /** Open a pairing challenge for a machine's signed-in session. */
 function post(request: Request, workspaceId: string) {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-      const body = yield* Effect.promise(() => readJsonBody(request))
-      const parsed = parseRuntimeNodeChallengeRequest(body)
-      if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        const body = yield* Effect.promise(() => readJsonBody(request))
+        const parsed = parseRuntimeNodeChallengeRequest(body)
+        if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
-      const database = applicationDatabase()
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const challenge = await createRuntimeNodeChallenge(database, {
-          createdByUserId: resolution.principal.userId,
-          kind: parsed.kind,
-          nonce: crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', ''),
-          purpose: 'pair',
-          workspaceId,
-        })
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const challenge = await createRuntimeNodeChallenge(database, {
+            createdByUserId: resolution.principal.userId,
+            kind: parsed.kind,
+            nonce:
+              crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', ''),
+            purpose: 'pair',
+            workspaceId,
+          })
 
-        return workspaceJsonResponse({ challenge, node: null }, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+          return workspaceJsonResponse({ challenge, node: null }, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: (error) =>
@@ -90,8 +98,8 @@ function post(request: Request, workspaceId: string) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/runtime-nodes/')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, params.workspaceId)),
-      POST: ({ request, params }) => withRequestScope(() => post(request, params.workspaceId)),
+      GET: ({ request, params }) => get(request, params.workspaceId),
+      POST: ({ request, params }) => post(request, params.workspaceId),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

@@ -2,14 +2,28 @@
 // desktop signs out on a 401 and keeps its session through a 5xx. These tests drive a real
 // workspace route with a desktop credential over an in-memory session store that can fail.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { requestDatabaseLayer } from '../../src/server/effect/database'
+import { Effect } from 'effect'
 
 const SHELL_ORIGIN = 'http://127.0.0.1:4789'
 const SESSION_ID = '00000000-0000-4000-8000-000000000001'
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const CREDENTIAL = 'c'.repeat(43)
+const TEMPORARY_CREDENTIAL = `adea_tmp_${'c'.repeat(43)}`
+const ACCOUNT_SESSION = {
+  identity: { provider: 'better-auth', subject: 'account-1' },
+  profile: { email: 'owner@example.test' },
+  session: { expiresAt: new Date(Date.now() + 3_600_000).toISOString(), id: 'session-1' },
+}
 
 // Set to make the session store fail the way an unreachable database does.
 let storeOutage: Error | null = null
+// Account session pins: an outage of the account session read, a signed-in account, and a failed
+// claim of a temporary credential. Each is reset before every test.
+let accountOutage: Error | null = null
+let accountSignedIn = false
+let claimOutage: Error | null = null
+let temporaryGuest: unknown = null
 
 mock.module('server-only', () => ({}))
 mock.module('@tanstack/solid-router', () => ({
@@ -21,17 +35,42 @@ mock.module('@tanstack/solid-start/server', () => ({
 }))
 
 const actualDb = await import('@adea-ai/db')
+const actualAuthServer = await import('@adea-ai/auth/server')
 
-mock.module('../../src/server/database', () => ({ applicationDatabase: () => ({}) }))
+mock.module('../../src/server/database', () => ({
+  applicationDatabase: () => ({}),
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => ({}))
+    ),
+}))
 mock.module('../../src/server/auth-database', () => ({
   authDatabaseConnectionForRequest: () => undefined,
 }))
 mock.module('../../src/server/workspace-authorization', () => ({
   authorizeWorkspace: async () => ({ allowed: true }),
 }))
+mock.module('@adea-ai/auth/server', () => ({
+  ...actualAuthServer,
+  createAuthServerAdapter: () => ({
+    getSession: async () => {
+      if (accountOutage) throw accountOutage
+      return accountSignedIn ? ACCOUNT_SESSION : null
+    },
+  }),
+}))
+mock.module('../../src/server/desktop-principal', () => ({
+  resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
+}))
 mock.module('@adea-ai/db', () => ({
   ...actualDb,
   listTasksForUser: async () => [],
+  claimTemporaryUserSession: async () => {
+    if (claimOutage) throw claimOutage
+    return { kind: 'user', userId: 'claimed-user' }
+  },
+  resolveTemporaryUserSession: async () => temporaryGuest,
   resolveDesktopSessionRecord: async (_db: unknown, input: { sessionId: string }) => {
     if (storeOutage) throw storeOutage
     return input.sessionId === SESSION_ID
@@ -69,6 +108,10 @@ const listTasks = (request: Request) =>
 
 beforeEach(() => {
   storeOutage = null
+  accountOutage = null
+  accountSignedIn = false
+  claimOutage = null
+  temporaryGuest = null
   delete process.env.ADEA_ALLOWED_EMAILS
   delete process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
 })
@@ -93,10 +136,55 @@ describe('desktop workspace calls during a session store outage', () => {
     const response = await listTasks(desktopRequest())
     expect(response.status).toBe(503)
     expect(response.headers.get('access-control-allow-origin')).toBe(SHELL_ORIGIN)
-    expect(JSON.stringify(await response.json())).not.toContain('ECONNREFUSED')
+    // Exact body and headers: the desktop keys its retry on these, so they are pinned as they are.
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('retry-after')).toBe('5')
+    const body = await response.json()
+    expect(body).toEqual({ code: 'session_unavailable', message: 'Session service is unavailable' })
+    expect(JSON.stringify(body)).not.toContain('ECONNREFUSED')
 
     // The session survived: once the store is back the same call reads normally.
     storeOutage = null
     expect((await listTasks(desktopRequest())).status).toBe(200)
+  })
+})
+
+const accountRequest = () =>
+  new Request(`https://octy.ink/api/v1/workspaces/${WORKSPACE_ID}/tasks`, {
+    headers: {
+      authorization: `Temporary ${TEMPORARY_CREDENTIAL}`,
+      cookie: 'session=account',
+    },
+  })
+
+describe('account session failures inside principal resolution', () => {
+  // Current behavior, pinned before the auth session port moves. The account read is wrapped in a
+  // try whose catch is silent ("Account persistence is optional"), so a broken account session
+  // reads as the temporary guest that presented the credential, not as a 503. A later slice
+  // changes this (C5): the failure must answer 503 instead of falling through to a guest.
+  test('a failing account session read falls through to the temporary guest', async () => {
+    accountOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
+    temporaryGuest = { kind: 'user', userId: 'guest-user' }
+    const resolution = await resolveWorkspacePrincipal(accountRequest())
+    expect(resolution).toMatchObject({
+      clearTemporaryCredential: false,
+      principal: { kind: 'user', userId: 'guest-user' },
+      temporary: true,
+    })
+  })
+
+  // Current behavior, pinned before the auth session port moves. A failed claim of the temporary
+  // credential for a valid account is swallowed too ("must not block a valid account"), so the
+  // account principal answers and the credential is cleared. A later slice changes this (C5).
+  test('a failing temporary claim for a valid account is swallowed and the account principal wins', async () => {
+    accountSignedIn = true
+    claimOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
+    const resolution = await resolveWorkspacePrincipal(accountRequest())
+    expect(resolution).toMatchObject({
+      clearTemporaryCredential: true,
+      email: 'owner@example.test',
+      principal: { kind: 'user', userId: 'account-user' },
+      temporary: false,
+    })
   })
 })

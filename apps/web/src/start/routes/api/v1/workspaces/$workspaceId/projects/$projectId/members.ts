@@ -3,7 +3,8 @@ import type { ApiProjectMembersResponse } from '@adea-ai/api-client'
 import { listProjectMembersForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -22,23 +23,27 @@ import {
 /** A project's member list, readable by anyone who can see the project. */
 function get(request: Request, workspaceId: string, projectId: string) {
   return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId, true)
-      if (!isUuid(projectId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const payload: ApiProjectMembersResponse = {
-          members: await listProjectMembersForUser(
-            applicationDatabase(),
-            workspaceId,
-            projectId,
-            resolution.principal
-          ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId, true)
+        if (!isUuid(projectId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const requestDatabase = yield* RequestDatabase
+        const database = yield* requestDatabase.client
+        return yield* workspaceRouteCommandStep(resolution, async () => {
+          const payload: ApiProjectMembersResponse = {
+            members: await listProjectMembersForUser(
+              database,
+              workspaceId,
+              projectId,
+              resolution.principal
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
         })
       })
-    }),
+    ),
     {
       request,
       mapping: projectAgentRouteMapping(request, (cause, resolution) =>

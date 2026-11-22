@@ -552,8 +552,10 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
       environment,
       { delivery }
     )
-    // The account outcome of sign-up stands; the person asks again from the form.
+    // The account outcome of sign-up stands; the person asks again from the form. The 503 mapping
+    // is only for the send-only endpoints, so sign-up carries no retry hint.
     expect(signup.status).toBe(200)
+    expect(signup.headers.get('retry-after')).toBeNull()
 
     for (const [path, body] of [
       ['request-password-reset', { email: unverified, redirectTo: `${origin}/reset` }],
@@ -565,8 +567,14 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
       expect(response.status).toBe(503)
       expect(response.headers.get('retry-after')).toBe('60')
       expect(response.headers.get('cache-control')).toBe('no-store')
-      const payload = (await response.json()) as { code: string; message: string }
-      expect(payload.code).toBe('EMAIL_DELIVERY_FAILED')
+      expect(response.headers.get('expires')).toBe('0')
+      expect(response.headers.get('pragma')).toBe('no-cache')
+      // The exact body: no provider detail and no address is echoed back.
+      const payload = await response.json()
+      expect(payload).toEqual({
+        code: 'EMAIL_DELIVERY_FAILED',
+        message: 'The email could not be sent. Try again in a few minutes.',
+      })
       expect(JSON.stringify(payload)).not.toContain(unverified)
     }
     expect(attempts).toBe(3)
