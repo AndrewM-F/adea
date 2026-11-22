@@ -894,6 +894,7 @@ export function ConversationSurface(props: {
       {(channel) => (
         <ConversationPane
           gutter
+          data-conversation-thread-open={props.threadRootMessageId ? 'true' : undefined}
           composer={
             <>
               <ConversationConnectionNotice
