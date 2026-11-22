@@ -15,6 +15,9 @@
 // Everything here is a decision over an injected command runner, so the tests drive it
 // without spawning git.
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 /** Runs a command and returns its exit status and combined output; tests substitute their own. */
 export type DevPullRun = (
   command: string,
@@ -63,6 +66,24 @@ function lastLine(output: string): string {
 }
 
 /**
+ * Whether the dirty `bun.lock` is what an install leaves behind, rather than a
+ * person's text edit. An install writes a lockfile object; a comment-only marker
+ * carries no work to lose. Anything else, or a missing lockfile, is local work.
+ */
+function launcherWroteLockfile(checkout: string): boolean {
+  try {
+    const text = readFileSync(join(checkout, 'bun.lock'), 'utf8')
+    const bare = text
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*(?:\/\/|#).*$/gm, '')
+      .trim()
+    return bare === '' || (bare.startsWith('{') && bare.endsWith('}'))
+  } catch {
+    return false
+  }
+}
+
+/**
  * Fast-forwards the managed worktree to `origin/main` and reinstalls dependencies only
  * when the lockfile moved.
  *
@@ -104,7 +125,10 @@ export function pullLatestMain(input: {
       message: `Could not read the checkout${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
   const entries = dirty.output.split('\n').filter((line) => line.trim() !== '')
-  const lockfileOnly = entries.length > 0 && entries.every((line) => /^.. bun\.lock$/.test(line))
+  const lockfileOnly =
+    entries.length > 0 &&
+    entries.every((line) => /^.. bun\.lock$/.test(line)) &&
+    launcherWroteLockfile(checkout)
   if (lockfileOnly) {
     const restored = run('git', ['checkout', 'HEAD', '--', 'bun.lock'], checkout)
     if (restored.status !== 0)
