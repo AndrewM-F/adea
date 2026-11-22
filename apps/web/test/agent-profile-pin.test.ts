@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { admitAgentProfilePin } from '../src/server/agent-profile-pin'
-import { handleAgentProfileChange } from '../src/server/agent-profile-route'
+import { agentProfileChange, agentProfileMapping } from '../src/server/agent-profile-route'
+import { requestDatabaseLayer } from '../src/server/effect/database'
+import { runWriteRequest } from '../src/server/effect/boundary'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { Effect } from 'effect'
 import type { ApiAgentProfileInput } from '@adea-ai/api-client'
 import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 
@@ -69,6 +73,7 @@ function routeFixture(
         Response.json({ code: 'workspace_unavailable' }, { status }),
       read: async () => (options.missingAgent ? null : agent),
       persist: async (
+        _database: unknown,
         _workspaceId: string,
         _agentId: string,
         _principal: unknown,
@@ -80,8 +85,17 @@ function routeFixture(
     },
   }
 }
-const change = (deps: ReturnType<typeof routeFixture>, body?: unknown) =>
-  handleAgentProfileChange(request(body), agent.workspaceId, agent.id, deps.dependencies)
+// The route provides the request's database (RequestDatabase); the fixture's read and persist ignore it.
+const change = (deps: ReturnType<typeof routeFixture>, body?: unknown) => {
+  const incoming = request(body)
+  return runWriteRequest(
+    Effect.provide(
+      agentProfileChange(incoming, agent.workspaceId, agent.id, deps.dependencies),
+      requestDatabaseLayer(() => ({}) as AgentHqDatabase)
+    ),
+    { request: incoming, mapping: agentProfileMapping(incoming, deps.dependencies) }
+  )
+}
 
 describe('authorized profile mutation route', () => {
   test('re-pins to the built-in device lead profile', async () => {

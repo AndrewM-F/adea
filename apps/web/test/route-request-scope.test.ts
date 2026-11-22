@@ -92,6 +92,7 @@ const moved = [
   'api/v1/workspaces/$workspaceId/agents/lead.ts',
   'api/v1/workspaces/$workspaceId/agents/$agentId.ts',
   'api/v1/workspaces/$workspaceId/agents/$agentId/presentation.ts',
+  'api/v1/workspaces/$workspaceId/agents/$agentId/profile.ts',
   'api/v1/workspaces/$workspaceId/agents/$agentId/project.ts',
   'api/v1/workspaces/$workspaceId/projects/$projectId.ts',
   'api/v1/workspaces/$workspaceId/projects/$projectId/members.ts',
