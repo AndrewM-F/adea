@@ -50,7 +50,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
   type MenuSwatchTone,
 } from '@adea-ai/ui/components/ui/select'
 import {
@@ -141,8 +140,11 @@ type PickerOption = Readonly<{
 }>
 
 /**
- * A labelled Select. The shared Select does not read FormField's context, so
- * the visible label names the trigger through `aria-labelledby` instead.
+ * A labelled picker. The shared Select's trigger is a combobox, which needs a
+ * focus press before its list opens; a task's Type and Priority fields open on
+ * the first press, so the trigger carries the button role and the visible label
+ * names it through `aria-labelledby`. The list keeps the Select's keyboard and
+ * listbox contract.
  */
 function PickerField(
   props: Readonly<{
@@ -162,7 +164,10 @@ function PickerField(
       </span>
       <Select<PickerOption>
         options={[...props.options]}
-        value={selected()}
+        // The trigger shows the saved value from props. Keeping the root
+        // unselected leaves the swatch as the list's only leading mark; the
+        // Select's own check would sit beside it as a second aria-hidden span.
+        value={null}
         onChange={(option) => option && props.onChange(option.value)}
         optionValue="value"
         optionTextValue="label"
@@ -176,15 +181,16 @@ function PickerField(
           </SelectItem>
         )}
       >
-        <SelectTrigger class="w-full" aria-labelledby={labelId}>
-          <SelectValue>
-            {() => (
-              <span class="conventional-task-panel__option">
-                <Show when={selected()}>{(option) => <Dynamic component={option().Icon} />}</Show>
-                {selected()?.label}
-              </span>
-            )}
-          </SelectValue>
+        <SelectTrigger
+          role="button"
+          class="w-full"
+          aria-labelledby={labelId}
+          aria-haspopup="listbox"
+        >
+          <span class="conventional-task-panel__option">
+            <Show when={selected()}>{(option) => <Dynamic component={option().Icon} />}</Show>
+            {selected()?.label}
+          </span>
         </SelectTrigger>
         <SelectContent />
       </Select>
