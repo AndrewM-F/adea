@@ -1087,14 +1087,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // toggle only for a region the layout includes, so a full-width page (the App
   // Library, Home, Kanban, Usage, the designers) shows neither toggle. A plain accessor,
   // not a memo: it reads the URL search, which is declared further down.
+  // At a narrow width the toggle opens the navigation sheet: keep it while the
+  // Agent shell reports its bootstrap fallback so it does not vanish between the
+  // frame's own fallback and the mounted shell that arms the sheet.
+  const narrowSidebar = createMediaQuery('(max-width: 48rem)')
   const frameLayout = () =>
     workspaceFrameLayout({
       app: activeApp(),
       libraryOpen: libraryOpen(),
       homeOpen: homeOpen(),
       designerActive: designerActive(),
-      // The Agent shell's skeleton or error state mounts no sidebar yet.
-      sidebarUnavailable: agentShellBootstrapFallback(),
+      // The Agent shell's skeleton or error state mounts no sidebar yet. Only the
+      // Agent view has that shell; another view keeps its own toggle while this
+      // signal still holds the value from the last time Agent was mounted.
+      sidebarUnavailable: view() === 'agent' && agentShellBootstrapFallback() && !narrowSidebar(),
       // Remote Dev brings its own utilities.
       utilitiesUnavailable: view() === 'dev' && Boolean(props.remoteDevActive?.()),
     })
