@@ -13,16 +13,6 @@ import type { HarnessAccountRow } from './connections-model'
 import { HarnessMark } from './harness-mark'
 import { harnessOrder, sortByHarnessOrder, type HarnessOrderStore } from './harness-order'
 
-// A row that moves can leave the panel's scrollport: moving the last row to the
-// top while the panel is scrolled down leaves it clipped under the sticky
-// header. Keep the moved row in view once the order has painted, so it is where
-// the person (or the next pointer gesture) sees it.
-function revealHarnessRow(id: string) {
-  document.querySelector<HTMLElement>(`[data-harness-id="${id}"]`)?.scrollIntoView({
-    block: 'nearest',
-  })
-}
-
 export function HarnessAccountsList(props: {
   rows: readonly HarnessAccountRow[]
   busy: boolean
@@ -62,10 +52,9 @@ export function HarnessAccountsList(props: {
     const before = direction === -1 ? list[target]!.harnessId : list[target + 1]?.harnessId
     store().move(id, before)
     announce(list, id, before)
-    queueMicrotask(() => {
+    queueMicrotask(() =>
       document.querySelector<HTMLElement>(`[data-harness-handle="${id}"]`)?.focus()
-      revealHarnessRow(id)
-    })
+    )
   }
 
   return (
@@ -182,7 +171,6 @@ export function HarnessAccountsList(props: {
                         const list = ordered()
                         store().makeDefault(row.harnessId)
                         announce(list, row.harnessId, list[0]?.harnessId)
-                        queueMicrotask(() => revealHarnessRow(row.harnessId))
                       }}
                     >
                       Make default
