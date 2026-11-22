@@ -12,7 +12,8 @@
 //
 // Never `reset --hard`: "clean" does not mean "no commits".
 import { spawnSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
 
 /** Run a command to completion; every caller wants { status, output }. */
 export function defaultRun(command, args, cwd) {
@@ -23,6 +24,24 @@ export function defaultRun(command, args, cwd) {
 /** The last line of a command's output: git puts the useful sentence there. */
 function lastLine(output) {
   return (output ?? '').trim().split('\n').slice(-1)[0] ?? ''
+}
+
+/**
+ * Whether the dirty `bun.lock` is what an install leaves behind, rather than a
+ * person's text edit. An install writes a lockfile object; a comment-only marker
+ * carries no work to lose. Anything else, or a missing lockfile, is local work.
+ */
+function launcherWroteLockfile(worktreePath) {
+  try {
+    const text = readFileSync(join(worktreePath, 'bun.lock'), 'utf8')
+    const bare = text
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*(?:\/\/|#).*$/gm, '')
+      .trim()
+    return bare === '' || (bare.startsWith('{') && bare.endsWith('}'))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -44,7 +63,10 @@ export function updateMainWorktree({ run, worktreePath, remote = 'origin', branc
       message: `Could not read ${worktreePath}${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
   const entries = dirty.output.split('\n').filter((line) => line.trim() !== '')
-  const lockfileOnly = entries.length > 0 && entries.every((line) => /^.. bun\.lock$/.test(line))
+  const lockfileOnly =
+    entries.length > 0 &&
+    entries.every((line) => /^.. bun\.lock$/.test(line)) &&
+    launcherWroteLockfile(worktreePath)
   if (lockfileOnly) {
     const restored = run('git', ['checkout', 'HEAD', '--', 'bun.lock'], worktreePath)
     if (restored.status !== 0)
