@@ -148,6 +148,7 @@ const isForgeView = (view: View): view is HostedForge => view === 'github' || vi
 
 /** T3's add-project starting point: the home directory. */
 const INITIAL_BROWSE_QUERY = '~/'
+const BROWSE_ADD_VALUE = 'browse:add'
 
 const ITEM_ICON = 'size-4 shrink-0 text-muted-foreground'
 /** Folder and project icons carry the accent, like the sidebar's project rows. */
@@ -233,10 +234,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
   const [busy, setBusy] = createSignal<string>()
   const [picking, setPicking] = createSignal(false)
   const [error, setError] = createSignal('')
-  /**
-   * cmdk always highlights the first row; T3 treats a browse row as chosen only
-   * once the person moves to it. Until then Enter adds the typed path.
-   */
+  // A browse step resets to the explicit typed-path action: automatic highlighting never chooses
+  // a directory on the person's behalf.
   const [moved, setMoved] = createSignal(false)
   /** A native folder pick that answers after the picker closed must add nothing. */
   let disposed = false
@@ -578,6 +577,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
         run: () => {
           setError('')
           setHighlighted('')
+          setMoved(false)
           replaceQuery(INITIAL_BROWSE_QUERY)
         },
       },
@@ -636,7 +636,19 @@ export function ProjectPicker(props: ProjectPickerProps) {
     return undefined
   }
 
-  const highlightedIsBrowseRow = () => moved() && highlighted().startsWith('browse:')
+  const highlightedIsBrowseRow = () =>
+    moved() && highlighted().startsWith('browse:') && highlighted() !== BROWSE_ADD_VALUE
+  const browseHint = () => {
+    const selected = highlightedIsBrowseRow() ? highlighted() : BROWSE_ADD_VALUE
+    const folder = browse().visibleEntries.find((entry) => `browse:${entry.fullPath}` === selected)
+    const enterAction =
+      selected === 'browse:up'
+        ? 'Enter open parent folder'
+        : folder
+          ? `Enter open ${folder.name}`
+          : `Enter add ${query()}`
+    return `↑↓ move · Tab complete · ${enterAction} · Esc close`
+  }
   const modLabel = () => (isMac() ? '⌘' : 'Ctrl')
   const addShortcutLabel = () => (highlightedIsBrowseRow() ? `${modLabel()} Enter` : 'Enter')
 
@@ -644,8 +656,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
     if (event.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') setMoved(true)
     if (isBrowsing()) {
-      // T3: Enter adds the typed path unless a row is highlighted; ⌘/Ctrl Enter always adds.
-      if (event.key === 'Enter' && (!highlightedIsBrowseRow() || event.metaKey || event.ctrlKey)) {
+      // Plain Enter runs the shown Command item. The modifier adds the typed path
+      // instead of opening a highlighted directory.
+      if (event.key === 'Enter' && highlightedIsBrowseRow() && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
         event.stopPropagation()
         submitBrowsePath()
@@ -688,7 +701,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       shouldFilter={false}
       vimBindings={false}
       loop
-      value={highlighted()}
+      value={isBrowsing() && (!moved() || !highlighted()) ? BROWSE_ADD_VALUE : highlighted()}
       onValueChange={setHighlighted}
       contentClassName="max-w-xl top-24 translate-y-0"
     >
@@ -732,6 +745,15 @@ export function ProjectPicker(props: ProjectPickerProps) {
       <CommandList class="max-h-96" aria-label="Add project">
         {/* T3's Directories group: ".." then the folders matching the typed segment. */}
         <Show when={isBrowsing()}>
+          {/* Default highlight and plain Enter both name the typed path. */}
+          <CommandGroup heading="Add typed folder">
+            <PickerItem
+              value={BROWSE_ADD_VALUE}
+              icon={<FolderPlus class={FOLDER_ICON} aria-hidden="true" />}
+              title={`Add folder ${query()}`}
+              onSelect={submitBrowsePath}
+            />
+          </CommandGroup>
           <CommandGroup heading="Directories">
             <Show when={browsePath().canBrowseUp}>
               <PickerItem
@@ -922,7 +944,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       <div class="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
         <CommandHint class="me-auto">
           {isBrowsing()
-            ? '↑↓ move · Tab complete · Enter add · Esc close'
+            ? browseHint()
             : `↑↓ move · Enter select${view() === 'sources' ? '' : ' · ⌫ back'} · Esc close`}
         </CommandHint>
         <Show when={props.pickFolder && view() === 'sources'}>
