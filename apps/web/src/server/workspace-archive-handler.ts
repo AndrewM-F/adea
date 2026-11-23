@@ -1,16 +1,21 @@
+import type { RuntimeConfig } from './effect/runtime-config'
+import type { RequestAuthority } from './effect/request-authority'
+import type { WorkspaceRouteFailure } from './effect/workspace-route'
+import { WorkspaceRouteCommandFailed, WorkspaceRouteRefusal } from './effect/error-catalogue'
 import type { ApiWorkspaceArchiveResponse } from '@adea-ai/api-client'
 import { Effect } from 'effect'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import type { ManagementOperations } from './management-operations'
 import { runWriteRequest } from './effect/boundary'
+import type { RequestDatabase } from './effect/database'
+import { provideRequestDatabase } from './database'
 import { WorkspaceRouteInvalidRequest, WorkspaceRouteUnavailable } from './effect/workspace-route'
 import {
   guardLifecycleRoute,
   isWorkspaceUuid,
-  LifecycleCommandFailed,
-  LifecycleRefusal,
   lifecycleMapping,
   principalFrom,
+  type PrincipalPorts,
   readLifecycleBody,
 } from './workspace-lifecycle-request'
 import { workspaceJsonResponse } from './workspace-response'
@@ -22,8 +27,12 @@ const archiveFailedBody = {
 }
 
 type ArchiveDependencies = Readonly<{
-  operations(): ManagementOperations
-  resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  /** The management operations over the request's database (RequestDatabase, adea#285 C2). */
+  operations: Effect.Effect<ManagementOperations, never, RequestDatabase>
+  resolvePrincipal(
+    request: Request,
+    ports: PrincipalPorts
+  ): Promise<WorkspacePrincipalResolution | null>
 }>
 
 /**
@@ -35,22 +44,35 @@ export async function workspaceArchivePost(
   workspaceId: string,
   dependencies: ArchiveDependencies
 ) {
-  return runWriteRequest(archiveProgram(request, workspaceId, dependencies), {
-    request,
-    // Any store or response failure after the principal answers the archive failure body.
-    mapping: lifecycleMapping(request, (_cause, resolution) =>
-      workspaceJsonResponse(archiveFailedBody, resolution, request, {
-        status: 500,
-        headers: { 'cache-control': 'no-store' },
-      })
-    ),
-  })
+  return runWriteRequest(
+    provideRequestDatabase(workspaceArchiveProgram(request, workspaceId, dependencies)),
+    {
+      request,
+      // Any store or response failure after the principal answers the archive failure body.
+      mapping: lifecycleMapping(request, (_cause, resolution) =>
+        workspaceJsonResponse(archiveFailedBody, resolution, request, {
+          status: 500,
+          headers: { 'cache-control': 'no-store' },
+        })
+      ),
+    }
+  )
 }
 
-function archiveProgram(request: Request, workspaceId: string, dependencies: ArchiveDependencies) {
+export function workspaceArchiveProgram(
+  request: Request,
+  workspaceId: string,
+  dependencies: ArchiveDependencies
+): Effect.Effect<
+  Response,
+  WorkspaceRouteFailure,
+  RequestAuthority | RequestDatabase | RuntimeConfig
+> {
   return Effect.gen(function* () {
     yield* guardLifecycleRoute(request)
-    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
+    const resolution = yield* principalFrom((ports) =>
+      dependencies.resolvePrincipal(request, ports)
+    )
     if (!isWorkspaceUuid(workspaceId)) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
     const body = yield* readLifecycleBody(() => readJsonRequest(request))
@@ -60,19 +82,20 @@ function archiveProgram(request: Request, workspaceId: string, dependencies: Arc
     if (Object.keys(input).length !== 1 || input.confirmed !== true)
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
+    const operations = yield* dependencies.operations
     const outcome = yield* Effect.tryPromise({
       try: () =>
-        dependencies.operations().workspaceArchive({
+        operations.workspaceArchive({
           confirmed: true,
           principal: resolution.principal,
           workspaceId,
         }),
-      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+      catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
     })
     if (!outcome.ok) {
       if (outcome.failure.reason === 'workspace_personal_protected')
         return yield* Effect.fail(
-          new LifecycleRefusal({
+          new WorkspaceRouteRefusal({
             body: {
               code: 'workspace_personal_protected',
               message: 'Your personal workspace cannot be archived.',
@@ -89,7 +112,7 @@ function archiveProgram(request: Request, workspaceId: string, dependencies: Arc
       )
         return yield* Effect.fail(new WorkspaceRouteUnavailable())
       return yield* Effect.fail(
-        new LifecycleRefusal({
+        new WorkspaceRouteRefusal({
           body: archiveFailedBody,
           headers: { 'cache-control': 'no-store' },
           resolution,
@@ -103,7 +126,7 @@ function archiveProgram(request: Request, workspaceId: string, dependencies: Arc
         workspaceJsonResponse(payload, resolution, request, {
           headers: { 'cache-control': 'no-store' },
         }),
-      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+      catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
     })
   })
 }

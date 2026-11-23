@@ -1,18 +1,23 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../server/request-scope'
-import { desktopCorsPreflight, desktopExchangeResponse } from '../../../../../server/desktop-auth'
-async function post(request: Request) {
-  return desktopExchangeResponse(request)
+import {
+  desktopCorsPreflight,
+  desktopExchangeResponse,
+  runDesktopAuthRequest,
+} from '../../../../../server/desktop-auth'
+function post(request: Request) {
+  return runDesktopAuthRequest(request, (ports) => desktopExchangeResponse(request, ports))
 }
 
 function options(request: Request) {
-  return desktopCorsPreflight(request)
+  return runDesktopAuthRequest(request, ({ environment }) =>
+    desktopCorsPreflight(request, environment)
+  )
 }
 export const Route = createFileRoute('/api/auth/desktop/exchange')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => options(request),
     },
   },
 })

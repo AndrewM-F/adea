@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { listRuntimeNodesForUser } from '@adea-ai/db'
+import { listRuntimeNodesForUser, type AgentHqDatabase } from '@adea-ai/db'
 import { SYNC_REQUEST_HEADER } from '@adea-ai/runtime-gateway-protocol/device-sync'
 import { Effect } from 'effect'
 
@@ -14,7 +14,9 @@ import {
   scopedAdminCredential,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
-import { applicationDatabase } from './database'
+import { provideRequestDatabase } from './database'
+import { RequestDatabase, requestDatabaseOpener } from './effect/database'
+import { RuntimeConfig } from './effect/runtime-config'
 import {
   authorizeSyncRequest,
   MAX_SYNC_REQUEST_BYTES,
@@ -29,7 +31,11 @@ import {
 import { relayPrimaryDevice, type RelayPrimaryDevice } from './pi-device-relay-primary'
 import { relayObject } from './pi-device-relay'
 import { runWriteRequest } from './effect/boundary'
-import { workspaceRouteCommandStep, workspaceRouteResponse } from './effect/workspace-route'
+import {
+  type WorkspaceRouteFailure,
+  workspaceRouteCommandStep,
+  workspaceRouteResponse,
+} from './effect/workspace-route'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
@@ -79,8 +85,11 @@ async function storedKeyring(access: RelayAccess): Promise<unknown> {
   return JSON.parse(await stored.text()) as unknown
 }
 
-async function primaryDevice(workspaceId: string): Promise<RelayPrimaryDevice | null> {
-  return relayPrimaryDevice(await listRuntimeNodesForUser(applicationDatabase(), workspaceId))
+async function primaryDevice(
+  openDatabase: () => AgentHqDatabase,
+  workspaceId: string
+): Promise<RelayPrimaryDevice | null> {
+  return relayPrimaryDevice(await listRuntimeNodesForUser(openDatabase(), workspaceId))
 }
 
 /**
@@ -93,7 +102,7 @@ export function handleDeviceSync(
   params: Readonly<{ workspaceId: string; action: string }>,
   dependencies: DeviceSyncRouteDependencies = {}
 ): Promise<Response> {
-  return runWriteRequest(deviceSyncProgram(request, params, dependencies), {
+  return runWriteRequest(provideRequestDatabase(deviceSyncProgram(request, params, dependencies)), {
     request,
     // The only failure the program lets through is a store or relay step that threw, which the
     // route answers as unavailable (503). Every other failure stays a defect, as before.
@@ -102,18 +111,20 @@ export function handleDeviceSync(
   })
 }
 
-function deviceSyncProgram(
+export function deviceSyncProgram(
   request: Request,
   params: Readonly<{ workspaceId: string; action: string }>,
   dependencies: DeviceSyncRouteDependencies
-) {
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestDatabase | RuntimeConfig> {
   return Effect.gen(function* () {
     const action = Object.hasOwn(SYNC_ACTIONS, params.action)
       ? SYNC_ACTIONS[params.action]
       : undefined
     if (!action || request.method !== 'POST') return workspaceUnavailableResponse(request, 404)
+    const openDatabase = yield* requestDatabaseOpener
+    const { environment } = yield* RuntimeConfig
     const access = yield* Effect.promise(() =>
-      relayAccess(request, params.workspaceId, dependencies)
+      relayAccess(request, params.workspaceId, dependencies, { openDatabase, environment })
     )
     if (access instanceof Response) return access
     // Before the body is read or any signature checked: a flood costs one counter step each.
@@ -133,7 +144,9 @@ function deviceSyncProgram(
     const [keyring, primary] = yield* workspaceRouteCommandStep(access.resolution, () =>
       Promise.all([
         (dependencies.readKeyring ?? storedKeyring)(access),
-        (dependencies.readPrimary ?? primaryDevice)(params.workspaceId),
+        (dependencies.readPrimary ?? ((id: string) => primaryDevice(openDatabase, id)))(
+          params.workspaceId
+        ),
       ])
     )
     const authorized = yield* Effect.promise(() =>

@@ -72,14 +72,20 @@ export type RequestScope = Readonly<{
   readonly completion: Promise<void>
 }>
 
+/** The handler's failure, when there is one; closing the Effect scope with it changes no closer. */
+type Outcome = Exit.Exit<unknown, unknown>
+
+const outcomes = new WeakMap<RequestScope, (outcome: Outcome) => void>()
+
 export function openRequestScope(): RequestScope {
   const state: Scope = {
-    effectScope: EffectScope.makeUnsafe('parallel'),
+    effectScope: EffectScope.makeUnsafe('sequential'),
     values: new Map(),
     closed: false,
   }
   let holds = 0
   let ended = false
+  let outcome: Outcome = Exit.void
   let teardown: Promise<void> | undefined
   let finish!: () => void
   const completion = new Promise<void>((resolve) => {
@@ -94,11 +100,11 @@ export function openRequestScope(): RequestScope {
     state.closed = true
     state.values.clear()
     // Finalizers never fail (see `finalizer`), so this settles after the last closer settles.
-    teardown = Effect.runPromise(EffectScope.close(state.effectScope, Exit.void)).then(finish)
+    teardown = Effect.runPromise(EffectScope.close(state.effectScope, outcome)).then(finish)
     return teardown
   }
 
-  return {
+  const requestScope: RequestScope = {
     run: (work) => scope.run(state, work),
     retain() {
       if (state.closed) throw new RequestScopeClosedError()
@@ -117,6 +123,19 @@ export function openRequestScope(): RequestScope {
     },
     completion,
   }
+  // Recorded before `end()`, so the scope closes with the handler's failure exit.
+  outcomes.set(requestScope, (next) => {
+    if (!teardown) outcome = next
+  })
+  return requestScope
+}
+
+/**
+ * Records the failure a request's work ended with, so the scope closes with that exit. The request
+ * boundary calls it for a step it runs in a scope of its own; nothing changes for a closer.
+ */
+export function recordRequestFailure(requestScope: RequestScope, error: unknown): void {
+  outcomes.get(requestScope)?.(Exit.fail(error))
 }
 
 /**
@@ -129,6 +148,7 @@ export async function withRequestScope<T>(work: () => Promise<T> | T): Promise<T
   try {
     return await requestScope.run(work)
   } catch (error) {
+    recordRequestFailure(requestScope, error)
     // Only Response-returning API work throws this, so the answer is the work's own type.
     if (error instanceof RequestAnsweredError) return error.response as T
     throw error

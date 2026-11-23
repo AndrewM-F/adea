@@ -61,7 +61,6 @@ const applicationDatabaseMock = () => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: applicationDatabaseMock,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(program, requestDatabaseLayer(applicationDatabaseMock)),
 }))

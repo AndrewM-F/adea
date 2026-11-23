@@ -1,3 +1,4 @@
+import { routeFailureResponse } from '../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
@@ -8,14 +9,16 @@ import {
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
+import {
+  runRequest,
+  runWriteRequest,
+  runPromiseRequest,
+} from '../../../../../../server/effect/boundary'
 import {
   guardWorkspaceRoute,
   resolveWorkspaceRoutePrincipal,
   type WorkspaceRouteFailure,
-  workspaceRouteResponse,
 } from '../../../../../../server/effect/workspace-route'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
 
 type Context = { params: { workspaceId: string } }
@@ -24,7 +27,7 @@ type Context = { params: { workspaceId: string } }
 // so only the guard and the principal are mapped here.
 function referenceRouteMapping(request: Request) {
   return (error: WorkspaceRouteFailure): Response =>
-    workspaceRouteResponse(error, request, (cause) => {
+    routeFailureResponse(error, request, (cause) => {
       throw cause
     })
 }
@@ -72,8 +75,8 @@ function post(request: Request, { params }: Context) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/artifact-references')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

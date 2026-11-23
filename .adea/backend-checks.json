@@ -87,5 +87,12 @@
       "reason": "Native mobile shell; the Adea server runtime must not enter the shell's dependency graph."
     }
   ],
-  "commands": ["typecheck", "check:effect-closure"]
+  "commands": ["typecheck", "check:effect-closure"],
+  "server": [
+    {
+      "id": "db",
+      "root": "packages/db",
+      "reason": "Server-only durable data package (Drizzle, postgres); imported by the web Worker and scripts, and blocked from client bundles by apps/web/start/client-policy.mjs."
+    }
+  ]
 }

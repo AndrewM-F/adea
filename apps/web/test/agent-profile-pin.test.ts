@@ -66,11 +66,6 @@ function routeFixture(
         (permission === 'workspace.read' || options.role !== 'member'),
       json: (body: unknown, _resolution: unknown, _request: Request, init?: ResponseInit) =>
         Response.json(body, init),
-      failure: (_request: Request, code: string, message: string, status: number) =>
-        Response.json({ code, message }, { status }),
-      invalid: () => Response.json({ code: 'invalid_request' }, { status: 400 }),
-      unavailable: (_request: Request, status = 404) =>
-        Response.json({ code: 'workspace_unavailable' }, { status }),
       read: async () => (options.missingAgent ? null : agent),
       persist: async (
         _database: unknown,
@@ -93,7 +88,7 @@ const change = (deps: ReturnType<typeof routeFixture>, body?: unknown) => {
       agentProfileChange(incoming, agent.workspaceId, agent.id, deps.dependencies),
       requestDatabaseLayer(() => ({}) as AgentHqDatabase)
     ),
-    { request: incoming, mapping: agentProfileMapping(incoming, deps.dependencies) }
+    { request: incoming, mapping: agentProfileMapping(incoming) }
   )
 }
 

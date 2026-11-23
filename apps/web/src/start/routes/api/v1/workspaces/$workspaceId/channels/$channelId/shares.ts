@@ -8,11 +8,10 @@ import {
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
   admitWorkspaceRoute,
@@ -90,7 +89,7 @@ function post(
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/channels/$channelId/shares')({
   server: {
     handlers: {
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

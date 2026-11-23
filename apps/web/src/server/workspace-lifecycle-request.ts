@@ -1,21 +1,23 @@
+import { requestDatabaseClient } from './effect/database'
+import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { RequestAuthority } from './effect/request-authority'
+import {
+  type CommandFailureTable,
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+} from './effect/error-catalogue'
 import 'server-only'
 
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import {
   guardWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnauthenticated,
   WorkspaceRouteUnavailable,
-  type WorkspaceRouteGuardRefused,
 } from './effect/workspace-route'
-import { authorizeWorkspace } from './workspace-authorization'
-import { resolveWorkspacePrincipal, type WorkspacePrincipalResolution } from './workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from './workspace-response'
+import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { settledStep } from './effect/boundary'
 
 /**
@@ -26,60 +28,13 @@ import { settledStep } from './effect/boundary'
  * handler caught the failure.
  */
 
-/** A refusal the family answers with a JSON body, carrying the session the response belongs to. */
-export class LifecycleRefusal extends Data.TaggedError('LifecycleRefusal')<{
-  readonly resolution: WorkspacePrincipalResolution
-  readonly status: number
-  readonly body: unknown
-  readonly headers?: Record<string, string>
-}> {}
-/** The request is refused with `403` and the unavailable body. */
-export class LifecycleForbidden extends Data.TaggedError('LifecycleForbidden')<{}> {}
-/** A store step the family's own table answers, with the cause it caught. */
-export class LifecycleCommandFailed extends Data.TaggedError('LifecycleCommandFailed')<{
-  readonly cause: unknown
-  readonly resolution: WorkspacePrincipalResolution
-}> {}
-
-export type LifecycleFailure =
-  | WorkspaceRouteGuardRefused
-  | WorkspaceRouteUnauthenticated
-  | WorkspaceRouteUnavailable
-  | WorkspaceRouteInvalidRequest
-  | LifecycleForbidden
-  | LifecycleRefusal
-  | LifecycleCommandFailed
-
 /**
- * The one HTTP mapping of the lifecycle routes. `commandFailed` answers a
- * {@link LifecycleCommandFailed} with the route's own table.
+ * The one HTTP mapping of the lifecycle routes: the shared catalogue. `commandFailed` answers a
+ * {@link WorkspaceRouteCommandFailed} with the route's own table.
  */
-export function lifecycleMapping(
-  request: Request,
-  commandFailed: (cause: unknown, resolution: WorkspacePrincipalResolution) => Response
-) {
-  return (error: LifecycleFailure): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'WorkspaceRouteGuardRefused':
-        return error.response
-      case 'WorkspaceRouteUnauthenticated':
-        return workspaceUnavailableResponse(request, 401)
-      case 'WorkspaceRouteUnavailable':
-        return workspaceUnavailableResponse(request)
-      case 'WorkspaceRouteInvalidRequest':
-        return workspaceInvalidRequestResponse(request)
-      case 'LifecycleForbidden':
-        return workspaceUnavailableResponse(request, 403)
-      case 'LifecycleRefusal':
-        return workspaceJsonResponse(error.body, error.resolution, request, {
-          status: error.status,
-          ...(error.headers ? { headers: error.headers } : {}),
-        })
-      case 'LifecycleCommandFailed':
-        return commandFailed(error.cause, error.resolution)
-    }
-  }
+export function lifecycleMapping(request: Request, commandFailed: CommandFailureTable) {
+  return (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request, commandFailed)
 }
 
 /** The desktop origin guard, as the lifecycle routes name it. */
@@ -89,17 +44,32 @@ export const guardLifecycleRoute = guardWorkspaceRoute
  * The signed-in principal, or `401`. A resolution that throws is a defect, as it always was. The
  * handler's own resolver is passed in by the Promise handlers that take one.
  */
-export const principalFrom = (resolve: () => Promise<WorkspacePrincipalResolution | null>) =>
+export type PrincipalPorts = Readonly<{
+  database: AgentHqDatabase
+  environment: RuntimeEnvironment
+}>
+
+export const principalFrom = (
+  resolve: (ports: PrincipalPorts) => Promise<WorkspacePrincipalResolution | null>
+) =>
   Effect.gen(function* () {
-    const resolution = yield* settledStep(resolve)
+    const database = yield* requestDatabaseClient
+    const { environment } = yield* RuntimeConfig
+    const resolution = yield* settledStep(() => resolve({ database, environment }))
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     return resolution
   })
 
 export const resolveLifecyclePrincipal = (
   request: Request,
-  options?: Parameters<typeof resolveWorkspacePrincipal>[1]
-) => principalFrom(() => resolveWorkspacePrincipal(request, options))
+  options?: Readonly<{ createTemporary?: boolean }>
+) =>
+  Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    return yield* principalFrom((ports) =>
+      authority.resolvePrincipal(request, { ...options, ...ports })
+    )
+  })
 
 /** The workspace permission, or `404`. */
 export const authorizeLifecycle = (
@@ -108,8 +78,10 @@ export const authorizeLifecycle = (
   workspaceId: string | null
 ) =>
   Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
     const decision = yield* Effect.promise(() =>
-      authorizeWorkspace(resolution.principal, permission, workspaceId)
+      authority.authorize(resolution.principal, permission, workspaceId, { database })
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
   })

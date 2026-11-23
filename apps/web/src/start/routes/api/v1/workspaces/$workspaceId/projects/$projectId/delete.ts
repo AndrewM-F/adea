@@ -1,41 +1,17 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
-import type { ApiProjectDeleteResponse } from '@adea-ai/api-client'
-import { Effect } from 'effect'
-
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
-import {
-  guardWorkspaceRoute,
-  resolveWorkspaceRoutePrincipal,
-  WorkspaceRouteUnavailable,
-} from '../../../../../../../../server/effect/workspace-route'
-import { applicationManagementOperations } from '../../../../../../../../server/management-composition'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { projectAgentRouteMapping } from '../../../../../../../../server/project-agent-request'
-import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
+import { projectDeleteProgram } from '../../../../../../../../server/project-route-programs'
 
 type Context = { params: { projectId: string; workspaceId: string } }
 
 /** Soft-delete: the project leaves every listing; its rows and history stay. */
 function post(request: Request, { params }: Context) {
-  const { projectId, workspaceId } = params
-  return runWriteRequest(
-    Effect.gen(function* () {
-      yield* guardWorkspaceRoute(request)
-      const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-      const outcome = yield* Effect.promise(() =>
-        applicationManagementOperations().projectDelete({
-          principal: resolution.principal,
-          projectId,
-          workspaceId,
-        })
-      )
-      if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const payload: ApiProjectDeleteResponse = { deleted: true }
-      return workspaceJsonResponse(payload, resolution, request)
-    }),
-    { request, mapping: projectAgentRouteMapping(request) }
-  )
+  return runWriteRequest(projectDeleteProgram(request, { params }), {
+    request,
+    mapping: projectAgentRouteMapping(request),
+  })
 }
 
 function options(request: Request) {
@@ -44,8 +20,8 @@ function options(request: Request) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/projects/$projectId/delete')({
   server: {
     handlers: {
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
+      OPTIONS: ({ request }) => runPromiseRequest(request, () => options(request)),
     },
   },
 })

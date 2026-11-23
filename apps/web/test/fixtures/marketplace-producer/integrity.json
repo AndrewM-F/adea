@@ -1,0 +1,34 @@
+{
+  "assets": [
+    {
+      "bytes": 196,
+      "contentType": "image/svg+xml",
+      "digest": "sha256:7a209aa198e491e40010c6d1711a518a5e12aa6eb8dfa471815afe926eac6a50",
+      "kind": "content",
+      "name": "icon-7a209aa198e491e40010c6d1711a518a.svg",
+      "origin": "assets/logo.svg"
+    }
+  ],
+  "catalogId": "catalog:e1cadb5ff3f939afe5667e83a0a06049e7c99c02bd6320b93a660c7df5fa5d65",
+  "files": {
+    "catalog-index.v1.json": "sha256:3d0dc2347b17242a93659e8e53adf106d149c4da366be8dca27b589dd4e64a3d",
+    "catalog-summary.v1.json": "sha256:47301240f5b58e15528ae5aeffe516e31dd0454f6ba95202d7dbe66fcf40d659",
+    "catalog.v1.json": "sha256:2cc264cd39a3e08fab25b41b6495f65240879e24a0f42f9d637c083d3d0c8b66",
+    "categories.v1.json": "sha256:6e88ec99eadd4bfd540b466fa37f668a991259ca37ce1e23ff95da455137c975",
+    "category-business-operations.v1.json": "sha256:f601f83cf7eed6634b9f84f098687ae27323b8c3f042fe61e382a33579afba83",
+    "category-data-analytics.v1.json": "sha256:082a435caf7eb17dfc88ef480a5e5b9344c7e782170d3b078cc947ba288427d1",
+    "category-developer-tools.v1.json": "sha256:f9bfbdea236933a8e2b7697a09f7e480bb4cd125f4a6aff7961d3726d2965349",
+    "category-education-research.v1.json": "sha256:c51410c045128087861382c8647295d53ca38b0edf767c98002205be7cf4a68f",
+    "category-productivity.v1.json": "sha256:a8e1e9a49eebe17a61da725d420616e379995925b704218b6e8faf08cc825b15",
+    "category-security.v1.json": "sha256:7fd2169149a2f180e597661dffe5c9a65a83beadbd7c77fca3d2e1f71528691e",
+    "compatibility.v1.json": "sha256:27b1fa1e558e570c879a53284a2816352da477d7bfc4efab76c236549cedcc7f",
+    "shelf-business-operations.v1.json": "sha256:06a2020696996fb5c3e81efdcdb101954befa480f213a21dba839360659d8e7f",
+    "shelf-data-analytics.v1.json": "sha256:4e902c9d20267e2ae3124f3be0225880b5241004fd349e569d78e20af5f40b08",
+    "shelf-developer-tools.v1.json": "sha256:4b305eef41cc623d20e9326f9d404b25ab217d27e7b6ccbc89d8ff4a7d93ac04",
+    "shelf-education-research.v1.json": "sha256:6f08e0d01e4d922bb8af22f81c95444b28d7653e6dabc30eb9e0762d770c4a2d",
+    "shelf-productivity.v1.json": "sha256:08eee276445b6716ed9887163897cda8c83e4713eee0be6c894a16a2ce4bff29",
+    "shelf-security.v1.json": "sha256:6e0d6c8f6ab67643bf5f7145d00355906dbfe09a58ede75108a62f8d769f917f",
+    "sources.lock.json": "sha256:3b7c0f2011e29d7bc2aa5f025b83e38dcad79d4faab5bd7782cc55f2116f391f"
+  },
+  "schemaVersion": 1
+}

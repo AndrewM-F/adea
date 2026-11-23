@@ -1,3 +1,9 @@
+import { RequestAuthority } from '../../../../server/effect/request-authority'
+import { routeFailureResponse } from '../../../../server/effect/error-catalogue'
+import {
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+} from '../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
@@ -8,16 +14,8 @@ import {
   handleDesktopWorkspacePreflight,
   rejectUntrustedDesktopWorkspaceRequest,
 } from '../../../../server/desktop-workspace'
-import { runWriteRequest, settledStep } from '../../../../server/effect/boundary'
-import {
-  PortableGuardRejected,
-  PortableUnauthenticated,
-  portableFailureResponse,
-  portableImportEffect,
-} from '../../../../server/portable-workspace-request'
-import { withRequestScope } from '../../../../server/request-scope'
-import { authorizeWorkspace } from '../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
+import { runWriteRequest, settledStep, runPromiseRequest } from '../../../../server/effect/boundary'
+import { portableImportEffect } from '../../../../server/portable-workspace-request'
 
 /**
  * Restore a portable bundle as a new workspace owned by the caller (M18.02.2,
@@ -29,29 +27,33 @@ function post(request: Request) {
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
+        const authority = yield* RequestAuthority
         const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
-        if (rejected) return yield* new PortableGuardRejected({ response: rejected })
-        const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-        if (!resolution) return yield* new PortableUnauthenticated()
+        if (rejected) return yield* new WorkspaceRouteGuardRefused({ response: rejected })
         const database = yield* RequestDatabase
         const db = yield* database.client
+        const resolution = yield* settledStep(() =>
+          authority.resolvePrincipal(request, { database: db })
+        )
+        if (!resolution) return yield* new WorkspaceRouteUnauthenticated()
         return yield* portableImportEffect(
           request,
           db,
           resolution,
           async (principal) =>
-            (await authorizeWorkspace(principal, 'workspace.create', null)).allowed
+            (await authority.authorize(principal, 'workspace.create', null, { database: db }))
+              .allowed
         )
       })
     ),
-    { request, mapping: (failure) => portableFailureResponse(request, failure) }
+    { request, mapping: (failure) => routeFailureResponse(failure, request) }
   )
 }
 
 export const Route = createFileRoute('/api/v1/portable-imports')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
+      POST: ({ request }) => runPromiseRequest(request, () => post(request)),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

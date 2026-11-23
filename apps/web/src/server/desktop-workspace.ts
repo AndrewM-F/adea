@@ -1,3 +1,4 @@
+import { runtimeEnvironment } from './effect/runtime-config'
 const DESKTOP_CLIENT = 'desktop'
 // The Electrobun shell serves the client from a fixed loopback port; that page
 // origin is the live desktop origin. The Vite dev-server origin stays trusted
@@ -9,7 +10,7 @@ const DEVELOPMENT_DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
 // shell on its own fixed loopback port so it can sit beside an installed Adea.
 const LIVE_DESKTOP_ORIGIN = 'http://127.0.0.1:4799'
 
-export function desktopTrustedOrigins(environment: NodeJS.ProcessEnv = process.env) {
+export function desktopTrustedOrigins(environment: NodeJS.ProcessEnv = runtimeEnvironment()) {
   const configured = environment.DESKTOP_AUTH_TRUSTED_ORIGINS?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean)
@@ -90,8 +91,9 @@ export function applyDesktopWorkspaceCors(
   return response
 }
 
-export function guardDesktopWorkspaceRequest(request: Request) {
-  return rejectUntrustedDesktopWorkspaceRequest(request, desktopTrustedOrigins())
+/** The desktop origin guard. The Effect authority passes the request's `RuntimeConfig` environment. */
+export function guardDesktopWorkspaceRequest(request: Request, environment?: NodeJS.ProcessEnv) {
+  return rejectUntrustedDesktopWorkspaceRequest(request, desktopTrustedOrigins(environment))
 }
 
 export function handleDesktopWorkspacePreflight(request: Request) {

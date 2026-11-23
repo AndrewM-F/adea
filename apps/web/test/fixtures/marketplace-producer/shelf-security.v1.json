@@ -1,0 +1,94 @@
+{
+  "catalogId": "catalog:e1cadb5ff3f939afe5667e83a0a06049e7c99c02bd6320b93a660c7df5fa5d65",
+  "category": "security",
+  "products": [
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "capabilitySummary": {
+        "executable": 1,
+        "hook": 1,
+        "skill": 1
+      },
+      "categories": [
+        "security"
+      ],
+      "compatibility": {
+        "claude-code": "partially-supported",
+        "codex": "partially-supported",
+        "cursor": "partially-supported",
+        "generic-skill-mcp": "partially-supported",
+        "hermes": "partially-supported",
+        "opencode": "partially-supported",
+        "pi": "partially-supported"
+      },
+      "description": "Audit application security.",
+      "displayName": "Security",
+      "icon": null,
+      "keywords": [
+        "security"
+      ],
+      "license": "Apache-2.0",
+      "monogram": {
+        "hue": 168,
+        "text": "SE"
+      },
+      "pluginId": "plugin:claude-official:security",
+      "primaryCategory": "security",
+      "productKey": "security",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "plugins/security",
+        "repositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+        "resolvedCommitSha": "3333333333333333333333333333333333333333"
+      },
+      "release": {
+        "canonicalContentDigest": "sha256:8e18e64bebacea3c1de7a42034154db464616a94901f7b71c46cdf75351e800b",
+        "capabilities": [
+          {
+            "name": "executable",
+            "type": "executable"
+          },
+          {
+            "name": "hook",
+            "type": "hook"
+          },
+          {
+            "name": "skill",
+            "type": "skill"
+          }
+        ],
+        "contentResolution": "complete",
+        "packageDigest": "sha256:7d64e266e6d2e0259eb9da3b700abadc0cd0e52c4986d301a2a2f781847e8baf",
+        "packageStatus": "partial",
+        "releaseId": "release:5b02dbca6c6abb490bec11acb3e72e366d15232e9855f8b7cca4363bf596f932",
+        "requiredConnectors": [],
+        "requiredCredentials": [],
+        "sourceRevision": "3333333333333333333333333333333333333333",
+        "upstreamVersion": "1.0.0"
+      },
+      "releaseId": "release:5b02dbca6c6abb490bec11acb3e72e366d15232e9855f8b7cca4363bf596f932",
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "sensitive",
+        "permissionSensitiveChanges": [
+          "executable",
+          "hook"
+        ],
+        "reasons": [
+          "Contains executable capability metadata.",
+          "Contains hook capability metadata."
+        ]
+      },
+      "sourceId": "claude-official",
+      "upstreamName": "security",
+      "variantPluginIds": [
+        "plugin:claude-official:security"
+      ],
+      "variantsIdentical": false
+    }
+  ],
+  "schemaVersion": 1,
+  "topCount": 6
+}

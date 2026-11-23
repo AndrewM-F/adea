@@ -99,9 +99,22 @@ const exportRoute =
 const importRoute = (await import('../../src/start/routes/api/v1/portable-imports')) as unknown as {
   Route: RouteModule
 }
-const { desktopSessionService } = await import('../../src/server/desktop-auth')
+const { desktopSessionService: desktopSessionServiceOver } =
+  await import('../../src/server/desktop-auth')
 const { withRequestScope } = await import('../../src/server/request-scope')
 const { PORTABLE_API_MAX_BYTES } = await import('../../src/server/portable-workspace-request')
+
+// The session service over whichever database DATABASE_URL names at the call, one client per URL.
+const sessionClients = new Map<string, ReturnType<typeof createDatabase>>()
+const sessionService = () => {
+  const url = process.env.DATABASE_URL!
+  let client = sessionClients.get(url)
+  if (!client) sessionClients.set(url, (client = createDatabase(url)))
+  return desktopSessionServiceOver(client.db)
+}
+afterAll(async () => {
+  await Promise.allSettled([...sessionClients.values()].map((client) => client.close()))
+})
 
 const run = randomBytes(6).toString('hex')
 const TRUSTED_ORIGIN = 'http://127.0.0.1:4789'
@@ -244,7 +257,7 @@ function authHeaders(person: Pick<Person, 'credential' | 'sessionId'> | null, ex
 async function issue(principal: UserPrincipalRef, email: string) {
   const providerSessionId = `provider-session-${randomUUID()}`
   const session = await withRequestScope(() =>
-    desktopSessionService().issue({
+    sessionService().issue({
       email,
       providerExpiresAt: Date.now() + 60 * 60 * 1000,
       providerSessionId,
@@ -644,7 +657,7 @@ describe('authenticated portable export and import request path', () => {
         .where(eq(desktopSessions.sessionId, expired.sessionId))
       const revoked = await createPerson(source.db, 'AuthpathRevoked')
       await withRequestScope(() =>
-        desktopSessionService().revoke({
+        sessionService().revoke({
           credential: revoked.credential,
           sessionId: revoked.sessionId,
         })
@@ -931,7 +944,7 @@ describe('authenticated portable export and import request path', () => {
       await addWorkspaceMembership(source.db, workspaceId, departing.principal, 'member')
       expect((await exportCall(departing)).status).toBe(200)
       await withRequestScope(() =>
-        desktopSessionService().revoke({
+        sessionService().revoke({
           credential: departing.credential,
           sessionId: departing.sessionId,
         })
@@ -957,7 +970,7 @@ describe('authenticated portable export and import request path', () => {
       await addWorkspaceMembership(source.db, workspaceId, holder.principal, 'member')
       const held = await exportAs(holder)
       await withRequestScope(() =>
-        desktopSessionService().revoke({
+        sessionService().revoke({
           credential: holder.credential,
           sessionId: holder.sessionId,
         })
@@ -1171,7 +1184,7 @@ describe('authenticated portable export and import request path', () => {
       const url = urlForDatabase(destination.name)
       await againstDatabase(url, () =>
         withRequestScope(() =>
-          desktopSessionService().revoke({
+          sessionService().revoke({
             credential: destination.importer.credential,
             sessionId: destination.importer.sessionId,
           })

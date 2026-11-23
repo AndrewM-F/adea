@@ -8,6 +8,9 @@
 import { Cause, Context, Effect, Exit, Layer, Scope } from 'effect'
 
 import { runAfterResponse } from '../background-task'
+import type { ControlPlaneClient } from './control-plane-port'
+import type { RuntimeConfig } from './runtime-config'
+import type { RequestAuthority } from './request-authority'
 import type { WorkerBindings } from '../worker-bindings'
 
 /** The incoming request. Its `signal` interrupts the request's program. */
@@ -48,7 +51,14 @@ export class BackgroundWork extends Context.Service<
 >()('@adea/web/BackgroundWork') {}
 
 /** Every service `runRequest` provides. */
-export type RequestServices = RequestInfo | WorkerEnv | RequestResources | BackgroundWork
+export type RequestServices =
+  | RequestInfo
+  | WorkerEnv
+  | RequestResources
+  | BackgroundWork
+  | RequestAuthority
+  | ControlPlaneClient
+  | RuntimeConfig
 
 export function requestInfoLayer(request: Request): Layer.Layer<RequestInfo> {
   return Layer.succeed(RequestInfo, { request })

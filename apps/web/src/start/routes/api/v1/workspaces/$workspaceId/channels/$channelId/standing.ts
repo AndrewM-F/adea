@@ -2,11 +2,10 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { readGroupStandingModel } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runRequest } from '../../../../../../../../server/effect/boundary'
+import { runRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
   admitWorkspaceRoute,
@@ -51,7 +50,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

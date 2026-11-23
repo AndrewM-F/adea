@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
+import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   authorizeGroupChannelTurnNow,
   channels,
@@ -11,8 +12,6 @@ import {
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { and, eq } from 'drizzle-orm'
 
-import { applicationDatabase } from './database'
-
 type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
 
 export async function authorizeWorkspace(
@@ -20,6 +19,8 @@ export async function authorizeWorkspace(
   permission: WorkspacePermission,
   workspaceId: string | null,
   options: Readonly<{
+    /** The request's database (`RequestDatabase`). The caller provides it; there is no default. */
+    database: AgentHqDatabase
     includeArchived?: boolean
     /**
      * A membership this request already read for the same principal and
@@ -27,10 +28,9 @@ export async function authorizeWorkspace(
      * cost one lookup.
      */
     membership?: WorkspaceMembership
-  }> = {}
+  }>
 ) {
-  const database = applicationDatabase()
-  const { membership } = options
+  const { database, membership } = options
   return authorizeWorkspaceAction(
     { permission, principal, workspaceId },
     {
@@ -38,7 +38,9 @@ export async function authorizeWorkspace(
       findMembership: ({ principal: member, workspaceId: id }) =>
         membership !== undefined
           ? Promise.resolve(membership)
-          : findWorkspaceMembership(database, id, member, options),
+          : findWorkspaceMembership(database, id, member, {
+              includeArchived: options.includeArchived,
+            }),
     }
   )
 }
@@ -54,28 +56,29 @@ export async function authorizeWorkspace(
 export async function authorizeConversationWrite(
   principal: UserPrincipalRef,
   workspaceId: string,
-  target: Readonly<{ channelId: string } | { messageId: string }>
+  target: Readonly<{ channelId: string } | { messageId: string }>,
+  /** The request's database (`RequestDatabase`). The caller provides it; there is no default. */
+  database: AgentHqDatabase
 ): Promise<boolean> {
   // One membership read serves all three checks; they used to read it three times.
-  const membership = await findWorkspaceMembership(applicationDatabase(), workspaceId, principal)
+  const membership = await findWorkspaceMembership(database, workspaceId, principal)
   if (membership?.deletionPending) return false
   if (
-    (await authorizeWorkspace(principal, 'workspace.update', workspaceId, { membership })).allowed
+    (await authorizeWorkspace(principal, 'workspace.update', workspaceId, { database, membership }))
+      .allowed
   )
     return true
-  if (!(await authorizeWorkspace(principal, 'workspace.read', workspaceId, { membership })).allowed)
+  if (
+    !(await authorizeWorkspace(principal, 'workspace.read', workspaceId, { database, membership }))
+      .allowed
+  )
     return false
   if (
     'channelId' in target &&
-    (await isLiveGroupParticipant(principal, workspaceId, target.channelId))
+    (await isLiveGroupParticipant(principal, workspaceId, target.channelId, database))
   )
     return true
-  return isMembersProjectEditorForConversation(
-    applicationDatabase(),
-    workspaceId,
-    principal.userId,
-    target
-  )
+  return isMembersProjectEditorForConversation(database, workspaceId, principal.userId, target)
 }
 
 /**
@@ -88,9 +91,9 @@ export async function authorizeConversationWrite(
 async function isLiveGroupParticipant(
   principal: UserPrincipalRef,
   workspaceId: string,
-  channelId: string
+  channelId: string,
+  database: AgentHqDatabase
 ): Promise<boolean> {
-  const database = applicationDatabase()
   const [channel] = await database
     .select({ kind: channels.kind })
     .from(channels)

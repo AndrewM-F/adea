@@ -2,10 +2,13 @@ import 'server-only'
 import { MAX_RECENT_LEAD_TURNS } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from './database'
+import { provideRequestDatabase } from './database'
 import { isConversationUuid } from './conversation-request'
 import { runRequest } from './effect/boundary'
+import type { RequestAuthority } from './effect/request-authority'
+import { RequestDatabase } from './effect/database'
 import {
+  type WorkspaceRouteFailure,
   admitWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
   workspaceRouteCommandStep,
@@ -19,74 +22,83 @@ export type LeadTurnOperation = 'status' | 'latest' | 'recent'
  * Adea's record of a lead turn, a channel's latest, or a channel's most recent turns. The member's
  * machine runs the turn; its sessions drive it over the relay, so Adea itself never calls the machine.
  */
-export function handleLeadTurnRequest(
+export const handleLeadTurnRequestProgram = (
   request: Request,
   params: Readonly<{ workspaceId: string; intentId?: string; channelId?: string }>,
   operation: LeadTurnOperation
-): Promise<Response> {
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RequestDatabase> => {
   const pathIsValid =
     isConversationUuid(params.workspaceId) &&
     (operation === 'status'
       ? isConversationUuid(params.intentId)
       : isConversationUuid(params.channelId))
-  return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitWorkspaceRoute(
-        request,
-        'workspace.read',
-        params.workspaceId,
-        pathIsValid
-      )
-      const url = new URL(request.url)
-      const targetSessionId = url.searchParams.get('targetSessionId') ?? undefined
-      const limitParam = url.searchParams.get('limit')
-      const limit = limitParam === null ? MAX_RECENT_LEAD_TURNS : Number(limitParam)
-      const allowed =
-        operation === 'latest' ? 'targetSessionId' : operation === 'recent' ? 'limit' : ''
-      if (
-        [...url.searchParams.keys()].some((key) => key !== allowed) ||
-        (targetSessionId !== undefined &&
-          (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
-        (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
-        limit > MAX_RECENT_LEAD_TURNS
-      )
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      // No canonical body or query detail enters the public error: every failure of the product
-      // reads answers the same unavailable response, as the Promise handler always did.
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const service = createLeadTurnProduct(applicationDatabase())
-        const userId = resolution.principal.userId
-        if (operation === 'recent')
-          return workspaceJsonResponse(
-            {
-              leadTurns: await service.recent(params.workspaceId, params.channelId!, userId, limit),
-            },
-            resolution,
-            request,
-            { headers: { 'cache-control': 'private, no-store' } }
-          )
-        const payload = {
-          leadTurn:
-            operation === 'status'
-              ? await service.status({
-                  workspaceId: params.workspaceId,
-                  intentId: params.intentId!,
-                  userId,
-                })
-              : targetSessionId === undefined
-                ? await service.latest(params.workspaceId, params.channelId!, userId)
-                : await service.latestForTarget(
-                    params.workspaceId,
-                    params.channelId!,
-                    targetSessionId.trim(),
-                    userId
-                  ),
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
-        })
+  return Effect.gen(function* () {
+    const resolution = yield* admitWorkspaceRoute(
+      request,
+      'workspace.read',
+      params.workspaceId,
+      pathIsValid
+    )
+    const url = new URL(request.url)
+    const targetSessionId = url.searchParams.get('targetSessionId') ?? undefined
+    const limitParam = url.searchParams.get('limit')
+    const limit = limitParam === null ? MAX_RECENT_LEAD_TURNS : Number(limitParam)
+    const allowed =
+      operation === 'latest' ? 'targetSessionId' : operation === 'recent' ? 'limit' : ''
+    if (
+      [...url.searchParams.keys()].some((key) => key !== allowed) ||
+      (targetSessionId !== undefined &&
+        (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
+      (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
+      limit > MAX_RECENT_LEAD_TURNS
+    )
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    // No canonical body or query detail enters the public error: every failure of the product
+    // reads answers the same unavailable response, as the Promise handler always did.
+    const database = yield* (yield* RequestDatabase).client
+    return yield* workspaceRouteCommandStep(resolution, async () => {
+      const service = createLeadTurnProduct(database)
+      const userId = resolution.principal.userId
+      if (operation === 'recent')
+        return workspaceJsonResponse(
+          {
+            leadTurns: await service.recent(params.workspaceId, params.channelId!, userId, limit),
+          },
+          resolution,
+          request,
+          { headers: { 'cache-control': 'private, no-store' } }
+        )
+      const payload = {
+        leadTurn:
+          operation === 'status'
+            ? await service.status({
+                workspaceId: params.workspaceId,
+                intentId: params.intentId!,
+                userId,
+              })
+            : targetSessionId === undefined
+              ? await service.latest(params.workspaceId, params.channelId!, userId)
+              : await service.latestForTarget(
+                  params.workspaceId,
+                  params.channelId!,
+                  targetSessionId.trim(),
+                  userId
+                ),
+      }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
       })
-    }),
+    })
+  })
+}
+
+export function handleLeadTurnRequest(
+  request: Request,
+  params: Readonly<{ workspaceId: string; intentId?: string; channelId?: string }>,
+  operation: LeadTurnOperation
+): Promise<Response> {
+  return runRequest(
+    provideRequestDatabase(handleLeadTurnRequestProgram(request, params, operation)),
     {
       request,
       mapping: (error) =>

@@ -40,6 +40,7 @@ import {
 } from '@adea-ai/db'
 
 import { ciphertextOf, sealedBody, sealedMessage, textOf } from '../fixtures/sealed-body'
+import { familyProblems } from '../contracts/route-families-encoded'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -535,8 +536,9 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
       await connection.db.select().from(channels).where(eq(channels.id, channelId))
     ).toHaveLength(0)
     const group = await createGroup(f)
-    const version = ((await group.response.json()) as { channel: { version: number } }).channel
-      .version
+    const groupBody: unknown = await group.response.json()
+    expect(familyProblems('channel', groupBody)).toEqual([])
+    const version = (groupBody as { channel: { version: number } }).channel.version
     for (const body of [
       { audienceGrants: forged, enlistmentGrants: [], participants: [] },
       { audienceGrants: forged, selection: { agents: [], humans: [f.owner.userId] } },
@@ -581,7 +583,9 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
       }
     )
     expect(direct.status).toBe(201)
-    const directId = ((await direct.json()) as { channel: { id: string } }).channel.id
+    const directBody: unknown = await direct.json()
+    expect(familyProblems('channel', directBody)).toEqual([])
+    const directId = (directBody as { channel: { id: string } }).channel.id
     const { channelId: groupId } = await createGroup(f, { audience: [f.plain] })
     expect((await postText(f, groupId, f.owner, 'hello group')).status).toBe(201)
     const list = async (as: UserPrincipalRef) => {
@@ -597,8 +601,10 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     const kinds = async (as: UserPrincipalRef) => {
       const response = await list(as)
       expect(response.status).toBe(200)
-      const body = (await response.json()) as { id: string; kind: string }[]
-      return new Map(body.map((channel) => [channel.id, channel.kind]))
+      const body: unknown = await response.json()
+      expect(familyProblems('channelList', body)).toEqual([])
+      const listed = body as { id: string; kind: string }[]
+      return new Map(listed.map((channel) => [channel.id, channel.kind]))
     }
     // The owner's one list carries both kinds.
     const owner = await kinds(f.owner)

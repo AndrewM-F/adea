@@ -1,3 +1,6 @@
+import type { RuntimeEnvironment } from './effect/runtime-config'
+import { runtimeEnvironment } from './effect/runtime-config'
+
 /**
  * Optional account allowlist. When ADEA_ALLOWED_EMAILS is set to a
  * comma-separated list, only sessions for those email addresses may resolve a
@@ -14,19 +17,31 @@
  * read inside the functions makes dashboard edits take effect on the next
  * request without a redeploy.
  */
-function rawAllowlist(): string[] {
-  return (process.env.ADEA_ALLOWED_EMAILS ?? '')
+function rawAllowlist(environment: RuntimeEnvironment): string[] {
+  return (environment.ADEA_ALLOWED_EMAILS ?? '')
     .split(',')
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean)
 }
 
+/** The allowlist for an explicit environment: the callers that hold a RuntimeConfig pass theirs. */
+export function emailAllowlistConfiguredIn(environment: RuntimeEnvironment): boolean {
+  return rawAllowlist(environment).length > 0
+}
+
+export function isAllowedEmailIn(
+  email: string | null | undefined,
+  environment: RuntimeEnvironment
+): boolean {
+  if (!emailAllowlistConfiguredIn(environment)) return true
+  if (!email) return false
+  return rawAllowlist(environment).includes(email.trim().toLowerCase())
+}
+
 export function emailAllowlistConfigured(): boolean {
-  return rawAllowlist().length > 0
+  return emailAllowlistConfiguredIn(runtimeEnvironment())
 }
 
 export function isAllowedEmail(email: string | null | undefined): boolean {
-  if (!emailAllowlistConfigured()) return true
-  if (!email) return false
-  return rawAllowlist().includes(email.trim().toLowerCase())
+  return isAllowedEmailIn(email, runtimeEnvironment())
 }

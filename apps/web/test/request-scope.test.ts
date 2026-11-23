@@ -267,4 +267,65 @@ describe('request scope', () => {
       expect(closed).toBe(1)
     })
   })
+
+  describe('finalizers are the one close path (Effect Scope)', () => {
+    test('closers run in reverse registration order, each exactly once', async () => {
+      const order: string[] = []
+      const scope = openRequestScope()
+      scope.run(() => {
+        registerRequestCleanup(() => {
+          order.push('first')
+        })
+        registerRequestCleanup(() => {
+          order.push('second')
+        })
+        registerRequestCleanup(() => {
+          order.push('third')
+        })
+      })
+      await scope.end()
+      await scope.end()
+      expect(order).toEqual(['third', 'second', 'first'])
+    })
+
+    test('concurrent end() and release() close the scope once', async () => {
+      const scope = openRequestScope()
+      let closed = 0
+      scope.run(() =>
+        registerRequestCleanup(() => {
+          closed += 1
+        })
+      )
+      const release = scope.retain()
+      await scope.end()
+      await Promise.all([
+        Promise.resolve().then(release),
+        scope.end(),
+        scope.end(),
+        Promise.resolve().then(release),
+        scope.completion,
+      ])
+      expect(closed).toBe(1)
+    })
+
+    test('a rejecting closer does not stop the others, and end() still resolves', async () => {
+      const order: string[] = []
+      const scope = openRequestScope()
+      scope.run(() => {
+        registerRequestCleanup(() => {
+          order.push('a')
+        })
+        registerRequestCleanup(async () => {
+          order.push('b')
+          throw new Error('close failed')
+        })
+        registerRequestCleanup(() => {
+          order.push('c')
+        })
+      })
+      await expect(scope.end()).resolves.toBeUndefined()
+      await expect(scope.completion).resolves.toBeUndefined()
+      expect(order.toSorted()).toEqual(['a', 'b', 'c'])
+    })
+  })
 })

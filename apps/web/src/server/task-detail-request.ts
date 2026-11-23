@@ -1,0 +1,97 @@
+import type { ApiTaskUpdateInput } from '@adea-ai/api-client'
+import { getTaskForUser, updateTask } from '@adea-ai/db'
+import { Effect } from 'effect'
+
+import { provideRequestDatabase } from './database'
+import { RequestDatabase } from './effect/database'
+import {
+  type WorkspaceRouteFailure,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
+} from './effect/error-catalogue'
+import type { RequestServices } from './effect/services'
+import {
+  admitTaskRoute,
+  commandStep,
+  invalidTaskRequest,
+  isUuid,
+  readTaskCommand,
+} from './task-request'
+import { workspaceJsonResponse } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
+
+/** Task detail read and update, as Effect route programs (the route runs them through the boundary). */
+type Context = { params: { taskId: string; workspaceId: string } }
+export function taskDetailProgram(
+  request: Request,
+  { params }: Context
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestServices> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const { taskId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitTaskRoute(request, 'workspace.read', workspaceId)
+      const database = yield* RequestDatabase
+      const task = yield* database.use((db) =>
+        getTaskForUser(db, workspaceId, taskId, resolution.principal)
+      )
+      if (!task) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      return workspaceJsonResponse({ task }, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    })
+  )
+}
+
+export function taskUpdateProgram(
+  request: Request,
+  { params }: Context
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestServices> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const { taskId, workspaceId } = yield* Effect.promise(async () => params)
+      const database = yield* RequestDatabase
+      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+      const command = readTaskCommand(request, true)
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      const input = body as ApiTaskUpdateInput
+      const priorities = ['low', 'normal', 'high', 'urgent']
+      const kinds = ['bug', 'feature', 'chore']
+      if (
+        !command ||
+        !input ||
+        !Object.keys(input).length ||
+        (input.title !== undefined &&
+          (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 200)) ||
+        (input.objective !== undefined &&
+          (typeof input.objective !== 'string' ||
+            !input.objective.trim() ||
+            input.objective.length > 20_000)) ||
+        (input.objectiveContentRefId !== undefined && !isUuid(input.objectiveContentRefId)) ||
+        (input.objective !== undefined && input.objectiveContentRefId !== undefined) ||
+        (input.priority !== undefined && !priorities.includes(input.priority)) ||
+        (input.kind !== undefined && !kinds.includes(input.kind)) ||
+        (input.controlPlaneExecutionRef !== undefined &&
+          input.controlPlaneExecutionRef !== null &&
+          (typeof input.controlPlaneExecutionRef !== 'string' ||
+            !input.controlPlaneExecutionRef.trim() ||
+            input.controlPlaneExecutionRef.length > 256)) ||
+        (input.controlPlaneWorkflowRef !== undefined &&
+          input.controlPlaneWorkflowRef !== null &&
+          (typeof input.controlPlaneWorkflowRef !== 'string' ||
+            !input.controlPlaneWorkflowRef.trim() ||
+            input.controlPlaneWorkflowRef.length > 256))
+      )
+        return yield* invalidTaskRequest
+      const db = yield* database.client
+      const task = yield* commandStep(resolution, () =>
+        updateTask(db, workspaceId, taskId, resolution.principal, input, command)
+      )
+      return yield* commandStep(resolution, () =>
+        workspaceJsonResponse({ task }, resolution, request)
+      )
+    })
+  )
+}

@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import type { ApiChannelResponse } from '@adea-ai/api-client'
 import {
   convertDirectConversationToGroup,
@@ -7,7 +6,7 @@ import {
   setChannelParticipants,
   setGroupChannelParticipantsFromSelection,
 } from '@adea-ai/db'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import {
   parseConversationParticipant,
@@ -17,7 +16,7 @@ import {
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
   admitWorkspaceRoute,
@@ -30,11 +29,11 @@ function post(
   request: Request,
   { params }: { params: { channelId: string; workspaceId: string } }
 ) {
-  // The instant a group change is stamped with, read once for the request.
-  const issuedAt = new Date().toISOString()
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
+        // The instant a group change is stamped with, read once for the request from the Effect clock.
+        const issuedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
         const { channelId, workspaceId } = yield* Effect.promise(async () => params)
         const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
         const database = yield* RequestDatabase
@@ -126,7 +125,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

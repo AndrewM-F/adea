@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiReadStateResponse } from '@adea-ai/api-client'
 import { listReadStateForUser, markAllChannelsRead } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -7,15 +6,19 @@ import { Effect } from 'effect'
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
+import {
+  runRequest,
+  runWriteRequest,
+  runPromiseRequest,
+} from '../../../../../../server/effect/boundary'
 import {
   admitReadStateRoute,
-  ReadStateInvalidRequest,
   readStateCommandStep,
   readStateRouteMapping,
 } from '../../../../../../server/read-state-request'
 import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
+import { WorkspaceRouteInvalidRequest } from '../../../../../../server/effect/error-catalogue'
 
 type Context = { params: { workspaceId: string } }
 
@@ -50,7 +53,7 @@ function post(request: Request, { params }: Context) {
         const resolution = yield* admitReadStateRoute(request, 'workspace.update', workspaceId)
         const body = yield* Effect.tryPromise({
           try: () => readJsonRequest(request),
-          catch: () => new ReadStateInvalidRequest(),
+          catch: () => new WorkspaceRouteInvalidRequest(),
         })
         if (
           !body ||
@@ -59,7 +62,7 @@ function post(request: Request, { params }: Context) {
           Object.keys(body).length !== 1 ||
           (body as Record<string, unknown>).action !== 'read_all'
         )
-          return yield* Effect.fail(new ReadStateInvalidRequest())
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
         return yield* readStateCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
@@ -76,8 +79,8 @@ function post(request: Request, { params }: Context) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/read-state')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

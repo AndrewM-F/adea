@@ -43,7 +43,8 @@ type ArtifactReferenceRequestInput = Readonly<{
 export type ArtifactReferenceAuthorizer = (
   principal: UserPrincipalRef,
   permission: 'workspace.read',
-  workspaceId: string
+  workspaceId: string,
+  options: Readonly<{ database: AgentHqDatabase }>
 ) => Promise<{ allowed: boolean }>
 
 function parseTarget(value: unknown, audienceWorkspaceId?: string): ArtifactReferenceTarget | null {
@@ -152,7 +153,7 @@ export async function publishArtifactReferenceResponse(
   // never be announced through this workspace's access.
   if (input.target.sourceWorkspaceId !== workspaceId)
     return workspaceInvalidRequestResponse(request)
-  if (!(await authorize(caller.principal, 'workspace.read', workspaceId)).allowed)
+  if (!(await authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
     return workspaceUnavailableResponse(request)
   const result = await publishArtifactReference(database, input, caller.principal)
   if (!result.decision.ok)
@@ -185,7 +186,7 @@ export async function retrieveArtifactReferenceResponse(
 ): Promise<Response> {
   const input = parseArtifactReferenceQuery(request.url, workspaceId)
   if (!input) return workspaceInvalidRequestResponse(request)
-  if (!(await authorize(caller.principal, 'workspace.read', workspaceId)).allowed)
+  if (!(await authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
     return workspaceUnavailableResponse(request)
   const result = await retrieveArtifactReference(database, {
     grant: input.grant,

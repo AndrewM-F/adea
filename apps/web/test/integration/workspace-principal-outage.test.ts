@@ -38,7 +38,6 @@ const actualDb = await import('@adea-ai/db')
 const actualAuthServer = await import('@adea-ai/auth/server')
 
 mock.module('../../src/server/database', () => ({
-  applicationDatabase: () => ({}),
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(
       program,
@@ -89,8 +88,9 @@ const tasksRoute =
   (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/tasks')) as {
     Route: { options: { server: { handlers: Record<string, Handler> } } }
   }
-const { resolveWorkspacePrincipal, WorkspacePrincipalUnavailableError } =
-  await import('../../src/server/workspace-principal')
+const { WorkspacePrincipalUnavailableError } = await import('../../src/server/workspace-principal')
+const { resolveWorkspacePrincipalAtEdge: resolveWorkspacePrincipal } =
+  await import('../../src/server/workspace-principal-edge')
 
 function desktopRequest(sessionId = SESSION_ID) {
   return new Request(`https://octy.ink/api/v1/workspaces/${WORKSPACE_ID}/tasks`, {
@@ -102,6 +102,9 @@ function desktopRequest(sessionId = SESSION_ID) {
     },
   })
 }
+
+// The edge takes the request's database and environment; the database is mocked below the resolver.
+const edgePorts = () => ({ database: {} as never, environment: process.env })
 
 const listTasks = (request: Request) =>
   tasksRoute.Route.options.server.handlers.GET!({ request, params: { workspaceId: WORKSPACE_ID } })
@@ -123,12 +126,12 @@ describe('desktop workspace calls during a session store outage', () => {
       401
     )
     const untrusted = new Request(desktopRequest(), { headers: { origin: 'https://evil.example' } })
-    expect(await resolveWorkspacePrincipal(untrusted)).toBeNull()
+    expect(await resolveWorkspacePrincipal(untrusted, edgePorts())).toBeNull()
   })
 
   test('a store that cannot answer is 503, not 401, and keeps its cause out of the body', async () => {
     storeOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
-    const error = await resolveWorkspacePrincipal(desktopRequest()).catch(
+    const error = await resolveWorkspacePrincipal(desktopRequest(), edgePorts()).catch(
       (caught: unknown) => caught
     )
     expect(error).toBeInstanceOf(WorkspacePrincipalUnavailableError)
@@ -165,7 +168,7 @@ describe('account session failures inside principal resolution', () => {
   test('a failing account session read falls through to the temporary guest', async () => {
     accountOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
     temporaryGuest = { kind: 'user', userId: 'guest-user' }
-    const resolution = await resolveWorkspacePrincipal(accountRequest())
+    const resolution = await resolveWorkspacePrincipal(accountRequest(), edgePorts())
     expect(resolution).toMatchObject({
       clearTemporaryCredential: false,
       principal: { kind: 'user', userId: 'guest-user' },
@@ -179,7 +182,7 @@ describe('account session failures inside principal resolution', () => {
   test('a failing temporary claim for a valid account is swallowed and the account principal wins', async () => {
     accountSignedIn = true
     claimOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
-    const resolution = await resolveWorkspacePrincipal(accountRequest())
+    const resolution = await resolveWorkspacePrincipal(accountRequest(), edgePorts())
     expect(resolution).toMatchObject({
       clearTemporaryCredential: true,
       email: 'owner@example.test',

@@ -5,6 +5,10 @@
 // module whenever a test is not running; the route modules, the desktop guard, the body readers and
 // the response helpers are the real ones.
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
+import type { AgentHqDatabase } from '@adea-ai/db'
+import { requestDatabaseLayer } from '../src/server/effect/database'
+import { familyProblems } from './contracts/route-families-encoded'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -12,6 +16,19 @@ const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const INSTALLATION_ID = 'ins_0123456789abcdef0123456789'
 const DIGEST = `sha256:${'a'.repeat(64)}`
 const RELEASE = `release:${'b'.repeat(64)}`
+// One installation as the Control Plane reports it (ApiMarketplaceInstallation in api-client).
+const WIRE_INSTALLATION = {
+  canonicalContentDigest: DIGEST,
+  catalogId: 'catalog_1',
+  installationId: INSTALLATION_ID,
+  installedAt: '2026-01-01T00:00:00.000Z',
+  installedBy: 'user_1',
+  pluginId: 'plugin:acme:tool',
+  releaseId: RELEASE,
+  requestedHarness: 'pi',
+  state: 'installed',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
 
 mock.module('server-only', () => ({}))
 // The stub carries every export a route module or its imports read, so a module cached under it
@@ -47,9 +64,17 @@ mock.module('@adea-ai/db', () => ({
 
 const DATABASE = { label: 'application-database' }
 const actualDatabase = await import('../src/server/database')
+const realDatabase = { ...actualDatabase }
 mock.module('../src/server/database', () => ({
   ...actualDatabase,
-  applicationDatabase: () => (fake ? DATABASE : actualDatabase.applicationDatabase()),
+  // The request database is the same fake while a fake is installed (adea#286 RequestDatabase).
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    fake
+      ? Effect.provide(
+          program,
+          requestDatabaseLayer(() => DATABASE as unknown as AgentHqDatabase)
+        )
+      : realDatabase.provideRequestDatabase(program),
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
@@ -125,18 +150,33 @@ mock.module('../src/server/marketplace-proxy', () => ({
     actualProxy.proxyMarketplaceInstallations,
     { installations: [] }
   ),
+  // The Control Plane install answer, in the shape ApiMarketplaceInstallResponse names.
   proxyMarketplaceInstall: seam('proxyMarketplaceInstall', actualProxy.proxyMarketplaceInstall, {
+    canonicalContentDigest: DIGEST,
     installationId: INSTALLATION_ID,
+    pluginId: 'plugin:acme:tool',
+    releaseId: RELEASE,
+    requiredConnectors: [],
+    requiredCredentials: [],
+    state: 'installed',
   }),
   proxyMarketplaceInstallationGet: seam(
     'proxyMarketplaceInstallationGet',
     actualProxy.proxyMarketplaceInstallationGet,
-    { installationId: INSTALLATION_ID }
+    { installation: WIRE_INSTALLATION }
   ),
   proxyMarketplaceUninstall: seam(
     'proxyMarketplaceUninstall',
     actualProxy.proxyMarketplaceUninstall,
-    { uninstalled: true }
+    {
+      installation: {
+        ...WIRE_INSTALLATION,
+        state: 'uninstalled',
+        uninstalledAt: '2026-01-02T00:00:00.000Z',
+        uninstalledBy: 'user_1',
+      },
+      replayed: false,
+    }
   ),
 }))
 
@@ -362,7 +402,9 @@ describe('marketplace install route', () => {
       request: send(path, { body: installBody }),
       params: {},
     })
-    expect(await snapshot(response)).toMatchObject({
+    const shot = await snapshot(response)
+    expect(familyProblems('marketplaceInstall', shot.body)).toEqual([])
+    expect(shot).toMatchObject({
       body: { installationId: INSTALLATION_ID },
       cacheControl: 'no-store',
       status: 200,
@@ -498,6 +540,10 @@ describe('marketplace installation get and uninstall routes', () => {
       })
       expect(response.status).toBe(200)
       expect(response.headers.get('cache-control')).toBe('no-store')
+      const wire: unknown = await response.clone().json()
+      expect(
+        familyProblems(name === 'get' ? 'marketplaceInstallation' : 'marketplaceUninstall', wire)
+      ).toEqual([])
       expect(f.calls).toEqual([
         'resolveWorkspacePrincipal:temporary',
         `authorizeWorkspace:${permission}:${WORKSPACE_ID}`,

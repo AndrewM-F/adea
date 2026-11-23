@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "cloudflare-env.d.ts",
+    "test/contracts/*.ts",
+    "test/route-program-types.test.ts",
+    "test/encoded-*-contract.test.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}

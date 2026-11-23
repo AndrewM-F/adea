@@ -4,15 +4,14 @@ import { Effect } from 'effect'
 
 mock.module('cloudflare:workers', () => ({ WorkerEntrypoint: Object }))
 mock.module('../src/server/database', () => ({
-  applicationDatabase: () => ({}),
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(
       program,
       requestDatabaseLayer(() => ({}))
     ),
 }))
-mock.module('../src/server/request-scope', () => ({
-  withRequestScope: (run: () => unknown) => run(),
+mock.module('../src/server/effect/boundary', () => ({
+  runRequestStep: (run: () => unknown) => run(),
 }))
 mock.module('../src/server/worker-bindings', () => ({
   captureWorkerBindings: () => undefined,

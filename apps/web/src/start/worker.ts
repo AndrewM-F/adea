@@ -1,19 +1,23 @@
 import { env, waitUntil } from 'cloudflare:workers'
 import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
+import { Effect } from 'effect'
 
 import { readRuntimeNodeServiceTrust } from '@adea-ai/db'
 import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 
 import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
-import { applicationDatabase } from '../server/database'
+import { provideRequestDatabase } from '../server/database'
 import { readRemoteEntryAccess, readWorkspaceEntryAccess } from '../server/workspace-entry-access'
+import { productionEntryAccessDependencies } from '../server/workspace-principal-edge'
 import {
   captureWorkerBindings,
   hydrateSecretStoreBindings,
   workerBindings,
 } from '../server/worker-bindings'
-import { withRequestScope } from '../server/request-scope'
+import { requestDatabaseOpener } from '../server/effect/database'
+import { runtimeEnvironment } from '../server/effect/runtime-config'
+import { runRequestStep, runWriteRequest } from '../server/effect/boundary'
 import { runWithGateRequest } from '../server/gate-request-context'
 import {
   documentGate,
@@ -46,7 +50,7 @@ export default createServerEntry({
     // Post-response work (Control Plane project-state initialization) keeps
     // the isolate alive through the runtime's own `waitUntil`.
     captureWaitUntil(waitUntil)
-    // Secrets Store bindings resolve lazily and must land on `process.env`
+    // Secrets Store bindings resolve lazily and must land on the process environment
     // before the gate, the auth boundary, or the marketplace proxy read
     // their values; warm resolved values are reused for at most 30 seconds.
     // Text vars and worker secrets are already strings.
@@ -57,11 +61,20 @@ export default createServerEntry({
     // request would otherwise evaluate at isolate startup; it loads on the first relay connect.
     if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH) {
       const { handlePiDeviceRelayConnect } = await import('../server/pi-device-relay-connect')
-      return withRequestScope(() =>
-        handlePiDeviceRelayConnect(request, {
-          namespace: workerBindings()?.PI_DEVICE_RELAY,
-          readTrust: (keyId) => readRuntimeNodeServiceTrust(applicationDatabase(), keyId),
-        })
+      // The trust read uses the request's database service, opened on the first read.
+      return runWriteRequest(
+        provideRequestDatabase(
+          Effect.gen(function* () {
+            const openDatabase = yield* requestDatabaseOpener
+            return yield* Effect.promise(() =>
+              handlePiDeviceRelayConnect(request, {
+                namespace: workerBindings()?.PI_DEVICE_RELAY,
+                readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
+              })
+            )
+          })
+        ),
+        { request, mapping: (error: never): Response => error }
       )
     }
     try {
@@ -81,8 +94,10 @@ export default createServerEntry({
         // reads the session through its own request-bound context and returns
         // any refreshed session cookie for this response.
         const gate = await runWithGateRequest(stripped, () =>
-          withRequestScope(() =>
-            gated === 'workspace' ? readWorkspaceEntryAccess() : readRemoteEntryAccess()
+          runRequestStep(() =>
+            gated === 'workspace'
+              ? readWorkspaceEntryAccess(productionEntryAccessDependencies(runtimeEnvironment()))
+              : readRemoteEntryAccess(productionEntryAccessDependencies(runtimeEnvironment()))
           )
         )
         gateCookies = gate.cookies

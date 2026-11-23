@@ -1,3 +1,4 @@
+import { Effect } from 'effect'
 // Route → PostgreSQL flows for optional-workspace archive (M11.04, #1175).
 //
 // The archive route handler runs the production shared management composition with an isolated test
@@ -32,6 +33,7 @@ import { applicationManagementOperations } from '../../src/server/management-com
 import { workspaceArchivePost } from '../../src/server/workspace-archive-handler'
 import { workspaceArchivedGet } from '../../src/server/workspace-archived-handler'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { familyProblems } from '../contracts/route-families-encoded'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -70,7 +72,7 @@ describe.skipIf(!connectionUrl)('workspace archive route flow (#1175)', () => {
   /** The caller and test DB are injected; the real application composition performs the archive. */
   function dependencies(caller: UserPrincipalRef) {
     return {
-      operations: () =>
+      operations: Effect.succeed(
         applicationManagementOperations({
           database: () => connection.db,
           authorize: async ({ permission, principal: actor, workspaceId }) =>
@@ -84,7 +86,8 @@ describe.skipIf(!connectionUrl)('workspace archive route flow (#1175)', () => {
                 }
               )
             ).allowed,
-        }),
+        })
+      ),
       resolvePrincipal: async (): Promise<WorkspacePrincipalResolution> => ({
         clearTemporaryCredential: false,
         principal: caller,
@@ -232,20 +235,6 @@ describe.skipIf(!connectionUrl)('workspace archive route flow (#1175)', () => {
     await addWorkspaceMembership(connection.db, workspace.id, member, 'member')
     await workspaceArchivePost(archiveRequest(workspace.id), workspace.id, dependencies(owner))
 
-    const listed = async (caller: UserPrincipalRef) => {
-      const response = await workspaceArchivedGet(listArchivedRequest(), {
-        database: () => connection.db,
-        resolvePrincipal: async () => ({
-          clearTemporaryCredential: false,
-          principal: caller,
-          sessionRotated: false,
-          temporary: true,
-        }),
-      })
-      expect(response.status).toBe(200)
-      expect(response.headers.get('cache-control')).toBe('no-store')
-      return ((await response.json()) as { workspaces: { id: string; name: string }[] }).workspaces
-    }
     const ownerRows = await listed(owner)
     expect(ownerRows.map((row) => row.id)).toEqual([workspace.id])
     expect(ownerRows[0]?.name).toBe('Listed archive target')
@@ -255,3 +244,19 @@ describe.skipIf(!connectionUrl)('workspace archive route flow (#1175)', () => {
     expect(await listed(owner)).toEqual([])
   })
 })
+
+const listed = async (caller: UserPrincipalRef) => {
+  const response = await workspaceArchivedGet(listArchivedRequest(), {
+    resolvePrincipal: async () => ({
+      clearTemporaryCredential: false,
+      principal: caller,
+      sessionRotated: false,
+      temporary: true,
+    }),
+  })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  const body: unknown = await response.json()
+  expect(familyProblems('archivedWorkspaces', body)).toEqual([])
+  return (body as { workspaces: { id: string; name: string }[] }).workspaces
+}

@@ -9,7 +9,7 @@ import { isAgentProfilePin } from './agent-profile-request'
  */
 export function withAgentProfileAvailability(
   agents: readonly AgentSummary[],
-  now: number = Date.now()
+  now: number
 ): AgentSummary[] {
   const checkedAt = new Date(now).toISOString()
   return agents.map((agent) => {

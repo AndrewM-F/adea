@@ -437,6 +437,25 @@ describe.skipIf(!connectionUrl)('group grant routes (#1178)', () => {
     expect(await texts(f, channelId, f.late)).toEqual(['earlier', 'after join'])
   })
 
+  test('a repeated identical share is one grant row: a duplicate delivery never double-writes it', async () => {
+    const f = await setupFixture()
+    const { channelId, version } = await createGroup(f, [f.owner])
+    await setRoster(f, channelId, version, [f.owner, f.late])
+    const body = {
+      expiresInMs: null,
+      participant: userRef(f.late),
+      scope: 'earlier_history',
+    }
+    expect((await share(f, channelId, f.owner, body)).status).toBe(200)
+    expect((await share(f, channelId, f.owner, body)).status).toBe(200)
+
+    const rows = await connection.db
+      .select()
+      .from(groupSharingGrants)
+      .where(eq(groupSharingGrants.grantId, `sharing:earlier_history:user:${f.late.userId}`))
+    expect(rows).toHaveLength(1)
+  })
+
   test('a share cannot be pre-staged for a non-member, and does not survive removal and readmission', async () => {
     const f = await setupFixture()
     const { channelId, version } = await createGroup(f, [f.owner])

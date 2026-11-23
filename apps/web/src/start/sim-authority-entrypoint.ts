@@ -1,8 +1,11 @@
 import { WorkerEntrypoint } from 'cloudflare:workers'
 
 import { createSimAuthority, type SimAuthority } from '../server/sim-authority'
-import { applicationDatabase } from '../server/database'
-import { withRequestScope } from '../server/request-scope'
+import { Effect } from 'effect'
+
+import { provideRequestDatabase } from '../server/database'
+import { requestDatabaseClient } from '../server/effect/database'
+import { runRequestStep } from '../server/effect/boundary'
 import { captureWorkerBindings, hydrateSecretStoreBindings } from '../server/worker-bindings'
 
 /**
@@ -15,9 +18,11 @@ export class SimAuthorityEntrypoint extends WorkerEntrypoint {
   async #call<T>(work: (authority: SimAuthority) => Promise<T>): Promise<T> {
     captureWorkerBindings(this.env)
     await hydrateSecretStoreBindings(this.env)
-    return withRequestScope(async () => {
+    return runRequestStep(async () => {
       const adapters = await import('@adea-ai/db')
-      return work(createSimAuthority(applicationDatabase(), adapters))
+      // The authority reads the request's client through RequestDatabase (adea#286).
+      const database = await Effect.runPromise(provideRequestDatabase(requestDatabaseClient))
+      return work(createSimAuthority(database, adapters))
     })
   }
 

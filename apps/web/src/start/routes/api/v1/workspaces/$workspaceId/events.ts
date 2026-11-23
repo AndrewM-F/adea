@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { Effect } from 'effect'
 import {
   classifyWorkspaceEventsForUser,
   listWorkspaceEventsAfter,
@@ -10,7 +11,9 @@ import {
 } from '@adea-ai/db'
 
 import { keepAliveUntil } from '../../../../../../server/background-task'
-import { applicationDatabase } from '../../../../../../server/database'
+import { provideRequestDatabase } from '../../../../../../server/database'
+import { requestDatabaseClient } from '../../../../../../server/effect/database'
+import { runtimeEnvironment } from '../../../../../../server/effect/runtime-config'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
@@ -26,7 +29,7 @@ import {
   type RequestScope,
 } from '../../../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
+import { resolveWorkspacePrincipalAtEdge } from '../../../../../../server/workspace-principal-edge'
 import {
   workspaceInvalidRequestResponse,
   workspaceUnavailableResponse,
@@ -89,7 +92,13 @@ async function get(
   if (rejected) return rejected
 
   const { workspaceId } = await params
-  const resolution = await resolveWorkspacePrincipal(request)
+  // The stream's client comes from the request database service (adea#286). The stream itself
+  // is not an Effect program: it keeps its ReadableStream lifetime, so the client is read here once.
+  const database = await Effect.runPromise(provideRequestDatabase(requestDatabaseClient))
+  const resolution = await resolveWorkspacePrincipalAtEdge(request, {
+    database,
+    environment: runtimeEnvironment(),
+  })
   if (!resolution) return workspaceUnavailableResponse(request, 401)
 
   // The stream is its own surface: it authorizes with the catalog's
@@ -97,7 +106,8 @@ async function get(
   const authorization = await authorizeWorkspace(
     resolution.principal,
     'workspace.events.read',
-    workspaceId
+    workspaceId,
+    { database }
   )
   // Unauthorized and unknown workspaces answer identically, so a subscriber
   // cannot probe for another workspace's existence.
@@ -114,7 +124,6 @@ async function get(
 
   const url = new URL(request.url)
   const presentedCursor = url.searchParams.get('cursor') ?? request.headers.get('last-event-id')
-  const database = applicationDatabase()
 
   let requestedSequence: number | null = null
   let cursorRejection: ResyncReason | null = null
@@ -337,12 +346,17 @@ async function get(
         // appended after it is delivered.
         if (Date.now() - lastReauthorize >= STREAM_REAUTHORIZE_MS) {
           lastReauthorize = Date.now()
-          const current = await resolveWorkspacePrincipal(request)
+          const current = await resolveWorkspacePrincipalAtEdge(request, {
+            database,
+            environment: runtimeEnvironment(),
+          })
           // A subscriber that left while the principal resolved gets no
           // further database work on its behalf.
           if (stopped()) break
           const recheck = current
-            ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId)
+            ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId, {
+                database,
+              })
             : { allowed: false }
           if (stopped()) break
           const outcome = revalidationOutcome(

@@ -52,11 +52,26 @@ export function mintControlPlaneIdentifier(
   return `${prefix}_${timePart}${randomPart}`
 }
 
+declare const controlPlaneIdBrand: unique symbol
+
+/**
+ * Control Plane identifiers are branded so that a `wsp_` or `prj_` value cannot be passed where an
+ * Adea identifier (`@adea-ai/types` `WorkspaceId`, `ProjectId`) is expected, and the reverse. A
+ * brand exists only at the type level: the stored and wire values stay plain strings, and each
+ * brand is applied only where a value has passed {@link isControlPlaneIdentifier}.
+ */
+export type ControlPlaneWorkspaceId = string & {
+  readonly [controlPlaneIdBrand]: 'ControlPlaneWorkspaceId'
+}
+export type ControlPlaneProjectId = string & {
+  readonly [controlPlaneIdBrand]: 'ControlPlaneProjectId'
+}
+
 export type ControlPlaneScopeIds = Readonly<{
   /** The mapped `wsp_` identifier. */
-  workspaceId: string
+  workspaceId: ControlPlaneWorkspaceId
   /** The mapped `prj_` identifier when a project was requested. */
-  projectId?: string
+  projectId?: ControlPlaneProjectId
 }>
 
 /**
@@ -81,8 +96,8 @@ export async function controlPlaneScopeIds(
     )
     .limit(1)
   if (!workspace || !isControlPlaneIdentifier('wsp', workspace.controlPlaneWorkspaceId)) return null
-  if (input.projectId === undefined)
-    return Object.freeze({ workspaceId: workspace.controlPlaneWorkspaceId })
+  const workspaceId = workspace.controlPlaneWorkspaceId as ControlPlaneWorkspaceId
+  if (input.projectId === undefined) return Object.freeze({ workspaceId })
   const [project] = await database
     .select({ controlPlaneProjectId: projects.controlPlaneProjectId })
     .from(projects)
@@ -96,8 +111,8 @@ export async function controlPlaneScopeIds(
     .limit(1)
   if (!project || !isControlPlaneIdentifier('prj', project.controlPlaneProjectId)) return null
   return Object.freeze({
-    projectId: project.controlPlaneProjectId,
-    workspaceId: workspace.controlPlaneWorkspaceId,
+    projectId: project.controlPlaneProjectId as ControlPlaneProjectId,
+    workspaceId,
   })
 }
 

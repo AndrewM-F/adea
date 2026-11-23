@@ -1,3 +1,4 @@
+import { routeFailureResponse } from '../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { registerArtifactReferenceGrant } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -5,7 +6,7 @@ import { Effect } from 'effect'
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../server/effect/boundary'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../server/effect/boundary'
 import {
   authorizeWorkspaceRoute,
   guardWorkspaceRoute,
@@ -13,7 +14,6 @@ import {
   type WorkspaceRouteFailure,
   WorkspaceRouteInvalidRequest,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
 } from '../../../../../../server/effect/workspace-route'
 import {
   artifactGrantErrorResponse,
@@ -21,7 +21,6 @@ import {
   parseArtifactGrantRegistration,
   readArtifactGrantBody,
 } from '../../../../../../server/artifact-grant-request'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import { isUuid } from '../../../../../../server/sharing-request'
 import {
   workspaceInvalidRequestResponse,
@@ -77,7 +76,7 @@ function post(request: Request, workspaceId: string) {
 
 function artifactGrantRouteMapping(request: Request) {
   return (error: WorkspaceRouteFailure): Response =>
-    workspaceRouteResponse(error, request, (cause, resolution) =>
+    routeFailureResponse(error, request, (cause, resolution) =>
       artifactGrantErrorResponse(cause, resolution, request)
     )
 }
@@ -87,7 +86,7 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/artifact-g
     handlers: {
       POST: ({ request, params }) =>
         params?.workspaceId
-          ? withRequestScope(() => post(request, params.workspaceId))
+          ? runPromiseRequest(request, () => post(request, params.workspaceId))
           : workspaceInvalidRequestResponse(request),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },

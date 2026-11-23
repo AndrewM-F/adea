@@ -3,7 +3,7 @@
 // request boundary (adea#286). The DB store calls, the management operations and the principal and
 // authorization seams are replaced; the route modules, the request scope, the desktop guard and the
 // response helpers are the real ones.
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { Effect } from 'effect'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import { requestDatabaseLayer } from '../src/server/effect/database'
@@ -131,7 +131,6 @@ const mockApplicationDatabase = () => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: mockApplicationDatabase,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(
       program,
@@ -217,10 +216,12 @@ mock.module('../src/server/management-composition', () => ({
 
 const actualProjectState = await import('../src/server/control-plane-project-state')
 const projectStateCalls: unknown[] = []
+let projectStateFailure: Error | null = null
 mock.module('../src/server/control-plane-project-state', () => ({
   ...actualProjectState,
   initializeControlPlaneProjectState: async (scope: unknown) => {
     projectStateCalls.push(scope)
+    if (projectStateFailure) throw projectStateFailure
   },
 }))
 
@@ -303,6 +304,7 @@ const conflict = {
 beforeEach(() => {
   calls.length = 0
   projectStateCalls.length = 0
+  projectStateFailure = null
 })
 
 describe('projects list and create', () => {
@@ -380,6 +382,34 @@ describe('projects list and create', () => {
     })
     await Promise.resolve()
     expect(projectStateCalls.length).toBe(1)
+  })
+
+  test('POST logs a failed project-state initialization as a background failure, never silently', async () => {
+    projectStateFailure = new Error('control plane unreachable')
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const response = await projectsRoute.POST!({
+        request: send('POST', projectsPath, {
+          body: { iconKey: 'rocket', name: 'Atlas' },
+        }),
+        params,
+      })
+      expect(response.status).toBe(201)
+      // The background step runs after the response; give it a few turns to settle.
+      for (let turn = 0; turn < 20 && errors.mock.calls.length === 0; turn += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      const logged = errors.mock.calls.map((args) => String(args[0]))
+      expect(
+        logged.some(
+          (line) =>
+            line.includes('"event":"background_task_failure"') &&
+            line.includes('"task":"control-plane-project-state"')
+        )
+      ).toBe(true)
+    } finally {
+      errors.mockRestore()
+    }
   })
 
   test('POST rethrows a null body as a defect, as the handler always did', async () => {

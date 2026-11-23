@@ -1,0 +1,263 @@
+// Route -> PostgreSQL checks of the response bodies the client decodes (adea#286 R1, R2; adea#287 A2, D6).
+//
+// Coverage class: real route modules and handlers, real @adea-ai/db readers and writers, a real
+// database. Two seams are injected, as in route-statements.test.ts:
+//   - `@tanstack/solid-router` is replaced with an identity `createFileRoute`.
+//   - `resolveWorkspacePrincipal` reads the caller from an `x-test-user-id` header, and the
+//     application database is the test database. Session resolution is covered elsewhere.
+// Each response body is parsed with the encoded family contract (`test/contracts/route-families-encoded.ts`).
+//
+// Lane: bun test --conditions=react-server apps/web/test/integration/route-family-live.test.ts
+// (DATABASE_URL). Skipped without a database.
+
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { Effect } from 'effect'
+
+import {
+  archiveWorkspace,
+  createAgent,
+  createDatabase,
+  createProject,
+  createTask,
+  createTemporaryUserSession,
+  createWorkspaceWithOwner,
+  ensureWorkspaceLead,
+  type DatabaseConnection,
+  type UserPrincipalRef,
+} from '@adea-ai/db'
+
+import { requestDatabaseLayer } from '../../src/server/effect/database'
+import { familyProblems } from '../contracts/route-families-encoded'
+
+const connectionUrl = process.env.DATABASE_URL
+const CHECKSUM = 'a'.repeat(64)
+
+let connection: DatabaseConnection | undefined
+
+mock.module('@tanstack/solid-router', () => ({
+  createFileRoute: () => (options: unknown) => options,
+}))
+mock.module('../../src/server/workspace-principal', () => ({
+  resolveWorkspacePrincipal: async (request: Request) => {
+    const userId = request.headers.get('x-test-user-id')
+    if (!userId) return null
+    return {
+      clearTemporaryCredential: false,
+      email: request.headers.get('x-test-email') ?? undefined,
+      principal: { kind: 'user' as const, userId },
+      sessionRotated: false,
+      temporary: request.headers.get('x-test-signed-in') !== '1',
+    }
+  },
+}))
+mock.module('../../src/server/database', () => ({
+  applicationDatabase: () => connection?.db,
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => connection!.db as never)
+    ),
+}))
+
+type Handler = (input: { request: Request; params: Record<string, string> }) => Promise<Response>
+type RouteModule = { Route: { server: { handlers: Record<string, Handler | undefined> } } }
+
+const load = (path: string) => import(path) as Promise<RouteModule>
+const ROUTES = '../../src/start/routes/api/v1/workspaces/$workspaceId'
+
+describe.skipIf(!connectionUrl)('route family bodies on the live database', () => {
+  let owner: UserPrincipalRef
+  let workspaceId: string
+  let agentId: string
+  let taskId: string
+
+  const as = (path: string, init: RequestInit = {}) =>
+    new Request(`https://adea.test${path}`, {
+      ...init,
+      headers: { 'x-test-user-id': owner.userId, ...(init.headers as Record<string, string>) },
+    })
+
+  beforeAll(async () => {
+    connection = createDatabase(connectionUrl!)
+    owner = (
+      await createTemporaryUserSession(connection.db, {
+        credentialDigest: `route-family-live-${randomUUID()}`,
+        expiresAt: new Date(Date.now() + 600_000),
+      })
+    ).principal
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `route-family-live-${randomUUID()}`,
+      name: 'Route family live',
+      owner,
+    })
+    workspaceId = workspace.id
+    await ensureWorkspaceLead(connection.db, workspaceId, owner)
+    const project = await createProject(connection.db, workspaceId, owner, {
+      iconKey: 'box',
+      name: 'Live project',
+    })
+    const agent = await createAgent(connection.db, workspaceId, owner, {
+      name: 'Live agent',
+      profileId: 'profile_live',
+      profileVersion: '1',
+      projectId: project.id,
+    })
+    agentId = agent.id
+    const task = await createTask(
+      connection.db,
+      workspaceId,
+      owner,
+      { objective: 'Live objective', projectId: project.id, title: 'Live task' },
+      { idempotencyKey: `live-${randomUUID()}`, requestId: randomUUID() }
+    )
+    taskId = task.id
+  })
+
+  afterAll(async () => {
+    await connection?.close()
+    connection = undefined
+  })
+
+  test('members, agent and task detail answer their client families', async () => {
+    const members = await (
+      await load(`${ROUTES}/members`)
+    ).Route.server.handlers.GET!({
+      request: as(`/api/v1/workspaces/${workspaceId}/members`),
+      params: { workspaceId },
+    })
+    expect(members.status).toBe(200)
+    expect(familyProblems('workspaceMembers', await members.json())).toEqual([])
+
+    const agent = await (
+      await load(`${ROUTES}/agents/$agentId`)
+    ).Route.server.handlers.GET!({
+      request: as(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`),
+      params: { workspaceId, agentId },
+    })
+    expect(agent.status).toBe(200)
+    expect(familyProblems('agent', await agent.json())).toEqual([])
+
+    const task = await (
+      await load(`${ROUTES}/tasks/$taskId`)
+    ).Route.server.handlers.GET!({
+      request: as(`/api/v1/workspaces/${workspaceId}/tasks/${taskId}`),
+      params: { workspaceId, taskId },
+    })
+    expect(task.status).toBe(200)
+    expect(familyProblems('task', await task.json())).toEqual([])
+  })
+
+  test('the artifact collection and create answer their client families', async () => {
+    const route = await load(`${ROUTES}/artifacts`)
+    const created = await route.Route.server.handlers.POST!({
+      request: as(`/api/v1/workspaces/${workspaceId}/artifacts`, {
+        method: 'POST',
+        body: JSON.stringify({
+          availability: 'available',
+          checksumSha256: CHECKSUM,
+          filename: 'notes.md',
+          location: { reference: `outputs/${randomUUID()}`, type: 'object_store' },
+          mediaType: 'text/markdown',
+          sizeBytes: 12,
+          sourceArtifactRef: `runtime-output:${randomUUID()}`,
+          sourcePrincipal: { kind: 'system', systemId: 'job-runner' },
+        }),
+        headers: { 'content-type': 'application/json' },
+      }),
+      params: { workspaceId },
+    })
+    expect(created.status).toBe(201)
+    expect(familyProblems('artifact', await created.json())).toEqual([])
+
+    const listed = await route.Route.server.handlers.GET!({
+      request: as(`/api/v1/workspaces/${workspaceId}/artifacts`),
+      params: { workspaceId },
+    })
+    expect(listed.status).toBe(200)
+    const body: unknown = await listed.json()
+    expect(familyProblems('artifactList', body)).toEqual([])
+    expect((body as unknown[]).length).toBeGreaterThan(0)
+  })
+
+  test('invitation create, revoke and accept, and workspace reopen answer their client families', async () => {
+    const email = `invitee-${randomUUID()}@example.test`
+    const invitations = await load(`${ROUTES}/invitations`)
+    const created = await invitations.Route.server.handlers.POST!({
+      request: as(`/api/v1/workspaces/${workspaceId}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify({ email, role: 'member' }),
+        headers: { 'content-type': 'application/json' },
+      }),
+      params: { workspaceId },
+    })
+    expect(created.status).toBe(201)
+    const createdBody: unknown = await created.json()
+    expect(familyProblems('workspaceInvitationCreate', createdBody)).toEqual([])
+    const { invitation, token } = createdBody as {
+      invitation: { id: string }
+      token: string
+    }
+
+    const second = await invitations.Route.server.handlers.POST!({
+      request: as(`/api/v1/workspaces/${workspaceId}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify({ email: `revoke-${randomUUID()}@example.test`, role: 'member' }),
+        headers: { 'content-type': 'application/json' },
+      }),
+      params: { workspaceId },
+    })
+    const secondId = ((await second.json()) as { invitation: { id: string } }).invitation.id
+    const revokeRoute = await load(`${ROUTES}/invitations/$invitationId/revoke`)
+    const revoked = await revokeRoute.Route.server.handlers.POST!({
+      request: as(`/api/v1/workspaces/${workspaceId}/invitations/${secondId}/revoke`, {
+        method: 'POST',
+      }),
+      params: { workspaceId, invitationId: secondId },
+    })
+    expect(revoked.status).toBe(200)
+    expect(familyProblems('workspaceInvitation', await revoked.json())).toEqual([])
+
+    const invitee = (
+      await createTemporaryUserSession(connection!.db, {
+        credentialDigest: `invitee-${randomUUID()}`,
+        expiresAt: new Date(Date.now() + 600_000),
+      })
+    ).principal
+    const accept = await load('../../src/start/routes/api/workspace-invitations/accept')
+    const accepted = await accept.Route.server.handlers.POST!({
+      request: new Request('https://adea.test/api/workspace-invitations/accept', {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+        headers: {
+          'content-type': 'application/json',
+          'x-test-user-id': invitee.userId,
+          'x-test-email': email,
+          'x-test-signed-in': '1',
+        },
+      }),
+      params: {},
+    })
+    expect(accepted.status).toBe(200)
+    const acceptedBody: unknown = await accepted.json()
+    expect(familyProblems('workspaceInvitationAccept', acceptedBody)).toEqual([])
+    expect(acceptedBody).toEqual({ joined: true, workspaceId })
+    expect(invitation.id).toBeTruthy()
+
+    const reopenWs = (
+      await createWorkspaceWithOwner(connection!.db, {
+        idempotencyKey: `reopen-${randomUUID()}`,
+        name: 'Reopen target',
+        owner,
+      })
+    ).workspace.id
+    await archiveWorkspace(connection!.db, reopenWs, owner)
+    const reopen = await load('../../src/start/routes/api/workspaces/$workspaceId/reopen')
+    const reopened = await reopen.Route.server.handlers.POST!({
+      request: as(`/api/workspaces/${reopenWs}/reopen`, { method: 'POST' }),
+      params: { workspaceId: reopenWs },
+    })
+    expect(reopened.status).toBe(200)
+    expect(familyProblems('workspaceReopen', await reopened.json())).toEqual([])
+  })
+})

@@ -7,6 +7,7 @@
  * handlers in `server/account-directory-request.ts` already answer their own errors, so they run as
  * Promise code through `Effect.promise`.
  */
+import { RequestAuthority } from './request-authority'
 import {
   accountAgentDirectory,
   accountConversationInbox,
@@ -14,7 +15,7 @@ import {
   findAccountAgent,
   findAccountConversation,
 } from '@adea-ai/db'
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import {
   accountAgentDirectoryResponse,
@@ -23,55 +24,69 @@ import {
   accountConversationLookupResponse,
 } from '../account-directory-request'
 import { provideRequestDatabase } from '../database'
-import { rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
+import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
+import { type WorkspacePrincipalResolution } from '../workspace-principal'
+import { workspaceJsonResponse } from '../workspace-response'
 import {
-  resolveWorkspacePrincipal,
-  type WorkspacePrincipalResolution,
-} from '../workspace-principal'
-import { workspaceJsonResponse, workspaceUnavailableResponse } from '../workspace-response'
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+} from './error-catalogue'
 import { settledStep } from './boundary'
-import { RequestDatabase } from './database'
+import { RequestDatabase, requestDatabaseClient } from './database'
+import { RuntimeConfig } from './runtime-config'
 
-class AccountDesktopRefused extends Data.TaggedError('AccountDesktopRefused')<{
-  readonly response: Response
-}> {}
+/**
+ * The HTTP answer for each expected failure of the account routes, as the Promise handlers gave it.
+ * The failures are the shared workspace route tags, answered by the one error catalogue.
+ */
+export const accountRouteMapping =
+  (request: Request) =>
+  (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request)
 
-export class AccountUnauthenticated extends Data.TaggedError('AccountUnauthenticated')<{
-  readonly request: Request
-}> {}
-
-export type AccountRouteError = AccountDesktopRefused | AccountUnauthenticated
-
-/** The HTTP answer for each expected failure, as the Promise handlers gave it. */
-export function accountRouteMapping(error: AccountRouteError): Response {
-  if (error instanceof AccountDesktopRefused) return error.response
-  return workspaceUnavailableResponse(error.request, 401)
-}
-
-/** The desktop guard. `trusted` is read by the route at the boundary. */
-function guard(request: Request, trusted: readonly string[]) {
-  return Effect.suspend(() => {
-    const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trusted)
-    return rejected ? Effect.fail(new AccountDesktopRefused({ response: rejected })) : Effect.void
+/** The desktop guard, against the trusted origins of the runtime configuration. */
+function guard(request: Request) {
+  return Effect.gen(function* () {
+    const config = yield* RuntimeConfig
+    const rejected = rejectUntrustedDesktopWorkspaceRequest(
+      request,
+      desktopTrustedOrigins(config.environment)
+    )
+    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
   })
 }
 
 /** The principal gate: a missing principal is `401`; a rejected lookup stays a defect. */
 function principal(
   request: Request
-): Effect.Effect<WorkspacePrincipalResolution, AccountUnauthenticated> {
-  return settledStep(() => resolveWorkspacePrincipal(request)).pipe(
-    Effect.flatMap((resolution) =>
-      resolution ? Effect.succeed(resolution) : Effect.fail(new AccountUnauthenticated({ request }))
-    )
-  )
+): Effect.Effect<
+  WorkspacePrincipalResolution,
+  WorkspaceRouteUnauthenticated,
+  RequestAuthority | RequestDatabase
+> {
+  return Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+    return resolution
+  })
 }
 
+/** Every account program: the shared workspace failures, over the request ports the boundary provides. */
+export type AccountProgram = Effect.Effect<
+  Response,
+  WorkspaceRouteFailure,
+  RequestAuthority | RuntimeConfig
+>
+
 /** GET /api/v1/account/agents */
-export function accountAgentsProgram(request: Request, trusted: readonly string[]) {
+export function accountAgentsProgram(request: Request): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guard(request, trusted)
+      yield* guard(request)
       const resolution = yield* principal(request)
       const database = yield* RequestDatabase
       return yield* database.use((db) =>
@@ -84,12 +99,11 @@ export function accountAgentsProgram(request: Request, trusted: readonly string[
 /** GET /api/v1/account/agents/:agentId. `params` is read after the guard, as before. */
 export function accountAgentLookupProgram(
   request: Request,
-  trusted: readonly string[],
   params: Promise<{ agentId: string }> | { agentId: string }
-) {
+): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guard(request, trusted)
+      yield* guard(request)
       const { agentId } = yield* Effect.promise(async () => await params)
       const resolution = yield* principal(request)
       const database = yield* RequestDatabase
@@ -101,10 +115,10 @@ export function accountAgentLookupProgram(
 }
 
 /** GET /api/v1/account/conversations */
-export function accountConversationsProgram(request: Request, trusted: readonly string[]) {
+export function accountConversationsProgram(request: Request): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guard(request, trusted)
+      yield* guard(request)
       const resolution = yield* principal(request)
       const database = yield* RequestDatabase
       return yield* database.use((db) =>
@@ -117,12 +131,11 @@ export function accountConversationsProgram(request: Request, trusted: readonly 
 /** GET /api/v1/account/conversations/:conversationId */
 export function accountConversationProgram(
   request: Request,
-  trusted: readonly string[],
   params: Promise<{ conversationId: string }> | { conversationId: string }
-) {
+): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guard(request, trusted)
+      yield* guard(request)
       const { conversationId } = yield* Effect.promise(async () => await params)
       const resolution = yield* principal(request)
       const database = yield* RequestDatabase
@@ -140,10 +153,10 @@ export function accountConversationProgram(
 }
 
 /** GET /api/v1/account/summary */
-export function accountSummaryProgram(request: Request, trusted: readonly string[]) {
+export function accountSummaryProgram(request: Request): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      yield* guard(request, trusted)
+      yield* guard(request)
       const resolution = yield* principal(request)
       const database = yield* RequestDatabase
       return yield* database.use(async (db) => {

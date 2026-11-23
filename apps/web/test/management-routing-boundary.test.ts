@@ -53,7 +53,15 @@ function importedDbFunctions(source: string): string[] {
 
 describe('management routing boundary (#1215)', () => {
   test('no API route imports a management database function directly', async () => {
-    const routes = await filesUnder(join(import.meta.dir, '../src/start/routes/api'))
+    // The route files and the server modules their Effect programs moved into.
+    const serverRoot = join(import.meta.dir, '../src/server')
+    const programs = (await readdir(serverRoot)).filter((name) =>
+      /(?:-route-programs|workspace-lifecycle-programs)\.ts$/.test(name)
+    )
+    const routes = [
+      ...(await filesUnder(join(import.meta.dir, '../src/start/routes/api'))),
+      ...programs.map((name) => join(serverRoot, name)),
+    ]
     const violations: string[] = []
     for (const file of routes.filter((path) => path.endsWith('.ts'))) {
       const source = await readFile(file, 'utf8')
@@ -65,7 +73,7 @@ describe('management routing boundary (#1215)', () => {
     // personal preference that is deliberately not a workspace management
     // action. Any other direct call is a regression.
     expect(violations.toSorted()).toEqual([
-      'src/start/routes/api/workspaces/reorder.ts: reorderWorkspaces',
+      'src/server/workspace-lifecycle-programs.ts: reorderWorkspaces',
     ])
   })
 
@@ -75,7 +83,7 @@ describe('management routing boundary (#1215)', () => {
       'utf8'
     )
     expect(importedDbFunctions(source)).toEqual([])
-    expect(source).toContain('operations().workspaceArchive')
+    expect(source).toContain('operations.workspaceArchive')
   })
 
   test('the shared operations stay database-type-only so unit tests can inject fakes', async () => {

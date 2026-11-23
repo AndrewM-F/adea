@@ -5,7 +5,7 @@
  * its `runRequest` or `runWriteRequest` call. The boundary itself does not import the database, so
  * client bundles that share boundary code never reach it.
  *
- * The client is still the one `applicationDatabase()` opens: one short-lived client per request,
+ * The client is still the one `applicationDatabase` opens: one short-lived client per request,
  * opened on first use and closed with the request scope. This module only changes how Effect code
  * reaches it. It does not move durable authority: transactions, idempotency keys and their
  * conflict handling stay in `@adea-ai/db`, which keeps its Promise API.
@@ -51,3 +51,15 @@ export function makeRequestDatabase(open: () => AgentHqDatabase): RequestDatabas
 export function requestDatabaseLayer(open: () => AgentHqDatabase): Layer.Layer<RequestDatabase> {
   return Layer.succeed(RequestDatabase, makeRequestDatabase(open))
 }
+
+/** The request's client as an Effect: `yield* requestDatabaseClient` inside a program that `provideRequestDatabase` wraps. */
+export const requestDatabaseClient = Effect.flatMap(RequestDatabase, (service) => service.client)
+
+/**
+ * The request's client as an opener: `open()` yields the client on the call, not before. Use it where
+ * the client is needed only after some earlier check has passed, so a refused request opens nothing.
+ */
+export const requestDatabaseOpener = Effect.map(
+  RequestDatabase,
+  (service) => (): AgentHqDatabase => Effect.runSync(service.client)
+)

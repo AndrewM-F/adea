@@ -92,7 +92,6 @@ const openDatabase = () => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: openDatabase,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(program, requestDatabaseLayer(openDatabase)),
 }))

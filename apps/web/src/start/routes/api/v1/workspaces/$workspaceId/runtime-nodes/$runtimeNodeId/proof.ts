@@ -1,3 +1,4 @@
+import { routeFailureResponse } from '../../../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import {
   activeRuntimeNodeSigningKey,
@@ -12,7 +13,6 @@ import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
@@ -78,9 +78,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
     {
       request,
       mapping: (error) =>
-        workspaceRouteResponse(error, request, (cause) =>
-          runtimeNodeRefusalResponse(request, cause)
-        ),
+        routeFailureResponse(error, request, (cause) => runtimeNodeRefusalResponse(request, cause)),
     }
   )
 }

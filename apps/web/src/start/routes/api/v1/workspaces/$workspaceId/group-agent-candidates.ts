@@ -2,11 +2,10 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { listAuthorizedGroupAgentCandidates } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { withRequestScope } from '../../../../../../server/request-scope'
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runRequest } from '../../../../../../server/effect/boundary'
+import { runRequest, runPromiseRequest } from '../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
@@ -54,7 +53,8 @@ function get(request: Request, workspaceId: string) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/group-agent-candidates')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, params.workspaceId)),
+      GET: ({ request, params }) =>
+        runPromiseRequest(request, () => get(request, params.workspaceId)),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

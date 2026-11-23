@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { restoreProjectRequest } from '../../../../../../../../server/project-restore-request'
 
@@ -16,9 +15,8 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/projects/$
   {
     server: {
       handlers: {
-        POST: ({ request, params }) =>
-          withRequestScope(() => restoreProjectRequest(request, { params })),
-        OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+        POST: ({ request, params }) => restoreProjectRequest(request, { params }),
+        OPTIONS: ({ request }) => options(request),
       },
     },
   }

@@ -4,6 +4,7 @@ import {
   controlPlaneCredentialMode,
   type ControlPlaneScopeIds,
 } from './control-plane-credential'
+import { runtimeEnvironment } from './effect/runtime-config'
 
 /**
  * Control Plane project-state initialization (ADR 0013).
@@ -78,7 +79,7 @@ export async function initializeControlPlaneProjectState(
   resolveScope: () => Promise<ControlPlaneScopeIds | null>,
   dependencies: ProjectStateInitializationDependencies = {}
 ): Promise<ProjectStateInitializationOutcome> {
-  const environment = dependencies.environment ?? process.env
+  const environment = dependencies.environment ?? runtimeEnvironment()
   const log = dependencies.log ?? defaultLog
   if (controlPlaneCredentialMode(environment) !== 'scoped') {
     log('debug', {

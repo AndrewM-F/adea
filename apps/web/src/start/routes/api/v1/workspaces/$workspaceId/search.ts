@@ -1,18 +1,21 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import { searchWorkspaceForUser } from '@adea-ai/db'
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runRequest } from '../../../../../../server/effect/boundary'
+import { runRequest, runPromiseRequest } from '../../../../../../server/effect/boundary'
 import {
   admitReadStateRoute,
-  ReadStateInvalidRequest,
-  type ReadStateRouteError,
   readStateRouteMapping,
 } from '../../../../../../server/read-state-request'
+import {
+  type CommandFailureTable,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteCommandFailed,
+  WorkspaceRouteInvalidRequest,
+} from '../../../../../../server/effect/error-catalogue'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
@@ -26,20 +29,20 @@ type Context = { params: { workspaceId: string } }
  * (the principal's cookie is not set on the error), so it has its own table: a message ending in
  * `unavailable` is 404, anything else 400.
  */
-class SearchCommandFailed extends Data.TaggedError('SearchCommandFailed')<{
-  readonly cause: unknown
-}> {}
-
-function searchRouteMapping(request: Request) {
-  const fromReadState = readStateRouteMapping(request)
-  return (error: ReadStateRouteError | SearchCommandFailed): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    if (error._tag !== 'SearchCommandFailed') return fromReadState(error)
-    const message = error.cause instanceof Error ? error.cause.message : ''
-    if (message.endsWith('unavailable')) return workspaceUnavailableResponse(request)
-    return workspaceInvalidRequestResponse(request)
-  }
+const searchErrorResponse: CommandFailureTable = (cause, _resolution, request) => {
+  const message = cause instanceof Error ? cause.message : ''
+  if (message.endsWith('unavailable')) return workspaceUnavailableResponse(request)
+  return workspaceInvalidRequestResponse(request)
 }
+
+const searchRouteMapping =
+  (request: Request) =>
+  (error: WorkspaceRouteFailure): Response => {
+    // Only the search store step has its own table; every other failure is the read-state table's.
+    if (error instanceof WorkspaceRouteCommandFailed)
+      return searchErrorResponse(error.cause, error.resolution, request)
+    return readStateRouteMapping(request)(error)
+  }
 
 function get(request: Request, { params }: Context) {
   return runRequest(
@@ -56,7 +59,7 @@ function get(request: Request, { params }: Context) {
           (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) ||
           (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 5_000))
         )
-          return yield* Effect.fail(new ReadStateInvalidRequest())
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
         return yield* Effect.tryPromise({
           try: async () =>
@@ -69,7 +72,7 @@ function get(request: Request, { params }: Context) {
               request,
               { headers: { 'cache-control': 'private, no-store' } }
             ),
-          catch: (cause) => new SearchCommandFailed({ cause }),
+          catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
         })
       })
     ),
@@ -80,7 +83,7 @@ function get(request: Request, { params }: Context) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/search')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

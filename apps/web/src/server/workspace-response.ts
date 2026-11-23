@@ -5,6 +5,7 @@ import {
   withDesktopWorkspaceCors,
 } from './desktop-workspace'
 import { TEMPORARY_SESSION_COOKIE } from './temporary-session'
+import { runtimeEnvironment } from './effect/runtime-config'
 
 function temporarySessionCookie(value: string, expires: Date): string {
   // Mirrors the Set-Cookie serialization Next's response cookies produced for
@@ -15,7 +16,7 @@ function temporarySessionCookie(value: string, expires: Date): string {
     `Expires=${expires.toUTCString()}`,
     'HttpOnly',
     'SameSite=Lax',
-    ...(process.env.NODE_ENV === 'production' ? ['Secure'] : []),
+    ...(runtimeEnvironment().NODE_ENV === 'production' ? ['Secure'] : []),
   ]
   return attributes.join('; ')
 }

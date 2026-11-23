@@ -1,0 +1,81 @@
+{
+  "catalogId": "catalog:e1cadb5ff3f939afe5667e83a0a06049e7c99c02bd6320b93a660c7df5fa5d65",
+  "category": "business-operations",
+  "products": [
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "capabilitySummary": {
+        "command": 1
+      },
+      "categories": [
+        "business-operations"
+      ],
+      "compatibility": {
+        "claude-code": "partially-supported",
+        "codex": "partially-supported",
+        "cursor": "partially-supported",
+        "generic-skill-mcp": "partially-supported",
+        "hermes": "partially-supported",
+        "opencode": "partially-supported",
+        "pi": "partially-supported"
+      },
+      "description": "Prepare sales work.",
+      "displayName": "Sales",
+      "icon": null,
+      "keywords": [
+        "business-operations",
+        "sales"
+      ],
+      "license": "MIT",
+      "monogram": {
+        "hue": 270,
+        "text": "SA"
+      },
+      "pluginId": "plugin:claude-official:sales",
+      "primaryCategory": "business-operations",
+      "productKey": "sales",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "plugins/sales",
+        "repositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+        "resolvedCommitSha": "3333333333333333333333333333333333333333"
+      },
+      "release": {
+        "canonicalContentDigest": "sha256:10462f80a006c7d518fcccb34d09981bf7fda532c4d0974e525ec2555a6a1ff0",
+        "capabilities": [
+          {
+            "name": "command",
+            "type": "command"
+          }
+        ],
+        "contentResolution": "complete",
+        "packageDigest": "sha256:576a6f6d446f42fef3f4d60d0fc49fa78c080638e9e2fe8ae3392a247be49c79",
+        "packageStatus": "partial",
+        "releaseId": "release:dc304fb0c5f79f0fccbba74dcb29b78049d6972eadd084d05935384755b5a1f4",
+        "requiredConnectors": [],
+        "requiredCredentials": [],
+        "sourceRevision": "3333333333333333333333333333333333333333",
+        "upstreamVersion": "1.1.0"
+      },
+      "releaseId": "release:dc304fb0c5f79f0fccbba74dcb29b78049d6972eadd084d05935384755b5a1f4",
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "claude-official",
+      "upstreamName": "sales",
+      "variantPluginIds": [
+        "plugin:claude-official:sales"
+      ],
+      "variantsIdentical": false
+    }
+  ],
+  "schemaVersion": 1,
+  "topCount": 6
+}

@@ -24,21 +24,20 @@ mock.module('@adea-ai/db', () => ({
   },
 }))
 
-mock.module('../src/server/database', () => ({
-  applicationDatabase: () => {
-    calls.push({ name: 'applicationDatabase', args: [] })
-    return { label: 'db' }
-  },
-}))
-
 const { controlPlaneScopeResolver } = await import('../src/server/control-plane-scope')
+// The request's client as RequestDatabase builds it, over the same mocked application database.
+const { makeRequestDatabase } = await import('../src/server/effect/database')
+const requestClient = makeRequestDatabase(() => {
+  calls.push({ name: 'applicationDatabase', args: [] })
+  return { label: 'db' } as never
+}).client
 
 const SCOPE = { workspaceId: 'wsp_01JABCDEF0123456789ABCDEFG', projectId: undefined }
 
 describe('controlPlaneScopeResolver', () => {
   test('touches no database until the scope is resolved', () => {
     calls.length = 0
-    controlPlaneScopeResolver('11111111-1111-4111-8111-111111111111')
+    controlPlaneScopeResolver('11111111-1111-4111-8111-111111111111', undefined, requestClient)
     expect(calls).toEqual([])
   })
 
@@ -46,7 +45,7 @@ describe('controlPlaneScopeResolver', () => {
     calls.length = 0
     scopeAnswer = SCOPE
     scopeFailure = undefined
-    const scope = await controlPlaneScopeResolver('ws-1')()
+    const scope = await controlPlaneScopeResolver('ws-1', undefined, requestClient)()
     expect(scope).toMatchObject({ workspaceId: SCOPE.workspaceId })
     expect(typeof scope?.beforeMutation).toBe('function')
     expect(calls.map((call) => call.name)).toEqual(['applicationDatabase', 'controlPlaneScopeIds'])
@@ -60,10 +59,10 @@ describe('controlPlaneScopeResolver', () => {
   test('an unmapped workspace answers null, and a project scope is looked up with its project', async () => {
     scopeAnswer = null
     scopeFailure = undefined
-    expect(await controlPlaneScopeResolver('ws-1')()).toBeNull()
+    expect(await controlPlaneScopeResolver('ws-1', undefined, requestClient)()).toBeNull()
     calls.length = 0
     scopeAnswer = SCOPE
-    await controlPlaneScopeResolver('ws-1', 'prj-1')()
+    await controlPlaneScopeResolver('ws-1', 'prj-1', requestClient)()
     expect(calls.find((call) => call.name === 'controlPlaneScopeIds')?.args[1]).toEqual({
       workspaceId: 'ws-1',
       projectId: 'prj-1',
@@ -73,7 +72,7 @@ describe('controlPlaneScopeResolver', () => {
   test('a database fault rejects with the original error, not an absence', async () => {
     const boom = new Error('database is down')
     scopeFailure = boom
-    await expect(controlPlaneScopeResolver('ws-1')()).rejects.toBe(boom)
+    await expect(controlPlaneScopeResolver('ws-1', undefined, requestClient)()).rejects.toBe(boom)
     scopeFailure = undefined
   })
 })

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { familyProblems } from './contracts/route-families-encoded'
 import { createSimLaunchService } from '../src/server/sim-launch-service'
 import { createSimApiRouteHandlers, simConfiguration, simLaunch } from '../src/server/sim-api'
 import { registerRequestCleanup } from '../src/server/request-scope'
@@ -73,7 +74,9 @@ test('without ADEA_SIM_ORIGIN the production launch is not configured and issues
 
 test('a configured origin and readable workspace without an allowlist grant issue nothing', async () => {
   process.env.ADEA_SIM_ORIGIN = 'https://sim.example.test'
-  expect(await (await configuration()).json()).toEqual({
+  const configured: unknown = await (await configuration()).json()
+  expect(familyProblems('simConfiguration', configured)).toEqual([])
+  expect(configured).toEqual({
     frameOrigin: 'https://sim.example.test',
     allowLoopbackHttp: false,
   })
@@ -88,6 +91,7 @@ test('the route uses an injected disposable authority and issues only after enti
   const { routes, issued } = disposableRoutes(true)
   const response = await routes.launch(launch(body))
   const result = await response.json()
+  expect(familyProblems('simLaunch', result)).toEqual([])
   expect(result).toMatchObject({
     status: 'granted',
     frameOrigin: 'https://sim.example.test',

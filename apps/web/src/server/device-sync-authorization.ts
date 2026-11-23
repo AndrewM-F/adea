@@ -21,6 +21,7 @@ import { ControlApiOperations } from '@adea-ai/sdk'
 
 import type { ControlPlaneServiceScope } from './control-plane-credential'
 import type { RelayPrimaryDevice } from './pi-device-relay-primary'
+import { runtimeEnvironment } from './effect/runtime-config'
 
 /**
  * Encrypted device sync (adea-ai/adea#1864). A device or session signs each request with its
@@ -138,7 +139,7 @@ export const SYNC_ACTIONS: Readonly<Record<string, SyncAction>> = Object.freeze(
  * `log/ack` always name the reader: only a Control Plane that has those routes receives them.
  */
 export function syncReaderKeyIdOnLog(
-  environment: Readonly<Record<string, string | undefined>> = process.env
+  environment: Readonly<Record<string, string | undefined>> = runtimeEnvironment()
 ): boolean {
   return environment.DEVICE_SYNC_READER_KEY_ID?.trim() === 'enabled'
 }

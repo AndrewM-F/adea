@@ -1,5 +1,5 @@
+import { routeFailureResponse } from '../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiContentRefResponse } from '@adea-ai/api-client'
 import { createContentRef } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -11,13 +11,12 @@ import {
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../server/effect/boundary'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
   type WorkspaceRouteFailure,
   WorkspaceRouteInvalidRequest,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
 } from '../../../../../../server/effect/workspace-route'
 import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
@@ -51,7 +50,7 @@ function post(request: Request, { params }: Context) {
 
 function contentRefRouteMapping(request: Request) {
   return (error: WorkspaceRouteFailure): Response =>
-    workspaceRouteResponse(error, request, (cause, resolution) =>
+    routeFailureResponse(error, request, (cause, resolution) =>
       contentRefErrorResponse(cause, resolution, request)
     )
 }
@@ -59,7 +58,7 @@ function contentRefRouteMapping(request: Request) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/content-refs')({
   server: {
     handlers: {
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

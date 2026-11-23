@@ -1,0 +1,58 @@
+{
+  "catalogId": "catalog:e1cadb5ff3f939afe5667e83a0a06049e7c99c02bd6320b93a660c7df5fa5d65",
+  "categories": [
+    "business-operations",
+    "data-analytics",
+    "developer-tools",
+    "education-research",
+    "productivity",
+    "security"
+  ],
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "pluginCount": 8,
+  "productGroups": [
+    "calendar",
+    "linear",
+    "productivity",
+    "sales",
+    "search",
+    "security",
+    "teaching"
+  ],
+  "schemaVersion": 1,
+  "search": [
+    {
+      "pluginId": "plugin:claude-official:sales",
+      "text": "Sales Prepare sales work. business-operations sales"
+    },
+    {
+      "pluginId": "plugin:claude-official:security",
+      "text": "Security Audit application security. security"
+    },
+    {
+      "pluginId": "plugin:cursor-official:calendar",
+      "text": "Calendar Calendar workflows. calendar productivity"
+    },
+    {
+      "pluginId": "plugin:cursor-official:teaching",
+      "text": "Teaching Practice and learning workflows. developer-tools education-research teaching"
+    },
+    {
+      "pluginId": "plugin:knowledge-work-official:productivity",
+      "text": "Productivity Organize work. productivity"
+    },
+    {
+      "pluginId": "plugin:knowledge-work-official:search",
+      "text": "Search Search connected data. data-analytics search"
+    },
+    {
+      "pluginId": "plugin:openai-official:calendar",
+      "text": "Calendar Plan calendar work. calendar productivity"
+    },
+    {
+      "pluginId": "plugin:openai-official:linear",
+      "text": "Linear Manage Linear issues with a portable skill. linear productivity"
+    }
+  ],
+  "sourceCount": 4
+}

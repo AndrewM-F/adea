@@ -3,14 +3,13 @@ import type { ApiMessagePage } from '@adea-ai/api-client'
 import { listMessagesForUser } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { postChannelMessage } from '../../../../../../../../server/channel-message-post'
 
 import { isConversationUuid } from '../../../../../../../../server/conversation-request'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runRequest } from '../../../../../../../../server/effect/boundary'
+import { runRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
 import {
   admitWorkspaceRoute,
@@ -78,8 +77,9 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
-      POST: ({ request, params }) => withRequestScope(() => postChannelMessage(request, params)),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
+      POST: ({ request, params }) =>
+        runPromiseRequest(request, () => postChannelMessage(request, params)),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },
