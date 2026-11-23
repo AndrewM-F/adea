@@ -1,5 +1,78 @@
 # Changelog
 
+## [0.143.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.142.0...v0.143.0) (2026-11-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* move to Solid 2, ui-sdk era ui, TanStack Router/Start 2 and Query 6
+
+### Features
+
+* **desktop:** pinned Voice helpers, shared dictation, read aloud and Voice settings ([a5b4160](https://gitlab.com/adea-ai/ade/adea/commit/a5b416084a5ead1c99d4b941f927b3ace163b208)), refs [#282](https://gitlab.com/adea-ai/ade/adea/issues/282)
+* move to Solid 2, ui-sdk era ui, TanStack Router/Start 2 and Query 6 ([de994ed](https://gitlab.com/adea-ai/ade/adea/commit/de994ed7fa60ab669b88739e4917afebb973bb8f))
+* **settings:** focus panes on hover, with a click-to-focus choice ([d93c888](https://gitlab.com/adea-ai/ade/adea/commit/d93c888e2f26b0d85d312619a956d46ae93151fc))
+* **skills:** discover, search and preview skills across harnesses ([4e94b05](https://gitlab.com/adea-ai/ade/adea/commit/4e94b05611934c3beb43846f2fd08d24011de469)), refs [#274](https://gitlab.com/adea-ai/ade/adea/issues/274)
+* **skills:** install, update, remove and adopt skills in Plugins › Skills ([fb26e8c](https://gitlab.com/adea-ai/ade/adea/commit/fb26e8c1050555681dc0bb1f53a6fe90323d478f)), refs [#276](https://gitlab.com/adea-ai/ade/adea/issues/276)
+
+
+### Bug Fixes
+
+* **deps:** use @adea-ai/ui 0.160.4 for the keyboard-opened mobile navigation focus ([5e6ae70](https://gitlab.com/adea-ai/ade/adea/commit/5e6ae701b0ce5eb863a268f8fc55a0a90fd30400))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([349108d](https://gitlab.com/adea-ai/ade/adea/commit/349108d2c390e6bc12d473c7883a96dfd2d57c1f))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([602da83](https://gitlab.com/adea-ai/ade/adea/commit/602da832afdfc3e9f7e9bcc804f3ea5d739210c4))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([c2bb740](https://gitlab.com/adea-ai/ade/adea/commit/c2bb7403ec0af13572db43805f53b9bf1d2747b1))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([42f6751](https://gitlab.com/adea-ai/ade/adea/commit/42f675149dd843889ea51e39583db0f46713e8b1))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([62da97a](https://gitlab.com/adea-ai/ade/adea/commit/62da97a19c31ae2c4fce62dde25c5304925e139f))
+* **desktop:** fail closed when the Control Plane grants snapshot cannot be written ([d7daa63](https://gitlab.com/adea-ai/ade/adea/commit/d7daa63dcf39547e575f6834cd0b088d70aa1d06))
+* **desktop:** give the Dev build its own adea-dev URL scheme ([73e0b2c](https://gitlab.com/adea-ai/ade/adea/commit/73e0b2cb55466e2ab17de3f951cc9d6b24c85f62)), refs [#268](https://gitlab.com/adea-ai/ade/adea/issues/268)
+* **dev-view:** Ctrl+Alt+T focuses the primary pane when the harness reuses its terminal ([0c0b070](https://gitlab.com/adea-ai/ade/adea/commit/0c0b0705d03a4cd57aa24084d98e899c6e00d3bd))
+* nightly repair of e2e 1/4, e2e 2/4, e2e 3/4, e2e 4/4 ([b09510a](https://gitlab.com/adea-ai/ade/adea/commit/b09510a0b48f53aa50446690f8bddddcc97bafee))
+* nightly repair of e2e 1/4, e2e 2/4, e2e 3/4, e2e 4/4 ([b33a475](https://gitlab.com/adea-ai/ade/adea/commit/b33a475451ed597fb474ac52efb072cc2200cb83))
+* nightly repair of e2e 2/4 ([2c16da4](https://gitlab.com/adea-ai/ade/adea/commit/2c16da40e107f5d225051427b1f27f079979c25e))
+* nightly repair of e2e 2/4 ([ab7a96e](https://gitlab.com/adea-ai/ade/adea/commit/ab7a96ebdb92fbeb76f95389b1028299f6b57c61))
+* nightly repair of e2e 2/4 ([e1b936e](https://gitlab.com/adea-ai/ade/adea/commit/e1b936e0c4a958d4a0cc77d29d23b5e8bba3c36d))
+* nightly repair of e2e 2/4 ([d5c69d0](https://gitlab.com/adea-ai/ade/adea/commit/d5c69d008f6d3e78edc8be6f0776f9155555163b))
+* nightly repair of e2e 2/4, e2e 4/4 ([8f9dc2f](https://gitlab.com/adea-ai/ade/adea/commit/8f9dc2f852b1504c0419334cc803bacdd4369d52))
+* nightly repair of e2e 2/4, e2e 4/4 ([8c731b2](https://gitlab.com/adea-ai/ade/adea/commit/8c731b2162d586b7f8372c9b66f38f22e1ba2ae9))
+* nightly repair of e2e 2/4, e2e 4/4 ([71de344](https://gitlab.com/adea-ai/ade/adea/commit/71de3448243cf6e2146e16ed985ce500832b8664))
+* nightly repair of e2e 2/4, e2e 4/4 ([35f21e6](https://gitlab.com/adea-ai/ade/adea/commit/35f21e6c2cc655a90f2ba9916015526a617b306d))
+* nightly repair of e2e 2/4, e2e 4/4 ([37e5f3e](https://gitlab.com/adea-ai/ade/adea/commit/37e5f3e85b3c8692c67d82e59f04891ee4e79ced))
+* nightly repair of integration 1/2, unit, e2e 2/4, e2e 4/4 ([7d05559](https://gitlab.com/adea-ai/ade/adea/commit/7d055594a7ea4b9ea1fee1771eb5a96b1ea6db90))
+* nightly repair of integration 1/2, unit, e2e 2/4, e2e 4/4 ([6fc4188](https://gitlab.com/adea-ai/ade/adea/commit/6fc41889e53c0f4a71ff905c219a6db8bdf7cd3b))
+* nightly repair of integration 1/2, unit, e2e 2/4, e2e 4/4 ([7e4d55d](https://gitlab.com/adea-ai/ade/adea/commit/7e4d55d72f5de3d25611426e102efbeb4d37f1f4))
+* nightly repair of integration 1/2, unit, e2e 2/4, e2e 4/4 ([a849153](https://gitlab.com/adea-ai/ade/adea/commit/a8491530ca355176809cbac6668ab8a9a609e582))
+* nightly repair of integration 1/2, unit, e2e 2/4, e2e 4/4 ([518e949](https://gitlab.com/adea-ai/ade/adea/commit/518e949f2224f95ca9c9a7c7d6dad69b81e9444d))
+* nightly repair of unit, e2e 2/4 ([043718f](https://gitlab.com/adea-ai/ade/adea/commit/043718f179a7af8cbd052c8fc47603b1e15ec570))
+* nightly repair of unit, e2e 2/4 ([9b3ddae](https://gitlab.com/adea-ai/ade/adea/commit/9b3ddae4b5b19b7925edc87632830d9eaf06510d))
+* nightly repair of unit, e2e 2/4 ([222176d](https://gitlab.com/adea-ai/ade/adea/commit/222176d090155e1c6ec6ebd0f615dde907566485))
+* nightly repair of unit, e2e 2/4, e2e 3/4, e2e 4/4 ([68f8ac1](https://gitlab.com/adea-ai/ade/adea/commit/68f8ac1a76dcd5e3311aadbcd69c47c0965d90ff))
+* remaining Solid 2 e2e regressions (Dev focus mode, rail announcer, sheet isolation) ([6b89cbb](https://gitlab.com/adea-ai/ade/adea/commit/6b89cbb36282623b1a16ed82d54090854641dc8b))
+* Solid 2 e2e regressions from the nightly ([78d551e](https://gitlab.com/adea-ai/ade/adea/commit/78d551ead2b0c190db546967b029bc0d2e39be06))
+
+
+### Reverts
+
+* **ci:** drop the e2e test-results artifact the fleet pin does not allow ([68e8f10](https://gitlab.com/adea-ai/ade/adea/commit/68e8f108200d48325f773c3a8a0fb0466782362f))
+
+
+### Documentation
+
+* re-pin M18 evidence and describe the CircleCI release flow ([8b453e7](https://gitlab.com/adea-ai/ade/adea/commit/8b453e78b39d35b8d883720dcf7820a812583045))
+
+
+### CI
+
+* **e2e:** keep Playwright test-results as a job artifact ([5244b6b](https://gitlab.com/adea-ai/ade/adea/commit/5244b6bd5dd5893ba385b4e8d525ab15f94e8474))
+
+
+### Maintenance
+
+* **effect:** agent profile route, backend map and packed client check ([4dbdf4b](https://gitlab.com/adea-ai/ade/adea/commit/4dbdf4b5a95a8f939e2c374e3fcee8331be7f28f))
+* **effect:** web wave 12, request database service and route moves ([51ea04d](https://gitlab.com/adea-ai/ade/adea/commit/51ea04d1291ccc23eff4f528950e8e968220b1f6))
+* **web:** Effect wave 14 server services, persistence, APIs and contracts ([fe88e1c](https://gitlab.com/adea-ai/ade/adea/commit/fe88e1c68a56ec074c149e3a7ddf5ca0a2adef79))
+* **web:** web server route families on the Effect request boundary ([ed98cb0](https://gitlab.com/adea-ai/ade/adea/commit/ed98cb01ad19192ea2100fdb2a558c9ac18ea5bf))
+
 ## [0.142.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.141.0...v0.142.0) (2026-11-20)
 
 
