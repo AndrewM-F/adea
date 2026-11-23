@@ -1,9 +1,11 @@
+import { WorkspaceRouteCommandFailed } from '../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiWorkspaceInvitationAcceptResponse } from '@adea-ai/api-client'
 import { acceptWorkspaceInvitation, isInvitationToken } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { applicationDatabase } from '../../../../server/database'
+import { provideRequestDatabase } from '../../../../server/database'
+import { RequestDatabase } from '../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../server/effect/boundary'
 import {
@@ -13,7 +15,6 @@ import {
 import { sharingErrorResponse } from '../../../../server/sharing-request'
 import {
   guardLifecycleRoute,
-  LifecycleCommandFailed,
   lifecycleMapping,
   readLifecycleBody,
   resolveLifecyclePrincipal,
@@ -44,13 +45,15 @@ function acceptProgram(request: Request) {
       !isInvitationToken(body.token)
     )
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const database = yield* RequestDatabase
+    const client = yield* database.client
     const payload: ApiWorkspaceInvitationAcceptResponse = yield* Effect.tryPromise({
       try: () =>
-        acceptWorkspaceInvitation(applicationDatabase(), resolution.principal, {
+        acceptWorkspaceInvitation(client, resolution.principal, {
           email: resolution.email ?? null,
           token: body.token as string,
         }),
-      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+      catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
     })
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'no-store' },
@@ -59,7 +62,7 @@ function acceptProgram(request: Request) {
 }
 
 async function post(request: Request) {
-  return runWriteRequest(acceptProgram(request), {
+  return runWriteRequest(provideRequestDatabase(acceptProgram(request)), {
     request,
     mapping: lifecycleMapping(request, (cause, resolution) =>
       sharingErrorResponse(cause, resolution, request)

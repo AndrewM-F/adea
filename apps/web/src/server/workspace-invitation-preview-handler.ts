@@ -1,18 +1,20 @@
+import { WorkspaceRouteCommandFailed } from './effect/error-catalogue'
 import type { ApiWorkspaceInvitationPreviewResponse } from '@adea-ai/api-client'
-import type { AgentHqDatabase } from '@adea-ai/db'
 import { isInvitationToken, previewWorkspaceInvitation } from '@adea-ai/db'
 import { Effect } from 'effect'
 
+import { provideRequestDatabase } from './database'
 import { runRequest } from './effect/boundary'
+import { RequestDatabase } from './effect/database'
 import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnauthenticated,
 } from './effect/workspace-route'
 import {
   guardLifecycleRoute,
-  LifecycleCommandFailed,
   lifecycleMapping,
   principalFrom,
+  type PrincipalPorts,
   readLifecycleBody,
 } from './workspace-lifecycle-request'
 import { sharingErrorResponse } from './sharing-request'
@@ -30,8 +32,10 @@ import { readJsonRequest } from './bounded-request-body'
 export async function workspaceInvitationPreviewPost(
   request: Request,
   dependencies: Readonly<{
-    database(): AgentHqDatabase
-    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+    resolvePrincipal(
+      request: Request,
+      ports: PrincipalPorts
+    ): Promise<WorkspacePrincipalResolution | null>
   }>
 ) {
   return runRequest(previewProgram(request, dependencies), {
@@ -45,35 +49,43 @@ export async function workspaceInvitationPreviewPost(
 function previewProgram(
   request: Request,
   dependencies: Readonly<{
-    database(): AgentHqDatabase
-    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+    resolvePrincipal(
+      request: Request,
+      ports: PrincipalPorts
+    ): Promise<WorkspacePrincipalResolution | null>
   }>
 ) {
-  return Effect.gen(function* () {
-    yield* guardLifecycleRoute(request)
-    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
-    if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
-    const body = (yield* readLifecycleBody(() => readJsonRequest(request))) as Record<
-      string,
-      unknown
-    >
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      Object.keys(body).length !== 1 ||
-      !isInvitationToken(body.token)
-    )
-      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-    const payload: ApiWorkspaceInvitationPreviewResponse = yield* Effect.tryPromise({
-      try: () =>
-        previewWorkspaceInvitation(dependencies.database(), resolution.principal, {
-          email: resolution.email ?? null,
-          token: body.token as string,
-        }),
-      catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guardLifecycleRoute(request)
+      const resolution = yield* principalFrom((ports) =>
+        dependencies.resolvePrincipal(request, ports)
+      )
+      if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+      const body = (yield* readLifecycleBody(() => readJsonRequest(request))) as Record<
+        string,
+        unknown
+      >
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Object.keys(body).length !== 1 ||
+        !isInvitationToken(body.token)
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const requestDatabase = yield* RequestDatabase
+      const client = yield* requestDatabase.client
+      const payload: ApiWorkspaceInvitationPreviewResponse = yield* Effect.tryPromise({
+        try: () =>
+          previewWorkspaceInvitation(client, resolution.principal, {
+            email: resolution.email ?? null,
+            token: body.token as string,
+          }),
+        catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
+      })
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'no-store' },
+      })
     })
-    return workspaceJsonResponse(payload, resolution, request, {
-      headers: { 'cache-control': 'no-store' },
-    })
-  })
+  )
 }

@@ -1,0 +1,1791 @@
+{
+  "catalogId": "catalog:e1cadb5ff3f939afe5667e83a0a06049e7c99c02bd6320b93a660c7df5fa5d65",
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "plugins": [
+    {
+      "authors": [
+        "Cursor"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:ffe69c9130cc5928a7e53fe30e7d931a6b3d3d55c689ff1b5eadce5da41fe500",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "rule",
+              "paths": [
+                "rules/learning.mdc"
+              ],
+              "securityImpact": "none",
+              "type": "rule"
+            },
+            {
+              "metadata": {},
+              "name": "skill",
+              "paths": [
+                "skills/learn/SKILL.md"
+              ],
+              "securityImpact": "none",
+              "type": "skill"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "plugin.json",
+            "rules/learning.mdc",
+            "skills/learn/SKILL.md"
+          ],
+          "manifestDigest": "sha256:486127ceb300c8fc4a5a7e872f232c5de8a673e4c2458c4801598dffbd29d5c9",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "teaching",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:18ce8f072ca693885ce731feffbd78dd1307c81a8ad43920edf991e2032176db",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [
+                {
+                  "code": "INVALID_SKILL",
+                  "message": "Invalid Agent Skills frontmatter; this skill is excluded without disabling other components.",
+                  "path": "skills/learn/SKILL.md",
+                  "scope": "skill",
+                  "severity": "error"
+                }
+              ],
+              "files": [
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"MIT\",\"name\":\"teaching\",\"version\":\"0.3.0\"}\n",
+                  "digest": "sha256:22852ce6d55d42aa72f6a7c7a8f24a1fefaff847cd909c3b6516091a184a6aee",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                },
+                {
+                  "action": "copy",
+                  "digest": "sha256:f362d91b7b1b7f84377acc81983ee9d83589cef03a4af4c1ef4f415b91aabf5e",
+                  "preserveMode": true,
+                  "sourcePath": "rules/learning.mdc",
+                  "targetPath": "rules/learning.mdc"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "MIT",
+                "name": "teaching",
+                "version": "0.3.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "rules",
+                  "paths": [
+                    "rules/learning.mdc"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:5d327070c4efb65d70c475dc0c8314a7a1f162cf0db473dc25c159fa4c3e0f11",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:ffe69c9130cc5928a7e53fe30e7d931a6b3d3d55c689ff1b5eadce5da41fe500",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "Developer Tools",
+              "description": "Practice and learning workflows.",
+              "name": "teaching",
+              "source": "teaching"
+            },
+            "pluginManifest": {
+              "license": "MIT",
+              "name": "teaching",
+              "version": "0.3.0"
+            },
+            "sourceDialect": "cursor"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "2222222222222222222222222222222222222222",
+          "resolvedRepositoryUrl": "https://github.com/cursor/plugins",
+          "upstreamVersion": "0.3.0"
+        }
+      ],
+      "capabilitySummary": {
+        "rule": 1,
+        "skill": 1
+      },
+      "categories": [
+        "developer-tools",
+        "education-research"
+      ],
+      "currentReleaseId": "release:18ce8f072ca693885ce731feffbd78dd1307c81a8ad43920edf991e2032176db",
+      "description": "Practice and learning workflows.",
+      "displayName": "Teaching",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "developer-tools",
+        "education-research",
+        "teaching"
+      ],
+      "license": {
+        "name": "MIT",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:cursor-official:teaching",
+      "productGroupingKey": "teaching",
+      "provenance": {
+        "manifestPath": ".cursor-plugin/marketplace.json",
+        "pluginSubdirectory": "teaching",
+        "repositoryUrl": "https://github.com/cursor/plugins",
+        "resolvedCommitSha": "2222222222222222222222222222222222222222",
+        "sourceId": "cursor-official",
+        "sourceManifestDigest": "sha256:4a966db84af9ff187daeb14eb178e268a3cb8b0727d71b426c9a4c6eeb30b052",
+        "upstreamEntryDigest": "sha256:3ddc9dbedd1abc4ece09d80e4f4140e82b1213cd863ceb2c927ad5fc3a32e1fa"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "cursor-official",
+      "upstreamPluginName": "teaching"
+    },
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:10462f80a006c7d518fcccb34d09981bf7fda532c4d0974e525ec2555a6a1ff0",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "command",
+              "paths": [
+                "commands/prospect.md"
+              ],
+              "securityImpact": "none",
+              "type": "command"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "commands/prospect.md",
+            "plugin.json"
+          ],
+          "manifestDigest": "sha256:885d9f4dc5ff4ebdf456c71f0c5b8216d8ec327847a835f070ba0e4141cf46c8",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "plugins/sales",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:dc304fb0c5f79f0fccbba74dcb29b78049d6972eadd084d05935384755b5a1f4",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:8ed860af97064d9f38bf20a78d6ac333b81a60b1622c8733ffb4f203d8a2075d",
+                  "preserveMode": true,
+                  "sourcePath": "commands/prospect.md",
+                  "targetPath": "commands/prospect.md"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"MIT\",\"name\":\"sales\",\"version\":\"1.1.0\"}\n",
+                  "digest": "sha256:ea6e16d94d1e3851adf7297742af6c8ec3b7abb8d862c0617aa085968cc61f53",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "MIT",
+                "name": "sales",
+                "version": "1.1.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "commands",
+                  "paths": [
+                    "commands/prospect.md"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:576a6f6d446f42fef3f4d60d0fc49fa78c080638e9e2fe8ae3392a247be49c79",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:10462f80a006c7d518fcccb34d09981bf7fda532c4d0974e525ec2555a6a1ff0",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "sales",
+              "description": "Prepare sales work.",
+              "name": "sales",
+              "source": {
+                "path": "plugins/sales",
+                "source": "local"
+              }
+            },
+            "pluginManifest": {
+              "license": "MIT",
+              "name": "sales",
+              "version": "1.1.0"
+            },
+            "sourceDialect": "claude"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "3333333333333333333333333333333333333333",
+          "resolvedRepositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+          "upstreamVersion": "1.1.0"
+        }
+      ],
+      "capabilitySummary": {
+        "command": 1
+      },
+      "categories": [
+        "business-operations"
+      ],
+      "currentReleaseId": "release:dc304fb0c5f79f0fccbba74dcb29b78049d6972eadd084d05935384755b5a1f4",
+      "description": "Prepare sales work.",
+      "displayName": "Sales",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "business-operations",
+        "sales"
+      ],
+      "license": {
+        "name": "MIT",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:claude-official:sales",
+      "productGroupingKey": "sales",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "plugins/sales",
+        "repositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+        "resolvedCommitSha": "3333333333333333333333333333333333333333",
+        "sourceId": "claude-official",
+        "sourceManifestDigest": "sha256:1803d9b09fa8588d3cce1c3f52c27bcd991d4e916beffc4ca07ce0c690cf58cb",
+        "upstreamEntryDigest": "sha256:851548b8b412bf832e4fcdf344b4babc0963d423a56771ee7f04f3b1c9f68b20"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "claude-official",
+      "upstreamPluginName": "sales"
+    },
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:8e18e64bebacea3c1de7a42034154db464616a94901f7b71c46cdf75351e800b",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "executable",
+              "paths": [
+                "hooks/on-save.sh"
+              ],
+              "securityImpact": "sensitive",
+              "type": "executable"
+            },
+            {
+              "metadata": {},
+              "name": "hook",
+              "paths": [
+                "hooks/on-save.sh"
+              ],
+              "securityImpact": "sensitive",
+              "type": "hook"
+            },
+            {
+              "metadata": {},
+              "name": "skill",
+              "paths": [
+                "skills/audit/SKILL.md"
+              ],
+              "securityImpact": "none",
+              "type": "skill"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            ".claude-plugin/plugin.json",
+            "hooks/on-save.sh",
+            "skills/audit/SKILL.md"
+          ],
+          "manifestDigest": "sha256:d0a430c1780d06eaf37eb43ab9a4688d5a5fa30dfadb42aa00d9186977faec1c",
+          "permissionSensitiveChanges": [
+            "executable",
+            "hook"
+          ],
+          "pluginSubdirectory": "plugins/security",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:5b02dbca6c6abb490bec11acb3e72e366d15232e9855f8b7cca4363bf596f932",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [
+                {
+                  "code": "INVALID_SKILL",
+                  "message": "Invalid Agent Skills frontmatter; this skill is excluded without disabling other components.",
+                  "path": "skills/audit/SKILL.md",
+                  "scope": "skill",
+                  "severity": "error"
+                }
+              ],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:616be8eaa85151f6f4019b5e259318a531bd79684dd9442f9935dea6d53b0746",
+                  "preserveMode": true,
+                  "sourcePath": ".claude-plugin/plugin.json",
+                  "targetPath": ".claude-plugin/plugin.json"
+                },
+                {
+                  "action": "copy",
+                  "digest": "sha256:914c2af00a91392459c499b94b955b3334a860831f85bbf3c4cc644460f877b8",
+                  "preserveMode": true,
+                  "sourcePath": "hooks/on-save.sh",
+                  "targetPath": "hooks/on-save.sh"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"Apache-2.0\",\"name\":\"security\",\"version\":\"1.0.0\"}\n",
+                  "digest": "sha256:509d4c1d1bcdf0b30dec166bbc26102adcec181b9308f3ab5ca69326e22be328",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "Apache-2.0",
+                "name": "security",
+                "version": "1.0.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "hooks",
+                  "paths": [
+                    "hooks/on-save.sh"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:7d64e266e6d2e0259eb9da3b700abadc0cd0e52c4986d301a2a2f781847e8baf",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:8e18e64bebacea3c1de7a42034154db464616a94901f7b71c46cdf75351e800b",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "security",
+              "description": "Audit application security.",
+              "displayName": "Security",
+              "name": "security",
+              "source": "./plugins/security"
+            },
+            "pluginManifest": {
+              "displayName": "Security",
+              "license": "Apache-2.0",
+              "name": "security",
+              "version": "1.0.0"
+            },
+            "sourceDialect": "claude"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "3333333333333333333333333333333333333333",
+          "resolvedRepositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+          "upstreamVersion": "1.0.0"
+        }
+      ],
+      "capabilitySummary": {
+        "executable": 1,
+        "hook": 1,
+        "skill": 1
+      },
+      "categories": [
+        "security"
+      ],
+      "currentReleaseId": "release:5b02dbca6c6abb490bec11acb3e72e366d15232e9855f8b7cca4363bf596f932",
+      "description": "Audit application security.",
+      "displayName": "Security",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "security"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:claude-official:security",
+      "productGroupingKey": "security",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "plugins/security",
+        "repositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+        "resolvedCommitSha": "3333333333333333333333333333333333333333",
+        "sourceId": "claude-official",
+        "sourceManifestDigest": "sha256:1803d9b09fa8588d3cce1c3f52c27bcd991d4e916beffc4ca07ce0c690cf58cb",
+        "upstreamEntryDigest": "sha256:62e658efed8a2f2420ab926f2017454a62f3f5887283e230bba063e8ba2fd423"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "sensitive",
+        "permissionSensitiveChanges": [
+          "executable",
+          "hook"
+        ],
+        "reasons": [
+          "Contains executable capability metadata.",
+          "Contains hook capability metadata."
+        ]
+      },
+      "sourceId": "claude-official",
+      "upstreamPluginName": "security"
+    },
+    {
+      "authors": [
+        "Cursor"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:a46cd7d399722305c024ce32261aaec04df4a454b3ebf5e5855dbb76772306e5",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "command",
+              "paths": [
+                "commands/plan.md"
+              ],
+              "securityImpact": "none",
+              "type": "command"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "assets/logo.svg",
+            "commands/plan.md",
+            "plugin.json"
+          ],
+          "icon": {
+            "bytes": 196,
+            "contentType": "image/svg+xml",
+            "digest": "sha256:7a209aa198e491e40010c6d1711a518a5e12aa6eb8dfa471815afe926eac6a50",
+            "kind": "content",
+            "path": "assets/logo.svg"
+          },
+          "manifestDigest": "sha256:f7e815716c8e4f7c4852a3a70e4a22e426ae44afbdd328cd73717d6881be6e1e",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "calendar",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:3b3df4fd670ca9771cbb71aa107466b7c31536b95e12caf7f0a3bfe3bf2fee6e",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:7a209aa198e491e40010c6d1711a518a5e12aa6eb8dfa471815afe926eac6a50",
+                  "preserveMode": true,
+                  "sourcePath": "assets/logo.svg",
+                  "targetPath": "assets/logo.svg"
+                },
+                {
+                  "action": "copy",
+                  "digest": "sha256:6c0f42222367bb62ae09cfea3fc610ef1b03dda81ac94e0709326bf6c901e9fe",
+                  "preserveMode": true,
+                  "sourcePath": "commands/plan.md",
+                  "targetPath": "commands/plan.md"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"Apache-2.0\",\"name\":\"calendar\",\"version\":\"0.1.0\"}\n",
+                  "digest": "sha256:e535f2f7fc408fa34d38bd527c959f3210ac897da3c91bfc1193d497a8081caf",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "Apache-2.0",
+                "name": "calendar",
+                "version": "0.1.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "commands",
+                  "paths": [
+                    "commands/plan.md"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:821afe5fcb8fb73e3f8b799082f88a42219983250981c0b256d2b2abbf387c25",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:a46cd7d399722305c024ce32261aaec04df4a454b3ebf5e5855dbb76772306e5",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "Productivity",
+              "description": "Calendar workflows.",
+              "name": "calendar",
+              "source": "calendar"
+            },
+            "pluginManifest": {
+              "license": "Apache-2.0",
+              "name": "calendar",
+              "version": "0.1.0"
+            },
+            "sourceDialect": "cursor"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "2222222222222222222222222222222222222222",
+          "resolvedRepositoryUrl": "https://github.com/cursor/plugins",
+          "upstreamVersion": "0.1.0"
+        }
+      ],
+      "capabilitySummary": {
+        "command": 1
+      },
+      "categories": [
+        "productivity"
+      ],
+      "currentReleaseId": "release:3b3df4fd670ca9771cbb71aa107466b7c31536b95e12caf7f0a3bfe3bf2fee6e",
+      "description": "Calendar workflows.",
+      "displayName": "Calendar",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "calendar",
+        "productivity"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:cursor-official:calendar",
+      "productGroupingKey": "calendar",
+      "provenance": {
+        "manifestPath": ".cursor-plugin/marketplace.json",
+        "pluginSubdirectory": "calendar",
+        "repositoryUrl": "https://github.com/cursor/plugins",
+        "resolvedCommitSha": "2222222222222222222222222222222222222222",
+        "sourceId": "cursor-official",
+        "sourceManifestDigest": "sha256:4a966db84af9ff187daeb14eb178e268a3cb8b0727d71b426c9a4c6eeb30b052",
+        "upstreamEntryDigest": "sha256:352e02fbc57177bd05b54eca28049146f2498c732ddabe2ab134bacd1bd691da"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "cursor-official",
+      "upstreamPluginName": "calendar"
+    },
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:bfea61502710eba5004ed46f08562cf414415958fc5749aa13180eb90d6d6503",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "skill",
+              "paths": [
+                "skills/day-plan/SKILL.md"
+              ],
+              "securityImpact": "none",
+              "type": "skill"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "assets/icon.svg",
+            "plugin.json",
+            "skills/day-plan/SKILL.md"
+          ],
+          "manifestDigest": "sha256:1763e3009fad210bf09456b3d96b87b8b7a61580eb00873077593aae183ec5e4",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "productivity",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:2ec69915a2ba1c711787cdf2cf5e0df13c22383a38d5a3793136bd82dae94325",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [
+                {
+                  "code": "INVALID_SKILL",
+                  "message": "Invalid Agent Skills frontmatter; this skill is excluded without disabling other components.",
+                  "path": "skills/day-plan/SKILL.md",
+                  "scope": "skill",
+                  "severity": "error"
+                }
+              ],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:6885c601d6316252cdf7f6f2e0989833bf44a1753b42b236f4ea5759e101342e",
+                  "preserveMode": true,
+                  "sourcePath": "assets/icon.svg",
+                  "targetPath": "assets/icon.svg"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"Apache-2.0\",\"name\":\"productivity\",\"version\":\"1.0.0\"}\n",
+                  "digest": "sha256:98e477a55c2a2f725db5d8cdc68330e3d63d49e0d1eb0dfc6c874bf02eb35ec5",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "Apache-2.0",
+                "name": "productivity",
+                "version": "1.0.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:b29942f9a1cbdae093aabd89df3632b8cb1bd813691333bce8dc407f4bae3830",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:bfea61502710eba5004ed46f08562cf414415958fc5749aa13180eb90d6d6503",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "description": "Organize work.",
+              "displayName": "Productivity",
+              "name": "productivity",
+              "source": "./productivity"
+            },
+            "pluginManifest": {
+              "license": "Apache-2.0",
+              "name": "productivity",
+              "version": "1.0.0"
+            },
+            "sourceDialect": "claude"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "4444444444444444444444444444444444444444",
+          "resolvedRepositoryUrl": "https://github.com/anthropics/knowledge-work-plugins",
+          "upstreamVersion": "1.0.0"
+        }
+      ],
+      "capabilitySummary": {
+        "skill": 1
+      },
+      "categories": [
+        "productivity"
+      ],
+      "currentReleaseId": "release:2ec69915a2ba1c711787cdf2cf5e0df13c22383a38d5a3793136bd82dae94325",
+      "description": "Organize work.",
+      "displayName": "Productivity",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "productivity"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:knowledge-work-official:productivity",
+      "productGroupingKey": "productivity",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "productivity",
+        "repositoryUrl": "https://github.com/anthropics/knowledge-work-plugins",
+        "resolvedCommitSha": "4444444444444444444444444444444444444444",
+        "sourceId": "knowledge-work-official",
+        "sourceManifestDigest": "sha256:30bedc567dc2443a95f166aee789dad12f2a3258436ceaed76b0ba954c7064b5",
+        "upstreamEntryDigest": "sha256:22712e32eaa1286f6b478833aac595c9d7c8be787f6bb2a5438cac2e5e945ea1"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "knowledge-work-official",
+      "upstreamPluginName": "productivity"
+    },
+    {
+      "authors": [
+        "Anthropic"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:6f972ae6548dc8e1141c079e77e31d0bcc46068b9a6d882d234340d3bdaa123c",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "mcp-server",
+              "paths": [
+                "plugin-manifest"
+              ],
+              "securityImpact": "sensitive",
+              "type": "mcp-server"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "mcp-servers/search.json",
+            "plugin.json"
+          ],
+          "manifestDigest": "sha256:215fa34227466023c0590e246dad7c20f784ccab7d415bf52bf02aa75fbf0570",
+          "permissionSensitiveChanges": [
+            "mcp-server"
+          ],
+          "pluginSubdirectory": "search",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:24dcda1228d0962c9b2bc807c631a90749d910e24b491cbecb09389ec68187ff",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:d981a03cf4671803df575e0ae5dc4b5d800924027dd0b083ac804228074e2da2",
+                  "preserveMode": true,
+                  "sourcePath": "mcp-servers/search.json",
+                  "targetPath": "mcp-servers/search.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{\"search\":{\"command\":\"not-run\",\"type\":\"stdio\"}}}\n",
+                  "digest": "sha256:dc1b18888c53762ad83332a2148bdb1dfba379fea7dff813e19e307fdbf6defe",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"Apache-2.0\",\"name\":\"search\",\"version\":\"0.8.0\"}\n",
+                  "digest": "sha256:309aec463fd2fab628e5a6c72518d49c6137779c753938ffda2046c87c11cd1a",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "Apache-2.0",
+                "name": "search",
+                "version": "0.8.0"
+              },
+              "mcpServers": {
+                "search": {
+                  "command": "not-run",
+                  "type": "stdio"
+                }
+              },
+              "nonPortable": [],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:50f1ba97b2cce61a4bd073ffa66de31788ece41a3df200547a474595b160daee",
+              "requirements": {
+                "environmentReview": true,
+                "executables": [
+                  "not-run"
+                ],
+                "mcpTransports": [
+                  "stdio"
+                ],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:6f972ae6548dc8e1141c079e77e31d0bcc46068b9a6d882d234340d3bdaa123c",
+              "specVersion": "1.0.0",
+              "status": "portable"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "data",
+              "description": "Search connected data.",
+              "displayName": "Search",
+              "name": "search",
+              "source": "./search"
+            },
+            "pluginManifest": {
+              "license": "Apache-2.0",
+              "mcpServers": {
+                "search": {
+                  "command": "not-run"
+                }
+              },
+              "name": "search",
+              "version": "0.8.0"
+            },
+            "sourceDialect": "claude"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "4444444444444444444444444444444444444444",
+          "resolvedRepositoryUrl": "https://github.com/anthropics/knowledge-work-plugins",
+          "upstreamVersion": "0.8.0"
+        }
+      ],
+      "capabilitySummary": {
+        "mcp-server": 1
+      },
+      "categories": [
+        "data-analytics"
+      ],
+      "currentReleaseId": "release:24dcda1228d0962c9b2bc807c631a90749d910e24b491cbecb09389ec68187ff",
+      "description": "Search connected data.",
+      "displayName": "Search",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [
+            "mcp-server"
+          ],
+          "status": "unknown"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "data-analytics",
+        "search"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:knowledge-work-official:search",
+      "productGroupingKey": "search",
+      "provenance": {
+        "manifestPath": ".claude-plugin/marketplace.json",
+        "pluginSubdirectory": "search",
+        "repositoryUrl": "https://github.com/anthropics/knowledge-work-plugins",
+        "resolvedCommitSha": "4444444444444444444444444444444444444444",
+        "sourceId": "knowledge-work-official",
+        "sourceManifestDigest": "sha256:30bedc567dc2443a95f166aee789dad12f2a3258436ceaed76b0ba954c7064b5",
+        "upstreamEntryDigest": "sha256:afa777018619c45ad06a79d54462c64f33b9ef20884685b9f55e49c10fbc0da6"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "sensitive",
+        "permissionSensitiveChanges": [
+          "mcp-server"
+        ],
+        "reasons": [
+          "Contains mcp-server capability metadata."
+        ]
+      },
+      "sourceId": "knowledge-work-official",
+      "upstreamPluginName": "search"
+    },
+    {
+      "authors": [
+        "Unknown"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:107506a6d5af5d99a937bb5377b98ea6c1223d3baabbdcd04dd35cea8af60b51",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "command",
+              "paths": [
+                "commands/today.md"
+              ],
+              "securityImpact": "none",
+              "type": "command"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            "assets/logo.png",
+            "commands/today.md",
+            "plugin.json"
+          ],
+          "icon": {
+            "bytes": 70,
+            "contentType": "image/png",
+            "digest": "sha256:a4bcd7b80c65e14e3809783fc4c587ce66a995dcc142e25bf61c9337ef6f3443",
+            "kind": "content",
+            "path": "assets/logo.png"
+          },
+          "manifestDigest": "sha256:1c7f7ce1af230079b42ebdfb84b899017cc9991a4cecb562a58ab2e46d985388",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "plugins/calendar",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:92be914b09fa812243e6d4d57f9c9c91dc31ebe1c8bca4731155384c21732a69",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:a4bcd7b80c65e14e3809783fc4c587ce66a995dcc142e25bf61c9337ef6f3443",
+                  "preserveMode": true,
+                  "sourcePath": "assets/logo.png",
+                  "targetPath": "assets/logo.png"
+                },
+                {
+                  "action": "copy",
+                  "digest": "sha256:8d018e36c18b4bc4283cb3f10d1480ad1100e4c577f5ae6d091be5c0be307c03",
+                  "preserveMode": true,
+                  "sourcePath": "commands/today.md",
+                  "targetPath": "commands/today.md"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"license\":\"MIT\",\"name\":\"calendar\",\"version\":\"2.0.0\"}\n",
+                  "digest": "sha256:3689efede28b730d0a083a86cb9ab2306d8e2856ad4753f586362fd65255a8f7",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "license": "MIT",
+                "name": "calendar",
+                "version": "2.0.0"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "commands",
+                  "paths": [
+                    "commands/today.md"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:a9940d97be130191576a4c6d8b3378b5298d40a5460cddd71e4877cc6f3b73d7",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:107506a6d5af5d99a937bb5377b98ea6c1223d3baabbdcd04dd35cea8af60b51",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "Productivity",
+              "description": "Plan calendar work.",
+              "displayName": "Calendar",
+              "name": "calendar",
+              "source": {
+                "path": "plugins/calendar",
+                "source": "local"
+              }
+            },
+            "pluginManifest": {
+              "license": "MIT",
+              "name": "calendar",
+              "version": "2.0.0"
+            },
+            "sourceDialect": "openai"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [],
+          "resolvedCommitSha": "1111111111111111111111111111111111111111",
+          "resolvedRepositoryUrl": "https://github.com/openai/plugins",
+          "upstreamVersion": "2.0.0"
+        }
+      ],
+      "capabilitySummary": {
+        "command": 1
+      },
+      "categories": [
+        "productivity"
+      ],
+      "currentReleaseId": "release:92be914b09fa812243e6d4d57f9c9c91dc31ebe1c8bca4731155384c21732a69",
+      "description": "Plan calendar work.",
+      "displayName": "Calendar",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "calendar",
+        "productivity"
+      ],
+      "license": {
+        "name": "MIT",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:openai-official:calendar",
+      "productGroupingKey": "calendar",
+      "provenance": {
+        "manifestPath": ".agents/plugins/marketplace.json",
+        "pluginSubdirectory": "plugins/calendar",
+        "repositoryUrl": "https://github.com/openai/plugins",
+        "resolvedCommitSha": "1111111111111111111111111111111111111111",
+        "sourceId": "openai-official",
+        "sourceManifestDigest": "sha256:db84591aa13739082e16870d23f3d0c8cd125cc64f82e860b1553081938d6338",
+        "upstreamEntryDigest": "sha256:4a4bf953ba99cfd59ba65130637c3891966f5b57761027d03fec6e6d054f774a"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "openai-official",
+      "upstreamPluginName": "calendar"
+    },
+    {
+      "authors": [
+        "Unknown"
+      ],
+      "availableReleases": [
+        {
+          "canonicalContentDigest": "sha256:7d1c1d82ca7c59f494f88ca8b25a3e4e834af21340236e79b3bc453ed8b1abe1",
+          "capabilities": [
+            {
+              "metadata": {},
+              "name": "skill",
+              "paths": [
+                "skills/linear/SKILL.md"
+              ],
+              "securityImpact": "none",
+              "type": "skill"
+            }
+          ],
+          "contentResolution": "complete",
+          "fileIndex": [
+            ".agents/plugin.json",
+            "skills/linear/SKILL.md"
+          ],
+          "manifestDigest": "sha256:360e2e1f25f9ab4d301abd2edd6890214ccdf4e73cdaf9cde63a512588a8773a",
+          "permissionSensitiveChanges": [],
+          "pluginSubdirectory": "plugins/linear",
+          "publicationTimestamp": "2026-01-01T00:00:00.000Z",
+          "releaseId": "release:fe1c3cf71f61a5edb9f9d88ce3492aaf97ffdd683ef469e8b3b06327fedd1358",
+          "releaseMetadata": {
+            "agentPlugins": {
+              "contractVersion": 1,
+              "diagnostics": [
+                {
+                  "code": "INVALID_SKILL",
+                  "message": "Invalid Agent Skills frontmatter; this skill is excluded without disabling other components.",
+                  "path": "skills/linear/SKILL.md",
+                  "scope": "skill",
+                  "severity": "error"
+                }
+              ],
+              "files": [
+                {
+                  "action": "copy",
+                  "digest": "sha256:06d35ad056887b1b012c4636a1bbbc4694f8424bf4d777c992e2f01f07de102b",
+                  "preserveMode": true,
+                  "sourcePath": ".agents/plugin.json",
+                  "targetPath": ".agents/plugin.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json\",\"mcpServers\":{}}\n",
+                  "digest": "sha256:1e63d12ab401e38ab5f7e5f8066679fc7f9218f48f55fd2b64e2b0f2f0376fde",
+                  "mode": "0644",
+                  "targetPath": "mcp.json"
+                },
+                {
+                  "action": "write",
+                  "content": "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"description\":\"Manage Linear issues with a portable skill.\",\"license\":\"Apache-2.0\",\"name\":\"linear\",\"version\":\"1.2.3\"}\n",
+                  "digest": "sha256:a2e4fd893caa03f1808532f521164ac13cd0139d0afde72f09df8db96033b8a4",
+                  "mode": "0644",
+                  "targetPath": "plugin.json"
+                }
+              ],
+              "format": "agent-plugins",
+              "manifest": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "description": "Manage Linear issues with a portable skill.",
+                "license": "Apache-2.0",
+                "name": "linear",
+                "version": "1.2.3"
+              },
+              "mcpServers": {},
+              "nonPortable": [
+                {
+                  "kind": "client-extension",
+                  "paths": [
+                    ".agents/plugin.json"
+                  ],
+                  "reason": "Preserved as source content, not activated or presented as portable Agent Plugins behavior."
+                }
+              ],
+              "normalizerVersion": "adea-agent-plugins/1",
+              "originFormat": "legacy",
+              "packageDigest": "sha256:dc286e6f21a5f1c35bc4c5e8487306ac3230628a3a42bcb3c63c3543d5f9754c",
+              "requirements": {
+                "environmentReview": false,
+                "executables": [],
+                "mcpTransports": [],
+                "skills": false
+              },
+              "skills": [],
+              "sourceDigest": "sha256:7d1c1d82ca7c59f494f88ca8b25a3e4e834af21340236e79b3bc453ed8b1abe1",
+              "specVersion": "1.0.0",
+              "status": "partial"
+            },
+            "catalogContract": "adea-catalog/3",
+            "marketplaceEntry": {
+              "category": "Productivity",
+              "description": "Manage Linear issues with a portable skill.",
+              "name": "linear",
+              "policy": {
+                "authentication": "ON_INSTALL"
+              },
+              "source": {
+                "path": "plugins/linear",
+                "source": "local"
+              }
+            },
+            "pluginManifest": {
+              "description": "Manage Linear issues with a portable skill.",
+              "displayName": "Linear",
+              "license": "Apache-2.0",
+              "name": "linear",
+              "version": "1.2.3"
+            },
+            "sourceDialect": "openai"
+          },
+          "requiredConnectors": [],
+          "requiredCredentials": [
+            "authentication"
+          ],
+          "resolvedCommitSha": "1111111111111111111111111111111111111111",
+          "resolvedRepositoryUrl": "https://github.com/openai/plugins",
+          "upstreamVersion": "1.2.3"
+        }
+      ],
+      "capabilitySummary": {
+        "skill": 1
+      },
+      "categories": [
+        "productivity"
+      ],
+      "currentReleaseId": "release:fe1c3cf71f61a5edb9f9d88ce3492aaf97ffdd683ef469e8b3b06327fedd1358",
+      "description": "Manage Linear issues with a portable skill.",
+      "displayName": "Linear",
+      "harnessCompatibility": {
+        "claude-code": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "codex": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "cursor": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "generic-skill-mcp": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "hermes": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "opencode": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        },
+        "pi": {
+          "reasons": [
+            "Agent Plugins core is parsed; negotiate the actual runtime capability profile in a v2 installation plan. Policy approval is separate."
+          ],
+          "responsibleCapabilities": [],
+          "status": "partially-supported"
+        }
+      },
+      "icons": [],
+      "keywords": [
+        "linear",
+        "productivity"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "source": "plugin-manifest"
+      },
+      "pluginId": "plugin:openai-official:linear",
+      "productGroupingKey": "linear",
+      "provenance": {
+        "manifestPath": ".agents/plugins/marketplace.json",
+        "pluginSubdirectory": "plugins/linear",
+        "repositoryUrl": "https://github.com/openai/plugins",
+        "resolvedCommitSha": "1111111111111111111111111111111111111111",
+        "sourceId": "openai-official",
+        "sourceManifestDigest": "sha256:db84591aa13739082e16870d23f3d0c8cd125cc64f82e860b1553081938d6338",
+        "upstreamEntryDigest": "sha256:3a38e4be1012ad8fb28cbec720b5be386565eda204e57ac430f230316564ea01"
+      },
+      "securityClassification": {
+        "contentResolution": "complete",
+        "level": "low",
+        "permissionSensitiveChanges": [],
+        "reasons": [
+          "No permission-sensitive executable capability was detected."
+        ]
+      },
+      "sourceId": "openai-official",
+      "upstreamPluginName": "linear"
+    }
+  ],
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "defaultBranch": "main",
+      "displayName": "Claude Code official plugins",
+      "manifestPath": ".claude-plugin/marketplace.json",
+      "marketplaceDialect": "claude",
+      "repositoryUrl": "https://github.com/anthropics/claude-plugins-official",
+      "resolvedCommitSha": "3333333333333333333333333333333333333333",
+      "retrievalTimestamp": "2026-01-01T00:00:00.000Z",
+      "sourceId": "claude-official",
+      "sourceManifestDigest": "sha256:1803d9b09fa8588d3cce1c3f52c27bcd991d4e916beffc4ca07ce0c690cf58cb",
+      "synchronizationStatus": "synchronized",
+      "trustClassification": "official"
+    },
+    {
+      "defaultBranch": "main",
+      "displayName": "Cursor official plugins",
+      "manifestPath": ".cursor-plugin/marketplace.json",
+      "marketplaceDialect": "cursor",
+      "repositoryUrl": "https://github.com/cursor/plugins",
+      "resolvedCommitSha": "2222222222222222222222222222222222222222",
+      "retrievalTimestamp": "2026-01-01T00:00:00.000Z",
+      "sourceId": "cursor-official",
+      "sourceManifestDigest": "sha256:4a966db84af9ff187daeb14eb178e268a3cb8b0727d71b426c9a4c6eeb30b052",
+      "synchronizationStatus": "synchronized",
+      "trustClassification": "official"
+    },
+    {
+      "defaultBranch": "main",
+      "displayName": "Anthropic knowledge work plugins",
+      "manifestPath": ".claude-plugin/marketplace.json",
+      "marketplaceDialect": "claude",
+      "repositoryUrl": "https://github.com/anthropics/knowledge-work-plugins",
+      "resolvedCommitSha": "4444444444444444444444444444444444444444",
+      "retrievalTimestamp": "2026-01-01T00:00:00.000Z",
+      "sourceId": "knowledge-work-official",
+      "sourceManifestDigest": "sha256:30bedc567dc2443a95f166aee789dad12f2a3258436ceaed76b0ba954c7064b5",
+      "synchronizationStatus": "synchronized",
+      "trustClassification": "official"
+    },
+    {
+      "defaultBranch": "main",
+      "displayName": "OpenAI official plugins",
+      "manifestPath": ".agents/plugins/marketplace.json",
+      "marketplaceDialect": "openai",
+      "repositoryUrl": "https://github.com/openai/plugins",
+      "resolvedCommitSha": "1111111111111111111111111111111111111111",
+      "retrievalTimestamp": "2026-01-01T00:00:00.000Z",
+      "sourceId": "openai-official",
+      "sourceManifestDigest": "sha256:db84591aa13739082e16870d23f3d0c8cd125cc64f82e860b1553081938d6338",
+      "synchronizationStatus": "synchronized",
+      "trustClassification": "official"
+    }
+  ]
+}

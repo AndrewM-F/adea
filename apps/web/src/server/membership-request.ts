@@ -1,57 +1,25 @@
+import { requestDatabaseClient } from './effect/database'
+import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
-import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { sharingErrorResponse } from './sharing-request'
-import { authorizeWorkspace } from './workspace-authorization'
-import { resolveWorkspacePrincipal, type WorkspacePrincipalResolution } from './workspace-principal'
-import { workspaceInvalidRequestResponse, workspaceUnavailableResponse } from './workspace-response'
+import { type WorkspacePrincipalResolution } from './workspace-principal'
 import { settledStep } from './effect/boundary'
+import {
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteCommandFailed,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './effect/error-catalogue'
 
-/** The desktop origin guard refused the request; the guard's own response is the answer. */
-export class MembershipGuardRefused extends Data.TaggedError('MembershipGuardRefused')<{
-  readonly response: Response
-}> {}
-/** The request is not from a signed-in principal: 401, as every membership route always answered. */
-export class MembershipUnauthenticated extends Data.TaggedError('MembershipUnauthenticated')<{}> {}
-/** The workspace is unavailable to the caller, or a path id is not a UUID: 404. */
-export class MembershipUnavailable extends Data.TaggedError('MembershipUnavailable')<{}> {}
-/** The body or its fields are invalid: 400 invalid_request, nothing written. */
-export class MembershipInvalidRequest extends Data.TaggedError('MembershipInvalidRequest')<{}> {}
-/**
- * A store call or the success response threw. {@link sharingErrorResponse} answers the messages it
- * knows and rethrows anything else, so every store step is wrapped in {@link membershipCommandStep}.
- */
-class MembershipCommandFailed extends Data.TaggedError('MembershipCommandFailed')<{
-  readonly cause: unknown
-  readonly resolution: WorkspacePrincipalResolution
-}> {}
-
-export type MembershipRouteError =
-  | MembershipGuardRefused
-  | MembershipUnauthenticated
-  | MembershipUnavailable
-  | MembershipInvalidRequest
-  | MembershipCommandFailed
-
-/** The one HTTP mapping of the membership routes. Each case reproduces the response the handler gave. */
+/** The one HTTP mapping of the membership routes: the shared catalogue, with the sharing store table. */
 export function membershipRouteMapping(request: Request) {
-  return (error: MembershipRouteError): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'MembershipGuardRefused':
-        return error.response
-      case 'MembershipUnauthenticated':
-        return workspaceUnavailableResponse(request, 401)
-      case 'MembershipUnavailable':
-        return workspaceUnavailableResponse(request)
-      case 'MembershipInvalidRequest':
-        return workspaceInvalidRequestResponse(request)
-      case 'MembershipCommandFailed':
-        return sharingErrorResponse(error.cause, error.resolution, request)
-    }
-  }
+  return (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request, sharingErrorResponse)
 }
 
 /**
@@ -64,14 +32,16 @@ export const admitMembershipRoute = (
   workspaceId: string
 ) =>
   Effect.gen(function* () {
-    const rejected = guardDesktopWorkspaceRequest(request)
-    if (rejected) return yield* Effect.fail(new MembershipGuardRefused({ response: rejected }))
-    const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-    if (!resolution) return yield* Effect.fail(new MembershipUnauthenticated())
+    const authority = yield* RequestAuthority
+    const rejected = authority.guardDesktop(request)
+    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     const decision = yield* Effect.promise(() =>
-      authorizeWorkspace(resolution.principal, permission, workspaceId)
+      authority.authorize(resolution.principal, permission, workspaceId, { database })
     )
-    if (!decision.allowed) return yield* Effect.fail(new MembershipUnavailable())
+    if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution
   })
 
@@ -82,5 +52,5 @@ export const membershipCommandStep = <A>(
 ) =>
   Effect.tryPromise({
     try: async () => await run(),
-    catch: (cause) => new MembershipCommandFailed({ cause, resolution }),
+    catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
   })

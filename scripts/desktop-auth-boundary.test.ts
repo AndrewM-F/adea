@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -302,7 +302,12 @@ describe('desktop packaging and single-UI client boundary', () => {
     // disabled entry for it.
     expect(rail).not.toContain('Notifications (coming soon)')
     expect(topBar).toContain('aria-label="Notifications"')
-    expect(bootstrapRoute).toContain('getUserDisplayName')
+    // The bootstrap program lives in the lifecycle programs module; the route only runs it.
+    const bootstrapPrograms = await readFile(
+      join(root, 'apps/web/src/server/workspace-lifecycle-programs.ts'),
+      'utf8'
+    )
+    expect(bootstrapRoute + bootstrapPrograms).toContain('getUserDisplayName')
   })
 
   test('resolves the guest principal on every desktop marketplace route', async () => {
@@ -312,12 +317,17 @@ describe('desktop packaging and single-UI client boundary', () => {
     // for the very session bootstrap just created, which surfaces as an
     // empty "Plugin catalog unavailable" dialog for every guest.
     for (const route of ['catalog', 'install']) {
-      const source = await readFile(
-        join(root, `apps/web/src/start/routes/api/marketplace/${route}.ts`),
-        'utf8'
+      // The catalog and install programs live in the server module; the route only runs them.
+      const source = [
+        `apps/web/src/start/routes/api/marketplace/${route}.ts`,
+        'apps/web/src/server/marketplace-route-programs.ts',
+      ]
+        .map((file) => readFileSync(join(root, file), 'utf8'))
+        .join('\n')
+      expect(source).toContain(
+        'authority.resolvePrincipal(request, { createTemporary: true, database })'
       )
-      expect(source).toContain('resolveWorkspacePrincipal(request, { createTemporary: true })')
-      expect(source).not.toContain('resolveWorkspacePrincipal(request)\n')
+      expect(source).not.toContain('resolvePrincipal(request, { database })')
     }
   })
 

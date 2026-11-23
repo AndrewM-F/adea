@@ -1,0 +1,59 @@
+import 'server-only'
+
+import type { AgentHqDatabase } from '@adea-ai/db'
+
+import { readAuthConnectionString } from './effect/auth-database'
+import type { RuntimeEnvironment } from './effect/runtime-config'
+import type { EntryAccessDependencies } from './workspace-entry-access'
+import {
+  resolveWorkspacePrincipal,
+  type WorkspacePrincipalDependencies,
+  type WorkspacePrincipalResolution,
+} from './workspace-principal'
+
+/**
+ * The principal resolver's production dependencies, assembled at the edge (adea#284 C1). This is
+ * the one module that reads the auth connection for a Promise caller; the resolver itself reads
+ * none of it. The request's database and environment are the caller's: an Effect caller passes the
+ * client it holds through `RequestDatabase` and the environment of its `RuntimeConfig`, a Promise
+ * route entry passes the client it opened and `runtimeEnvironment()`. Nothing here opens a
+ * connection or reads the process environment, so a caller that has neither cannot call it.
+ */
+export function productionWorkspacePrincipalDependencies(
+  inputs: Readonly<{ database: () => AgentHqDatabase; environment: RuntimeEnvironment }>
+): WorkspacePrincipalDependencies {
+  return {
+    database: inputs.database,
+    authConnectionString: () => readAuthConnectionString(inputs.environment),
+    environment: inputs.environment,
+    now: () => Date.now(),
+  }
+}
+
+/** The principal of a request, with the production dependencies provided at the edge. */
+export function resolveWorkspacePrincipalAtEdge(
+  request: Request,
+  options: Readonly<{
+    createTemporary?: boolean
+    database: AgentHqDatabase
+    environment: RuntimeEnvironment
+  }>
+): Promise<WorkspacePrincipalResolution | null> {
+  return resolveWorkspacePrincipal(request, {
+    createTemporary: options.createTemporary,
+    dependencies: productionWorkspacePrincipalDependencies({
+      database: () => options.database,
+      environment: options.environment,
+    }),
+  })
+}
+
+/** The entry access dependencies at the Worker entry and the entry route, read at the edge. */
+export function productionEntryAccessDependencies(
+  environment: RuntimeEnvironment
+): EntryAccessDependencies {
+  return {
+    environment,
+    authConnectionString: () => readAuthConnectionString(environment),
+  }
+}

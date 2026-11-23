@@ -27,21 +27,33 @@ import {
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { managementOperations, type ManagementOperationId } from '@adea-ai/types/management'
 
-import { applicationDatabase } from './database'
+import { Effect } from 'effect'
+
+import { RequestDatabase } from './effect/database'
 import { createManagementGateway, type ManagementAuthorizationInput } from './management-gateway'
 import { createManagementOperations, type ManagementOperations } from './management-operations'
 import { authorizeWorkspace } from './workspace-authorization'
 
 export type ApplicationManagementComposition = Readonly<{
-  /** Test seam only; production binds the application database and authorizer. */
-  database?: () => AgentHqDatabase
+  /** The request's database (RequestDatabase); a caller that has none cannot compose the operations. */
+  database: () => AgentHqDatabase
   authorize?: (input: ManagementAuthorizationInput) => Promise<boolean>
 }>
 
+/**
+ * The management operations over the request's database (adea#285 C2). An Effect caller reads them
+ * from the RequestDatabase it provides; nothing here opens a connection on its own.
+ */
+export const requestManagementOperations = Effect.gen(function* () {
+  const { client } = yield* RequestDatabase
+  const database = yield* client
+  return applicationManagementOperations({ database: () => database })
+})
+
 export function applicationManagementOperations(
-  composition: ApplicationManagementComposition = {}
+  composition: ApplicationManagementComposition
 ): ManagementOperations {
-  const getDatabase = composition.database ?? applicationDatabase
+  const getDatabase = composition.database
   const authorize =
     composition.authorize ??
     (async (input: ManagementAuthorizationInput) => {
@@ -49,7 +61,7 @@ export function applicationManagementOperations(
         input.principal,
         input.permission,
         input.workspaceId,
-        input.includeArchived ? { includeArchived: true } : {}
+        { database: getDatabase(), ...(input.includeArchived ? { includeArchived: true } : {}) }
       )
       return decision.allowed
     })

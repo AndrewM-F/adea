@@ -1,3 +1,4 @@
+import { routeFailureResponse } from './effect/error-catalogue'
 import 'server-only'
 
 import type {
@@ -22,7 +23,9 @@ import {
 } from './addressed-turn-request'
 import { readBoundedRequestBytes } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
-import { applicationDatabase } from './database'
+import { provideRequestDatabase } from './database'
+import type { RequestAuthority } from './effect/request-authority'
+import { RequestDatabase, requestDatabaseClient, requestDatabaseOpener } from './effect/database'
 import { runRequest, runWriteRequest } from './effect/boundary'
 import {
   authorizeWorkspaceRoute,
@@ -32,7 +35,6 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
 } from './effect/workspace-route'
 import { authorizeConversationWrite } from './workspace-authorization'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
@@ -60,10 +62,14 @@ const admitAddressedTurnRoute = (
     if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const resolution = yield* resolveWorkspaceRoutePrincipal(request)
     if (write) {
+      const database = yield* requestDatabaseClient
       const allowed = yield* Effect.promise(() =>
-        authorizeConversationWrite(resolution.principal, params.workspaceId, {
-          channelId: params.channelId,
-        })
+        authorizeConversationWrite(
+          resolution.principal,
+          params.workspaceId,
+          { channelId: params.channelId },
+          database
+        )
       )
       if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     } else {
@@ -82,7 +88,7 @@ const addressedTurnMapping =
     commandFailed: (cause: unknown, resolution: WorkspacePrincipalResolution) => Response
   ) =>
   (error: WorkspaceRouteFailure): Response =>
-    workspaceRouteResponse(error, request, commandFailed)
+    routeFailureResponse(error, request, commandFailed)
 
 /**
  * Authenticated product handlers over the durable addressed-turn coordinator (M15.02, #1179).
@@ -90,113 +96,121 @@ const addressedTurnMapping =
  * the trigger binding and the Agent's enlistment in its own transaction, so a request that was valid when
  * it was sent but is stale by the time it runs dispatches nothing.
  */
+export const addressTurnRequestProgram = (
+  request: Request,
+  params: AddressedTurnParams
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RequestDatabase> =>
+  Effect.gen(function* () {
+    const resolution = yield* admitAddressedTurnRoute(
+      request,
+      params,
+      true,
+      addressedPathIsValid(params)
+    )
+    const openDatabase = yield* requestDatabaseOpener
+    const bytes = yield* Effect.promise(() =>
+      readBoundedRequestBytes(request, ADDRESSED_TURN_BODY_LIMIT)
+    )
+    let parsed: ReturnType<typeof parseAddressedTurnBody> = null
+    try {
+      parsed = bytes ? parseAddressedTurnBody(JSON.parse(new TextDecoder().decode(bytes))) : null
+    } catch {
+      parsed = null
+    }
+    if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const input = parsed
+    return yield* workspaceRouteCommandStep(resolution, async () => {
+      const result = await addressGroupTurn(
+        openDatabase(),
+        params.workspaceId,
+        params.channelId,
+        resolution.principal,
+        input
+      )
+      const payload: ApiAddressedTurnResponse = {
+        created: result.created,
+        dispatch: result.dispatch,
+        turn: result.turn,
+      }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+        status: result.created ? 201 : 200,
+      })
+    })
+  })
+
 export function addressTurnRequest(
   request: Request,
   params: AddressedTurnParams
 ): Promise<Response> {
-  return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitAddressedTurnRoute(
-        request,
-        params,
-        true,
-        addressedPathIsValid(params)
-      )
-      const bytes = yield* Effect.promise(() =>
-        readBoundedRequestBytes(request, ADDRESSED_TURN_BODY_LIMIT)
-      )
-      let parsed: ReturnType<typeof parseAddressedTurnBody> = null
-      try {
-        parsed = bytes ? parseAddressedTurnBody(JSON.parse(new TextDecoder().decode(bytes))) : null
-      } catch {
-        parsed = null
-      }
-      if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const input = parsed
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const result = await addressGroupTurn(
-          applicationDatabase(),
-          params.workspaceId,
-          params.channelId,
-          resolution.principal,
-          input
-        )
-        const payload: ApiAddressedTurnResponse = {
-          created: result.created,
-          dispatch: result.dispatch,
-          turn: result.turn,
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
-          status: result.created ? 201 : 200,
-        })
-      })
-    }),
-    {
-      request,
-      mapping: addressedTurnMapping(request, (cause, resolution) =>
-        addressedTurnErrorResponse(cause, resolution, request)
-      ),
-    }
-  )
+  return runWriteRequest(provideRequestDatabase(addressTurnRequestProgram(request, params)), {
+    request,
+    mapping: addressedTurnMapping(request, (cause, resolution) =>
+      addressedTurnErrorResponse(cause, resolution, request)
+    ),
+  })
 }
 
-export function listTurnsRequest(request: Request, params: AddressedTurnParams): Promise<Response> {
-  return runRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitAddressedTurnRoute(
-        request,
-        params,
-        false,
-        addressedPathIsValid(params)
+export const listTurnsRequestProgram = (
+  request: Request,
+  params: AddressedTurnParams
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RequestDatabase> =>
+  Effect.gen(function* () {
+    const resolution = yield* admitAddressedTurnRoute(
+      request,
+      params,
+      false,
+      addressedPathIsValid(params)
+    )
+    const openDatabase = yield* requestDatabaseOpener
+    const parameters = new URL(request.url).searchParams
+    if (parameters.has('requestMessageId')) {
+      const values = parameters.getAll('requestMessageId')
+      if (
+        [...parameters.keys()].length !== 1 ||
+        values.length !== 1 ||
+        !isConversationUuid(values[0])
       )
-      const parameters = new URL(request.url).searchParams
-      if (parameters.has('requestMessageId')) {
-        const values = parameters.getAll('requestMessageId')
-        if (
-          [...parameters.keys()].length !== 1 ||
-          values.length !== 1 ||
-          !isConversationUuid(values[0])
-        )
-          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-        const requestMessageId = values[0]!
-        return yield* workspaceRouteCommandStep(resolution, async () => {
-          const groupAddressRequest = await readGroupAddressRequest(
-            applicationDatabase(),
-            params.workspaceId,
-            params.channelId,
-            requestMessageId,
-            resolution.principal
-          )
-          return workspaceJsonResponse({ groupAddressRequest }, resolution, request, {
-            headers: { 'cache-control': 'private, no-store' },
-          })
-        })
-      }
-      const query = parseAddressedTurnQuery(new URL(request.url))
-      if (!query) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const requestMessageId = values[0]!
       return yield* workspaceRouteCommandStep(resolution, async () => {
-        const page = await listAddressedTurnsForUser(
-          applicationDatabase(),
+        const groupAddressRequest = await readGroupAddressRequest(
+          openDatabase(),
           params.workspaceId,
           params.channelId,
-          resolution.principal,
-          query
+          requestMessageId,
+          resolution.principal
         )
-        const payload: ApiAddressedTurnPage = { nextAfter: page.nextAfter, turns: page.turns }
-        return workspaceJsonResponse(payload, resolution, request, {
+        return workspaceJsonResponse({ groupAddressRequest }, resolution, request, {
           headers: { 'cache-control': 'private, no-store' },
         })
       })
-    }),
-    {
-      request,
-      // A replay failure is an error the client retries, never an empty or short page it would page past.
-      mapping: addressedTurnMapping(request, (cause, resolution) =>
-        addressedTurnReplayErrorResponse(cause, resolution, request)
-      ),
     }
-  )
+    const query = parseAddressedTurnQuery(new URL(request.url))
+    if (!query) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    return yield* workspaceRouteCommandStep(resolution, async () => {
+      const page = await listAddressedTurnsForUser(
+        openDatabase(),
+        params.workspaceId,
+        params.channelId,
+        resolution.principal,
+        query
+      )
+      const payload: ApiAddressedTurnPage = { nextAfter: page.nextAfter, turns: page.turns }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    })
+  })
+
+export function listTurnsRequest(request: Request, params: AddressedTurnParams): Promise<Response> {
+  return runRequest(provideRequestDatabase(listTurnsRequestProgram(request, params)), {
+    request,
+    // A replay failure is an error the client retries, never an empty or short page it would page past.
+    mapping: addressedTurnMapping(request, (cause, resolution) =>
+      addressedTurnReplayErrorResponse(cause, resolution, request)
+    ),
+  })
 }
 
 /**
@@ -217,53 +231,57 @@ function isEmptyCancelBody(bytes: Uint8Array): boolean {
   }
 }
 
+export const cancelTurnRequestProgram = (
+  request: Request,
+  params: AddressedTurnParams
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RequestDatabase> =>
+  Effect.gen(function* () {
+    const resolution = yield* admitAddressedTurnRoute(
+      request,
+      params,
+      true,
+      addressedPathIsValid(params) && isConversationUuid(params.turnId)
+    )
+    const openDatabase = yield* requestDatabaseOpener
+    // Cancel carries no input: the turn is named by the path, the actor by the session. Only a body that is
+    // genuinely absent reads as "no input"; an oversized, malformed-length or failed read is refused before
+    // any side effect, because cancellation cannot be undone.
+    const bodyless =
+      request.body === null &&
+      (request.headers.get('content-length') === null ||
+        request.headers.get('content-length') === '0')
+    const bytes = bodyless
+      ? new Uint8Array(0)
+      : yield* Effect.promise(() => readBoundedRequestBytes(request, ADDRESSED_TURN_BODY_LIMIT))
+    if (bytes === null || !isEmptyCancelBody(bytes))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    const turnId = params.turnId!
+    return yield* workspaceRouteCommandStep(resolution, async () => {
+      const result = await cancelGroupTurn(
+        openDatabase(),
+        params.workspaceId,
+        params.channelId,
+        resolution.principal,
+        turnId
+      )
+      const payload: ApiAddressedTurnCancelResponse = {
+        runtimeCancelRequested: result.runtimeCancelRequested,
+        turn: result.turn,
+      }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    })
+  })
+
 export function cancelTurnRequest(
   request: Request,
   params: AddressedTurnParams
 ): Promise<Response> {
-  return runWriteRequest(
-    Effect.gen(function* () {
-      const resolution = yield* admitAddressedTurnRoute(
-        request,
-        params,
-        true,
-        addressedPathIsValid(params) && isConversationUuid(params.turnId)
-      )
-      // Cancel carries no input: the turn is named by the path, the actor by the session. Only a body that is
-      // genuinely absent reads as "no input"; an oversized, malformed-length or failed read is refused before
-      // any side effect, because cancellation cannot be undone.
-      const bodyless =
-        request.body === null &&
-        (request.headers.get('content-length') === null ||
-          request.headers.get('content-length') === '0')
-      const bytes = bodyless
-        ? new Uint8Array(0)
-        : yield* Effect.promise(() => readBoundedRequestBytes(request, ADDRESSED_TURN_BODY_LIMIT))
-      if (bytes === null || !isEmptyCancelBody(bytes))
-        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      const turnId = params.turnId!
-      return yield* workspaceRouteCommandStep(resolution, async () => {
-        const result = await cancelGroupTurn(
-          applicationDatabase(),
-          params.workspaceId,
-          params.channelId,
-          resolution.principal,
-          turnId
-        )
-        const payload: ApiAddressedTurnCancelResponse = {
-          runtimeCancelRequested: result.runtimeCancelRequested,
-          turn: result.turn,
-        }
-        return workspaceJsonResponse(payload, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
-        })
-      })
-    }),
-    {
-      request,
-      mapping: addressedTurnMapping(request, (cause, resolution) =>
-        addressedTurnErrorResponse(cause, resolution, request)
-      ),
-    }
-  )
+  return runWriteRequest(provideRequestDatabase(cancelTurnRequestProgram(request, params)), {
+    request,
+    mapping: addressedTurnMapping(request, (cause, resolution) =>
+      addressedTurnErrorResponse(cause, resolution, request)
+    ),
+  })
 }

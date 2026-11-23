@@ -1,3 +1,9 @@
+import { RequestAuthority } from '../../../../../../server/effect/request-authority'
+import { routeFailureResponse } from '../../../../../../server/effect/error-catalogue'
+import {
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+} from '../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
@@ -8,15 +14,12 @@ import {
   handleDesktopWorkspacePreflight,
   rejectUntrustedDesktopWorkspaceRequest,
 } from '../../../../../../server/desktop-workspace'
-import { runRequest, settledStep } from '../../../../../../server/effect/boundary'
 import {
-  PortableGuardRejected,
-  PortableUnauthenticated,
-  portableExportEffect,
-  portableFailureResponse,
-} from '../../../../../../server/portable-workspace-request'
-import { withRequestScope } from '../../../../../../server/request-scope'
-import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
+  runRequest,
+  settledStep,
+  runPromiseRequest,
+} from '../../../../../../server/effect/boundary'
+import { portableExportEffect } from '../../../../../../server/portable-workspace-request'
 
 type Context = { params: { workspaceId: string } | Promise<{ workspaceId: string }> }
 
@@ -30,24 +33,27 @@ function get(request: Request, { params }: Context) {
   return runRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
+        const authority = yield* RequestAuthority
         const database = yield* RequestDatabase
         const rejected = rejectUntrustedDesktopWorkspaceRequest(request, trustedOrigins)
-        if (rejected) return yield* new PortableGuardRejected({ response: rejected })
+        if (rejected) return yield* new WorkspaceRouteGuardRefused({ response: rejected })
         const { workspaceId } = yield* Effect.promise(async () => await params)
-        const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-        if (!resolution) return yield* new PortableUnauthenticated()
         const db = yield* database.client
+        const resolution = yield* settledStep(() =>
+          authority.resolvePrincipal(request, { database: db })
+        )
+        if (!resolution) return yield* new WorkspaceRouteUnauthenticated()
         return yield* portableExportEffect(request, db, resolution, workspaceId)
       })
     ),
-    { request, mapping: (failure) => portableFailureResponse(request, failure) }
+    { request, mapping: (failure) => routeFailureResponse(failure, request) }
   )
 }
 
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/portable-export')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

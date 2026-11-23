@@ -1,3 +1,4 @@
+import { runtimeEnvironment } from './effect/runtime-config'
 /**
  * Opaque reconnect cursor for the workspace event stream.
  *
@@ -90,7 +91,7 @@ async function verify(payload: string, signature: string, secret: string): Promi
  */
 export async function encodeWorkspaceEventCursor(
   cursor: WorkspaceEventCursor,
-  environment: Record<string, string | undefined> = process.env,
+  environment: Record<string, string | undefined> = runtimeEnvironment(),
   issuedAtMs: number = Date.now()
 ): Promise<string | null> {
   const secret = cursorSecret(environment)
@@ -112,7 +113,7 @@ export async function encodeWorkspaceEventCursor(
 export async function decodeWorkspaceEventCursor(
   token: string,
   workspaceId: string,
-  environment: Record<string, string | undefined> = process.env,
+  environment: Record<string, string | undefined> = runtimeEnvironment(),
   nowMs: number = Date.now()
 ): Promise<CursorDecodeResult> {
   const secret = cursorSecret(environment)

@@ -1,3 +1,4 @@
+import type { AgentHqDatabase } from '@adea-ai/db'
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { Data, Effect } from 'effect'
 
@@ -15,7 +16,10 @@ import {
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
+import { provideRequestDatabase } from './database'
 import { runRequest, runWriteRequest, settledStep } from './effect/boundary'
+import { requestDatabaseOpener } from './effect/database'
+import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 
 /**
  * The `/api/marketplace/installations/{get,uninstall}` boundary (ADR 0013).
@@ -38,14 +42,26 @@ type Proxy = (
   dependencies: MarketplaceProxyDependencies
 ) => Promise<Response>
 
+/**
+ * What the route reads from outside. Each takes the request's own client as an opener, which the
+ * program holds through `RequestDatabase`, so none of them opens a connection of its own or falls
+ * back to one, and a request refused before it needs the client opens nothing.
+ */
 export type MarketplaceInstallationRequestDependencies = Readonly<{
-  resolvePrincipal: (request: Request) => Promise<WorkspacePrincipalResolution | null>
+  resolvePrincipal: (
+    request: Request,
+    options: Readonly<{ database: () => AgentHqDatabase; environment: RuntimeEnvironment }>
+  ) => Promise<WorkspacePrincipalResolution | null>
   authorize: (
     principal: UserPrincipalRef,
     permission: WorkspacePermission,
-    workspaceId: string
+    workspaceId: string,
+    options: Readonly<{ database: () => AgentHqDatabase }>
   ) => Promise<Readonly<{ allowed: boolean }>>
-  scopeResolver: (workspaceId: string) => () => Promise<ControlPlaneScopeIds | null>
+  scopeResolver: (
+    workspaceId: string,
+    client: Effect.Effect<AgentHqDatabase>
+  ) => () => Promise<ControlPlaneScopeIds | null>
   proxy?: Proxy
 }>
 
@@ -83,40 +99,61 @@ export function parseMarketplaceInstallationInput(
   return { installationId, workspaceId }
 }
 
+export function marketplaceInstallationProgram(
+  operation: MarketplaceInstallationOperation,
+  request: Request,
+  dependencies: MarketplaceInstallationRequestDependencies
+): Effect.Effect<Response, InstallationRouteFailure, RuntimeConfig> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const rejected = guardDesktopWorkspaceRequest(request)
+      if (rejected) return yield* Effect.fail(new InstallationRouteRefused({ response: rejected }))
+      const database = yield* requestDatabaseOpener
+      const { environment } = yield* RuntimeConfig
+      const resolution = yield* settledStep(() =>
+        dependencies.resolvePrincipal(request, { database, environment })
+      )
+      if (!resolution) return yield* Effect.fail(new InstallationRouteUnauthenticated())
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new InstallationRouteInvalidRequest(),
+      })
+      const input = parseMarketplaceInstallationInput(body)
+      if (!input) return yield* Effect.fail(new InstallationRouteInvalidRequest())
+      const authorization = yield* Effect.promise(() =>
+        dependencies.authorize(resolution.principal, permissions[operation], input.workspaceId, {
+          database,
+        })
+      )
+      if (!authorization.allowed) return yield* Effect.fail(new InstallationRouteForbidden())
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const response = await (dependencies.proxy ?? proxies[operation])(
+            { installationId: input.installationId, userId: resolution.principal.userId },
+            inboundCorrelation(request),
+            {
+              resolveControlPlaneScope: dependencies.scopeResolver(
+                input.workspaceId,
+                Effect.sync(database)
+              ),
+            }
+          )
+          return workspaceJsonResponse(await response.json(), resolution, request, {
+            headers: { 'cache-control': 'no-store' },
+          })
+        },
+        catch: (cause) => new InstallationRouteProxyFailed({ cause }),
+      })
+    })
+  )
+}
+
 export function handleMarketplaceInstallationRequest(
   operation: MarketplaceInstallationOperation,
   request: Request,
   dependencies: MarketplaceInstallationRequestDependencies
 ): Promise<Response> {
-  const program = Effect.gen(function* () {
-    const rejected = guardDesktopWorkspaceRequest(request)
-    if (rejected) return yield* Effect.fail(new InstallationRouteRefused({ response: rejected }))
-    const resolution = yield* settledStep(() => dependencies.resolvePrincipal(request))
-    if (!resolution) return yield* Effect.fail(new InstallationRouteUnauthenticated())
-    const body = yield* Effect.tryPromise({
-      try: () => readJsonRequest(request),
-      catch: () => new InstallationRouteInvalidRequest(),
-    })
-    const input = parseMarketplaceInstallationInput(body)
-    if (!input) return yield* Effect.fail(new InstallationRouteInvalidRequest())
-    const authorization = yield* Effect.promise(() =>
-      dependencies.authorize(resolution.principal, permissions[operation], input.workspaceId)
-    )
-    if (!authorization.allowed) return yield* Effect.fail(new InstallationRouteForbidden())
-    return yield* Effect.tryPromise({
-      try: async () => {
-        const response = await (dependencies.proxy ?? proxies[operation])(
-          { installationId: input.installationId, userId: resolution.principal.userId },
-          inboundCorrelation(request),
-          { resolveControlPlaneScope: dependencies.scopeResolver(input.workspaceId) }
-        )
-        return workspaceJsonResponse(await response.json(), resolution, request, {
-          headers: { 'cache-control': 'no-store' },
-        })
-      },
-      catch: (cause) => new InstallationRouteProxyFailed({ cause }),
-    })
-  })
+  const program = marketplaceInstallationProgram(operation, request, dependencies)
   const mapping = (error: InstallationRouteFailure): Response => {
     // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
     switch (error._tag) {
@@ -151,7 +188,7 @@ class InstallationRouteProxyFailed extends Data.TaggedError('InstallationRoutePr
   readonly cause: unknown
 }> {}
 
-type InstallationRouteFailure =
+export type InstallationRouteFailure =
   | InstallationRouteRefused
   | InstallationRouteUnauthenticated
   | InstallationRouteInvalidRequest

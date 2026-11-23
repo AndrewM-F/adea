@@ -1,34 +1,12 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { Effect } from 'effect'
-
+import { workspaceReopenProgram } from '../../../../../server/workspace-lifecycle-programs'
 import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
 import { runWriteRequest } from '../../../../../server/effect/boundary'
-import { WorkspaceRouteUnavailable } from '../../../../../server/effect/workspace-route'
-import { applicationManagementOperations } from '../../../../../server/management-composition'
-import {
-  guardLifecycleRoute,
-  lifecycleMapping,
-  resolveLifecyclePrincipal,
-} from '../../../../../server/workspace-lifecycle-request'
-import { workspaceJsonResponse } from '../../../../../server/workspace-response'
-
-function reopenProgram(request: Request, workspaceId: string) {
-  return Effect.gen(function* () {
-    yield* guardLifecycleRoute(request)
-    const resolution = yield* resolveLifecyclePrincipal(request)
-    const outcome = yield* Effect.promise(() =>
-      applicationManagementOperations().workspaceReopen({
-        principal: resolution.principal,
-        workspaceId,
-      })
-    )
-    if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    return workspaceJsonResponse({ workspace: outcome.value }, resolution, request)
-  })
-}
+import { provideRequestDatabase } from '../../../../../server/database'
+import { lifecycleMapping } from '../../../../../server/workspace-lifecycle-request'
 
 async function post(request: Request, workspaceId: string) {
-  return runWriteRequest(reopenProgram(request, workspaceId), {
+  return runWriteRequest(provideRequestDatabase(workspaceReopenProgram(request, workspaceId)), {
     request,
     mapping: lifecycleMapping(request, (cause) => {
       throw cause

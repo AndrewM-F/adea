@@ -24,8 +24,18 @@ import {
 
 type RegisteredRuntimeNode = Omit<ApiRuntimeNodeConnectionsResponse['node'], 'deviceOnline'>
 
-export type RuntimeDiscoveryDependencies = ControlPlaneHopDependencies &
+/**
+ * The discovery inputs. The runtime environment and the receive time are required: the Effect route
+ * reads them from `RuntimeConfig` and `Clock` at the boundary, so discovery never reads
+ * the process environment or `Date.now` itself.
+ */
+export type RuntimeDiscoveryDependencies = Omit<
+  ControlPlaneHopDependencies,
+  'environment' | 'now'
+> &
   Readonly<{
+    environment: Readonly<Record<string, string | undefined>>
+    now: () => number
     /** Route authorization precedes this workspace-bound lookup. */
     readRegisteredNode: () => Promise<RegisteredRuntimeNode | null>
     /** Preserve cancellation from the caller through the SDK timeout signal. */
@@ -98,7 +108,7 @@ async function listNodeRuntimeConnectionsCore(
     state: 'unknown',
     dependency: runtimeConnectionDiscoveryUnknownDependencies.controlPlaneReadiness,
   } as const
-  const now = dependencies.now?.() ?? Date.now()
+  const now = dependencies.now()
   const observedAt = new Date(now).toISOString()
   try {
     throwIfRequestAborted(dependencies.requestSignal)

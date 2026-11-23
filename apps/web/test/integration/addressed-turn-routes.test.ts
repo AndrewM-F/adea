@@ -37,6 +37,10 @@ import {
 } from '@adea-ai/db'
 
 import { sealedBody, sealedMessage } from '../fixtures/sealed-body'
+import {
+  addressedTurnPageProblems,
+  addressedTurnResponseProblems,
+} from '../contracts/addressed-turn-encoded'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -249,12 +253,15 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
       },
     })
     expect(created.turn.leadTurnIntentId).toBeString()
+    // The live body is the encoded contract the client decodes (test/contracts/addressed-turn-encoded.ts).
+    expect(addressedTurnResponseProblems(created)).toEqual([])
     // The same request again (a retry or a reconnect) converges: 200, the same turn, one claim, one intent.
     const again = await address(f, request(f, f.lead.id))
     expect(again.status).toBe(200)
     const converged = (await again.json()) as { created: boolean; turn: { id: string } }
     expect(converged.created).toBe(false)
     expect(converged.turn.id).toBe(created.turn.id)
+    expect(addressedTurnPageProblems(await (await list(f, '', f.member)).json())).toEqual([])
     expect(await claims(f)).toHaveLength(1)
     expect(await intents(f)).toBe(1)
     // The reconnect read returns the retained turn with its attribution; only the addresser sees the intent.

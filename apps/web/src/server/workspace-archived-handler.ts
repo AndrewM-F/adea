@@ -1,10 +1,19 @@
+import type { RuntimeConfig } from './effect/runtime-config'
+import type { RequestAuthority } from './effect/request-authority'
+import type { WorkspaceRouteFailure } from './effect/workspace-route'
 import { listArchivedWorkspacesForOwner } from '@adea-ai/db'
-import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiArchivedWorkspacesResponse } from '@adea-ai/api-client'
 import { Effect } from 'effect'
 
+import { provideRequestDatabase } from './database'
 import { runRequest } from './effect/boundary'
-import { guardLifecycleRoute, lifecycleMapping, principalFrom } from './workspace-lifecycle-request'
+import { RequestDatabase } from './effect/database'
+import {
+  guardLifecycleRoute,
+  lifecycleMapping,
+  principalFrom,
+  type PrincipalPorts,
+} from './workspace-lifecycle-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 
@@ -16,11 +25,13 @@ import { workspaceJsonResponse } from './workspace-response'
 export async function workspaceArchivedGet(
   request: Request,
   dependencies: Readonly<{
-    database(): AgentHqDatabase
-    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+    resolvePrincipal(
+      request: Request,
+      ports: PrincipalPorts
+    ): Promise<WorkspacePrincipalResolution | null>
   }>
 ) {
-  return runRequest(archivedProgram(request, dependencies), {
+  return runRequest(workspaceArchivedProgram(request, dependencies), {
     request,
     mapping: lifecycleMapping(request, (cause) => {
       throw cause
@@ -28,22 +39,29 @@ export async function workspaceArchivedGet(
   })
 }
 
-function archivedProgram(
+export function workspaceArchivedProgram(
   request: Request,
   dependencies: Readonly<{
-    database(): AgentHqDatabase
-    resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+    resolvePrincipal(
+      request: Request,
+      ports: PrincipalPorts
+    ): Promise<WorkspacePrincipalResolution | null>
   }>
-) {
-  return Effect.gen(function* () {
-    yield* guardLifecycleRoute(request)
-    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
-    const workspaces = yield* Effect.promise(() =>
-      listArchivedWorkspacesForOwner(dependencies.database(), resolution.principal)
-    )
-    const payload: ApiArchivedWorkspacesResponse = { workspaces }
-    return workspaceJsonResponse(payload, resolution, request, {
-      headers: { 'cache-control': 'no-store' },
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RuntimeConfig> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guardLifecycleRoute(request)
+      const resolution = yield* principalFrom((ports) =>
+        dependencies.resolvePrincipal(request, ports)
+      )
+      const database = yield* RequestDatabase
+      const workspaces = yield* database.use((db) =>
+        listArchivedWorkspacesForOwner(db, resolution.principal)
+      )
+      const payload: ApiArchivedWorkspacesResponse = { workspaces }
+      return workspaceJsonResponse(payload, resolution, request, {
+        headers: { 'cache-control': 'no-store' },
+      })
     })
-  })
+  )
 }

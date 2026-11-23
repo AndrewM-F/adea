@@ -56,22 +56,6 @@ describe.skipIf(!connectionUrl)('workspace invitation preview route flow (#1175)
     ).principal
   }
 
-  function dependencies(
-    caller: UserPrincipalRef,
-    account: { email: string | null; temporary: boolean }
-  ) {
-    return {
-      database: () => connection.db,
-      resolvePrincipal: async (): Promise<WorkspacePrincipalResolution> => ({
-        clearTemporaryCredential: false,
-        email: account.email,
-        principal: caller,
-        sessionRotated: false,
-        temporary: account.temporary,
-      }),
-    }
-  }
-
   async function invitation() {
     const owner = await user('owner')
     const { workspace } = await createWorkspaceWithOwner(connection.db, {
@@ -193,3 +177,18 @@ describe.skipIf(!connectionUrl)('workspace invitation preview route flow (#1175)
     }
   })
 })
+
+function dependencies(
+  caller: UserPrincipalRef,
+  account: { email: string | null; temporary: boolean }
+) {
+  return {
+    resolvePrincipal: async (): Promise<WorkspacePrincipalResolution> => ({
+      clearTemporaryCredential: false,
+      email: account.email,
+      principal: caller,
+      sessionRotated: false,
+      temporary: account.temporary,
+    }),
+  }
+}

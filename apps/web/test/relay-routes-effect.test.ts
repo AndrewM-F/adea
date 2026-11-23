@@ -5,6 +5,10 @@
 // and the response helpers are the real ones. Outside this file's tests every seam hands the call
 // to the real module, so other suites in the same run see the real code.
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { parsePiDeviceRelayPresence } from '@adea-ai/types/pi-device-relay'
+import { Effect } from 'effect'
+import { familyProblems } from './contracts/route-families-encoded'
+import { requestDatabaseLayer } from '../src/server/effect/database'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const NODE_ID = '00000000-0000-4000-8000-0000000000bb'
@@ -16,7 +20,7 @@ const SENDER_KEY_ID = `spk_${'b'.repeat(32)}`
 const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const SIGNING_KEY = 'A'.repeat(43)
 const NODE = {
-  controlPlaneRuntimeNodeRefId: 'cp-device-1',
+  controlPlaneRuntimeNodeRefId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
   displayName: 'Desk',
   id: NODE_ID,
   keys: [{ publicKey: SIGNING_KEY, retiredAt: null, role: 'signing' }],
@@ -108,7 +112,9 @@ mock.module('@adea-ai/db', () => ({
   readLeadTurnRuntime: through(realDb, 'readLeadTurnRuntime', async (...args: unknown[]) => {
     record('readLeadTurnRuntime', args.slice(1))
     failing('bindRead')
-    return { runtimeNodeRefId: has('boundElsewhere') ? 'other-device' : 'cp-device-1' }
+    return {
+      runtimeNodeRefId: has('boundElsewhere') ? 'other-device' : 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+    }
   }),
   readRuntimeNode: through(realDb, 'readRuntimeNode', async (...args: unknown[]) => {
     record('readRuntimeNode', args.slice(1))
@@ -154,10 +160,16 @@ const realDatabase = { ...actualDatabase }
 const DATABASE = { label: 'application-database' }
 mock.module('../src/server/database', () => ({
   ...actualDatabase,
-  applicationDatabase: through(realDatabase, 'applicationDatabase', () => {
-    record('applicationDatabase', [])
-    return DATABASE
-  }),
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    pinning
+      ? Effect.provide(
+          program,
+          requestDatabaseLayer(() => {
+            record('applicationDatabase', [])
+            return DATABASE as never
+          })
+        )
+      : (realDatabase.provideRequestDatabase as (program: unknown) => unknown)(program),
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
@@ -255,7 +267,11 @@ mock.module('../src/server/lead-turn-relay', () => ({
     const input = args[0] as { workspaceId: string }
     record('attestedLeadAnswers', [input.workspaceId])
     if (has('unattested')) return undefined
-    return { answers: attestedAnswers, deviceId: 'cp-device-1', evidence: attestedEvidence }
+    return {
+      answers: attestedAnswers,
+      deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+      evidence: attestedEvidence,
+    }
   }),
 }))
 
@@ -404,13 +420,23 @@ afterAll(() => {
 
 describe('relay presence', () => {
   test('lists the machines with private no-store caching, checking workspace.read', async () => {
-    objectReply = () => json(200, { devices: [{ deviceId: 'cp-device-1', online: true }] })
+    // The relay object answers `{ machines }` (pi-device-relay.ts, `/presence`), the shape the client parses.
+    objectReply = () =>
+      json(200, {
+        machines: [{ deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA', online: true, lastSeenAt: null }],
+      })
     const response = await presenceRoute.GET!({
       request: send('GET', `${relayPath}/presence`),
       params,
     })
-    expect(await snapshot(response)).toEqual({
-      body: { devices: [{ deviceId: 'cp-device-1', online: true }] },
+    const shot = await snapshot(response)
+    expect(parsePiDeviceRelayPresence(shot.body)).toEqual([
+      { deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA', online: true, lastSeenAt: null },
+    ])
+    expect(shot).toEqual({
+      body: {
+        machines: [{ deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA', online: true, lastSeenAt: null }],
+      },
       cacheControl: 'private, no-store',
       contentType: 'application/json;charset=utf-8',
       setCookie: null,
@@ -494,10 +520,22 @@ describe('relay queued', () => {
   const queuedParams = { commandId: COMMAND_ID, workspaceId: WORKSPACE_ID }
 
   test('reads a command still waiting for its machine, checking runtime.invoke', async () => {
-    objectReply = () => json(200, { expiresAt: '2031-01-02T00:00:00.000Z', state: 'queued' })
+    // The Durable Object answers `{ state, deviceId, expiresAt }` (pi-device-relay.ts queuedResult).
+    objectReply = () =>
+      json(200, {
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        expiresAt: '2031-01-02T00:00:00.000Z',
+        state: 'queued',
+      })
     const response = await queuedRoute.GET!({ request: send('GET', path), params: queuedParams })
-    expect(await snapshot(response)).toEqual({
-      body: { expiresAt: '2031-01-02T00:00:00.000Z', state: 'queued' },
+    const shot = await snapshot(response)
+    expect(familyProblems('relayQueued', shot.body)).toEqual([])
+    expect(shot).toEqual({
+      body: {
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        expiresAt: '2031-01-02T00:00:00.000Z',
+        state: 'queued',
+      },
       cacheControl: 'private, no-store',
       contentType: 'application/json;charset=utf-8',
       setCookie: null,
@@ -513,20 +551,47 @@ describe('relay queued', () => {
 
   test('reads an answered command with its sealed result parsed, or null when unparsable', async () => {
     objectReply = () =>
-      json(200, { body: '{"ok":true}', deviceId: 'cp-device-1', state: 'answered', status: 200 })
+      json(200, {
+        body: '{"ok":true}',
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        state: 'answered',
+        status: 200,
+      })
     const parsedBody = await queuedRoute.GET!({ request: send('GET', path), params: queuedParams })
-    expect(await snapshot(parsedBody)).toMatchObject({
-      body: { deviceId: 'cp-device-1', result: { ok: true }, state: 'answered', status: 200 },
+    const answered = await snapshot(parsedBody)
+    expect(familyProblems('relayQueued', answered.body)).toEqual([])
+    expect(answered).toMatchObject({
+      body: {
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        result: { ok: true },
+        state: 'answered',
+        status: 200,
+      },
       status: 200,
     })
     objectReply = () =>
-      json(200, { body: '', deviceId: 'cp-device-1', state: 'answered', status: 204 })
+      json(200, {
+        body: '',
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        state: 'answered',
+        status: 204,
+      })
     const emptyBody = await queuedRoute.GET!({ request: send('GET', path), params: queuedParams })
     expect(await snapshot(emptyBody)).toMatchObject({
-      body: { deviceId: 'cp-device-1', result: null, state: 'answered', status: 204 },
+      body: {
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        result: null,
+        state: 'answered',
+        status: 204,
+      },
     })
     objectReply = () =>
-      json(200, { body: '{not json', deviceId: 'cp-device-1', state: 'answered', status: 200 })
+      json(200, {
+        body: '{not json',
+        deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+        state: 'answered',
+        status: 200,
+      })
     const badBody = await queuedRoute.GET!({ request: send('GET', path), params: queuedParams })
     expect(await snapshot(badBody)).toMatchObject({ body: { result: null, state: 'answered' } })
   })
@@ -961,7 +1026,7 @@ describe('relay lead-turn step', () => {
       setCookie: null,
       status: 200,
     })
-    expect(callsNamed('createLeadTurnProduct')[0]!.args).toEqual(['cp-device-1'])
+    expect(callsNamed('createLeadTurnProduct')[0]!.args).toEqual(['rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA'])
   })
 
   test('runs each lead step on the machine that answered, returning its payload shape', async () => {
@@ -1093,7 +1158,7 @@ describe('relay lead-turn step', () => {
     })
     expect(callsNamed('retainLeadPublicationRefusal')).toHaveLength(1)
     expect(callsNamed('retainLeadPublicationRefusal')[0]!.args[3]).toMatchObject({
-      deviceId: 'cp-device-1',
+      deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
       refusal: { code: 'PI_LEAD_PUBLICATION_REFUSED', reasonCode: 'PUBLICATION_STALE' },
     })
   })
@@ -1166,7 +1231,11 @@ describe('relay lead-turn step', () => {
 describe('runtime-node envelope relay', () => {
   const path = `/api/v1/workspaces/${WORKSPACE_ID}/runtime-nodes/${NODE_ID}/relay`
   const nodeParams = { runtimeNodeId: NODE_ID, workspaceId: WORKSPACE_ID }
-  const envelope = { targetDeviceId: 'cp-device-1', workspaceId: CP_WORKSPACE, frame: 'sealed' }
+  const envelope = {
+    targetDeviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+    workspaceId: CP_WORKSPACE,
+    frame: 'sealed',
+  }
 
   test('answers the machine answer unchanged with its status', async () => {
     envelopeReply = () => ({ body: '{"ok":1}', kind: 'answered', status: 201 })
@@ -1181,7 +1250,11 @@ describe('runtime-node envelope relay', () => {
       setCookie: null,
       status: 201,
     })
-    expect(callsNamed('relayEnvelope')[0]!.args).toEqual([CP_WORKSPACE, 'cp-device-1', true])
+    expect(callsNamed('relayEnvelope')[0]!.args).toEqual([
+      CP_WORKSPACE,
+      'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+      true,
+    ])
   })
 
   test('answers 202 when the envelope is queued, 409 when it is not queued or the machine is offline', async () => {

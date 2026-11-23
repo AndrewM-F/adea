@@ -26,6 +26,7 @@ import type { ProjectSummary, UserPrincipalRef } from '@adea-ai/types'
 
 import { projectListGet } from '../../src/server/project-list-handler'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { familyProblems } from '../contracts/route-families-encoded'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -34,7 +35,9 @@ function listRequest(workspaceId: string, query = ''): Request {
 }
 
 async function names(response: Response): Promise<string[]> {
-  return ((await response.json()) as ProjectSummary[]).map((project) => project.name).toSorted()
+  const body: unknown = await response.json()
+  expect(familyProblems('projectList', body)).toEqual([])
+  return (body as ProjectSummary[]).map((project) => project.name).toSorted()
 }
 
 describe.skipIf(!connectionUrl)('project list route flow (#1218)', () => {
@@ -74,7 +77,6 @@ describe.skipIf(!connectionUrl)('project list route flow (#1218)', () => {
             }
           )
         ).allowed,
-      database: () => connection.db,
       resolvePrincipal: async (): Promise<WorkspacePrincipalResolution> => ({
         clearTemporaryCredential: false,
         principal: caller,

@@ -13,13 +13,37 @@ const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const INVITATION_TOKEN = 'a'.repeat(43)
 const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const WORKSPACE = { id: WORKSPACE_ID, name: 'Studio', version: 3 }
+// Full WorkspaceSummary rows (packages/types), so the list and delete bodies are client-typed fakes.
+const WORKSPACE_STAMP = '2026-01-01T00:00:00.000Z'
 const WORKSPACES = [
-  { id: 'home-1', isPersonal: true, name: 'Home' },
-  { id: WORKSPACE_ID, isPersonal: false, name: 'Studio' },
+  {
+    accent: null,
+    id: 'home-1',
+    isPersonal: true,
+    logo: { kind: 'monogram' as const },
+    name: 'Home',
+    scene: 'home' as const,
+    sortOrder: 0,
+    updatedAt: WORKSPACE_STAMP,
+    version: 1,
+  },
+  {
+    accent: null,
+    id: WORKSPACE_ID,
+    isPersonal: false,
+    logo: { kind: 'monogram' as const },
+    name: 'Studio',
+    scene: 'work' as const,
+    sortOrder: 1,
+    updatedAt: WORKSPACE_STAMP,
+    version: 3,
+  },
 ]
 const DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
 const OTHER_ID = '00000000-0000-4000-8000-0000000000bb'
 const TEMPORARY_CREDENTIAL = `adea_tmp_${'b'.repeat(43)}`
+
+import { familyProblems } from './contracts/route-families-encoded'
 
 mock.module('server-only', () => ({}))
 // The router's hooks are named here too: a module another test file loads in the same run imports them,
@@ -124,7 +148,6 @@ const applicationDatabaseMock = () => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: applicationDatabaseMock,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(program, requestDatabaseLayer(applicationDatabaseMock)),
 }))
@@ -324,6 +347,7 @@ describe('GET and POST /api/workspaces', () => {
       status: 200,
     })
     expect(callNames()).toEqual([
+      'applicationDatabase',
       'resolveWorkspacePrincipal',
       'applicationDatabase',
       'listWorkspacesForUser',
@@ -340,7 +364,7 @@ describe('GET and POST /api/workspaces', () => {
       code: 'workspace_unavailable',
       message: 'Workspace unavailable',
     })
-    expect(callNames()).toEqual(['resolveWorkspacePrincipal'])
+    expect(callNames()).toEqual(['applicationDatabase', 'resolveWorkspacePrincipal'])
   })
 
   test('list: a desktop origin the guard refuses answers the guard response', async () => {
@@ -380,7 +404,9 @@ describe('GET and POST /api/workspaces', () => {
       status: 201,
     })
     expect(callNames()).toEqual([
+      'applicationDatabase',
       'resolveWorkspacePrincipal',
+      'applicationDatabase',
       'authorizeWorkspace',
       'applicationDatabase',
       'ensureBootstrapWorkspaces',
@@ -454,6 +480,17 @@ describe('GET and POST /api/workspaces', () => {
     await expect(
       create({ body: { name: 'Studio' }, fail: { create: new Error('insert failed') } })
     ).rejects.toThrow('insert failed')
+  })
+
+  test('create: a failed insert after bootstrap is attempted once and never retried', async () => {
+    failures.clear()
+    calls.length = 0
+    await expect(
+      create({ body: { name: 'Studio' }, fail: { create: new Error('insert failed') } })
+    ).rejects.toThrow('insert failed')
+    // Bootstrap is its own converging transaction; the failed create is not replayed here.
+    expect(calls.filter((call) => call.name === 'ensureBootstrapWorkspaces')).toHaveLength(1)
+    expect(calls.filter((call) => call.name === 'createWorkspaceWithOwner')).toHaveLength(1)
   })
 })
 
@@ -675,6 +712,7 @@ describe('archive, delete and reopen', () => {
 
   test('delete: a confirmed delete returns the remaining workspaces', async () => {
     const response = await deletePost({ body: DELETE_BODY })
+    expect(familyProblems('workspaceDelete', await response.clone().json())).toEqual([])
     expect(await snapshot(response)).toEqual({
       body: { deleted: true, workspaceId: WORKSPACE_ID, workspaces: WORKSPACES },
       cacheControl: null,

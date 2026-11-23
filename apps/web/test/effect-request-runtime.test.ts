@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { Data, Effect, Layer } from 'effect'
 
-import { CLIENT_CLOSED_STATUS, runRequest, runWriteRequest } from '../src/server/effect/boundary'
+import {
+  CLIENT_CLOSED_STATUS,
+  runPromiseRequest,
+  runRequest,
+  runRequestStep,
+  runWriteRequest,
+} from '../src/server/effect/boundary'
 import {
   BackgroundWork,
   backgroundWorkLayer,
@@ -10,6 +16,7 @@ import {
 } from '../src/server/effect/services'
 import {
   openRequestScope,
+  registerRequestCleanup,
   RequestAnsweredError,
   withRequestScope,
 } from '../src/server/request-scope'
@@ -147,6 +154,40 @@ describe('runRequest', () => {
     release()
     await scope.completion
     expect(events).toEqual(['open stream-db', 'close stream-db'])
+  })
+
+  test('a Promise bridge inside a retained scope closes its cleanup once, after the hold is released', async () => {
+    const events: string[] = []
+    const scope = openRequestScope()
+    const release = scope.retain()
+    const response = await scope.run(() =>
+      runPromiseRequest(makeRequest(), () => {
+        events.push('open bridge-db')
+        registerRequestCleanup(() => {
+          events.push('close bridge-db')
+        })
+        return new Response('streaming')
+      })
+    )
+    await scope.end()
+    expect(response.status).toBe(200)
+    expect(events).toEqual(['open bridge-db'])
+    release()
+    release()
+    await scope.completion
+    expect(events).toEqual(['open bridge-db', 'close bridge-db'])
+  })
+
+  test('a Promise step answers its value and closes its own scope', async () => {
+    const events: string[] = []
+    const value = await runRequestStep(() => {
+      registerRequestCleanup(() => {
+        events.push('close step-db')
+      })
+      return 'done'
+    })
+    expect(value).toBe('done')
+    expect(events).toEqual(['close step-db'])
   })
 
   test('a resource acquired after the scope closed is released at once', async () => {

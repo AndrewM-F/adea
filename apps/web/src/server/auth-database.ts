@@ -3,7 +3,7 @@ import { workerBindings, type WorkerBindings } from './worker-bindings'
 /** Workers delegate private-CA verification to the auth-only Hyperdrive origin. */
 export function authDatabaseConnectionForRequest(
   bindings: WorkerBindings | undefined = workerBindings(),
-  environment: Record<string, string | undefined> = process.env
+  environment: Record<string, string | undefined>
 ): string | undefined {
   const connectionString = bindings?.AUTH_HYPERDRIVE?.connectionString
   if (typeof connectionString === 'string' && connectionString.length > 0) return connectionString

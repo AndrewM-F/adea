@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import type { ApiReadStateResponse } from '@adea-ai/api-client'
 import { markChannelReadState } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -7,10 +6,9 @@ import { Effect } from 'effect'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
-import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
+import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitReadStateRoute,
-  ReadStateInvalidRequest,
   readStateCommandStep,
   readStateRouteMapping,
 } from '../../../../../../../../server/read-state-request'
@@ -18,6 +16,7 @@ import { parseReadStateInput } from '../../../../../../../../server/read-state-r
 import { isUuid } from '../../../../../../../../server/task-request'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
+import { WorkspaceRouteInvalidRequest } from '../../../../../../../../server/effect/error-catalogue'
 
 type Context = { params: { channelId: string; workspaceId: string } }
 
@@ -35,9 +34,9 @@ function post(request: Request, { params }: Context) {
         )
         const input = yield* Effect.tryPromise({
           try: async () => parseReadStateInput(await readJsonRequest(request)),
-          catch: () => new ReadStateInvalidRequest(),
+          catch: () => new WorkspaceRouteInvalidRequest(),
         })
-        if (!input) return yield* Effect.fail(new ReadStateInvalidRequest())
+        if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
         return yield* readStateCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
@@ -63,7 +62,7 @@ export const Route = createFileRoute(
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

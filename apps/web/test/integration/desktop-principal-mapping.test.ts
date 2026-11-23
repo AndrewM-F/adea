@@ -31,7 +31,6 @@ mock.module('@adea-ai/db', () => ({
   },
 }))
 mock.module('../../src/server/database', () => ({
-  applicationDatabase: () => ({}),
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(
       program,
@@ -53,7 +52,7 @@ test('a user who already has a display name costs no backfill write', async () =
   expect(
     await resolveOrProvisionDesktopPrincipal(
       authentication('named-user'),
-      desktopPrincipalMapping()
+      desktopPrincipalMapping(() => ({}) as never)
     )
   ).toEqual({ kind: 'user', userId: 'named-user' })
   expect(updates).toEqual([])
@@ -64,7 +63,7 @@ test('a user without one is still backfilled from the account profile', async ()
   expect(
     await resolveOrProvisionDesktopPrincipal(
       authentication('unnamed-user'),
-      desktopPrincipalMapping()
+      desktopPrincipalMapping(() => ({}) as never)
     )
   ).toEqual({ kind: 'user', userId: 'unnamed-user' })
   expect(updates).toEqual([{ displayName: 'Operator', userId: 'unnamed-user' }])

@@ -123,6 +123,19 @@ mock.module('@adea-ai/db', () => ({
   },
 }))
 
+// Registered before the database module loads: that import reaches the control plane port, which binds the discovery read when it loads.
+const actualDiscovery = await import('../src/server/control-plane-discovery')
+const realDiscovery = { ...actualDiscovery }
+mock.module('../src/server/control-plane-discovery', () => ({
+  ...actualDiscovery,
+  listNodeRuntimeConnections: async (...args: unknown[]) => {
+    if (!pinning) return callActual(realDiscovery, 'listNodeRuntimeConnections', args)
+    record('listNodeRuntimeConnections', args)
+    failing('connections')
+    return { connections: [{ state: 'connected' }], nextCursor: null }
+  },
+}))
+
 const actualDatabase = await import('../src/server/database')
 const realDatabase = { ...actualDatabase }
 const DATABASE = { label: 'application-database' }
@@ -132,7 +145,6 @@ const mockApplicationDatabase = (...args: unknown[]) => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: mockApplicationDatabase,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     pinning
       ? Effect.provide(
@@ -180,18 +192,6 @@ mock.module('../src/server/runtime-node-proof', () => ({
     if (!pinning) return callActual(realProof, 'verifyRuntimeNodeProof', args)
     record('verifyRuntimeNodeProof', args)
     return !failures.has('verify')
-  },
-}))
-
-const actualDiscovery = await import('../src/server/control-plane-discovery')
-const realDiscovery = { ...actualDiscovery }
-mock.module('../src/server/control-plane-discovery', () => ({
-  ...actualDiscovery,
-  listNodeRuntimeConnections: async (...args: unknown[]) => {
-    if (!pinning) return callActual(realDiscovery, 'listNodeRuntimeConnections', args)
-    record('listNodeRuntimeConnections', args)
-    failing('connections')
-    return { connections: [{ state: 'connected' }], nextCursor: null }
   },
 }))
 
@@ -428,8 +428,12 @@ describe('runtime-nodes pair', () => {
       setCookie: null,
       status: 200,
     })
+    // The request's client opens for each authority step (RequestDatabase, round 5); the store
+    // calls follow the permission check.
     expect(names()).toEqual([
+      'applicationDatabase',
       'resolveWorkspacePrincipal',
+      'applicationDatabase',
       'authorizeWorkspace',
       'applicationDatabase',
       'findRuntimeNodeChallenge',
@@ -995,9 +999,15 @@ describe('runtime-nodes boundary', () => {
         status: 404,
         body: unavailable,
       })
+      // The client opens for the principal and the authorization steps; no store call follows.
       expect({ name, calls: names() }).toEqual({
         name,
-        calls: ['resolveWorkspacePrincipal', 'authorizeWorkspace'],
+        calls: [
+          'applicationDatabase',
+          'resolveWorkspacePrincipal',
+          'applicationDatabase',
+          'authorizeWorkspace',
+        ],
       })
     }
   })

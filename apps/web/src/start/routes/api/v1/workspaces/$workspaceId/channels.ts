@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../server/request-scope'
 import type { ApiChannelResponse } from '@adea-ai/api-client'
 import {
   createDirectAgentChannel,
@@ -10,7 +9,7 @@ import {
   createProjectChannel,
   listChannelsForUser,
 } from '@adea-ai/db'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import {
   isConversationUuid,
@@ -19,7 +18,11 @@ import {
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../server/desktop-workspace'
-import { runRequest, runWriteRequest } from '../../../../../../server/effect/boundary'
+import {
+  runRequest,
+  runWriteRequest,
+  runPromiseRequest,
+} from '../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../server/effect/channel-route'
 import {
   admitWorkspaceRoute,
@@ -179,6 +182,7 @@ function post(request: Request, { params }: Context) {
         if (channelId === null || !selection) return yield* invalid()
         const title = body.title as string
         const db = yield* database.client
+        const now = new Date(yield* Clock.currentTimeMillis).toISOString()
         return yield* workspaceRouteCommandStep(resolution, async () => {
           const created = await createGroupChannelFromSelection(
             db,
@@ -187,7 +191,7 @@ function post(request: Request, { params }: Context) {
             {
               channelId,
               idempotencyKey,
-              now: new Date().toISOString(),
+              now,
               selection,
               title,
             }
@@ -204,8 +208,8 @@ function post(request: Request, { params }: Context) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/channels')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
-      POST: ({ request, params }) => withRequestScope(() => post(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
+      POST: ({ request, params }) => runPromiseRequest(request, () => post(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

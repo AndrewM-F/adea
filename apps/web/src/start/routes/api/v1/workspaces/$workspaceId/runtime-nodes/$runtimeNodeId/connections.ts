@@ -1,21 +1,22 @@
+import { routeFailureResponse } from '../../../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { readRuntimeNode, RuntimeNodeError } from '@adea-ai/db'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import { parseListQuery } from '../../../../../../../../server/control-plane-admin-request'
-import { adminCorrelation } from '../../../../../../../../server/control-plane-client'
-import { listNodeRuntimeConnections } from '../../../../../../../../server/control-plane-discovery'
-import { controlPlaneScopeResolver } from '../../../../../../../../server/control-plane-scope'
+import { ControlPlaneClient } from '../../../../../../../../server/effect/control-plane-port'
+import { provideControlPlaneScope } from '../../../../../../../../server/control-plane-scope'
+import { ControlPlaneScope } from '../../../../../../../../server/effect/control-plane-port'
 import { runRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
+import { RuntimeConfig } from '../../../../../../../../server/effect/runtime-config'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import {
   workspaceJsonResponse,
@@ -34,36 +35,48 @@ function get(request: Request, workspaceId: string, runtimeNodeId: string) {
   if (request.signal.aborted) throw abortReason(request)
   return runRequest(
     provideRequestDatabase(
-      Effect.gen(function* () {
-        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-        if (!UUID.test(runtimeNodeId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-        const input = parseListQuery(request)
-        if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-        const requestDatabase = yield* RequestDatabase
-        const database = yield* requestDatabase.client
-        return yield* workspaceRouteCommandStep(resolution, async () => {
-          const result = await listNodeRuntimeConnections(input, adminCorrelation(request), {
-            resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId),
-            requestSignal: request.signal,
-            readRegisteredNode: async () => {
-              try {
-                return await readRuntimeNode(database, workspaceId, runtimeNodeId)
-              } catch (error) {
-                if (error instanceof RuntimeNodeError && error.code === 'not_found') return null
-                throw error
+      provideControlPlaneScope(
+        Effect.gen(function* () {
+          const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+          if (!UUID.test(runtimeNodeId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+          const input = parseListQuery(request)
+          if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+          const requestDatabase = yield* RequestDatabase
+          const database = yield* requestDatabase.client
+          const controlPlane = yield* ControlPlaneClient
+          const scope = yield* ControlPlaneScope
+          const config = yield* RuntimeConfig
+          const now = yield* Clock.currentTimeMillis
+          return yield* workspaceRouteCommandStep(resolution, async () => {
+            const result = await controlPlane.listNodeRuntimeConnections(
+              input,
+              controlPlane.adminCorrelation(request, now),
+              {
+                environment: config.environment,
+                now: () => now,
+                resolveControlPlaneScope: scope.resolveControlPlaneScope(workspaceId),
+                requestSignal: request.signal,
+                readRegisteredNode: async () => {
+                  try {
+                    return await readRuntimeNode(database, workspaceId, runtimeNodeId)
+                  } catch (error) {
+                    if (error instanceof RuntimeNodeError && error.code === 'not_found') return null
+                    throw error
+                  }
+                },
               }
-            },
-          })
-          return workspaceJsonResponse(result, resolution, request, {
-            headers: { 'cache-control': 'private, no-store' },
+            )
+            return workspaceJsonResponse(result, resolution, request, {
+              headers: { 'cache-control': 'private, no-store' },
+            })
           })
         })
-      })
+      )
     ),
     {
       request,
       mapping: (error) =>
-        workspaceRouteResponse(error, request, () => {
+        routeFailureResponse(error, request, () => {
           // An aborted request rethrows the abort reason, as the Promise handler did.
           if (request.signal.aborted) throw abortReason(request)
           return workspaceUnavailableResponse(request)

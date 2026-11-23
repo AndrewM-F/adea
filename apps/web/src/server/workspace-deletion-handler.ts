@@ -1,4 +1,7 @@
-import type { AgentHqDatabase } from '@adea-ai/db'
+import type { RuntimeConfig } from './effect/runtime-config'
+import type { RequestAuthority } from './effect/request-authority'
+import type { WorkspaceRouteFailure } from './effect/workspace-route'
+import { WorkspaceRouteCommandFailed, WorkspaceRouteForbidden } from './effect/error-catalogue'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import {
   deleteWorkspace,
@@ -15,23 +18,26 @@ import {
   parseWorkspaceDeletion,
   workspaceDeletionOriginAllowed,
 } from './workspace-deletion-request'
+import { provideRequestDatabase } from './database'
 import { runWriteRequest } from './effect/boundary'
+import { RequestDatabase } from './effect/database'
 import { WorkspaceRouteInvalidRequest } from './effect/workspace-route'
 import {
   guardLifecycleRoute,
   isWorkspaceUuid,
-  LifecycleCommandFailed,
-  LifecycleForbidden,
   lifecycleMapping,
   principalFrom,
+  type PrincipalPorts,
   readLifecycleBody,
 } from './workspace-lifecycle-request'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 
 type DeletionDependencies = Readonly<{
-  database(): AgentHqDatabase
-  resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  resolvePrincipal(
+    request: Request,
+    ports: PrincipalPorts
+  ): Promise<WorkspacePrincipalResolution | null>
 }>
 
 /** Answers a failed deletion with the family's own table, exactly as its catch always did. */
@@ -78,50 +84,57 @@ function deletionFailureResponse(
 const step = <A>(resolution: WorkspacePrincipalResolution, run: () => A | Promise<A>) =>
   Effect.tryPromise({
     try: async () => await run(),
-    catch: (cause) => new LifecycleCommandFailed({ cause, resolution }),
+    catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
   })
 
-function deletionProgram(
+export function workspaceDeletionProgram(
   request: Request,
   workspaceId: string,
   dependencies: DeletionDependencies
-) {
-  return Effect.gen(function* () {
-    yield* guardLifecycleRoute(request)
-    if (!workspaceDeletionOriginAllowed(request))
-      return yield* Effect.fail(new LifecycleForbidden())
-    const resolution = yield* principalFrom(() => dependencies.resolvePrincipal(request))
-    if (!isWorkspaceUuid(workspaceId)) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-    const body = yield* readLifecycleBody(() => readJsonRequest(request))
-    const input = parseWorkspaceDeletion(body)
-    if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-
-    const device = yield* step(resolution, () =>
-      trustedDesktopWorkspaceRequest(request, desktopTrustedOrigins())
-    )
-    if ((body as { phase?: unknown }).phase === 'prepare') {
-      if (!device) return yield* Effect.fail(new LifecycleForbidden())
-      yield* step(resolution, () =>
-        beginWorkspaceDeletion(dependencies.database(), workspaceId, resolution.principal, input)
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority | RuntimeConfig> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guardLifecycleRoute(request)
+      if (!workspaceDeletionOriginAllowed(request))
+        return yield* Effect.fail(new WorkspaceRouteForbidden())
+      const resolution = yield* principalFrom((ports) =>
+        dependencies.resolvePrincipal(request, ports)
       )
-      return yield* step(resolution, () =>
-        workspaceJsonResponse({ workspaceId, cleanupPending: true }, resolution, request, {
-          headers: { 'cache-control': 'no-store' },
+      if (!isWorkspaceUuid(workspaceId))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const body = yield* readLifecycleBody(() => readJsonRequest(request))
+      const input = parseWorkspaceDeletion(body)
+      if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+
+      const requestDatabase = yield* RequestDatabase
+      const client = yield* requestDatabase.client
+      const device = yield* step(resolution, () =>
+        trustedDesktopWorkspaceRequest(request, desktopTrustedOrigins())
+      )
+      if ((body as { phase?: unknown }).phase === 'prepare') {
+        if (!device) return yield* Effect.fail(new WorkspaceRouteForbidden())
+        yield* step(resolution, () =>
+          beginWorkspaceDeletion(client, workspaceId, resolution.principal, input)
+        )
+        return yield* step(resolution, () =>
+          workspaceJsonResponse({ workspaceId, cleanupPending: true }, resolution, request, {
+            headers: { 'cache-control': 'no-store' },
+          })
+        )
+      }
+      yield* step(resolution, () =>
+        deleteWorkspace(client, workspaceId, resolution.principal, {
+          ...input,
+          device,
         })
       )
-    }
-    yield* step(resolution, () =>
-      deleteWorkspace(dependencies.database(), workspaceId, resolution.principal, {
-        ...input,
-        device,
-      })
-    )
-    const workspaces = yield* step(resolution, () =>
-      listWorkspacesForUser(dependencies.database(), resolution.principal)
-    )
-    const payload: ApiWorkspaceDeleteResponse = { deleted: true, workspaceId, workspaces }
-    return yield* step(resolution, () => workspaceJsonResponse(payload, resolution, request))
-  })
+      const workspaces = yield* step(resolution, () =>
+        listWorkspacesForUser(client, resolution.principal)
+      )
+      const payload: ApiWorkspaceDeleteResponse = { deleted: true, workspaceId, workspaces }
+      return yield* step(resolution, () => workspaceJsonResponse(payload, resolution, request))
+    })
+  )
 }
 
 export async function workspaceDeletionPost(
@@ -129,7 +142,7 @@ export async function workspaceDeletionPost(
   workspaceId: string,
   dependencies: DeletionDependencies
 ) {
-  return runWriteRequest(deletionProgram(request, workspaceId, dependencies), {
+  return runWriteRequest(workspaceDeletionProgram(request, workspaceId, dependencies), {
     request,
     mapping: lifecycleMapping(request, (cause, resolution) =>
       deletionFailureResponse(cause, resolution, request)

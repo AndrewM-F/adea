@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { QueryClient } from '@tanstack/solid-query'
 import { AgentHqApiClient } from '@adea-ai/api-client'
+import { familyProblems } from '../contracts/route-families-encoded'
 import { createHash } from 'node:crypto'
 import {
   addWorkspaceMembership,
@@ -58,6 +59,7 @@ const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 16)
 const databaseName = `runtime_discovery_37_${suffix}`
 const connectionRoute =
   '../../src/start/routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
+const nodesRoute = '../../src/start/routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
 const messagesRoute =
   '../../src/start/routes/api/v1/workspaces/$workspaceId/channels/$channelId/messages'
 const contentRefRoute =
@@ -184,6 +186,11 @@ async function dispatchApplicationRequest(input: RequestInfo | URL, init?: Reque
       workspaceId: decodeURIComponent(match[1]!),
       contentId: decodeURIComponent(match[2]!),
     }
+  } else if (url.pathname.endsWith('/runtime-nodes')) {
+    route = nodesRoute
+    const match = url.pathname.match(/\/workspaces\/([^/]+)\/runtime-nodes$/u)
+    if (!match) throw new Error(`Unrecognized runtime node list route ${url.pathname}`)
+    params = { workspaceId: decodeURIComponent(match[1]!) }
   } else {
     throw new Error(`Unrecognized application API route ${url.pathname}`)
   }
@@ -617,6 +624,26 @@ describe('runtime connections: route to Control Plane to typed client and data q
     expect(JSON.stringify(history)).toContain(synchronizedContentRefId)
     expect(JSON.stringify(transcriptRef)).not.toContain(privateCanary)
     expect(upstreamRequests[0]?.body.workspaceId).toBe(controlPlaneWorkspaceId)
+  })
+
+  test('the runtime node list answers the client schema on the live route', async () => {
+    const recorded: unknown[] = []
+    const recording = new AgentHqApiClient({
+      baseUrl: 'http://adea.test/api',
+      getTemporaryCredential: () => ownerCredential,
+      fetchImpl: async (input, init) => {
+        const response = await dispatchApplicationRequest(input, init)
+        if (new URL(String(input)).pathname.endsWith('/runtime-nodes'))
+          recorded.push(await response.clone().json())
+        return response
+      },
+    })
+    const listed = await recording.listRuntimeNodes(workspaceId)
+    expect(recorded).toHaveLength(1)
+    expect(familyProblems('runtimeNodes', recorded[0])).toEqual([])
+    expect(listed.nodes.map((node) => node.id).toSorted()).toEqual(
+      [remoteNode.id, localNode.id].toSorted()
+    )
   })
 
   test('denies a non-member before any Control Plane request', async () => {

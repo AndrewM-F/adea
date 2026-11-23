@@ -1,6 +1,7 @@
+import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import {
   type AgentHqDatabase,
@@ -19,19 +20,22 @@ import {
 } from '@adea-ai/db'
 
 import { provideRequestDatabase } from './database'
-import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { isUuidV1ToV5 } from './uuid-input'
-import { authorizeWorkspace } from './workspace-authorization'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import { resolveWorkspacePrincipal } from './workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from './workspace-response'
+import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 import { runWriteRequest, settledStep } from './effect/boundary'
-import { RequestDatabase } from './effect/database'
+import {
+  type WorkspaceRouteFailure,
+  routeFailureResponse,
+  WorkspaceRouteCommandFailed,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './effect/error-catalogue'
+import { RequestDatabase, requestDatabaseClient } from './effect/database'
+import type { RequestServices } from './effect/services'
 
 export function isUuid(value: unknown): value is string {
   return isUuidV1ToV5(value)
@@ -113,50 +117,10 @@ export type TaskAction =
   | 'project'
   | 'start'
 
-/** The request is not from a signed-in principal: 401, as every task route always answered. */
-class TaskUnauthenticated extends Data.TaggedError('TaskUnauthenticated')<{}> {}
-/** The workspace is unavailable to the caller, or the task is not visible: 404 workspace_unavailable. */
-export class TaskUnavailable extends Data.TaggedError('TaskUnavailable')<{}> {}
-/** The command, the body or a target id is invalid: 400 invalid_request, nothing written. */
-export class TaskInvalidRequest extends Data.TaggedError('TaskInvalidRequest')<{}> {}
-/** The desktop origin guard refused the request; the guard's own response is the answer. */
-class TaskGuardRefused extends Data.TaggedError('TaskGuardRefused')<{
-  readonly response: Response
-}> {}
-/**
- * A store call or the success response threw. The task error table answers it whatever the error
- * is (R2: a database outage is a 400, not a defect), so every store step is wrapped in
- * {@link commandStep}.
- */
-class TaskCommandFailed extends Data.TaggedError('TaskCommandFailed')<{
-  readonly cause: unknown
-  readonly resolution: WorkspacePrincipalResolution
-}> {}
-
-export type TaskRouteError =
-  | TaskUnauthenticated
-  | TaskUnavailable
-  | TaskInvalidRequest
-  | TaskGuardRefused
-  | TaskCommandFailed
-
-/** The one HTTP mapping of every task route. Each case reproduces the response the handler gave. */
+/** The one HTTP mapping of every task route: the shared catalogue, with the task store table. */
 export function taskRouteMapping(request: Request) {
-  return (error: TaskRouteError): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'TaskUnauthenticated':
-        return workspaceUnavailableResponse(request, 401)
-      case 'TaskUnavailable':
-        return workspaceUnavailableResponse(request)
-      case 'TaskInvalidRequest':
-        return workspaceInvalidRequestResponse(request)
-      case 'TaskGuardRefused':
-        return error.response
-      case 'TaskCommandFailed':
-        return taskErrorResponse(error.cause, error.resolution, request)
-    }
-  }
+  return (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request, taskErrorResponse)
 }
 
 /**
@@ -169,14 +133,16 @@ export const admitTaskRoute = (
   workspaceId: string
 ) =>
   Effect.gen(function* () {
-    const rejected = guardDesktopWorkspaceRequest(request)
-    if (rejected) return yield* Effect.fail(new TaskGuardRefused({ response: rejected }))
-    const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-    if (!resolution) return yield* Effect.fail(new TaskUnauthenticated())
+    const authority = yield* RequestAuthority
+    const rejected = authority.guardDesktop(request)
+    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     const decision = yield* Effect.promise(() =>
-      authorizeWorkspace(resolution.principal, permission, workspaceId)
+      authority.authorize(resolution.principal, permission, workspaceId, { database })
     )
-    if (!decision.allowed) return yield* Effect.fail(new TaskUnavailable())
+    if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution
   })
 
@@ -187,45 +153,53 @@ export const commandStep = <A>(
 ) =>
   Effect.tryPromise({
     try: async () => await run(),
-    catch: (cause) => new TaskCommandFailed({ cause, resolution }),
+    catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
   })
 
-export const invalidTaskRequest = Effect.fail(new TaskInvalidRequest())
+export const invalidTaskRequest = Effect.fail(new WorkspaceRouteInvalidRequest())
+
+export function taskActionProgram(
+  action: TaskAction,
+  request: Request,
+  params: { taskId: string; workspaceId: string }
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestServices> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const { taskId, workspaceId } = yield* Effect.promise(async () => params)
+      const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
+      const command = readTaskCommand(request, true)
+      const body = yield* Effect.tryPromise({
+        try: () => readJsonRequest(request),
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      }).pipe(Effect.map((value) => value as Record<string, unknown>))
+      if (!command || !body) return yield* invalidTaskRequest
+      const requestDatabase = yield* RequestDatabase
+      const database = yield* requestDatabase.client
+      const principal = resolution.principal
+      const task = yield* taskForAction(action, body, {
+        command,
+        database,
+        principal,
+        resolution,
+        taskId,
+        workspaceId,
+      })
+      return yield* commandStep(resolution, () =>
+        workspaceJsonResponse({ task }, resolution, request)
+      )
+    })
+  )
+}
 
 export async function handleTaskAction(
   action: TaskAction,
   request: Request,
   params: { taskId: string; workspaceId: string }
 ) {
-  return runWriteRequest(
-    provideRequestDatabase(
-      Effect.gen(function* () {
-        const { taskId, workspaceId } = yield* Effect.promise(async () => params)
-        const resolution = yield* admitTaskRoute(request, 'workspace.update', workspaceId)
-        const command = readTaskCommand(request, true)
-        const body = yield* Effect.tryPromise({
-          try: () => readJsonRequest(request),
-          catch: () => new TaskInvalidRequest(),
-        }).pipe(Effect.map((value) => value as Record<string, unknown>))
-        if (!command || !body) return yield* invalidTaskRequest
-        const requestDatabase = yield* RequestDatabase
-        const database = yield* requestDatabase.client
-        const principal = resolution.principal
-        const task = yield* taskForAction(action, body, {
-          command,
-          database,
-          principal,
-          resolution,
-          taskId,
-          workspaceId,
-        })
-        return yield* commandStep(resolution, () =>
-          workspaceJsonResponse({ task }, resolution, request)
-        )
-      })
-    ),
-    { request, mapping: taskRouteMapping(request) }
-  )
+  return runWriteRequest(taskActionProgram(action, request, params), {
+    request,
+    mapping: taskRouteMapping(request),
+  })
 }
 
 function taskForAction(

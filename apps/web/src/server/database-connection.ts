@@ -1,6 +1,7 @@
 import { readDatabaseUrl, type DatabaseEnvironment } from '@adea-ai/db/config'
 
 import { workerBindings } from './worker-bindings'
+import { runtimeEnvironment } from './effect/runtime-config'
 
 /** Which connection role the Worker resolved: the edge pooler or a direct URL. */
 type DatabaseConnectionSource = 'hyperdrive' | 'direct'
@@ -22,7 +23,7 @@ function readHyperdriveConnectionString(): string | undefined {
 }
 
 export function resolveDatabaseConnection(
-  environment: DatabaseEnvironment = process.env
+  environment: DatabaseEnvironment = runtimeEnvironment()
 ): ResolvedDatabaseConnection {
   const hyperdrive = readHyperdriveConnectionString()
   if (hyperdrive !== undefined) return { connectionString: hyperdrive, source: 'hyperdrive' }
@@ -30,7 +31,7 @@ export function resolveDatabaseConnection(
 }
 
 export function resolveDatabaseConnectionString(
-  environment: DatabaseEnvironment = process.env
+  environment: DatabaseEnvironment = runtimeEnvironment()
 ): string {
   return resolveDatabaseConnection(environment).connectionString
 }

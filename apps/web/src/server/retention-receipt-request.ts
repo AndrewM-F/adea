@@ -1,16 +1,23 @@
+import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 import {
   RetentionCleanupError,
   recordRuntimeNodeRetentionReceipt,
   RuntimeNodeReceiptError,
-  type AgentHqDatabase,
 } from '@adea-ai/db'
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
-import { applicationDatabase } from './database'
-import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './desktop-workspace'
+import { provideRequestDatabase } from './database'
+import { RequestDatabase } from './effect/database'
+import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { readBoundedJsonBody } from './bounded-request-body'
 import { runWriteRequest } from './effect/boundary'
+import {
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteJsonFailure,
+} from './effect/error-catalogue'
 import { isUuidV1ToV8 } from './uuid-input'
 
 /** Opaque ids here are UUIDs. Local to keep the handler free of the principal import chain. */
@@ -40,54 +47,40 @@ function refusalFor(error: unknown): Refusal {
   return { code: 'runtime_node_unavailable', status: 503 }
 }
 
-/** The desktop origin guard refused the request; the guard's own response is the answer. */
-class ReceiptGuardRefused extends Data.TaggedError('ReceiptGuardRefused')<{
-  readonly response: Response
-}> {}
-/** The ids are not UUIDs: 404 runtime_node_unavailable. */
-class ReceiptUnavailable extends Data.TaggedError('ReceiptUnavailable')<{}> {}
-/** The body is missing, oversized or malformed: 400 invalid_request, nothing recorded. */
-class ReceiptInvalidRequest extends Data.TaggedError('ReceiptInvalidRequest')<{}> {}
-/**
- * The store call threw. {@link refusalFor} answers every error, so the store step is wrapped in
- * `Effect.tryPromise` and the refusal is classified from its cause in the mapping.
- */
-class ReceiptCommandFailed extends Data.TaggedError('ReceiptCommandFailed')<{
-  readonly cause: unknown
-}> {}
+/** The receipt routes' no-store answers: the shared catalogue carries the status, code and body. */
+const RECEIPT_HEADERS = { 'cache-control': 'private, no-store' }
 
-type ReceiptRouteError =
-  | ReceiptGuardRefused
-  | ReceiptUnavailable
-  | ReceiptInvalidRequest
-  | ReceiptCommandFailed
+/** The node id is not a UUID: 404 runtime_node_unavailable. */
+const unavailable = () =>
+  new WorkspaceRouteJsonFailure({
+    status: 404,
+    body: { code: 'runtime_node_unavailable' },
+    headers: RECEIPT_HEADERS,
+    cors: true,
+  })
+
+/** The body is missing, oversized or malformed: 400 invalid_request, nothing recorded. */
+const invalidRequest = () =>
+  new WorkspaceRouteJsonFailure({
+    status: 400,
+    body: { code: 'invalid_request' },
+    headers: RECEIPT_HEADERS,
+    cors: true,
+  })
+
+/** The one HTTP mapping of the receipt route: the shared catalogue, no session (the caller is a node). */
+const receiptMapping =
+  (request: Request) =>
+  (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request)
 
 /** A JSON answer with the route's private no-store caching and the desktop CORS headers. */
 function receiptResponse(request: Request, body: unknown, status = 200): Response {
   return withDesktopWorkspaceCors(
-    Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } }),
+    Response.json(body, { status, headers: RECEIPT_HEADERS }),
     request
   )
 }
-
-/** The one HTTP mapping of the receipt route. Each case reproduces the response the handler gave. */
-const receiptMapping =
-  (request: Request) =>
-  (error: ReceiptRouteError): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'ReceiptGuardRefused':
-        return error.response
-      case 'ReceiptUnavailable':
-        return receiptResponse(request, { code: 'runtime_node_unavailable' }, 404)
-      case 'ReceiptInvalidRequest':
-        return receiptResponse(request, { code: 'invalid_request' }, 400)
-      case 'ReceiptCommandFailed': {
-        const refusal = refusalFor(error.cause)
-        return receiptResponse(request, { code: refusal.code }, refusal.status)
-      }
-    }
-  }
 
 /**
  * Node-authenticated trusted cleanup receipt. The caller is the runtime node
@@ -97,36 +90,47 @@ const receiptMapping =
  */
 export function handleRuntimeNodeRetentionReceipt(
   request: Request,
-  params: Readonly<{ workspaceId: string; runtimeNodeId: string }>,
-  dependencies: Readonly<{ database?: () => AgentHqDatabase }> = {}
+  params: Readonly<{ workspaceId: string; runtimeNodeId: string }>
 ): Promise<Response> {
   return runWriteRequest(
-    Effect.gen(function* () {
-      const rejected = guardDesktopWorkspaceRequest(request)
-      if (rejected) {
-        rejected.headers.set('cache-control', 'private, no-store')
-        return yield* Effect.fail(new ReceiptGuardRefused({ response: rejected }))
-      }
-      if (!isUuid(params.workspaceId) || !isUuid(params.runtimeNodeId))
-        return yield* Effect.fail(new ReceiptUnavailable())
-      const value = yield* Effect.promise(() => readBoundedJsonBody(request, RECEIPT_BODY_LIMIT))
-      if (value === null) return yield* Effect.fail(new ReceiptInvalidRequest())
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const database = (dependencies.database ?? applicationDatabase)()
-          const result = await recordRuntimeNodeRetentionReceipt(
-            database,
-            { runtimeNodeId: params.runtimeNodeId, workspaceId: params.workspaceId },
-            value
-          )
-          return receiptResponse(request, {
-            outcome: result.outcome,
-            receiptId: result.receipt.id,
-          })
-        },
-        catch: (cause) => new ReceiptCommandFailed({ cause }),
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const authority = yield* RequestAuthority
+        const rejected = authority.guardDesktop(request)
+        if (rejected) {
+          rejected.headers.set('cache-control', 'private, no-store')
+          return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
+        }
+        if (!isUuid(params.workspaceId) || !isUuid(params.runtimeNodeId))
+          return yield* Effect.fail(unavailable())
+        const value = yield* Effect.promise(() => readBoundedJsonBody(request, RECEIPT_BODY_LIMIT))
+        if (value === null) return yield* Effect.fail(invalidRequest())
+        const database = yield* (yield* RequestDatabase).client
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const result = await recordRuntimeNodeRetentionReceipt(
+              database,
+              { runtimeNodeId: params.runtimeNodeId, workspaceId: params.workspaceId },
+              value
+            )
+            return receiptResponse(request, {
+              outcome: result.outcome,
+              receiptId: result.receipt.id,
+            })
+          },
+          // The store call's failure is answered as the node's refusal, whatever the error is.
+          catch: (cause) => {
+            const refusal = refusalFor(cause)
+            return new WorkspaceRouteJsonFailure({
+              status: refusal.status,
+              body: { code: refusal.code },
+              headers: RECEIPT_HEADERS,
+              cors: true,
+            })
+          },
+        })
       })
-    }),
+    ),
     { request, mapping: receiptMapping(request) }
   )
 }

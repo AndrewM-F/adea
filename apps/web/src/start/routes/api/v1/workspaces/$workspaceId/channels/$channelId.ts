@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../server/request-scope'
 import type { ApiChannelResponse } from '@adea-ai/api-client'
 import { archiveChannel, getChannelForUser, updateChannel } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -11,7 +10,11 @@ import {
 import { provideRequestDatabase } from '../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
-import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
+import {
+  runRequest,
+  runWriteRequest,
+  runPromiseRequest,
+} from '../../../../../../../server/effect/boundary'
 import {
   admitChannelDetailRoute,
   channelRouteMapping,
@@ -121,9 +124,10 @@ function remove(request: Request, { params }: Context) {
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/channels/$channelId')({
   server: {
     handlers: {
-      GET: ({ request, params }) => withRequestScope(() => get(request, { params })),
-      PATCH: ({ request, params }) => withRequestScope(() => patch(request, { params })),
-      DELETE: ({ request, params }) => withRequestScope(() => remove(request, { params })),
+      GET: ({ request, params }) => runPromiseRequest(request, () => get(request, { params })),
+      PATCH: ({ request, params }) => runPromiseRequest(request, () => patch(request, { params })),
+      DELETE: ({ request, params }) =>
+        runPromiseRequest(request, () => remove(request, { params })),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

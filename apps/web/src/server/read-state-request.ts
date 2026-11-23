@@ -1,16 +1,20 @@
+import { requestDatabaseClient } from './effect/database'
+import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
-import { guardDesktopWorkspaceRequest } from './desktop-workspace'
-import { authorizeWorkspace } from './workspace-authorization'
-import { resolveWorkspacePrincipal, type WorkspacePrincipalResolution } from './workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from './workspace-response'
+import { type WorkspacePrincipalResolution } from './workspace-principal'
+import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { settledStep } from './effect/boundary'
+import {
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteCommandFailed,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './effect/error-catalogue'
 export { parseReadStateInput } from './read-state-input'
 
 function readStateErrorResponse(
@@ -28,50 +32,10 @@ function readStateErrorResponse(
   )
 }
 
-/** The desktop origin guard refused the request; the guard's own response is the answer. */
-class ReadStateGuardRefused extends Data.TaggedError('ReadStateGuardRefused')<{
-  readonly response: Response
-}> {}
-/** The request is not from a signed-in principal: 401, as every read-state route always answered. */
-class ReadStateUnauthenticated extends Data.TaggedError('ReadStateUnauthenticated')<{}> {}
-/** The workspace is unavailable to the caller, or the id in the path is not a UUID: 404. */
-class ReadStateUnavailable extends Data.TaggedError('ReadStateUnavailable')<{}> {}
-/** The body or its fields are invalid: 400 invalid_request, nothing written. */
-export class ReadStateInvalidRequest extends Data.TaggedError('ReadStateInvalidRequest')<{}> {}
-/**
- * A store call or the success response threw. {@link readStateErrorResponse} answers it whatever
- * the error is (a message ending in `unavailable` is 404, anything else 400), so every store step
- * is wrapped in {@link readStateCommandStep}.
- */
-class ReadStateCommandFailed extends Data.TaggedError('ReadStateCommandFailed')<{
-  readonly cause: unknown
-  readonly resolution: WorkspacePrincipalResolution
-}> {}
-
-export type ReadStateRouteError =
-  | ReadStateGuardRefused
-  | ReadStateUnauthenticated
-  | ReadStateUnavailable
-  | ReadStateInvalidRequest
-  | ReadStateCommandFailed
-
-/** The one HTTP mapping of every read-state route. Each case reproduces the response the handler gave. */
+/** The one HTTP mapping of every read-state route: the shared catalogue, with the read-state store table. */
 export function readStateRouteMapping(request: Request) {
-  return (error: ReadStateRouteError): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'ReadStateGuardRefused':
-        return error.response
-      case 'ReadStateUnauthenticated':
-        return workspaceUnavailableResponse(request, 401)
-      case 'ReadStateUnavailable':
-        return workspaceUnavailableResponse(request)
-      case 'ReadStateInvalidRequest':
-        return workspaceInvalidRequestResponse(request)
-      case 'ReadStateCommandFailed':
-        return readStateErrorResponse(error.cause, error.resolution, request)
-    }
-  }
+  return (error: WorkspaceRouteFailure): Response =>
+    routeFailureResponse(error, request, readStateErrorResponse)
 }
 
 /**
@@ -86,15 +50,17 @@ export const admitReadStateRoute = (
   pathIsValid = true
 ) =>
   Effect.gen(function* () {
-    const rejected = guardDesktopWorkspaceRequest(request)
-    if (rejected) return yield* Effect.fail(new ReadStateGuardRefused({ response: rejected }))
-    if (!pathIsValid) return yield* Effect.fail(new ReadStateUnavailable())
-    const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
-    if (!resolution) return yield* Effect.fail(new ReadStateUnauthenticated())
+    const authority = yield* RequestAuthority
+    const rejected = authority.guardDesktop(request)
+    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
+    if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     const decision = yield* Effect.promise(() =>
-      authorizeWorkspace(resolution.principal, permission, workspaceId)
+      authority.authorize(resolution.principal, permission, workspaceId, { database })
     )
-    if (!decision.allowed) return yield* Effect.fail(new ReadStateUnavailable())
+    if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution
   })
 
@@ -105,5 +71,5 @@ export const readStateCommandStep = <A>(
 ) =>
   Effect.tryPromise({
     try: async () => await run(),
-    catch: (cause) => new ReadStateCommandFailed({ cause, resolution }),
+    catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
   })

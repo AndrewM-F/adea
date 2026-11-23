@@ -2,15 +2,18 @@ import 'server-only'
 
 import { Effect } from 'effect'
 
+import { requestDatabaseClient } from './database'
 import { conversationErrorResponse } from '../conversation-response'
 import { authorizeConversationWrite } from '../workspace-authorization'
+import {
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteUnavailable,
+} from './error-catalogue'
 import {
   authorizeWorkspaceRoute,
   guardWorkspaceRoute,
   resolveWorkspaceRoutePrincipal,
-  type WorkspaceRouteFailure,
-  WorkspaceRouteUnavailable,
-  workspaceRouteResponse,
 } from './workspace-route'
 
 /**
@@ -22,9 +25,7 @@ import {
 /** The one HTTP mapping of the channel and message routes. */
 export function channelRouteMapping(request: Request) {
   return (error: WorkspaceRouteFailure): Response =>
-    workspaceRouteResponse(error, request, (cause, resolution) =>
-      conversationErrorResponse(cause, resolution, request)
-    )
+    routeFailureResponse(error, request, conversationErrorResponse)
 }
 
 /**
@@ -59,8 +60,9 @@ export const admitConversationWriteRoute = (
   Effect.gen(function* () {
     yield* guardWorkspaceRoute(request)
     const resolution = yield* resolveWorkspaceRoutePrincipal(request)
+    const database = yield* requestDatabaseClient
     const allowed = yield* Effect.promise(() =>
-      authorizeConversationWrite(resolution.principal, workspaceId, target)
+      authorizeConversationWrite(resolution.principal, workspaceId, target, database)
     )
     if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution

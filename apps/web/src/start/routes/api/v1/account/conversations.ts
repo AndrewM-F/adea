@@ -1,9 +1,6 @@
 import { createFileRoute } from '@tanstack/solid-router'
 
-import {
-  desktopTrustedOrigins,
-  handleDesktopWorkspacePreflight,
-} from '../../../../../server/desktop-workspace'
+import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
 import { runRequest } from '../../../../../server/effect/boundary'
 import {
   accountConversationsProgram,
@@ -20,9 +17,9 @@ export const Route = createFileRoute('/api/v1/account/conversations')({
   server: {
     handlers: {
       GET: async ({ request }) =>
-        runRequest(accountConversationsProgram(request, desktopTrustedOrigins(process.env)), {
+        runRequest(accountConversationsProgram(request), {
           request,
-          mapping: accountRouteMapping,
+          mapping: accountRouteMapping(request),
         }),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },

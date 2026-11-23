@@ -1,8 +1,8 @@
-import { authDatabaseConnectionForRequest } from './auth-database'
 import 'server-only'
 
 import type { AuthResult } from '@adea-ai/auth'
 import { createAuthServerAdapter, DesktopSessionRefusedError } from '@adea-ai/auth/server'
+import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   claimTemporaryUserSession,
   createTemporaryUserSession,
@@ -10,8 +10,8 @@ import {
 } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
-import { applicationDatabase } from './database'
-import { emailAllowlistConfigured, isAllowedEmail } from './allowed-emails'
+import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'
+import type { RuntimeEnvironment } from './effect/runtime-config'
 import { desktopPrincipalMapping, resolveDesktopSessionPrincipal } from './desktop-auth'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { resolveOrProvisionDesktopPrincipal } from './desktop-principal'
@@ -23,6 +23,23 @@ import {
 } from './temporary-session'
 
 const TEMPORARY_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1_000
+
+/**
+ * What resolving a principal reads from outside the function (adea#284 C1). Each caller provides
+ * them at its edge: the Promise callers through `workspace-principal-edge.ts`, the Effect routes
+ * through the request's ports. Getters stay lazy, so a failing connection is still read inside the
+ * resolver and answered as the 503 it was before, never at the caller.
+ */
+export type WorkspacePrincipalDependencies = Readonly<{
+  /** The request's database client. */
+  database: () => AgentHqDatabase
+  /** The auth connection string for this request, or undefined for the local fixture. */
+  authConnectionString: () => string | undefined
+  /** The Worker environment; the account allowlist is read from it. */
+  environment: RuntimeEnvironment
+  /** Wall-clock time for a new temporary session's expiry. */
+  now: () => number
+}>
 
 export type WorkspacePrincipalResolution = Readonly<{
   clearTemporaryCredential: boolean
@@ -42,7 +59,7 @@ export type WorkspacePrincipalResolution = Readonly<{
 /**
  * The session store or database could not say who is asking. It is not a refusal: the answer is
  * 503, so a desktop or browser keeps its session and retries, where a 401 would sign it out.
- * Inside `withRequestScope` it answers the request by itself.
+ * Inside the request boundary it answers the request by itself.
  */
 export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
   constructor(request: Request, options?: ErrorOptions) {
@@ -68,10 +85,20 @@ export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
  */
 export async function resolveWorkspacePrincipal(
   request: Request,
-  options: Readonly<{ createTemporary?: boolean }> = {}
+  options: Readonly<{
+    createTemporary?: boolean
+    dependencies?: WorkspacePrincipalDependencies
+  }> = {}
 ): Promise<WorkspacePrincipalResolution | null> {
   try {
-    return await resolvePrincipal(request, options)
+    // A caller that does not provide its dependencies is refused as unavailable: the resolver never
+    // falls back to a default connection or environment (adea#284 C1).
+    if (!options.dependencies) {
+      throw new WorkspacePrincipalUnavailableError(request, {
+        cause: new Error('workspace principal dependencies are not provided'),
+      })
+    }
+    return await resolvePrincipal(request, { ...options, dependencies: options.dependencies })
   } catch (error) {
     if (error instanceof WorkspacePrincipalUnavailableError) throw error
     throw new WorkspacePrincipalUnavailableError(request, { cause: error })
@@ -80,18 +107,22 @@ export async function resolveWorkspacePrincipal(
 
 async function resolvePrincipal(
   request: Request,
-  options: Readonly<{ createTemporary?: boolean }>
+  options: Readonly<{ createTemporary?: boolean; dependencies: WorkspacePrincipalDependencies }>
 ): Promise<WorkspacePrincipalResolution | null> {
-  const database = applicationDatabase()
+  const { dependencies } = options
+  const environment = dependencies.environment
+  const allowlisted = emailAllowlistConfiguredIn(environment)
+  const allowed = (email: string | null | undefined) => isAllowedEmailIn(email, environment)
+  const database = dependencies.database()
   if (request.headers.get('authorization')?.startsWith('Desktop ')) {
     try {
-      const principal = await resolveDesktopSessionPrincipal(request)
+      const principal = await resolveDesktopSessionPrincipal(request, database, environment)
       // The allowlist gates DESKTOP sessions too, not just cookie sessions. It
       // used to be checked only at issuance, so tightening ADEA_ALLOWED_EMAILS
       // left every already-issued desktop session working until it expired. A
       // session with no recorded email is DENIED while an allowlist is
       // configured: a record predating the column must not become a way past it.
-      if (principal && !isAllowedEmail(principal.email)) return null
+      if (principal && !allowed(principal.email)) return null
       return principal
         ? Object.freeze({
             clearTemporaryCredential: false,
@@ -127,7 +158,7 @@ async function resolvePrincipal(
       const { createStartRequestContext } = await import('./auth-request-context')
       authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
         registerCleanup: registerRequestCleanup,
-        databaseConnectionString: authDatabaseConnectionForRequest(),
+        databaseConnectionString: dependencies.authConnectionString(),
       }).getSession()
     } catch {
       // Account persistence is optional. A missing provider configuration must not block guests.
@@ -137,7 +168,7 @@ async function resolvePrincipal(
   if (authentication) {
     // Account allowlist: when configured, only listed emails may hold a
     // workspace principal.
-    if (!isAllowedEmail(authentication.profile.email)) return null
+    if (!allowed(authentication.profile.email)) return null
     if (credential) {
       try {
         const principal = await claimTemporaryUserSession(database, {
@@ -161,7 +192,7 @@ async function resolvePrincipal(
 
     const principal = await resolveOrProvisionDesktopPrincipal(
       authentication,
-      desktopPrincipalMapping()
+      desktopPrincipalMapping(dependencies.database)
     )
     return principal
       ? Object.freeze({
@@ -176,7 +207,7 @@ async function resolvePrincipal(
 
   if (credential) {
     // The allowlist disables guest access entirely.
-    if (emailAllowlistConfigured()) return null
+    if (allowlisted) return null
     const principal = await resolveTemporaryUserSession(
       database,
       await digestTemporaryCredential(credential)
@@ -192,9 +223,9 @@ async function resolvePrincipal(
   }
 
   // The allowlist disables guest access entirely.
-  if (!options.createTemporary || emailAllowlistConfigured()) return null
+  if (!options.createTemporary || allowlisted) return null
   const createdCredential = createTemporaryCredential()
-  const expiresAt = new Date(Date.now() + TEMPORARY_SESSION_LIFETIME_MS)
+  const expiresAt = new Date(dependencies.now() + TEMPORARY_SESSION_LIFETIME_MS)
   const session = await createTemporaryUserSession(database, {
     credentialDigest: await digestTemporaryCredential(createdCredential),
     displayName: 'Temporary operator',

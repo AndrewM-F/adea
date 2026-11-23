@@ -51,6 +51,7 @@ import {
 // the backend's records mean, so a backend that drifts from it fails here.
 import { projectWorkspaceLeadSetup } from '../../../../packages/workspace-ui/src/workspace-lead-setup'
 import { projectWorkspaceLeadPresentation } from '../../../../packages/workspace-ui/src/workspace-lead-presentation'
+import { familyProblems } from '../contracts/route-families-encoded'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -254,6 +255,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     const response = await bootstrap(credential)
     expect(response.status).toBe(200)
     const body = (await response.json()) as BootstrapResponse
+    expect(familyProblems('workspaceBootstrap', body)).toEqual([])
     for (const workspace of body.workspaces) fixtureWorkspaces.push(workspace.id)
     return body
   }
@@ -268,6 +270,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
 
     // A replayed bootstrap converges on the same Home: it never mints a second one.
     const replay = (await (await bootstrap(caller.credential)).json()) as BootstrapResponse
+    expect(familyProblems('workspaceBootstrap', replay)).toEqual([])
     expect(replay.workspaces.map((workspace) => workspace.id)).toEqual([home.id])
     expect(replay.activeWorkspace?.id).toBe(home.id)
     const roots = await connection.db
@@ -288,6 +291,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
 
     const created = await createWorkspace(caller.credential, { name: 'Blank', scene: 'work' })
     expect(created.status).toBe(201)
+    expect(familyProblems('workspaceCreate', await created.clone().json())).toEqual([])
     const createdBody = (await created.json()) as {
       created: boolean
       workspace: { id: string; isPersonal?: boolean }
@@ -350,6 +354,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
       name: 'Studio',
     })
     expect(renamed.status).toBe(200)
+    expect(familyProblems('workspaceUpdate', await renamed.clone().json())).toEqual([])
     const renamedBody = (await renamed.json()) as {
       workspace: { id: string; isPersonal?: boolean; name: string }
     }
@@ -399,11 +404,14 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     // An archive without the explicit confirmation is refused and changes nothing.
     const unconfirmed = await archiveWorkspace(caller.credential, optional.id, { confirmed: false })
     expect(unconfirmed.status).toBe(400)
-    expect(
-      (await (await readWorkspace(caller.credential, optional.id)).json()) as WorkspaceResponse
-    ).toMatchObject({ workspace: { id: optional.id } })
+    const workspaceRead: unknown = await (
+      await readWorkspace(caller.credential, optional.id)
+    ).json()
+    expect(familyProblems('workspace', workspaceRead)).toEqual([])
+    expect(workspaceRead).toMatchObject({ workspace: { id: optional.id } })
 
     const archived = await archiveWorkspace(caller.credential, optional.id, { confirmed: true })
+    expect(familyProblems('workspaceArchive', await archived.clone().json())).toEqual([])
     expect(archived.status).toBe(200)
     expect(await archived.json()).toEqual({ archived: true, workspaceId: optional.id })
 
@@ -439,6 +447,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     const before = (await (await readLead(caller.credential, home.id)).json()) as {
       lead: AgentSummary | null
     }
+    expect(familyProblems('workspaceLead', before)).toEqual([])
     expect(before.lead).toBeNull()
 
     const provisioned = await provisionLead(caller.credential, home.id)
@@ -489,6 +498,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     const memberRead = (await (await readLead(member.credential, home.id)).json()) as {
       lead: AgentSummary | null
     }
+    expect(familyProblems('workspaceLead', memberRead)).toEqual([])
     expect(memberRead.lead?.id).toBe(lead.id)
     expect((await readLead(outsider.credential, home.id)).status).toBe(404)
     expect(outbound).toBe(0)

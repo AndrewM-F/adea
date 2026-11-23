@@ -1,3 +1,4 @@
+import { runtimeEnvironment } from './effect/runtime-config'
 /**
  * Per-request Control Plane service credentials (ADR 0013).
  *
@@ -79,7 +80,7 @@ export class ControlPlaneCredentialError extends Error {
  * means no signing key is bound, so every Control Plane request fails closed.
  */
 export function controlPlaneCredentialMode(
-  environment: Environment = process.env
+  environment: Environment = runtimeEnvironment()
 ): ControlPlaneCredentialMode {
   return environment.CONTROL_PLANE_SIGNING_KEY?.trim() ? 'scoped' : 'unconfigured'
 }
@@ -91,7 +92,7 @@ export function controlPlaneCredentialMode(
  */
 export async function controlPlaneCredential(
   request: ControlPlaneCredentialRequest,
-  environment: Environment = process.env,
+  environment: Environment = runtimeEnvironment(),
   now: number = Date.now()
 ): Promise<ControlPlaneCredential> {
   const signingKey = environment.CONTROL_PLANE_SIGNING_KEY?.trim()

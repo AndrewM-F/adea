@@ -1,9 +1,20 @@
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 import type { ApiAgentProfileInput, ApiAgentResponse } from '@adea-ai/api-client'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { AgentSummary, UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { settledStep } from './effect/boundary'
-import { RequestDatabase } from './effect/database'
+import {
+  routeFailureResponse,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteForbidden,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteJsonFailure,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './effect/error-catalogue'
+import { RequestDatabase, requestDatabaseClient } from './effect/database'
+import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { ControlPlaneProxyError } from './control-plane-client'
 import { admitAgentProfilePin } from './agent-profile-pin'
 import { parseAgentProfileChange } from './agent-profile-request'
@@ -11,12 +22,16 @@ import type { WorkspacePrincipalResolution } from './workspace-principal'
 
 type AgentProfileRouteDependencies = Readonly<{
   /** Desktop-origin guard; a rejection response short-circuits the route. */
-  guard(request: Request): Response | null | undefined
-  resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  guard(request: Request, environment: RuntimeEnvironment): Response | null | undefined
+  resolvePrincipal(
+    request: Request,
+    options: Readonly<{ database: AgentHqDatabase; environment: RuntimeEnvironment }>
+  ): Promise<WorkspacePrincipalResolution | null>
   authorize(
     principal: UserPrincipalRef,
     permission: WorkspacePermission,
-    workspaceId: string
+    workspaceId: string,
+    options: Readonly<{ database: AgentHqDatabase }>
   ): Promise<boolean>
   json(
     payload: unknown,
@@ -24,9 +39,6 @@ type AgentProfileRouteDependencies = Readonly<{
     request: Request,
     init?: ResponseInit
   ): Response
-  unavailable(request: Request, status?: number): Response
-  invalid(request: Request): Response
-  failure(request: Request, code: string, message: string, status: number): Response
   read(
     database: AgentHqDatabase,
     workspaceId: string,
@@ -42,27 +54,7 @@ type AgentProfileRouteDependencies = Readonly<{
   ): Promise<AgentSummary>
 }>
 
-/** The route's own failures on the Effect request boundary; each maps to the dependency's response. */
-class AgentProfileGuardRefused extends Data.TaggedError('AgentProfileGuardRefused')<{
-  readonly response: Response
-}> {}
-class AgentProfileUnauthenticated extends Data.TaggedError('AgentProfileUnauthenticated')<{}> {}
-class AgentProfileUnavailable extends Data.TaggedError('AgentProfileUnavailable')<{
-  readonly status: number
-}> {}
-class AgentProfileInvalid extends Data.TaggedError('AgentProfileInvalid')<{}> {}
-class AgentProfileFailure extends Data.TaggedError('AgentProfileFailure')<{
-  readonly code: string
-  readonly message: string
-  readonly status: number
-}> {}
-
-type AgentProfileError =
-  | AgentProfileGuardRefused
-  | AgentProfileUnauthenticated
-  | AgentProfileUnavailable
-  | AgentProfileInvalid
-  | AgentProfileFailure
+type AgentProfileError = WorkspaceRouteFailure
 
 const PROFILE_CONFLICT_MESSAGE = 'Agent profile changed; refresh and retry'
 
@@ -76,41 +68,44 @@ export function agentProfileChange(
   workspaceId: string,
   agentId: string,
   dependencies: AgentProfileRouteDependencies
-): Effect.Effect<Response, AgentProfileError, RequestDatabase> {
+): Effect.Effect<Response, AgentProfileError, RequestDatabase | RuntimeConfig> {
   return Effect.gen(function* () {
-    const refused = dependencies.guard(request)
-    if (refused) return yield* Effect.fail(new AgentProfileGuardRefused({ response: refused }))
-    const resolution = yield* settledStep(() => dependencies.resolvePrincipal(request))
-    if (!resolution) return yield* Effect.fail(new AgentProfileUnauthenticated())
+    const { environment } = yield* RuntimeConfig
+    const refused = dependencies.guard(request, environment)
+    if (refused) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: refused }))
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() =>
+      dependencies.resolvePrincipal(request, { database, environment })
+    )
+    if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     const canRead = yield* Effect.promise(() =>
-      dependencies.authorize(resolution.principal, 'workspace.read', workspaceId)
+      dependencies.authorize(resolution.principal, 'workspace.read', workspaceId, { database })
     )
-    if (!canRead) return yield* Effect.fail(new AgentProfileUnavailable({ status: 404 }))
+    if (!canRead) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const canUpdate = yield* Effect.promise(() =>
-      dependencies.authorize(resolution.principal, 'workspace.update', workspaceId)
+      dependencies.authorize(resolution.principal, 'workspace.update', workspaceId, { database })
     )
-    if (!canUpdate) return yield* Effect.fail(new AgentProfileUnavailable({ status: 403 }))
-    const database = yield* (yield* RequestDatabase).client
+    if (!canUpdate) return yield* Effect.fail(new WorkspaceRouteForbidden())
     const agent = yield* Effect.promise(() =>
       dependencies.read(database, workspaceId, agentId, resolution.principal)
     )
-    if (!agent) return yield* Effect.fail(new AgentProfileUnavailable({ status: 404 }))
+    if (!agent) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const declaredSize = Number(request.headers.get('content-length') ?? 0)
-    if (declaredSize > 4096) return yield* Effect.fail(new AgentProfileInvalid())
+    if (declaredSize > 4096) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const input = yield* Effect.tryPromise({
       try: async () => {
         const text = await request.text()
         return text.length <= 4096 ? parseAgentProfileChange(JSON.parse(text)) : null
       },
-      catch: () => new AgentProfileInvalid(),
+      catch: () => new WorkspaceRouteInvalidRequest(),
     })
-    if (!input) return yield* Effect.fail(new AgentProfileInvalid())
+    if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     if ((agent.profile.revision ?? 0) !== input.expectedRevision)
       return yield* Effect.fail(
-        new AgentProfileFailure({
-          code: 'AGENT_PROFILE_CONFLICT',
-          message: PROFILE_CONFLICT_MESSAGE,
+        new WorkspaceRouteJsonFailure({
           status: 409,
+          body: { code: 'AGENT_PROFILE_CONFLICT', message: PROFILE_CONFLICT_MESSAGE },
+          cors: true,
         })
       )
     return yield* Effect.tryPromise({
@@ -131,41 +126,24 @@ export function agentProfileChange(
       },
       catch: (error) => {
         if (error instanceof ControlPlaneProxyError)
-          return new AgentProfileFailure({
-            code: error.code,
-            message: error.message,
+          return new WorkspaceRouteJsonFailure({
             status: error.status,
+            body: { code: error.code, message: error.message },
+            cors: true,
           })
         if (error instanceof Error && error.name === 'AgentProfileConflictError')
-          return new AgentProfileFailure({
-            code: 'AGENT_PROFILE_CONFLICT',
-            message: PROFILE_CONFLICT_MESSAGE,
+          return new WorkspaceRouteJsonFailure({
             status: 409,
+            body: { code: 'AGENT_PROFILE_CONFLICT', message: PROFILE_CONFLICT_MESSAGE },
+            cors: true,
           })
-        return new AgentProfileUnavailable({ status: 404 })
+        return new WorkspaceRouteUnavailable()
       },
     })
   })
 }
 
-/** Maps each route failure to the dependency's response, for `runWriteRequest`. */
-export function agentProfileMapping(
-  request: Request,
-  dependencies: AgentProfileRouteDependencies
-): (error: AgentProfileError) => Response {
-  return (error: AgentProfileError): Response => {
-    // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-    switch (error._tag) {
-      case 'AgentProfileGuardRefused':
-        return error.response
-      case 'AgentProfileUnauthenticated':
-        return dependencies.unavailable(request, 401)
-      case 'AgentProfileUnavailable':
-        return dependencies.unavailable(request, error.status)
-      case 'AgentProfileInvalid':
-        return dependencies.invalid(request)
-      case 'AgentProfileFailure':
-        return dependencies.failure(request, error.code, error.message, error.status)
-    }
-  }
+/** Maps each route failure to the shared catalogue's answer, for `runWriteRequest`. */
+export function agentProfileMapping(request: Request): (error: AgentProfileError) => Response {
+  return (error: AgentProfileError): Response => routeFailureResponse(error, request)
 }

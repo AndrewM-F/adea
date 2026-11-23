@@ -1,13 +1,24 @@
-import { authDatabaseConnectionForRequest } from '../../../../../server/auth-database'
-import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope, registerRequestCleanup } from '../../../../../server/request-scope'
-import { createAuthServerAdapter, parseDesktopAuthorizationRequest } from '@adea-ai/auth/server'
-import { createStartRequestContext } from '../../../../../server/auth-request-context'
+import type { RequestContext } from '@adea-ai/auth/start'
+import { Effect, Layer } from 'effect'
 
-import { isAllowedEmail } from '../../../../../server/allowed-emails'
+import { provideRequestDatabase } from '../../../../../server/database'
+import { runWriteRequest } from '../../../../../server/effect/boundary'
+import { requestDatabaseOpener } from '../../../../../server/effect/database'
+import { RuntimeConfig } from '../../../../../server/effect/runtime-config'
+import { AuthDatabase, authDatabaseLayer } from '../../../../../server/effect/auth-database'
+import {
+  AuthRequestContext,
+  authRequestContextLayer,
+} from '../../../../../server/effect/auth-request-context'
+import { createFileRoute } from '@tanstack/solid-router'
+import { registerRequestCleanup } from '../../../../../server/request-scope'
+import { createAuthServerAdapter, parseDesktopAuthorizationRequest } from '@adea-ai/auth/server'
+
+import { isAllowedEmailIn } from '../../../../../server/allowed-emails'
 import {
   desktopAuthorizationBroker,
   desktopPrincipalMapping,
+  type DesktopAuthPorts,
 } from '../../../../../server/desktop-auth'
 import {
   canonicalDesktopAuthorizationUrl,
@@ -16,7 +27,12 @@ import {
   createDesktopSignInUrl,
 } from '../../../../../lib/desktop-auth-navigation'
 import { resolveOrProvisionDesktopPrincipal } from '../../../../../server/desktop-principal'
-async function get(request: Request) {
+async function get(
+  request: Request,
+  databaseConnectionString: string | undefined,
+  requestContext: RequestContext,
+  ports: DesktopAuthPorts
+) {
   try {
     const authorization = parseDesktopAuthorizationRequest(request)
     // An installed build that predates the product's move still opens the old
@@ -24,7 +40,7 @@ async function get(request: Request) {
     // and completion pages live; the shell's later API calls stay on the old host.
     const canonical = canonicalDesktopAuthorizationUrl(
       new URL(request.url),
-      process.env.AUTH_BASE_URL
+      ports.environment.AUTH_BASE_URL
     )
     if (canonical) {
       return new Response(null, {
@@ -32,9 +48,9 @@ async function get(request: Request) {
         headers: { 'cache-control': 'no-store', location: canonical.toString() },
       })
     }
-    const authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
+    const authentication = await createAuthServerAdapter(() => requestContext, undefined, {
       registerCleanup: registerRequestCleanup,
-      databaseConnectionString: authDatabaseConnectionForRequest(),
+      databaseConnectionString,
     }).getSession()
     if (!authentication) {
       const signIn = createDesktopSignInUrl(new URL(request.url))
@@ -50,7 +66,7 @@ async function get(request: Request) {
     // desktop session. Rejected accounts land on the early-access notice in
     // the browser, and the completion hash returns an error to the app so it
     // leaves the waiting state.
-    if (!isAllowedEmail(authentication.profile.email)) {
+    if (!isAllowedEmailIn(authentication.profile.email, ports.environment)) {
       const completion = createDesktopErrorCompletionUrl(new URL(request.url), 'early_access')
       return new Response(null, {
         status: 303,
@@ -63,11 +79,11 @@ async function get(request: Request) {
     }
     const principal = await resolveOrProvisionDesktopPrincipal(
       authentication,
-      desktopPrincipalMapping()
+      desktopPrincipalMapping(ports.database)
     )
     if (!principal) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
-    const callback = await desktopAuthorizationBroker().issue({
+    const callback = await desktopAuthorizationBroker(ports.database()).issue({
       ...authorization,
       // Carried onto the session so the allowlist can be re-checked when the
       // session is RESOLVED, not only when it is issued. Without it, tightening
@@ -94,7 +110,22 @@ async function get(request: Request) {
 export const Route = createFileRoute('/api/auth/desktop/authorize')({
   server: {
     handlers: {
-      GET: ({ request }) => withRequestScope(() => get(request)),
+      GET: ({ request }) =>
+        runWriteRequest(
+          provideRequestDatabase(
+            Effect.gen(function* () {
+              const auth = yield* AuthDatabase
+              const connection = yield* auth.connectionString
+              const requestContext = yield* (yield* AuthRequestContext).create
+              const database = yield* requestDatabaseOpener
+              const { environment } = yield* RuntimeConfig
+              return yield* Effect.promise(() =>
+                get(request, connection, requestContext, { database, environment })
+              )
+            }).pipe(Effect.provide(Layer.mergeAll(authDatabaseLayer, authRequestContextLayer)))
+          ),
+          { request, mapping: (error: never): Response => error }
+        ),
     },
   },
 })

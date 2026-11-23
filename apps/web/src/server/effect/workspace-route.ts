@@ -1,91 +1,57 @@
 import 'server-only'
 
-import { Data, Effect } from 'effect'
+import { parseWorkspaceId } from '@adea-ai/types'
+import { Effect } from 'effect'
 
-import { guardDesktopWorkspaceRequest } from '../desktop-workspace'
-import { authorizeWorkspace } from '../workspace-authorization'
-import {
-  resolveWorkspacePrincipal,
-  type WorkspacePrincipalResolution,
-} from '../workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceUnavailableResponse,
-} from '../workspace-response'
+import type { WorkspacePrincipalResolution } from '../workspace-principal'
 import { settledStep } from './boundary'
+import { requestDatabaseClient } from './database'
+import { RequestAuthority } from './request-authority'
+import {
+  type CommandFailureTable,
+  routeFailureResponse,
+  WorkspaceRouteCommandFailed,
+  type WorkspaceRouteFailure,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './error-catalogue'
 
 /**
  * The shared checks of the workspace routes that answer through the Effect request boundary
- * (adea#286): the desktop origin guard, the principal, the workspace permission, and the
- * command steps whose failures the family's own error table answers. Each route composes these in
- * the order its Promise handler always checked them.
+ * (adea#286): the desktop origin guard, the principal, the workspace permission, and the command
+ * steps whose failures the family's own error table answers. Each route composes these in the
+ * order its Promise handler always checked them. The tags and their HTTP answers live in
+ * `error-catalogue.ts`; the names below are re-exported so each route keeps one import path.
  */
 
-/** The desktop origin guard refused the request; the guard's own response is the answer. */
-export class WorkspaceRouteGuardRefused extends Data.TaggedError('WorkspaceRouteGuardRefused')<{
-  readonly response: Response
-}> {}
-/** The request is not from a signed-in principal: 401. */
-export class WorkspaceRouteUnauthenticated extends Data.TaggedError(
-  'WorkspaceRouteUnauthenticated'
-)<{}> {}
-/** The workspace is unavailable to the caller, or a path id is not valid: 404. */
-export class WorkspaceRouteUnavailable extends Data.TaggedError('WorkspaceRouteUnavailable')<{}> {}
-/** The body or its fields are invalid: 400 invalid_request, nothing written. */
-export class WorkspaceRouteInvalidRequest extends Data.TaggedError(
-  'WorkspaceRouteInvalidRequest'
-)<{}> {}
-/**
- * A store call or the success response threw. The family's own table answers it whatever the
- * error is, so every store step is wrapped in {@link workspaceRouteCommandStep}.
- */
-class WorkspaceRouteCommandFailed extends Data.TaggedError('WorkspaceRouteCommandFailed')<{
-  readonly cause: unknown
-  readonly resolution: WorkspacePrincipalResolution
-}> {}
+export {
+  type WorkspaceRouteFailure,
+  WorkspaceRouteGuardRefused,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnauthenticated,
+  WorkspaceRouteUnavailable,
+} from './error-catalogue'
 
-export type WorkspaceRouteFailure =
-  | WorkspaceRouteGuardRefused
-  | WorkspaceRouteUnauthenticated
-  | WorkspaceRouteUnavailable
-  | WorkspaceRouteInvalidRequest
-  | WorkspaceRouteCommandFailed
-
-/**
- * The one HTTP mapping of the shared failures. `commandFailed` answers a
- * {@link WorkspaceRouteCommandFailed} with the family's own error table.
- */
-export function workspaceRouteResponse(
+/** The one HTTP mapping of the shared failures; `commandFailed` answers the family's store errors. */
+export const workspaceRouteResponse = (
   error: WorkspaceRouteFailure,
   request: Request,
-  commandFailed: (cause: unknown, resolution: WorkspacePrincipalResolution) => Response
-): Response {
-  // oxlint-disable-next-line no-underscore-dangle -- Data.TaggedError's own discriminant
-  switch (error._tag) {
-    case 'WorkspaceRouteGuardRefused':
-      return error.response
-    case 'WorkspaceRouteUnauthenticated':
-      return workspaceUnavailableResponse(request, 401)
-    case 'WorkspaceRouteUnavailable':
-      return workspaceUnavailableResponse(request)
-    case 'WorkspaceRouteInvalidRequest':
-      return workspaceInvalidRequestResponse(request)
-    case 'WorkspaceRouteCommandFailed':
-      return commandFailed(error.cause, error.resolution)
-  }
-}
+  commandFailed: CommandFailureTable
+): Response => routeFailureResponse(error, request, commandFailed)
 
 export const guardWorkspaceRoute = (request: Request) =>
-  Effect.suspend(() => {
-    const rejected = guardDesktopWorkspaceRequest(request)
-    return rejected
-      ? Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
-      : Effect.void
+  Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    const rejected = authority.guardDesktop(request)
+    if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
   })
 
 export const resolveWorkspaceRoutePrincipal = (request: Request) =>
   Effect.gen(function* () {
-    const resolution = yield* settledStep(() => resolveWorkspacePrincipal(request))
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
+    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     return resolution
   })
@@ -98,9 +64,16 @@ export const authorizeWorkspaceRoute = (
   pathIsValid = true
 ) =>
   Effect.gen(function* () {
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
     if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    // The route edge: a path id becomes a WorkspaceId here, before any authority check. An empty
+    // id is no workspace, so it is the same unavailable answer a denied id gets.
+    if (workspaceId.length === 0) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const decision = yield* Effect.promise(() =>
-      authorizeWorkspace(resolution.principal, permission, workspaceId)
+      authority.authorize(resolution.principal, permission, parseWorkspaceId(workspaceId), {
+        database,
+      })
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
   })
@@ -122,6 +95,14 @@ export const admitWorkspaceRoute = (
     yield* authorizeWorkspaceRoute(resolution, permission, workspaceId)
     return resolution
   })
+
+/**
+ * A path id past the workspace becomes its branded id at admission, after the workspace permission.
+ * The branded parsers refuse only an empty string, so that is all this refuses: the same unavailable
+ * answer a denied id gets. Any other string reaches the store as it always did.
+ */
+export const admitPathId = <A>(parse: (value: string) => A, value: string) =>
+  Effect.try({ try: () => parse(value), catch: () => new WorkspaceRouteUnavailable() })
 
 /** One store step (or the success response) whose failure the family's error table answers. */
 export const workspaceRouteCommandStep = <A>(

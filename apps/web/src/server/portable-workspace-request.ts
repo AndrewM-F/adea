@@ -1,3 +1,10 @@
+import {
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRoutePortableImportRefused,
+  WorkspaceRoutePortableTooLarge,
+  WorkspaceRouteUnavailable,
+  routeFailureResponse,
+} from './effect/error-catalogue'
 import 'server-only'
 
 import {
@@ -13,18 +20,13 @@ import {
   portableJsonUtf8ByteLength,
 } from '@adea-ai/types/portable-export'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { Data, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import { runRequest, runWriteRequest } from './effect/boundary'
 import { readBoundedJson } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
-import { withDesktopWorkspaceCors } from './desktop-workspace'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import {
-  workspaceInvalidRequestResponse,
-  workspaceJsonResponse,
-  workspaceUnavailableResponse,
-} from './workspace-response'
+import { workspaceJsonResponse } from './workspace-response'
 
 /**
  * The largest portable bundle the API will read or emit. A bundle over the bound
@@ -41,73 +43,10 @@ const NO_STORE_HEADERS = {
   'x-content-type-options': 'nosniff',
 } as const
 
-function portableErrorResponse(request: Request, status: number, body: Record<string, unknown>) {
-  return withDesktopWorkspaceCors(
-    new Response(JSON.stringify(body), {
-      headers: { ...NO_STORE_HEADERS, 'content-type': 'application/json; charset=utf-8' },
-      status,
-    }),
-    request
-  )
-}
-
 /*
  * The portable routes' expected failures. Each one has exactly one HTTP mapping
- * (`portableFailureResponse`), so a status or body cannot drift between the route and the helpers.
+ * (`routeFailureResponse` in the error catalogue), so a status or body cannot drift between the route and the helpers.
  */
-
-/** The desktop origin guard refused the request; the response is the guard's own. */
-export class PortableGuardRejected extends Data.TaggedError('PortableGuardRejected')<{
-  readonly response: Response
-}> {}
-/** No resolvable principal: 401 workspace_unavailable. */
-export class PortableUnauthenticated extends Data.TaggedError('PortableUnauthenticated')<{}> {}
-/** Denied, non-member, deleted or unknown: 404 workspace_unavailable, the same for all of them. */
-export class PortableUnavailable extends Data.TaggedError('PortableUnavailable')<{}> {}
-/** A malformed id or body: 400 invalid_request. */
-export class PortableInvalidRequest extends Data.TaggedError('PortableInvalidRequest')<{}> {}
-/** A bundle or export over the byte bound: 413 too_large. */
-export class PortableTooLarge extends Data.TaggedError('PortableTooLarge')<{}> {}
-/** A refused import, with the code the database layer named. */
-export class PortableImportRefused extends Data.TaggedError('PortableImportRefused')<{
-  readonly code: PortableImportError['code']
-  readonly issues: readonly PortableImportError['issues'][number][]
-  readonly message: string
-}> {}
-
-export type PortableFailure =
-  | PortableGuardRejected
-  | PortableUnauthenticated
-  | PortableUnavailable
-  | PortableInvalidRequest
-  | PortableTooLarge
-  | PortableImportRefused
-
-/** The one HTTP mapping of every portable failure. */
-export function portableFailureResponse(request: Request, failure: PortableFailure): Response {
-  if (failure instanceof PortableGuardRejected) return failure.response
-  if (failure instanceof PortableUnauthenticated) return workspaceUnavailableResponse(request, 401)
-  if (failure instanceof PortableUnavailable) return workspaceUnavailableResponse(request)
-  if (failure instanceof PortableInvalidRequest) return workspaceInvalidRequestResponse(request)
-  if (failure instanceof PortableTooLarge)
-    return portableErrorResponse(request, 413, {
-      error: 'too_large',
-      maxBytes: PORTABLE_API_MAX_BYTES,
-    })
-  switch (failure.code) {
-    case 'invalid_document':
-    case 'digest_mismatch':
-      return portableErrorResponse(request, 422, { error: failure.code, issues: failure.issues })
-    case 'unresolved_users':
-      return portableErrorResponse(request, 422, { error: failure.code, message: failure.message })
-    case 'importer_unavailable':
-      return portableErrorResponse(request, 403, { error: failure.code })
-    case 'target_exists':
-      return portableErrorResponse(request, 409, { error: failure.code })
-    case 'verification_failed':
-      return portableErrorResponse(request, 500, { error: failure.code })
-  }
-}
 
 type Settled<A, F> =
   | { readonly ok: true; readonly value: A }
@@ -144,9 +83,12 @@ export function portableExportEffect(
   resolution: WorkspacePrincipalResolution,
   workspaceId: string,
   options: Readonly<{ hooks?: PortableExportHooks }> = {}
-): Effect.Effect<Response, PortableInvalidRequest | PortableUnavailable | PortableTooLarge> {
+): Effect.Effect<
+  Response,
+  WorkspaceRouteInvalidRequest | WorkspaceRouteUnavailable | WorkspaceRoutePortableTooLarge
+> {
   return Effect.gen(function* () {
-    if (!isConversationUuid(workspaceId)) return yield* new PortableInvalidRequest()
+    if (!isConversationUuid(workspaceId)) return yield* new WorkspaceRouteInvalidRequest()
     const document = yield* attempt(
       () =>
         exportPortableWorkspace(database, {
@@ -156,13 +98,15 @@ export function portableExportEffect(
         }),
       (error) => {
         if (!(error instanceof PortableExportError)) return undefined
-        if (error.code === 'denied') return new PortableUnavailable()
-        if (error.code === 'too_large') return new PortableTooLarge()
+        if (error.code === 'denied') return new WorkspaceRouteUnavailable()
+        if (error.code === 'too_large')
+          return new WorkspaceRoutePortableTooLarge({ maxBytes: PORTABLE_API_MAX_BYTES })
         return undefined
       }
     )
     const size = portableJsonUtf8ByteLength(document)
-    if (size > PORTABLE_API_MAX_BYTES) return yield* new PortableTooLarge()
+    if (size > PORTABLE_API_MAX_BYTES)
+      return yield* new WorkspaceRoutePortableTooLarge({ maxBytes: PORTABLE_API_MAX_BYTES })
     return workspaceJsonResponse(document, resolution, request, {
       headers: {
         ...NO_STORE_HEADERS,
@@ -186,7 +130,7 @@ export function portableWorkspaceExportResponse(
 ): Promise<Response> {
   return runRequest(portableExportEffect(request, database, resolution, workspaceId, options), {
     request,
-    mapping: (failure) => portableFailureResponse(request, failure),
+    mapping: (failure) => routeFailureResponse(failure, request),
   })
 }
 
@@ -201,22 +145,25 @@ export function portableImportEffect(
   mayCreateWorkspace: (principal: UserPrincipalRef) => Promise<boolean>
 ): Effect.Effect<
   Response,
-  PortableUnavailable | PortableInvalidRequest | PortableTooLarge | PortableImportRefused
+  | WorkspaceRouteUnavailable
+  | WorkspaceRouteInvalidRequest
+  | WorkspaceRoutePortableTooLarge
+  | WorkspaceRoutePortableImportRefused
 > {
   return Effect.gen(function* () {
     const allowed = yield* Effect.promise(() => mayCreateWorkspace(resolution.principal))
-    if (!allowed) return yield* new PortableUnavailable()
+    if (!allowed) return yield* new WorkspaceRouteUnavailable()
     const read = yield* Effect.promise(() => readBoundedJson(request, PORTABLE_API_MAX_BYTES))
     if (!read.ok)
       return yield* read.reason === 'too_large'
-        ? new PortableTooLarge()
-        : new PortableInvalidRequest()
+        ? new WorkspaceRoutePortableTooLarge({ maxBytes: PORTABLE_API_MAX_BYTES })
+        : new WorkspaceRouteInvalidRequest()
     const result = yield* attempt(
       () =>
         importPortableWorkspace(database, { bundle: read.value, importer: resolution.principal }),
       (error) => {
         if (!(error instanceof PortableImportError)) return undefined
-        return new PortableImportRefused({
+        return new WorkspaceRoutePortableImportRefused({
           code: error.code,
           issues: error.issues.slice(0, MAX_REPORTED_ISSUES),
           message: error.message,
@@ -245,6 +192,6 @@ export function portableImportResponse(
 ): Promise<Response> {
   return runWriteRequest(portableImportEffect(request, database, resolution, mayCreateWorkspace), {
     request,
-    mapping: (failure) => portableFailureResponse(request, failure),
+    mapping: (failure) => routeFailureResponse(failure, request),
   })
 }

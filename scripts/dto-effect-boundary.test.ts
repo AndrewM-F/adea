@@ -23,6 +23,28 @@ async function sourceFiles(directory: string): Promise<string[]> {
   return files.flat()
 }
 
+// The shapes are plain data with no Effect value or type in code, and no branded identifier: a
+// brand is a compile-time token the client can rebuild, and an Effect error class is a runtime tag.
+const EFFECT_REFERENCE = /\bEffect[.<]|\bData\.TaggedError\b|\bLayer\.|\bSchema\.(?!Schema)/
+const BRAND = /__brand|\bBrand</
+
+test.each(DTO_PACKAGES)(
+  '%s source names no Effect value or type and no brand',
+  async (directory) => {
+    const files = await sourceFiles(join(root, directory))
+    const offenders: string[] = []
+    for (const file of files) {
+      const lines = (await readFile(file, 'utf8')).split('\n')
+      lines.forEach((text, index) => {
+        const code = text.replace(/\/\/.*$/u, '')
+        if (EFFECT_REFERENCE.test(code) || BRAND.test(code))
+          offenders.push(`${file.slice(root.length)}:${index + 1}`)
+      })
+    }
+    expect(offenders).toEqual([])
+  }
+)
+
 const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',

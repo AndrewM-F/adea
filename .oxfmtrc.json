@@ -24,6 +24,7 @@
     "apps/mobile/android/app/src/main/assets",
     "apps/mobile/ios/App/App/Assets.xcassets",
     "apps/mobile/ios/App/App/public",
-    "apps/mobile/**/capacitor.config.json"
+    "apps/mobile/**/capacitor.config.json",
+    "apps/web/test/fixtures/marketplace-producer"
   ]
 }

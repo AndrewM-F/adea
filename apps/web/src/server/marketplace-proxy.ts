@@ -2,6 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import { Cause, Data, Effect, Exit, Option } from 'effect'
 
+import { RuntimeConfig, runtimeConfigLayer } from './effect/runtime-config'
+
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
   controlPlaneCredential,
@@ -422,16 +424,17 @@ function controlPlaneHop(
   body: Record<string, unknown>,
   requestId: string,
   options: HopOptions = {}
-): Effect.Effect<Response, MarketplaceHopFailure> {
+): Effect.Effect<Response, MarketplaceHopFailure, RuntimeConfig> {
   return Effect.gen(function* () {
-    const origin = process.env.CONTROL_PLANE_ORIGIN?.trim()
+    const { environment } = yield* RuntimeConfig
+    const origin = environment.CONTROL_PLANE_ORIGIN?.trim()
     const token = credential.token
     if (!origin || !token) return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
     const url = yield* Effect.try({
       try: () => new URL(path, origin.endsWith('/') ? origin : `${origin}/`),
       catch: () => new MarketplaceControlPlaneNotConfigured(),
     })
-    if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production')
+    if (url.protocol !== 'https:' && environment.NODE_ENV === 'production')
       return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
     const unavailable = () =>
       new MarketplaceControlPlaneUnavailable({ message: 'Control Plane is unavailable' })
@@ -540,8 +543,11 @@ async function proxyControlPlane(
   requestId: string,
   options: HopOptions = {}
 ): Promise<Response> {
+  // The Promise facade supplies the runtime configuration the request boundary would provide.
   const exit = await Effect.runPromiseExit(
-    controlPlaneHop(credential, path, body, requestId, options)
+    controlPlaneHop(credential, path, body, requestId, options).pipe(
+      Effect.provide(runtimeConfigLayer())
+    )
   )
   if (Exit.isSuccess(exit)) return exit.value
   const expected = Cause.findErrorOption(exit.cause)

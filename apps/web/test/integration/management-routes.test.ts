@@ -11,6 +11,7 @@
 // executors), the genuine request handlers, and the real database.
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
+import { familyProblems } from '../contracts/route-families-encoded'
 
 import {
   agents,
@@ -130,7 +131,7 @@ describe('management human routes (#1215)', () => {
       name: 'Human before',
     })
     const outcome = await scopeModule.withRequestScope(() =>
-      composition.applicationManagementOperations().projectUpdate({
+      composition.applicationManagementOperations({ database: () => connection.db }).projectUpdate({
         name: 'Human renamed',
         principal: owner,
         projectId: project.id,
@@ -156,7 +157,7 @@ describe('management human routes (#1215)', () => {
     // the ordinary desktop authentication path (trusted origin, Desktop
     // credential, session header).
     const session = await scopeModule.withRequestScope(() =>
-      desktopAuthModule.desktopSessionService().issue({
+      desktopAuthModule.desktopSessionService(connection.db).issue({
         email: 'owner@example.test',
         providerExpiresAt: Date.now() + 3_600_000,
         providerSessionId: 'provider-session-route',
@@ -196,7 +197,9 @@ describe('management human routes (#1215)', () => {
       )
     )
     expect(response.status).toBe(200)
-    const payload = (await response.json()) as { project: { name: string; version: number } }
+    const body: unknown = await response.json()
+    expect(familyProblems('project', body)).toEqual([])
+    const payload = body as { project: { name: string; version: number } }
     expect(payload.project).toMatchObject({ name: 'Route renamed', version: project.version + 1 })
     const after = await getProjectForUser(connection.db, workspaceA, project.id, owner)
     expect(after?.name).toBe('Route renamed')
@@ -220,7 +223,7 @@ describe('management human routes (#1215)', () => {
     })
     userIds.push(outsider.userId)
     const outsiderSession = await scopeModule.withRequestScope(() =>
-      desktopAuthModule.desktopSessionService().issue({
+      desktopAuthModule.desktopSessionService(connection.db).issue({
         email: 'outsider@example.test',
         providerExpiresAt: Date.now() + 3_600_000,
         providerSessionId: 'provider-session-outsider',
@@ -248,7 +251,7 @@ describe('management human routes (#1215)', () => {
       name: 'Invalid body before',
     })
     const session = await scopeModule.withRequestScope(() =>
-      desktopAuthModule.desktopSessionService().issue({
+      desktopAuthModule.desktopSessionService(connection.db).issue({
         email: 'owner@example.test',
         providerExpiresAt: Date.now() + 3_600_000,
         providerSessionId: 'provider-session-invalid-body',
@@ -290,11 +293,13 @@ describe('management human routes (#1215)', () => {
       name: 'Restore invalid body',
     })
     const archived = await scopeModule.withRequestScope(() =>
-      composition.applicationManagementOperations().projectArchive({
-        principal: owner,
-        projectId: project.id,
-        workspaceId: workspaceA,
-      })
+      composition
+        .applicationManagementOperations({ database: () => connection.db })
+        .projectArchive({
+          principal: owner,
+          projectId: project.id,
+          workspaceId: workspaceA,
+        })
     )
     expect(archived.ok).toBe(true)
     const beforeProject = await getProjectForUser(connection.db, workspaceA, project.id, owner, {
@@ -316,7 +321,7 @@ describe('management human routes (#1215)', () => {
     expect(beforeProject?.lifecycleState).toBe('archived')
 
     const session = await scopeModule.withRequestScope(() =>
-      desktopAuthModule.desktopSessionService().issue({
+      desktopAuthModule.desktopSessionService(connection.db).issue({
         email: 'owner@example.test',
         providerExpiresAt: Date.now() + 3_600_000,
         providerSessionId: 'provider-session-invalid-restore-body',

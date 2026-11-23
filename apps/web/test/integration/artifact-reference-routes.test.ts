@@ -23,6 +23,8 @@ import {
 } from '@adea-ai/db'
 import type { ArtifactReferenceTarget, UserPrincipalRef } from '@adea-ai/types'
 
+import { familyProblems } from '../contracts/route-families-encoded'
+
 /**
  * Route-flow lane for artifact-reference publication and retrieval (#1216).
  * The caller is the wire contract itself: a real `Request` reaches the
@@ -223,7 +225,9 @@ describe('artifact-reference routes', () => {
       sourceWorkspaceId: source.id,
     })
     expect(delivered.status).toBe(200)
-    const payload = (await delivered.json()) as {
+    const deliveredBody: unknown = await delivered.json()
+    expect(familyProblems('artifactReference', deliveredBody)).toEqual([])
+    const payload = deliveredBody as {
       artifact: { id: string; version: number } | null
       reference: ArtifactReferenceTarget
     }

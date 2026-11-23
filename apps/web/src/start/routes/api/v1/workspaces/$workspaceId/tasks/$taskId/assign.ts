@@ -1,12 +1,10 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { handleTaskAction } from '../../../../../../../../server/task-request'
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/tasks/$taskId/assign')({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => handleTaskAction('assign', request, params)),
+      POST: ({ request, params }) => handleTaskAction('assign', request, params),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

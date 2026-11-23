@@ -22,34 +22,75 @@ import {
   type DesktopSessionStore,
 } from '@adea-ai/auth/server'
 
-import { applicationDatabase } from './database'
+import type { AgentHqDatabase } from '@adea-ai/db'
+
+import { provideRequestDatabase } from './database'
 import { desktopTrustedOrigins } from './desktop-workspace'
+import { runWriteRequest } from './effect/boundary'
+import { requestDatabaseOpener } from './effect/database'
+import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
+import { Effect } from 'effect'
 
 export { desktopTrustedOrigins } from './desktop-workspace'
 
-function codeStore(): DesktopAuthorizationCodeStore {
+/**
+ * What the desktop auth handlers read from outside (adea#284 C1, #285 C2): the request's database,
+ * opened on first use, and the environment of the request's `RuntimeConfig`. The module opens no
+ * connection and reads no process environment of its own.
+ */
+export type DesktopAuthPorts = Readonly<{
+  database: () => AgentHqDatabase
+  environment: RuntimeEnvironment
+}>
+
+/**
+ * Runs one desktop auth handler through the request boundary with its ports. It is a write path (a
+ * session or a code is stored), so a client that goes away does not interrupt it.
+ */
+export function runDesktopAuthRequest(
+  request: Request,
+  handle: (ports: DesktopAuthPorts) => Promise<Response> | Response
+): Promise<Response> {
+  return runWriteRequest(
+    provideRequestDatabase(
+      Effect.gen(function* () {
+        const database = yield* requestDatabaseOpener
+        const { environment } = yield* RuntimeConfig
+        return yield* Effect.promise(async () => handle({ database, environment }))
+      })
+    ),
+    { request, mapping: (error: never): Response => error }
+  )
+}
+
+function codeStore(database: AgentHqDatabase): DesktopAuthorizationCodeStore {
   return {
-    consume: (codeDigest) => consumeDesktopAuthorizationCode(applicationDatabase(), codeDigest),
-    save: (record) => saveDesktopAuthorizationCode(applicationDatabase(), record),
+    consume: (codeDigest) => consumeDesktopAuthorizationCode(database, codeDigest),
+    save: (record) => saveDesktopAuthorizationCode(database, record),
   }
 }
 
-function sessionStore(): DesktopSessionStore {
+function sessionStore(database: AgentHqDatabase): DesktopSessionStore {
   return {
-    create: (record) => createDesktopSessionRecord(applicationDatabase(), record),
-    revoke: (input) => revokeDesktopSessionRecord(applicationDatabase(), input),
-    resolve: (input) => resolveDesktopSessionRecord(applicationDatabase(), input),
-    rotate: (input) => rotateDesktopSessionRecord(applicationDatabase(), input),
+    create: (record) => createDesktopSessionRecord(database, record),
+    revoke: (input) => revokeDesktopSessionRecord(database, input),
+    resolve: (input) => resolveDesktopSessionRecord(database, input),
+    rotate: (input) => rotateDesktopSessionRecord(database, input),
   }
 }
 
-export function desktopSessionService() {
-  return createDesktopSessionService({ store: sessionStore() })
+/** The desktop session service over `database`, the request's client. */
+export function desktopSessionService(database: AgentHqDatabase) {
+  return createDesktopSessionService({ store: sessionStore(database) })
 }
 
-export async function resolveDesktopSessionPrincipal(request: Request) {
-  const credential = parseDesktopSessionRequest(request, desktopTrustedOrigins())
-  const principal = await desktopSessionService().resolve(credential)
+export async function resolveDesktopSessionPrincipal(
+  request: Request,
+  database: AgentHqDatabase,
+  environment: RuntimeEnvironment
+) {
+  const credential = parseDesktopSessionRequest(request, desktopTrustedOrigins(environment))
+  const principal = await desktopSessionService(database).resolve(credential)
   return principal
     ? Object.freeze({
         email: principal.email,
@@ -59,36 +100,36 @@ export async function resolveDesktopSessionPrincipal(request: Request) {
     : null
 }
 
-export function desktopAuthorizationBroker() {
-  const sessions = desktopSessionService()
+export function desktopAuthorizationBroker(database: AgentHqDatabase) {
+  const sessions = desktopSessionService(database)
   return createDesktopAuthorizationCodeBroker({
     issueSession: sessions.issue,
-    store: codeStore(),
+    store: codeStore(database),
   })
 }
 
-export function desktopPrincipalMapping() {
+export function desktopPrincipalMapping(database: () => AgentHqDatabase) {
   // Users the lookup found with a display name already stored. Every
   // authenticated request resolves its principal, and the backfill below was
   // an UPDATE round trip on each one even though it almost never matches a row.
   const named = new Set<string>()
   return {
     findUserPrincipals: (identity: Readonly<{ provider: string; subject: string }>) =>
-      findUserPrincipalsByAuthIdentity(applicationDatabase(), identity, {
+      findUserPrincipalsByAuthIdentity(database(), identity, {
         onNamed: (userId) => named.add(userId),
       }),
     provision: (input: Parameters<typeof createUserWithAuthIdentity>[1]) =>
-      createUserWithAuthIdentity(applicationDatabase(), input),
+      createUserWithAuthIdentity(database(), input),
     setDisplayNameIfMissing: async (input: Readonly<{ displayName: string; userId: string }>) => {
       if (named.has(input.userId)) return
-      await setUserDisplayNameIfMissing(applicationDatabase(), input)
+      await setUserDisplayNameIfMissing(database(), input)
     },
   }
 }
 
-export function desktopCorsPreflight(request: Request) {
+export function desktopCorsPreflight(request: Request, environment: RuntimeEnvironment) {
   const origin = request.headers.get('origin') ?? ''
-  if (!desktopTrustedOrigins().includes(origin)) {
+  if (!desktopTrustedOrigins(environment).includes(origin)) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
   return new Response(null, {
@@ -103,12 +144,12 @@ export function desktopCorsPreflight(request: Request) {
   })
 }
 
-export async function desktopExchangeResponse(request: Request) {
+export async function desktopExchangeResponse(request: Request, ports: DesktopAuthPorts) {
   const origin = request.headers.get('origin') ?? ''
-  const trustedOrigins = desktopTrustedOrigins()
+  const trustedOrigins = desktopTrustedOrigins(ports.environment)
   try {
     const exchange = await parseDesktopExchangeRequest(request, trustedOrigins)
-    const session = await desktopAuthorizationBroker().exchange(exchange)
+    const session = await desktopAuthorizationBroker(ports.database()).exchange(exchange)
     return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
   } catch {
     return Response.json(
@@ -125,13 +166,14 @@ export async function desktopExchangeResponse(request: Request) {
  */
 export async function desktopSessionResponse(
   request: Request,
-  action: 'logout' | 'refresh' | 'revoke'
+  action: 'logout' | 'refresh' | 'revoke',
+  ports: DesktopAuthPorts
 ) {
   const origin = request.headers.get('origin') ?? ''
-  const trustedOrigins = desktopTrustedOrigins()
+  const trustedOrigins = desktopTrustedOrigins(ports.environment)
   try {
     const credential = parseDesktopSessionRequest(request, trustedOrigins)
-    const service = desktopSessionService()
+    const service = desktopSessionService(ports.database())
     if (action === 'refresh') {
       const session = await service.refresh(credential)
       return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })

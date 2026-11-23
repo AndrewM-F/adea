@@ -76,19 +76,22 @@ describe('account directory route boundary', () => {
       // The registered path is the account-scoped one; no workspace segment.
       expect(source).toContain(`createFileRoute('${route.path}')`)
       expect(source).not.toContain('$workspaceId')
-      // The route runs its program on the request boundary; the desktop trust
-      // list is read there, and the early answers map through accountRouteMapping.
+      // The route runs its program on the request boundary, and the early answers map through
+      // accountRouteMapping.
       expect(source).toContain('runRequest(')
       expect(source).toContain(`${route.program}(`)
       expect(source).toContain('accountRouteMapping')
-      expect(source).toContain('desktopTrustedOrigins(process.env)')
+      // The desktop trust list comes from the RuntimeConfig port in the program, not from process.env here.
+      expect(source).not.toContain('process.env')
+      expect(program).toContain('yield* RuntimeConfig')
+      expect(program).toContain('desktopTrustedOrigins(config.environment)')
       expect(source).toContain('handleDesktopWorkspacePreflight(request)')
       // No per-workspace authorization: the queries carry their own.
       expect(source).not.toContain('authorizeWorkspace')
       expect(program).not.toContain('authorizeWorkspace')
 
       // Guard first, then the principal gate, then one handler call.
-      const guardAt = body.indexOf('guard(request, trusted)')
+      const guardAt = body.indexOf('guard(request)')
       const principalAt = body.indexOf('principal(request)')
       const handlerAt = body.indexOf(`${route.handler}(`)
       expect(guardAt).toBeGreaterThanOrEqual(0)
@@ -96,8 +99,9 @@ describe('account directory route boundary', () => {
       expect(handlerAt).toBeGreaterThan(principalAt)
       expect(program.match(new RegExp(`${route.handler}\\(`, 'gu'))).toHaveLength(1)
       expect(program).toContain('rejectUntrustedDesktopWorkspaceRequest(')
-      expect(program).toContain('resolveWorkspacePrincipal(request)')
-      expect(program).toContain('workspaceUnavailableResponse(error.request, 401)')
+      // The principal comes from the RequestAuthority port; a missing principal is the catalogue's 401.
+      expect(program).toContain('authority.resolvePrincipal(request, { database })')
+      expect(program).toContain('new WorkspaceRouteUnauthenticated()')
 
       // The program gets the request's database as RequestDatabase, and the handler receives it.
       expect(body).toContain('provideRequestDatabase(')

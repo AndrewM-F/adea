@@ -1,8 +1,13 @@
-import { expect, test } from 'bun:test'
+import { Effect } from 'effect'
+import { expect, mock, test } from 'bun:test'
 
-import { workspaceArchivePost } from '../src/server/workspace-archive-handler'
 import type { ManagementOperations } from '../src/server/management-operations'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
+
+// The handler's module graph imports server-only, which only a Server Component may load. The
+// test drives the handler directly, so the marker is replaced before the handler loads.
+mock.module('server-only', () => ({}))
+const { workspaceArchivePost } = await import('../src/server/workspace-archive-handler')
 
 function resolution(): WorkspacePrincipalResolution {
   const principal = { kind: 'user' as const, userId: 'archive-owner' }
@@ -38,7 +43,7 @@ test('workspace archive requires explicit confirmation before entering the share
     archiveRequest({ confirmed: false }),
     '00000000-0000-4000-8000-000000000001',
     {
-      operations: () => operations,
+      operations: Effect.succeed(operations),
       resolvePrincipal: async () => resolution(),
     }
   )
@@ -61,7 +66,7 @@ test('workspace archive forwards confirmed requests into the shared operation', 
     archiveRequest({ confirmed: true }),
     '00000000-0000-4000-8000-000000000001',
     {
-      operations: () => operations,
+      operations: Effect.succeed(operations),
       resolvePrincipal: async () => resolution(),
     }
   )
@@ -93,7 +98,7 @@ test('workspace archive rejects unrecognized confirmation fields', async () => {
     archiveRequest({ confirmed: true, unexpected: true }),
     '00000000-0000-4000-8000-000000000001',
     {
-      operations: () => operations,
+      operations: Effect.succeed(operations),
       resolvePrincipal: async () => resolution(),
     }
   )

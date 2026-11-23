@@ -275,7 +275,7 @@ describe('a VPS enrolls and receives a provider key without Adea ever holding it
     ).workspace.id
     const issue = (userId: string, email: string) =>
       scope.withRequestScope(() =>
-        desktopAuth.desktopSessionService().issue({
+        desktopAuth.desktopSessionService(runtime.db).issue({
           email,
           providerExpiresAt: Date.now() + 3_600_000,
           providerSessionId: `provider-${userId}`,

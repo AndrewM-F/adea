@@ -7,6 +7,10 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import { requestDatabaseLayer } from '../src/server/effect/database'
+import {
+  channelLeadTurnResponseProblems,
+  channelLeadTurnsResponseProblems,
+} from './contracts/lead-turn-encoded'
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const CHANNEL_ID = '00000000-0000-4000-8000-0000000000cc'
@@ -20,7 +24,15 @@ const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const DATABASE = { label: 'application-database' }
 const MESSAGE = { id: MESSAGE_ID, sequence: 7 }
 const GROUP_REQUEST = { agentIds: [AGENT_ID], schemaVersion: 'group-address/v1' }
-const LEAD_TURN = { id: 'lead-1', status: 'queued' }
+// A lead turn as the product returns it: the client's ApiLeadTurnStatus (adea-lead-turn/v1), so the
+// route bodies below are checked against the encoded contract (test/contracts/lead-turn-encoded.ts).
+const LEAD_TURN = {
+  schemaVersion: 'adea-lead-turn/v1',
+  intentId: '5b1d8f0e-6c1a-4f5e-9a7b-2c3d4e5f6a7b',
+  messageId: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d',
+  state: 'running',
+  availability: 'available',
+}
 const TURN = { id: TURN_ID, status: 'queued' }
 
 mock.module('server-only', () => ({}))
@@ -96,7 +108,6 @@ const openDatabase = () => {
   return DATABASE
 }
 mock.module('../src/server/database', () => ({
-  applicationDatabase: openDatabase,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.provide(program, requestDatabaseLayer(openDatabase)),
 }))
@@ -261,13 +272,16 @@ describe('lead-turn GET', () => {
       request: send(leadTurnPath, { method: 'GET' }),
       params,
     })
-    expect(await snapshot(response)).toEqual({
+    const shot = await snapshot(response)
+    expect(shot).toEqual({
       body: { leadTurn: LEAD_TURN },
       cacheControl: 'private, no-store',
       contentType: 'application/json;charset=utf-8',
       setCookie: null,
       status: 200,
     })
+    // The live serialization of the read route, checked against the encoded client contract.
+    expect(channelLeadTurnResponseProblems(shot.body)).toEqual([])
     expect(calls.find((call) => call.name === 'latest')?.args).toEqual([
       WORKSPACE_ID,
       CHANNEL_ID,
@@ -368,7 +382,9 @@ describe('lead-turns GET', () => {
       request: send(leadTurnsPath, { method: 'GET' }),
       params,
     })
-    expect(await snapshot(response)).toEqual({
+    const shot = await snapshot(response)
+    expect(channelLeadTurnsResponseProblems(shot.body)).toEqual([])
+    expect(shot).toEqual({
       body: { leadTurns: [LEAD_TURN] },
       cacheControl: 'private, no-store',
       contentType: 'application/json;charset=utf-8',

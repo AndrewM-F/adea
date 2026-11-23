@@ -1,3 +1,4 @@
+import { routeFailureResponse } from '../../../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
 import { renameRuntimeNode } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -8,7 +9,6 @@ import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
   workspaceRouteCommandStep,
-  workspaceRouteResponse,
   WorkspaceRouteInvalidRequest,
 } from '../../../../../../../../server/effect/workspace-route'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
@@ -45,9 +45,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
     {
       request,
       mapping: (error) =>
-        workspaceRouteResponse(error, request, (cause) =>
-          runtimeNodeRefusalResponse(request, cause)
-        ),
+        routeFailureResponse(error, request, (cause) => runtimeNodeRefusalResponse(request, cause)),
     }
   )
 }

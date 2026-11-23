@@ -3,23 +3,29 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { controlPlaneScopeResolver } from '../../../../../server/control-plane-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
 import { handleMarketplaceInstallationRequest } from '../../../../../server/marketplace-installation-request'
-import { withRequestScope } from '../../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../server/workspace-principal'
+import { resolveWorkspacePrincipalAtEdge } from '../../../../../server/workspace-principal-edge'
 
 function post(request: Request) {
   return handleMarketplaceInstallationRequest('get', request, {
-    authorize: authorizeWorkspace,
-    resolvePrincipal: (incoming) => resolveWorkspacePrincipal(incoming, { createTemporary: true }),
-    scopeResolver: (workspaceId) => controlPlaneScopeResolver(workspaceId),
+    authorize: (principal, permission, workspaceId, { database }) =>
+      authorizeWorkspace(principal, permission, workspaceId, { database: database() }),
+    resolvePrincipal: (incoming, { database, environment }) =>
+      resolveWorkspacePrincipalAtEdge(incoming, {
+        createTemporary: true,
+        database: database(),
+        environment,
+      }),
+    scopeResolver: (workspaceId, client) =>
+      controlPlaneScopeResolver(workspaceId, undefined, client),
   })
 }
 
 export const Route = createFileRoute('/api/marketplace/installations/get')({
   server: {
     handlers: {
-      POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => handleDesktopWorkspacePreflight(request)),
+      POST: ({ request }) => post(request),
+      OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },
 })

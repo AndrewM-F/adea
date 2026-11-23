@@ -1,9 +1,8 @@
 import { createFileRoute } from '@tanstack/solid-router'
 
-import { applicationDatabase } from '../../../../server/database'
 import { handleDesktopWorkspacePreflight } from '../../../../server/desktop-workspace'
 import { workspaceInvitationPreviewPost } from '../../../../server/workspace-invitation-preview-handler'
-import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
+import { resolveWorkspacePrincipalAtEdge } from '../../../../server/workspace-principal-edge'
 
 /**
  * Preview a workspace invitation (ADR 0012) so the invitee sees the workspace, its owner, its
@@ -14,8 +13,7 @@ export const Route = createFileRoute('/api/workspace-invitations/preview')({
     handlers: {
       POST: ({ request }) =>
         workspaceInvitationPreviewPost(request, {
-          database: applicationDatabase,
-          resolvePrincipal: resolveWorkspacePrincipal,
+          resolvePrincipal: resolveWorkspacePrincipalAtEdge,
         }),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },

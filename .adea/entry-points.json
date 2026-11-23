@@ -1,0 +1,269 @@
+{
+  "version": 1,
+  "packages": {
+    "apps/desktop": {
+      "name": "@adea-ai/desktop",
+      "disposition": "protected:desktop",
+      "entries": {}
+    },
+    "apps/mobile": {
+      "name": "@adea-ai/mobile",
+      "disposition": "protected:mobile",
+      "entries": {}
+    },
+    "apps/web": {
+      "name": "@adea-ai/web",
+      "disposition": "targets:web",
+      "entries": {}
+    },
+    "packages/api-client": {
+      "name": "@adea-ai/api-client",
+      "disposition": "protected:api-client",
+      "entries": {
+        "./account-directory": "client",
+        "./model-connections": "client",
+        "./model-projections": "client",
+        "./relay-model-connections": "client",
+        "./relay-session": "client",
+        "./relay-device-fetch": "client",
+        "./relay-lead": "client",
+        "./local-agent": "client",
+        "./relay-content": "client",
+        "./device-sync": "client",
+        "./device-sync-store": "client",
+        "./synced-library": "client",
+        "./relay-lead-turn": "client",
+        "./relay-machines": "client",
+        "./relay-sessions": "client",
+        ".": "client"
+      }
+    },
+    "packages/app-core": {
+      "name": "@adea-ai/app-core",
+      "disposition": "protected:app-core",
+      "entries": {
+        ".": "client",
+        "./scene-graph": "client"
+      }
+    },
+    "packages/audio": {
+      "name": "@adea-ai/audio",
+      "disposition": "protected:audio",
+      "entries": {
+        ".": "client"
+      }
+    },
+    "packages/auth": {
+      "name": "@adea-ai/auth",
+      "disposition": "protected:auth",
+      "entries": {
+        ".": "client",
+        "./client": "client",
+        "./desktop": "client",
+        "./authorization": "client",
+        "./server": "server",
+        "./start": "server"
+      }
+    },
+    "packages/config": {
+      "name": "@adea-ai/config",
+      "disposition": "protected:config",
+      "entries": {
+        "./tsconfig.base.json": "tooling"
+      }
+    },
+    "packages/data": {
+      "name": "@adea-ai/data",
+      "disposition": "protected:data",
+      "entries": {
+        "./model-connections": "client",
+        ".": "client",
+        "./provider": "client",
+        "./events": "client",
+        "./runtime-nodes": "client",
+        "./control-plane": "client"
+      }
+    },
+    "packages/db": {
+      "name": "@adea-ai/db",
+      "disposition": "server:db",
+      "entries": {
+        ".": "server",
+        "./config": "server"
+      }
+    },
+    "packages/dev-view": {
+      "name": "@adea-ai/dev-view",
+      "disposition": "protected:dev-view",
+      "entries": {
+        ".": "client",
+        "./platform": "client",
+        "./browser": "client",
+        "./computeruse": "client",
+        "./permissions": "client",
+        "./source-control-app": "client",
+        "./gitbutler": "client",
+        "./usage-app": "client",
+        "./home-sources": "client",
+        "./installed-skills": "client",
+        "./skills-client": "client",
+        "./editor": "client",
+        "./terminal": "client",
+        "./chat": "client",
+        "./chat/model": "client",
+        "./chat/composer": "client",
+        "./chat/lead-turn-transcript": "client",
+        "./chat/notifications": "client",
+        "./chat/visual-fixture": "client",
+        "./files/file-stream": "client",
+        "./resources/sheet": "client",
+        "./editor-preferences": "client",
+        "./chat-preferences": "client",
+        "./harness-mark": "client",
+        "./harness-install": "client",
+        "./terminal-preferences": "client",
+        "./files-preferences": "client",
+        "./chat/model/thread-title": "client",
+        "./shortcuts": "client",
+        "./session-surface": "client",
+        "./archived-sessions": "client",
+        "./utility-owner": "client",
+        "./utility-host": "client"
+      }
+    },
+    "packages/spatial": {
+      "name": "@adea-ai/spatial",
+      "disposition": "protected:spatial",
+      "entries": {
+        ".": "client",
+        "./sim-bridge": "client"
+      }
+    },
+    "packages/state": {
+      "name": "@adea-ai/state",
+      "disposition": "protected:state",
+      "entries": {
+        ".": "client",
+        "./visible-interval": "client"
+      }
+    },
+    "packages/types": {
+      "name": "@adea-ai/types",
+      "disposition": "protected:types",
+      "entries": {
+        "./pi-device-relay": "client",
+        "./runtime-node-retention-receipt": "client",
+        ".": "client",
+        "./harness-catalog": "client",
+        "./model-providers": "client",
+        "./dev-runtime": "client",
+        "./dev-runtime-terminal": "client",
+        "./dev-runtime-stream": "client",
+        "./dev-runtime-video": "client",
+        "./dev-runtime-metadata": "client",
+        "./dev-runtime-operation-metadata": "client",
+        "./dev-runtime-wire": "client",
+        "./native-session-inventory": "client",
+        "./dev-runtime-history": "client",
+        "./dev-runtime-follow-ups": "client",
+        "./dev-runtime-activity": "client",
+        "./dev-runtime-registry-dto": "client",
+        "./account-directory": "client",
+        "./portable-export-limits": "client",
+        "./portable-export": "client",
+        "./notification-preferences": "client",
+        "./desktop-permissions": "client",
+        "./dev-runtime-control": "client",
+        "./dev-runtime-errors": "client",
+        "./management": "client",
+        "./dev-runtime-browser": "client"
+      }
+    },
+    "packages/ui": {
+      "name": "@adea-ai/app-ui",
+      "disposition": "protected:app-ui",
+      "entries": {
+        "./components/*": "client",
+        "./lib/*": "client",
+        "./globals.css": "client",
+        "./auth-shell.css": "client",
+        "./conventional-workspace.css": "client",
+        "./dev-view.css": "client",
+        "./theme.css": "client",
+        "./workspace-shell.css": "client",
+        "./workspace-nav.css": "client",
+        "./base.css": "client"
+      }
+    },
+    "packages/workspace-nav": {
+      "name": "@adea-ai/workspace-nav",
+      "disposition": "protected:workspace-nav",
+      "entries": {
+        "./model": "client",
+        "./adapters": "client",
+        "./breadcrumbs": "client",
+        "./sidebar-width": "client",
+        "./workspace-sidebar": "client",
+        "./project-identity-fields": "client",
+        "./project-icon": "client",
+        "./workspace-nav": "client",
+        "./nav-icons": "client",
+        "./nav-row-menu": "client",
+        "./row-actions": "client"
+      }
+    },
+    "packages/workspace-ui": {
+      "name": "@adea-ai/workspace-ui",
+      "disposition": "protected:workspace-ui",
+      "entries": {
+        "./platform": "client",
+        "./hosted-agent-sim": "client",
+        "./plugins-dialog": "client",
+        "./plugins": "client",
+        "./preferences": "client",
+        "./global-workspace-rail": "client",
+        "./relay-approvals": "client",
+        "./relay-access": "client",
+        "./machine-relay": "client",
+        "./relay-session-panel": "client",
+        "./conversation-surface": "client",
+        "./approval-requests": "client",
+        "./cortana-add-on": "client",
+        "./lead-approval-decision": "client",
+        "./workspace-breadcrumbs": "client",
+        "./agent-threads": "client",
+        "./agent-threads-layout": "client",
+        "./lead-turn-transcript": "client",
+        "./workspace-settings": "client",
+        "./harness-order": "client",
+        "./harness-mark": "client",
+        "./device-local-workspace": "client",
+        "./appearance-rows": "client",
+        "./workspace-settings-sections": "client",
+        "./start-surface-settings": "client",
+        "./conventional-workspace-shell": "client",
+        "./create-workspace-dialogs": "client",
+        "./launch-selection-memory": "client",
+        "./lead-child-jobs-state": "client",
+        "./cost-latency-preference": "client",
+        "./local-profile": "client",
+        "./lead-model-ranking": "client",
+        "./dialog-background-state": "client",
+        "./composer-send-key": "client",
+        "./rail-preferences": "client",
+        "./use-workspace-persistence": "client",
+        "./direct-session-model": "client",
+        "./update-pending": "client",
+        "./workspace-view-toggle": "client",
+        "./virtual-room-controls": "client",
+        "./view-active": "client",
+        "./virtual-scene-map": "client",
+        "./workspace-apps": "client",
+        "./project-share": "client",
+        "./app-library-page": "client",
+        "./home-view": "client",
+        "./home-settings": "client"
+      }
+    }
+  }
+}

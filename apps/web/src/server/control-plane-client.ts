@@ -22,6 +22,7 @@ import {
   type ControlPlaneScopeIds,
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
+import { runtimeEnvironment } from './effect/runtime-config'
 
 /** Discovery and device sync use the pinned public SDK contract major 4. */
 const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
@@ -93,7 +94,7 @@ export type ControlPlaneHopDependencies = Readonly<{
  * Mints `<prefix>_<ULID>` in the Control Plane identifier grammar: ten
  * characters of millisecond time, then 80 random bits.
  */
-function mintOpaqueIdentifier(prefix: string, now: number = Date.now()): string {
+function mintOpaqueIdentifier(prefix: string, now: number): string {
   let time = Math.max(0, Math.floor(now))
   let timePart = ''
   for (let index = 0; index < 10; index += 1) {
@@ -114,7 +115,7 @@ export type AdminCorrelation = Readonly<{ requestId: string; traceId: string }>
  * Control Plane grammar (`req_…`, `trc_…`); anything else is replaced, never
  * forwarded, so a malformed header cannot fail the envelope.
  */
-export function adminCorrelation(request: Request | undefined, now = Date.now()): AdminCorrelation {
+export function adminCorrelation(request: Request | undefined, now: number): AdminCorrelation {
   const requestId = request?.headers.get('x-request-id')?.trim()
   const traceId = request?.headers.get('x-correlation-id')?.trim()
   return {
@@ -137,7 +138,7 @@ export async function scopedAdminCredential(
   try {
     return await controlPlaneCredential(
       { resolveScope: dependencies.resolveControlPlaneScope, scopes },
-      dependencies.environment ?? process.env,
+      dependencies.environment ?? runtimeEnvironment(),
       dependencies.now?.() ?? Date.now()
     )
   } catch {
@@ -214,7 +215,7 @@ export async function postControlPlane(
   dependencies: ControlPlaneHopDependencies,
   operation: string
 ): Promise<unknown> {
-  const environment = dependencies.environment ?? process.env
+  const environment = dependencies.environment ?? runtimeEnvironment()
   const origin = environment.CONTROL_PLANE_ORIGIN?.trim() || undefined
   const requestId =
     typeof body.requestId === 'string' &&

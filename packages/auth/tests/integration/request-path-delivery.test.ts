@@ -593,6 +593,53 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     expect(attempts).toBe(3)
   }, 60_000)
 
+  test('a failed send is attempted once per request, and a repeated request is one new send', async () => {
+    const sends: string[] = []
+    let failing = false
+    const delivery = createServerAuthDelivery({
+      baseUrl: origin,
+      transport: {
+        async send(_kind, message) {
+          sends.push(message.email)
+          if (failing) throw new Error('Authentication email delivery failed')
+        },
+      },
+    })
+    const address = 'duplicate-delivery@example.test'
+    const sendOnce = () =>
+      handleAuthRequest(
+        'POST',
+        request('send-verification-email', { body: { email: address, callbackURL: '/' } }),
+        'send-verification-email',
+        environment,
+        { delivery }
+      )
+
+    // An unverified account exists first: sign-up sends its own verification message.
+    const signup = await handleAuthRequest(
+      'POST',
+      request('sign-up/email', { body: { email: address, name: 'Duplicate', password } }),
+      'sign-up/email',
+      environment,
+      { delivery }
+    )
+    expect(signup.status).toBe(200)
+    const baseline = sends.length
+
+    // One request, one transport call: the failure is answered (503), never retried in place.
+    failing = true
+    const failed = await sendOnce()
+    expect(failed.status).toBe(503)
+    expect(sends.length - baseline).toBe(1)
+
+    // A repeated request is a new request: exactly one more send, not a replay of the first.
+    failing = false
+    const repeated = await sendOnce()
+    expect(repeated.status).toBe(200)
+    expect(sends.length - baseline).toBe(2)
+    expect(sends.slice(baseline)).toEqual([address, address])
+  }, 60_000)
+
   test('a hostile origin is refused before the handler and the response is still no-store', async () => {
     const recorder = createRecordingAuthDelivery()
     const response = await handleAuthRequest(

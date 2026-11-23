@@ -21,6 +21,8 @@
 
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 
+import { sseBodyProblems } from '../contracts/event-stream-encoded'
+
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: (path: string) => (options: unknown) => ({ path, options }),
 }))
@@ -246,6 +248,7 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     await stream.done
 
     expect(stream.text()).toContain('"reason":"membership-revoked"')
+    expect(sseBodyProblems(stream.text())).toEqual([])
     // Principal, authorization, window, poll, reauthorization: every one used
     // client #1. Nothing opened a second client.
     expect(ctl.clients).toHaveLength(1)
@@ -269,6 +272,8 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     expect(stream.text()).toContain('workspace.withheld')
     expect(stream.text()).toContain('"workspaceSequence":7')
     expect(stream.text()).toContain('"reason":"membership-revoked"')
+    // Every frame the live stream wrote is one the client reads (test/contracts/event-stream-encoded.ts).
+    expect(sseBodyProblems(stream.text())).toEqual([])
     expect(opsOn('mark')).toBe(1)
     expect(closes()).toEqual([1])
   })
@@ -576,5 +581,50 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     await until(() => closes().length === 1 && closes()[0] === 1, 'the client to close')
     expect(waited).toHaveLength(1)
     await waited[0]
+  })
+})
+
+describe('workspace event stream: cursor resume pins (adea#286)', () => {
+  test('a resumed cursor replays only events after it, in order, and closes the client once', async () => {
+    const workspaceId = `ws_${crypto.randomUUID()}`
+    const cursor = await encodeWorkspaceEventCursor({ sequence: 4, workspaceId })
+    const listed: number[] = []
+    ctl.behavior.window = async () => ({ earliest: 1, latest: 6 })
+    ctl.behavior.list = async (after) => {
+      listed.push(after)
+      return after < 6 ? [{ workspaceSequence: after + 1 }, { workspaceSequence: after + 2 }] : []
+    }
+    ctl.behavior.poll = async () => []
+    const stream = await connect(workspaceId, cursor ?? undefined)
+    await until(() => stream.text().includes('"workspaceSequence":6'), 'resumed events')
+    stream.abort.abort()
+    await stream.done
+    await settle()
+
+    // The first page is read from the cursor (4), the next from the last delivered event (6).
+    expect(listed[0]).toBe(4)
+    expect(stream.text()).not.toContain('"workspaceSequence":4,')
+    expect(stream.text().indexOf('"workspaceSequence":5')).toBeLessThan(
+      stream.text().indexOf('"workspaceSequence":6')
+    )
+    expect(closes()).toEqual([1])
+    expect(ctl.usedAfterClose).toEqual([])
+  })
+
+  test('a cursor from another workspace resyncs and continues live, closing the client once', async () => {
+    const workspaceId = `ws_${crypto.randomUUID()}`
+    const foreign = await encodeWorkspaceEventCursor({
+      sequence: 2,
+      workspaceId: `ws_${crypto.randomUUID()}`,
+    })
+    ctl.behavior.window = async () => ({ earliest: 1, latest: 3 })
+    const stream = await connect(workspaceId, foreign ?? undefined)
+    await until(() => stream.text().includes('resync'), 'resync frame')
+    stream.abort.abort()
+    await stream.done
+    await settle()
+    expect(sseBodyProblems(stream.text())).toEqual([])
+    expect(stream.text()).toContain('resync')
+    expect(closes()).toEqual([1])
   })
 })

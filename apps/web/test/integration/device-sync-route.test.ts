@@ -17,6 +17,7 @@ import {
 import { signSyncRequest, SYNC_REQUEST_HEADER } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import * as relayRoutes from '../../src/server/pi-device-relay-routes'
+import { deviceSyncProblems } from '../contracts/device-sync-encoded'
 
 const ADEA_WORKSPACE = '00000000-0000-4000-8000-000000000000'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -217,6 +218,77 @@ describe('device sync route', () => {
     expect(JSON.stringify(forwarded[0]!.body)).toContain(setup.session.keyId)
   })
 
+  test('every write and read answer parses with the client schema on the live route', async () => {
+    const setup = await world()
+    const keyring = await setup.keyring(2)
+    const entryId = `sen_${'e'.repeat(32)}`
+    const cases = [
+      {
+        action: 'uploads',
+        payload: upload,
+        answer: 'upload',
+        data: { objectId: OBJECT, url: 'https://r2.example/put', headers: {}, expiresAt: ISSUED },
+      },
+      {
+        action: 'commits',
+        payload: { objectId: OBJECT },
+        answer: 'commit',
+        data: { objectId: OBJECT, size: 600 },
+      },
+      {
+        action: 'downloads',
+        payload: { objectIds: [OBJECT] },
+        answer: 'download',
+        data: { downloads: [], missing: [OBJECT], expiresAt: ISSUED },
+      },
+      {
+        action: 'releases',
+        payload: { objectIds: [OBJECT] },
+        answer: 'release',
+        data: { released: 1 },
+      },
+      {
+        action: 'append',
+        payload: {
+          entries: [
+            {
+              entryId,
+              authorKeyId: setup.session.keyId,
+              objectIds: [OBJECT],
+              ckv: 1,
+              nonce: 'AAAAAAAAAAAAAAAA',
+              ciphertext: 'AAAA',
+              signature: 'S'.repeat(86),
+            },
+          ],
+        },
+        answer: 'append',
+        data: { entries: [] },
+      },
+      { action: 'usage', payload: {}, answer: 'usage', data: { usedBytes: 0, quotaBytes: 1 } },
+      {
+        action: 'register',
+        payload: { entryId, throughSeq: 1, prevEntryId: null },
+        answer: 'register',
+        data: { entryId, seq: 5, throughSeq: 1, prevEntryId: null },
+        signer: 'machine' as const,
+      },
+    ] as const
+    for (const item of cases) {
+      const { response, forwarded } = await send(setup, {
+        action: item.action,
+        payload: item.payload,
+        keyring,
+        ...('signer' in item ? { signer: item.signer } : {}),
+        answer: () => Response.json({ data: item.data }),
+      })
+      expect(response.status).toBe(200)
+      expect(forwarded).toHaveLength(1)
+      const body: unknown = await response.json()
+      expect(deviceSyncProblems(item.answer, body)).toEqual([])
+    }
+  })
+
   test('a revoked key gets 403 on its next request, and nothing is forwarded', async () => {
     const setup = await world()
     const before = await send(setup, {
@@ -365,6 +437,7 @@ describe('device sync route', () => {
         Response.json({ data: { checkpoint: null, previous: null, floorSeq: 0, headSeq: 4 } }),
     })
     expect(checkpoint.response.status).toBe(200)
+    expect(deviceSyncProblems('checkpoint', await checkpoint.response.clone().json())).toEqual([])
     expect(checkpoint.forwarded[0]!.path).toBe('/v1/device-sync/log/checkpoint')
     expect(checkpoint.forwarded[0]!.body.parameters).toEqual({ readerKeyId: setup.session.keyId })
     const ack = await send(setup, {
@@ -374,6 +447,7 @@ describe('device sync route', () => {
       answer: () => Response.json({ data: { appliedSeq: 4 } }),
     })
     expect(ack.response.status).toBe(200)
+    expect(deviceSyncProblems('ack', await ack.response.clone().json())).toEqual([])
     expect(ack.forwarded[0]!.path).toBe('/v1/device-sync/log/ack')
     expect(ack.forwarded[0]!.body.payload).toEqual({
       appliedSeq: 4,
@@ -387,6 +461,7 @@ describe('device sync route', () => {
       answer: emptyPage,
     })
     expect(read.response.status).toBe(200)
+    expect(deviceSyncProblems('log', await read.response.clone().json())).toEqual([])
     expect(read.forwarded[0]!.body.parameters).toEqual({ afterSeq: 0 })
     const named = await send(setup, {
       action: 'log',
