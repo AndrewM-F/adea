@@ -1193,9 +1193,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
     const stillHere = () => selectedSession() === target.runtimeSessionId && hasRoom()
     const showHarnessTerminal = (terminalId: string) => {
-      // The launch can answer with the run already going; its pane is focused, not doubled.
+      // The launch can answer with the run already going; its pane is focused, not doubled. A
+      // pane with no resourceId shows the session's primary terminal, which the launch may reuse.
+      const primaryTerminalId = selectedSessionRecord()?.terminalId
       const shown = listLeaves(layout().center).find(
-        (entry) => entry.pane === 'terminal' && entry.resourceId === terminalId
+        (entry) =>
+          entry.pane === 'terminal' && (entry.resourceId ?? primaryTerminalId) === terminalId
       )
       if (shown) {
         updateLayout((state) => focusPane(state, shown.id))
