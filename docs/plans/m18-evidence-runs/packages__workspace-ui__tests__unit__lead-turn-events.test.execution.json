@@ -1,16 +1,16 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
-  "executedAtHead": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
+  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
   "file": "packages/workspace-ui/tests/unit/lead-turn-events.test.ts",
   "command": "cd packages/workspace-ui && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit/lead-turn-events.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
   "status": "passed",
   "summary": {
-    "pass": 4,
+    "pass": 7,
     "fail": 0
   },
   "ids": ["A39"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.172768977\">\n  <testsuite name=\"tests/unit/lead-turn-events.test.ts\" file=\"tests/unit/lead-turn-events.test.ts\" tests=\"4\" assertions=\"21\" failures=\"0\" skipped=\"0\" time=\"0.170031058\" hostname=\"vm\">\n    <testcase name=\"events arrive ordered and de-duplicated by seq, and reading stops on complete\" classname=\"\" time=\"0.001238\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"72\" assertions=\"4\" />\n    <testcase name=\"a failed read backs off, keeps the events already received, and resumes from the last seq\" classname=\"\" time=\"0.000285\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"97\" assertions=\"4\" />\n    <testcase name=\"the state is unavailable while a read fails, with the events kept\" classname=\"\" time=\"0.000152\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"118\" assertions=\"3\" />\n    <testcase name=\"a dispatch change resets the events, and dispose stops reading\" classname=\"\" time=\"0.00062\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"141\" assertions=\"10\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"7\" assertions=\"30\" failures=\"0\" skipped=\"0\" time=\"0.161553035\">\n  <testsuite name=\"tests/unit/lead-turn-events.test.ts\" file=\"tests/unit/lead-turn-events.test.ts\" tests=\"7\" assertions=\"30\" failures=\"0\" skipped=\"0\" time=\"0.157863685\" hostname=\"vm\">\n    <testcase name=\"events arrive ordered and de-duplicated by seq, and reading stops on complete\" classname=\"\" time=\"0.001469\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"73\" assertions=\"4\" />\n    <testcase name=\"a failed read backs off, keeps the events already received, and resumes from the last seq\" classname=\"\" time=\"0.000313\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"98\" assertions=\"4\" />\n    <testcase name=\"the state is unavailable while a read fails, with the events kept\" classname=\"\" time=\"0.000176\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"119\" assertions=\"3\" />\n    <testcase name=\"a dispatch change resets the events, and dispose stops reading\" classname=\"\" time=\"0.000534\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"142\" assertions=\"10\" />\n    <testcase name=\"an empty page answered at once waits out the interval; a held one reads again at once\" classname=\"\" time=\"0.000267\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"188\" assertions=\"2\" />\n    <testcase name=\"pages that land before, between and over the events held merge in order, each seq once\" classname=\"\" time=\"0.00021\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"226\" assertions=\"3\" />\n    <testcase name=\"a long turn read in order is appended page by page, never sorted again as a whole\" classname=\"\" time=\"0.009486\" file=\"tests/unit/lead-turn-events.test.ts\" line=\"249\" assertions=\"4\" />\n  </testsuite>\n</testsuites>\n"
 }

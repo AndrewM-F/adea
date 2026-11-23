@@ -15,29 +15,33 @@ internally valid; it does not mean the criteria are certified.
 
 ## Current state
 
-The committed manifest pins `adea` to `2aa27379…`, GitLab `main` after the move to GitLab
-(re-pinned 2026-11-09 from `173b007b…`, the head of the Pi stack; first pinned at `ec8b8dcc…`,
-canonical `main` after #1818 removed the hosted lead paths). The map that explains it is
+The committed manifest pins `adea` to `2de0a369…`, GitLab `main` on 2026-11-20, with the identity
+root `52b1a9c9…` from the second history rewrite (earlier pins: `2aa27379…` on 2026-11-09,
+`173b007b…` and `ec8b8dcc…` on 2026-10-31; none of them is in the current history). The map that
+explains it is
 [docs/evidence/1225-local-first-evidence-map-2026-10-31.md](../evidence/1225-local-first-evidence-map-2026-10-31.md).
-Every execution receipt was regenerated at that head with `bun test <file> --reporter=junit
+All 88 execution receipts were regenerated at that head with `bun test <file> --reporter=junit
 --reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope records the exact
-command. `packages/data` files, `packages/workspace-ui/tests/unit/lead-turn-events.test.ts` and the
-`relay-session-panel` test run from their package directory
-with the package's own test flags. Workspace packages were built first so tests resolve their
-exports.
+command. `packages/data`, `packages/dev-view` and some `packages/workspace-ui` files run from their
+package directory with the package's own test flags. Workspace packages were built first so tests
+resolve their exports.
 
-Nine ids are `repo-verified`: `REQ-012`, `REQ-154`, `REQ-176`, `A01`, `A02`, `A06`, `A07`, `A10`
-and `A31`. The other 55 ids are `partial` and list their gaps: 23 `repo-evidence` (triaged on
-2026-11-11 in the map's [repo-gap triage](../evidence/1225-local-first-evidence-map-2026-10-31.md#repo-gap-triage-2026-11-11)),
-13 `needs-live-run`, 16 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map). Nothing is certified:
-`certification: incomplete (0 of 64 candidate-compatible)`.
+Nineteen ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-130`, `REQ-154`,
+`REQ-176`, `A01`, `A02`, `A04`, `A06`, `A07`, `A09`, `A10`, `A11`, `A14`, `A21`, `A27`, `A31` and
+`A34`. The other 45 ids are `partial` and list their gaps: 9 `repo-evidence` (see the map's
+[repo-gap outcomes](../evidence/1225-local-first-evidence-map-2026-10-31.md#repo-gap-outcomes-2026-11-20)),
+17 `needs-live-run`, 16 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map).
+Nothing is certified: `certification: incomplete (0 of 64 candidate-compatible)`.
 
-DB-backed integration suites (for example `lead-turn-rollback`, `lead-turn-historical` and the
-artifact-reference service and routes) have receipts since 2026-11-09. Regenerating them needs a
-disposable database from `compose.yml` and `infra/postgres/init` under its own compose project,
-with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `DATABASE_MIGRATION_URL` pointing at its
-application and migration roles, and `database-health` and `db:verify` passing first. The shared
-local database is not used for receipts.
+The 21 DB-backed integration suites have receipts. Regenerating them needs a disposable database
+from `compose.yml` and `infra/postgres/init` under its own compose project (or a scratch PostgreSQL
+initialised with the same roles), with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and
+`DATABASE_MIGRATION_URL` pointing at its application and migration roles, and `database-health` and
+`db:verify` passing first. The shared local database is not used for receipts.
+
+A history rewrite orphans the pin: the receipts record the SHA they ran at, so they all have to be
+regenerated at a new pin, and the manifest's `rootCommit` and the commits named in
+`scripts/evidence-manifest.test.ts` move with it.
 
 ## Repositories and identity
 
@@ -62,7 +66,7 @@ local database is not used for receipts.
 - `disposition` (`{ state, note, liveRun?, supersededBy? }`) names where the evidence that would
   close the id comes from. It never changes the status. `state` is one of:
   - `repo-evidence`: exact repository evidence (file, test title, receipt command) at the pin.
-  - `needs-live-run`: the in-app live run on the first new dev build. `liveRun` lists distinct
+  - `needs-live-run`: the in-app live run on the newest daily. `liveRun` lists distinct
     steps from `lead-turn`, `child-session`, `child-cancel`, `cap-and-alert`, `relay-approval`.
   - `needs-packaged-candidate`: a packaged or deployed candidate run.
   - `superseded`: no longer applies. `supersededBy` lists `{ repository, number, url, title }` for

@@ -1,16 +1,16 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
-  "executedAtHead": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
+  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
   "file": "packages/workspace-ui/tests/unit/lead-conversation-model.test.ts",
   "command": "bun test packages/workspace-ui/tests/unit/lead-conversation-model.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
   "status": "passed",
   "summary": {
-    "pass": 2,
+    "pass": 3,
     "fail": 0
   },
   "ids": ["REQ-119", "A01"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"2\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.01266593\">\n  <testsuite name=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" tests=\"2\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.005925031\" hostname=\"vm\">\n    <testcase name=\"only the designated same-workspace direct Agent uses explicit lead admission\" classname=\"\" time=\"0.000105\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" line=\"23\" assertions=\"9\" />\n    <testcase name=\"lead setup and changed audience retain the draft; ordinary direct messages clear it normally\" classname=\"\" time=\"0.00008\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" line=\"38\" assertions=\"4\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"18\" failures=\"0\" skipped=\"0\" time=\"0.01758249\">\n  <testsuite name=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" tests=\"3\" assertions=\"18\" failures=\"0\" skipped=\"0\" time=\"0.007991298\" hostname=\"vm\">\n    <testcase name=\"only the designated same-workspace direct Agent uses explicit lead admission\" classname=\"\" time=\"0.000164\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" line=\"24\" assertions=\"9\" />\n    <testcase name=\"a committed message clears the draft, lead turn or not; a changed audience keeps it\" classname=\"\" time=\"0.000064\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" line=\"39\" assertions=\"4\" />\n    <testcase name=\"a direct conversation offers adding people whether or not it is filed in a project\" classname=\"\" time=\"0.000033\" file=\"packages/workspace-ui/tests/unit/lead-conversation-model.test.ts\" line=\"58\" assertions=\"5\" />\n  </testsuite>\n</testsuites>\n"
 }
