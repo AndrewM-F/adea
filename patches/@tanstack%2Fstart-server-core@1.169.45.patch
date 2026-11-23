@@ -1,0 +1,32 @@
+diff --git a/dist/esm/request-scope.d.ts b/dist/esm/request-scope.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e9096bac41e48c190604997a5aec7e068605fab
+--- /dev/null
++++ b/dist/esm/request-scope.d.ts
+@@ -0,0 +1,2 @@
++export { finalizeResponse, withStartRequest } from './internal-request-response.js';
++export type { StartEvent } from './internal-request-response.js';
+diff --git a/dist/esm/request-scope.js b/dist/esm/request-scope.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..82b3c7753a3d7701693c07f2029865a2274c7d16
+--- /dev/null
++++ b/dist/esm/request-scope.js
+@@ -0,0 +1 @@
++export { finalizeResponse, withStartRequest } from "./internal-request-response.js";
+diff --git a/package.json b/package.json
+index 39b2c6d290f0036e151a08fab6c1e294d86eea2a..8145cdd1624646884ba793e012939027fa71db58 100644
+--- a/package.json
++++ b/package.json
+@@ -60,6 +60,12 @@
+         "default": "./dist/esm/request-response.js"
+       }
+     },
++    "./request-scope": {
++      "import": {
++        "types": "./dist/esm/request-scope.d.ts",
++        "default": "./dist/esm/request-scope.js"
++      }
++    },
+     "./constants": {
+       "import": {
+         "types": "./dist/esm/constants.d.ts",
