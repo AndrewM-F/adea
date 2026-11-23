@@ -164,10 +164,10 @@ function PickerField(
       </span>
       <Select<PickerOption>
         options={[...props.options]}
-        // The trigger shows the saved value from props. Keeping the root
-        // unselected leaves the swatch as the list's only leading mark; the
-        // Select's own check would sit beside it as a second aria-hidden span.
-        value={null}
+        // The trigger shows the saved value from props, and the root keeps that
+        // selection so reopening the list marks the saved option for assistive
+        // technology. The swatch stays the visible leading mark on the trigger.
+        value={selected()}
         onChange={(option) => option && props.onChange(option.value)}
         optionValue="value"
         optionTextValue="label"
