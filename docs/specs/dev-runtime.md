@@ -5325,8 +5325,10 @@ ported). Its folder typeahead uses `dev.project.browse`
 directories directly under one absolute or `~/` path, sorted, at most 1,000
 names, hidden folders only when the typed segment starts with `.` or the path
 ends in a separator. It reads names only and grants nothing; a permission
-error lists nothing and a missing folder answers `not_found`. The folder a
-person picks still goes through `dev.project.authorizeRoot` before
+error lists nothing and a missing folder answers `not_found`. Enter defaults
+to the shown Add folder action for the typed path. After deliberate keyboard
+selection of a directory row, Enter opens that row, while Ctrl/⌘+Enter adds
+the typed path. The folder a person picks still goes through `dev.project.authorizeRoot` before
 `dev.project.import`, and a repository through `dev.project.clone`. New
 project uses `dev.project.createNew` (`{ projectId, name }` →
 `{ project, workspaceRoot, commitError? }`, ported from T3 Code's named
