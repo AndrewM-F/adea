@@ -1,13 +1,16 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
-  "executedAtHead": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
+  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
   "file": "packages/db/tests/integration/lead-setup-blocked-independence.test.ts",
   "command": "cd packages/db && bun --conditions=react-server test --timeout 120000 tests/integration/lead-setup-blocked-independence.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
   "status": "passed",
-  "summary": { "pass": 3, "fail": 0 },
+  "summary": {
+    "pass": 3,
+    "fail": 0
+  },
   "ids": ["REQ-005", "REQ-119", "A34"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.398680269\">\n  <testsuite name=\"tests/integration/lead-setup-blocked-independence.test.ts\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.395371392\">\n    <testsuite name=\"lead setup blocked: persona, saved message and direct sessions\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"29\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.3\">\n      <testcase name=\"the blocked lead keeps its saved message and has no prepared runtime\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.136032\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"89\" assertions=\"5\" />\n      <testcase name=\"lead persona and customization change while setup is blocked; the saved message stays and a new turn uses the new persona\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.094074\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"104\" assertions=\"7\" />\n      <testcase name=\"a direct session with another agent runs while the lead is blocked and creates no lead turn\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.070195\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"186\" assertions=\"3\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.419505176\">\n  <testsuite name=\"tests/integration/lead-setup-blocked-independence.test.ts\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.416356524\" hostname=\"vm\">\n    <testsuite name=\"lead setup blocked: persona, saved message and direct sessions\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"29\" tests=\"3\" assertions=\"15\" failures=\"0\" skipped=\"0\" time=\"0.333\" hostname=\"vm\">\n      <testcase name=\"the blocked lead keeps its saved message and has no prepared runtime\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.147914\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"89\" assertions=\"5\" />\n      <testcase name=\"lead persona and customization change while setup is blocked; the saved message stays and a new turn uses the new persona\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.101683\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"104\" assertions=\"7\" />\n      <testcase name=\"a direct session with another agent runs while the lead is blocked and creates no lead turn\" classname=\"lead setup blocked: persona, saved message and direct sessions\" time=\"0.085081\" file=\"tests/integration/lead-setup-blocked-independence.test.ts\" line=\"186\" assertions=\"3\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
 }

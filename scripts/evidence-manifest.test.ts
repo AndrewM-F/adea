@@ -905,9 +905,8 @@ const gitIn = (cwd, args) => {
   return result.stdout.trim()
 }
 
-// The manifest pins a commit from before the GitLab migration rewrote main, and the evidence at that
-// commit records its own SHA, so the pin cannot simply be updated. CI checkouts no longer contain it
-// and GitHub cannot serve it, so these tests run only where the old history is present.
+// The evidence records the SHA it ran at, so a history rewrite orphans the pin until every receipt is
+// regenerated at a new one. These tests run only where the pinned commit is present.
 const pinnedHistoryPresent =
   spawnSync(
     'git',
@@ -1017,14 +1016,14 @@ describePinned('committed manifest at its pinned commit (authorized read)', () =
           { remoteBase, timeoutMs: 5_000 }
         )
       ).toThrow(`cannot read ${unknownRevision} from ${name}`)
-      expect(rootCommit).toBe('707e40a70ce84bb13319747075db30a5ede56367')
+      expect(rootCommit).toBe('52b1a9c97279925d496f8260f25efc9c968db18b')
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
   }, 30_000)
 
   test('evidence pinned to another revision is refused by its own envelopes', () => {
-    const older = '3e3ad172cd7fd9ed4e9b918a0d0131f2dc7e6833'
+    const older = '8bfe7092cc306141503354f48bdaccf816cbec3b'
     const mutated = {
       ...committed,
       repositories: { adea: { ...committed.repositories.adea, sourceSha: older } },

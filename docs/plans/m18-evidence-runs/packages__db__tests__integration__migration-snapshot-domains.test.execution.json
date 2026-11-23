@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "file": "packages/db/tests/integration/migration-snapshot-domains.test.ts",
+  "command": "cd packages/db && bun --conditions=react-server test --timeout 120000 tests/integration/migration-snapshot-domains.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 7,
+    "fail": 0
+  },
+  "ids": ["A30"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"7\" assertions=\"54\" failures=\"0\" skipped=\"0\" time=\"1.141723207\">\n  <testsuite name=\"tests/integration/migration-snapshot-domains.test.ts\" file=\"tests/integration/migration-snapshot-domains.test.ts\" tests=\"7\" assertions=\"54\" failures=\"0\" skipped=\"0\" time=\"1.137345739\" hostname=\"vm\">\n    <testsuite name=\"migration snapshot capture domains\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"210\" tests=\"7\" assertions=\"54\" failures=\"0\" skipped=\"0\" time=\"0.227\" hostname=\"vm\">\n      <testcase name=\"inventories the added families from owned rows; unsupported and absent domains stay explicit\" classname=\"migration snapshot capture domains\" time=\"0.081509\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"235\" assertions=\"17\" />\n      <testcase name=\"repeat reads are byte-identical and the wall clock is never emitted\" classname=\"migration snapshot capture domains\" time=\"0.038947\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"309\" assertions=\"4\" />\n      <testcase name=\"comparator resolves added families by stable identity: remap, duplicate collision, digest drift, revocation\" classname=\"migration snapshot capture domains\" time=\"0.071093\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"340\" assertions=\"11\" />\n      <testcase name=\"captures the persisted grant expiry verbatim and detects expiry-only authorization drift\" classname=\"migration snapshot capture domains\" time=\"0.034222\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"505\" assertions=\"9\" />\n      <testcase name=\"the pinned contract still reports active-attempt ownership conflicts and lost read state\" classname=\"migration snapshot capture domains\" time=\"0.0007\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"601\" assertions=\"2\" />\n      <testcase name=\"composes the runtime-owned session inventory through the injected canonical source\" classname=\"migration snapshot capture domains\" time=\"0.003581\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"644\" assertions=\"9\" />\n      <testcase name=\"the capture boundary refuses foreign-scope inventory records from an authorized source\" classname=\"migration snapshot capture domains\" time=\"0.00083\" file=\"tests/integration/migration-snapshot-domains.test.ts\" line=\"725\" assertions=\"2\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+}

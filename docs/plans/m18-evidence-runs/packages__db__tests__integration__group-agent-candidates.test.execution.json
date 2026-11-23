@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "file": "packages/db/tests/integration/group-agent-candidates.test.ts",
+  "command": "cd packages/db && bun --conditions=react-server test --timeout 120000 tests/integration/group-agent-candidates.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 8,
+    "fail": 0
+  },
+  "ids": ["A05"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"8\" assertions=\"20\" failures=\"0\" skipped=\"0\" time=\"0.319402411\">\n  <testsuite name=\"tests/integration/group-agent-candidates.test.ts\" file=\"tests/integration/group-agent-candidates.test.ts\" tests=\"8\" assertions=\"20\" failures=\"0\" skipped=\"0\" time=\"0.315631326\" hostname=\"vm\">\n    <testsuite name=\"tenant-authorized foreign-Agent candidates\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"24\" tests=\"8\" assertions=\"20\" failures=\"0\" skipped=\"0\" time=\"0.225\" hostname=\"vm\">\n      <testcase name=\"lists a foreign Agent only where the requester holds source-workspace authority\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.084647\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"39\" assertions=\"3\" />\n      <testcase name=\"a source workspace the requester only belongs to yields no candidate\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.02573\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"76\" assertions=\"2\" />\n      <testcase name=\"a same-name Agent in the tenant workspace never makes the foreign one visible\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.026298\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"123\" assertions=\"1\" />\n      <testcase name=\"archived Agents and an unavailable source workspace are excluded\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.026665\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"166\" assertions=\"2\" />\n      <testcase name=\"a requester outside the tenant scope is refused\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.016366\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"212\" assertions=\"1\" />\n      <testcase name=\"listing never grants enlistment and writes no participation row\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.021849\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"240\" assertions=\"4\" />\n      <testcase name=\"the candidate query carries the limit so the read never materializes an unbounded set\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.013771\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"276\" assertions=\"4\" />\n      <testcase name=\"a differently-cased source workspace is excluded, de-duplicated and bounded canonically\" classname=\"tenant-authorized foreign-Agent candidates\" time=\"0.014288\" file=\"tests/integration/group-agent-candidates.test.ts\" line=\"336\" assertions=\"3\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+}
