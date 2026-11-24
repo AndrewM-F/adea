@@ -984,16 +984,16 @@ export const workspaceMutationOptions = {
       _result: unknown,
       input: Readonly<{ confirmed: true; workspaceId: string }>
     ) => {
-      // The archived workspace's own reads now 404, and the shell still observes them until it
-      // moves to another workspace. Cancel and drop them before the refresh, and keep them out of
-      // it, so the refresh cannot refetch them. Reopen reads them again from the server.
+      // The archived workspace's own reads now 404. Keep the cache in place until the
+      // refreshed workspace list moves the shell away, since removing an observed query
+      // during the refresh can recreate it and fetch against the archived workspace.
       const archivedWorkspace = { predicate: workspaceScopedQuery(input.workspaceId) }
       await queryClient.cancelQueries(archivedWorkspace)
-      queryClient.removeQueries(archivedWorkspace)
       await queryClient.invalidateQueries({
         queryKey: workspaceQueryKeys.all,
         predicate: (query) => !archivedWorkspace.predicate(query),
       })
+      queryClient.removeQueries(archivedWorkspace)
     },
   }),
   reopen: (client: AgentHqApiClient, queryClient: QueryClient) => ({
