@@ -24,9 +24,9 @@
     "lint": "vp run orch:lint && oxlint --deny-warnings && knip && bun run check:effect-closure",
     "check:effect-closure": "bun scripts/check-effect-closure.ts",
     "test": "bun run test:unit",
-    "test:unit": "vp run --concurrency-limit ${ADEA_TEST_CONCURRENCY:-4} orch:unit",
+    "test:unit": "bun scripts/run-with-defaults.mjs ADEA_TEST_CONCURRENCY=4 -- vp run --concurrency-limit {ADEA_TEST_CONCURRENCY} orch:unit",
     "test:unit:qualification": "bun scripts/unit-qualification.mjs",
-    "test:coverage": "bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} packages/auth/tests/unit packages/db/tests/unit packages/auth/tests/integration/adapter.test.ts apps/web/test/client-policy.test.ts packages/types/tests/workspace-primitives.test.ts apps/web/test/cloudflare-config.test.ts packages/types/tests/execution-location.test.ts packages/types/tests/migration-snapshot.test.ts packages/types/tests/artifact-reference.test.ts packages/types/tests/desktop-permissions.test.ts packages/types/tests/group-participation.test.ts packages/types/tests/management.test.ts packages/types/tests/retained-child-observation.test.ts packages/types/tests/agent-profile-execution.test.ts packages/types/tests/device-lead-profile.test.ts packages/types/tests/harness-catalog.test.ts packages/types/tests/harness-launch-options.test.ts packages/types/tests/notification-preferences.test.ts packages/ui/tests/app-icon.test.ts scripts/*.test.ts scripts/*.test.mjs --coverage",
+    "test:coverage": "bun scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} packages/auth/tests/unit packages/db/tests/unit packages/auth/tests/integration/adapter.test.ts apps/web/test/client-policy.test.ts packages/types/tests/workspace-primitives.test.ts apps/web/test/cloudflare-config.test.ts packages/types/tests/execution-location.test.ts packages/types/tests/migration-snapshot.test.ts packages/types/tests/artifact-reference.test.ts packages/types/tests/desktop-permissions.test.ts packages/types/tests/group-participation.test.ts packages/types/tests/management.test.ts packages/types/tests/retained-child-observation.test.ts packages/types/tests/agent-profile-execution.test.ts packages/types/tests/device-lead-profile.test.ts packages/types/tests/harness-catalog.test.ts packages/types/tests/harness-launch-options.test.ts packages/types/tests/notification-preferences.test.ts packages/ui/tests/app-icon.test.ts scripts/*.test.ts scripts/*.test.mjs --coverage",
     "test:bundle:dev-view": "bun run --cwd apps/web build && node scripts/check-dev-view-bundle.mjs",
     "test:integration": "bun scripts/integration-shard-entry.mjs",
     "typecheck": "vp run orch:typecheck",
@@ -107,7 +107,6 @@
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
-    "@ui-sdk/core@0.1.0-beta.13": "patches/@ui-sdk%2Fcore@0.1.0-beta.13.patch",
-    "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch"
+    "@ui-sdk/core@0.1.0-beta.13": "patches/@ui-sdk%2Fcore@0.1.0-beta.13.patch"
   }
 }
