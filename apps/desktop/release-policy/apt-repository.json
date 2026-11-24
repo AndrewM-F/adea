@@ -1,0 +1,7 @@
+{
+  "packageName": "adea",
+  "architecture": "amd64",
+  "assetName": "Adea-{tag}-linux-x64.deb",
+  "suite": "daily",
+  "origin": "Adea"
+}
