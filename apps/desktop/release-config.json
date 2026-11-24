@@ -1,6 +1,7 @@
 {
   "appName": "Adea",
   "appId": "dev.adea.desktop",
+  "repository": "adea-ai/adea",
   "soakHours": 96,
   "stablePlatforms": ["macos-arm64", "linux-x64"],
   "versionSource": {
@@ -17,7 +18,7 @@
   },
   "offlinePolicy": {
     "kind": "local-bootstrap",
-    "marker": "Couldn’t reach ADEA.",
+    "marker": "Couldn\u2019t reach ADEA.",
     "path": "/api/workspaces/bootstrap"
   },
   "offlineExpectedReads": ["https://adea.dev/releases/adea/channels/stable.json"],
@@ -25,6 +26,63 @@
     "macos-arm64": ["Adea-{tag}-macos-arm64.dmg", "Adea-{tag}-macos-arm64.app.tar.zst"],
     "windows-x64": ["Adea-{tag}-windows-x64-Setup.zip", "Adea-{tag}-windows-x64.tar.zst"],
     "linux-x64": ["Adea-{tag}-linux-x64-Setup.tar.gz", "Adea-{tag}-linux-x64.tar.zst"]
+  },
+  "archPackage": {
+    "pkgname": "adea-bin",
+    "pkgdesc": "Adea desktop workspace for local coding agents",
+    "maintainer": "Adea <release at adea dot dev>",
+    "url": "https://adea.dev",
+    "license": ["Apache-2.0"],
+    "depends": [
+      "glibc",
+      "gcc-libs",
+      "gtk3",
+      "librsvg",
+      "nss",
+      "nspr",
+      "alsa-lib",
+      "at-spi2-core",
+      "cairo",
+      "dbus",
+      "expat",
+      "gdk-pixbuf2",
+      "glib2",
+      "libcups",
+      "libdrm",
+      "libx11",
+      "libxcb",
+      "libxcomposite",
+      "libxdamage",
+      "libxext",
+      "libxfixes",
+      "libxkbcommon",
+      "libxrandr",
+      "mesa",
+      "pango",
+      "systemd-libs",
+      "zlib",
+      "xdg-utils",
+      "hicolor-icon-theme"
+    ],
+    "optdepends": [],
+    "provides": ["adea"],
+    "conflicts": ["adea"],
+    "executable": "adea",
+    "setuid": ["bin/chrome-sandbox", "bin/cef/chrome-sandbox"],
+    "desktop": {
+      "name": "Adea",
+      "comment": "Desktop workspace for local coding agents",
+      "categories": ["Development"]
+    },
+    "icon": "Resources/app/client/icon.svg",
+    "licenseSource": "https://gitlab.com/adea-ai/ade/adea/-/raw/{tag}/LICENSE",
+    "links": [],
+    "channel": "daily",
+    "repository": {
+      "name": "adea",
+      "base": "https://adea.dev/releases/arch/adea/",
+      "publicKey": "https://adea.dev/releases/arch/adea/x86_64/adea.gpg"
+    }
   },
   "commandArtifacts": {
     "cli": {

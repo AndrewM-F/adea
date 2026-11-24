@@ -153,6 +153,36 @@ link_release() { # <tag>
     "https://adea.dev/releases/" "$repo" "$out"
 }
 
+# Publish this release as the app's AUR package when release-config.json tracks this channel. The
+# channel pointer is live by now, so the package pins exactly the bytes the feed serves.
+publish_arch() { # <tag> <channel>
+  local configured result
+  configured=$(bun -e 'const c=require("./release-config.json");process.stdout.write(c.archPackage ? (c.archPackage.channel ?? "stable") : "")')
+  [ "$configured" = "$2" ] || { say "AUR: release-config.json does not publish the $2 channel"; return 0; }
+  if [ ! -f "$cli/release-arch-cli.js" ]; then
+    say "AUR: the installed framework has no publish-arch; skipping until the pin is bumped"
+    return 0
+  fi
+  if [ -z "${AUR_SSH_PRIVATE_KEY_B64:-}" ]; then
+    say "AUR: AUR_SSH_PRIVATE_KEY_B64 is not set; skipping the AUR package"
+    return 0
+  fi
+  result=$(bun "$cli/release-arch-cli.js" release-config.json "$1")
+  say "AUR: $result"
+}
+
+# Build and publish the package and repository database for a release the feed now serves.
+publish_pacman_repo() { # <tag>
+  local framework_dir result
+  framework_dir=$(cd "$(dirname "$cli")/.." && pwd)
+  if [ ! -f "$framework_dir/ci/pacman-repo.sh" ]; then
+    say "pacman: the installed framework has no pacman-repo.sh; skipping until the pin is bumped"
+    return 0
+  fi
+  result=$(bash "$framework_dir/ci/pacman-repo.sh" "$1" "$cli")
+  say "pacman: $result"
+}
+
 if [ "$channel" = stable ]; then
   result=$(bun "$cli/release-promote-cli.js" --local release-config.json "$out")
   say "promotion: $result"
@@ -166,6 +196,12 @@ if [ "$channel" = stable ]; then
   upload content
   [ -n "$dry" ] || bun "$cli/release-finalize-cli.js" --local release-config.json "$tag"
   upload live
+  if [ -n "$dry" ]; then
+    say "dry run: nothing published to the AUR or the pacman repository"
+  elif [ "$platform" = linux-x64 ]; then
+    publish_arch "$tag" stable
+    publish_pacman_repo "$tag"
+  fi
   exit 0
 fi
 
@@ -231,4 +267,8 @@ upload content
 verified=$(bun "$cli/release-finalize-cli.js" --local release-config.json "$tag")
 say "verified from the feed: $verified"
 upload live
+if [ "$platform" = linux-x64 ]; then
+  publish_arch "$tag" daily
+  publish_pacman_repo "$tag"
+fi
 link_release "$tag"
