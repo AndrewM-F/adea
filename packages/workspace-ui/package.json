@@ -338,7 +338,7 @@
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
     "lint": "oxlint",
-    "test": "bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",
+    "test": "bun ../../scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {

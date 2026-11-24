@@ -11,7 +11,7 @@
     "cli": "bun shell/src/cli/main.ts",
     "cli:build": "bun scripts/cli.mjs",
     "lint": "oxlint",
-    "test": "bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} tests",
+    "test": "bun ../../scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} tests",
     "typecheck": "bun check -p shell/tsconfig.json",
     "build:release": "bun scripts/build-release.ts",
     "release:plan": "bun node_modules/@adea-ai/app-framework/dist/cli/release-assets-plan-cli.js",

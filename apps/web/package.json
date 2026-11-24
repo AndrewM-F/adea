@@ -31,7 +31,7 @@
     "start:test:browser": "node start/test-local.mjs",
     "start:test:local": "bun run start:test:browser && bun run start:test:disconnect",
     "start:verify": "bun run start:test && bun run build && bun run typecheck && bun run start:check-bundle",
-    "test": "bun run test:source-contracts:setup && bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/*.test.ts test/sign-in-form.test.tsx test/password-reset-form.test.tsx test/delete-account-form.test.tsx test/desktop-surface-notice.test.tsx test/hosted-sim-entry-refetch.test.tsx test/dev-view-copy-actions.test.tsx test/desktop-account-deletion-settings.test.tsx start/lucide-dev-shim-check.test.ts start/miniflare-bounds.test.mjs start/auth-artifact-selection.test.mjs start/auth-probe.test.mjs",
+    "test": "bun ../../scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun run test:source-contracts:setup && bun test --timeout={ADEA_TEST_TIMEOUT_MS} --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/*.test.ts test/sign-in-form.test.tsx test/password-reset-form.test.tsx test/delete-account-form.test.tsx test/desktop-surface-notice.test.tsx test/hosted-sim-entry-refetch.test.tsx test/dev-view-copy-actions.test.tsx test/desktop-account-deletion-settings.test.tsx start/lucide-dev-shim-check.test.ts start/miniflare-bounds.test.mjs start/auth-artifact-selection.test.mjs start/auth-probe.test.mjs",
     "test:source-contracts:setup": "bun ../../scripts/setup-source-contract-tests.mjs",
     "typecheck": "bun run cf-typegen && bun check -p tsconfig.json && bun check -p tsconfig.contracts.json",
     "upload": "cf previews deploy"
@@ -59,8 +59,8 @@
     "@lucide/solid": "1.77.0",
     "@solidjs/web": "2.0.3",
     "@tanstack/solid-query": "6.0.0-rc.6",
-    "@tanstack/solid-router": "2.0.0-rc.11",
-    "@tanstack/solid-start": "2.0.0-rc.11",
+    "@tanstack/solid-router": "2.0.0-rc.10",
+    "@tanstack/solid-start": "2.0.0-rc.10",
     "effect": "4.1.4",
     "server-only": "^0.0.1",
     "solid-js": "2.0.3"
