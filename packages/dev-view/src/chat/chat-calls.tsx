@@ -124,6 +124,9 @@ function CallLines(props: {
 export function CallLine(props: { entry: () => ChatTurnCall; live: () => boolean }): JSX.Element {
   const call = () => props.entry().call
   const children = () => props.entry().children
+  const status = createMemo(() => callStatus(call(), props.live()))
+  // Only a change in approval state should update Tool's default disclosure state.
+  const openForApproval = createMemo(() => status() === 'awaiting-approval')
   const common = () => ({
     'data-entry-id': props.entry().id,
     'data-event-id': props.entry().id,
@@ -137,7 +140,8 @@ export function CallLine(props: { entry: () => ChatTurnCall; live: () => boolean
         <Tool
           {...common()}
           name={call().name ?? 'Tool call'}
-          status={callStatus(call(), props.live())}
+          status={status()}
+          defaultOpen={openForApproval()}
           meta={callMeta(call(), props.live())}
           input={inlineText(call().input)}
           output={inlineText(call().output)}
