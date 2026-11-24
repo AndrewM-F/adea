@@ -75,7 +75,9 @@
         "scripts/**/*.{ts,mjs}",
       ],
       // apps/desktop/shell/package.json declares it and installs it separately.
-      "ignoreDependencies": ["electrobun"],
+      // The release tools are never imported by name: app-framework's release
+      // subpaths and release-*-cli bins load them from the app's node_modules.
+      "ignoreDependencies": ["electrobun", "@adea-ai/app-framework-release-tools"],
     },
     "apps/mobile": {
       "entry": ["src/index.ts"],

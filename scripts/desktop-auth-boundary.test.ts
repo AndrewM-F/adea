@@ -145,7 +145,11 @@ describe('desktop packaging and single-UI client boundary', () => {
       // The skills manager's upstream adapter, pinned exactly (skills/upstream.ts).
       skills: '1.9.0',
     })
-    expect(manifest.devDependencies).toBeUndefined()
+    // Its one dev dependency is release tooling, never bundled: app-framework's release
+    // subpaths and release:* bins run from these tools.
+    expect(manifest.devDependencies).toEqual({
+      '@adea-ai/app-framework-release-tools': expect.stringMatching(/^\d+\.\d+\.\d+$/),
+    })
     // The client build is the web app's own build pipeline, preceded by the
     // build of the workspace packages the web app consumes.
     expect(clientBuild).toContain("'bun', ['run', 'build:desktop-client-deps']")
