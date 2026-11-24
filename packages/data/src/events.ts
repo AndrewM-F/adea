@@ -274,6 +274,10 @@ function workspaceEventKeys(workspaceId: string, eventType: string): readonly Qu
       // Bootstrap is a session-establishing POST and is never refetched by an
       // event.
       return [workspaceQueryKeys.list, workspaceQueryKeys.detail(workspaceId)]
+    case 'workspace.archived':
+      // The old workspace can still have live observers when this frame arrives, but its
+      // scoped reads no longer have access. Refresh the shared lists, not those reads.
+      return [workspaceQueryKeys.list, workspaceQueryKeys.archived]
     case 'workspace.member_invited':
     case 'workspace.invitation_revoked':
       return [sharingQueryKeys.invitations(workspaceId)]

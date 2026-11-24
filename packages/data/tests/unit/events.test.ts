@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { QueryClient } from '@tanstack/solid-query'
+import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 
 import { addressedTurnQueryKeys } from '../../src/addressed-turns'
 import {
@@ -21,7 +21,8 @@ import {
   projectQueryKeys,
   readStateQueryKeys,
   taskQueryKeys,
-} from '../../src/index'
+  workspaceQueryKeys,
+} from '../../src/query-keys'
 import { sharingQueryKeys } from '../../src/sharing'
 
 const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
@@ -535,9 +536,9 @@ describe('workspace event client', () => {
     expect(queryKeysForEvent(workspaceId, 'workspace.member_joined')).toContainEqual(
       sharingQueryKeys.workspaceMembers(workspaceId)
     )
-    expect(queryKeysForEvent(workspaceId, 'workspace.archived')).toContainEqual([
-      'workspaces',
-      workspaceId,
+    expect(queryKeysForEvent(workspaceId, 'workspace.archived')).toEqual([
+      workspaceQueryKeys.list,
+      workspaceQueryKeys.archived,
     ])
   })
 
@@ -714,6 +715,59 @@ describe('workspace event client', () => {
 
     expect(invalidated).toContain(JSON.stringify(accountQueryKeys.directoryAll))
     expect(invalidated).toContain(JSON.stringify(accountQueryKeys.inboxAll))
+  })
+
+  test('an archive event refreshes the workspace lists without rereading the archived scope', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    const reads: string[] = []
+    const otherWorkspace = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const observed = [
+      ['active list', workspaceQueryKeys.list],
+      ['archived list', workspaceQueryKeys.archived],
+      ['archived detail', workspaceQueryKeys.detail(workspaceId)],
+      ['archived projects', projectQueryKeys.list(workspaceId)],
+      ['other projects', projectQueryKeys.list(otherWorkspace)],
+    ] as const
+    const unsubscribe = observed.map(([name, queryKey]) =>
+      new QueryObserver(queryClient, {
+        queryKey,
+        initialData: [],
+        queryFn: async () => {
+          reads.push(name)
+          return []
+        },
+      }).subscribe(() => undefined)
+    )
+    const storage = memoryStorage()
+    // Resume an existing stream, bypassing the independent initial-connection catch-up.
+    storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'QUJD.SEFG')
+    const disconnected = Promise.withResolvers<void>()
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([
+        frame({
+          ...envelope(1, 'workspace.archived'),
+          aggregateId: workspaceId,
+          aggregateType: 'workspace',
+        }),
+      ]),
+      onDiagnostic: ({ event }) => {
+        if (event === 'disconnected') disconnected.resolve()
+      },
+      queryClient,
+      schedule: immediateScheduler([]),
+      storage,
+      url,
+      workspaceId,
+    })
+    try {
+      await disconnected.promise
+      expect(subscription.appliedSequence()).toBe(1)
+      expect(reads.toSorted()).toEqual(['active list', 'archived list'])
+    } finally {
+      subscription.stop()
+      for (const stop of unsubscribe) stop()
+      queryClient.clear()
+    }
   })
 
   test('resumes from the stored cursor and ignores replayed events', async () => {
