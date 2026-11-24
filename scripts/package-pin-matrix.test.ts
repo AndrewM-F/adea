@@ -7,7 +7,14 @@ import { fileURLToPath } from 'node:url'
 // shared contract package resolves to one version across the workspace.
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-const MANIFESTS = ['apps/web', 'apps/desktop', 'packages/api-client'] as const
+const MANIFESTS = [
+  '.',
+  'apps/web',
+  'apps/desktop',
+  'packages/api-client',
+  'packages/ui',
+  'packages/workspace-ui',
+] as const
 const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
@@ -75,5 +82,42 @@ for (const name of CONTRACT_PACKAGES) {
     expect(new Set(specs.values()).size).toBe(1)
     for (const spec of specs.values()) expect(spec).toMatch(EXACT_VERSION)
     expect(lockedVersions(name)).toEqual(new Set([[...specs.values()][0]!]))
+  })
+}
+
+/** The exact published bytes the app release driver resolves, independently verified from npm. */
+const RELEASE_PINS = {
+  '@adea-ai/app-framework': {
+    version: '0.55.0',
+    integrity:
+      'sha512-s79p2EH7Dktj92yrVW+Q2xv16Rq2hRD1QePXRTtfL1P0ccwIrXeRSW65P1y+PDtOGs7wWyPsSqP7IpvLJ8oAMA==',
+  },
+  '@adea-ai/app-framework-release-tools': {
+    version: '0.6.0',
+    integrity:
+      'sha512-52o8UNDBuyfeg/zHf63XTH94iKPBVaBt38KwPInLuj+mAj3noKtMtGhDfkgV+aeP4Zrx8R53bSne8PRqKW+cYQ==',
+  },
+} as const
+
+function lockedIntegrity(name: string, version: string): string | undefined {
+  const lock = Bun.JSONC.parse(readFileSync(`${root}bun.lock`, 'utf8')) as {
+    packages: Record<string, [string, string, unknown, unknown?]>
+  }
+  for (const [key, entry] of Object.entries(lock.packages)) {
+    if (key !== name && !key.endsWith(`/${name}`)) continue
+    if (entry[0] === `${name}@${version}`)
+      return typeof entry[3] === 'string' ? entry[3] : undefined
+  }
+  return undefined
+}
+
+for (const [name, pin] of Object.entries(RELEASE_PINS)) {
+  test(`${name} is pinned to the verified published release everywhere`, () => {
+    const specs = declaredSpecs(name)
+    expect(specs.size).toBeGreaterThan(0)
+    for (const [directory, spec] of specs)
+      expect([directory, spec]).toEqual([directory, pin.version])
+    expect(lockedVersions(name)).toEqual(new Set([pin.version]))
+    expect(lockedIntegrity(name, pin.version)).toBe(pin.integrity)
   })
 }
