@@ -232,6 +232,14 @@ export async function readMachineSelection(input: {
   return { machines, choice: chooseRelayMachine(machines, input.chosenDeviceId) }
 }
 
+/** A fresh abandoned result per call; a superseded connection must not share mutable state. */
+const abandonedConnection = (): MachineConnection => ({
+  historyOpens: false,
+  machines: [],
+  choice: null,
+  synced: null,
+})
+
 /**
  * Once this browser's relay is approved, opens the workspace's sealed history with the content key
  * the primary device wrapped to this session, and runs the workspace on one of the person's
@@ -254,13 +262,7 @@ export async function connectMachine(input: {
   session?: MachineRelaySession
 }): Promise<MachineConnection> {
   const current = input.current ?? (() => true)
-  const abandoned = (): MachineConnection => ({
-    historyOpens: false,
-    machines: [],
-    choice: null,
-    synced: null,
-  })
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   const onAdea = () => {
     input.client.useMachineModelConnections(input.workspaceId, null)
     input.client.useMachineLeadTurns(input.workspaceId, null)
@@ -269,7 +271,7 @@ export async function connectMachine(input: {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   // A browser that never trusted a main machine stays quiet: no key, no request.
   const approval = (await session.pinned()) ? await session.approval() : null
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   if (approval?.state !== 'approved') {
     onAdea()
     input.client.useMachineContent(input.workspaceId, null)
@@ -277,7 +279,7 @@ export async function connectMachine(input: {
   }
   const workspaceId = approval.keyring.workspaceId
   const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   const content = createRelayContent({ session, workspaceId })
   input.client.useMachineContent(input.workspaceId, content)
   // Synced files, artifacts and history open here from sealed copies, with no machine online.
@@ -289,7 +291,7 @@ export async function connectMachine(input: {
   })
   const { keyId } = await session.identity()
   // A member approved to read history only opens sealed messages; it never commands a machine.
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
     onAdea()
     return { historyOpens: true, machines: [], choice: null, synced }
@@ -302,7 +304,7 @@ export async function connectMachine(input: {
     }).catch(() => []),
     import('@adea-ai/api-client/relay-machines'),
   ])
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null)
   if (!choice.machine) {
     onAdea()
@@ -319,13 +321,13 @@ export async function connectMachine(input: {
     import('@adea-ai/api-client/relay-lead'),
     import('@adea-ai/api-client/relay-lead-turn'),
   ])
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   if (!calls) {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
   }
   const canManage = await input.canManage()
-  if (!current()) return abandoned()
+  if (!current()) return abandonedConnection()
   const { call, queued, keyringRevision } = calls
   input.client.useMachineModelConnections(
     input.workspaceId,
