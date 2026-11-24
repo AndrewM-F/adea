@@ -1,7 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: 2046e033aedb1175402f24b9952efd6fc9ae9c10
+    ref: f71d2a862a9d564b531a9098569ab148515eeb79
     file:
       - templates/base.yml
       - templates/security.yml
@@ -720,3 +720,15 @@ commit-identity:
     - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^renovate\//
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
+
+# Fleet qualification dispatches the reviewed test jobs. Run backend checks in product CI.
+backend-check:
+  rules:
+    - if: $SHADOW_EXPECTED_SHA
+      when: never
+    - !reference [.adea-bun-lane, rules]
+
+# Test-suite owns these tests and runs them outside product CI.
+shared-scripts-tests:
+  rules:
+    - when: never
