@@ -296,3 +296,110 @@ test('a presence read that shows nothing new keeps the published selection', () 
   applyWrites()
   expect(machineSelection('ws-same')?.choice?.machine?.name).toBe('Desk 2')
 })
+
+test('shares one in-flight roster read but never reuses its settled permission hint', async () => {
+  const workspaceId = 'ws-membership-flight'
+  const reads: string[] = []
+  const hints: { device: string | null | undefined; manager: boolean; current: boolean }[] = []
+  let releaseFirst!: () => void
+  const first = new Promise<void>((resolve) => (releaseFirst = resolve))
+  const counting = {
+    ...client,
+    async listWorkspaceMembers(id: string) {
+      reads.push(id)
+      if (reads.length === 1) {
+        await first
+        return { members: [{ userId: 'user-1', role: 'owner' }] }
+      }
+      return { members: [{ userId: 'user-1', role: 'member' }] }
+    },
+  } as unknown as AgentHqApiClient
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client: counting,
+      workspaceId: () => workspaceId,
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          const manager = await input.canManage()
+          hints.push({ device: input.chosenDeviceId, manager, current: input.current?.() === true })
+          return connection(input.chosenDeviceId ?? deskId, 'Machine')
+        },
+      },
+    })
+  )
+  try {
+    await settle()
+    expect(reads).toEqual([workspaceId])
+    chooseMachine(workspaceId, laptopId)
+    applyWrites()
+    await settle()
+    expect(reads).toEqual([workspaceId])
+    releaseFirst()
+    await settle()
+    expect(hints).toEqual([
+      { device: null, manager: false, current: false },
+      { device: laptopId, manager: true, current: true },
+    ])
+    chooseMachine(workspaceId, null)
+    applyWrites()
+    await settle()
+    expect(reads).toEqual([workspaceId, workspaceId])
+    expect(hints.at(-1)).toEqual({ device: null, manager: false, current: true })
+  } finally {
+    releaseFirst()
+    dispose()
+  }
+})
+
+test('does not join or consume a previous principal’s pending roster', async () => {
+  const workspaceId = 'ws-membership-principal'
+  const reads: string[] = []
+  const hints: boolean[] = []
+  const [userId, setUserId] = createSignal<string | undefined>('user-1')
+  let releaseFirst!: () => void
+  const first = new Promise<void>((resolve) => (releaseFirst = resolve))
+  const counting = {
+    ...client,
+    async listWorkspaceMembers(id: string) {
+      reads.push(id)
+      if (reads.length === 1) {
+        await first
+        return { members: [{ userId: 'user-1', role: 'owner' }] }
+      }
+      return { members: [{ userId: 'user-2', role: 'member' }] }
+    },
+  } as unknown as AgentHqApiClient
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client: counting,
+      workspaceId: () => workspaceId,
+      userId,
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          hints.push(await input.canManage())
+          return connection(deskId, 'Machine')
+        },
+      },
+    })
+  )
+  try {
+    await settle()
+    expect(reads).toEqual([workspaceId])
+    setUserId('user-2')
+    applyWrites()
+    await settle()
+    expect(reads).toEqual([workspaceId, workspaceId])
+    expect(hints).toEqual([false])
+    releaseFirst()
+    await settle()
+    expect(hints).toEqual([false, false])
+  } finally {
+    releaseFirst()
+    dispose()
+  }
+})
