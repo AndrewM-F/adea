@@ -11,6 +11,7 @@ import {
   publishMachineSelection,
   publishSyncedLibrary,
 } from './machine-selection'
+import { createMembershipHintFlight } from './membership-hint-flight'
 import type { SelfRelaySessionService } from './platform'
 
 /** The one machine a local workspace runs on: this one, always the primary and always present. */
@@ -96,6 +97,7 @@ export function createMachineConnection(options: {
   // A slower connect for a workspace or machine the person has since left must not publish over
   // the newer one.
   let connectGeneration = 0
+  const membership = createMembershipHintFlight()
 
   // A workspace served by this machine itself needs no account, no relay and no presence: its
   // content key, turns, events and model connections are the machine's own, registered once.
@@ -130,7 +132,8 @@ export function createMachineConnection(options: {
           chosenDeviceId: chosenMachine(workspaceId),
         })
           .then((read) => {
-            if (!read) return
+            if (!read || options.workspaceId() !== workspaceId || options.userId() !== userId)
+              return
             const before = machineSelection(workspaceId)?.choice?.machine?.deviceId ?? null
             const after = read.choice?.machine?.deviceId ?? null
             if (before !== after) setRoute((count) => count + 1)
@@ -152,15 +155,35 @@ export function createMachineConnection(options: {
         route(),
       ] as const
     },
-    ([workspaceId, userId, chosenDeviceId]) => {
-      if (!workspaceId || !userId) return
-      if (options.client.hasLocalAgent(workspaceId)) return
+    ([workspaceId, userId, chosenDeviceId, routeVersion]) => {
       const generation = ++connectGeneration
-      const canManage = async () =>
-        (await import('./project-share-model')).canManageSharing(
-          (await options.client.listWorkspaceMembers(workspaceId)).members,
-          userId
+      if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) {
+        membership.clear()
+        return
+      }
+      const sameScope = () =>
+        options.workspaceId() === workspaceId &&
+        options.userId() === userId &&
+        !options.client.hasLocalAgent(workspaceId)
+      const current = () =>
+        generation === connectGeneration &&
+        sameScope() &&
+        chosenMachine(workspaceId) === chosenDeviceId &&
+        route() === routeVersion
+      const shareRead = membership.select(workspaceId, userId)
+      const canManage = async () => {
+        const { canManageSharing } = await import('./project-share-model')
+        if (!current()) return false
+        const result = await shareRead(
+          async () =>
+            sameScope() &&
+            canManageSharing(
+              (await options.client.listWorkspaceMembers(workspaceId)).members,
+              userId
+            )
         )
+        return current() && result
+      }
       const service = options.selfRelaySession
       void (
         service
@@ -168,15 +191,18 @@ export function createMachineConnection(options: {
           : Promise.resolve(false)
       )
         .then(() =>
-          connect({
-            client: options.client,
-            workspaceId,
-            chosenDeviceId,
-            canManage,
-          })
+          current()
+            ? connect({
+                client: options.client,
+                workspaceId,
+                chosenDeviceId,
+                canManage,
+                current,
+              })
+            : undefined
         )
         .then((connection) => {
-          if (generation !== connectGeneration) return
+          if (!connection || !current()) return
           publishMachineSelection(workspaceId, {
             machines: connection.machines,
             choice: connection.choice,
@@ -185,6 +211,9 @@ export function createMachineConnection(options: {
           if (connection.historyOpens) void refetchSealedMessages(workspaceId)
         })
         .catch(() => undefined)
+      return () => {
+        if (generation === connectGeneration) ++connectGeneration
+      }
     }
   )
 }

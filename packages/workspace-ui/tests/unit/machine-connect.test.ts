@@ -366,3 +366,33 @@ test('the desktop approves its own session and pins only the main machine it run
   ).toBe(false)
   expect(elsewhere.calls).toEqual(['request:This desktop app'])
 })
+
+test('a superseded connection cannot publish model or lead drivers after the roster resolves', async () => {
+  const host = client([paired])
+  let current = true
+  let enteredRoleRead!: () => void
+  const waiting = new Promise<void>((resolve) => (enteredRoleRead = resolve))
+  let finishRoleRead!: (allowed: boolean) => void
+  const role = new Promise<boolean>((resolve) => (finishRoleRead = resolve))
+  const opening = connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    current: () => current,
+    canManage: async () => {
+      enteredRoleRead()
+      return role
+    },
+    session: session('approved'),
+  })
+  await Promise.race([
+    waiting,
+    opening.then(() => {
+      throw new Error('roster read never started')
+    }),
+  ])
+  expect(host.routed).toEqual(['content:workspace'])
+  current = false
+  finishRoleRead(true)
+  await opening
+  expect(host.routed).toEqual(['content:workspace'])
+})
