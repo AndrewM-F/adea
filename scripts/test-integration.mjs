@@ -555,6 +555,8 @@ try {
   // API regression cases exercise the production server handler through the
   // compiled database entry, with the explicit server-only runtime condition.
   run('bun', ['run', '--cwd', 'packages/db', 'build'], process.env)
+  // Package-level deletion tests and route-flow tests import the web server's compiled API client.
+  run('bun', ['run', '--cwd', 'packages/api-client', 'build'], process.env)
   const postgresWasRunning = !usesExplicitDatabase && runningComposeServices().includes('postgres')
   if (!usesExplicitDatabase && !postgresWasRunning) {
     // Acquire cleanup ownership before startup: a failed health wait may leave a container.
@@ -702,13 +704,7 @@ try {
     ],
     environment
   )
-  // The route flow imports the compiled @adea-ai/api-client entry (the package
-  // suites above read their own src relatively; the database entry is already
-  // built before provisioning), so it must be built on a clean checkout before
-  // the route tests run. Like the builds above, this keeps integration
-  // runnable independently from a workspace-wide `vp run` build.
   if (plan.routeFiles.length > 0) {
-    run('bun', ['run', '--cwd', 'packages/api-client', 'build'], process.env)
     // Data consumers import packages/data/src, whose state dependency resolves
     // through its compiled package entry under the react-server condition.
     run('bun', ['run', '--cwd', 'packages/state', 'build'], process.env)
