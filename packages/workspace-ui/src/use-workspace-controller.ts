@@ -157,15 +157,16 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
         selectionScope !== undefined &&
         (authority.workspaceId !== selectionScope.workspaceId ||
           authority.epoch !== selectionScope.epoch)
+      const selected = selectedChannelId()
       const decision = reconcileWorkspaceChannelSelection({
         channels: channelData(),
         explicitSelection: rescoped ? null : explicitSelection,
         navigation: navigation(),
-        selectedChannelId: selectedChannelId(),
+        selectedChannelId: selected,
       })
-      return { authority, rescoped, decision }
+      return { authority, rescoped, decision, selected }
     },
-    ({ authority, rescoped, decision }) => {
+    ({ authority, rescoped, decision, selected }) => {
       if (!selectionScope || rescoped) {
         if (rescoped) explicitSelection = null
         selectionScope = authority
@@ -174,6 +175,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
         if (decision.clearExplicitSelection) explicitSelection = null
         return
       }
+      // A deep link or another explicit selection can queue a store write in this same flush
+      // after the fallback was computed. A fallback must not overwrite that newer selection.
+      if (workspaceStore.snapshot().selectedChannelId !== selected) return
       if (decision.action === 'clear') {
         setStoreSelection(null, null)
         return
