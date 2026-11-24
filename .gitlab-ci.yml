@@ -1,7 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: f71d2a862a9d564b531a9098569ab148515eeb79
+    ref: 021908ab716c76cad7d612bec3592a3f4f080157
     file:
       - templates/base.yml
       - templates/security.yml
@@ -134,6 +134,7 @@ bundled-pins:
         - apps/desktop/shell/src/pi-device/pi-host-pin.json
         - apps/desktop/shell/resources/ccusage/*
         - apps/desktop/scripts/update-pin.mjs
+        - .gitlab-ci.yml
   script:
     - node apps/desktop/scripts/update-pin.mjs herdr-core --check
     - node apps/desktop/scripts/update-pin.mjs pi-host --check
@@ -143,7 +144,13 @@ bundled-pins:
     # The temp folder has no .mise.toml, so resolve the repo's pinned Bun here first.
     - export CCUSAGE_BUN="$(mise which bun)"
     - (cd "$CCUSAGE_CHECK" && BUN_INSTALL_CACHE_DIR="$CCUSAGE_CHECK/.cache" "$CCUSAGE_BUN" install --frozen-lockfile --production --ignore-scripts)
-    - '"$CCUSAGE_CHECK"/node_modules/@ccusage/ccusage-linux-arm64/bin/ccusage --version'
+    - |
+      case "$(uname -m)" in
+        x86_64) ccusage_arch=x64 ;;
+        aarch64|arm64) ccusage_arch=arm64 ;;
+        *) echo "Unsupported Linux architecture for bundled ccusage" >&2; exit 1 ;;
+      esac
+      "$CCUSAGE_CHECK/node_modules/@ccusage/ccusage-linux-$ccusage_arch/bin/ccusage" --version
 
 # --- Full qualification lanes (adea#241) ------------------------------------------------------
 #
@@ -681,7 +688,7 @@ cloudflare-preview-tests:
 mr-admission:
   stage: static
   image: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
-  tags: [linux-arm64, light]
+  tags: [linux-x64, light]
   variables:
     GIT_STRATEGY: none
   before_script: []
