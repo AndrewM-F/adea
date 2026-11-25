@@ -158,6 +158,10 @@ jobs:
               v=$(node -p 'require("./package.json").version')
               if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && node "$pending/publish-pending.mjs" "$v"; then
                 sha=$(git rev-list -n1 "v$v"); echo "retrying the unpublished release v$v"
+              elif node "$pending/publish-pending.mjs" "$v"; then
+                # A shared package can be ready before the app release: publish from the
+                # current main commit, as the GitHub shared-package workflow used to.
+                sha=$(git rev-parse HEAD); echo "publishing pending shared packages at v$v"
               fi
             fi
             [ -n "$sha" ] || { echo "nothing to publish"; circleci-agent step halt; exit 0; }
