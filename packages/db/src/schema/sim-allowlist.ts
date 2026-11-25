@@ -36,3 +36,34 @@ export const simWorkspaceAllowlist = appSchema.table(
     ),
   ]
 )
+
+/**
+ * Explicit operator denials for hosted Agent Sim, one per workspace and surface.
+ *
+ * Revoking a grant deletes its row, so on its own the allowlist cannot tell a workspace that was
+ * never granted from one an operator turned off. Grants that are not added by an operator (the
+ * launch route's verified-email grant, `grantSimAllowlistForEmail`) must never undo an operator
+ * decision, so every revoke and every archive or deletion request leaves a row here, and only an
+ * operator grant removes it. The hosted service never reads this table.
+ */
+export const simAllowlistRevocations = appSchema.table(
+  'sim_allowlist_revocations',
+  {
+    id: entityId(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    surface: text('surface').notNull(),
+    ...timestampColumns(),
+  },
+  (table) => [
+    unique('sim_allowlist_revocations_workspace_surface_unique').on(
+      table.workspaceId,
+      table.surface
+    ),
+    check(
+      'sim_allowlist_revocations_surface_closed',
+      sql`${table.surface} in ('hq', 'room-designer', 'character-designer')`
+    ),
+  ]
+)

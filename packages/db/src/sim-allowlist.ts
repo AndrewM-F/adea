@@ -1,7 +1,13 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { simLaunchCodes, simSessions, simWorkspaceAllowlist, workspaces } from './schema'
+import {
+  simAllowlistRevocations,
+  simLaunchCodes,
+  simSessions,
+  simWorkspaceAllowlist,
+  workspaces,
+} from './schema'
 import { lockSimAuthorityEnd } from './sim-authority-lock'
 import { SIM_SURFACES, type SimSurface } from './sim-launch-sessions'
 
@@ -142,6 +148,15 @@ export async function grantSimAllowlist(
       .for('share')
       .limit(1)
     if (!workspace) throw new SimAllowlistWorkspaceUnavailableError()
+    // An operator grant is the only thing that lifts an operator denial.
+    await transaction
+      .delete(simAllowlistRevocations)
+      .where(
+        and(
+          eq(simAllowlistRevocations.workspaceId, scope.workspaceId),
+          eq(simAllowlistRevocations.surface, scope.surface)
+        )
+      )
     const rows = await transaction
       .insert(simWorkspaceAllowlist)
       .values({ workspaceId: scope.workspaceId, surface: scope.surface })
@@ -161,6 +176,12 @@ export async function revokeSimAllowlist(
   assertScope(scope)
   return database.transaction(async (transaction) => {
     await lockSimAuthorityEnd(transaction, scope.workspaceId)
+    // Recorded even when no grant existed: a revoke is an explicit denial, and the verified-email
+    // grant (grantSimAllowlistForEmail) must not add the workspace back.
+    await transaction
+      .insert(simAllowlistRevocations)
+      .values({ workspaceId: scope.workspaceId, surface: scope.surface })
+      .onConflictDoNothing()
     const rows = await transaction
       .delete(simWorkspaceAllowlist)
       .where(
@@ -194,10 +215,66 @@ export async function withdrawSimAccess(
     // End authority before deleting grants: the grant trigger also revokes these rows,
     // so deleting first would make the returned counts incorrectly report zero.
     const ended = await endSimAuthority(transaction, workspaceId)
+    // Reopening must not bring access back, including through the verified-email grant: deny every
+    // surface until an operator grants it again.
+    await transaction
+      .insert(simAllowlistRevocations)
+      .values(SIM_SURFACES.map((surface) => ({ workspaceId, surface })))
+      .onConflictDoNothing()
     const grants = await transaction
       .delete(simWorkspaceAllowlist)
       .where(eq(simWorkspaceAllowlist.workspaceId, workspaceId))
       .returning({ id: simWorkspaceAllowlist.id })
     return { grants: grants.length, ...ended }
+  })
+}
+
+/**
+ * The launch route's grant for a member whose verified email is on the Sim email allowlist. It
+ * adds the same grant row an operator would, so the asset host, the session fence and revocation
+ * work as before, but it never overrides an operator: a workspace with a recorded revocation for
+ * this surface is refused, and so is one that is missing, archived or pending deletion
+ * (`SimAllowlistWorkspaceUnavailableError`). It ends no authority, because a workspace without a
+ * grant holds none. Returns whether the workspace holds the grant afterwards.
+ *
+ * It takes the exclusive authority lock first, so it is ordered against a revoke or a withdrawal
+ * running at the same time: whichever commits second sees the other.
+ */
+export async function grantSimAllowlistForEmail(
+  database: AgentHqDatabase,
+  scope: SimAllowlistScope
+): Promise<boolean> {
+  assertScope(scope)
+  return database.transaction(async (transaction) => {
+    await lockSimAuthorityEnd(transaction, scope.workspaceId)
+    const [workspace] = await transaction
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(
+        and(
+          eq(workspaces.id, scope.workspaceId),
+          isNull(workspaces.deletedAt),
+          isNull(workspaces.deletionRequestedAt)
+        )
+      )
+      .for('share')
+      .limit(1)
+    if (!workspace) throw new SimAllowlistWorkspaceUnavailableError()
+    const [revoked] = await transaction
+      .select({ id: simAllowlistRevocations.id })
+      .from(simAllowlistRevocations)
+      .where(
+        and(
+          eq(simAllowlistRevocations.workspaceId, scope.workspaceId),
+          eq(simAllowlistRevocations.surface, scope.surface)
+        )
+      )
+      .limit(1)
+    if (revoked) return false
+    await transaction
+      .insert(simWorkspaceAllowlist)
+      .values({ workspaceId: scope.workspaceId, surface: scope.surface })
+      .onConflictDoNothing()
+    return true
   })
 }

@@ -17,6 +17,7 @@ import {
 import {
   createSimAllowlistLookup,
   grantSimAllowlist,
+  grantSimAllowlistForEmail,
   revokeSimAllowlist,
   SimAllowlistWorkspaceUnavailableError,
   withdrawSimAccess,
@@ -376,6 +377,75 @@ describe.skipIf(!connectionUrl)('the hosted Sim allowlist on PostgreSQL', () => 
     expect(
       await createSimAllowlistLookup(connection.db)({ workspaceId: workspace.id, surface: 'hq' })
     ).toBe(false)
+  })
+
+  test('the verified-email grant adds a real grant row for an active workspace', async () => {
+    const { workspace } = await fixture()
+    const scope = { workspaceId: workspace.id, surface: 'hq' }
+    expect(await grantSimAllowlistForEmail(connection.db, scope)).toBe(true)
+    expect(await createSimAllowlistLookup(connection.db)(scope)).toBe(true)
+    // Asking again adds nothing.
+    expect(await grantSimAllowlistForEmail(connection.db, scope)).toBe(true)
+    const rows = await connection.db
+      .select()
+      .from(simWorkspaceAllowlist)
+      .where(eq(simWorkspaceAllowlist.workspaceId, workspace.id))
+    expect(rows).toHaveLength(1)
+    const session = await openSession(workspace.id, Date.now)
+    expect(await session.asset()).toBe(200)
+  })
+
+  test('an operator revoke stays authoritative over the verified-email grant until an operator grants again', async () => {
+    const { workspace } = await fixture()
+    const scope = { workspaceId: workspace.id, surface: 'hq' }
+    await grantSimAllowlist(connection.db, scope)
+    await revokeSimAllowlist(connection.db, scope)
+    expect(await grantSimAllowlistForEmail(connection.db, scope)).toBe(false)
+    expect(await createSimAllowlistLookup(connection.db)(scope)).toBe(false)
+
+    // A revoke with no grant is a denial too, and only for its own surface.
+    const designer = { workspaceId: workspace.id, surface: 'room-designer' }
+    await revokeSimAllowlist(connection.db, designer)
+    expect(await grantSimAllowlistForEmail(connection.db, designer)).toBe(false)
+    expect(
+      await grantSimAllowlistForEmail(connection.db, {
+        workspaceId: workspace.id,
+        surface: 'character-designer',
+      })
+    ).toBe(true)
+
+    // An operator grant lifts the denial; a later revoke records it again.
+    expect(await grantSimAllowlist(connection.db, scope)).toBe(true)
+    await revokeSimAllowlist(connection.db, scope)
+    expect(await grantSimAllowlist(connection.db, scope)).toBe(true)
+    expect(await createSimAllowlistLookup(connection.db)(scope)).toBe(true)
+  })
+
+  test('the verified-email grant does not restore access after an archive and reopen', async () => {
+    const { owner, workspace } = await fixture()
+    const scope = { workspaceId: workspace.id, surface: 'hq' }
+    await archiveWorkspace(connection.db, workspace.id, owner)
+    await expect(grantSimAllowlistForEmail(connection.db, scope)).rejects.toThrow(
+      SimAllowlistWorkspaceUnavailableError
+    )
+    await reopenWorkspace(connection.db, workspace.id, owner)
+    for (const surface of ['hq', 'room-designer', 'character-designer'])
+      expect(
+        await grantSimAllowlistForEmail(connection.db, { workspaceId: workspace.id, surface })
+      ).toBe(false)
+    expect(await createSimAllowlistLookup(connection.db)(scope)).toBe(false)
+  })
+
+  test('a verified-email grant racing a revoke never leaves the grant behind', async () => {
+    const { workspace } = await fixture()
+    const scope = { workspaceId: workspace.id, surface: 'hq' }
+    await Promise.all([
+      grantSimAllowlistForEmail(connection.db, scope),
+      revokeSimAllowlist(connection.db, scope),
+    ])
+    // Whichever ran first, the revoke's denial now stands and no grant is left.
+    expect(await createSimAllowlistLookup(connection.db)(scope)).toBe(false)
+    expect(await grantSimAllowlistForEmail(connection.db, scope)).toBe(false)
   })
 
   test('permanent disappearance of the workspace removes its grants and denies an existing session', async () => {

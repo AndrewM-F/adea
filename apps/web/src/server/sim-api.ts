@@ -4,6 +4,7 @@ import { runRequest, runWriteRequest } from './effect/boundary'
 import { runtimeEnvironment } from './effect/runtime-config'
 import { applyDesktopWorkspaceCors, desktopTrustedOrigins } from './desktop-workspace'
 import { createSimDatabaseLaunchIssuer } from './sim-launch-service'
+import { isSimAllowedEmail } from './sim-email-allowlist'
 import { createSimApi } from './sim-http'
 import type { SimLaunchIssueResult } from '@adea-ai/spatial/sim-bridge'
 
@@ -33,6 +34,9 @@ async function issueConfiguredSimLaunch(
   // The launch's client is the request's RequestDatabase service: a launch runs inside
   // runWriteRequest, so the scope the client is closed with is the request's.
   const database = await Effect.runPromise(provideRequestDatabase(requestDatabaseClient))
+  const environment = runtimeEnvironment()
+  // The verified email of the principal this request resolved; null until it resolves.
+  let email: string | null = null
   const issue = await createSimDatabaseLaunchIssuer({
     frameOrigin,
     database,
@@ -40,12 +44,15 @@ async function issueConfiguredSimLaunch(
       const resolution = await resolveWorkspacePrincipalAtEdge(incoming, {
         createTemporary: false,
         database,
-        environment: runtimeEnvironment(),
+        environment,
       })
-      return resolution && !resolution.temporary ? resolution.principal : null
+      if (!resolution || resolution.temporary) return null
+      email = resolution.email ?? null
+      return resolution.principal
     },
     authorizeWorkspace: async (principal, action, workspaceId) =>
       (await authorizeWorkspace(principal, action, workspaceId, { database })).allowed,
+    emailAllowlisted: () => isSimAllowedEmail(email, environment),
   })
   return issue(request, body)
 }

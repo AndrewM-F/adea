@@ -628,6 +628,7 @@ export {
 export {
   createSimAllowlistLookup,
   grantSimAllowlist,
+  grantSimAllowlistForEmail,
   revokeSimAllowlist,
   SimAllowlistWorkspaceUnavailableError,
   withdrawSimAccess,
