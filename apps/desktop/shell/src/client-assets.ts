@@ -73,7 +73,22 @@ export async function serveDesktopClient(
  * script, is parsed. A document without a closing head tag gets them first in the head.
  */
 export function insertHeadScripts(html: string, scripts: string): string {
+  // Replacer functions: a string replacement would expand `$'`, `$&` and the like in the scripts.
   return html.includes('</head>')
-    ? html.replace('</head>', `${scripts}</head>`)
-    : html.replace('<head>', `<head>${scripts}`)
+    ? html.replace('</head>', () => `${HEAD_ORDER_SCRIPT}${scripts}</head>`)
+    : html.replace('<head>', () => `<head>${scripts}`)
 }
+
+/**
+ * The webview puts nodes of its own ahead of the server-rendered head as well: Electrobun's CEF
+ * response filter inserts its preload `<script>` straight after the opening head tag, and the
+ * preload prepends its `<style>` elements. Hydration then starts on those instead of the
+ * server's first head node (`<!--$-->`), throws on a null `nextSibling`, and the window stays
+ * blank. This script runs at the end of the head, once those nodes exist and before the app's
+ * module script: it moves everything ahead of that first node to the end of the head, where
+ * hydration does not look. The preload has already run and its styles apply wherever they sit.
+ */
+export const HEAD_ORDER_SCRIPT =
+  '<script>(function(){var h=document.head,m=h&&h.firstChild;' +
+  "while(m&&!(m.nodeType===8&&m.data==='$'))m=m.nextSibling;" +
+  'if(m)while(h.firstChild!==m)h.appendChild(h.firstChild)})()</script>'

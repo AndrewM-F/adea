@@ -2,7 +2,11 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { insertHeadScripts, serveDesktopClient } from '../shell/src/client-assets'
+import {
+  HEAD_ORDER_SCRIPT,
+  insertHeadScripts,
+  serveDesktopClient,
+} from '../shell/src/client-assets'
 
 // Request decoding, traversal and link checks are covered where serveClient
 // lives, in adea-ai/app-framework. This suite checks Adea's own policy.
@@ -38,8 +42,70 @@ test('adds the shell scripts at the end of the head, leaving its first node in p
     '<!DOCTYPE html><html lang="en"><head><!--$--><script>hydration()</script><!--/--><meta name="a"></head><body><script type="module" src="/app.js"></script></body></html>'
   const served = insertHeadScripts(html, '<script src="/__adea/bridge.js"></script>')
   expect(served).toBe(
-    '<!DOCTYPE html><html lang="en"><head><!--$--><script>hydration()</script><!--/--><meta name="a"><script src="/__adea/bridge.js"></script></head><body><script type="module" src="/app.js"></script></body></html>'
+    `<!DOCTYPE html><html lang="en"><head><!--$--><script>hydration()</script><!--/--><meta name="a">${HEAD_ORDER_SCRIPT}<script src="/__adea/bridge.js"></script></head><body><script type="module" src="/app.js"></script></body></html>`
   )
+})
+
+// `$'` in a string replacement expands to the rest of the document: the head-order script
+// compares against '$', so a string replacement would paste the rest of the document there.
+test('inserts scripts verbatim, without expanding replacement patterns', () => {
+  const html = '<html><head><meta name="a"></head><body>rest</body></html>'
+  const scripts = '<script>a===\'$\';b="$&";c="$`"</script>'
+  expect(insertHeadScripts(html, scripts)).toBe(
+    `<html><head><meta name="a">${HEAD_ORDER_SCRIPT}${scripts}</head><body>rest</body></html>`
+  )
+})
+
+// Electrobun's CEF response filter puts its preload <script> straight after <head>, and the
+// preload prepends <style> elements, so hydration started on them and the window stayed blank.
+test('the head-order script moves nodes ahead of the server-rendered head to its end', () => {
+  const node = (name: string, data?: string) => ({
+    name,
+    nodeType: data === undefined ? 1 : 8,
+    data,
+  })
+  type FakeNode = ReturnType<typeof node> & { nextSibling?: FakeNode | null }
+  const children: FakeNode[] = [
+    node('STYLE'),
+    node('SCRIPT'),
+    node('#', '$'),
+    node('META'),
+    node('#', '/'),
+  ]
+  const head = {
+    get firstChild() {
+      return children[0] ?? null
+    },
+    appendChild(child: FakeNode) {
+      children.splice(children.indexOf(child), 1)
+      children.push(child)
+    },
+  }
+  const link = () =>
+    children.forEach((child, index) => (child.nextSibling = children[index + 1] ?? null))
+  link()
+  const original = head.appendChild.bind(head)
+  head.appendChild = (child: FakeNode) => {
+    original(child)
+    link()
+  }
+  const body = HEAD_ORDER_SCRIPT.replace(/^<script>/, '').replace(/<\/script>$/, '')
+  new Function('document', body)({ head })
+  expect(children.map((child) => child.data ?? child.name)).toEqual([
+    '$',
+    'META',
+    '/',
+    'STYLE',
+    'SCRIPT',
+  ])
+})
+
+test('the head-order script leaves a head without the server marker alone', () => {
+  const children = [{ nodeType: 1, data: undefined, nextSibling: null }]
+  const head = { firstChild: children[0], appendChild: () => expect.unreachable() }
+  const body = HEAD_ORDER_SCRIPT.replace(/^<script>/, '').replace(/<\/script>$/, '')
+  new Function('document', body)({ head })
+  expect(head.firstChild).toBe(children[0])
 })
 
 test('adds the shell scripts to a document without a closing head tag', () => {
