@@ -1,12 +1,14 @@
-// Browse: search the skills directory or name a source, preview exactly what it holds, then pick
-// skills and harnesses for the plan. Popularity is shown as it is reported and never as trust;
-// license, scripts and digest come from the preview, which pins the source.
+// Discover: search the skills directory (skills.sh, the same index as the `skills` CLI's `find`)
+// or name a source, preview exactly what it holds, then pick skills and harnesses for the plan.
+// Popularity is shown as it is reported and never as trust; license, scripts and digest come from
+// the preview, which pins the source.
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 import type {
   SkillHarness,
@@ -14,7 +16,7 @@ import type {
   SkillPreview,
   SkillSearchHit,
 } from '@adea-ai/types/dev-runtime'
-import { ArrowLeft } from '@lucide/solid'
+import { ArrowLeft, ChevronRight, Search } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 
 import {
@@ -36,6 +38,9 @@ const failureOf = (error: unknown): Failure =>
 export const SKILL_SEARCH_DEBOUNCE_MS = 300
 const MIN_QUERY = 2
 
+/** Starting points shown before anything is typed. */
+const SKILL_SEARCH_SUGGESTIONS = ['frontend', 'testing', 'docs', 'git', 'react'] as const
+
 let operations = 0
 const operationId = (kind: string) => `skills-${kind}-${Date.now()}-${(operations += 1)}`
 
@@ -50,25 +55,29 @@ const FailureAlert = (props: { failure: Failure }) => (
   </Alert>
 )
 
-function HitRow(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () => void }) {
+function HitCard(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () => void }) {
   return (
-    <li class="flex min-w-0 items-center gap-2" data-skill-hit={props.hit.name}>
-      <div class="flex min-w-0 flex-1 flex-col">
-        <strong class="min-w-0 truncate">{props.hit.name}</strong>
-        <span class="min-w-0 truncate text-xs text-muted-foreground">{props.hit.source}</span>
-      </div>
-      <Show when={popularityLabel(props.hit)}>
-        {(label) => <span class="shrink-0 text-xs text-muted-foreground">{label()}</span>}
-      </Show>
+    <li class="min-w-0" data-skill-hit={props.hit.name}>
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="lg"
         aria-label={`Preview ${props.hit.name}`}
+        title={props.hit.source}
+        class="h-auto! w-full min-w-0 justify-start whitespace-normal"
         disabled={props.disabled}
         onClick={() => props.onPreview()}
       >
-        Preview
+        <span class="my-2 flex min-w-0 flex-1 flex-col gap-1 text-left">
+          <strong class="min-w-0 truncate">{props.hit.name}</strong>
+          <span class="flex min-w-0 items-center gap-2 text-xs font-normal text-muted-foreground">
+            <span class="min-w-0 flex-1 truncate">{props.hit.source}</span>
+            <Show when={popularityLabel(props.hit)}>
+              {(label) => <span class="shrink-0 tabular-nums">{label()}</span>}
+            </Show>
+          </span>
+        </span>
+        <ChevronRight aria-hidden="true" />
       </Button>
     </li>
   )
@@ -214,6 +223,11 @@ export default function SkillsBrowsePane(props: {
     clearTimeout(timer)
     timer = setTimeout(() => setSettled(value.trim()), SKILL_SEARCH_DEBOUNCE_MS)
   }
+  const suggest = (value: string) => {
+    clearTimeout(timer)
+    setQuery(value)
+    setSettled(value)
+  }
   const [results] = createSkillsResource(
     () => (settled().length >= MIN_QUERY ? settled() : undefined),
     async (text) => {
@@ -258,35 +272,66 @@ export default function SkillsBrowsePane(props: {
         when={preview()}
         fallback={
           <>
-            <Input
-              type="search"
-              aria-label="Search skills"
-              placeholder="Search skills"
-              value={query()}
-              onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
-                type(event.currentTarget.value)
-              }
-            />
-            <form
-              class="flex min-w-0 gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (source().trim()) void openPreview(source().trim())
-              }}
-            >
-              <Input
-                class="min-w-0 flex-1"
-                aria-label="Source"
-                placeholder="owner/repo, URL or folder"
-                value={source()}
-                onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
-                  setSource(event.currentTarget.value)
-                }
-              />
-              <Button type="submit" variant="outline" disabled={!source().trim() || !!previewing()}>
-                Preview
-              </Button>
-            </form>
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <InputGroup class="min-w-0 flex-1 basis-64">
+                <InputGroupAddon>
+                  <Search aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  type="search"
+                  aria-label="Search skills"
+                  placeholder="Search skills"
+                  value={query()}
+                  onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+                    type(event.currentTarget.value)
+                  }
+                />
+              </InputGroup>
+              <form
+                class="flex min-w-0 flex-1 basis-64 gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  if (source().trim()) void openPreview(source().trim())
+                }}
+              >
+                <Input
+                  class="min-w-0 flex-1"
+                  aria-label="Source"
+                  placeholder="owner/repo, URL or folder"
+                  value={source()}
+                  onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+                    setSource(event.currentTarget.value)
+                  }
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={!source().trim() || !!previewing()}
+                >
+                  Preview
+                </Button>
+              </form>
+            </div>
+            <Show when={settled().length < MIN_QUERY}>
+              <div
+                role="group"
+                aria-label="Suggested searches"
+                class="flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                <For each={SKILL_SEARCH_SUGGESTIONS}>
+                  {(suggestion) => (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => suggest(suggestion)}
+                    >
+                      {suggestion}
+                    </Button>
+                  )}
+                </For>
+              </div>
+            </Show>
             <Show when={previewing()}>
               <div class="flex items-center gap-2">
                 <EmptyDescription role="status">Reading source…</EmptyDescription>
@@ -318,10 +363,13 @@ export default function SkillsBrowsePane(props: {
                     when={(results()?.results.length ?? 0) > 0}
                     fallback={<EmptyDescription role="status">No skills found.</EmptyDescription>}
                   >
-                    <ul aria-label="Results" class="flex min-w-0 flex-col gap-2">
+                    <ul
+                      aria-label="Results"
+                      class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3"
+                    >
                       <For each={results()!.results}>
                         {(hit) => (
-                          <HitRow
+                          <HitCard
                             hit={hit}
                             disabled={!!previewing()}
                             onPreview={() =>

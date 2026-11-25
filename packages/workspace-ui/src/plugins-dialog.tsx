@@ -39,6 +39,7 @@ import {
 } from '@adea-ai/ui/components/ui/empty'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { ItemGroup, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Blocks, Check, ChevronDown, ChevronUp, Filter, ShieldCheck } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js'
@@ -46,9 +47,10 @@ import { createEffect, createMemo, createSignal, For, lazy, Loading, Show } from
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { PluginLogo } from './plugin-logo'
 
-// The Skills tab loads with its tab, never with the catalog.
+// Skills load when Skills is chosen, never with the plugin catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
 type SkillsClientLoader = import('./skills-pane').SkillsClientLoader
+type SkillScope = import('@adea-ai/types/dev-runtime').SkillScope
 import type { WorkspaceAppActivation, WorkspacePlugin, WorkspacePluginsProvider } from './platform'
 import { workspaceAppActivation } from './platform'
 import type { RailItem, RailPreferencesV1 } from './rail-preferences'
@@ -60,7 +62,38 @@ import {
   type WorkspacePluginFilter,
 } from './plugins'
 
-type PluginTab = 'marketplace' | 'navigation' | 'yours' | 'skills'
+/** The two catalogs the dialog switches between, each with its own Discover and Installed. */
+type PluginsCategory = 'plugins' | 'skills'
+type PluginTab = 'marketplace' | 'navigation' | 'yours' | 'skills-discover' | 'skills-installed'
+
+const DEFAULT_TAB: Readonly<Record<PluginsCategory, PluginTab>> = {
+  plugins: 'marketplace',
+  skills: 'skills-discover',
+}
+
+const categoryOf = (tab: PluginTab): PluginsCategory =>
+  tab === 'skills-discover' || tab === 'skills-installed' ? 'skills' : 'plugins'
+
+function CategorySwitch(props: {
+  value: PluginsCategory
+  onChange: (category: PluginsCategory) => void
+}) {
+  return (
+    <ToggleGroup
+      attached
+      size="sm"
+      variant="outline"
+      aria-label="Catalog"
+      value={props.value}
+      onChange={(value: string | null) => {
+        if (value === 'plugins' || value === 'skills') props.onChange(value)
+      }}
+    >
+      <ToggleGroupItem value="plugins">Plugins</ToggleGroupItem>
+      <ToggleGroupItem value="skills">Skills</ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
 
 function toCatalogEntry(plugin: WorkspacePlugin): CatalogBrowserEntry<WorkspacePlugin> {
   return {
@@ -518,6 +551,17 @@ export function PluginsDialog(props: {
     'idle' | 'loading' | 'ready' | 'stale' | 'verification-failure' | 'unavailable'
   >('idle')
   const [tab, setTab] = createSignal<PluginTab>('marketplace')
+  const category = () => categoryOf(tab())
+  // Each catalog reopens on the tab it was left on.
+  const lastTab: Record<PluginsCategory, PluginTab> = { ...DEFAULT_TAB }
+  const switchCategory = (next: PluginsCategory) => {
+    if (next === category()) return
+    lastTab[category()] = tab()
+    setTab(lastTab[next])
+  }
+  // Kept here, not in the Skills view, so Discover and Installed share one scope.
+  const [skillScope, setSkillScope] = createSignal<SkillScope>('global')
+  const [skillProjectRoot, setSkillProjectRoot] = createSignal(props.skills?.projectRoot ?? '')
   const [filters, setFilters] = createSignal<
     Record<'marketplace' | 'yours', WorkspacePluginFilter>
   >({
@@ -529,7 +573,7 @@ export function PluginsDialog(props: {
   // the memo stays total without leaking the navigation value into the filter.
   const browserTab = (): 'marketplace' | 'yours' => {
     const current = tab()
-    return current === 'navigation' || current === 'skills' ? 'marketplace' : current
+    return current === 'yours' ? 'yours' : 'marketplace'
   }
   const visible = createMemo(() =>
     filterWorkspacePlugins(displayedPlugins(), browserTab(), query(), activeFilter())
@@ -551,10 +595,16 @@ export function PluginsDialog(props: {
       entries: group.plugins.map(toCatalogEntry),
     }))
   })
-  const tabs = (): readonly CatalogBrowserTab[] => [
+  const tabs = (): readonly CatalogBrowserTab[] =>
+    category() === 'skills'
+      ? [
+          { id: 'skills-discover', label: 'Discover', kind: 'supplemental' as const },
+          { id: 'skills-installed', label: 'Installed', kind: 'supplemental' as const },
+        ]
+      : pluginTabs()
+  const pluginTabs = (): readonly CatalogBrowserTab[] => [
     { id: 'marketplace', label: 'Discover' },
     { id: 'yours', label: 'Installed' },
-    { id: 'skills', label: 'Skills', kind: 'supplemental' as const },
     ...(props.navigation
       ? [
           {
@@ -732,24 +782,29 @@ export function PluginsDialog(props: {
         open={props.open}
         tabs={tabs()}
         tab={tab()}
-        tabsLabel="Plugins view"
+        tabsLabel={category() === 'skills' ? 'Skills view' : 'Plugins view'}
+        tabsLeading={<CategorySwitch value={category()} onChange={switchCategory} />}
         onTabChange={(value) => setTab(value as PluginTab)}
         renderSupplementalView={(value) =>
           value === 'navigation' ? (
             <Show when={props.navigation} fallback={<NavigationMissing />}>
               {(navigation) => <NavigationPanel navigation={navigation()} />}
             </Show>
-          ) : value === 'skills' ? (
-            // The tab's own scroller, as Navigation has: the dialog clips, so a long skill
+          ) : value === 'skills-discover' || value === 'skills-installed' ? (
+            // The view's own scroller, as Navigation has: the dialog clips, so a long skill
             // list had no way to scroll.
             <div
-              class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5"
+              class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pt-3 pb-5"
               data-slot="plugins-skills-scroller"
             >
               <Loading fallback={<p role="status">Loading skills…</p>}>
                 <SkillsPane
                   {...(props.skills?.client ? { client: props.skills.client } : {})}
-                  {...(props.skills?.projectRoot ? { projectRoot: props.skills.projectRoot } : {})}
+                  view={value === 'skills-installed' ? 'installed' : 'discover'}
+                  scope={skillScope()}
+                  onScopeChange={setSkillScope}
+                  projectRoot={skillProjectRoot()}
+                  onProjectRootChange={setSkillProjectRoot}
                 />
               </Loading>
             </div>

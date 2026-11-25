@@ -337,7 +337,7 @@ export default function SkillsInstalledPane(props: {
                         <h3 class="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
                           {group.title}
                         </h3>
-                        <ul class="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
+                        <ul class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
                           <For each={group.entries}>
                             {(entry) => (
                               <SkillRow entry={entry} onOpen={() => setOpenedId(entry.id)} />
