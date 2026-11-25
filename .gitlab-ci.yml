@@ -386,12 +386,17 @@ e2e:
     - !reference [.adea-postgres-service, script]
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
+    # Before the tests: a failing shard must still record the revision and the snapshot bytes it used.
+    - node --test scripts/e2e-source-receipt.test.mjs
+    - node scripts/e2e-source-receipt.mjs e2e-source-receipts/e2e-source-receipt.json
     - bun run test:e2e
     # A shard that left no report fails in a qualification run.
     - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/require-junit-reports.mjs "$ADEA_JUNIT_DIR" e2e-; fi
   artifacts:
     when: always
     expire_in: 7 days
+    paths:
+      - e2e-source-receipts/
     reports:
       junit: junit-reports/*.xml
 
