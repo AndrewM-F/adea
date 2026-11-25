@@ -11,16 +11,11 @@ export {
   type SceneApp,
 } from './scene-spawn'
 export {
-  createSceneTelemetryEnvelope,
-  MAX_SCENE_TELEMETRY_BYTES,
   onRouterTransitionStart,
-  parseScenePerformanceReport,
   recordNavigation,
-  SCENE_TELEMETRY_LOG_PREFIX,
   type SceneNavigationType,
   type ScenePerformanceReport,
   type SceneRuntimeStats,
-  type SceneTelemetryEnvelope,
 } from './telemetry'
 export const configurableCharacterId = 'configurable'
 export const DEFAULT_CHARACTER_ID = configurableCharacterId

@@ -230,7 +230,8 @@ type SimScenePerf = {
 
 Every number is finite and non-negative. The host validates the message and hands it to
 `onScenePerf`. It is not stored server-side by this channel. The engine's full
-`ScenePerformanceReport` keeps going to `/api/telemetry/scene-performance` as before.
+`ScenePerformanceReport` stays in the page (`__ADEA_SCENE_PERF__`); Adea sends no performance
+telemetry anywhere (docs/privacy.md).
 
 Budgets the engine is held to (initial, to be confirmed on the reference Mac and on a lower-end
 device):

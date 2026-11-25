@@ -9,8 +9,8 @@ telemetry validation without a rendering engine, binaries, or secrets.
 - `manifests.ts`: `hqHomeManifest` / `hqWorkManifest` mount constants (mirrors
   the engine's room layout; the engine is source of truth).
 - `scene-spawn.ts`: cross-app spawn encode/parse and portal URL helpers.
-- `telemetry.ts`: `ScenePerformanceReport` schema, validation, envelope, and
-  navigation instrumentation.
+- `telemetry.ts`: the `ScenePerformanceReport` shape the engine keeps in the page (never sent
+  anywhere) and navigation instrumentation.
 - `sim-bridge/` (subpath `@adea-ai/spatial/sim-bridge`): the contract for embedding
   a separately hosted Agent Sim page. See below.
 - `data/`: tracked scene manifests (`home/`, `work/`), mirrored from the

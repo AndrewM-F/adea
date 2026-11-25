@@ -1,5 +1,5 @@
 import { describe, expect, setSystemTime, test } from 'bun:test'
-import { catalogFromIndex, pluginBrandIconUrl, pluginIconUrl } from '../../src/marketplace-catalog'
+import { catalogFromIndex } from '../../src/marketplace-catalog'
 
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 
@@ -801,15 +801,21 @@ describe('compiled brand marks', () => {
     const marks = compiledBrandMarks(
       JSON.stringify({
         brandMarks: {
-          gmail: 'https://cdn.example/catalog/abc/icon-1.png',
+          gmail:
+            'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png',
           notion: 'http://insecure/icon.png',
+          slack: 'https://cdn.example/catalog/abc/icon-1.png',
         },
         catalogId: 'catalog:abc',
         schemaVersion: 1,
       })
     )
-    expect(marks.get('gmail')).toBe('https://cdn.example/catalog/abc/icon-1.png')
+    expect(marks.get('gmail')).toBe(
+      'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
+    )
     expect(marks.has('notion')).toBe(false)
+    // A mark anywhere but the mirror is dropped, whatever the catalog says.
+    expect(marks.has('slack')).toBe(false)
     expect(marks.size).toBe(1)
   })
 
@@ -820,20 +826,33 @@ describe('compiled brand marks', () => {
     expect(compiledBrandMarks(JSON.stringify({ categories: [] })).size).toBe(0)
   })
 
-  test('the compiled mark wins over the favicon heuristics', () => {
-    const plugin = {
-      icons: [],
-      homepage: 'https://github.com/openai/plugins',
-      upstreamPluginName: 'gmail',
-    }
-    expect(pluginIconUrl(plugin)).toBeDefined()
-    expect(pluginIconUrl(plugin, 'https://cdn.example/catalog/abc/icon-1.png')).toBe(
-      'https://cdn.example/catalog/abc/icon-1.png'
+  test('a card shows only the compiled mark, never a vendor or favicon-service URL', async () => {
+    const fixture = await fixtureArtifacts()
+    const [plain] = mapRegistryCatalog(fixture.catalog, [])
+    // The plugin declares its own icon on example.com; loading it would tell that host who
+    // browses the catalog, so the card draws initials instead.
+    expect(plain?.icons).toEqual(['https://example.com/gmail.svg'])
+    expect(plain?.iconUrl).toBeUndefined()
+    const key = fixture.catalog.plugins[0]!.productGroupingKey
+    const [marked] = mapRegistryCatalog(
+      fixture.catalog,
+      [],
+      new Map([
+        [
+          key,
+          'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png',
+        ],
+      ])
     )
-    // A mark the plugin itself declares still outranks a compiled one.
-    expect(
-      pluginIconUrl({ ...plugin, icons: ['https://vendor.example/icon.svg'] }, 'https://cdn/x.png')
-    ).toBe('https://vendor.example/icon.svg')
+    expect(marked?.iconUrl).toBe(
+      'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
+    )
+    const [elsewhere] = mapRegistryCatalog(
+      fixture.catalog,
+      [],
+      new Map([[key, 'https://cdn.example/catalog/abc/icon-1.png']])
+    )
+    expect(elsewhere?.iconUrl).toBeUndefined()
   })
 })
 
@@ -931,60 +950,6 @@ describe('browsing from the published index', () => {
         (async () => new Response('{"different":true}', { status: 200 })) as unknown as typeof fetch
       )
     ).toBeUndefined()
-  })
-})
-
-describe('plugin icon resolution', () => {
-  test('prefers an upstream-provided icon URL', () => {
-    expect(
-      pluginIconUrl({
-        icons: ['https://example.com/logo.svg'],
-        homepage: 'https://gmail.com',
-        upstreamPluginName: 'gmail',
-      })
-    ).toBe('https://example.com/logo.svg')
-  })
-
-  test('resolves company favicons and brand marks for repository homepages', () => {
-    // Mapped org → the company site's favicon is the provider logo.
-    expect(
-      pluginIconUrl({
-        icons: [],
-        homepage:
-          'https://github.com/adobe/skills/tree/main/plugins/creative-cloud/adobe-for-creativity',
-        upstreamPluginName: 'adobe-for-creativity',
-      })
-    ).toBe('https://www.google.com/s2/favicons?domain=www.adobe.com&sz=64')
-    expect(
-      pluginIconUrl({
-        icons: [],
-        homepage: 'https://github.com/awslabs/agent-plugins',
-        upstreamPluginName: 'deploy-on-aws',
-      })
-    ).toBe('https://www.google.com/s2/favicons?domain=aws.amazon.com&sz=64')
-  })
-
-  test('falls back to the org favicon for unmapped brands on mapped orgs', () => {
-    expect(
-      pluginIconUrl({
-        icons: [],
-        homepage: 'https://github.com/gemini-cli-extensions/spanner',
-        upstreamPluginName: 'spanner',
-      })
-    ).toBe('https://www.google.com/s2/favicons?domain=cloud.google.com&sz=64')
-  })
-
-  test('falls back to the Simple Icons brand mark by upstream name', () => {
-    expect(pluginIconUrl({ icons: [], upstreamPluginName: 'gmail' })).toBe(
-      'https://cdn.simpleicons.org/gmail'
-    )
-    expect(pluginIconUrl({ icons: [], upstreamPluginName: 'has spaces' })).toBeUndefined()
-  })
-
-  test('returns undefined without any resolvable source', () => {
-    expect(pluginIconUrl({ icons: [] })).toBeUndefined()
-    expect(pluginBrandIconUrl('')).toBeUndefined()
-    expect(pluginBrandIconUrl('../etc')).toBeUndefined()
   })
 })
 

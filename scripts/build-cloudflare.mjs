@@ -25,14 +25,14 @@ run(['install', '--frozen-lockfile'], repositoryRoot)
 // Only the workspace builds the bundle reads: Vite compiles the Solid packages from source.
 run(['run', 'build:web-bundle-deps'], repositoryRoot)
 
-// Stamp the deployment commit SHA into the bundle so scene telemetry keeps
-// release attribution without a hosting provider (the old platform's
-// commit-SHA variable is gone). The client bundle reads it through the
+// Stamp the deployment commit SHA into the bundle so the page can name its
+// release without a hosting provider (the old platform's commit-SHA variable
+// is gone). The client bundle reads it through the
 // build-time public-env allowlist (ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA; see
 // vite.config.ts and start/client-policy.mjs), and DEPLOY_GIT_COMMIT_SHA
 // remains available to the worker at runtime. An explicit value always
-// wins; when git is unavailable the variables stay unset and telemetry
-// simply omits release metadata.
+// wins; when git is unavailable the variables stay unset and the page simply
+// names no release.
 if (!process.env.DEPLOY_GIT_COMMIT_SHA) {
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], {
     cwd: repositoryRoot,

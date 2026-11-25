@@ -101,7 +101,6 @@ describe('pure browser dependency boundaries', () => {
     expect(PUBLIC_ENV_NAMES).toEqual([
       'ADEA_PUBLIC_WORLD_URL',
       'ADEA_PUBLIC_HQ_URL',
-      'ADEA_PUBLIC_SCENE_TELEMETRY_ENDPOINT',
       'ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA',
     ])
     for (const name of PRIVATE_ENV_NAMES) expect(PUBLIC_ENV_NAMES).not.toContain(name)

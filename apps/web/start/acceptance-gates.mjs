@@ -222,16 +222,6 @@ const parse = async (response) => {
     marketplace.status >= 400,
     `HTTP ${marketplace.status}`
   )
-  const telemetry = await call('/api/telemetry/scene-performance', {
-    method: 'POST',
-    body: {},
-    headers: { origin },
-  })
-  record(
-    'integration.telemetry.rejects_invalid',
-    telemetry.status >= 400,
-    `HTTP ${telemetry.status}`
-  )
 }
 
 // 7. WebSocket upgrades stay explicitly unsupported rather than hanging.

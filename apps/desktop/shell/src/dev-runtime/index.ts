@@ -95,6 +95,7 @@ import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
 import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
 import { createOnlinePrices } from './usage/online-prices'
+import { nonessentialTrafficDisabled } from '../network-policy'
 import { registerUsageRuntime } from './usage/register'
 import {
   createGitButlerHost,
@@ -399,7 +400,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // harness launch below resolves through this one seam; it reads only the
   // active scope's partition, so no workspace ever borrows another's binding.
   let harness: HarnessRuntimeRegistration | undefined
-  const latestVersions = createLatestVersionCache()
+  const latestVersions = createLatestVersionCache({ offline: nonessentialTrafficDisabled() })
   const connections = input.scope
     ? registerConnectionsRuntime({
         authority: input.authority,
@@ -1064,6 +1065,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scanDir: join(input.dataDir, 'usage', 'scans'),
       onlinePrices: createOnlinePrices({
         cachePath: join(input.dataDir, 'usage', 'models-dev.json'),
+        offline: nonessentialTrafficDisabled(),
       }),
       // Turning Usage off also drops its rows from Agents & usage, including a poll in flight.
       onEnabledChange: (enabled) => {
