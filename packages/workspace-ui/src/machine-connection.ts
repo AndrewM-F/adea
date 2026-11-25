@@ -1,5 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
+import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal } from 'solid-js'
 
@@ -94,6 +95,11 @@ export function createMachineConnection(options: {
       queryKey: channelQueryKeys.all(workspaceId),
       predicate: (query) => messageKeyChannel(query.queryKey) !== undefined,
     })
+  // Model reads that ran before the machine's drivers were registered failed with "machine not
+  // connected" and are never retried on their own: read them again once the drivers are in place,
+  // so Settings › Agent models and the Agent view's model menus fill in without a manual refresh.
+  const refetchModels = (workspaceId: string) =>
+    queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId) })
   // A slower connect for a workspace or machine the person has since left must not publish over
   // the newer one.
   let connectGeneration = 0
@@ -115,6 +121,7 @@ export function createMachineConnection(options: {
       publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
       publishSyncedLibrary(workspaceId, null)
       void refetchSealedMessages(workspaceId)
+      void refetchModels(workspaceId)
     })
   })
 
@@ -209,6 +216,7 @@ export function createMachineConnection(options: {
           })
           publishSyncedLibrary(workspaceId, connection.synced)
           if (connection.historyOpens) void refetchSealedMessages(workspaceId)
+          if (connection.choice?.machine) void refetchModels(workspaceId)
         })
         .catch(() => undefined)
       return () => {

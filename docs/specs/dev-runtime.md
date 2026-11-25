@@ -2209,7 +2209,10 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   (`DevWorkspaceProjection`); the host's names also feed `projectNames`. A
   cloud project with no binding on this device renders as source `none` with
   an "Add repository…" menu item; a binding with no cloud row is hidden and
-  logged once (`hiddenBindingIds`). Without a cloud list (fixtures, direct
+  logged once (`hiddenBindingIds`). The Dev selection resolves against the
+  same list (`selectableDevProjects`): a hidden binding is never selected or
+  recovered to, and a listed project with no binding is selectable with no
+  sessions, so picking any project the sidebar shows opens it. Without a cloud list (fixtures, direct
   integrations) the bindings render in projection order with their host
   names. The sidebar offers no reorder affordance. A bound project's source
   is the projection's `source` as given (`local_repo`, `remote_only`,
@@ -4869,7 +4872,23 @@ reported by the close: when the runtime instance was ended
 (`dev.terminal.terminate`) the view says the terminal was closed and no longer
 uses memory (`terminal-freed`); when the renderer-only close left the instance
 running (no `dev.terminal.manage`) it says so (`terminal-kept`). New terminal
-starts a fresh instance for the selected session.
+starts a fresh instance for the selected session. A create the runtime refuses
+is shown as an error toast carrying the runtime's reason, never only announced.
+`dev.terminal.create` and a harness launch refuse a worktree whose root no
+longer exists on disk with `not_found` ("Project folder is missing: <path>")
+before Core is asked to spawn there.
+
+A terminal pane is renamed by double-clicking its title or with Rename pane in
+the title's context menu. The name is the leaf's optional `title` in the
+device-local layout (at most 80 characters; an empty name gives back
+"Terminal"). Session tabs and session rows rename their session (or worktree
+title) the same way: double-click, or Rename in their context menu.
+
+New session (the project's "+", the tab strip's "+", the empty center's
+action) opens the created session as a terminal running the default harness,
+whatever the Session UI default is. Opening a project that has a repository
+and no live session (picking it, or adding it through any Add project entry)
+starts that first session the same way.
 
 #### Shell choice
 
@@ -6194,7 +6213,10 @@ worktree only: a worktree that is missing, archived or not `ready` yet leaves
 the pane in its not-ready state and re-checks on a capped backoff — it never
 falls back to another ready worktree, because every later stage, commit,
 create or delete would land there. Only a pane with no selected worktree takes
-the first ready one. Resolution pages `dev.worktree.list` (bounded) and checks
+the first ready one. The desktop's `dev.worktree.list` reports a record that is
+still `ready` but whose root folder no longer exists on disk as
+`recovery_required` (the stored record is unchanged), so no pane binds to a
+deleted root. Resolution pages `dev.worktree.list` (bounded) and checks
 each item's shape rather than casting the reply. Every renderer read is
 latest-wins: a context load, status read, history read or diff read that a
 newer one superseded publishes nothing. Push invalidations are coalesced for

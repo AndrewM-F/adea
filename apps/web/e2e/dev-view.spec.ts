@@ -1040,7 +1040,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect
     .poll(async () => {
       const width = (await rightUtilities.boundingBox())?.width ?? 0
-      return width >= 240 && width <= 480
+      return width >= 240 && width <= 486
     })
     .toBe(true)
   const rightBorderHandle = page.getByRole('separator', { name: 'Resize right utility pane' })
@@ -1067,7 +1067,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   })
   expect(
     savedLayout.value.utility.find((item: { pane: string }) => item.pane === 'browser').size
-  ).toBe(480)
+  ).toBe(486)
   await page.evaluate((key) => {
     const value = JSON.parse(localStorage.getItem(key) ?? '{}')
     value.utility = value.utility.map((item: { pane: string }) =>
@@ -1166,7 +1166,7 @@ test('the right utility pane resizes freely past its old 600px cap', async ({ pa
   await openDevView(page, '/?view=dev&devE2e=preserved')
   await devSidebarControl(page, 'Expand utility sidebar').click()
   await expect(rightUtilities).toBeVisible()
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(480)
+  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(486)
 
   const separator = page.getByRole('separator', { name: 'Resize right utility pane' })
   const bounds = await separator.boundingBox()

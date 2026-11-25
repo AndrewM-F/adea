@@ -80,7 +80,7 @@ export async function createSessionTerminal(options: {
   shellProfileId?: string
 }): Promise<
   | Readonly<{ status: 'ready'; terminal: TerminalRecord }>
-  | Readonly<{ status: 'unavailable'; reason: DevErrorCode }>
+  | Readonly<{ status: 'unavailable'; reason: DevErrorCode; message?: string }>
 > {
   const command = buildDevCommandFromMetadata(devOperationMetadataFor_dev_terminal_create, {
     scope: options.scope,
@@ -96,7 +96,12 @@ export async function createSessionTerminal(options: {
   })
   try {
     const reply = await options.execute(command)
-    if (!reply.ok) return { status: 'unavailable', reason: 'unavailable' }
+    // The runtime's own reason ("Project folder is missing: <path>") is kept, so the refusal shown
+    // to the person says what to fix instead of a generic "could not open".
+    if (!reply.ok)
+      return reply.error.message
+        ? { status: 'unavailable', reason: reply.error.code, message: reply.error.message }
+        : { status: 'unavailable', reason: reply.error.code }
     const terminal = reply.value as TerminalRecord
     if (
       !terminal ||
@@ -106,14 +111,16 @@ export async function createSessionTerminal(options: {
     )
       return { status: 'unavailable', reason: 'incompatible' }
     return { status: 'ready', terminal }
-  } catch {
-    return { status: 'unavailable', reason: 'unavailable' }
+  } catch (error) {
+    return error instanceof Error && error.message
+      ? { status: 'unavailable', reason: 'unavailable', message: error.message }
+      : { status: 'unavailable', reason: 'unavailable' }
   }
 }
 
 export type OpenedTerminalOutcome =
   | Readonly<{ status: 'attached'; terminal: TerminalRecord }>
-  | Readonly<{ status: 'unavailable'; reason: DevErrorCode }>
+  | Readonly<{ status: 'unavailable'; reason: DevErrorCode; message?: string }>
   /** The context changed while the create was in flight; the new terminal was ended. */
   | Readonly<{ status: 'discarded' }>
   /** The context changed and the new terminal could not be ended; it is still running. */
@@ -167,13 +174,28 @@ export type OpenTerminalOptions = {
   attach: (terminal: TerminalRecord) => void
 }
 
+/** What a New terminal ended with: `ok` false is a failure the person must see, not only hear. */
+export type OpenTerminalResult = Readonly<{ ok: boolean; message: string }>
+
+/** The sentence for an outcome; a refusal carries the runtime's own reason when it gave one. */
+export function openTerminalResult(outcome: OpenedTerminalOutcome): OpenTerminalResult {
+  if (outcome.status === 'unavailable')
+    return {
+      ok: false,
+      message: outcome.message
+        ? `The runtime could not open a new terminal: ${outcome.message}`
+        : OUTCOME_MESSAGES.unavailable,
+    }
+  return { ok: outcome.status !== 'orphaned', message: OUTCOME_MESSAGES[outcome.status] }
+}
+
 /**
  * Start a terminal for one session worktree and hand it to `attach` only while
  * `canAttach` still holds. `shellProfileId` picks a shell; `'device-default'`
  * uses the device default while the host still advertises it. Resolves the
- * announcement for the outcome.
+ * outcome's sentence and whether it opened.
  */
-export async function openTerminal(options: OpenTerminalOptions): Promise<string> {
+export async function openTerminal(options: OpenTerminalOptions): Promise<OpenTerminalResult> {
   const { execute, scope, runtimeSessionId, worktreeId } = options
   const shellProfileId =
     options.shellProfileId === 'device-default'
@@ -204,5 +226,5 @@ export async function openTerminal(options: OpenTerminalOptions): Promise<string
         terminalId: terminal.id,
       }),
   })
-  return OUTCOME_MESSAGES[outcome.status]
+  return openTerminalResult(outcome)
 }

@@ -26,6 +26,7 @@ import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { rankSelectableModels } from './lead-model-ranking'
 import { projectSelectableModels } from './lead-model-state'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
+import { ModelSetupLine, useModelSetup } from './model-setup'
 import {
   modelChoiceId,
   NEW_CONVERSATION_DRAFT,
@@ -103,6 +104,12 @@ export function NewConversationSurface(props: {
       readCostLatencyPreference()
     )
   )
+  // Why the lead has no model (the Pi host is down, no provider key yet), with its one-click fix.
+  const setup = useModelSetup(props.client, () => props.workspaceId)
+  const setupFooter = () => {
+    const action = isLead() ? setup.block()?.action : undefined
+    return action ? { label: action.label, onSelect: () => void setup.run(action.kind) } : undefined
+  }
   const modelOptions = createMemo<ModelOption[]>(() => [
     {
       id: DEFAULT_MODEL,
@@ -116,6 +123,16 @@ export function NewConversationSurface(props: {
       provider: model.provider,
       description: model.accountRef,
     })),
+    ...(setup.block()
+      ? [
+          {
+            id: `setup:${setup.block()!.kind}`,
+            label: setup.block()!.text,
+            provider: 'Setup',
+            disabledReason: setup.block()!.text,
+          },
+        ]
+      : []),
   ])
   const chosenModel = createMemo(() =>
     models().find((model) => modelChoiceId(model.choice) === leadChoice())
@@ -223,6 +240,7 @@ export function NewConversationSurface(props: {
                   label="Lead model"
                   models={modelOptions()}
                   value={leadChoice()}
+                  footer={setupFooter()}
                   onChange={setLeadChoice}
                 />
               </Show>
@@ -300,6 +318,9 @@ export function NewConversationSurface(props: {
             </>
           }
         />
+        <Show when={isLead()}>
+          <ModelSetupLine setup={setup} />
+        </Show>
         <Suggestions
           class="justify-center"
           label="Suggested prompts"

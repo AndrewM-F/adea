@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   createBunWebViewLaneEngine,
+  LANE_RENDER_SCALE,
+  screencastBounds,
   type BrowserWebView,
   type BrowserWebViewFactory,
 } from '../shell/src/dev-runtime/browser/engine'
@@ -120,10 +122,15 @@ class FakeWebView implements BrowserWebView {
   }
 
   async resize(_width: number, _height: number): Promise<void> {}
-  async click(_x: number, _y: number): Promise<void> {}
+  readonly inputs: unknown[][] = []
+  async click(x: number, y: number): Promise<void> {
+    this.inputs.push(['click', x, y])
+  }
   async type(_text: string): Promise<void> {}
   async press(_key: string): Promise<void> {}
-  async scroll(_dx: number, _dy: number): Promise<void> {}
+  async scroll(dx: number, dy: number): Promise<void> {
+    this.inputs.push(['scroll', dx, dy])
+  }
   close(): void {}
 
   /** A document request the page starts itself, as a link click or form submit does. */
@@ -613,6 +620,108 @@ describe('live Bun WebView/CDP browser engine', () => {
     expect(views[0]!.cdpCalls.at(-1)).toEqual({
       method: 'Fetch.failRequest',
       params: { requestId: 'page-1', errorReason: 'Aborted' },
+    })
+  })
+})
+
+describe('browser engine rendering and input', () => {
+  function streamSession(
+    browserLane: BrowserLaneRecord,
+    direction: 'read' | 'write',
+    frames: DevStreamFrame[]
+  ) {
+    return {
+      grant: {
+        direction,
+        maxFrameBytes: direction === 'read' ? 8 * 1024 * 1024 : 65_536,
+        resource: { id: browserLane.id, generation: browserLane.generation },
+      },
+      send: (frame: DevStreamFrame) => frames.push(frame),
+      close: () => {},
+      onFrame: undefined as ((frame: DevStreamFrame) => void) | undefined,
+      onClose: undefined as (() => void) | undefined,
+    }
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  test('Chrome renders at the Retina scale and the screencast keeps its device pixels', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    expect(LANE_RENDER_SCALE).toBe(2)
+    expect(views[0]?.options.backend.argv).toContain('--force-device-scale-factor=2')
+    engine.attachStream(streamSession(browserLane, 'read', []))
+    await tick()
+    const start = views[0]?.cdpCalls.find((call) => call.method === 'Page.startScreencast')
+    expect(start?.params).toMatchObject({
+      format: 'jpeg',
+      maxWidth: browserLane.viewport.width * 2,
+      maxHeight: browserLane.viewport.height * 2,
+    })
+
+    await engine.applyViewport?.(browserLane, {
+      width: 900,
+      height: 600,
+      deviceScaleFactor: 2,
+      mobile: false,
+    })
+    expect(views[0]?.cdpCalls).toContainEqual({
+      method: 'Emulation.setDeviceMetricsOverride',
+      params: { width: 900, height: 600, deviceScaleFactor: 2, mobile: false },
+    })
+    const restarted = views[0]?.cdpCalls.filter((call) => call.method === 'Page.startScreencast')
+    expect(restarted?.at(-1)?.params).toMatchObject({ maxWidth: 1800, maxHeight: 1200 })
+  })
+
+  test('screencast bounds are device pixels within the 4096 limit', () => {
+    expect(screencastBounds({ width: 1280, height: 720 })).toEqual({
+      maxWidth: 2560,
+      maxHeight: 1440,
+    })
+    expect(screencastBounds({ width: 3000, height: 2100 })).toEqual({
+      maxWidth: 4096,
+      maxHeight: 4096,
+    })
+  })
+
+  test('the input stream takes input in order and is sent no frames', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    const readFrames: DevStreamFrame[] = []
+    const writeFrames: DevStreamFrame[] = []
+    const write = streamSession(browserLane, 'write', writeFrames)
+    engine.attachStream(write)
+    await tick()
+    expect(views[0]?.cdpCalls.some((call) => call.method === 'Page.startScreencast')).toBe(false)
+    engine.attachStream(streamSession(browserLane, 'read', readFrames))
+    await tick()
+    views[0]?.screencast([0xff, 0xd8, 1])
+    await tick()
+    expect(readFrames.some((frame) => frame.type === 'video')).toBe(true)
+    expect(writeFrames).toEqual([])
+
+    const send = (value: Record<string, unknown>, sequence: string) =>
+      write.onFrame?.({
+        type: 'input',
+        sequence,
+        generation: browserLane.generation,
+        bytes: encodeCbor(value),
+      })
+    send({ kind: 'click', x: 40, y: 50 }, '0')
+    send({ kind: 'scroll', dx: 0, dy: 120, x: 40, y: 50 }, '20')
+    send({ kind: 'scroll', dx: 0, dy: -30 }, '50')
+    await tick()
+    await tick()
+    expect(views[0]?.inputs).toEqual([
+      ['click', 40, 50],
+      ['scroll', 0, -30],
+    ])
+    expect(views[0]?.cdpCalls).toContainEqual({
+      method: 'Input.dispatchMouseEvent',
+      params: { type: 'mouseWheel', x: 40, y: 50, deltaX: 0, deltaY: 120 },
     })
   })
 })

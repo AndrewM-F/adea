@@ -45,6 +45,21 @@ export {
 } from '@adea-ai/ui/components/layout/split-layout/model'
 
 export type DevLayoutState = SplitLayoutState<PaneLeaf>
+
+/** The longest name a pane keeps. */
+export const PANE_TITLE_MAX_LENGTH = 80
+
+/** The pane's name: the one the person gave it, else its kind. */
+export function paneTitle(leaf: PaneLeaf): string {
+  return leaf.title ?? (leaf.pane === 'terminal' ? 'Terminal' : 'Editor')
+}
+
+/** The leaf renamed to `title`; a blank title gives the pane back its kind's name. */
+export function withPaneTitle(leaf: PaneLeaf, title: string): PaneLeaf {
+  const { title: _previous, ...rest } = leaf
+  const name = title.trim().slice(0, PANE_TITLE_MAX_LENGTH)
+  return name ? { ...rest, title: name } : rest
+}
 export type BalancedSplitPaneInput = SharedBalancedSplitPaneInput<PaneLeaf>
 
 /**

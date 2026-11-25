@@ -17,13 +17,13 @@ import { createSignal, onCleanup } from 'solid-js'
 export { TerminalAppearanceRows } from './terminal-settings'
 
 const SESSION_LAYOUT_OPTIONS = [
-  { value: 'vertical', label: 'Vertical' },
   { value: 'horizontal', label: 'Horizontal' },
+  { value: 'vertical', label: 'Vertical' },
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
 
 /**
- * The app's rows closing Appearance › Global. Tabs: Vertical lists each project's sessions under
- * it in the Dev sidebar; Horizontal lists projects only and shows sessions as tabs.
+ * The app's rows closing Appearance › Global. Tabs: Horizontal (the default) lists projects only
+ * in the Dev sidebar and shows sessions as tabs; Vertical lists each project's sessions under it.
  */
 export function GlobalAppearanceRows() {
   return (

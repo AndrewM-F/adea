@@ -6,6 +6,7 @@ import {
   controlPlaneMutationOptions,
   controlPlaneQueryKeys,
   controlPlaneQueryOptions,
+  PI_HOST_STARTING_POLL_MS,
 } from '../../src/control-plane'
 
 function recordingClient() {
@@ -47,6 +48,15 @@ describe('control plane query contracts', () => {
     expect(controlPlaneQueryOptions.providerKeys(api, 'w', false).enabled).toBe(false)
     // A refusal (unconfigured deployment, missing route) is a state, not a retry loop.
     expect(controlPlaneQueryOptions.providerKeys(api, 'w').retry).toBe(false)
+    // Except while the machine's Pi host says it is starting: then it is read again shortly.
+    const poll = controlPlaneQueryOptions.providerKeys(api, 'w').refetchInterval
+    expect(
+      poll({ state: { error: { code: 'pi_device_unavailable', reason: 'host_starting' } } })
+    ).toBe(PI_HOST_STARTING_POLL_MS)
+    expect(poll({ state: { error: { code: 'pi_device_unavailable', reason: 'idle' } } })).toBe(
+      false
+    )
+    expect(poll({ state: { error: null } })).toBe(false)
     await controlPlaneQueryOptions.providerKeys(api, 'w').queryFn()
     expect(calls).toEqual([['connections', 'w']])
   })

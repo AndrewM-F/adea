@@ -153,6 +153,24 @@ export function findLegacyPiHostCandidates(
   return listStoreHolders(input, store)
 }
 
+/**
+ * lsof's stderr without its warnings: a `lsof: WARNING:` line and its "Output information may be
+ * incomplete." follow-up (even with -w, some builds still print them) are about another file system, never about the file asked for. Anything else stays a
+ * diagnostic that makes the listing unavailable.
+ */
+export function lsofDiagnostics(stderr: string | undefined): string {
+  return (stderr ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !line.startsWith('lsof: WARNING:') &&
+        !/^Output information may be incomplete\.?$/.test(line)
+    )
+    .join('\n')
+}
+
 async function listStoreHolders(
   input: InspectionInput,
   store: string
@@ -164,8 +182,11 @@ async function listStoreHolders(
 
   let holders: number[]
   try {
-    const result = await command(['lsof', '-n', '-P', '-F', 'p', '--', store])
-    const stderr = result.stderr?.trim() ?? ''
+    // -w: lsof's warnings about file systems it cannot stat (a macOS CoreDevice DeviceFS mount,
+    // an unreachable network volume) say nothing about this store; they used to make every
+    // listing "failed", so the host never started.
+    const result = await command(['lsof', '-w', '-n', '-P', '-F', 'p', '--', store])
+    const stderr = lsofDiagnostics(result.stderr)
     // lsof reports a genuinely empty file listing as exit 1 with no diagnostics. Any diagnostic,
     // other exit code, or malformed output makes the snapshot unavailable rather than clear.
     if (result.code === 1 && result.stdout === '' && !stderr) return { status: 'clear' }
@@ -210,6 +231,7 @@ async function listStoreHolders(
     try {
       const listen = await command([
         'lsof',
+        '-w',
         '-n',
         '-P',
         '-a',
@@ -220,7 +242,7 @@ async function listStoreHolders(
         '-F',
         'n',
       ])
-      if (listen.stderr?.trim()) {
+      if (lsofDiagnostics(listen.stderr)) {
         found.push({ pid, relation: 'unknown', ports: [] })
       } else if (listen.code === 0) {
         found.push({ pid, relation: 'orphan', ports: parseLoopbackPorts(listen.stdout) })

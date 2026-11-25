@@ -151,6 +151,15 @@
   object-fit: fill;
 }
 
+/*
+ * Free size: the canvas holds device pixels, so it is sized to the page's CSS size and shrinks to
+ * the pane, letterboxed.
+ */
+.dev-browser__viewport:not([data-fit]) .dev-browser__page {
+  width: var(--page-width, auto);
+  height: var(--page-height, auto);
+}
+
 /* Free size at a fixed zoom: the page is drawn at its own size and the pane scrolls around it. */
 .dev-browser__viewport[data-zoomed] {
   overflow: auto;

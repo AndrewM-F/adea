@@ -8,6 +8,7 @@ import {
   terminalYieldsChord,
 } from '../src/keyboard'
 import type { DevShortcutActions } from '../src/keyboard'
+import { setDevSessionLayout } from '../src/layout/session-layout'
 
 function keyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
   const event = new Event('keydown', { cancelable: true })
@@ -343,7 +344,13 @@ describe('Dev tab chords', () => {
   })
 
   test('the terminal keeps the tab keys while tabs are off', () => {
-    expect(isDevChordInTerminal({ key: '2', metaKey: true }, true)).toBe(false)
-    expect(isDevChordInTerminal({ key: 't', metaKey: true }, true)).toBe(true)
+    // Tabs are on by default (the horizontal layout); the vertical layout turns them off.
+    setDevSessionLayout('vertical')
+    try {
+      expect(isDevChordInTerminal({ key: '2', metaKey: true }, true)).toBe(false)
+      expect(isDevChordInTerminal({ key: 't', metaKey: true }, true)).toBe(true)
+    } finally {
+      setDevSessionLayout('horizontal')
+    }
   })
 })

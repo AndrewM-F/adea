@@ -1,0 +1,56 @@
+// Why this machine's Pi host is not serving, read from the desktop's refusal. Kept apart from the
+// Providers settings model so the Lead chat's model menu can say it without pulling that pane in.
+
+type ErrorLike = Readonly<{ code?: unknown; status?: unknown; reason?: unknown }>
+
+export function errorFields(error: unknown): ErrorLike {
+  return typeof error === 'object' && error !== null ? (error as ErrorLike) : {}
+}
+
+/**
+ * Why this machine's Pi host is not serving, by the status the desktop names (`PiDeviceStatus`).
+ * The keys live in its vault, so they cannot be listed or changed until it serves. `start` is
+ * whether the Start button can help; the reasons without it need the person or a new build.
+ */
+const PI_HOST_REASONS: Readonly<Record<string, Readonly<{ text: string; start: boolean }>>> = {
+  host_starting: { text: 'Pi host is starting.', start: false },
+  no_bundle: { text: 'This build has no Pi host, so keys cannot be stored here.', start: false },
+  host_owner_record_malformed: {
+    text: "Pi host's data is damaged and needs repair before it can start.",
+    start: false,
+  },
+  insecure_cloud: { text: 'Pi host will not connect to an insecure server.', start: false },
+  credential_store_unavailable: {
+    text: "Pi host can't open the Keychain. Unlock it, then start the host.",
+    start: true,
+  },
+  pairing_update_required: { text: 'Update ADEA to start the Pi host.', start: false },
+  host_other_workspace: { text: 'Pi host is serving another workspace.', start: true },
+}
+
+const PI_HOST_STOPPED = Object.freeze({ text: "Pi host isn't running.", start: true })
+
+/** The host's refusal, or undefined when the error is not one. */
+export function piHostReason(
+  error: unknown
+): Readonly<{ text: string; start: boolean }> | undefined {
+  const { code, reason } = errorFields(error)
+  if (code !== 'pi_device_unavailable') return undefined
+  return (typeof reason === 'string' ? PI_HOST_REASONS[reason] : undefined) ?? PI_HOST_STOPPED
+}
+
+/** True when the Pi host is not serving and Start can help. */
+export function piHostStartable(error: unknown): boolean {
+  return piHostReason(error)?.start === true
+}
+
+/** Why the Pi host is not serving, in words, or undefined when the error is not the host's. */
+export function piHostDownText(error: unknown): string | undefined {
+  return piHostReason(error)?.text
+}
+
+/** True while the host is on its way up: worth asking again shortly rather than offering Start. */
+export function piHostStarting(error: unknown): boolean {
+  const { code, reason } = errorFields(error)
+  return code === 'pi_device_unavailable' && reason === 'host_starting'
+}

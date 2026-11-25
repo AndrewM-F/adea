@@ -8,6 +8,7 @@
  * authority-scoped Adea preferences and unread-value retention.
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
+import { SIDEBAR_DEFAULT_WIDTH } from '@adea-ai/workspace-nav/sidebar-width'
 import type {
   DevLayoutPreferencesV1,
   DevLayoutPreferencesV2,
@@ -24,6 +25,7 @@ import {
   MIN_SPLIT_RATIO,
   listLeaves,
 } from '@adea-ai/ui/components/layout/split-layout/tree'
+import { PANE_TITLE_MAX_LENGTH } from './operations'
 export { layoutStorageKey, layoutStorageKeyV2 } from './storage-keys'
 
 export type LayoutDecodeResult =
@@ -47,8 +49,8 @@ const canonicalUtilitySides: Readonly<Record<DevUtilityPane, 'left' | 'right'>> 
 }
 /** Left panes (files/source control) open at their narrowest step, 240. */
 const defaultLeftUtilitySize = 240
-/** Right panes (browser/devices/agents/history) open at twice the files sidebar; the layout clamps them. */
-const defaultRightUtilitySize = defaultLeftUtilitySize * 2
+/** Right panes (browser/devices/agents/history) open at twice the projects sidebar; the layout clamps them. */
+const defaultRightUtilitySize = SIDEBAR_DEFAULT_WIDTH * 2
 /**
  * Earlier defaults that builds wrote into stored documents on first run, so a
  * stored width equal to one is indistinguishable from "never resized". Decode
@@ -57,12 +59,13 @@ const defaultRightUtilitySize = defaultLeftUtilitySize * 2
  * alone) stays verbatim. Tolerant by design: a person who deliberately snapped
  * to an old default also resolves to the new one, because the two states
  * cannot be told apart on disk.
- * - right 512: the v0.83.0 default; right 336: the default before it became twice the files width.
+ * - right 480: twice the old 240px sidebar; right 512: the v0.83.0 default; right 336: the default
+ *   before it became twice the files width.
  * - left 336, then 288: the defaults before the files sidebar opened at its narrowest step.
  */
 const legacyDefaultUtilitySize: Readonly<Record<'left' | 'right', readonly number[]>> = {
   left: [336, 288],
-  right: [512, 336],
+  right: [480, 512, 336],
 }
 const currentDefaultUtilitySize = {
   left: defaultLeftUtilitySize,
@@ -152,9 +155,16 @@ function decodeNode(
   if (typeof value.id !== 'string' || !value.id || ids.has(value.id)) return false
   ids.add(value.id)
   if (value.kind === 'leaf') {
-    if (!exactKeys(value, ['kind', 'id', 'pane'], ['resourceId'])) return false
+    if (!exactKeys(value, ['kind', 'id', 'pane'], ['resourceId', 'title'])) return false
     if (value.pane !== 'terminal' && value.pane !== 'editor') return false
     if (value.resourceId !== undefined && typeof value.resourceId !== 'string') return false
+    if (
+      value.title !== undefined &&
+      (typeof value.title !== 'string' ||
+        value.title.length === 0 ||
+        value.title.length > PANE_TITLE_MAX_LENGTH)
+    )
+      return false
     leaves.count += 1
     return leaves.count <= MAX_LAYOUT_LEAVES
   }

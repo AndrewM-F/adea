@@ -148,10 +148,12 @@ export function redactRemoteUrl(remote: string): RedactedRemote {
       displayUrl = ''
     }
   }
+  // The provider is read from the host name alone: `ssh://git@gitlab.com:22/…` is GitLab too.
+  const hostname = host.replace(/:\d+$/, '')
   const provider =
-    host === 'github.com' || host.endsWith('.github.com')
+    hostname === 'github.com' || hostname.endsWith('.github.com')
       ? 'github'
-      : host === 'gitlab.com' || host.endsWith('.gitlab.com')
+      : hostname === 'gitlab.com' || hostname.endsWith('.gitlab.com')
         ? 'gitlab'
         : 'other'
   return { provider, host, ownerPath, displayUrl }

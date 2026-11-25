@@ -4,7 +4,11 @@
  * repository lives in one, so `adea-ai/ade/adea` and `adea-ai/ade/cortana`
  * share the `adea-ai/ade` group), each marked with its provider, and the
  * repositories that live there underneath: the Adea projects first, then the
- * account's other repositories (listed by the provider, not cloned yet).
+ * account's other repositories: the ones already cloned on this device
+ * (found on disk, not imported into ADEA yet) above the ones not cloned.
+ * A repository counts as cloned when any remote of a registered checkout
+ * or a checkout on disk names it, so a GitLab origin with a GitHub mirror
+ * never lists the mirror as a second, uncloned repository.
  * Projects without a GitHub or GitLab repository are not source control
  * destinations and are left out; projects whose repository bindings have no
  * registry record (imported but never adopted) are counted separately so the
@@ -13,6 +17,7 @@
  */
 import type { GitHubCheckRollupState } from '@adea-ai/types/dev-runtime'
 
+import { remoteKey, type LocalClone } from './local-clones'
 import { providerLabel, type ScmProvider } from './types'
 
 export type ProjectFact = Readonly<{
@@ -29,6 +34,10 @@ export type RepoFact = Readonly<{
   ownerPath: string
   /** The display URL; its last segment names the repository. */
   displayUrl: string
+  /** The checkout's folder on this device, when it has one. */
+  canonicalRoot?: string
+  /** The checkout was missing on disk at the runtime's last refresh. */
+  unavailable?: boolean
 }>
 
 /** An account repository the provider lists that no Adea project binds. */
@@ -48,6 +57,11 @@ export type TreeProject = Readonly<{
    * empty), so it shows no pull requests or CI until it is cloned.
    */
   remote?: Readonly<{ nameWithOwner: string }>
+  /**
+   * A repository not imported into ADEA that is already cloned on this device, at `path`: it
+   * lists with the cloned rows, and opening it adds that checkout instead of cloning again.
+   */
+  local?: Readonly<{ path: string }>
   projectId: string
   repoId: string
   owner: string
@@ -145,9 +159,32 @@ export function buildTree(
   /** The signed-in login on each provider. */
   viewers: Readonly<Partial<Record<ScmProvider, string>>>,
   /** The account repositories each provider lists; cloned ones are skipped. */
-  remotes: readonly RemoteRepoFact[] = []
+  remotes: readonly RemoteRepoFact[] = [],
+  /** Checkouts found on this device, with every remote they configure. */
+  localClones: readonly LocalClone[] = []
 ): SourceControlTree {
   const repoById = new Map(repos.map((repo) => [repo.id, repo]))
+  const keyOf = (repo: RepoFact) => remoteKey(repo.host, repoPathOf(repo.displayUrl))
+  // What counts as cloned: every registered checkout that is still on disk, by its origin and by
+  // every other remote its folder configures (a mirror), so no repository lists twice.
+  const live = repos.filter((repo) => !repo.unavailable)
+  const registeredRoots = new Set(
+    live.flatMap((repo) => (repo.canonicalRoot ? [repo.canonicalRoot.toLowerCase()] : []))
+  )
+  const cloned = new Set(live.map(keyOf))
+  const registeredAnywhere = new Set(repos.map(keyOf))
+  const onDisk: LocalClone[] = []
+  for (const clone of localClones) {
+    if (registeredRoots.has(clone.path.toLowerCase()))
+      for (const remote of clone.remotes) cloned.add(remoteKey(remote.host, remote.ownerPath))
+    else onDisk.push(clone)
+  }
+  const cloneByKey = new Map<string, LocalClone>()
+  for (const clone of onDisk)
+    for (const remote of clone.remotes) {
+      const key = remoteKey(remote.host, remote.ownerPath)
+      if (!cloned.has(key) && !cloneByKey.has(key)) cloneByKey.set(key, clone)
+    }
   const owners = new Map<
     string,
     { owner: string; host: string; provider: ScmProvider; projects: TreeProject[] }
@@ -170,7 +207,11 @@ export function buildTree(
     }
     const hosted = bound.filter(
       (repo): repo is RepoFact & { provider: ScmProvider } =>
-        repo !== undefined && (repo.provider === 'github' || repo.provider === 'gitlab')
+        repo !== undefined &&
+        (repo.provider === 'github' || repo.provider === 'gitlab') &&
+        // A checkout gone from disk (a deleted temporary folder) is dropped when a live
+        // checkout or clone stands for the same repository.
+        !(repo.unavailable && (cloned.has(keyOf(repo)) || cloneByKey.has(keyOf(repo))))
     )
     if (hosted.length === 0) {
       skipped += 1
@@ -220,26 +261,27 @@ export function buildTree(
     }
   }
   // The account's other repositories join their namespace's group, after
-  // the cloned ones; a repository any project binds is never listed twice.
-  const cloned = new Set(
-    repos.map((repo) =>
-      `${repo.provider}:${repo.host}/${repoPathOf(repo.displayUrl)}`.toLowerCase()
-    )
-  )
+  // the cloned ones; a repository any project binds is never listed twice,
+  // and a checkout on disk stands for one listed repository only (its first
+  // listed remote), so its mirror on the other provider is not listed again.
   const remoteRows = new Map<string, TreeProject[]>()
-  for (const remote of remotes) {
-    if (isOpenMembershipRepository(remote)) continue
-    const path = remote.nameWithOwner.replace(/\/+$/, '')
-    if (cloned.has(`${remote.provider}:${remote.host}/${path}`.toLowerCase())) continue
+  const usedClones = new Set<LocalClone>()
+  const addRemoteRow = (remote: RemoteRepoFact, clone: LocalClone | undefined) => {
+    const path = remote.nameWithOwner
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/, '')
     const namespace = namespaceOf(path)
-    if (namespace === path) continue
+    if (namespace === path) return
     const key = groupKey(remote.provider, remote.host, namespace)
     const repoId = remoteRepoId(remote.provider, remote.host, path)
     const rows = remoteRows.get(key) ?? []
-    if (rows.some((row) => row.repoId === repoId)) continue
+    if (rows.some((row) => row.repoId === repoId)) return
+    if (clone) usedClones.add(clone)
     rows.push({
       key: repoId,
       remote: { nameWithOwner: path },
+      ...(clone ? { local: { path: clone.path } } : {}),
       projectId: '',
       repoId,
       owner: namespace,
@@ -259,6 +301,46 @@ export function buildTree(
         projects: [],
       })
   }
+  const listed = new Set(remotes.map((remote) => remoteKey(remote.host, remote.nameWithOwner)))
+  // The one listed repository each checkout stands for: its first listed remote in config
+  // order (origin, as cloned, comes first), so a GitLab origin wins over its GitHub mirror.
+  const standsFor = new Map<LocalClone, string>()
+  for (const clone of onDisk) {
+    const first = clone.remotes
+      .map((remote) => remoteKey(remote.host, remote.ownerPath))
+      .find((key) => listed.has(key))
+    if (first) standsFor.set(clone, first)
+  }
+  for (const remote of remotes) {
+    if (isOpenMembershipRepository(remote)) continue
+    const key = remoteKey(remote.host, remote.nameWithOwner)
+    if (cloned.has(key)) continue
+    const clone = cloneByKey.get(key)
+    // A registered checkout gone from disk still binds its repository unless a clone stands in.
+    if (!clone && registeredAnywhere.has(key)) continue
+    // The mirror of a checkout that already stands for another listed repository.
+    if (clone && standsFor.get(clone) !== key) continue
+    addRemoteRow(remote, clone)
+  }
+  // A checkout on disk the providers did not list (a provider not signed in, or past the
+  // listing's bound) still lists, under its first GitHub or GitLab remote.
+  for (const clone of onDisk) {
+    if (usedClones.has(clone)) continue
+    const remote = clone.remotes.find(
+      (candidate) =>
+        (candidate.provider === 'github' || candidate.provider === 'gitlab') &&
+        !cloned.has(remoteKey(candidate.host, candidate.ownerPath)) &&
+        !listed.has(remoteKey(candidate.host, candidate.ownerPath))
+    )
+    if (!remote || (remote.provider !== 'github' && remote.provider !== 'gitlab')) continue
+    const fact: RemoteRepoFact = {
+      provider: remote.provider,
+      host: remote.host.toLowerCase().replace(/:\d+$/, ''),
+      nameWithOwner: remote.ownerPath,
+    }
+    if (isOpenMembershipRepository(fact)) continue
+    addRemoteRow(fact, clone)
+  }
   const isViewer = (owner: string, provider: ScmProvider) => {
     const viewer = viewers[provider]
     return Boolean(viewer && owner.toLowerCase() === viewer.toLowerCase())
@@ -273,14 +355,17 @@ export function buildTree(
       isViewer: isViewer(group.owner, group.provider),
       projects: [
         ...group.projects.toSorted((a, b) => a.name.localeCompare(b.name)),
-        ...(remoteRows.get(key) ?? []).toSorted((a, b) => a.name.localeCompare(b.name)),
+        ...(remoteRows.get(key) ?? []).toSorted(
+          (a, b) =>
+            Number(Boolean(b.local)) - Number(Boolean(a.local)) || a.name.localeCompare(b.name)
+        ),
       ],
     }))
     // Groups with Adea projects first, then organizations alphabetically;
     // the viewer's own account last.
     .toSorted((a, b) => {
-      const aCloned = a.projects.some((row) => !row.remote)
-      const bCloned = b.projects.some((row) => !row.remote)
+      const aCloned = a.projects.some((row) => !row.remote || row.local)
+      const bCloned = b.projects.some((row) => !row.remote || row.local)
       if (aCloned !== bCloned) return aCloned ? -1 : 1
       if (a.isViewer !== b.isViewer) return a.isViewer ? 1 : -1
       return a.owner.localeCompare(b.owner)

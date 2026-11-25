@@ -6,6 +6,7 @@ import type { DevStreamFrame, DevStreamGrant } from '@adea-ai/types/dev-runtime'
 import type { DevStreamTransport, DevStreamTransportSocket } from '../src/platform'
 import {
   connectBrowserViewportStream,
+  frameImageType,
   type ViewportState,
   type VideoFrame,
 } from '../src/browser/browser-viewport-stream'
@@ -120,5 +121,31 @@ describe('browser viewport stream', () => {
     h.stream.send({ kind: 'click', x: 1, y: 1 })
     expect(h.writer().socket.sent).toHaveLength(0)
     expect(h.states.at(-1)).toBe('live')
+  })
+
+  test('input frames carry byte offsets from the grant cursor, as the write grant requires', async () => {
+    const h = harness()
+    await h.settle()
+    h.stream.send({ kind: 'click', x: 1, y: 2 })
+    h.stream.send({ kind: 'scroll', dx: 0, dy: 40, x: 1, y: 2 })
+    h.stream.send({ kind: 'key', key: 'Enter' })
+    const sent = h.writer().socket.sent as { sequence: string; bytes: Uint8Array }[]
+    expect(sent).toHaveLength(3)
+    let offset = 0
+    for (const frame of sent) {
+      expect(frame.sequence).toBe(String(offset))
+      offset += frame.bytes.byteLength
+    }
+  })
+})
+
+describe('frame image type', () => {
+  test('is read from the frame bytes', () => {
+    expect(frameImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg')
+    expect(frameImageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))).toBe('image/png')
+    expect(
+      frameImageType(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]))
+    ).toBe('image/webp')
+    expect(frameImageType(new Uint8Array([1, 2, 3]))).toBeUndefined()
   })
 })

@@ -30,6 +30,7 @@ import {
   type SelectableModel,
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
+import { ModelSetupLine, useModelSetup } from './model-setup'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { ProviderMark } from './provider-mark'
 
@@ -89,6 +90,8 @@ function LeadTurnModelChoicesForClient(props: {
   payerOnly?: boolean
 }) {
   const { inventory, currentInventory, defaultModel } = useLeadModelInventory(props)
+  // Why no model can run (the Pi host is down, no provider key yet), named in the menu with its fix.
+  const setup = useModelSetup(props.client, () => props.workspaceId)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
   // pick, the workspace defaults and what is admitted do not change with it.
   const preference = readCostLatencyPreference()
@@ -189,7 +192,27 @@ function LeadTurnModelChoicesForClient(props: {
       provider: 'Not ready',
       disabledReason: model.reason,
     })),
+    ...setupRow(),
   ]
+  /** The menu's own line for a workspace with no model to run: why, as a row that cannot be picked. */
+  const setupRow = (): ModelOption[] => {
+    const block = setup.block()
+    return block
+      ? [
+          {
+            id: `setup:${block.kind}`,
+            label: block.text,
+            provider: 'Setup',
+            disabledReason: block.text,
+          },
+        ]
+      : []
+  }
+  /** Its fix, under the list: start the Pi host, or open Settings › Providers. */
+  const setupFooter = () => {
+    const action = setup.block()?.action
+    return action ? { label: action.label, onSelect: () => void setup.run(action.kind) } : undefined
+  }
   /** Provider names back to ids, so each row and trigger draws the provider's mark. */
   const providerIds = createMemo(
     () => new Map(models().map((model) => [providerName(model.provider), model.provider]))
@@ -225,6 +248,7 @@ function LeadTurnModelChoicesForClient(props: {
           models={modelOptions('lead')}
           value={props.choices.lead ? choiceId(props.choices.lead) : DEFAULT}
           searchThreshold={0}
+          footer={setupFooter()}
           onChange={(id) => pick('lead', id)}
           {...(!models().length && inventory.isFetching
             ? { disabledReason: 'Checking models…' }
@@ -347,6 +371,7 @@ function LeadTurnReadyLineForClient(props: {
   choices: LeadRequestedChoices
 }) {
   const { currentInventory, defaultModel } = useLeadModelInventory(props)
+  const setup = useModelSetup(props.client, () => props.workspaceId)
   const lead = () => {
     const chosen = props.choices.lead
     if (!chosen) return defaultModel('lead')
@@ -365,17 +390,26 @@ function LeadTurnReadyLineForClient(props: {
         : 'payer reviewed when you send'
     }`
   return (
-    <Show when={currentInventory()}>
-      <p
-        class="text-muted-foreground flex items-center gap-1.5 px-1 pt-1.5 text-xs"
-        data-lead-ready={ready() ? 'ready' : 'blocked'}
-      >
-        <span
-          aria-hidden="true"
-          class={`size-1.5 shrink-0 rounded-full ${ready() ? 'bg-success' : 'bg-warning'}`}
-        />
-        {line()}
-      </p>
+    <Show
+      when={!setup.block()}
+      fallback={
+        <div class="px-1 pt-1.5">
+          <ModelSetupLine setup={setup} />
+        </div>
+      }
+    >
+      <Show when={currentInventory()}>
+        <p
+          class="text-muted-foreground flex items-center gap-1.5 px-1 pt-1.5 text-xs"
+          data-lead-ready={ready() ? 'ready' : 'blocked'}
+        >
+          <span
+            aria-hidden="true"
+            class={`size-1.5 shrink-0 rounded-full ${ready() ? 'bg-success' : 'bg-warning'}`}
+          />
+          {line()}
+        </p>
+      </Show>
     </Show>
   )
 }

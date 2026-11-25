@@ -260,7 +260,10 @@ describe('provider keys stay on the machine', () => {
           h.context
         )
         expect(refused?.status).toBe(503)
-        expect((await refused!.json()).code).toBe('pi_device_unavailable')
+        const body = await refused!.json()
+        expect(body.code).toBe('pi_device_unavailable')
+        // A host that serves another workspace says so, rather than "not running".
+        if (running) expect(body.reason).toBe('host_other_workspace')
         expect(h.cloudCalls).toEqual([])
         expect(h.hostCalls).toEqual([])
       }

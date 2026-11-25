@@ -101,8 +101,8 @@ export type WorkspaceNavProps = {
    */
   projectLeading?: (project: NavProject, expanded: boolean) => JSX.Element | undefined
   /**
-   * Rows drawn like the Files tree's: 24px tall with regular-weight names in the interface font, so
-   * a project lines up with a folder in Files.
+   * Rows drawn like the Files tree's, with regular-weight names in the interface font, at the
+   * Agent view sidebar's 36px row height so both sidebars list their rows at one size.
    */
   fileRows?: boolean
   /**

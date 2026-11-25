@@ -68,8 +68,12 @@ export type NavLeafTreeProps = {
 
 const projectKey = (id: string) => `project:${id}`
 
-/** A Files-tree row's height, and the class its name takes there. */
-const FILE_ROW_CLASS = 'h-6 min-h-6'
+/**
+ * A file-style row's height: 36px, the height of an Agent view sidebar row (`SidebarNavItem`'s
+ * `py-2` around a `text-sm` line), so the Dev and Agent sidebars list their rows at one size.
+ * A min height, so a leaf with a second line still grows to fit it.
+ */
+const FILE_ROW_CLASS = 'min-h-9'
 
 /** A row's name: a label, or in Files-tree rows the plain truncated name a file row shows. */
 function RowName(props: { text: string; mono?: boolean; fileRows?: boolean }) {
@@ -248,7 +252,15 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       return
     }
     const item = rows().byId.get(id)
-    if (item?.expandable) expand(id, !item.expanded)
+    if (item?.expandable) {
+      expand(id, !item.expanded)
+      return
+    }
+    // A project with nothing to expand opens instead, so a click on it is never dead.
+    const project = id.startsWith('project:')
+      ? projectsById().get(id.slice('project:'.length))
+      : undefined
+    if (project) props.onSelectProject?.(project)
   }
 
   const leafRow = (leaf: NavLeaf, project: NavProject, placement: LeafPlacement): JSX.Element => {
@@ -352,6 +364,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             }
           )
         }
+        onDblClick={() => {
+          // Renamed like a tab: a double-click opens the row's Rename, when it has one.
+          if (menuItems().some((item) => item.id === 'rename' && !item.disabled))
+            props.onLeafMenuAction?.('rename', leaf, project)
+        }}
         onPointerEnter={() => props.onLeafIntent?.(leaf)}
         onPointerOver={actions.onPointerOver}
         onFocusIn={(event: FocusEvent) => {
@@ -400,6 +417,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       <ContextMenuTrigger
         class="contents"
         data-workspace-nav-menu=""
+        data-projects-only={props.projectsOnly ? '' : undefined}
         onContextMenu={(event: MouseEvent) => {
           const menu = pendingContextMenu
           pendingContextMenu = undefined

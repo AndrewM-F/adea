@@ -49,6 +49,9 @@ const worktreeId = '00000000-0000-4000-8000-0000000000b0'
 const runtimeSessionId = '00000000-0000-4000-8000-0000000000c0'
 
 const WORKTREE_ROOT = join(tmpdir(), 'adea-terminal-channel-worktree')
+/** A worktree whose record outlived its folder (a deleted /private/tmp root). */
+const MISSING_WORKTREE_ID = '00000000-0000-4000-8000-0000000000b2'
+const MISSING_WORKTREE_ROOT = join(tmpdir(), `adea-terminal-channel-gone-${randomUUID()}`)
 const dataDirs: string[] = []
 const cores: TestCore[] = []
 afterEach(async () => {
@@ -117,7 +120,8 @@ async function makeHarness(
     core: core.host,
     scope,
     runtimeRoot,
-    resolveWorktreeRoot: (id) => (id === worktreeId ? WORKTREE_ROOT : null),
+    resolveWorktreeRoot: (id) =>
+      id === worktreeId ? WORKTREE_ROOT : id === MISSING_WORKTREE_ID ? MISSING_WORKTREE_ROOT : null,
     now: options.now,
     scheduleHeartbeat: options.scheduleHeartbeat,
     shellDetection: shellsFor(shellPath),
@@ -470,6 +474,21 @@ describe('terminal runtime over the m10 gate', () => {
     )
     expect(foreign).toMatchObject({ ok: false, error: { code: 'workspace_unavailable' } })
     // Neither refusal left a process behind.
+    expect(harness.core.host.terminals().size).toBe(0)
+  })
+
+  test('create names a worktree folder that no longer exists instead of failing the shell', async () => {
+    const harness = await makeHarness()
+    const missing = await harness.execute('dev.terminal.create', {
+      runtimeSessionId,
+      worktreeId: MISSING_WORKTREE_ID,
+      cols: 80,
+      rows: 24,
+    })
+    expect(missing).toMatchObject({
+      ok: false,
+      error: { code: 'not_found', message: `Project folder is missing: ${MISSING_WORKTREE_ROOT}` },
+    })
     expect(harness.core.host.terminals().size).toBe(0)
   })
 

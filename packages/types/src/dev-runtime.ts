@@ -865,6 +865,8 @@ export type PaneLeaf = Readonly<{
   id: string
   pane: 'terminal' | 'editor'
   resourceId?: string
+  /** The name the person gave this pane; absent, the pane is named for its kind ("Terminal"). */
+  title?: string
 }>
 export type PaneSplit = Readonly<{
   kind: 'split'
@@ -1237,8 +1239,15 @@ export type RootBookmark = Readonly<{
 // Code's filesystem.browse): the directories directly under one host path, so
 // a person can type their way to a folder before authorizing it. Names only;
 // listing grants nothing, and the picked folder still goes through
-// `dev.project.authorizeRoot`.
-export type FilesystemBrowseEntry = Readonly<{ name: string; fullPath: string }>
+// `dev.project.authorizeRoot`. With `remotes: true` in the body, a folder that
+// is a git checkout also carries its configured remotes, redacted like every
+// other remote DTO, so Source control can tell which listed repositories are
+// already cloned on this device.
+export type FilesystemBrowseEntry = Readonly<{
+  name: string
+  fullPath: string
+  remotes?: readonly RedactedRemote[]
+}>
 export type FilesystemBrowseResult = Readonly<{
   parentPath: string
   entries: readonly FilesystemBrowseEntry[]

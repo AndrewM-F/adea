@@ -1402,7 +1402,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.project.browse': {
-    body: '{ partialPath: string(1..4096) }',
+    body: '{ partialPath: string(1..4096); remotes?: boolean }',
     capabilities: ['dev.project.read'],
     reply: 'FilesystemBrowseResult',
     resource: null,

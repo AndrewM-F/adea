@@ -23,6 +23,7 @@
 // applied only from OBSERVED facts carried by the gate or by this register's
 // own launch/resume/cancel decisions.
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
 
 import type { AuthorityAudit } from '../audit'
 import {
@@ -313,6 +314,21 @@ export type HarnessRuntimeRegistration = Readonly<{
    */
   signIn(harnessId: 'claude-code' | 'codex'): Promise<void>
 }>
+
+/**
+ * Refuses a launch whose session folder is gone (a stale worktree record whose root was deleted).
+ * A harness spawned there fails with "cannot start <program>", naming the program, not the folder.
+ */
+function requireSessionFolder(root: string | undefined): void {
+  if (root === undefined) return
+  let exists = false
+  try {
+    exists = statSync(root).isDirectory()
+  } catch {
+    exists = false
+  }
+  if (!exists) throw devError('not_found', `Project folder is missing: ${root}`)
+}
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
@@ -1441,6 +1457,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const installation = requireLaunchInstallation(params.installationId)
+    requireSessionFolder(input.resolveWorktreeRoot?.(params.session.worktreeId))
     // The model and level are checked against this harness before anything starts, so a flag the
     // CLI would not take is a refusal, never a dropped or guessed argument.
     const options: { modelId?: string; effort?: string } = {
@@ -1916,6 +1933,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const installation = requireLaunchInstallation(body.harnessInstallationId as string)
       const { account } = admitLaunch(installation, false, 'dev.harness.acpConnect')
       const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
+      requireSessionFolder(cwd)
       const connection = await lane.connect({
         runtimeSessionId: session.id,
         installation,

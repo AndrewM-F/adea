@@ -1,0 +1,120 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { settledData } from '@adea-ai/data'
+import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
+import {
+  modelConnectionsQueryKeys,
+  useModelConnectionsQuery,
+} from '@adea-ai/data/model-connections'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { useQueryClient } from '@tanstack/solid-query'
+import { createEffect, createSignal, Show } from 'solid-js'
+
+import { projectSelectableModels } from './lead-model-state'
+import { type ModelSetupAction, type ModelSetupBlock, modelSetupBlock } from './model-setup-state'
+import { settingsSectionHash } from './settings-section'
+
+export type ModelSetup = Readonly<{
+  /** Why no model can run, with the action that fixes it; undefined while one is ready. */
+  block: () => ModelSetupBlock | undefined
+  /** The action is running (Start is waiting on the host). */
+  busy: () => boolean
+  run: (action: ModelSetupAction) => Promise<void>
+}>
+
+/** Opens Settings › Providers, where provider keys are added and models set up. */
+export function openProviderSettings() {
+  const hash = settingsSectionHash('workspace-providers')
+  if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
+}
+
+/**
+ * The workspace's model setup, for every surface that offers models. It reads the same provider
+ * keys and inventory queries the Providers pane and the pickers use (one request each), and when
+ * the Pi host comes back it reads the models again, so they appear without a manual refresh.
+ */
+export function useModelSetup(client: AgentHqApiClient, workspaceId: () => string): ModelSetup {
+  const queryClient = useQueryClient()
+  const keys = useProviderKeysQuery(client, workspaceId)
+  const inventory = useModelConnectionsQuery(client, workspaceId)
+  const [busy, setBusy] = createSignal(false)
+  const refreshModels = () =>
+    queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId()) })
+
+  // The keys answering again means the host serves again: the models behind it can load now.
+  createEffect(
+    () => [workspaceId(), keys.isSuccess] as const,
+    ([, answered], previous) => {
+      if (answered && previous && !previous[1]) void refreshModels()
+    }
+  )
+
+  const block = () =>
+    modelSetupBlock({
+      readyModels: projectSelectableModels(settledData(inventory)).length,
+      keys: settledData(keys),
+      keysError: keys.isError ? keys.error : undefined,
+      inventoryLoaded: Boolean(settledData(inventory)),
+      inventoryError: inventory.isError ? inventory.error : undefined,
+    })
+
+  const run = async (action: ModelSetupAction) => {
+    if (action === 'open_providers') {
+      openProviderSettings()
+      return
+    }
+    setBusy(true)
+    try {
+      if (action === 'start_host') {
+        try {
+          await client.startPiHost(workspaceId())
+        } catch (error) {
+          // The keys read below names the host's reason; the console keeps the refusal for support.
+          console.warn('ADEA: the Pi host did not start', error)
+        }
+      }
+      await keys.refetch()
+      await refreshModels()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { block, busy, run }
+}
+
+/**
+ * One line naming why no model can run, with its fix beside it. Shown where models are picked, so
+ * an empty model list always says what to do next.
+ */
+export function ModelSetupLine(props: { setup: ModelSetup }) {
+  return (
+    <Show when={props.setup.block()}>
+      {(block) => (
+        <div
+          role="status"
+          data-model-setup={block().kind}
+          class="text-muted-foreground flex min-w-0 items-center gap-2 text-xs"
+        >
+          <span aria-hidden="true" class="bg-warning size-1.5 shrink-0 rounded-full" />
+          <span class="min-w-0 truncate">{block().text}</span>
+          <Show when={block().action}>
+            {(action) => (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                class="shrink-0"
+                disabled={props.setup.busy()}
+                onClick={() => void props.setup.run(action().kind)}
+              >
+                {props.setup.busy() && action().kind === 'start_host'
+                  ? 'Starting…'
+                  : action().label}
+              </Button>
+            )}
+          </Show>
+        </div>
+      )}
+    </Show>
+  )
+}

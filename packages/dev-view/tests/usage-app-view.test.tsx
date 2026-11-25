@@ -64,6 +64,7 @@ function fakeRuntime(options: {
   holdWeekly?: boolean
   holdStatus?: boolean
   unpriced?: readonly string[]
+  disabled?: boolean
 }) {
   let statusFailures = options.statusFailures ?? 0
   const held: Array<() => void> = []
@@ -77,7 +78,7 @@ function fakeRuntime(options: {
         if (options.holdStatus) await new Promise<void>((resolve) => held.push(resolve))
         if (statusFailures-- > 0)
           return { ok: false, error: { code: 'unavailable', message: 'The runtime is busy.' } }
-        return { ok: true, value: enabled }
+        return { ok: true, value: options.disabled ? { ...enabled, enabled: false } : enabled }
       }
       if (command.body.granularity === 'daily' && options.failDaily)
         return { ok: false, error: { code: 'unavailable', message: 'ccusage exited with 1' } }
@@ -257,5 +258,56 @@ describe('Usage app view (#251)', () => {
     view.button('Look up prices')?.click()
     await waitFor(() => !view.text().includes('no bundled price'), 'the warning to clear')
     expect(view.text()).not.toContain('no public price')
+  })
+
+  test('the unpriced note closes from its corner and stays closed', async () => {
+    const saved = new Map<string, string>()
+    const memory = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => void saved.set(key, value),
+    }
+    const mountWith = () => {
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      disposers.push(
+        render(
+          () => (
+            <UsageApp
+              runtime={fakeRuntime({ unpriced: ['mimo-v2-flash'] }).runtime}
+              storage={memory}
+            />
+          ),
+          container
+        )
+      )
+      return container
+    }
+    const first = mountWith()
+    await waitFor(() => (first.textContent ?? '').includes('1 model has no bundled price'), 'note')
+    first
+      .querySelector<HTMLButtonElement>('button[aria-label="Dismiss unpriced models note"]')!
+      .click()
+    await waitFor(() => !(first.textContent ?? '').includes('no bundled price'), 'note closed')
+    expect(JSON.parse(saved.get('adea.usage.preferences.v1')!).unpricedNoteDismissed).toBe(true)
+    // The Cost tile still counts them.
+    expect(first.textContent).toContain('1 unpriced model not counted')
+
+    for (const dispose of disposers.splice(0)) dispose()
+    document.body.innerHTML = ''
+    const again = mountWith()
+    await waitFor(() => (again.textContent ?? '').includes('By agent'), 'the report')
+    expect(again.textContent).not.toContain('no bundled price')
+  })
+
+  test('the turn-on card says the data stays on this device, and the loading notice does not', async () => {
+    const view = mount(fakeRuntime({ disabled: true }).runtime)
+    await waitFor(() => view.text().includes('Turn on Usage?'), 'the consent card')
+    expect(view.text()).toContain('Usage stays on this device. ADEA never collects or sends it.')
+
+    for (const dispose of disposers.splice(0)) dispose()
+    document.body.innerHTML = ''
+    const loading = mount(fakeRuntime({ holdStatus: true }).runtime)
+    await waitFor(() => loading.text().includes('Reading transcripts from your agents'), 'loading')
+    expect(loading.text()).not.toContain('never collects')
   })
 })

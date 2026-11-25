@@ -423,7 +423,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
       )
     }
     // A reply the runtime shaped wrong is a failed add, never an unhandled rejection.
-    const reply = await bind(projectId ?? crypto.randomUUID()).catch(() =>
+    // Without a workspace project the binding mints the id; it still names the project to open.
+    const boundId = projectId ?? crypto.randomUUID()
+    const reply = await bind(boundId).catch(() =>
       unavailable('dev.project.import', 'The runtime answered with something unexpected.')
     )
     setBusy(undefined)
@@ -435,7 +437,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       return
     }
     props.announce(typeof done === 'string' ? done : done(reply.value))
-    props.onImported(projectId)
+    props.onImported(boundId)
     props.onClose()
   }
 

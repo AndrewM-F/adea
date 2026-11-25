@@ -1,3 +1,4 @@
+import { SIDEBAR_DEFAULT_WIDTH } from '@adea-ai/workspace-nav/sidebar-width'
 import type {
   DevLayoutPreferencesV2,
   DevUtilityPane,
@@ -32,22 +33,22 @@ export const utilityPaneById = new Map(utilityPaneDefinitions.map((item) => [ite
 
 export const utilitySizeSteps = {
   left: [240, 288, 336, 384],
-  right: [240, 288, 336, 384, 448, 480, 512, 600],
+  // 486 is the right default (twice the sidebar's 243), so keyboard resizing passes through it.
+  right: [240, 288, 336, 384, 448, 486, 512, 600],
 } as const
 // The files sidebar opens at its narrowest step so the center keeps the most
 // room for panes beside the projects sidebar; decode resolves the stored old
 // 336 and 288 defaults too (see layout/persistence.ts).
 export const defaultLeftUtilitySize = 240
-// The right host (Browser/Devices/Agents/History) opens at twice the files
-// sidebar's width (480). A 600 default left the centre panes about 350px wide
-// at a 1280px window, so the pane does not open wider than that; the
-// layout also clamps it (see `.dev-utility--right` in dev-view.css) so a
-// sliver of the centre stays on screen. Stored widths always win
-// (decode keeps any stored size >= 0), so this moves only first-run and reset
-// layouts — except the tolerant migrations: builds wrote their defaults into
-// stored documents on first run, so decode resolves a stored right-side 512
-// and a stored left-side 336 or 288 to today's defaults (see layout/persistence.ts).
-export const defaultRightUtilitySize = defaultLeftUtilitySize * 2
+// The right host (Browser/Devices/Agents/History) opens at twice the projects sidebar's default
+// width (SIDEBAR_DEFAULT_WIDTH in workspace-nav). A 600 default left the centre panes about 350px
+// wide at a 1280px window, so the pane does not open wider than that; the layout also clamps it
+// (see `.dev-utility--right` in dev-view.css) so a sliver of the centre stays on screen. Stored
+// widths always win (decode keeps any stored size >= 0), so this moves only first-run and reset
+// layouts — except the tolerant migrations: builds wrote their defaults into stored documents on
+// first run, so decode resolves a stored right-side 512, 480 or 336 and a stored left-side 336 or
+// 288 to today's defaults (see layout/persistence.ts).
+export const defaultRightUtilitySize = SIDEBAR_DEFAULT_WIDTH * 2
 
 export const defaultUtilityPreferences = (): DevUtilityPreference[] =>
   utilityPaneDefinitions.map((item, order) => ({

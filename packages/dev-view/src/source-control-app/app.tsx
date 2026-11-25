@@ -58,6 +58,7 @@ import { SourceControlSidebar } from './components/sidebar'
 import { prRef, relativeTime, shortSha } from './model/format'
 import { mergeMethodLabel, preferredMethod } from './model/merge-dock'
 import { createAppStorage, type KeyValueStorage } from './model/persistence'
+import { tildePath } from './model/local-clones'
 import type { TreeProject } from './model/tree'
 import {
   hostNameOf,
@@ -462,6 +463,37 @@ function ConnectedApp(
     }
   }
 
+  // A repository already cloned on this device opens by adding that checkout, once per row:
+  // no Clone step, and a failure stays on screen with a retry instead of looping.
+  const [adopting, setAdopting] = createSignal<string>()
+  const [adoptError, setAdoptError] = createSignal<{ repoId: string; message: string }>()
+  const adoptSelected = async (project: TreeProject) => {
+    if (adopting()) return
+    setAdopting(project.repoId)
+    setAdoptError(undefined)
+    try {
+      const added = await state.adoptLocal(project)
+      if (!added) notify(`Added ${project.name}. It shows here after the next sync.`)
+    } catch (error) {
+      console.warn('[source-control] adding a checkout on this device failed', error)
+      setAdoptError({ repoId: project.repoId, message: errorText(error) })
+    } finally {
+      setAdopting(undefined)
+    }
+  }
+  const triedAdopt = new Set<string>()
+  createEffect(
+    () => {
+      const project = selectedProject()
+      return project?.local ? project : undefined
+    },
+    (project) => {
+      if (!project || triedAdopt.has(project.repoId)) return
+      triedAdopt.add(project.repoId)
+      void adoptSelected(project)
+    }
+  )
+
   const newPrProject = () => {
     const target = newPr()
     return target ? state.projectFor(target.repoId) : undefined
@@ -536,6 +568,32 @@ function ConnectedApp(
                   state={state}
                   actions={actions}
                 />
+              )}
+            </Match>
+            <Match when={selectedProject()?.local && selectedProject()}>
+              {(project) => (
+                <StateMessage
+                  title={
+                    adoptError()?.repoId === project().repoId
+                      ? `${project().name} couldn’t be added`
+                      : `Adding ${project().name}`
+                  }
+                  description={
+                    adoptError()?.repoId === project().repoId
+                      ? adoptError()!.message
+                      : `Cloned at ${tildePath(project().local!.path)}`
+                  }
+                >
+                  <ActionButton
+                    type="button"
+                    busy={adopting() === project().repoId}
+                    busyLabel="Adding"
+                    disabled={adopting() !== undefined}
+                    onClick={() => void adoptSelected(project())}
+                  >
+                    {adoptError()?.repoId === project().repoId ? 'Try again' : 'Add'}
+                  </ActionButton>
+                </StateMessage>
               )}
             </Match>
             <Match when={selectedProject()?.remote && selectedProject()}>

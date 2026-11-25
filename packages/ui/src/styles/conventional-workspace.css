@@ -4,7 +4,7 @@
   /* One contextual-sidebar width across views: the shared sidebar writes the
      stored width into --conventional-sidebar-width on this frame, and the Dev
      sidebar plus the Dev top-bar section alignment follow it. */
-  --dev-context-sidebar-width: var(--conventional-sidebar-width, 15rem);
+  --dev-context-sidebar-width: var(--conventional-sidebar-width, 15.1875rem);
   /* The shared top bar's divider lands on the contextual sidebar's edge. */
   --shell-sidebar-width: var(--dev-context-sidebar-width);
   min-width: 0;
@@ -19,7 +19,7 @@
     /* The narrow drawer caps the shared width so a wide desktop value cannot
        overflow a small viewport. */
     --dev-context-sidebar-width: min(
-      var(--conventional-sidebar-width, 15rem),
+      var(--conventional-sidebar-width, 15.1875rem),
       16rem,
       84vw,
       calc(100vw - var(--workspace-rail-width, 0px))
@@ -283,7 +283,7 @@
 .conventional-workspace {
   position: relative;
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 15rem) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 15.1875rem) minmax(0, 1fr);
   min-width: 0;
   width: 100%;
   height: 100svh;
@@ -330,7 +330,7 @@
   transform: none;
 }
 [data-conventional-sidebar] {
-  --sidebar-width: var(--conventional-sidebar-width, 15rem);
+  --sidebar-width: var(--conventional-sidebar-width, 15.1875rem);
   position: relative;
   flex: none;
   grid-row: 1;
@@ -867,7 +867,7 @@
 
 @media (max-width: 64rem) {
   .conventional-workspace {
-    grid-template-columns: var(--conventional-sidebar-width, 15rem) minmax(0, 1fr);
+    grid-template-columns: var(--conventional-sidebar-width, 15.1875rem) minmax(0, 1fr);
   }
 }
 
@@ -931,7 +931,8 @@
 @media (min-width: 48rem) {
   .workspace-frame [data-slot='shell-top-bar-leading'] {
     width: calc(
-      var(--rail-width) + var(--shell-sidebar-width, 15rem) - var(--shell-top-bar-inset, 0.75rem)
+      var(--rail-width) + var(--shell-sidebar-width, 15.1875rem) -
+        var(--shell-top-bar-inset, 0.75rem)
     );
     /* Enlarged text beside a narrow sidebar: the fixed controls and the compact
        switcher take priority over divider alignment (WCAG reflow). */
@@ -949,8 +950,8 @@
      toggle: its name ellipsizes, and below about four characters of name it
      keeps only the mark and the chevron. The slot's basis is that compact form
      (padding, mark, gap, chevron). SIDEBAR_MIN_WIDTH
-     (workspace-nav/sidebar-width.ts) is the width the compact form needs
-     beside the macOS window controls. */
+     (workspace-nav/sidebar-width.ts) is the width at which a short name
+     ("Home") shows in full beside the macOS window controls. */
   .workspace-frame [data-slot='shell-top-bar-leading'] > [data-slot='shell-top-bar-workspace'] {
     flex: 1 1 3.75rem;
     min-width: 3.75rem;
@@ -992,6 +993,19 @@
 @container topbar-workspace (max-width: 6rem) {
   [data-slot='shell-top-bar-workspace'] button > [id$='-name'] {
     display: none;
+  }
+  /* The compact form is the mark and the chevron side by side: the button shrinks to them and
+     sits at the slot's trailing edge, by the divider, rather than spanning the slot with the
+     mark at the start and an empty gap before the chevron. */
+  .workspace-frame [data-slot='shell-top-bar-workspace'] [data-slot='workspace-switcher'] {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+  }
+  .workspace-frame
+    [data-slot='shell-top-bar-workspace']
+    [data-slot='workspace-switcher']
+    > svg:last-child {
+    margin-inline-start: 0;
   }
 }
 

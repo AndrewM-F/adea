@@ -63,6 +63,9 @@ describe('provider keys presentation', () => {
     expect(piHostStartable(down('host_starting'))).toBe(false)
     expect(providerKeysLoadNotice(down('credential_store_unavailable'))).toContain('Keychain')
     expect(piHostStartable(down('credential_store_unavailable'))).toBe(true)
+    expect(providerKeysLoadNotice(down('host_other_workspace'))).toBe(
+      'Pi host is serving another workspace.'
+    )
     // Any other failure is not the host's.
     expect(piHostStartable({ status: 404 })).toBe(false)
     expect(piHostStartable(null)).toBe(false)

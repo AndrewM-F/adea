@@ -29,6 +29,7 @@ import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
 import { ProviderMark } from './provider-mark'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
+import { useModelSetup } from './model-setup'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
 const roles: readonly { role: ApiModelRole; label: string; verb: string }[] = [
@@ -113,6 +114,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   // The same provider keys the Providers pane lists (one shared query): a key saved on the machine
   // whose models are not set up yet is named here, so the empty model rows explain themselves.
   const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
+  // A load that failed because the Pi host is down (or no provider key is held) says so, with
+  // Start or Add provider key, instead of a bare "Couldn't load model settings".
+  const setup = useModelSetup(props.client, () => props.workspaceId)
   const [saved, setSaved] = createSignal<string>()
   const [failed, setFailed] = createSignal<{
     role: ApiModelRole
@@ -327,6 +331,20 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   // load, because the lead's own retry is the one that can provision or re-read it.
   const notice = (): Notice | undefined => {
     if (loadFailed() && leadFailing()) return undefined
+    const blocked = loadFailed() ? setup.block() : undefined
+    if (blocked && (blocked.kind === 'host_down' || blocked.kind === 'host_starting'))
+      return {
+        tone: 'warn',
+        text: blocked.text,
+        ...(blocked.action
+          ? {
+              action: {
+                label: setup.busy() ? 'Starting…' : blocked.action.label,
+                onClick: () => void setup.run(blocked.action!.kind),
+              },
+            }
+          : {}),
+      }
     if (loadFailed())
       return {
         tone: 'warn',

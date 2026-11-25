@@ -19,7 +19,7 @@ import {
 import type { StreamProvider } from '../channel/server'
 
 import { createLaneScreencast, type LaneScreencast } from './screencast'
-import { createSubprocessWebView } from './webview-host'
+import { createSubprocessWebView, hostLogWriter } from './webview-host'
 import type {
   LaneEngine,
   LaneHopAdmission,
@@ -150,8 +150,36 @@ function removeSubscriber(state: LaneState, subscriber: Subscriber): void {
   state.subscribers.delete(subscriber)
 }
 
-async function prepareBrowserView(view: BrowserWebView): Promise<void> {
+/**
+ * The scale the lane's Chrome renders at. A screencast frame is the page's CSS size times the
+ * browser's own device scale; the emulated `deviceScaleFactor` changes `devicePixelRatio` but not
+ * the frame, so a Chrome at 1 sent CSS-pixel frames that a Retina pane upscaled into a blur. At 2
+ * a frame has one pixel per Retina screen pixel, and a 1x display downsamples it.
+ */
+export const LANE_RENDER_SCALE = 2
+const LANE_CHROME_ARGV = [
+  '--disable-background-networking',
+  `--force-device-scale-factor=${LANE_RENDER_SCALE}`,
+]
+
+/** The screencast's frame format: JPEG keeps a 2x frame near 350 KB where PNG is over 2 MB. */
+const SCREENCAST_FORMAT = { format: 'jpeg', quality: 90 } as const
+
+/** The screencast's frame limits for a viewport: its CSS size in device pixels. */
+export function screencastBounds(viewport: Readonly<{ width: number; height: number }>) {
+  return {
+    maxWidth: Math.min(4096, Math.round(viewport.width * LANE_RENDER_SCALE)),
+    maxHeight: Math.min(4096, Math.round(viewport.height * LANE_RENDER_SCALE)),
+  }
+}
+
+async function prepareBrowserView(
+  view: BrowserWebView,
+  viewport: BrowserLaneRecord['viewport']
+): Promise<void> {
   await view.navigate('about:blank')
+  // Under a forced device scale the first window is not the size it was asked for.
+  await view.resize(viewport.width, viewport.height)
   await view.cdp('Page.enable')
   await view.cdp('Runtime.enable')
   await view.cdp('DOM.enable')
@@ -183,11 +211,18 @@ export function browserLaneProfileDirectory(
   return join(browserLaneProfileRoot(dataDir), lane.profileDirectory)
 }
 
-function defaultFactory(options: Parameters<BrowserWebViewFactory>[0]): BrowserWebView {
-  // Bun's Chrome backend only runs on a main thread. The packaged shell is a worker, so there the
-  // view lives in a child process (webview-host.ts).
-  if (!Bun.isMainThread) return createSubprocessWebView(options)
-  return new Bun.WebView(options) as unknown as BrowserWebView
+/** Where the browser host processes' stderr is kept: the packaged app's own stderr is discarded. */
+function browserHostLogPath(dataDir?: string): string {
+  return join(dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR, 'logs', 'browser-host.log')
+}
+
+function defaultFactory(logPath: string): BrowserWebViewFactory {
+  return (options) => {
+    // Bun's Chrome backend only runs on a main thread. The packaged shell is a worker, so there
+    // the view lives in a child process (webview-host.ts), whose stderr goes to `logPath`.
+    if (!Bun.isMainThread) return createSubprocessWebView(options, process.execPath, logPath)
+    return new Bun.WebView(options) as unknown as BrowserWebView
+  }
 }
 
 /**
@@ -471,14 +506,21 @@ export function createBunWebViewLaneEngine(
   close(lane: BrowserLaneRecord): void
   generationChanged(laneId: string, generation: number): void
 } {
-  const factory = options.webViewFactory ?? defaultFactory
+  const factory = options.webViewFactory ?? defaultFactory(browserHostLogPath(options.dataDir))
   const dataDir = options.dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR
   const now = options.now ?? (() => Date.now())
   const lanes = new Map<string, LaneState>()
   const profileOwners = new Map<string, string>()
 
+  // A live engine also keeps its failures in the host log, beside Chrome's own stderr.
+  const hostLog =
+    options.webViewFactory || options.webViewBackendProbe
+      ? undefined
+      : hostLogWriter(browserHostLogPath(options.dataDir))
   function diagnostic(laneId: string, value: BrowserEngineDiagnostic): void {
     options.onDiagnostic?.(laneId, value)
+    if (value.category !== 'console' && value.level !== 'info')
+      hostLog?.(`[${value.level}] lane ${laneId}: ${value.message}`)
   }
 
   function directoryFor(lane: BrowserLaneRecord): string {
@@ -593,6 +635,18 @@ export function createBunWebViewLaneEngine(
       return
     }
     if (kind === 'scroll' && finite(value.dx, -4096, 4096) && finite(value.dy, -4096, 4096)) {
+      // A wheel under the pointer scrolls what the person is pointing at (a sidebar, a code
+      // block); the view's own scroll always wheels the viewport's centre.
+      if (finite(value.x, 0, 4096) && finite(value.y, 0, 4096)) {
+        await state.view.cdp('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: value.x,
+          y: value.y,
+          deltaX: value.dx,
+          deltaY: value.dy,
+        })
+        return
+      }
       await state.view.scroll(value.dx, value.dy)
       return
     }
@@ -615,10 +669,8 @@ export function createBunWebViewLaneEngine(
     state.screencastStarted = true
     try {
       await state.view.cdp('Page.startScreencast', {
-        format: 'png',
-        quality: 80,
-        maxWidth: state.lane.viewport.width,
-        maxHeight: state.lane.viewport.height,
+        ...SCREENCAST_FORMAT,
+        ...screencastBounds(state.lane.viewport),
         everyNthFrame: 1,
       })
     } catch (error) {
@@ -856,7 +908,7 @@ export function createBunWebViewLaneEngine(
         width: lane.viewport.width,
         height: lane.viewport.height,
         headless: true,
-        backend: { type: 'chrome', url: false, argv: ['--disable-background-networking'] },
+        backend: { type: 'chrome', url: false, argv: LANE_CHROME_ARGV },
         dataStore: { directory },
         console: (type, ...args) => {
           diagnostic(lane.id, {
@@ -884,7 +936,7 @@ export function createBunWebViewLaneEngine(
     lanes.set(lane.id, created)
     wireEvents(created)
     try {
-      await prepareBrowserView(created.view)
+      await prepareBrowserView(created.view, lane.viewport)
     } catch (error) {
       lanes.delete(lane.id)
       profileOwners.delete(directory)
@@ -1070,10 +1122,8 @@ export function createBunWebViewLaneEngine(
       state.viewportSequence += 1
       if (state.screencastStarted)
         await state.view.cdp('Page.startScreencast', {
-          format: 'png',
-          quality: 80,
-          maxWidth: viewport.width,
-          maxHeight: viewport.height,
+          ...SCREENCAST_FORMAT,
+          ...screencastBounds(viewport),
           everyNthFrame: 1,
         })
     },
@@ -1126,27 +1176,34 @@ export function createBunWebViewLaneEngine(
             },
           }),
         }
-        state.subscribers.add(subscriber)
+        // The pane's input stream is a write grant: it takes input and is sent no frames.
+        const watches = session.grant.direction !== 'write'
+        if (watches) state.subscribers.add(subscriber)
         cleanup = () => {
           if (!cleanup) return
           cleanup = undefined
           removeSubscriber(state, subscriber)
         }
+        // Inputs run one at a time, in the order they came: a scroll never lands before the
+        // click the person made first.
+        let inputs = Promise.resolve()
         session.onFrame = (frame) => {
           if (frame.type === 'ack') {
             subscriber.creditBytes = frame.availableCreditBytes
             subscriber.pacer.ack(frame.throughSequence, subscriber.creditBytes > 0 ? 1 : 0)
           } else if (frame.type === 'input' || frame.type === 'resize') {
-            void handleInput(state, subscriber, frame).catch((error) => {
-              diagnostic(state.lane.id, {
-                level: 'warning',
-                category: 'network',
-                message: messageFrom(error),
+            inputs = inputs.then(() =>
+              handleInput(state, subscriber, frame).catch((error) => {
+                diagnostic(state.lane.id, {
+                  level: 'warning',
+                  category: 'network',
+                  message: `browser input failed: ${messageFrom(error)}`,
+                })
               })
-            })
+            )
           }
         }
-        void startScreencast(state)
+        if (watches) void startScreencast(state)
       }
       const existing = lanes.get(laneId)
       if (existing) {

@@ -181,10 +181,14 @@ function ProvidersContent(props: {
     setStarting(true)
     try {
       await props.client.startPiHost(props.workspaceId)
-    } catch {
-      // The refetch below reads the host's reason again.
+    } catch (error) {
+      // The refetch below reads the host's reason again; the console keeps the refusal.
+      console.warn('ADEA: the Pi host did not start', error)
     } finally {
       await keys.refetch()
+      // The models live behind the host too: read them again with it.
+      void models.refetch()
+      void defaults.refetch()
       setStarting(false)
     }
   }
@@ -484,7 +488,7 @@ function ProvidersContent(props: {
           when={page()}
           fallback={
             <Show when={!keys.isPending} fallback={<LoadingIndicator label="Loading providers" />}>
-              <div class="flex items-center justify-between gap-3">
+              <div data-slot="pi-host-row" class="flex items-center justify-between gap-3 p-4">
                 <EmptyDescription role="status">
                   {providerKeysLoadNotice(keys.error)}
                 </EmptyDescription>
@@ -496,7 +500,7 @@ function ProvidersContent(props: {
                     disabled={starting()}
                     onClick={() => void startHost()}
                   >
-                    {starting() ? 'Starting…' : 'Start'}
+                    {starting() ? 'Starting…' : 'Start Pi host'}
                   </Button>
                 </Show>
               </div>

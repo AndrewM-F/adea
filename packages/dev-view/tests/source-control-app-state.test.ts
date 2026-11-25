@@ -266,3 +266,75 @@ describe('source control app session snapshot', () => {
     expect(log[0]).toBe('repo-b')
   })
 })
+
+describe('source control app checkouts on this device', () => {
+  test('a sync finds checkouts beside registered ones, and opening one adds it', async () => {
+    clearSourceControlSnapshots()
+    const browsed: string[] = []
+    const imported: string[] = []
+    let adopted = false
+    const repoA = {
+      ...catalogRepo('repo-a'),
+      canonicalRoot: '/Users/amf/Developer/Adea/repo-a',
+      lifecycle: 'ready',
+    }
+    const plane = {
+      id: 'repo-plane',
+      canonicalRoot: '/Users/amf/Developer/Adea/control-plane',
+      lifecycle: 'ready',
+      remote: {
+        provider: 'github',
+        host: 'github.com',
+        ownerPath: 'adea-ai/control-plane',
+        displayUrl: 'https://github.com/adea-ai/control-plane',
+      },
+    }
+    const client = {
+      ...catalogClient([]),
+      projects: async () => [
+        { id: 'project-a', repoIds: ['repo-a'], lifecycle: 'active' },
+        ...(adopted ? [{ id: 'project-plane', repoIds: ['repo-plane'], lifecycle: 'active' }] : []),
+      ],
+      repos: async () => (adopted ? [repoA, plane] : [repoA]),
+      accountRepositories: async () => [
+        { nameWithOwner: 'adea-ai/control-plane', url: 'https://github.com/adea-ai/control-plane' },
+      ],
+      browse: async (directory: string) => {
+        browsed.push(directory)
+        return directory === '/Users/amf/Developer/Adea/'
+          ? [
+              {
+                name: 'control-plane',
+                fullPath: '/Users/amf/Developer/Adea/control-plane',
+                remotes: [
+                  { provider: 'github', host: 'github.com', ownerPath: 'Adea-AI/control-plane' },
+                ],
+              },
+            ]
+          : undefined
+      },
+      importCheckout: async (path: string) => {
+        imported.push(path)
+        adopted = true
+        return { id: 'project-plane' }
+      },
+    } as unknown as ScmClient
+    const state = createSourceControlState({ client, storage: storage(), now: () => 1 })
+    await state.sync()
+    expect(browsed[0]).toBe('/Users/amf/Developer/Adea/')
+    const row = state.activeProjects().find((candidate) => candidate.name === 'control-plane')!
+    expect(row.local).toEqual({ path: '/Users/amf/Developer/Adea/control-plane' })
+
+    const added = await state.adoptLocal(row)
+    expect(imported).toEqual(['/Users/amf/Developer/Adea/control-plane'])
+    expect(added?.repoId).toBe('repo-plane')
+    expect(state.selection()).toEqual({
+      kind: 'project',
+      repoId: 'repo-plane',
+      projectId: 'project-plane',
+    })
+    expect(
+      state.activeProjects().filter((candidate) => candidate.name === 'control-plane')
+    ).toHaveLength(1)
+  })
+})

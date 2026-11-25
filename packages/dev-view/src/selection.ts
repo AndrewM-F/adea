@@ -193,3 +193,19 @@ function isStale(input: DevSelectionInput): boolean {
   if (Number.isNaN(observed) || Number.isNaN(now)) return false
   return now - observed > input.staleAfterMs
 }
+
+/**
+ * The projects a Dev selection may resolve to. With the host's cloud project list (the projects
+ * the sidebar shows, in its order) that is exactly those: a local binding the sidebar hides (no
+ * cloud row, such as a leftover from an old test run) is never selected or recovered to, and a
+ * listed project with no binding on this device is still selectable, with no sessions. Without
+ * the list (fixtures, a list still loading) the bindings stand as they are.
+ */
+export function selectableDevProjects(
+  bindings: DevSelectionInput['projects'],
+  listedProjectIds: readonly string[] | undefined
+): DevSelectionInput['projects'] {
+  if (!listedProjectIds) return bindings
+  const byId = new Map(bindings.map((binding) => [binding.id, binding]))
+  return listedProjectIds.map((id) => byId.get(id) ?? { id, sessions: [] })
+}

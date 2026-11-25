@@ -1,11 +1,17 @@
 // The horizontal layout's session tabs: the selected project's sessions over the panes, each with
 // its status and a close button that archives it, and New session at the end. Each session keeps
-// its own split panes.
+// its own split panes. A tab is renamed like any tab: double-click it, or Rename in its menu.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Plus, X } from '@lucide/solid'
+import { Archive, Pencil, Plus, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -25,6 +31,8 @@ export type DevSessionTabsProps = Readonly<{
   onSelect(id: string): void
   /** Archives the session; it moves to Settings › Archived sessions. */
   onClose(id: string): void
+  /** Opens the rename dialog for the session; absent where sessions cannot be renamed. */
+  onRename?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
   onNew?: () => void
 }>
@@ -61,11 +69,37 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
           </Show>
           <For each={props.tabs}>
             {(tab) => (
-              <>
-                <TabsTrigger appearance="segmented" value={tab.id} data-dev-session-tab={tab.id}>
-                  <LeafStatusIcon status={tab.status} class="size-3.5" />
-                  <span>{tab.label}</span>
-                </TabsTrigger>
+              // The close button sits inside the tab's own highlight and focus ring, the way a
+              // browser tab holds its X: the trigger keeps room at its end and the button is laid
+              // over that room (dev-view.css), since a button cannot nest inside the trigger.
+              <span class="dev-session-tab">
+                <ContextMenu>
+                  <ContextMenuTrigger class="contents">
+                    <TabsTrigger
+                      appearance="segmented"
+                      value={tab.id}
+                      data-dev-session-tab={tab.id}
+                      onDblClick={() => props.onRename?.(tab.id)}
+                    >
+                      <LeafStatusIcon status={tab.status} class="size-3.5" />
+                      <span>{tab.label}</span>
+                    </TabsTrigger>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <Show when={props.onRename}>
+                      {(rename) => (
+                        <ContextMenuItem onSelect={() => rename()(tab.id)}>
+                          <Pencil aria-hidden="true" />
+                          Rename
+                        </ContextMenuItem>
+                      )}
+                    </Show>
+                    <ContextMenuItem onSelect={() => props.onClose(tab.id)}>
+                      <Archive aria-hidden="true" />
+                      Archive
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
                 <ActionButton
                   type="button"
                   variant="ghost"
@@ -77,7 +111,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                 >
                   <X aria-hidden="true" />
                 </ActionButton>
-              </>
+              </span>
             )}
           </For>
         </TabsList>
