@@ -23,6 +23,7 @@ import {
   createSessionTerminal,
   openCreatedTerminal,
   openTerminal,
+  openTerminalResult,
   terminateSessionTerminal,
 } from '../src/terminal/open-terminal'
 import { cachedShellProfiles } from '../src/terminal/shell-profiles'
@@ -243,7 +244,8 @@ describe('createSessionTerminal', () => {
       worktreeId: worktree,
       execute: async (command) => failure(command),
     })
-    expect(refusal).toEqual({ status: 'unavailable', reason: 'unavailable' })
+    // The runtime's reason is kept, so the refusal shown to the person names what to fix.
+    expect(refusal).toEqual({ status: 'unavailable', reason: 'unavailable', message: 'denied' })
     const malformed = await createSessionTerminal({
       scope,
       runtimeSessionId: session,
@@ -259,7 +261,35 @@ describe('createSessionTerminal', () => {
         throw new Error('transport down')
       },
     })
-    expect(thrown).toEqual({ status: 'unavailable', reason: 'unavailable' })
+    expect(thrown).toEqual({
+      status: 'unavailable',
+      reason: 'unavailable',
+      message: 'transport down',
+    })
+  })
+})
+
+describe('openTerminalResult', () => {
+  test('a refusal is a failure that carries the runtime reason; an opened terminal is not', () => {
+    expect(
+      openTerminalResult({
+        status: 'unavailable',
+        reason: 'not_found',
+        message: 'Project folder is missing: /private/tmp/gone',
+      })
+    ).toEqual({
+      ok: false,
+      message:
+        'The runtime could not open a new terminal: Project folder is missing: /private/tmp/gone',
+    })
+    expect(openTerminalResult({ status: 'unavailable', reason: 'unavailable' })).toEqual({
+      ok: false,
+      message: 'The runtime could not open a new terminal.',
+    })
+    expect(openTerminalResult({ status: 'attached', terminal: record({ id: other }) })).toEqual({
+      ok: true,
+      message: 'New terminal opened',
+    })
   })
 })
 

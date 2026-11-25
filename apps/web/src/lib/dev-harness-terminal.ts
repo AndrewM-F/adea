@@ -91,7 +91,8 @@ export async function launchDefaultHarnessTerminal(
         ? { harnessId: preferred.family }
         : {}
   )
-  if (!choice) return { ok: false, message: 'no harness is installed on this machine' }
+  if (!choice)
+    return { ok: false, message: 'no harness is installed on this machine', noHarness: true }
 
   // The launch is fenced on the session's generation, read fresh: it was just created.
   const listed = await beforeAbort(

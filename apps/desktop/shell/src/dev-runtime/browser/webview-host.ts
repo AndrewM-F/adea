@@ -4,6 +4,9 @@
 // worker: constructing the view there throws `ERR_INVALID_STATE` before Chrome starts, so every
 // browser lane failed. The child is this same Bun binary running the small host below on its main
 // thread; the engine talks to it over Bun's IPC channel through the same `BrowserWebView` surface.
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 import type { BrowserWebView, BrowserWebViewFactory } from './engine'
 
 type FactoryOptions = Parameters<BrowserWebViewFactory>[0]
@@ -26,8 +29,11 @@ const plain = (value) => {
 process.on('message', async (message) => {
   try {
     if (message.op === 'create') {
+      const backend = message.options.backend
       view = new Bun.WebView({
         ...message.options,
+        // Chrome's crash reports land on its stderr, which this host's own stderr is kept in.
+        backend: backend && typeof backend === 'object' ? { ...backend, stderr: 'inherit' } : backend,
         console: (...args) => process.send({ console: args.map((arg) => plain(arg)) }),
       })
       process.send({ id: message.id, ok: true, value: undefined, ...state() })
@@ -71,10 +77,50 @@ const CALLS = [
   'scroll',
 ] as const
 
+/** Past this size the host log moves to `.1` (replacing the older one) before the next line. */
+const HOST_LOG_ROTATE_BYTES = 1024 * 1024
+const HOST_LOG_LINE_MAX = 2000
+
+/**
+ * Appends the host's stderr to `path`, owner-only and rotated once. A packaged app discards its
+ * children's stderr, so a Chrome that would not start or crashed left no trace at all.
+ */
+export function hostLogWriter(path: string): (chunk: string) => void {
+  return (chunk) => {
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      try {
+        if (statSync(path).size > HOST_LOG_ROTATE_BYTES) renameSync(path, `${path}.1`)
+      } catch {
+        // No log yet.
+      }
+      const at = new Date().toISOString()
+      const lines = chunk
+        .split(/\r?\n/u)
+        .filter((line) => line.trim().length > 0)
+        .map((line) => `${at} ${line.slice(0, HOST_LOG_LINE_MAX)}\n`)
+      if (lines.length > 0) appendFileSync(path, lines.join(''), { mode: 0o600 })
+    } catch {
+      // Best effort: a log that cannot be written must not take the lane down.
+    }
+  }
+}
+
+async function pipeToLog(stream: ReadableStream<Uint8Array>, write: (chunk: string) => void) {
+  const decoder = new TextDecoder()
+  try {
+    for await (const chunk of stream) write(decoder.decode(chunk, { stream: true }))
+  } catch {
+    // The child is gone.
+  }
+}
+
 /** A `BrowserWebView` whose `Bun.WebView` lives on a child process's main thread. */
 export function createSubprocessWebView(
   options: FactoryOptions,
-  executable: string = process.execPath
+  executable: string = process.execPath,
+  /** Where the child's stderr (and Chrome's) is appended; discarded without one. */
+  logPath?: string
 ): BrowserWebView {
   const { console: report, ...creation } = options
   const pending = new Map<
@@ -96,7 +142,7 @@ export function createSubprocessWebView(
   const child = Bun.spawn([executable, '-e', WEBVIEW_HOST_SCRIPT], {
     stdin: 'ignore',
     stdout: 'ignore',
-    stderr: 'ignore',
+    stderr: logPath ? 'pipe' : 'ignore',
     serialization: 'advanced',
     ipc(message: HostReply) {
       if ('console' in message) {
@@ -119,10 +165,16 @@ export function createSubprocessWebView(
           Object.assign(new Error(message.message), message.code ? { code: message.code } : {})
         )
     },
-    onExit() {
+    onExit(_process, exitCode, signal) {
+      if (logPath && !closed)
+        hostLogWriter(logPath)(
+          `browser host exited (code ${exitCode ?? 'none'}, signal ${signal ?? 'none'})`
+        )
       fail('the browser process exited')
     },
   })
+  if (logPath && child.stderr instanceof ReadableStream)
+    void pipeToLog(child.stderr, hostLogWriter(logPath))
 
   const send = <T>(message: Record<string, unknown>): Promise<T> => {
     if (closed) return Promise.reject(new Error('the browser process exited'))

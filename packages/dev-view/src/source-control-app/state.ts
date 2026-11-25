@@ -22,6 +22,7 @@ import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persi
 import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
 import { buildTree, type RemoteRepoFact, type RepoStats, type TreeProject } from './model/tree'
+import { discoverLocalClones, discoveryRoots, type LocalClone } from './model/local-clones'
 import { managedCloneBodyFor } from '../sidebar/github-import-model'
 import {
   providerOf,
@@ -38,6 +39,9 @@ const CONCURRENCY = 6
 // The account's repository listing changes rarely and costs a few provider
 // pages: it is re-read at most this often, and on a manual sync.
 const REMOTES_TTL_MS = 10 * 60_000
+// Checkouts on disk change about as rarely: the folders are re-listed at most this often, and
+// on a manual sync.
+const LOCAL_CLONES_TTL_MS = 5 * 60_000
 const FOCUS_RESYNC_MS = 30_000
 
 type RemoteListing = Readonly<{
@@ -60,8 +64,11 @@ type Snapshot = Readonly<{
   pulls: ReadonlyMap<string, RepoPulls>
   repoMeta: ReadonlyMap<string, GitHubRepository>
   remotes: ReadonlyMap<ScmProvider, RemoteListing>
+  localClones: LocalCloneListing | undefined
   syncedAt: number | undefined
 }>
+
+type LocalCloneListing = Readonly<{ items: readonly LocalClone[]; loadedAt: number }>
 const snapshots = new Map<string, Snapshot>()
 
 /** Drop every remembered sync (sign-out, tests). */
@@ -141,6 +148,9 @@ export function createSourceControlState(options: {
   )
   const [remotes, setRemotes] = createCurrentSignal<ReadonlyMap<ScmProvider, RemoteListing>>(
     cached?.remotes ?? new Map()
+  )
+  const [localClones, setLocalClones] = createCurrentSignal<LocalCloneListing | undefined>(
+    cached?.localClones
   )
   const [catalogError, setCatalogError] = createCurrentSignal<string>()
   const [catalogLoaded, setCatalogLoaded] = createCurrentSignal(cached !== undefined)
@@ -243,6 +253,8 @@ export function createSourceControlState(options: {
                 host: repo.remote.host,
                 ownerPath: repo.remote.ownerPath,
                 displayUrl: repo.remote.displayUrl,
+                ...(repo.layout === 'bare_managed' ? {} : { canonicalRoot: repo.canonicalRoot }),
+                ...(repo.lifecycle === 'unavailable' ? { unavailable: true } : {}),
               },
             ]
           : []
@@ -252,7 +264,8 @@ export function createSourceControlState(options: {
         ...(viewer('github') ? { github: viewer('github')! } : {}),
         ...(viewer('gitlab') ? { gitlab: viewer('gitlab')! } : {}),
       },
-      [...remotes().values()].flatMap((listing) => listing.items)
+      [...remotes().values()].flatMap((listing) => listing.items),
+      localClones()?.items ?? []
     )
     return keepEqual(previous, built)
   })
@@ -411,6 +424,7 @@ export function createSourceControlState(options: {
       pulls: pulls(),
       repoMeta: repoMeta(),
       remotes: remotes(),
+      localClones: localClones(),
       syncedAt: syncedAt(),
     })
   }
@@ -483,6 +497,70 @@ export function createSourceControlState(options: {
     )
   }
 
+  /**
+   * Find the checkouts already on this device (around every registered checkout and in the
+   * usual code folders) when the last look is stale, or on a manual sync. Listing is read-only
+   * and bounded; a failed look keeps the last one, and logs why.
+   */
+  async function loadLocalClones(force: boolean): Promise<void> {
+    const last = localClones()?.loadedAt
+    if (!force && last !== undefined && options.now() - last <= LOCAL_CLONES_TTL_MS) return
+    const known = repos().flatMap((repo) =>
+      repo.layout === 'bare_managed' ||
+      repo.lifecycle === 'unavailable' ||
+      typeof repo.canonicalRoot !== 'string'
+        ? []
+        : [repo.canonicalRoot]
+    )
+    try {
+      const items = await discoverLocalClones(client.browse, discoveryRoots(known))
+      setLocalClones((current) => ({
+        items: keepEqual(current?.items, items),
+        loadedAt: options.now(),
+      }))
+    } catch (error) {
+      console.warn('[source-control] finding checkouts on this device failed', error)
+    }
+  }
+
+  /**
+   * Add a repository already cloned on this device (a `local` row) as a new ADEA project from
+   * its checkout, re-sync, and select its row. Resolves the new row, or undefined when the
+   * import landed but the catalog does not list it yet.
+   */
+  async function adoptLocal(row: TreeProject): Promise<TreeProject | undefined> {
+    const local = row.local
+    if (!local || !row.remote) return row
+    await client.importCheckout(local.path, crypto.randomUUID())
+    if (inFlight) await inFlight
+    // The import adopts the repository in the background: read the catalog until it lists it.
+    const path = row.remote.nameWithOwner.toLowerCase()
+    const find = () =>
+      activeProjects().find(
+        (candidate) =>
+          !candidate.remote &&
+          candidate.provider === row.provider &&
+          `${candidate.owner}/${candidate.name}`.toLowerCase() === path
+      ) ??
+      activeProjects().find(
+        (candidate) =>
+          !candidate.remote &&
+          repos().some(
+            (repo) =>
+              repo.id === candidate.repoId &&
+              repo.canonicalRoot.toLowerCase() === local.path.toLowerCase()
+          )
+      )
+    let added: TreeProject | undefined
+    for (let attempt = 0; attempt < 5 && !added; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
+      await sync()
+      added = find()
+    }
+    if (added) select({ kind: 'project', repoId: added.repoId, projectId: added.projectId })
+    return added
+  }
+
   /** Re-read the accounts, catalog, and every active repository. A manual
    *  sync (`force`) also re-reads the account repository listings. */
   function sync(force = false): Promise<void> {
@@ -502,7 +580,7 @@ export function createSourceControlState(options: {
         }
         await Promise.all([github, gitlab])
         // The listing runs beside the repository reads, never ahead of them.
-        const listings = loadRemotes(force)
+        const listings = Promise.all([loadRemotes(force), loadLocalClones(force)])
         // A provider that is not signed in explains itself on its projects.
         setPulls((current) => {
           const next = new Map(current)
@@ -651,6 +729,7 @@ export function createSourceControlState(options: {
     checkProvider,
     loadRepo,
     cloneRemote,
+    adoptLocal,
     absorb,
     startPolling,
   }

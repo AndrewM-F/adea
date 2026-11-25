@@ -2,6 +2,8 @@
 // no network: the pane imports these and the unit suite exercises them directly.
 import type { ApiProviderKey, ApiProviderKeyStatus } from '@adea-ai/api-client'
 
+import { errorFields, piHostReason } from './pi-host-status'
+
 export type StatusTone = 'destructive' | 'outline' | 'secondary' | 'success' | 'warning'
 
 const connectionStatusLabels: Readonly<Record<ApiProviderKeyStatus, string>> = {
@@ -45,45 +47,7 @@ export function canChangeConnection(connection: ApiProviderKey): boolean {
   return connection.status !== 'revoked'
 }
 
-type ErrorLike = Readonly<{ code?: unknown; status?: unknown; reason?: unknown }>
-
-function errorFields(error: unknown): ErrorLike {
-  return typeof error === 'object' && error !== null ? (error as ErrorLike) : {}
-}
-
-/**
- * Why this machine's Pi host is not serving, by the status the desktop names (`PiDeviceStatus`).
- * The keys live in its vault, so they cannot be listed or changed until it serves. `start` is
- * whether the Start button can help; the reasons without it need the person or a new build.
- */
-const PI_HOST_REASONS: Readonly<Record<string, Readonly<{ text: string; start: boolean }>>> = {
-  host_starting: { text: 'Pi host is starting.', start: false },
-  no_bundle: { text: 'This build has no Pi host, so keys cannot be stored here.', start: false },
-  host_owner_record_malformed: {
-    text: "Pi host's data is damaged and needs repair before it can start.",
-    start: false,
-  },
-  insecure_cloud: { text: 'Pi host will not connect to an insecure server.', start: false },
-  credential_store_unavailable: {
-    text: "Pi host can't open the Keychain. Unlock it, then start the host.",
-    start: true,
-  },
-  pairing_update_required: { text: 'Update ADEA to start the Pi host.', start: false },
-}
-
-const PI_HOST_STOPPED = Object.freeze({ text: "Pi host isn't running.", start: true })
-
-/** The host's refusal, or undefined when the error is not one. */
-function piHostReason(error: unknown): Readonly<{ text: string; start: boolean }> | undefined {
-  const { code, reason } = errorFields(error)
-  if (code !== 'pi_device_unavailable') return undefined
-  return (typeof reason === 'string' ? PI_HOST_REASONS[reason] : undefined) ?? PI_HOST_STOPPED
-}
-
-/** True when the Pi host is not serving and Start can help. */
-export function piHostStartable(error: unknown): boolean {
-  return piHostReason(error)?.start === true
-}
+export { piHostDownText, piHostStartable, piHostStarting } from './pi-host-status'
 
 /**
  * Text for provider keys that could not load. Only the desktop app on the workspace's machine

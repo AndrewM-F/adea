@@ -8,6 +8,7 @@
 import type {
   DevErrorCode,
   DevRuntimePage,
+  FilesystemBrowseResult,
   GitHubAccount,
   GitHubActor,
   GitHubBranch,
@@ -167,6 +168,23 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
      *  organization repositories), newest-updated first: one bounded read. */
     accountRepositories: (provider: ScmProvider) =>
       call<GitHubRepositorySummary[]>(`dev.${provider}.repositories` as Operation, { limit: 200 }),
+    /** The folders directly under one path, each git checkout with its configured remotes
+     *  (names and redacted remotes only; listing grants nothing). */
+    browse: async (directory: string) =>
+      (
+        await call<FilesystemBrowseResult>('dev.project.browse', {
+          partialPath: directory,
+          remotes: true,
+        })
+      ).entries,
+    /** Add a checkout already on this device as a new Adea project: authorize its folder, then
+     *  import it (the import adopts its repository into the registry). */
+    importCheckout: async (absolutePath: string, projectId: string) => {
+      const root = await call<{ id?: unknown }>('dev.project.authorizeRoot', { absolutePath })
+      if (typeof root?.id !== 'string')
+        throw new ScmError('unavailable', 'The runtime did not authorize that folder.')
+      return call<Project>('dev.project.import', { projectId, rootBookmarkId: root.id })
+    },
     /** Clone a provider repository into a new managed Adea project. */
     cloneRepository: (body: Readonly<Record<string, unknown>>) =>
       call<Project>('dev.project.clone', { ...body }),

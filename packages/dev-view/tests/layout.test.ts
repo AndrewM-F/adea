@@ -18,6 +18,8 @@ import {
   splitPaneBalanced,
   swapPanes,
   undoClosePane,
+  paneTitle,
+  withPaneTitle,
 } from '../src/layout/operations'
 
 const leaf = (id: string, pane: 'terminal' | 'editor' = 'terminal') => ({
@@ -461,5 +463,17 @@ describe('pane ids after a restored layout', () => {
     })
     expect(listLeaves(split.center).map((entry) => entry.id)).toContain(`dev-terminal-${next}`)
     expect(highestPaneIdNumber(createLayoutState(leaf('dev-pane')))).toBe(0)
+  })
+})
+
+describe('pane names', () => {
+  test('a pane is named for its kind until renamed, and a blank name gives that back', () => {
+    const terminal = { kind: 'leaf' as const, id: 'dev-terminal', pane: 'terminal' as const }
+    expect(paneTitle(terminal)).toBe('Terminal')
+    const named = withPaneTitle(terminal, '  Build watcher  ')
+    expect(named).toEqual({ ...terminal, title: 'Build watcher' })
+    expect(paneTitle(named)).toBe('Build watcher')
+    expect(withPaneTitle(named, '   ')).toEqual(terminal)
+    expect(withPaneTitle(terminal, 'x'.repeat(200)).title).toHaveLength(80)
   })
 })

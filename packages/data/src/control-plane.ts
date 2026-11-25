@@ -27,12 +27,26 @@ export function controlPlaneIdempotencyKey(): string {
   return `adea-${crypto.randomUUID()}`
 }
 
+/** How often the keys are asked again while the machine's Pi host says it is starting. */
+export const PI_HOST_STARTING_POLL_MS = 1_500
+
+/** The desktop's refusal while its Pi host is on its way up (`reason: host_starting`). */
+export function piHostStartingError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const { code, reason } = error as { code?: unknown; reason?: unknown }
+  return code === 'pi_device_unavailable' && reason === 'host_starting'
+}
+
 export const controlPlaneQueryOptions = {
   providerKeys: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
     enabled: Boolean(workspaceId) && enabled,
     queryFn: () => client.listProviderKeys(workspaceId!),
     queryKey: controlPlaneQueryKeys.providerKeys(workspaceId ?? ''),
     retry: false,
+    // A refusal is a state, not a retry loop, except while the host is starting: it is read again
+    // until it answers, so the Providers list and the models behind it appear without a click.
+    refetchInterval: (query: Readonly<{ state: Readonly<{ error: unknown }> }>) =>
+      piHostStartingError(query.state.error) ? PI_HOST_STARTING_POLL_MS : false,
   }),
 }
 

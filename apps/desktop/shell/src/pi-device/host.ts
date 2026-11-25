@@ -1090,6 +1090,8 @@ export function startPiHost(
       return
     }
     if (inspection.status === 'unavailable') {
+      // Named in the host's log: a listing that always fails keeps the host from ever starting.
+      errorLog(`PI_HOST_STORE_INSPECTION_UNAVAILABLE: ${inspection.reason}; retrying`)
       holdOrRetry()
       return
     }

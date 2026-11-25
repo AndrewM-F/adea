@@ -32,6 +32,12 @@
   }
 }
 
+/* Projects only (Dev's horizontal layout): a project row never expands, so the tree's empty
+   disclosure slot would only push every folder right. The rows start at the folder icon. */
+[data-workspace-nav-menu][data-projects-only] [role='treeitem'] > span:first-child:empty {
+  display: none;
+}
+
 /* The decorative "Worktrees" divider between the checkout and its worktrees. */
 .workspace-nav-divider {
   display: flex;

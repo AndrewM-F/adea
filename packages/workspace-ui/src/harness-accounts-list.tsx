@@ -134,9 +134,6 @@ export function HarnessAccountsList(props: {
                       </span>
                     )}
                   </Show>
-                  <Show when={index() === 0}>
-                    <Badge variant="secondary">Default</Badge>
-                  </Show>
                 </div>
                 <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {/* Only an install with a newer published version offers an update: an up-to-date
@@ -161,21 +158,25 @@ export function HarnessAccountsList(props: {
                       Update to {row.latestVersion}
                     </ActionButton>
                   </Show>
-                  <Show when={index() > 0}>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Make ${row.displayName} the default`}
-                      onClick={() => {
-                        const list = ordered()
-                        store().makeDefault(row.harnessId)
-                        announce(list, row.harnessId, list[0]?.harnessId)
-                      }}
-                    >
-                      Make default
-                    </Button>
-                  </Show>
+                  {/* One fixed-width cell on every row: the default's tag stands where the other rows
+                      have Make default, so the update buttons line up in one column. */}
+                  <div class="flex w-28 shrink-0 justify-center" data-harness-default-cell="">
+                    <Show when={index() > 0} fallback={<Badge variant="secondary">Default</Badge>}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Make ${row.displayName} the default`}
+                        onClick={() => {
+                          const list = ordered()
+                          store().makeDefault(row.harnessId)
+                          announce(list, row.harnessId, list[0]?.harnessId)
+                        }}
+                      >
+                        Make default
+                      </Button>
+                    </Show>
+                  </div>
                 </div>
               </div>
             </li>

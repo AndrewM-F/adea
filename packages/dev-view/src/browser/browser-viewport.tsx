@@ -12,10 +12,21 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevStreamTransport } from '../platform'
 import {
   connectBrowserViewportStream,
+  frameImageType,
   type BrowserViewportAttach,
   type BrowserViewportStream,
   type ViewportState,
 } from './browser-viewport-stream'
+import {
+  deviceScaleFor,
+  drawnRect,
+  pagePointAt,
+  paneBoxFor,
+  viewportFor,
+  wheelDelta,
+  type Rect,
+  type Size,
+} from './browser-viewport-geometry'
 
 export type { BrowserViewportAttach } from './browser-viewport-stream'
 
@@ -38,6 +49,29 @@ const NAMED_KEYS = new Set([
 
 const RESIZE_SETTLE_MS = 200
 
+const pixelRatio = () =>
+  deviceScaleFor(typeof window === 'undefined' ? undefined : window.devicePixelRatio)
+
+/** The pane's box as the lane's viewport, at this display's pixel ratio. */
+const paneViewport = (box: Size) => ({ ...viewportFor(box), deviceScaleFactor: pixelRatio() })
+
+/** Calls `onChange` whenever the display's pixel ratio changes; returns the unsubscribe. */
+function watchPixelRatio(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {}
+  let query: MediaQueryList | undefined
+  const listen = () => {
+    query?.removeEventListener('change', changed)
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+    query.addEventListener('change', changed)
+  }
+  const changed = () => {
+    listen()
+    onChange()
+  }
+  listen()
+  return () => query?.removeEventListener('change', changed)
+}
+
 const clampDelta = (value: number) => Math.max(-4096, Math.min(4096, Math.round(value)))
 
 const requestFrame = (callback: () => void): number =>
@@ -53,8 +87,13 @@ export function BrowserViewport(props: {
   lane: BrowserLane
   streams: DevStreamTransport | undefined
   attach: BrowserViewportAttach
-  /** Fits the lane's viewport to the pane; off while a responsive preset owns the size. */
-  fitViewport?: (size: Readonly<{ width: number; height: number }>) => void
+  /**
+   * Fits the lane's viewport to the pane, rendered at the display's pixel ratio so the page is
+   * sharp; off while a responsive preset owns the size.
+   */
+  fitViewport?: (
+    size: Readonly<{ width: number; height: number; deviceScaleFactor: number }>
+  ) => void
   /** Free size owns the page's size: it is centred instead of filling the pane. */
   responsive?: boolean
   /** Free size's display zoom: a scale draws the page at that size, 'fit' fits it in the pane. */
@@ -101,13 +140,18 @@ export function BrowserViewport(props: {
     wheelFrame = undefined
     const dx = clampDelta(wheelX)
     const dy = clampDelta(wheelY)
+    const at = wheelAt
     wheelX = 0
     wheelY = 0
-    if (dx !== 0 || dy !== 0) stream?.send({ kind: 'scroll', dx, dy })
+    wheelAt = undefined
+    if (dx !== 0 || dy !== 0) stream?.send({ kind: 'scroll', dx, dy, ...at })
   }
-  const queueWheel = (deltaX: number, deltaY: number) => {
+  // The page scrolls whatever is under the pointer, so the wheel carries where it is.
+  let wheelAt: Readonly<{ x: number; y: number }> | undefined
+  const queueWheel = (deltaX: number, deltaY: number, at: typeof wheelAt) => {
     wheelX += deltaX
     wheelY += deltaY
+    if (at) wheelAt = at
     if (wheelFrame === undefined) wheelFrame = requestFrame(flushWheel)
   }
   onCleanup(() => {
@@ -143,7 +187,10 @@ export function BrowserViewport(props: {
         setState,
         draw: async (frame) => {
           if (disposed || !canvas) return false
-          const bitmap = await createImageBitmap(new Blob([frame.bytes as BlobPart]))
+          const type = frameImageType(frame.bytes)
+          const bitmap = await createImageBitmap(
+            new Blob([frame.bytes as BlobPart], type ? { type } : undefined)
+          )
           if (disposed) {
             bitmap.close()
             return false
@@ -174,22 +221,26 @@ export function BrowserViewport(props: {
       if (!fit || !box || typeof ResizeObserver === 'undefined') return
       let timer: ReturnType<typeof setTimeout> | undefined
       let last = ''
-      const observer = new ResizeObserver(() => {
+      const refit = () => {
         clearTimeout(timer)
         timer = setTimeout(() => {
           const rect = box.getBoundingClientRect()
-          const width = Math.max(1, Math.min(4096, Math.round(rect.width)))
-          const height = Math.max(1, Math.min(4096, Math.round(rect.height)))
-          const key = `${width}x${height}`
-          if (key === last || rect.width < 40 || rect.height < 40) return
+          if (rect.width < 40 || rect.height < 40) return
+          const size = paneViewport(rect)
+          const key = `${size.width}x${size.height}@${size.deviceScaleFactor}`
+          if (key === last) return
           last = key
-          fit({ width, height })
+          fit(size)
         }, RESIZE_SETTLE_MS)
-      })
+      }
+      const observer = new ResizeObserver(refit)
       observer.observe(box)
+      // Moving the window to a display with another pixel ratio re-renders the page for it.
+      const stopWatchingScale = watchPixelRatio(refit)
       return () => {
         clearTimeout(timer)
         observer.disconnect()
+        stopWatchingScale()
       }
     }
   )
@@ -202,10 +253,7 @@ export function BrowserViewport(props: {
       if (key === undefined || key === 0 || !fit || !frameBox) return
       const rect = frameBox.getBoundingClientRect()
       if (rect.width < 40 || rect.height < 40) return
-      fit({
-        width: Math.max(1, Math.min(4096, Math.round(rect.width))),
-        height: Math.max(1, Math.min(4096, Math.round(rect.height))),
-      })
+      fit(paneViewport(rect))
     },
     { defer: true }
   )
@@ -252,29 +300,38 @@ export function BrowserViewport(props: {
   const highlight = () => {
     const bounds = hovered()?.bounds
     const size = frameSize()
-    if (!bounds || !size || !canvas || !frameBox) return undefined
-    const rect = canvas.getBoundingClientRect()
+    const drawn = drawnPage()
+    if (!bounds || !size || !drawn || !frameBox) return undefined
     const box = frameBox.getBoundingClientRect()
-    const scaleX = rect.width / size.width
-    const scaleY = rect.height / size.height
+    const pane = paneBoxFor(
+      { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height },
+      drawn,
+      size,
+      { x: box.left, y: box.top }
+    )
     return {
-      left: `${rect.left - box.left + bounds.x * scaleX}px`,
-      top: `${rect.top - box.top + bounds.y * scaleY}px`,
-      width: `${Math.max(1, bounds.width * scaleX)}px`,
-      height: `${Math.max(1, bounds.height * scaleY)}px`,
+      left: `${pane.left}px`,
+      top: `${pane.top}px`,
+      width: `${pane.width}px`,
+      height: `${pane.height}px`,
     }
+  }
+
+  /** Where the page is drawn in the pane: free size letterboxes it, full size fills the pane. */
+  const drawnPage = (): Rect | undefined => {
+    const size = frameSize()
+    if (!canvas || !size) return undefined
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return undefined
+    return drawnRect(rect, size, props.responsive ? 'contain' : 'fill')
   }
 
   /** Pane pixels to page CSS pixels: the frame is drawn scaled to fit the pane. */
   const pagePoint = (event: MouseEvent) => {
     const size = frameSize()
-    if (!canvas || !size) return undefined
-    const rect = canvas.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return undefined
-    const x = ((event.clientX - rect.left) / rect.width) * size.width
-    const y = ((event.clientY - rect.top) / rect.height) * size.height
-    if (x < 0 || y < 0 || x > size.width || y > size.height) return undefined
-    return { x: Math.round(x), y: Math.round(y) }
+    const drawn = drawnPage()
+    if (!size || !drawn) return undefined
+    return pagePointAt({ x: event.clientX, y: event.clientY }, drawn, size)
   }
 
   onCleanup(() => props.canvasRef?.(undefined))
@@ -282,26 +339,37 @@ export function BrowserViewport(props: {
   // A fixed zoom draws the page at its size times the zoom; the pane scrolls when it is larger.
   const zoomedSize = () => {
     const zoom = props.zoom
+    if (typeof zoom !== 'number') return undefined
+    return cssPageSize(zoom)
+  }
+  /**
+   * Free size draws the page at its CSS size (times the zoom), never at the frame's: the frame
+   * holds device pixels, and a canvas left at its own size would show a Retina page twice as big.
+   */
+  const cssPageSize = (zoom = 1) => {
     const size = frameSize()
-    if (!props.responsive || typeof zoom !== 'number' || !size) return undefined
+    if (!props.responsive || !size) return undefined
     return {
       width: `${Math.round(size.width * zoom)}px`,
       height: `${Math.round(size.height * zoom)}px`,
     }
   }
 
-  // The zoomed size and the pick outline are measured pixels, so they are set as custom
+  // The page size and the pick outline are measured pixels, so they are set as custom
   // properties on the elements, not as classes.
-  createEffect(zoomedSize, (size) => {
-    if (!canvas) return
-    if (size) {
-      canvas.style.setProperty('--page-width', size.width)
-      canvas.style.setProperty('--page-height', size.height)
-    } else {
-      canvas.style.removeProperty('--page-width')
-      canvas.style.removeProperty('--page-height')
+  createEffect(
+    () => zoomedSize() ?? cssPageSize(),
+    (size) => {
+      if (!canvas) return
+      if (size) {
+        canvas.style.setProperty('--page-width', size.width)
+        canvas.style.setProperty('--page-height', size.height)
+      } else {
+        canvas.style.removeProperty('--page-width')
+        canvas.style.removeProperty('--page-height')
+      }
     }
-  })
+  )
   let outline: HTMLDivElement | undefined
   const paintOutline = (box: ReturnType<typeof highlight>) => {
     if (!box || !outline) return
@@ -358,7 +426,14 @@ export function BrowserViewport(props: {
         }}
         onWheel={(event) => {
           event.preventDefault()
-          queueWheel(event.deltaX, event.deltaY)
+          const drawn = drawnPage()
+          const delta = wheelDelta(
+            { x: event.deltaX, y: event.deltaY },
+            event.deltaMode,
+            drawn,
+            frameSize()
+          )
+          queueWheel(delta.x, delta.y, pagePoint(event))
         }}
         onKeyDown={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey) return

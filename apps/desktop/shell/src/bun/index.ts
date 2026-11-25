@@ -616,10 +616,13 @@ const cortanaAddOn = createCortanaAddOnHost({
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
 // Settings › Providers names why the Pi host is not serving, and its Start button starts it.
+// Before the first reconcile answers, the host is on its way up (it starts at boot, below).
 const piHostControl = {
-  status: () => piDevice.status(),
+  status: () => piDevice.status() ?? 'host_starting',
   start: () => piDevice.start(),
 }
+/** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
+const PI_HOST_BOOT_FALLBACK_MS = 15_000
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
@@ -1192,6 +1195,7 @@ function queueBootSteps(): void {
 // account and no network, on a device-local pairing. While signed in to a cloud workspace it pairs
 // to it instead and also holds the relay Adea routes that workspace's Pi turns through. Provider
 // keys and turns stay on the machine.
+let lastPiHostStatus: string | undefined
 const piDevice = createPiDeviceManager({
   dataDir: DATA_DIR,
   cloudOrigin: CLOUD_ORIGIN,
@@ -1212,22 +1216,27 @@ const piDevice = createPiDeviceManager({
   displayName: machineName(),
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,
+  // Kept in the shell's on-disk log too (shell-log.ts): a packaged app's stderr goes nowhere, and
+  // the Pi host's state is the first thing to read when models or provider keys are missing.
   onStatus: (status) => {
+    if (status === lastPiHostStatus) return
+    lastPiHostStatus = status
     if (status === 'host_not_ready')
-      console.error(
+      shellLog(
         "desktop shell: this machine's Pi host is up but not ready; its requests are refused until it is"
       )
     else if (status === 'pairing_update_required')
-      console.error(
+      shellLog(
         "desktop shell: this machine's Adea version is too old for the workspace; update the app to connect it"
       )
-    else if (status !== 'idle' && status !== 'running' && status !== 'host_starting')
-      console.error(`desktop shell: this machine's Pi host is not running (${status})`)
+    else if (status === 'running') shellLog("desktop shell: this machine's Pi host is running")
+    else if (status !== 'idle' && status !== 'host_starting')
+      shellLog(`desktop shell: this machine's Pi host is not running (${status})`)
   },
   onEnrollment: (enrollment) => {
     if (enrollment.state === 'waiting')
-      console.error(
-        `desktop shell: waiting for this workspace's main machine to approve this one; match code ${enrollment.code} there`
+      shellLog(
+        "desktop shell: waiting for this workspace's main machine to approve this one; match the code shown there"
       )
   },
   // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
@@ -1253,11 +1262,28 @@ installShellExit({
   execPath: process.execPath,
   parentPid: () => process.ppid,
 })
-void cortanaAddOn.resume().then((resumed) => {
-  if (resumed && !resumed.ok)
-    console.error(`desktop shell: the Cortana add-on did not resume (${resumed.code})`)
-  void piDevice.reconcile()
-})
+// The Pi host runs by default: it starts now unless an active Cortana add-on is about to hand it a
+// lane, and is reconciled again once the add-on has resumed or failed to. A resume that throws or
+// never settles must not leave the machine without its Pi host (and so without models).
+let cortanaAvailability: string
+try {
+  cortanaAvailability = cortanaAddOn.availability()
+} catch {
+  cortanaAvailability = 'corrupt'
+}
+if (cortanaAvailability !== 'active') void piDevice.reconcile()
+void cortanaAddOn
+  .resume()
+  .then(
+    (resumed) => {
+      if (resumed && !resumed.ok)
+        shellLog(`desktop shell: the Cortana add-on did not resume (${resumed.code})`)
+    },
+    () => shellLog('desktop shell: the Cortana add-on did not resume (threw)')
+  )
+  .finally(() => void piDevice.reconcile())
+// Cortana activation can take a while; the Pi host does not wait on it for longer than this.
+setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
 identity.onBindingChanged(() => {
   recomposeHost()
   queueBootSteps()

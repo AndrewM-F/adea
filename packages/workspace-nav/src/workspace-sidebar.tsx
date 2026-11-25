@@ -4,6 +4,9 @@ import {
   type ContextualSidebarProps,
 } from '@adea-ai/ui/components/layout/contextual-sidebar'
 
+import { onCleanup } from 'solid-js'
+
+import { suppressNativeContextMenu } from './native-context-menu'
 import {
   createSidebarWidth,
   SIDEBAR_MAX_WIDTH,
@@ -41,6 +44,21 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       return props.fallbackRootSelector
     },
   })
+  // No native (Inspect Element) menu anywhere over the sidebar, inline or in the narrow sheet;
+  // see native-context-menu.ts.
+  const contextMenuGuards = new Map<boolean, { element: HTMLElement; release: () => void }>()
+  const guardContextMenu = (element: HTMLElement | undefined, mobile: boolean) => {
+    const current = contextMenuGuards.get(mobile)
+    if (current?.element === element) return
+    current?.release()
+    contextMenuGuards.delete(mobile)
+    if (element)
+      contextMenuGuards.set(mobile, { element, release: suppressNativeContextMenu(element) })
+  }
+  onCleanup(() => {
+    for (const guard of contextMenuGuards.values()) guard.release()
+    contextMenuGuards.clear()
+  })
   return (
     <ContextualSidebar
       {...props}
@@ -50,6 +68,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       step={SIDEBAR_WIDTH_STEP}
       resizeLabel={props.resizeLabel ?? 'Resize workspace navigation'}
       onSidebarElement={(element, mobile) => {
+        guardContextMenu(element, mobile)
         sidebarWidth.onSidebarElement(element, mobile)
         props.onSidebarElement?.(element, mobile)
       }}

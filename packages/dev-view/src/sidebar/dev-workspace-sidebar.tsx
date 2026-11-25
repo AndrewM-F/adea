@@ -164,6 +164,8 @@ function newWorktreeAriaKeys(): string | undefined {
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */
 const DEV_NAV_POLL_MS = 30_000
 const DIFF_INVALIDATION_DEBOUNCE_MS = 500
+/** How long a project's first session start blocks a second one before its session lists. */
+const FIRST_SESSION_GUARD_MS = 10_000
 
 /**
  * What the host that owns the cloud workspace hands the Dev sidebar: the
@@ -1484,7 +1486,41 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     )
     if (projectId) await props.host?.onSetProjectSource?.(projectId, 'repository').catch(() => {})
     await props.onBindingsChanged()
+    // The project just added opens, on a first session of its own.
+    if (projectId) await openAddedProject(projectId)
     if (first) await offerGitButler()
+  }
+
+  /** Projects whose first session is being started, so a second open does not start another. */
+  const firstSessionsStarting = new Set<string>()
+  /**
+   * After a project becomes selected with no live session, start one the way New session does:
+   * its terminal opens into the default harness. A project without code is only selected (its New
+   * session asks for a folder), and a project whose start is in flight is left to finish.
+   */
+  const startFirstSessionIfEmpty = (project: NavProject) => {
+    if (!production() || firstSessionsStarting.has(project.id)) return
+    if (sessionLeavesOf(project).length > 0 || liveSessionsOf(project.id).length > 0) return
+    const next = newWorktreeFor(project)
+    if (!next || 'error' in next) return
+    firstSessionsStarting.add(project.id)
+    // The new session lists within a projection read; until then a repeat open is ignored.
+    setTimeout(() => firstSessionsStarting.delete(project.id), FIRST_SESSION_GUARD_MS)
+    createLeaf(project)
+  }
+
+  /** Opens a project that was just added and starts its first session. */
+  const openAddedProject = async (projectId: string) => {
+    const find = () => activeProjects().find((candidate) => candidate.id === projectId)
+    // The projection can list the new project a read later than the import answered.
+    let project = find()
+    if (!project) {
+      await refresh()
+      project = find()
+    }
+    props.onSelectLocation?.(undefined)
+    props.onSelectSession(projectId, null)
+    if (project) startFirstSessionIfEmpty(project)
   }
 
   /**
@@ -1550,6 +1586,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     props.onSelectLocation?.(undefined)
     props.onSelectSession(project.id, null)
     closeSheet()
+    startFirstSessionIfEmpty(project)
   }
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
@@ -1564,6 +1601,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const project = selectedNavProject()
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
     if (project && leaf) selectLeaf(leaf, project, () => undefined)
+  }
+  const renameTab = (leafId: string) => {
+    const project = selectedNavProject()
+    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    if (project && leaf) leafAction('rename', leaf, project)
   }
   const closeTab = (leafId: string) => {
     const project = selectedNavProject()
@@ -1694,6 +1736,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               activeId={selectedLeafId() ?? undefined}
               onSelect={selectTab}
               onClose={closeTab}
+              {...(production() ? { onRename: renameTab } : {})}
               {...(production() && selectedNavProject()
                 ? { onNew: () => createLeaf(selectedNavProject()!) }
                 : {})}

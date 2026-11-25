@@ -68,7 +68,15 @@ function mount(setup: () => void) {
     predicate?: (query: { queryKey: readonly unknown[] }) => boolean
   }) => {
     invalidated.push(filters.queryKey)
-    refetched.push(...cached.filter((queryKey) => filters.predicate?.({ queryKey }) ?? true))
+    // Without a predicate the key is a prefix, as in Solid Query.
+    const prefix = Array.isArray(filters.queryKey) ? (filters.queryKey as readonly unknown[]) : []
+    refetched.push(
+      ...cached.filter(
+        (queryKey) =>
+          filters.predicate?.({ queryKey }) ??
+          prefix.every((part, index) => queryKey[index] === part)
+      )
+    )
     return Promise.resolve()
   }) as typeof queryClient.invalidateQueries
   let dispose: (() => void) | undefined
@@ -118,7 +126,11 @@ test('connects the workspace machine on its own and publishes what it resolved',
   await settle()
   expect(connected).toEqual(['ws-virtual-first'])
   expect(machineSelection('ws-virtual-first')?.choice?.machine?.name).toBe('Desk')
-  expect(invalidated).toEqual([['workspaces', 'ws-virtual-first', 'channels']])
+  // Sealed messages, and the model reads that ran before the machine's drivers were in place.
+  expect(invalidated).toEqual([
+    ['workspaces', 'ws-virtual-first', 'channels'],
+    ['workspaces', 'ws-virtual-first', 'model-connections'],
+  ])
   // Only message pages hold sealed bodies; the list and addressed turns are not refetched.
   expect(refetched).toEqual([['workspaces', 'ws', 'channels', 'channel-1', 'messages']])
   dispose()
@@ -275,7 +287,10 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
   expect(Object.keys(registered).toSorted()).toEqual(['content', 'events', 'models', 'turns'])
   expect(machineSelection('ws-local')?.choice?.machine?.name).toBe('This computer')
   expect(machineSelection('ws-local')?.choice?.reason).toBe('primary')
-  expect(invalidated).toEqual([['workspaces', 'ws-local', 'channels']])
+  expect(invalidated).toEqual([
+    ['workspaces', 'ws-local', 'channels'],
+    ['workspaces', 'ws-local', 'model-connections'],
+  ])
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(relayCalls).toBe(0)
   dispose()

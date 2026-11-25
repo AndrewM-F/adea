@@ -38,7 +38,9 @@ import {
   ChevronRight,
   ExternalLink,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
+  X,
 } from '@lucide/solid'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -89,12 +91,15 @@ type Preferences = {
   rangeDays: UsageRangeDays
   /** Agents switched off in Sources: left out of the chart. */
   hiddenAgents: readonly string[]
+  /** The unpriced-models note was closed: it stays closed (the Cost tile still counts them). */
+  unpricedNoteDismissed: boolean
 }
 const DEFAULT_PREFERENCES: Preferences = {
   showCost: true,
   onlinePrices: false,
   rangeDays: 14,
   hiddenAgents: [],
+  unpricedNoteDismissed: false,
 }
 
 type UsageStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -113,6 +118,7 @@ function readPreferences(storage: UsageStorage | undefined): Preferences {
       hiddenAgents: Array.isArray(parsed.hiddenAgents)
         ? parsed.hiddenAgents.filter((agent): agent is string => typeof agent === 'string')
         : [],
+      unpricedNoteDismissed: parsed.unpricedNoteDismissed === true,
     }
   } catch {
     return DEFAULT_PREFERENCES
@@ -434,6 +440,8 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 }
                 onlinePrices={preferences().onlinePrices}
                 onOnlinePrices={() => setPreferences({ onlinePrices: true })}
+                unpricedNoteDismissed={preferences().unpricedNoteDismissed}
+                onDismissUnpricedNote={() => setPreferences({ unpricedNoteDismissed: true })}
                 hiddenAgents={preferences().hiddenAgents}
                 onToggleAgent={(agent, visible) =>
                   setPreferences({
@@ -571,10 +579,14 @@ function ConsentCard(props: {
       <ul class="dev-usage__folders">
         <For each={props.state.sources}>{(source) => <li>{source}</li>}</For>
       </ul>
+      <p class="dev-usage__private">
+        <ShieldCheck aria-hidden="true" />
+        Usage stays on this device. ADEA never collects or sends it.
+      </p>
       <p class="dev-usage__muted dev-usage__small">
         Turning it on downloads ccusage {props.state.engine.version} (about 5 MB) from npm once,
-        checked against the version ADEA pins. Your transcripts are never sent anywhere, and prices
-        come from ccusage's own list unless you turn on online prices in Usage settings.
+        checked against the version ADEA pins. Prices come from ccusage's own list unless you turn
+        on online prices in Usage settings.
       </p>
       <Show when={props.error}>
         <Callout variant="destructive" size="sm" role="alert">
@@ -643,6 +655,8 @@ function UsageBody(props: {
   rangeLabel: string
   onlinePrices: boolean
   onOnlinePrices(): void
+  unpricedNoteDismissed: boolean
+  onDismissUnpricedNote(): void
   hiddenAgents: readonly string[]
   onToggleAgent(agent: string, shown: boolean): void
 }) {
@@ -694,31 +708,48 @@ function UsageBody(props: {
         />
       </div>
 
-      <Show when={props.daily.unpricedModels.length > 0 && props.showCost}>
-        <Callout variant="info" size="sm" title={props.daily.unpricedModels.join(', ')}>
-          <Show
-            when={!props.onlinePrices}
-            fallback={
-              <>
-                <CalloutTitle>
-                  {unpricedTitle(props.daily.unpricedModels.length, 'public')}
-                </CalloutTitle>
-                {props.daily.unpricedModels.slice(0, 6).join(', ')}
-                {props.daily.unpricedModels.length > 6 ? '…' : ''}
-              </>
-            }
-          >
-            <CalloutTitle>
-              {unpricedTitle(props.daily.unpricedModels.length, 'bundled')}
-            </CalloutTitle>
-            <span class="dev-usage__callout-row">
-              Their tokens count; their cost doesn't.
-              <Button variant="outline" size="xs" onClick={props.onOnlinePrices}>
-                Look up prices
-              </Button>
-            </span>
-          </Show>
-        </Callout>
+      <Show
+        when={
+          props.daily.unpricedModels.length > 0 && props.showCost && !props.unpricedNoteDismissed
+        }
+      >
+        <div class="dev-usage__dismissible">
+          <Callout variant="info" size="sm" title={props.daily.unpricedModels.join(', ')}>
+            <Show
+              when={!props.onlinePrices}
+              fallback={
+                <>
+                  <CalloutTitle>
+                    {unpricedTitle(props.daily.unpricedModels.length, 'public')}
+                  </CalloutTitle>
+                  {props.daily.unpricedModels.slice(0, 6).join(', ')}
+                  {props.daily.unpricedModels.length > 6 ? '…' : ''}
+                </>
+              }
+            >
+              <CalloutTitle>
+                {unpricedTitle(props.daily.unpricedModels.length, 'bundled')}
+              </CalloutTitle>
+              <span class="dev-usage__callout-row">
+                Their tokens count; their cost doesn't.
+                <Button variant="outline" size="xs" onClick={props.onOnlinePrices}>
+                  Look up prices
+                </Button>
+              </span>
+            </Show>
+          </Callout>
+          <span class="dev-usage__dismiss">
+            <ActionButton
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss unpriced models note"
+              tooltip="Dismiss"
+              onClick={props.onDismissUnpricedNote}
+            >
+              <X aria-hidden="true" />
+            </ActionButton>
+          </span>
+        </div>
       </Show>
 
       <Branch>
@@ -1176,7 +1207,8 @@ function UsageLoading(props: { header?: boolean }) {
  * Every skeleton here shimmers in step with the page clock, so one that replaces another (the
  * runtime connecting, then the report loading) carries on the same sweep instead of restarting it.
  */
-const SHIMMER_MS = 1600
+/** The sweep's period; usage-app.css sets the same animation-duration. */
+const SHIMMER_MS = 2000
 function shimmerPhase(): string {
   const at = typeof performance === 'undefined' ? 0 : performance.now()
   return `${-Math.round(at % SHIMMER_MS)}ms`

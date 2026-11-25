@@ -21,7 +21,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import { notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   FolderTree,
@@ -69,6 +69,9 @@ import {
   splitPaneDisabled,
   undoClosePane,
   movePane,
+  PANE_TITLE_MAX_LENGTH,
+  paneTitle,
+  withPaneTitle,
   type DevLayoutState,
 } from './layout/operations'
 import type { DevPaneActionHandlers } from './layout/layout-view'
@@ -81,7 +84,7 @@ import { createCurrentSignal } from './current-signal'
 import { utilityPaneById } from './utility-preferences'
 import type { TerminalStreamSocket } from './terminal/transport'
 import type { ShellObservation } from './terminal/blocks'
-import type { OpenTerminalOptions } from './terminal/open-terminal'
+import type { OpenTerminalOptions, OpenTerminalResult } from './terminal/open-terminal'
 import {
   createExclusiveRunner,
   launchWithin,
@@ -100,6 +103,7 @@ import {
 } from './terminal/terminal-leaf-view'
 import {
   resolveDevSelection,
+  selectableDevProjects,
   sameDevSelection,
   type DevSelection,
   type DevSelectionReason,
@@ -161,6 +165,9 @@ import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 // renderer. Its resize dependency is loaded when the panes actually mount.
 const DevLayoutView = lazy(() =>
   import('./layout/layout-view').then((module) => ({ default: module.DevLayoutView }))
+)
+const DevNameDialog = lazy(() =>
+  import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
 )
 
 // Test transport and fake output are development-only, never production code.
@@ -303,7 +310,12 @@ export type DevWorkspaceEntryProps = Readonly<{
 /** What a host's harness launch into a new terminal ended with. */
 export type DevHarnessTerminalLaunch =
   | Readonly<{ ok: true; terminalId: string }>
-  | Readonly<{ ok: false; message: string }>
+  | Readonly<{
+      ok: false
+      message: string
+      /** Nothing to launch: no harness is installed on this machine, so a shell opens instead. */
+      noHarness?: true
+    }>
 
 /** The session a chat surface renders. */
 export type DevSessionChatTarget = Readonly<{
@@ -599,9 +611,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           runtime: props.runtime,
           execute: (command) => props.runtime.execute(command),
         }),
-      () => 'The runtime could not open a new terminal.'
+      (): OpenTerminalResult => ({
+        ok: false,
+        message: 'The runtime could not open a new terminal.',
+      })
     )
   const [announcement, setAnnouncement] = createCurrentSignal('')
+  /**
+   * A terminal that did not open is a toast as well as an announcement: a refusal heard only by a
+   * screen reader read as "nothing happens" when New terminal was pressed.
+   */
+  const reportTerminalFailure = (message: string) => {
+    setAnnouncement(message)
+    notifyError(message, { key: 'dev-new-terminal' })
+  }
   const [capabilities, setCapabilities] = createCurrentSignal<
     ReadonlyMap<DevCapability, { granted: boolean; reason?: string }>
   >(new Map())
@@ -730,14 +753,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const selection = createMemo(
     (): DevSelection =>
       resolveDevSelection({
-        projects: projects().map((project) => ({
-          id: project.id,
-          sessions: project.sessions.map((session) => ({
-            id: session.id,
-            archived: session.state === 'archived',
-            generation: session.generation,
+        // Only what the sidebar lists: a hidden binding is never selected or recovered to.
+        projects: selectableDevProjects(
+          projects().map((project) => ({
+            id: project.id,
+            sessions: project.sessions.map((session) => ({
+              id: session.id,
+              archived: session.state === 'archived',
+              generation: session.generation,
+            })),
           })),
-        })),
+          fixtureMode() ? undefined : props.workspaceNav?.projects?.map((project) => project.id)
+        ),
         requestedProjectId: requestedProjectId(),
         requestedSessionId: requestedSessionId(),
         scope: activeScope(),
@@ -1096,59 +1123,72 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const scope = activeScope()
     const runtimeSessionId = selectedSession()
     const worktreeId = selectedSessionWorktreeId()
-    if (!scope || !runtimeSessionId || !worktreeId) return
+    if (!scope || !runtimeSessionId || !worktreeId) {
+      reportTerminalFailure(
+        !scope
+          ? 'The runtime is not ready, so no terminal can open yet.'
+          : !runtimeSessionId
+            ? 'Select a session to open a terminal in.'
+            : 'This session has no folder to open a terminal in.'
+      )
+      return
+    }
     const hasRoom = () =>
       placeholderId
         ? listLeaves(layout().center).some((leaf) => leaf.id === placeholderId)
         : !splitPaneDisabled(countLeaves(layout().center), selectedProject())
     if (!hasRoom()) {
-      if (!placeholderId) setAnnouncement('Close a pane to open another terminal.')
+      if (!placeholderId) reportTerminalFailure('Close a pane to open another terminal.')
+      return
+    }
+    if (newTerminalWith.running()) {
+      setAnnouncement('A terminal is already starting.')
       return
     }
     await newTerminalWith.run(async () => {
       setNewTerminalPending(true)
       try {
-        setAnnouncement(
-          await openTerminalLazily({
-            scope,
-            runtimeSessionId,
-            worktreeId,
-            shellProfileId,
-            canAttach: () =>
-              sameRuntimeScope(scope, activeScope()) &&
-              selectedSession() === runtimeSessionId &&
-              selectedSessionWorktreeId() === worktreeId &&
-              hasRoom(),
-            attach: (terminal) => {
-              if (initialCommand)
-                setInitialCommands((current) => new Map(current).set(terminal.id, initialCommand))
-              const suffix = ++nextPaneId
-              const leaf: PaneLeaf = {
-                kind: 'leaf',
-                id: `dev-terminal-${suffix}`,
-                pane: 'terminal',
-                resourceId: terminal.id,
-              }
-              updateLayout((state) =>
-                placeholderId
-                  ? { ...state, center: replaceLeaf(state.center, placeholderId, leaf) }
-                  : direction
-                    ? splitPane(state, state.focusedLeafId, {
-                        direction,
-                        placement: 'after',
-                        leaf,
-                        splitId: `dev-split-${suffix}`,
-                      })
-                    : splitPaneFitting(
-                        state,
-                        state.focusedLeafId,
-                        { placement: 'after', leaf, splitId: `dev-split-${suffix}` },
-                        centerWidth()
-                      )
-              )
-            },
-          })
-        )
+        const opened = await openTerminalLazily({
+          scope,
+          runtimeSessionId,
+          worktreeId,
+          shellProfileId,
+          canAttach: () =>
+            sameRuntimeScope(scope, activeScope()) &&
+            selectedSession() === runtimeSessionId &&
+            selectedSessionWorktreeId() === worktreeId &&
+            hasRoom(),
+          attach: (terminal) => {
+            if (initialCommand)
+              setInitialCommands((current) => new Map(current).set(terminal.id, initialCommand))
+            const suffix = ++nextPaneId
+            const leaf: PaneLeaf = {
+              kind: 'leaf',
+              id: `dev-terminal-${suffix}`,
+              pane: 'terminal',
+              resourceId: terminal.id,
+            }
+            updateLayout((state) =>
+              placeholderId
+                ? { ...state, center: replaceLeaf(state.center, placeholderId, leaf) }
+                : direction
+                  ? splitPane(state, state.focusedLeafId, {
+                      direction,
+                      placement: 'after',
+                      leaf,
+                      splitId: `dev-split-${suffix}`,
+                    })
+                  : splitPaneFitting(
+                      state,
+                      state.focusedLeafId,
+                      { placement: 'after', leaf, splitId: `dev-split-${suffix}` },
+                      centerWidth()
+                    )
+            )
+          },
+        })
+        if (opened.ok) setAnnouncement(opened.message)
+        else reportTerminalFailure(opened.message)
       } finally {
         setNewTerminalPending(false)
       }
@@ -1244,7 +1284,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             setAnnouncement('The default harness is still starting.')
             void outcome.late.catch(launchFailure).then((late) => {
               harnessLaunchInFlight.delete(target.runtimeSessionId)
-              if (!late.ok) setAnnouncement(`The default harness did not start (${late.message}).`)
+              if (!late.ok)
+                reportTerminalFailure(`The default harness did not start (${late.message}).`)
               else if (stillHere()) showHarnessTerminal(late.terminalId)
               else if (selectedSession() === target.runtimeSessionId)
                 setAnnouncement('The default harness started. Close a pane to show its terminal.')
@@ -1253,9 +1294,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           }
           const result = outcome.value
           if (!result.ok) {
-            setAnnouncement(
-              `The default harness did not start (${result.message}); opening a shell.`
-            )
+            if (result.noHarness) {
+              // A shell still opens; the terminal menu's Install rows are the way to add a harness.
+              setAnnouncement('No harness is installed. Opening a shell.')
+              notifyInfo('No harness is installed. Opening a shell.', {
+                key: 'dev-new-terminal',
+                description: 'Install one from the terminal menu.',
+              })
+            } else
+              reportTerminalFailure(
+                `The default harness did not start (${result.message}); opening a shell.`
+              )
             fallback = stillHere()
             return
           }
@@ -1616,7 +1665,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     options?: Readonly<{ created?: boolean }>
   ) => {
     setSelectedLocation(undefined)
-    if (options?.created && sessionId) setFirstTerminalFor(sessionId)
+    if (options?.created && sessionId) {
+      // New session opens straight into a terminal running the default harness, never the chat
+      // launch page in between, whatever Session UI is set to; the pane's flip still shows chat.
+      if (props.renderSessionChat) setSessionSurface(sessionId, 'terminal')
+      setFirstTerminalFor(sessionId)
+    }
     // Together, then clear: the two store writes must not be seen one at a time (Solid 2 lands
     // writes made in one frame together; the half-applied
     // pair resolved as a missing session and latched "That session link is no longer available"
@@ -1937,6 +1991,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     countLeaves(layout().center) > 1 ? leafById(floatingLeafId()) : undefined
   )
   const zoomedLeaf = createMemo(() => leafById(zoomedLeafId()))
+  /** The terminal pane whose rename dialog is open. Its name lives on the leaf, in the layout. */
+  const [renamingPaneId, setRenamingPaneId] = createCurrentSignal<string>()
+  const renamePane = (leafId: string, title: string) => {
+    const leaf = leafById(leafId)
+    if (!leaf) return 'This pane is no longer open.'
+    updateLayout((state) => ({
+      ...state,
+      center: replaceLeaf(state.center, leafId, withPaneTitle(leaf, title)),
+    }))
+    setAnnouncement(title.trim() ? `Pane renamed to ${title.trim()}` : 'Pane name cleared')
+    return undefined
+  }
   /** The tree the panes are laid out from: everything but the floating pane. */
   const gridLayout = createMemo((): DevLayoutState => {
     const state = layout()
@@ -2322,6 +2388,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             )
                           }}
                           onClose={closeLeaf}
+                          onRenamePane={setRenamingPaneId}
                           onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
                           onResize={(splitId, ratio) =>
                             updateLayout((state) =>
@@ -2386,6 +2453,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <p class="sr-only" aria-live="polite">
         {announcement()}
       </p>
+      <Show when={leafById(renamingPaneId())}>
+        {(leaf) => (
+          <Loading>
+            <DevNameDialog
+              title={`Rename ${paneTitle(leaf())}`}
+              description="Shown on this pane. Leave it empty to name it Terminal again."
+              label="Pane name"
+              initialValue={leaf().title ?? ''}
+              confirmLabel="Rename"
+              allowEmpty
+              maxLength={PANE_TITLE_MAX_LENGTH}
+              onSubmit={async (title) => renamePane(leaf().id, title)}
+              onClose={() => setRenamingPaneId(undefined)}
+            />
+          </Loading>
+        )}
+      </Show>
       <AlertDialog
         open={pendingClose() !== undefined}
         onOpenChange={(open) => {

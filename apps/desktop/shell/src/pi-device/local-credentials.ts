@@ -126,6 +126,9 @@ export async function handlePiDeviceCredentialRequest(
   const running = context.host()
   const host =
     running && running.workspaceId === workspaceId && UUID.test(workspaceId!) ? running : undefined
+  // A host that serves, but for another workspace, is named as such: "not running" would send the
+  // person to a Start that cannot help while that workspace is the machine's current one.
+  if (!host && running?.ready()) return hostUnavailable(context, 'host_other_workspace')
   if (!host || !host.ready()) return hostUnavailable(context)
   const client = hostClient(host, context)
 

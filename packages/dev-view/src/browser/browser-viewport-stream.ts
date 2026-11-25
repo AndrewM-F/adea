@@ -27,6 +27,31 @@ export type BrowserViewportStream = Readonly<{
   dispose(): void
 }>
 
+function streamEndReason(frame: DevStreamFrame): string {
+  const record = frame as { code?: unknown; reason?: unknown; message?: unknown }
+  const detail = record.reason ?? record.message
+  return [record.code, detail].filter((part) => typeof part === 'string').join(': ') || frame.type
+}
+
+/** A frame's image type from its leading bytes; the screencast sends JPEG or PNG. */
+export function frameImageType(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+    return 'image/png'
+  if (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50)
+    return 'image/webp'
+  return undefined
+}
+
+/** The write cursor a grant starts at; a grant without one starts at zero. */
+function inputOffset(fromSequence: string | undefined): bigint {
+  try {
+    return fromSequence && /^\d+$/.test(fromSequence) ? BigInt(fromSequence) : 0n
+  } catch {
+    return 0n
+  }
+}
+
 export function connectBrowserViewportStream(options: {
   laneId: string
   generation: number
@@ -42,7 +67,10 @@ export function connectBrowserViewportStream(options: {
   let ended = false
   let read: DevStreamTransportSocket | undefined
   let write: DevStreamTransportSocket | undefined
-  let input: { generation: number; sequence: number } | undefined
+  // The write grant sequences input by byte offset (the shell's inbound validator): the first
+  // chunk lands on the grant's `fromSequence` and each later one where the last one ended. An
+  // event counter here closed the stream on the first click, so the page took no input.
+  let input: { generation: number; offset: bigint } | undefined
   let drawing = Promise.resolve()
   const body = { browserLaneId: options.laneId, expectedGeneration: options.generation }
 
@@ -117,29 +145,35 @@ export function connectBrowserViewportStream(options: {
       if (ended) return
       const socket = options.streams.connect(grant, {
         onFrame: (frame) => {
-          if ((frame.type === 'close' || frame.type === 'error') && write === socket) retireInput()
+          if ((frame.type === 'close' || frame.type === 'error') && write === socket) {
+            // A refused input stream left the page silently unclickable; say why.
+            console.warn(`[dev-browser] page input stream ended: ${streamEndReason(frame)}`)
+            retireInput()
+          }
         },
         onClose: () => {
           if (write === socket) retireInput()
         },
       })
       write = socket
-      input = { generation: options.generation, sequence: 0 }
+      input = { generation: options.generation, offset: inputOffset(grant.fromSequence) }
     })
-    .catch(() => {
+    .catch((error: unknown) => {
       // Without an input stream the page still shows; it just does not take clicks.
+      console.warn('[dev-browser] page input stream unavailable', error)
     })
 
   return {
     send(value) {
       if (ended || !input || !write?.open) return
-      input.sequence += 1
+      const bytes = encodeCbor(value)
       write.send({
         type: 'input',
-        sequence: String(input.sequence),
+        sequence: input.offset.toString(10),
         generation: input.generation,
-        bytes: encodeCbor(value),
+        bytes,
       })
+      input.offset += BigInt(bytes.byteLength)
     },
     dispose() {
       ended = true

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { resolveDevSelection } from '../src/selection'
+import { resolveDevSelection, selectableDevProjects } from '../src/selection'
 
 const projects = [
   {
@@ -219,6 +219,40 @@ describe('Dev selection resolution', () => {
       projectId: 'project-b',
       runtimeSessionId: 'session-b1',
       stale: false,
+    })
+  })
+})
+
+describe('selectableDevProjects', () => {
+  const bindings = [
+    { id: 'leftover-project', sessions: [{ id: 'leftover-1', archived: false }] },
+    { id: 'project-a', sessions: [{ id: 'session-a1', archived: false }] },
+  ]
+
+  test('without a listed set the bindings stand as they are', () => {
+    expect(selectableDevProjects(bindings, undefined)).toBe(bindings)
+  })
+
+  test('a binding the sidebar hides is never recovered to', () => {
+    const selectable = selectableDevProjects(bindings, ['project-a'])
+    expect(selectable.map((project) => project.id)).toEqual(['project-a'])
+    expect(
+      resolveDevSelection({ projects: selectable, requestedProjectId: 'leftover-project' })
+    ).toMatchObject({ status: 'recovered', projectId: 'project-a', reason: 'project_missing' })
+  })
+
+  test('a listed project with no binding on this device can still be selected', () => {
+    const selectable = selectableDevProjects(bindings, ['project-a', 'cloud-only'])
+    expect(
+      resolveDevSelection({ projects: selectable, requestedProjectId: 'cloud-only' })
+    ).toMatchObject({ projectId: 'cloud-only', runtimeSessionId: '' })
+  })
+
+  test('the listed order wins, so a defaulting mount picks the first listed project', () => {
+    const selectable = selectableDevProjects(bindings, ['project-a', 'leftover-project'])
+    expect(resolveDevSelection({ projects: selectable })).toMatchObject({
+      projectId: 'project-a',
+      runtimeSessionId: 'session-a1',
     })
   })
 })

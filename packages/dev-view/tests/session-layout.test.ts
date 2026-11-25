@@ -13,13 +13,16 @@ function memoryStorage(entries: Record<string, string> = {}) {
   }
 }
 
-test('the session layout is vertical until the person picks horizontal', () => {
-  expect(readDevSessionLayout(memoryStorage())).toBe('vertical')
+test('the session layout is horizontal until the person picks vertical', () => {
+  expect(readDevSessionLayout(memoryStorage())).toBe('horizontal')
+  expect(
+    readDevSessionLayout(memoryStorage({ [DEV_SESSION_LAYOUT_STORAGE_KEY]: 'vertical' }))
+  ).toBe('vertical')
   expect(
     readDevSessionLayout(memoryStorage({ [DEV_SESSION_LAYOUT_STORAGE_KEY]: 'horizontal' }))
   ).toBe('horizontal')
   expect(readDevSessionLayout(memoryStorage({ [DEV_SESSION_LAYOUT_STORAGE_KEY]: 'grid' }))).toBe(
-    'vertical'
+    'horizontal'
   )
 })
 

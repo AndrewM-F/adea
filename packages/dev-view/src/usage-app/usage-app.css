@@ -329,11 +329,57 @@
   gap: 0.5rem;
 }
 
-/* The loading layout: the skeleton keeps the page's own gaps, and its shimmer runs in step with the
-   page clock (app.tsx, shimmerPhase) so a skeleton that replaces another never restarts the sweep. */
+/* The loading layout: the skeleton keeps the page's own gaps, and every bar shows one shared wave.
+   The ui library's shimmer sweeps a gradient sized to each bar, so bars of different widths sweep
+   at different speeds, and the highlight eases to a stop half-visible at the edge, then jumps back
+   (the "reset" after each wave). Here the gradient is fixed to the viewport instead: one band,
+   three viewports wide, travels left to right at a constant speed and enters and leaves fully off
+   screen, so it crosses every bar in turn as a single sweep. The phase runs in step with the page
+   clock (app.tsx, shimmerPhase), so a skeleton that replaces another never restarts it. Reduced
+   motion still stops it (the ui library's base.css). */
 .dev-usage__skeleton {
   display: contents;
 }
 .dev-usage__skeleton [data-slot='skeleton'] {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 40%,
+    color-mix(in oklch, var(--foreground) 8%, transparent) 50%,
+    transparent 60%,
+    transparent 100%
+  );
+  background-attachment: fixed;
+  background-size: 300% 100%;
+  animation-duration: 2000ms;
+  animation-timing-function: linear;
   animation-delay: var(--usage-shimmer-phase, 0ms);
+}
+
+/* The privacy line on the consent card: the one promise the page makes, so it reads first. */
+.dev-usage__private {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+}
+.dev-usage__private svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  color: var(--success);
+}
+
+/* A note the user can close: the close button sits in its top-right corner, clear of the text. */
+.dev-usage__dismissible {
+  position: relative;
+}
+.dev-usage__dismissible > [data-slot='callout'] {
+  padding-inline-end: 2.5rem;
+}
+.dev-usage__dismiss {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  display: flex;
 }

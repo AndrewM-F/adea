@@ -6,6 +6,7 @@
 // the processes and their screens; the authority over who may see or type
 // stays here.
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
 
 import type {
   DevCommand,
@@ -186,6 +187,24 @@ function coreFailure(error: unknown): DevError {
     mapped.message,
     mapped.code === 'timeout' || mapped.code === 'unavailable'
   )
+}
+
+/** Fixed DevError for a worktree root that no longer exists on disk. */
+function missingFolder(cwd: string): DevError {
+  return devError('not_found', `Project folder is missing: ${cwd}`)
+}
+
+/**
+ * Whether a terminal's working directory is a folder that exists. Core spawns with a chdir, so a
+ * deleted root (a stale worktree record) fails as "cannot start <shell>", which names the wrong
+ * thing; checking first lets the refusal name the folder instead.
+ */
+function folderExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
@@ -529,6 +548,7 @@ export function registerTerminalRuntime(
       if (cwd === null) {
         throw devError('not_found', 'worktree root is not authorized on this runtime node')
       }
+      if (!folderExists(cwd)) throw missingFolder(cwd)
       const shells = detectShells(shellDetection)
       // An explicit profile id is honoured or refused; it never silently falls
       // back to another shell. Without one the account's login shell runs, and
@@ -1124,6 +1144,10 @@ export function registerTerminalRuntime(
         code: 'not_found',
         message: 'worktree root is not authorized on this runtime node',
       }
+    }
+    if (!folderExists(cwd)) {
+      const missing = missingFolder(cwd)
+      return { ok: false, code: missing.code, message: missing.message }
     }
     const terminalId = randomUUID()
     const credential = request.launchCredential

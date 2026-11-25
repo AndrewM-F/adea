@@ -1242,7 +1242,7 @@
     "dev.project.browse": {
       "capabilities": ["dev.project.read"],
       "resource": null,
-      "body": "{ partialPath: string(1..4096) }",
+      "body": "{ partialPath: string(1..4096); remotes?: boolean }",
       "reply": "FilesystemBrowseResult"
     },
     "dev.project.clone": {

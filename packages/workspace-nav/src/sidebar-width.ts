@@ -9,13 +9,27 @@ import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
 /**
- * The narrowest sidebar, and where it starts: the Dev view's Files / Source control switch at
- * the foot of its sidebar, the widest fixed row any view puts in it. 240px was the old Files
- * sidebar's default, sized for that switch; it also clears the top bar's compact leading half
- * beside the macOS window controls (see the `topbar-workspace` container in
- * conventional-workspace.css).
+ * The narrowest sidebar, and where it starts: exactly the width at which the top bar's workspace
+ * switcher shows a short workspace name ("Home", the personal workspace) without truncating it.
+ * The top bar's leading half is `rail + sidebar - start inset` wide (conventional-workspace.css),
+ * so on macOS, where the inset clears the window controls, the sidebar must cover:
+ *
+ *   84  the macOS start inset (`--shell-top-bar-inset`), less
+ *   56  the rail (`--rail-width`), plus
+ *   64  Back and Forward (two 28px icon buttons and their 8px gap)
+ *    8  the leading half's gap
+ *   28  the sidebar toggle
+ *    8  the leading half's gap
+ *   99  the switcher showing "Home": 10px padding, the 20px mark, 6px gap, the 32.5px name
+ *       (Space Grotesk at 12px), 6px gap, the 14px chevron, 10px padding, rounded up
+ *    8  the leading half's end padding before the divider
+ *
+ * = 243px. Everywhere else (web, Windows) the inset is smaller, so the name has more room. The
+ * Dev sidebar's Files / Source control switch, the widest fixed row a view puts in the sidebar,
+ * fits in 240px, so it fits here too. The stylesheets' fallback for an unset
+ * `--conventional-sidebar-width` is this value in rem (15.1875rem).
  */
-export const SIDEBAR_MIN_WIDTH = 240
+export const SIDEBAR_MIN_WIDTH = 84 - 56 + 64 + 8 + 28 + 8 + 99 + 8
 export const SIDEBAR_MAX_WIDTH = 448
 export const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_MIN_WIDTH
 /** The keyboard resize step, in pixels. */

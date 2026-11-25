@@ -1,12 +1,18 @@
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { SplitLayout } from '@adea-ai/ui/components/layout/split-layout'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { Accessor } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Files, TerminalSquare } from '@lucide/solid'
+import { Files, Pencil, TerminalSquare } from '@lucide/solid'
 import { Show, createMemo } from 'solid-js'
 
-import { countLeaves, type DevLayoutState } from './operations'
+import { countLeaves, paneTitle, type DevLayoutState } from './operations'
 import { FloatingPane } from './floating-pane'
 import { PaneActions } from './pane-actions'
 
@@ -25,6 +31,8 @@ export type DevLayoutViewProps = Readonly<{
   /** The pane floated over the others; it is not in `state`'s tree while it floats. */
   floating?: PaneLeaf | undefined
   onFocus(leafId: string): void
+  /** Asks for a new name for a terminal pane (double-click its title, or Rename pane). */
+  onRenamePane?(leafId: string): void
   onResize(splitId: string, ratio: number): void
   onMoveTo(
     leafId: string,
@@ -107,14 +115,36 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
 
 export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
 
-function paneLabel(leaf: Accessor<PaneLeaf>) {
-  return (
-    <span class="dev-center-pane-label">
+function paneLabel(leaf: Accessor<PaneLeaf>, onRename?: (leafId: string) => void) {
+  const label = (
+    <span class="dev-center-pane-label" title={paneTitle(leaf())}>
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
         <TerminalSquare aria-hidden="true" />
       </Show>
-      <span>{paneName(leaf())}</span>
+      <span class="truncate">{paneTitle(leaf())}</span>
     </span>
+  )
+  // A terminal pane is renamed like a tab: double-click its title, or Rename pane in its menu.
+  if (!onRename || leaf().pane !== 'terminal') return label
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        class="contents"
+        data-pane-rename=""
+        onDblClick={(event: MouseEvent) => {
+          event.preventDefault()
+          onRename(leaf().id)
+        }}
+      >
+        {label}
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => onRename(leaf().id)}>
+          <Pencil aria-hidden="true" />
+          Rename pane
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
@@ -149,7 +179,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
         labelForSeparator={() => 'Resize workspace panes'}
         paneTabIndex={0}
-        renderPaneLabel={paneLabel}
+        renderPaneLabel={(leaf) => paneLabel(leaf, props.onRenamePane)}
         renderLeaf={(leaf) => (
           <PaneContent
             leaf={leaf}
@@ -182,7 +212,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
               leaf={leaf}
               label={`${paneName(leaf()).toLowerCase()} pane`}
               focused={props.state.focusedLeafId === id}
-              title={paneLabel(leaf)}
+              title={paneLabel(leaf, props.onRenamePane)}
               actions={props.paneActions ? actionsFor(leaf) : undefined}
               onFocus={() => props.onFocus(id)}
             >

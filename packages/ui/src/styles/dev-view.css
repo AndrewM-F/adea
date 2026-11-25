@@ -61,7 +61,7 @@
   /* The shared contextual-sidebar width: the same stored value drives the
      chat/virtual navigation, and the Dev top-bar section alignment reads it
      through the workspace frame. */
-  width: var(--dev-context-sidebar-width, 15rem);
+  width: var(--dev-context-sidebar-width, 15.1875rem);
   background: var(--card);
 }
 
@@ -219,6 +219,26 @@
   max-width: 14rem;
 }
 
+/* A session tab holds its close button inside its highlight, like a browser tab: the trigger
+   keeps a 1.5rem end gutter and the button is laid over it, so the selected tint, the hover
+   wash and the focus ring all take in the X. */
+.dev-session-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+.dev-session-tab [data-slot='tabs-trigger'] {
+  padding-inline-end: 1.625rem;
+}
+.dev-session-tab > [data-dev-session-tab-close] {
+  position: absolute;
+  inset-inline-end: 0.125rem;
+  top: 50%;
+  translate: 0 -50%;
+}
+
 .dev-session-tabs [data-slot='tabs-trigger'] > span {
   min-width: 0;
   overflow: hidden;
@@ -286,7 +306,7 @@
    own width. */
 @media (min-width: 70.0625rem) {
   .dev-utility--right {
-    max-width: max(15rem, calc(100% - var(--dev-context-sidebar-width, 15rem) - 6rem));
+    max-width: max(15rem, calc(100% - var(--dev-context-sidebar-width, 15.1875rem) - 6rem));
   }
 }
 

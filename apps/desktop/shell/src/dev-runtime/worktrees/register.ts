@@ -7,6 +7,8 @@
 // present (files/git inspection, retained-data jobs) stay typed-unavailable
 // in the composition root instead of being fabricated here.
 
+import { lstatSync } from 'node:fs'
+
 import type {
   DevCommand,
   DevError,
@@ -188,6 +190,31 @@ function toWorktreeDto(record: WorktreeRecord): WorktreeDto {
   }
 }
 
+/** Worktrees already reported with a missing root: a polled list warns once per worktree. */
+const reportedMissingRoots = new Set<string>()
+
+/**
+ * A listed worktree as it stands on disk now: a record still `ready` whose root folder is gone
+ * (deleted by hand, a cleared temporary folder) is reported `recovery_required`, so Files, Source
+ * control and the sidebar never bind to a root that no longer exists. The record itself is left
+ * as it is; the root coming back (a remounted volume) lists it as ready again.
+ */
+export function toListedWorktreeDto(
+  record: WorktreeRecord,
+  rootExists: (path: string) => boolean = (path) =>
+    lstatSync(path, { throwIfNoEntry: false }) !== undefined
+): WorktreeDto {
+  const dto = toWorktreeDto(record)
+  if (dto.lifecycle !== 'ready' || rootExists(record.canonicalRoot)) return dto
+  if (!reportedMissingRoots.has(record.id)) {
+    reportedMissingRoots.add(record.id)
+    console.warn(
+      `[dev-runtime] worktree ${record.id} is ready but its root is missing; listed as recovery_required`
+    )
+  }
+  return { ...dto, lifecycle: 'recovery_required' }
+}
+
 function requireWorktreeResource(command: DevCommand, body: { worktreeId: string }): void {
   if (command.resource === undefined) {
     throw devError('identity_mismatch', 'operation requires a worktree resource binding')
@@ -279,7 +306,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
           ...(body.repoId !== undefined ? { repoId: body.repoId as string } : {}),
           ...(body.archived !== undefined ? { archived: body.archived as boolean } : {}),
         })
-        .map(toWorktreeDto)
+        .map((record) => toListedWorktreeDto(record))
       const { slice, nextCursor } = paginate(
         records,
         body.cursor as string | undefined,
@@ -625,7 +652,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
 
     'dev.project.browse': async (command) => {
       const body = devOperationDecoders['dev.project.browse'].request(command.body)
-      return browseFolders(body.partialPath as string)
+      return browseFolders(body.partialPath as string, { remotes: body.remotes === true })
     },
 
     'dev.project.bookmarks': (command) => {

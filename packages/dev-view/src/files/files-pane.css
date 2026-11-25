@@ -22,8 +22,11 @@
 }
 
 /* The no-project empty state is exactly one sentence at the shared small text
-   size (dev-view is outside the Tailwind scan root, so the size lives here). */
-.dev-files__empty {
+   size (dev-view is outside the Tailwind scan root, so the size lives here). It keeps to one
+   line at the sidebar's narrowest (and default) width: the empty state's 2rem side padding
+   would wrap it there, so this one keeps a row's 0.5rem. Enlarged text still wraps. */
+.dev-empty-state.dev-files__empty {
+  padding-inline: 0.5rem;
   font-size: var(--text-sm);
 }
 

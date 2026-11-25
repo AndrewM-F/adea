@@ -9,6 +9,7 @@ import {
   confirmLegacyPiHosts,
   findLegacyPiHostCandidates,
   parseLoopbackPorts,
+  lsofDiagnostics,
   parseLsofPids,
   parsePsLine,
   type LegacyHostCommand,
@@ -80,7 +81,7 @@ describe('legacy Pi host store inspection', () => {
       holders: [{ pid: 86373, relation: 'orphan', ports: [3210] }],
     })
     // The store is named exactly, after `--`, so a path is never read as an option.
-    expect(calls[0]).toEqual(['lsof', '-n', '-P', '-F', 'p', '--', STORE])
+    expect(calls[0]).toEqual(['lsof', '-w', '-n', '-P', '-F', 'p', '--', STORE])
   })
 
   test('identifies a host whose shell is still running as an active holder', async () => {
@@ -250,6 +251,50 @@ describe('legacy Pi host store inspection', () => {
         storePresence: () => 'unavailable',
       })
     ).toEqual({ status: 'unavailable', reason: 'store_inspection_failed' })
+  })
+
+  test('lsof warnings about other file systems do not hold the store', async () => {
+    // Seen on a Mac with Xcode's CoreDevice mount: every lsof run warns on stderr, exit 1, and no
+    // process holds the store. It used to read as "lsof failed", so the Pi host never started.
+    const warning =
+      "lsof: WARNING: can't stat() devicefs file system /Users/me/Library/Developer/CoreDevice/DeviceFS\n      Output information may be incomplete.\n"
+    const base = {
+      dataDir: DATA_DIR,
+      bundlePath: BUNDLE,
+      platform: 'darwin' as const,
+      storePresence: presentStore,
+    }
+    expect(
+      await findLegacyPiHostCandidates({
+        ...base,
+        command: () => ({
+          code: 1,
+          stdout: '',
+          stderr: "lsof: WARNING: can't stat() devicefs file system /x\n",
+        }),
+      })
+    ).toEqual({ status: 'clear' })
+    // A holder is still found when the listing also warns.
+    expect(
+      await findLegacyPiHostCandidates({
+        ...base,
+        command: (argv) =>
+          argv.includes('--')
+            ? {
+                code: 0,
+                stdout: 'p500\n',
+                stderr: "lsof: WARNING: can't stat() devicefs file system /x\n",
+              }
+            : { code: 1, stdout: '' },
+      })
+    ).toEqual({ status: 'holders', holders: [{ pid: 500, relation: 'unknown', ports: [] }] })
+    // The warning's follow-up line goes with it; any other diagnostic is kept.
+    expect(lsofDiagnostics(warning)).toBe('')
+    expect(lsofDiagnostics("lsof: WARNING: can't stat() x\n")).toBe('')
+    expect(lsofDiagnostics(undefined)).toBe('')
+    expect(lsofDiagnostics('lsof: status error on /nope: Permission denied\n')).toBe(
+      'lsof: status error on /nope: Permission denied'
+    )
   })
 
   test('an absent fresh store is clear without requiring platform handle enumeration', async () => {

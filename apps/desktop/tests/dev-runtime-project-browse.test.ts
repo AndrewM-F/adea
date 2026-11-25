@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { browseFolders } from '../shell/src/dev-runtime/projects/browse'
+import { browseFolders, gitConfigRemotes } from '../shell/src/dev-runtime/projects/browse'
+import { redactRemoteUrl } from '../shell/src/dev-runtime/repos/registry-store'
 
 let root: string
 
@@ -56,5 +57,73 @@ describe('dev.project.browse', () => {
       }) as never,
     })
     expect(denied.entries).toEqual([])
+  })
+
+  test('with remotes, a checkout carries its configured remotes, redacted', async () => {
+    const clones = mkdtempSync(path.join(tmpdir(), 'adea-browse-remotes-'))
+    try {
+      mkdirSync(path.join(clones, 'control-plane', '.git'), { recursive: true })
+      writeFileSync(
+        path.join(clones, 'control-plane', '.git', 'config'),
+        [
+          '[core]',
+          '\tbare = false',
+          '[remote "origin"]',
+          '\turl = git@gitlab.com:adea-ai/control-plane.git',
+          '\tfetch = +refs/heads/*:refs/remotes/origin/*',
+          '[remote "github"]',
+          '\turl = https://user:token@github.com/Adea-AI/control-plane.git',
+          '[branch "gitbutler/workspace"]',
+          '\tremote = origin',
+        ].join('\n')
+      )
+      mkdirSync(path.join(clones, 'notes'))
+      const plain = await browseFolders(`${clones}/`)
+      expect(plain.entries.every((entry) => !('remotes' in entry))).toBe(true)
+      const result = await browseFolders(`${clones}/`, { remotes: true })
+      const [plane, notes] = result.entries
+      expect(notes).toEqual({ name: 'notes', fullPath: path.join(clones, 'notes') })
+      expect(plane!.remotes).toEqual([
+        {
+          provider: 'gitlab',
+          host: 'gitlab.com',
+          ownerPath: 'adea-ai/control-plane',
+          displayUrl: 'gitlab.com:adea-ai/control-plane',
+        },
+        {
+          provider: 'github',
+          host: 'github.com',
+          ownerPath: 'Adea-AI/control-plane',
+          displayUrl: 'https://github.com/Adea-AI/control-plane',
+        },
+      ])
+      expect(JSON.stringify(plane)).not.toContain('token')
+    } finally {
+      rmSync(clones, { recursive: true, force: true })
+    }
+  })
+
+  test('git config remotes: quoted values, comments, and other sections', () => {
+    expect(
+      gitConfigRemotes(
+        [
+          '# a comment',
+          '[Remote "up stream"]',
+          '  URL = "ssh://git@gitlab.com:22/adea-ai/ui.git" ; trailing',
+          '[remote "origin"]',
+          '  pushurl = git@example.com:x/y.git',
+          '  url = https://gitlab.com/adea-ai/adea # comment',
+          '[url "git@gitlab.com:"]',
+          '  url = ignored',
+        ].join('\n')
+      )
+    ).toEqual([
+      { name: 'up stream', url: 'ssh://git@gitlab.com:22/adea-ai/ui.git' },
+      { name: 'origin', url: 'https://gitlab.com/adea-ai/adea' },
+    ])
+  })
+
+  test('a remote on a non-default ssh port keeps its provider', () => {
+    expect(redactRemoteUrl('ssh://git@gitlab.com:22/adea-ai/ui.git').provider).toBe('gitlab')
   })
 })

@@ -32,6 +32,21 @@ const preferences = {
 }
 
 describe('Dev layout persistence', () => {
+  test('keeps a pane name and refuses an empty or oversized one', () => {
+    const named = {
+      ...preferences,
+      center: { ...preferences.center, title: 'Build watcher' },
+    }
+    expect(decodeLayoutPreferences(serializeLayoutPreferences(named))).toEqual({
+      state: 'ready',
+      value: named,
+    })
+    for (const title of ['', 'x'.repeat(81)]) {
+      const bad = { ...preferences, center: { ...preferences.center, title } }
+      expect(decodeLayoutPreferences(JSON.stringify(bad)).state).not.toBe('ready')
+    }
+  })
+
   test('round trips a scoped version-one document', () => {
     expect(decodeLayoutPreferences(serializeLayoutPreferences(preferences))).toEqual({
       state: 'ready',

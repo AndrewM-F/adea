@@ -1134,9 +1134,12 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   /**
    * Lays the page out for the pane: the lane's viewport follows the pane's size while no
-   * responsive preset owns it. Failures stay quiet; the page keeps its last size.
+   * responsive preset owns it. A failure keeps the page at its last size and is logged.
    */
-  function fitLaneViewport(lane: BrowserLane, size: Readonly<{ width: number; height: number }>) {
+  function fitLaneViewport(
+    lane: BrowserLane,
+    size: Readonly<{ width: number; height: number; deviceScaleFactor: number }>
+  ) {
     // Free size owns the viewport while it is on or while its request is in flight: a fit sent
     // then could land after it and undo it.
     if (viewportForActiveLane() || freeViewport() || presetsInFlight.has(lane.id)) return
@@ -1150,11 +1153,15 @@ export function BrowserPane(props: BrowserPaneProps) {
         expectedGeneration: lane.generation,
         width: size.width,
         height: size.height,
-        deviceScaleFactor: 1,
+        // The display's pixel ratio: a page laid out at 1 is upscaled, and blurry, on Retina.
+        deviceScaleFactor: size.deviceScaleFactor,
         mobile: false,
       },
       { kind: 'browser_lane', id: lane.id, generation: lane.generation }
-    ).catch(() => {})
+    ).catch((reply: unknown) => {
+      if (!isDevUtilityContextChanged(reply))
+        console.warn('[dev-browser] fitting the page to the pane failed', reply)
+    })
   }
 
   // The pane is a browser: a session with no lane gets one, once, instead of a "create a lane"

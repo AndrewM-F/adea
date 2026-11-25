@@ -2,10 +2,13 @@ import { createCurrentSignal } from '../current-signal'
 
 /**
  * How the Dev view lists sessions, a device preference set in Appearance › Global:
- * `vertical` (the default) nests each project's sessions under it in the sidebar; `horizontal`
- * lists only projects in the sidebar and shows the selected project's sessions as tabs.
+ * `horizontal` (the default) lists only projects in the sidebar and shows the selected project's
+ * sessions as tabs; `vertical` nests each project's sessions under it in the sidebar.
  */
 export type DevSessionLayout = 'vertical' | 'horizontal'
+
+/** The layout before the person picks one, and after a stored value is cleared or unreadable. */
+export const DEFAULT_DEV_SESSION_LAYOUT: DevSessionLayout = 'horizontal'
 
 export const DEV_SESSION_LAYOUT_STORAGE_KEY = 'adea.dev-sessions.layout.v1'
 /** The earlier Tabs switch; on meant tabs above the panes, which is now the horizontal layout. */
@@ -36,7 +39,7 @@ export function readDevSessionLayout(
   } catch {
     // Blocked storage reads as the default.
   }
-  return 'vertical'
+  return DEFAULT_DEV_SESSION_LAYOUT
 }
 
 const [layout, setLayout] = createCurrentSignal<DevSessionLayout | undefined>()
@@ -63,7 +66,7 @@ function listen(): void {
   })
   window.addEventListener('storage', (event) => {
     if (event.key === DEV_SESSION_LAYOUT_STORAGE_KEY)
-      setLayout(isLayout(event.newValue) ? event.newValue : 'vertical')
+      setLayout(isLayout(event.newValue) ? event.newValue : DEFAULT_DEV_SESSION_LAYOUT)
   })
 }
 
@@ -80,8 +83,9 @@ export function setDevSessionLayout(next: DevSessionLayout): void {
   setLayout(next)
   try {
     const storage = browserStorage()
-    if (next === 'vertical') storage?.removeItem(DEV_SESSION_LAYOUT_STORAGE_KEY)
-    else storage?.setItem(DEV_SESSION_LAYOUT_STORAGE_KEY, next)
+    // Both choices are stored: an absent key reads as the default, so removing it for the
+    // non-default choice would silently undo the person's pick on the next load.
+    storage?.setItem(DEV_SESSION_LAYOUT_STORAGE_KEY, next)
     storage?.removeItem(LEGACY_TABS_KEY)
   } catch {
     // The choice still applies for this page load.

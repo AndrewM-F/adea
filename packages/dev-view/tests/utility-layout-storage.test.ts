@@ -383,8 +383,8 @@ describe('lazy shared layout storage', () => {
     const savedUtility = layoutUtilityTuple(
       saved.utility.map((item) => ({
         ...item,
-        size: item.side === 'left' ? 240 : 480,
-        lastNonzeroSize: item.side === 'left' ? 240 : 480,
+        size: item.side === 'left' ? 240 : 486,
+        lastNonzeroSize: item.side === 'left' ? 240 : 486,
       }))
     )
     const { storage } = memoryStorage(

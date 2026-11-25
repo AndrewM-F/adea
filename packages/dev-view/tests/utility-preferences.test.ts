@@ -12,9 +12,9 @@ import {
 describe('utility size steps and defaults', () => {
   test('the right ladder tops at 600 and both defaults sit on their ladders', () => {
     expect(utilitySizeSteps.left).toEqual([240, 288, 336, 384])
-    expect(utilitySizeSteps.right).toEqual([240, 288, 336, 384, 448, 480, 512, 600])
+    expect(utilitySizeSteps.right).toEqual([240, 288, 336, 384, 448, 486, 512, 600])
     expect(defaultLeftUtilitySize).toBe(240)
-    expect(defaultRightUtilitySize).toBe(480)
+    expect(defaultRightUtilitySize).toBe(486)
     expect(utilitySizeSteps.left).toContain(defaultLeftUtilitySize)
     expect(utilitySizeSteps.right).toContain(defaultRightUtilitySize)
   })

@@ -415,9 +415,18 @@ export function decodeFilesystemBrowseResult(
   if (entries.length > 1000) fail(`${path}.entries`, 'expected at most 1000 entries')
   entries.forEach((raw, index) => {
     const entry = record(raw, `${path}.entries[${index}]`)
-    exactKeys(entry, ['name', 'fullPath'], [], `${path}.entries[${index}]`)
+    exactKeys(entry, ['name', 'fullPath'], ['remotes'], `${path}.entries[${index}]`)
     stringValue(entry.name, `${path}.entries[${index}].name`, 1, 1024)
     stringValue(entry.fullPath, `${path}.entries[${index}].fullPath`, 1, 4096)
+    if (entry.remotes !== undefined) {
+      if (!Array.isArray(entry.remotes)) fail(`${path}.entries[${index}].remotes`, 'expected array')
+      const remotes = entry.remotes as unknown[]
+      if (remotes.length > 32)
+        fail(`${path}.entries[${index}].remotes`, 'expected at most 32 remotes')
+      remotes.forEach((remote, at) =>
+        decodeRegistryDto('RedactedRemote', remote, `${path}.entries[${index}].remotes[${at}]`)
+      )
+    }
   })
   return value as FilesystemBrowseResult
 }

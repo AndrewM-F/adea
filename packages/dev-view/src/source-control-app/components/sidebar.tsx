@@ -33,9 +33,11 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { CloudDownload, Eye, EyeOff, GitMerge, Inbox, Plus } from '@lucide/solid'
+import { CloudDownload, Eye, EyeOff, FolderGit2, GitMerge, Inbox, Plus } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+
+import { tildePath } from '../model/local-clones'
 
 import {
   reduceDragBar,
@@ -134,13 +136,16 @@ function ProjectRow(props: {
         active={selected()}
         aria-current={selected() ? 'page' : undefined}
         title={
-          props.row.remote
-            ? `${props.row.remote.nameWithOwner}: not cloned into ADEA yet`
-            : props.row.projectName === props.row.name
-              ? undefined
-              : `Project ${props.row.projectName}`
+          props.row.local
+            ? `${props.row.remote?.nameWithOwner ?? props.row.name}: cloned at ${tildePath(props.row.local.path)}`
+            : props.row.remote
+              ? `${props.row.remote.nameWithOwner}: not cloned into ADEA yet`
+              : props.row.projectName === props.row.name
+                ? undefined
+                : `Project ${props.row.projectName}`
         }
-        data-scm-remote={props.row.remote ? '' : undefined}
+        data-scm-remote={props.row.remote && !props.row.local ? '' : undefined}
+        data-scm-local={props.row.local ? '' : undefined}
         data-scm-drag-row=""
         data-dragging={props.drag?.dragged() === true ? '' : undefined}
         {...(props.drag
@@ -166,7 +171,13 @@ function ProjectRow(props: {
       >
         <Show
           when={!props.row.remote}
-          fallback={<CloudDownload class="dev-scm-remote-mark" aria-label="Not cloned yet" />}
+          fallback={
+            props.row.local ? (
+              <FolderGit2 class="dev-scm-remote-mark" aria-label="On this device" />
+            ) : (
+              <CloudDownload class="dev-scm-remote-mark" aria-label="Not cloned yet" />
+            )
+          }
         >
           <StatusChip
             compact

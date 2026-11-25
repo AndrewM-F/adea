@@ -228,12 +228,12 @@ describe('V1 to V2 layout migration', () => {
     // Absent widths seed the side's default: right-side panes inherit the
     // Browser anchor's wider default.
     expect(migrated.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
-      size: 480,
-      lastNonzeroSize: 480,
+      size: 486,
+      lastNonzeroSize: 486,
     })
     expect(migrated.utility.find((entry) => entry.pane === 'devices')).toMatchObject({
-      size: 480,
-      lastNonzeroSize: 480,
+      size: 486,
+      lastNonzeroSize: 486,
     })
 
     const collapsed = migrateLayoutPreferencesV1(v1)
@@ -397,8 +397,8 @@ describe('stored legacy right default', () => {
     focusTargetId: 'terminal-a',
   }
 
-  test('resolves a stored right-side 512 or 336 to the current default on decode', () => {
-    for (const legacy of [512, 336]) {
+  test('resolves a stored right-side 480, 512 or 336 to the current default on decode', () => {
+    for (const legacy of [480, 512, 336]) {
       const decoded = decodeLayoutDocument(
         JSON.stringify({ ...preferences(), utility: atSize(legacy) })
       )
@@ -406,8 +406,8 @@ describe('stored legacy right default', () => {
       if (decoded.state !== 'ready') throw new Error('expected a ready decode')
       for (const paneName of ['browser', 'devices', 'agents', 'history'] as const)
         expect(decoded.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
-          size: 480,
-          lastNonzeroSize: 480,
+          size: 486,
+          lastNonzeroSize: 486,
         })
     }
   })
@@ -439,7 +439,7 @@ describe('stored legacy right default', () => {
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     expect(decoded.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
       size: 448,
-      lastNonzeroSize: 480,
+      lastNonzeroSize: 486,
     })
     expect(decoded.value.utility.find((entry) => entry.pane === 'files')).toMatchObject({
       size: 512,
@@ -447,7 +447,7 @@ describe('stored legacy right default', () => {
     })
   })
 
-  test('a V1 document with a stored right-side 512 also resolves to 480', () => {
+  test('a V1 document with a stored right-side 512 also resolves to 486', () => {
     const result = decodeLayoutDocument(
       JSON.stringify({
         ...v1,
@@ -458,8 +458,8 @@ describe('stored legacy right default', () => {
     if (result.state !== 'ready') throw new Error('expected a ready decode')
     for (const paneName of ['browser', 'devices', 'agents', 'history'] as const)
       expect(result.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
-        size: 480,
-        lastNonzeroSize: 480,
+        size: 486,
+        lastNonzeroSize: 486,
       })
   })
 
@@ -470,7 +470,7 @@ describe('stored legacy right default', () => {
     const decoded = decodeLayoutDocument(raw)
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     expect(decoded.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
-      size: 480,
+      size: 486,
     })
   })
 })

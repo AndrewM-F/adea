@@ -249,7 +249,13 @@ test('without the workspace service a folder is still added on this device', asy
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByTestId('created-names')).toHaveText('[]')
-  await expect(page.getByTestId('imported-ids')).toHaveText('["local"]')
+  // The id the device minted for the binding is the project that opens next.
+  const imports = JSON.parse((await page.getByTestId('imports').textContent()) ?? '[]') as {
+    projectId: string
+  }[]
+  await expect(page.getByTestId('imported-ids')).toHaveText(
+    JSON.stringify(imports.map((entry) => entry.projectId))
+  )
 })
 
 test('Open in Finder adds the picked folder; a cancelled pick sends nothing', async ({ page }) => {
