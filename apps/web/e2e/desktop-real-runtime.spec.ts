@@ -610,6 +610,11 @@ for (const window of SETTINGS_WINDOWS) {
         await dialog.getByRole('tab', { name, exact: true }).first().click()
         const panel = dialog.getByRole('tabpanel')
         await expect(panel).toBeVisible()
+        if (name === 'Providers') {
+          // A settled model query can add an actionable Retry row below its loading layout.
+          // Measure and wheel after those queries have settled, not while the panel is growing.
+          await expect(panel.getByRole('button', { name: 'Refresh models' })).toBeEnabled()
+        }
         await expectInsideWindow(page, dialog, 0)
         const box = await dialog.boundingBox()
         const wide = await panel.evaluate((root) =>
@@ -628,30 +633,37 @@ for (const window of SETTINGS_WINDOWS) {
             .map((element) => `${element.tagName}.${String(element.className).slice(0, 40)}`)
         )
         expect(wide, `${name}: content wider than its box`).toEqual([])
-        // Wheel to the end of the page: no control may be left below the dialog's bottom edge
-        // (controls scrolled past above it are fine).
+        // Keep wheeling like a person would. A single wheel plus a fixed sleep races both the
+        // browser scroll and controls that arrive after the panel begins rendering.
         await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) * 0.7, (box?.y ?? 0) + 200)
-        await page.mouse.wheel(0, 5000)
-        await page.waitForTimeout(150)
-        const stuckBelow = await panel.evaluate((root) => {
-          const dialogBox = root.closest('[role="dialog"]')!.getBoundingClientRect()
-          return (
-            [
-              ...root.querySelectorAll<HTMLElement>(
-                'button:not([disabled]),input:not([disabled]),select,textarea,a[href],[role="switch"]'
-              ),
-            ]
-              // Visually hidden switch inputs are 1px; only boxes a person can see count.
-              .filter((element) => element.getBoundingClientRect().height > 4)
-              .filter((element) => element.getBoundingClientRect().width > 4)
-              .filter((element) => element.getBoundingClientRect().bottom > dialogBox.bottom + 1)
-              .map(
-                (element) =>
-                  `${element.tagName} ${element.getAttribute('aria-label') ?? ''} ${(element.textContent ?? '').trim().slice(0, 30)} bottom=${Math.round(element.getBoundingClientRect().bottom)} dialog=${Math.round(dialogBox.bottom)}`
-              )
+        const stuckBelow = () =>
+          panel.evaluate((root) => {
+            const dialogBox = root.closest('[role="dialog"]')!.getBoundingClientRect()
+            return (
+              [
+                ...root.querySelectorAll<HTMLElement>(
+                  'button:not([disabled]),input:not([disabled]),select,textarea,a[href],[role="switch"]'
+                ),
+              ]
+                // Visually hidden switch inputs are 1px; only boxes a person can see count.
+                .filter((element) => element.getBoundingClientRect().height > 4)
+                .filter((element) => element.getBoundingClientRect().width > 4)
+                .filter((element) => element.getBoundingClientRect().bottom > dialogBox.bottom + 1)
+                .map(
+                  (element) =>
+                    `${element.tagName} ${element.getAttribute('aria-label') ?? ''} ${(element.textContent ?? '').trim().slice(0, 30)} bottom=${Math.round(element.getBoundingClientRect().bottom)} dialog=${Math.round(dialogBox.bottom)}`
+                )
+            )
+          })
+        await expect
+          .poll(
+            async () => {
+              await page.mouse.wheel(0, 5000)
+              return await stuckBelow()
+            },
+            { message: `${name}: controls out of reach below the dialog` }
           )
-        })
-        expect(stuckBelow, `${name}: controls out of reach below the dialog`).toEqual([])
+          .toEqual([])
       }
       await open()
       // The Integrations page is gone: agent profiles are listed on Agents, with no raw ids.
