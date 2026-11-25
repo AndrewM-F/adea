@@ -1,13 +1,15 @@
-import { describe, expect, test } from 'bun:test'
-
-import {
-  handleMarketplaceInstallationRequest,
-  parseMarketplaceInstallationInput,
-  type MarketplaceInstallationOperation,
-  type MarketplaceInstallationRequestDependencies,
+import { describe, expect, mock, test } from 'bun:test'
+import type {
+  MarketplaceInstallationOperation,
+  MarketplaceInstallationRequestDependencies,
 } from '../src/server/marketplace-installation-request'
-import { MarketplaceProxyError } from '../src/server/marketplace-proxy'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
+
+// The test invokes the server handler with fake ports, not a framework Server Component.
+mock.module('server-only', () => ({}))
+const { handleMarketplaceInstallationRequest, parseMarketplaceInstallationInput } =
+  await import('../src/server/marketplace-installation-request')
+const { MarketplaceProxyError } = await import('../src/server/marketplace-proxy')
 
 const installationId = 'ins_0123456789abcdef0123456789'
 const workspaceId = '10000000-0000-4000-8000-000000000001'

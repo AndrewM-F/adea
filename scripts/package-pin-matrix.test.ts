@@ -88,9 +88,9 @@ for (const name of CONTRACT_PACKAGES) {
 /** The exact published bytes the app release driver resolves, independently verified from npm. */
 const RELEASE_PINS = {
   '@adea-ai/app-framework': {
-    version: '0.55.0',
+    version: '0.55.3',
     integrity:
-      'sha512-s79p2EH7Dktj92yrVW+Q2xv16Rq2hRD1QePXRTtfL1P0ccwIrXeRSW65P1y+PDtOGs7wWyPsSqP7IpvLJ8oAMA==',
+      'sha512-AonD0nn+GQ0zg8n7rLGM564yImhXgtyq9t/UCEnYeErkOrzWra7XWwgvbzwL5nGwDbajzuyIUE+Jy08CXkuIew==',
   },
   '@adea-ai/app-framework-release-tools': {
     version: '0.6.0',
