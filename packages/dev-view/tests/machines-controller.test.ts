@@ -7,7 +7,11 @@ import { createRoot, flush } from 'solid-js'
 import type { DevCommand, DevReply, Machine, MachineRoot, Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
 import type { DevUtilityContext } from '../src/utility-context'
-import { createMachinesController } from '../src/machines/machines-controller'
+import {
+  createMachinesController,
+  machineNameFor,
+  parseMachineInput,
+} from '../src/machines/machines-controller'
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -23,6 +27,8 @@ type World = {
   /** Core is missing on the machine until an add carries install. */
   coreMissing: boolean
   trusted: string[]
+  /** Hosts the person's own known_hosts already trusts. */
+  knownToYou: string[]
   failing: Set<string>
 }
 
@@ -62,6 +68,26 @@ function fakeRuntime(world: World) {
             ],
             observedAt: '2026-11-01T00:00:00Z',
           })
+        case 'dev.machine.sshHosts':
+          return ok({
+            items: [
+              { alias: 'devbox', hostname: '10.0.0.4', port: 22, user: 'dev', known: true },
+              { alias: 'gpu', hostname: 'gpu.internal', port: 2222, known: false },
+            ],
+            observedAt: '2026-11-01T00:00:00Z',
+          })
+        case 'dev.machine.trustKnownHost': {
+          if (!world.knownToYou.includes(String(body.host)))
+            return refuse('remote_host_untrusted', 'your known_hosts holds no key for it')
+          world.trusted.push(FINGERPRINT)
+          const offer = {
+            host: body.host,
+            port: 22,
+            keyType: 'ssh-ed25519',
+            fingerprint: FINGERPRINT,
+          }
+          return ok({ items: [offer], observedAt: '2026-11-01T00:00:00Z' })
+        }
         case 'dev.machine.trustHostKey':
           world.trusted.push(String(body.fingerprint))
           return ok(body)
@@ -117,6 +143,7 @@ const world = (overrides: Partial<World> = {}): World => ({
   roots: [],
   coreMissing: false,
   trusted: [],
+  knownToYou: [],
   failing: new Set(),
   ...overrides,
 })
@@ -221,6 +248,76 @@ describe('adding a machine', () => {
       expect(controller.add().step).toBe('idle')
       expect(controller.actionError()).toBe('it is down')
     })
+  })
+})
+
+describe('adding from the SSH config', () => {
+  test('a host the person already trusts is added at once, with no fingerprint to approve', async () => {
+    const state = world({ knownToYou: ['devbox'] })
+    await withController(state, async (controller, commands) => {
+      await controller.startAdd({ name: 'devbox', host: 'devbox' })
+      await settle()
+      expect(operations(commands)).not.toContain('dev.machine.scanHostKeys')
+      expect(operations(commands)).not.toContain('dev.machine.trustHostKey')
+      const add = commands.find((command) => command.operation === 'dev.machine.add')
+      // Only the alias goes: the SSH config supplies user, port and key.
+      expect(add?.body).toEqual({ name: 'devbox', host: 'devbox' })
+      expect(controller.add().step).toBe('idle')
+      expect(controller.machines().map((machine) => machine.name)).toEqual(['devbox'])
+    })
+  })
+
+  test('a host the person never trusted falls back to showing its fingerprint', async () => {
+    await withController(world(), async (controller, commands) => {
+      await controller.startAdd({ name: 'gpu', host: 'gpu' })
+      await settle()
+      expect(operations(commands).slice(-2)).toEqual([
+        'dev.machine.trustKnownHost',
+        'dev.machine.scanHostKeys',
+      ])
+      expect(controller.add().step).toBe('confirm')
+      expect(controller.actionError()).toBeUndefined()
+    })
+  })
+
+  test('the config hosts are read when asked for, to suggest', async () => {
+    await withController(world(), async (controller) => {
+      expect(controller.configHosts()).toEqual([])
+      await controller.loadConfigHosts()
+      flush()
+      expect(controller.configHosts().map((host) => host.alias)).toEqual(['devbox', 'gpu'])
+    })
+  })
+})
+
+describe('reading what was typed', () => {
+  test('one field takes an alias, user@host and host:port; the name follows the host', () => {
+    expect(parseMachineInput({ host: 'devbox' })).toEqual({ name: 'devbox', host: 'devbox' })
+    expect(parseMachineInput({ host: 'ops@gpu.example.com:2222' })).toEqual({
+      name: 'gpu',
+      host: 'gpu.example.com',
+      user: 'ops',
+      port: 2222,
+    })
+    expect(parseMachineInput({ host: '10.0.0.4' })?.name).toBe('10-0-0-4')
+    expect(parseMachineInput({ host: 'fe80::1' })).toEqual({ name: 'fe80-1', host: 'fe80::1' })
+    // The fields under More win over what the host field implied.
+    expect(
+      parseMachineInput({ host: 'me@box:22', user: 'root', port: '2200', name: 'lab' })
+    ).toEqual({
+      name: 'lab',
+      host: 'box',
+      user: 'root',
+      port: 2200,
+    })
+  })
+
+  test('a taken name gets a number; nonsense is refused', () => {
+    expect(machineNameFor('devbox', ['devbox', 'devbox-2'])).toBe('devbox-3')
+    expect(machineNameFor('My.Box')).toBe('my')
+    expect(parseMachineInput({ host: '' })).toBeUndefined()
+    expect(parseMachineInput({ host: 'box', port: '70000' })).toBeUndefined()
+    expect(parseMachineInput({ host: 'box', name: 'Bad Name' })).toBeUndefined()
   })
 })
 

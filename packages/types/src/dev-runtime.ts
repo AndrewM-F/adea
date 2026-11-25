@@ -1715,6 +1715,16 @@ export type HostKeyOffer = Readonly<{
   fingerprint: string
 }>
 
+/** A machine the person's `~/.ssh/config` names, as ssh resolves it; nothing is connected to. */
+export type SshConfigHost = Readonly<{
+  alias: string
+  hostname: string
+  port: number
+  user?: string
+  /** Whether Adea or the person's own known_hosts already trusts its host key. */
+  known: boolean
+}>
+
 export type DevRuntimePage<T> = Readonly<{
   items: readonly T[]
   nextCursor?: string
@@ -4566,6 +4576,16 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (typeof item.truncated !== 'boolean') fail(`${path}.truncated`, 'expected boolean')
     return value
   }
+  if (name === 'SshConfigHost') {
+    const item = record(value, path)
+    exactKeys(item, ['alias', 'hostname', 'port', 'known'], ['user'], path)
+    stringValue(item.alias, `${path}.alias`, 1, 253)
+    stringValue(item.hostname, `${path}.hostname`, 1, 253)
+    integerValue(item.port, `${path}.port`, 1)
+    if (item.user !== undefined) stringValue(item.user, `${path}.user`, 1, 256)
+    if (typeof item.known !== 'boolean') fail(`${path}.known`, 'expected boolean')
+    return value
+  }
   if (name === 'HostKeyOffer') {
     const item = record(value, path)
     exactKeys(item, ['host', 'port', 'keyType', 'fingerprint'], [], path)
@@ -4803,6 +4823,11 @@ const machineDecoder =
     namedType(name, value, name)
     return value as T
   }
+
+export function decodeSshConfigHost(value: unknown): SshConfigHost {
+  namedType('SshConfigHost', value, 'sshConfigHost')
+  return value as SshConfigHost
+}
 
 export function decodeHostKeyOffer(value: unknown): HostKeyOffer {
   namedType('HostKeyOffer', value, 'hostKeyOffer')
@@ -5350,6 +5375,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.rename': (value) => decodeMachine(value),
   'dev.machine.scanHostKeys': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.machine.trustHostKey': (value) => decodeHostKeyOffer(value),
+  'dev.machine.sshHosts': (value) => decodeDevRuntimePage(decodeSshConfigHost, value),
+  'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),
   'dev.terminal.create': (value) => decodeTerminalRecord(value),

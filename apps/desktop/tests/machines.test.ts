@@ -95,7 +95,7 @@ suite('ssh machines through Herdr Core', () => {
     expect(ed25519?.fingerprint).toBe(sshd.hostKeyFingerprint)
     expect(ed25519?.entry).toBe(`[127.0.0.1]:${sshd.port} ${sshd.hostKeyLine}`)
     // Looking at a key trusts nothing.
-    expect(machines.isTrusted({ host: '127.0.0.1', port: sshd.port })).toBe(false)
+    expect(await machines.isTrusted({ host: '127.0.0.1', port: sshd.port })).toBe(false)
   })
 
   test('a machine cannot be added until its host key was approved', async () => {
@@ -130,7 +130,7 @@ suite('ssh machines through Herdr Core', () => {
     machines.trustHostKey(offer)
     expect(readFileSync(knownHosts, 'utf8')).toBe(`${offer.entry}\n`)
     expect(statSync(knownHosts).mode & 0o777).toBe(0o600)
-    expect(machines.isTrusted({ host: '127.0.0.1', port: sshd.port })).toBe(true)
+    expect(await machines.isTrusted({ host: '127.0.0.1', port: sshd.port })).toBe(true)
     // The remote login has a private, empty home: no Core there yet.
     await expectCode(() => machines.add(target()), 'hc_missing')
   })
@@ -412,8 +412,10 @@ suite('dev.machine.* operations', () => {
       'dev.machine.rootRemove',
       'dev.machine.roots',
       'dev.machine.scanHostKeys',
+      'dev.machine.sshHosts',
       'dev.machine.terminalCreate',
       'dev.machine.trustHostKey',
+      'dev.machine.trustKnownHost',
     ])
   })
 

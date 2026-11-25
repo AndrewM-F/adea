@@ -1098,7 +1098,7 @@
     "dev.machine.add": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
+      "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user?: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
       "reply": "Machine"
     },
     "dev.machine.fileList": {
@@ -1194,14 +1194,26 @@
     "dev.machine.scanHostKeys": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ host: string(1..253); port?: integer(1..65535) }",
+      "body": "{ host: string(1..253); port?: integer(1..65535); user?: string(1..32) }",
       "reply": "Page<HostKeyOffer>"
+    },
+    "dev.machine.sshHosts": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<SshConfigHost>"
     },
     "dev.machine.trustHostKey": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
       "body": "{ host: string(1..253); port: integer(1..65535); fingerprint: string(1..128) }",
       "reply": "HostKeyOffer"
+    },
+    "dev.machine.trustKnownHost": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ host: string(1..253); port?: integer(1..65535); user?: string(1..32) }",
+      "reply": "Page<HostKeyOffer>"
     },
     "dev.memory.propose": {
       "capabilities": ["dev.memory.propose"],
