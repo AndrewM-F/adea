@@ -271,10 +271,13 @@ describe('adding from the SSH config', () => {
     await withController(world(), async (controller, commands) => {
       await controller.startAdd({ name: 'gpu', host: 'gpu' })
       await settle()
-      expect(operations(commands).slice(-2)).toEqual([
-        'dev.machine.trustKnownHost',
-        'dev.machine.scanHostKeys',
-      ])
+      // The list and roots refresh after each action can land in between, so only the add flow's
+      // own operations are compared, in order.
+      const flow = operations(commands).filter(
+        (operation) =>
+          operation === 'dev.machine.trustKnownHost' || operation === 'dev.machine.scanHostKeys'
+      )
+      expect(flow).toEqual(['dev.machine.trustKnownHost', 'dev.machine.scanHostKeys'])
       expect(controller.add().step).toBe('confirm')
       expect(controller.actionError()).toBeUndefined()
     })
