@@ -27,6 +27,7 @@ import {
   Share2,
   SquareTerminal,
   Trash2,
+  type LucideIcon,
 } from '@lucide/solid'
 import { flush, For, onSettled, Show, untrack, type Component } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
@@ -53,9 +54,7 @@ type NavRowMenuProps = {
 }
 
 /** Every menu item leads with an icon, laid out like the Files tree's row menu. */
-export const NAV_MENU_ICONS: Readonly<
-  Record<NavMenuItemId, Component<{ 'aria-hidden'?: 'true' }>>
-> = {
+export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   rename: Pencil,
   settings: Settings,
   share: Share2,
