@@ -253,9 +253,9 @@ integration:
     - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
       alias: postgres-capture
       variables:
-    ADEA_RUNNER_SIZE: size-medium-plus
         POSTGRES_PASSWORD: capture
   variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
     ADEA_INTEGRATION_SERVICE_DATABASE: '1'
     ADEA_INTEGRATION_SERVICE_ADMIN_URL: postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable
     MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://postgres:capture@127.0.0.1:5433/postgres?sslmode=disable
