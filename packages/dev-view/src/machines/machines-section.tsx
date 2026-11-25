@@ -25,6 +25,8 @@ export function MachinesSection(props: MachinesSectionProps) {
         actionError={machines.actionError()}
         busy={machines.busy()}
         add={machines.add()}
+        configHosts={machines.configHosts()}
+        onOpenAdd={() => void machines.loadConfigHosts()}
         gitStatus={machines.gitStatus}
         onStartAdd={(draft) => void machines.startAdd(draft)}
         onApproveHostKey={(draft, offer) => void machines.approveHostKey(draft, offer)}

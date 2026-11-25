@@ -1,8 +1,10 @@
 /*
  * The Machines section's reads and actions, kept apart from the rendering so
- * the flow is testable without a DOM. Trust is the person's: adding a machine
- * is scan, then show the fingerprint, then trust exactly that fingerprint, then
- * add. Installing Core on a machine changes that machine, so it is its own step
+ * the flow is testable without a DOM. Adding starts from the person's own SSH
+ * setup: their `~/.ssh/config` aliases are suggested, and a host their
+ * known_hosts already trusts is added without asking again. Otherwise trust is
+ * the person's here: scan, show the fingerprint, trust exactly that
+ * fingerprint, then add. Installing Core on a machine changes that machine, so it is its own step
  * after the add reports Core missing, never a default. Nothing here is a
  * command line or a raw Core call: every action is a typed dev.machine.*
  * operation the runtime authorizes.
@@ -13,6 +15,7 @@ import type {
   Machine,
   MachineGitStatus,
   MachineRoot,
+  SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createSignal, onCleanup } from 'solid-js'
 
@@ -28,11 +31,83 @@ import {
 
 export type MachineDraft = Readonly<{
   name: string
+  /** A host name, an IP address or an alias from `~/.ssh/config`. */
   host: string
+  /** Only when typed; otherwise the SSH config decides. */
   port?: number
-  user: string
+  /** Only when typed; otherwise the SSH config decides. */
+  user?: string
   identityFile?: string
 }>
+
+const MACHINE_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/
+
+/**
+ * A machine name from what the person typed: an alias as it is, a host name's first label, an
+ * address with its dots as dashes; made unique against the names already taken.
+ */
+export function machineNameFor(host: string, taken: readonly string[] = []): string {
+  const base =
+    (IPV4.test(host) || host.includes(':') ? host : (host.split('.')[0] ?? host))
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[^a-z0-9]+/, '')
+      .slice(0, 32)
+      .replace(/-+$/, '') || 'machine'
+  if (!taken.includes(base)) return base
+  for (let suffix = 2; ; suffix += 1) {
+    const name = `${base.slice(0, 32 - String(suffix).length - 1)}-${suffix}`
+    if (!taken.includes(name)) return name
+  }
+}
+
+/**
+ * Reads the add form: one host field that also takes `user@host` and `host:port`, and the
+ * optional fields under More. Undefined when what was typed cannot be a machine.
+ */
+export function parseMachineInput(
+  fields: Readonly<{
+    host: string
+    name?: string
+    user?: string
+    port?: string
+    identityFile?: string
+  }>,
+  taken: readonly string[] = []
+): MachineDraft | undefined {
+  let host = fields.host.trim()
+  let user = fields.user?.trim() || undefined
+  let port = fields.port?.trim() || undefined
+  const at = host.lastIndexOf('@')
+  if (at > 0) {
+    user ??= host.slice(0, at)
+    host = host.slice(at + 1)
+  }
+  // host:port, but not a bare IPv6 address (which has several colons).
+  const colon = /^([^:]+):(\d{1,5})$/.exec(host)
+  if (colon) {
+    host = colon[1]!
+    port ??= colon[2]
+  }
+  if (!host) return undefined
+  const parsedPort = port !== undefined ? Number(port) : undefined
+  if (
+    parsedPort !== undefined &&
+    (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535)
+  )
+    return undefined
+  const name = fields.name?.trim() || machineNameFor(host, taken)
+  if (!MACHINE_NAME.test(name)) return undefined
+  const identityFile = fields.identityFile?.trim() || undefined
+  return {
+    name,
+    host,
+    ...(user !== undefined ? { user } : {}),
+    ...(parsedPort !== undefined ? { port: parsedPort } : {}),
+    ...(identityFile !== undefined ? { identityFile } : {}),
+  }
+}
 
 /** Where the add flow is; the pane renders exactly one step. */
 export type AddStep =
@@ -53,11 +128,15 @@ function failureMessage(error: unknown, fallback: string): string {
   return typeof typed?.message === 'string' && typed.message.length > 0 ? typed.message : fallback
 }
 
+const hostBody = (draft: MachineDraft) => ({
+  host: draft.host,
+  ...(draft.user !== undefined ? { user: draft.user } : {}),
+  ...(draft.port !== undefined ? { port: draft.port } : {}),
+})
+
 const draftBody = (draft: MachineDraft, extra: Record<string, unknown> = {}) => ({
   name: draft.name,
-  host: draft.host,
-  user: draft.user,
-  ...(draft.port !== undefined ? { port: draft.port } : {}),
+  ...hostBody(draft),
   ...(draft.identityFile ? { identityFile: draft.identityFile } : {}),
   ...extra,
 })
@@ -165,19 +244,51 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     body: Record<string, unknown>
   ) => executeDevUtilityCommand<T>(fence, operation, body)
 
-  /** Step 1: ask the machine for its host keys and show them; nothing is trusted yet. */
+  const [configHosts, setConfigHosts] = createSignal<readonly SshConfigHost[]>([])
+  /** The machines the person's SSH config names, to suggest while they type; nothing is connected. */
+  const loadConfigHosts = async () => {
+    const fence = fences.capture('scope')
+    if (!fence) return
+    try {
+      const page = await readDevUtilityCommand<{ items: readonly SshConfigHost[] }>(
+        fence,
+        'dev.machine.sshHosts',
+        {}
+      )
+      setConfigHosts(page?.items ?? [])
+    } catch {
+      // No suggestions is fine: a typed host still works.
+      setConfigHosts([])
+    }
+  }
+
+  /**
+   * Step 1: a host the person's own known_hosts trusts is added at once. Any other host is asked
+   * for its keys, which are shown; nothing is trusted yet.
+   */
   const startAdd = async (draft: MachineDraft) => {
     setAdd({ step: 'scanning', draft })
-    const offers = await perform(
-      async (fence) =>
-        (
-          await send<{ items: readonly HostKeyOffer[] }>(fence, 'dev.machine.scanHostKeys', {
-            host: draft.host,
-            ...(draft.port !== undefined ? { port: draft.port } : {}),
-          })
-        ).items,
-      "Couldn't reach that machine to read its host key."
-    )
+    let alreadyTrusted = false
+    const offers = await perform(async (fence) => {
+      try {
+        await send(fence, 'dev.machine.trustKnownHost', hostBody(draft))
+        alreadyTrusted = true
+        return []
+      } catch (error) {
+        if (typedError(error)?.code !== 'remote_host_untrusted') throw error
+      }
+      return (
+        await send<{ items: readonly HostKeyOffer[] }>(
+          fence,
+          'dev.machine.scanHostKeys',
+          hostBody(draft)
+        )
+      ).items
+    }, "Couldn't reach that machine to read its host key.")
+    if (alreadyTrusted) {
+      await addMachine(draft, false)
+      return
+    }
     if (!offers || offers.length === 0) {
       if (offers && offers.length === 0) setActionError('That machine offered no host key.')
       setAdd(IDLE)
@@ -285,6 +396,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     busy,
     actionError,
     add,
+    configHosts,
+    loadConfigHosts,
     gitStatus: (rootId: string) => gitByRoot()[rootId],
     startAdd,
     approveHostKey,

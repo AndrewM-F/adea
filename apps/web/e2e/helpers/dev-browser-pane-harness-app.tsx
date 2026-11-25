@@ -1020,6 +1020,11 @@ dispose = render(() => {
             ]}
             busy={false}
             add={{ step: 'idle' }}
+            configHosts={[
+              { alias: 'devbox', hostname: '10.0.0.4', port: 22, user: 'dev', known: true },
+              { alias: 'gpu', hostname: 'gpu.internal', port: 2222, user: 'ops', known: false },
+              { alias: 'build-box', hostname: 'build-box.local', port: 22, known: true },
+            ]}
             gitStatus={() => undefined}
             onStartAdd={() => {}}
             onApproveHostKey={() => {}}

@@ -3,7 +3,8 @@
 // Core does the connecting; what this register adds is Adea's authority:
 //   - trust comes from a person: a host key is trusted only after it was
 //     scanned in this process and the caller echoes back the fingerprint they
-//     were shown, so a body can never carry a key of its own;
+//     were shown, or when the person's own known_hosts already holds it (they
+//     approved it there before), so a body can never carry a key of its own;
 //   - the machine description is structured and validated (see machines.ts);
 //     nothing a renderer sends is a command line;
 //   - installing Core on a machine, which changes that machine, is its own
@@ -160,6 +161,11 @@ export function registerMachinesRuntime(input: {
   }
 
   const page = <T>(items: readonly T[]) => ({ items, observedAt: new Date(now()).toISOString() })
+  const hostOf = (body: Record<string, unknown>) => ({
+    host: body.host as string,
+    ...(body.port !== undefined ? { port: body.port as number } : {}),
+    ...(body.user !== undefined ? { user: body.user as string } : {}),
+  })
 
   const handlers: Partial<Record<DevOperation, (command: DevCommand) => Promise<unknown>>> = {
     'dev.machine.list': async (command) => {
@@ -172,16 +178,27 @@ export function registerMachinesRuntime(input: {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.scanHostKeys'].request(command.body)
       return guarded(async () => {
-        const offers = await input.machines.scanHostKeys({
-          host: body.host as string,
-          port: (body.port as number | undefined) ?? 22,
-        })
+        const offers = await input.machines.scanHostKeys(hostOf(body))
         const expiresAt = now() + OFFER_LIFETIME_MS
         for (const [key, entry] of offered) if (entry.expiresAt <= now()) offered.delete(key)
         for (const offer of offers)
           offered.set(offerKey(offer.host, offer.port, offer.fingerprint), { offer, expiresAt })
         return page(offers.map(shown))
       })
+    },
+
+    'dev.machine.sshHosts': async (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.machine.sshHosts'].request(command.body)
+      return guarded(async () => page(await input.machines.configHosts()))
+    },
+
+    'dev.machine.trustKnownHost': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.trustKnownHost'].request(command.body)
+      return guarded(async () =>
+        page((await input.machines.trustKnownHost(hostOf(body))).map(shown))
+      )
     },
 
     'dev.machine.trustHostKey': async (command) => {
@@ -212,7 +229,7 @@ export function registerMachinesRuntime(input: {
             name: body.name as string,
             host: body.host as string,
             ...(body.port !== undefined ? { port: body.port as number } : {}),
-            user: body.user as string,
+            ...(body.user !== undefined ? { user: body.user as string } : {}),
             ...(body.identityFile !== undefined
               ? { identityFile: body.identityFile as string }
               : {}),

@@ -6,31 +6,71 @@
 // decide who is trusted are Adea's:
 //
 //   - which host a machine is: structured fields, validated here, never a
-//     free-form command line that a renderer or a repository could shape;
+//     free-form command line that a renderer or a repository could shape. The
+//     host may be an alias from the person's `~/.ssh/config`: ssh applies that
+//     config (user, port, key, jump host), and Adea asks ssh what the alias
+//     resolves to (ssh-config.ts) so the key it checks is the one ssh checks;
 //   - whether the machine's host key is the one the person approved: Adea scans
 //     the key, shows its fingerprint, and only after approval writes it to a
 //     known_hosts file Adea owns. Core's ssh runs with strict checking against
 //     that file, so an unapproved or changed key is a refusal, never a prompt
-//     and never a silent accept.
+//     and never a silent accept. A key the person's own known_hosts already
+//     holds for that host was approved by them before, so it can be copied
+//     over instead of approved again; nothing a caller sends carries key
+//     material.
 //
 // Core's `--via` command is split on whitespace without quoting, so every path
 // handed to ssh must be free of whitespace; that is checked, not assumed.
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { CoreError } from './connection'
 import type { CoreHost } from './host'
+import {
+  knownHostsLookup,
+  listConfigAliases,
+  parseKnownKeys,
+  parseResolvedHost,
+  personalKnownHostsFiles,
+  type ResolvedSshHost,
+} from './ssh-config'
 import { ADEA_CORE_SESSION } from './transport'
 
 export type SshTarget = Readonly<{
   /** What Adea and Core call the machine: `name/t7` addresses use it. */
   name: string
+  /** A host name, an IP address, or an alias from the person's `~/.ssh/config`. */
   host: string
+  /** Only when the person typed one; otherwise ssh's config (or 22) decides. */
   port?: number
-  user: string
-  /** An absolute private-key path. Without it ssh uses the person's agent and default keys. */
+  /** Only when the person typed one; otherwise ssh's config (or the local user) decides. */
+  user?: string
+  /** An absolute private-key path. Without it ssh uses the config, the agent and default keys. */
   identityFile?: string
+}>
+
+/** A machine the person's `~/.ssh/config` names, as ssh resolves it. */
+type SshConfigHost = Readonly<{
+  alias: string
+  hostname: string
+  port: number
+  user?: string
+  /** Whether Adea or the person's own known_hosts already trusts its host key. */
+  known: boolean
+}>
+
+/** The programs that read the person's SSH setup; replaced in tests. */
+export type SshTools = Readonly<{
+  /** The config's `Host` aliases. */
+  aliases(): readonly string[]
+  /** `ssh -G` output for a host with the person's overrides, or undefined when ssh cannot say. */
+  resolve(
+    target: Readonly<{ host: string; port?: number; user?: string }>
+  ): Promise<string | undefined>
+  /** `ssh-keygen -F` output for a known_hosts lookup name across the person's own files. */
+  findKnown(lookup: string): Promise<string>
 }>
 
 export type HostKeyOffer = Readonly<{
@@ -172,20 +212,79 @@ function invalid(message: string): never {
   throw new MachineError('invalid_target', message)
 }
 
+/** Whether a host is a host name, an alias or an IP address: never an option or a command. */
+function isPlainHost(host: string): boolean {
+  return HOSTNAME.test(host) || IPV6.test(host)
+}
+
+/** The host part of a target, checked the same way for every call that names one. */
+function checkedHost(
+  target: Pick<SshTarget, 'host' | 'port' | 'user'>
+): Pick<SshTarget, 'host' | 'port' | 'user'> {
+  if (!isPlainHost(target.host))
+    invalid('the host must be a hostname, an SSH alias or an IP address')
+  if (target.user !== undefined && !USER.test(target.user))
+    invalid('the user name has characters ssh does not accept')
+  const port = target.port
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535))
+    invalid('the port must be 1 to 65535')
+  return {
+    host: target.host,
+    ...(port !== undefined ? { port } : {}),
+    ...(target.user !== undefined ? { user: target.user } : {}),
+  }
+}
+
 /** A target that can only name a host, a user, a port and files: nothing else reaches ssh. */
-function checkedTarget(
-  target: SshTarget
-): Required<Omit<SshTarget, 'identityFile'>> & Pick<SshTarget, 'identityFile'> {
+function checkedTarget(target: SshTarget): SshTarget {
   if (!NAME.test(target.name))
     invalid('a machine name is 1 to 32 lowercase letters, digits, "-" or "_"')
-  if (!HOSTNAME.test(target.host) && !IPV6.test(target.host))
-    invalid('the host must be a hostname or an IP address')
-  if (!USER.test(target.user)) invalid('the user name has characters ssh does not accept')
-  const port = target.port ?? 22
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) invalid('the port must be 1 to 65535')
+  const host = checkedHost(target)
   if (target.identityFile !== undefined && !SAFE_PATH.test(target.identityFile))
     invalid('the key path must be absolute and free of spaces and shell characters')
-  return { ...target, port }
+  return {
+    name: target.name,
+    ...host,
+    ...(target.identityFile !== undefined ? { identityFile: target.identityFile } : {}),
+  }
+}
+
+async function runTool(argv: readonly string[]): Promise<{ code: number; stdout: string }> {
+  try {
+    // Nothing reads stderr: a pipe left unread could stall the child once it fills.
+    const child = Bun.spawn([...argv], { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' })
+    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+    return { code, stdout }
+  } catch {
+    return { code: -1, stdout: '' }
+  }
+}
+
+/** The system ssh and ssh-keygen, reading the person's files and connecting nowhere. */
+function systemSshTools(home: string = homedir()): SshTools {
+  return {
+    aliases: () => listConfigAliases({ home }),
+    async resolve(target) {
+      const result = await runTool([
+        'ssh',
+        '-G',
+        ...(target.port !== undefined ? ['-p', String(target.port)] : []),
+        ...(target.user !== undefined ? ['-l', target.user] : []),
+        '--',
+        target.host,
+      ])
+      return result.code === 0 ? result.stdout : undefined
+    },
+    async findKnown(lookup) {
+      let output = ''
+      for (const file of personalKnownHostsFiles(home)) {
+        const result = await runTool(['ssh-keygen', '-F', lookup, '-f', file])
+        // 1 means "not found"; anything else that is not 0 is an unreadable file, read as nothing.
+        if (result.code === 0) output += result.stdout
+      }
+      return output
+    },
+  }
 }
 
 function knownHostsHost(host: string, port: number): string {
@@ -229,10 +328,19 @@ async function runKeyScan(target: Pick<SshTarget, 'host' | 'port'>): Promise<str
 
 export type Machines = {
   /** The host's keys as it presents them now. Nothing is trusted by this call. */
-  scanHostKeys(target: Pick<SshTarget, 'host' | 'port'>): Promise<readonly HostKeyOffer[]>
+  scanHostKeys(target: Pick<SshTarget, 'host' | 'port' | 'user'>): Promise<readonly HostKeyOffer[]>
   /** Records the key the person approved. Only a key that was just offered can be trusted. */
   trustHostKey(offer: HostKeyOffer): void
-  isTrusted(target: Pick<SshTarget, 'host' | 'port'>): boolean
+  /**
+   * Copies the keys the person's own known_hosts holds for the host into Adea's. Refused with
+   * `host_key_untrusted` when they hold none, so the caller falls back to scan and approve.
+   */
+  trustKnownHost(
+    target: Pick<SshTarget, 'host' | 'port' | 'user'>
+  ): Promise<readonly HostKeyOffer[]>
+  isTrusted(target: Pick<SshTarget, 'host' | 'port' | 'user'>): Promise<boolean>
+  /** The machines the person's `~/.ssh/config` names, resolved; nothing is connected to. */
+  configHosts(): Promise<readonly SshConfigHost[]>
   /**
    * Adds the machine. `install` copies the pinned Core there when it has none (the person agreed to
    * that first: it changes the other machine), which only the Core command line can do.
@@ -358,6 +466,8 @@ export function createMachines(input: {
   /** Adea's own known_hosts file; its path must be absolute and contain no whitespace. */
   knownHostsPath: string
   keyscan?: KeyScanner
+  /** How the person's SSH config and known_hosts are read; the system's ssh by default. */
+  ssh?: SshTools
   /** The Core binary and environment of this host, for the one step the API lacks: installing Core there. */
 }): Machines {
   const { core } = input
@@ -367,6 +477,54 @@ export function createMachines(input: {
       'the known_hosts path must be absolute and free of spaces'
     )
   const scan = input.keyscan ?? runKeyScan
+  const ssh = input.ssh ?? systemSshTools()
+
+  /**
+   * What ssh will connect to for this host. When ssh cannot say (no ssh, a config error), the
+   * target is taken as written: ssh then fails the same way when it dials, with its own reason.
+   */
+  async function resolved(
+    target: Pick<SshTarget, 'host' | 'port' | 'user'>
+  ): Promise<ResolvedSshHost> {
+    const output = await ssh.resolve(target).catch(() => undefined)
+    const parsed = output === undefined ? undefined : parseResolvedHost(output)
+    if (parsed && isPlainHost(parsed.hostname)) return parsed
+    return {
+      hostname: target.host,
+      port: target.port ?? 22,
+      ...(target.user !== undefined ? { user: target.user } : {}),
+      proxied: false,
+    }
+  }
+
+  /** The name ssh looks the host's key up by, checked like any host before it reaches a file. */
+  function lookupOf(host: ResolvedSshHost): { host: string; port: number } {
+    const lookup = knownHostsLookup(host)
+    if (!isPlainHost(lookup.host))
+      throw new MachineError(
+        'host_key_scan_failed',
+        `ssh resolves this host to ${lookup.host}, which Adea cannot check`
+      )
+    return lookup
+  }
+
+  function trustedFor(lookup: { host: string; port: number }): boolean {
+    const prefix = `${knownHostsHost(lookup.host, lookup.port)} `
+    return entries().some((line) => line.startsWith(prefix))
+  }
+
+  /** The keys the person's own known_hosts holds for a lookup name, as offers for Adea's file. */
+  async function personalOffers(lookup: { host: string; port: number }): Promise<HostKeyOffer[]> {
+    const name = knownHostsHost(lookup.host, lookup.port)
+    const keys = parseKnownKeys(await ssh.findKnown(name).catch(() => ''))
+    return keys.map(({ keyType, key }) => ({
+      host: lookup.host,
+      port: lookup.port,
+      keyType,
+      fingerprint: fingerprintOf(key),
+      entry: `${name} ${keyType} ${key}`,
+    }))
+  }
 
   function entries(): string[] {
     if (!existsSync(input.knownHostsPath)) return []
@@ -375,11 +533,12 @@ export function createMachines(input: {
       .filter((line) => line.trim() !== '')
   }
 
-  function viaCommand(target: ReturnType<typeof checkedTarget>): string {
+  function viaCommand(target: SshTarget): string {
+    // Only what the person typed is passed: everything else comes from their config, for the alias
+    // exactly as `ssh <alias>` would read it.
     return [
       'ssh',
-      '-p',
-      String(target.port),
+      ...(target.port !== undefined ? ['-p', String(target.port)] : []),
       ...(target.identityFile ? ['-i', target.identityFile, '-o', 'IdentitiesOnly=yes'] : []),
       '-o',
       `UserKnownHostsFile=${input.knownHostsPath}`,
@@ -393,7 +552,7 @@ export function createMachines(input: {
       'ServerAliveInterval=15',
       '-o',
       'ServerAliveCountMax=3',
-      `${target.user}@${target.host}`,
+      target.user !== undefined ? `${target.user}@${target.host}` : target.host,
     ].join(' ')
   }
 
@@ -408,14 +567,20 @@ export function createMachines(input: {
 
   const machines: Machines = {
     async scanHostKeys(target) {
-      const host = target.host
-      const port = target.port ?? 22
-      if (!HOSTNAME.test(host) && !IPV6.test(host))
-        invalid('the host must be a hostname or an IP address')
-      const output = await scan({ host, port })
-      const offers = parseKeyScan(output, host, port)
+      const host = await resolved(checkedHost(target))
+      const lookup = lookupOf(host)
+      if (host.proxied)
+        throw new MachineError(
+          'host_key_scan_failed',
+          `${target.host} is reached through another host, so its key cannot be read directly. Connect to it once with ssh, then add it again`
+        )
+      const output = await scan({ host: host.hostname, port: host.port })
+      const offers = parseKeyScan(output, lookup.host, lookup.port)
       if (offers.length === 0)
-        throw new MachineError('host_key_scan_failed', `${host}:${port} presented no host key`)
+        throw new MachineError(
+          'host_key_scan_failed',
+          `${host.hostname}:${host.port} presented no host key`
+        )
       return offers
     },
 
@@ -432,17 +597,56 @@ export function createMachines(input: {
       chmodSync(input.knownHostsPath, 0o600)
     },
 
-    isTrusted(target) {
-      const prefix = `${knownHostsHost(target.host, target.port ?? 22)} `
-      return entries().some((line) => line.startsWith(prefix))
+    async trustKnownHost(target) {
+      const lookup = lookupOf(await resolved(checkedHost(target)))
+      const offers = await personalOffers(lookup)
+      if (offers.length === 0)
+        throw new MachineError(
+          'host_key_untrusted',
+          `your known_hosts holds no key for ${knownHostsHost(lookup.host, lookup.port)}`
+        )
+      for (const offer of offers) machines.trustHostKey(offer)
+      return offers
+    },
+
+    async isTrusted(target) {
+      return trustedFor(lookupOf(await resolved(checkedHost(target))))
+    },
+
+    async configHosts() {
+      const aliases = ssh.aliases()
+      const hosts: SshConfigHost[] = []
+      // A handful at a time: each alias is one `ssh -G` and one or two `ssh-keygen -F`.
+      for (let start = 0; start < aliases.length; start += 8) {
+        const batch = await Promise.all(
+          aliases.slice(start, start + 8).map(async (alias): Promise<SshConfigHost | undefined> => {
+            if (!isPlainHost(alias)) return undefined
+            const host = await resolved({ host: alias })
+            const lookup = knownHostsLookup(host)
+            const known =
+              isPlainHost(lookup.host) &&
+              (trustedFor(lookup) || (await personalOffers(lookup)).length > 0)
+            return {
+              alias,
+              hostname: host.hostname,
+              port: host.port,
+              ...(host.user !== undefined ? { user: host.user } : {}),
+              known,
+            }
+          })
+        )
+        for (const host of batch) if (host) hosts.push(host)
+      }
+      return hosts
     },
 
     async add(target, options = {}) {
       const checked = checkedTarget(target)
-      if (!machines.isTrusted(checked))
+      const lookup = lookupOf(await resolved(checked))
+      if (!trustedFor(lookup))
         throw new MachineError(
           'host_key_untrusted',
-          `the host key of ${checked.host}:${checked.port} has not been approved`
+          `the host key of ${knownHostsHost(lookup.host, lookup.port)} has not been approved`
         )
       const via = viaCommand(checked)
       if (options.install) {

@@ -1,26 +1,40 @@
 /*
  * Machines section of the Agents pane: the SSH machines this device can reach,
- * the folders a person approved on each, and the add flow that makes the person
- * look at a host key's fingerprint before it is trusted. Pure rendering: all
- * authority lives behind the controller's typed operations.
+ * the folders a person approved on each, and the add flow. Adding is one host
+ * field that suggests the person's `~/.ssh/config` hosts; a host their
+ * known_hosts already trusts connects at once, any other shows its key's
+ * fingerprint before it is trusted. Pure rendering: all authority lives behind
+ * the controller's typed operations.
  */
 import type {
   HostKeyOffer,
   Machine,
   MachineGitStatus,
   MachineRoot,
+  SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { Check, SquareTerminal } from '@lucide/solid'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@adea-ai/ui/components/ui/collapsible'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
-import { For, Show, createSignal, createUniqueId } from 'solid-js'
+import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import type { AddStep, MachineDraft } from './machines-controller'
+import {
+  machineNameFor,
+  parseMachineInput,
+  type AddStep,
+  type MachineDraft,
+} from './machines-controller'
 
 const STATE_LABEL: Record<Machine['state'], string> = {
   connecting: 'Connecting',
@@ -43,22 +57,14 @@ function gitSummary(status: MachineGitStatus | string | undefined): string | und
   return changed === 0 ? `${branch}, clean` : `${branch}, ${changed} changed`
 }
 
-function parseDraft(form: HTMLFormElement): MachineDraft | undefined {
-  const data = new FormData(form)
-  const text = (key: string) => String(data.get(key) ?? '').trim()
-  const port = text('port')
-  const identityFile = text('identityFile')
-  if (!text('name') || !text('host') || !text('user')) return undefined
-  const parsedPort = port ? Number(port) : undefined
-  if (parsedPort !== undefined && !Number.isInteger(parsedPort)) return undefined
-  return {
-    name: text('name'),
-    host: text('host'),
-    user: text('user'),
-    ...(parsedPort !== undefined ? { port: parsedPort } : {}),
-    ...(identityFile ? { identityFile } : {}),
-  }
+/** How a config host is shown beside its alias: where ssh will actually go. */
+function resolvedLabel(host: SshConfigHost): string {
+  const where = host.port === 22 ? host.hostname : `${host.hostname}:${host.port}`
+  return host.user ? `${host.user}@${where}` : where
 }
+
+/** The config hosts a person would pick from: those matching what they typed, not yet added. */
+const SUGGESTION_LIMIT = 6
 
 /** A labelled text field; the label is tied to the input by id. */
 function TextField(props: {
@@ -94,6 +100,10 @@ export function MachinesPane(props: {
   actionError?: string | undefined
   busy: boolean
   add: AddStep
+  /** The hosts the person's SSH config names; suggested while they type. */
+  configHosts?: readonly SshConfigHost[]
+  /** Called when the add form opens, so the suggestions are read fresh. */
+  onOpenAdd?: () => void
   gitStatus: (rootId: string) => MachineGitStatus | string | undefined
   onStartAdd: (draft: MachineDraft) => void
   onApproveHostKey: (draft: MachineDraft, offer: HostKeyOffer) => void
@@ -107,9 +117,35 @@ export function MachinesPane(props: {
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [adding, setAdding] = createSignal(false)
+  const [typed, setTyped] = createSignal('')
   const [rootFor, setRootFor] = createSignal<string | undefined>()
   const rootsOf = (machine: string) => props.roots.filter((root) => root.machine === machine)
   const showForm = () => adding() && props.add.step === 'idle'
+  const taken = () => props.machines.map((machine) => machine.name)
+  const suggestions = createMemo(() => {
+    const query = typed().trim().toLowerCase()
+    // A machine added from an alias is named after it.
+    const added = new Set(taken())
+    return (props.configHosts ?? [])
+      .filter(
+        (host) =>
+          !added.has(machineNameFor(host.alias)) &&
+          (query === '' ||
+            host.alias.toLowerCase().includes(query) ||
+            host.hostname.toLowerCase().includes(query))
+      )
+      .slice(0, SUGGESTION_LIMIT)
+  })
+  const openAdd = () => {
+    setTyped('')
+    setAdding(true)
+    props.onOpenAdd?.()
+  }
+  const submit = (draft: MachineDraft | undefined) => {
+    if (!draft) return
+    setAdding(false)
+    props.onStartAdd(draft)
+  }
 
   return (
     <section aria-label="Machines" class="dev-machines">
@@ -120,7 +156,7 @@ export function MachinesPane(props: {
           variant="outline"
           size="sm"
           disabled={props.busy || props.add.step !== 'idle'}
-          onClick={() => setAdding((open) => !open)}
+          onClick={() => (adding() ? setAdding(false) : openAdd())}
         >
           Add machine
         </Button>
@@ -134,39 +170,95 @@ export function MachinesPane(props: {
       <Show when={showForm()}>
         <form
           aria-label="Add machine"
-          class="flex flex-col gap-1 text-xs"
+          class="dev-machines-add flex flex-col gap-2 text-xs"
           onSubmit={(event) => {
             event.preventDefault()
-            const draft = parseDraft(event.currentTarget)
-            if (draft) {
-              setAdding(false)
-              props.onStartAdd(draft)
-            }
+            const data = new FormData(event.currentTarget)
+            const text = (key: string) => String(data.get(key) ?? '')
+            submit(
+              parseMachineInput(
+                {
+                  host: text('host'),
+                  name: text('name'),
+                  user: text('user'),
+                  port: text('port'),
+                  identityFile: text('identityFile'),
+                },
+                taken()
+              )
+            )
           }}
         >
-          <TextField
-            name="name"
-            label="Name"
-            required
-            maxLength={32}
-            pattern="[a-z0-9][a-z0-9_-]*"
-          />
-          <TextField name="host" label="Host" required maxLength={253} />
-          <TextField name="user" label="User" required maxLength={32} />
-          <TextField name="port" label="Port" inputMode="numeric" placeholder="22" />
-          <TextField
-            name="identityFile"
-            label="Key file"
-            placeholder="optional, a path with no spaces"
-          />
-          <span class="flex gap-2">
+          <span class="flex items-center gap-2">
+            <span class="flex min-w-0 flex-1 flex-col">
+              <Input
+                name="host"
+                aria-label="Host"
+                required
+                autofocus
+                autocomplete="off"
+                spellcheck={false}
+                maxlength={300}
+                placeholder="devbox or user@host"
+                value={typed()}
+                onInput={(event) => setTyped(event.currentTarget.value)}
+              />
+            </span>
             <Button type="submit" size="sm" disabled={props.busy}>
-              Check host key
+              Connect
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => setAdding(false)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>
               Cancel
             </Button>
           </span>
+          <Show when={suggestions().length > 0}>
+            <ul aria-label="Hosts from your SSH config" class="dev-machines-suggestions">
+              <For each={suggestions()}>
+                {(host) => (
+                  <li>
+                    <ListRowControl
+                      as="button"
+                      dense
+                      leading={<SquareTerminal aria-hidden="true" />}
+                      trailing={
+                        <Show when={host.known}>
+                          <Check aria-label="Already trusted" class="size-3.5 text-success" />
+                        </Show>
+                      }
+                      disabled={props.busy}
+                      onClick={() => submit(parseMachineInput({ host: host.alias }, taken()))}
+                    >
+                      <span class="flex min-w-0 items-baseline gap-2">
+                        <span class="truncate">{host.alias}</span>
+                        <span class="truncate text-muted-foreground">{resolvedLabel(host)}</span>
+                      </span>
+                    </ListRowControl>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <Collapsible>
+            <CollapsibleTrigger
+              render={(part) => <Button {...part} variant="ghost" size="sm" class="self-start" />}
+            >
+              More
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <span class="grid grid-cols-2 gap-2 pt-1">
+                <TextField
+                  name="name"
+                  label="Name"
+                  maxLength={32}
+                  pattern="[a-z0-9][a-z0-9_-]*"
+                  placeholder={parseMachineInput({ host: typed() }, taken())?.name ?? ''}
+                />
+                <TextField name="user" label="User" maxLength={32} />
+                <TextField name="port" label="Port" inputMode="numeric" placeholder="22" />
+                <TextField name="identityFile" label="Key file" placeholder="/path/to/key" />
+              </span>
+            </CollapsibleContent>
+          </Collapsible>
         </form>
       </Show>
 

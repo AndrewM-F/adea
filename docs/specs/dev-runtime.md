@@ -4394,14 +4394,30 @@ labels travel with it, so an app restart adopts it exactly like a local one).
 Core runs ssh in batch mode and never asks anything, so the decisions about
 trust are Adea's:
 
-- A machine is described by structured fields (`name`, `host`, `port`, `user`,
-  optional absolute `identityFile`), validated before they reach ssh. A
-  renderer never supplies a command line, and a host or user that starts with
-  `-` or carries shell characters is refused (`invalid_state`).
+- A machine is described by structured fields (`name`, `host`, optional
+  `port`, optional `user`, optional absolute `identityFile`), validated before
+  they reach ssh. A renderer never supplies a command line, and a host or user
+  that starts with `-` or carries shell characters is refused
+  (`invalid_state`). The host may be an alias from the person's
+  `~/.ssh/config`: ssh is handed the alias, so the config's user, port, key and
+  jump host apply, and only the fields the person typed are passed as
+  overrides. Adea asks `ssh -G` what the host resolves to (no connection is
+  made), so the key it scans, stores and checks is under the name ssh checks:
+  the resolved host name and port, or the config's `HostKeyAlias`.
+- `dev.machine.sshHosts` lists the concrete `Host` aliases of the person's
+  `~/.ssh/config` (following `Include`, leaving patterns out, at most 64), each
+  as ssh resolves it and with `known` set when Adea or the person's own
+  known_hosts already trusts its key. Nothing is connected to.
 - Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
   fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
   fingerprint this process just showed (it expires after ten minutes) and a
-  body cannot carry key material of its own. Approved keys are written to a
+  body cannot carry key material of its own. `dev.machine.trustKnownHost`
+  copies the keys the person's own `~/.ssh/known_hosts` (and `known_hosts2`)
+  already holds for the host, which they approved there before, written under
+  the plain lookup name; a host with a `@revoked` line, or none, is refused
+  (`remote_host_untrusted`) so the caller scans and asks instead. A host
+  reached through `ProxyJump` or `ProxyCommand` is not scanned directly
+  (`remote_unavailable`). Approved keys are written to a
   known_hosts file Adea owns (mode 600) and Core's ssh runs with
   `StrictHostKeyChecking=yes` against that file, so an unapproved or changed
   key is a refusal (`remote_host_untrusted` / `remote_unavailable`), never a
