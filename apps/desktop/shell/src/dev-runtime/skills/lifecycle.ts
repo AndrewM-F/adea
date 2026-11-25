@@ -892,6 +892,14 @@ export function createSkillLifecycle(
       writes.push({ path: lock.path, kind: lock.raw === undefined ? 'create' : 'replace' })
     }
     for (const warning of preview?.warnings ?? []) warnings.push(`Source: ${warning}`)
+    // Pi loads project skills only for a trusted project (checked with Pi 1.6.1), so a project
+    // install that Pi reads is not visible to Pi until the project is trusted there.
+    if (
+      scope === 'project' &&
+      request.action !== 'remove' &&
+      (harnesses.includes('pi') || alsoVisible.has('pi'))
+    )
+      warnings.push('Pi reads project skills only after you trust this project in Pi (/trust).')
 
     const blocked = conflicts.some(
       (conflict) =>

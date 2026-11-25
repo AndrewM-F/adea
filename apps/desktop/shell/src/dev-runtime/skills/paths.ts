@@ -6,9 +6,9 @@ import { isAbsolute, join, sep } from 'node:path'
 
 import type { SkillScope, SkillVisibility } from '../../../../../../packages/types/src/dev-runtime'
 
-/** Where a rule's path starts. `codexHome` and `claudeConfig` honour CODEX_HOME and
- *  CLAUDE_CONFIG_DIR from the host environment. */
-type SkillPathBase = 'home' | 'project' | 'codexHome' | 'claudeConfig'
+/** Where a rule's path starts. `piAgent`, `codexHome` and `claudeConfig` honour
+ *  PI_CODING_AGENT_DIR, CODEX_HOME and CLAUDE_CONFIG_DIR from the host environment. */
+type SkillPathBase = 'home' | 'project' | 'piAgent' | 'codexHome' | 'claudeConfig'
 
 export type SkillPathRule = Readonly<{
   harness: SkillVisibility
@@ -35,10 +35,11 @@ export type SkillRoot = Readonly<{
  * ADEA's verified table for the managed harnesses. Pi reads its own folders and the shared
  * `.agents/skills`; Codex reads `.agents/skills` and its legacy `$CODEX_HOME/skills`; Claude Code
  * reads only `.claude` folders. Project rules apply to every folder from the project up to its git
- * root, which is how each of them walks a project's ancestry.
+ * root, which is how each of them walks a project's ancestry. Checked against real runs of Pi 1.6.1,
+ * Codex 0.172.0 and Claude Code 2.1.332 (docs/evidence/skills-harness-interop.md).
  */
 export const MANAGED_SKILL_PATHS: readonly SkillPathRule[] = Object.freeze([
-  { harness: 'pi', scope: 'global', base: 'home', segments: ['.pi', 'agent', 'skills'], depth: 3 },
+  { harness: 'pi', scope: 'global', base: 'piAgent', segments: ['skills'], depth: 3 },
   { harness: 'pi', scope: 'global', base: 'home', segments: ['.agents', 'skills'], depth: 3 },
   { harness: 'pi', scope: 'project', base: 'project', segments: ['.pi', 'skills'], depth: 3 },
   { harness: 'pi', scope: 'project', base: 'project', segments: ['.agents', 'skills'], depth: 3 },
@@ -147,12 +148,22 @@ export function rulesFromUpstreamAgents(
   return rules
 }
 
+/** Pi's agent folder: PI_CODING_AGENT_DIR when it is absolute or starts with `~` (Pi expands
+ *  it), otherwise `~/.pi/agent`. */
+export function piAgentDir(home: string, env: Readonly<Record<string, string | undefined>>) {
+  const configured = env.PI_CODING_AGENT_DIR?.trim()
+  if (configured === '~') return home
+  if (configured?.startsWith('~/')) return join(home, configured.slice(2))
+  return configured && isAbsolute(configured) ? configured : join(home, '.pi', 'agent')
+}
+
 function baseDirectory(
   base: SkillPathBase,
   home: string,
   env: Readonly<Record<string, string | undefined>>
 ): string | undefined {
   if (base === 'home') return home
+  if (base === 'piAgent') return piAgentDir(home, env)
   if (base === 'codexHome') {
     const configured = env.CODEX_HOME?.trim()
     return configured && isAbsolute(configured) ? configured : join(home, '.codex')

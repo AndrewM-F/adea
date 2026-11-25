@@ -61,7 +61,8 @@ export type SkillInventoryInput = Readonly<{
   scopes: readonly SkillScope[]
   projectRoot?: string
   home?: string
-  /** The host environment; CODEX_HOME, CLAUDE_CONFIG_DIR and XDG_STATE_HOME are read from it. */
+  /** The host environment; PI_CODING_AGENT_DIR, CODEX_HOME, CLAUDE_CONFIG_DIR and
+   *  XDG_STATE_HOME are read from it. */
   env?: Readonly<Record<string, string | undefined>>
   rules?: readonly SkillPathRule[]
   limits?: Partial<SkillInventoryLimits>

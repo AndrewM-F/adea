@@ -46,6 +46,12 @@ describe('skill install targets', () => {
     expect(targets(['claude-code'], 'global', { CLAUDE_CONFIG_DIR: '/c' }).canonical).toBe(
       '/c/skills/hello'
     )
+    expect(targets(['pi'], 'global', { PI_CODING_AGENT_DIR: '/p' }).canonical).toBe(
+      '/p/skills/hello'
+    )
+    expect(targets(['pi'], 'global', { PI_CODING_AGENT_DIR: 'relative/pi' }).canonical).toBe(
+      '/home/me/.pi/agent/skills/hello'
+    )
   })
 
   test('Codex alone in a project uses .agents, which Pi also reads, and says so', () => {
