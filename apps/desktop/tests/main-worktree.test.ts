@@ -52,15 +52,23 @@ function fixture() {
 }
 
 /**
+ * A lockfile object, not a text marker. An install writes JSON and a person's dependency edit is
+ * JSON too, so the fixture has to be the shape the install itself leaves behind: against a marker
+ * like `USER EDIT` a content test looks correct while the real case still loses work (#283).
+ */
+const lockfileWith = (dependency: string) =>
+  `{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "": {\n      "dependencies": { "${dependency}": "1.3.0" }\n    }\n  }\n}\n`
+
+/**
  * The three dirty-lockfile states a person can leave: unstaged only, staged only, and staged plus a
  * further unstaged edit. Each returns the exact bytes the worktree and the index must keep.
  */
 type LockState = 'unstaged' | 'staged' | 'mixed'
 const LOCK_STATES: readonly LockState[] = ['unstaged', 'staged', 'mixed']
 function dirtyLock(cwd: string, state: LockState) {
-  writeFileSync(join(cwd, 'bun.lock'), 'USER EDIT\n')
+  writeFileSync(join(cwd, 'bun.lock'), lockfileWith('left-pad'))
   if (state !== 'unstaged') git(cwd, 'add', '--', 'bun.lock')
-  if (state === 'mixed') writeFileSync(join(cwd, 'bun.lock'), 'USER EDIT 2\n')
+  if (state === 'mixed') writeFileSync(join(cwd, 'bun.lock'), lockfileWith('right-pad'))
   return {
     worktree: readFileSync(join(cwd, 'bun.lock'), 'utf8'),
     index: git(cwd, 'show', ':bun.lock'),
