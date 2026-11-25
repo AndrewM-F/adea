@@ -1,7 +1,7 @@
 // Plugins › Skills over a fake client: the needs-desktop state, Installed (ADEA then External,
-// badges, provenance, rescan, remove and adopt through the plan dialog), Browse (debounced search,
-// popularity apart from trust, preview, no harness chosen for the person) and the plan dialog's
-// conflict choice and receipt.
+// badges, provenance, rescan, remove and adopt through the plan dialog), Discover (debounced
+// search, suggestions, popularity apart from trust, preview, no harness chosen for the person) and
+// the plan dialog's conflict choice and receipt.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type {
@@ -190,11 +190,11 @@ function fakeClient(
   return { client, calls }
 }
 
-function mount(client: SkillsClient | undefined) {
+function mount(client: SkillsClient | undefined, view: 'installed' | 'discover' = 'installed') {
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(
-    () => <SkillsPane {...(client ? { client: async () => client } : {})} />,
+    () => <SkillsPane view={view} {...(client ? { client: async () => client } : {})} />,
     root
   )
   return {
@@ -229,8 +229,9 @@ test('Installed lists ADEA skills first, with badges, and rescans from disk', as
   const { client, calls } = fakeClient()
   const { root, done } = mount(client)
   await settle()
-  const tabs = [...root.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
-  expect(tabs).toEqual(['Installed', 'Browse'])
+  expect(root.querySelector('[data-skills-view]')?.getAttribute('data-skills-view')).toBe(
+    'installed'
+  )
   const groups = [...root.querySelectorAll<HTMLElement>('[data-skill-group]')]
   expect(groups.map((group) => group.dataset.skillGroup)).toEqual(['managed', 'external'])
   expect(groups[0]!.textContent).toContain('Managed')
@@ -340,11 +341,9 @@ test('an external skill is adopted only through a plan the person confirms', asy
   done()
 })
 
-test('Browse searches after a pause, previews, and leaves harnesses to the person', async () => {
+test('Discover searches after a pause, previews, and leaves harnesses to the person', async () => {
   const { client, calls } = fakeClient()
-  const { root, done } = mount(client)
-  await settle()
-  ;[...root.querySelectorAll<HTMLElement>('[role="tab"]')].at(1)!.click()
+  const { root, done } = mount(client, 'discover')
   await settle()
   const search = root.querySelector<HTMLInputElement>('[aria-label="Search skills"]')!
   for (const text of ['r', 're', 'rev']) {
@@ -388,6 +387,21 @@ test('Browse searches after a pause, previews, and leaves harnesses to the perso
   done()
 })
 
+test('Discover offers suggested searches until something is typed', async () => {
+  const { client, calls } = fakeClient()
+  const { root, done } = mount(client, 'discover')
+  await settle()
+  const suggestions = root.querySelector('[aria-label="Suggested searches"]')!
+  expect(suggestions).not.toBeNull()
+  button(suggestions, 'testing')!.click()
+  await settle()
+  expect(calls.search).toEqual(['testing'])
+  expect(root.querySelector('[aria-label="Suggested searches"]')).toBeNull()
+  const results = root.querySelector('[aria-label="Results"]')!
+  expect(results.className).toContain('md:grid-cols-3')
+  done()
+})
+
 test('a rate-limited search says when to try again', async () => {
   const { client } = fakeClient({
     search: () =>
@@ -395,9 +409,7 @@ test('a rate-limited search says when to try again', async () => {
         Object.assign(new Error('slow'), { code: 'rate-limited', retryAfterMs: 4200 })
       ),
   })
-  const { root, done } = mount(client)
-  await settle()
-  ;[...root.querySelectorAll<HTMLElement>('[role="tab"]')].at(1)!.click()
+  const { root, done } = mount(client, 'discover')
   await settle()
   const search = root.querySelector<HTMLInputElement>('[aria-label="Search skills"]')!
   search.value = 'review'

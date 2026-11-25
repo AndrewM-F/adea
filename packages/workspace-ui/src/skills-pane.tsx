@@ -1,11 +1,11 @@
-// Plugins › Skills: what is installed on this computer and what can be added, for one scope at a
-// time. Every change goes through the plan dialog; nothing here writes on its own. Without a
-// desktop runtime (the web app on its own) the tab says so instead of showing an empty list.
+// Plugins › Skills: what is installed on this computer (Installed) and what can be added
+// (Discover), for one scope at a time. The Plugins dialog picks the view with its own tabs and
+// holds the scope, so switching views keeps it. Every change goes through the plan dialog; nothing
+// here writes on its own. Without a desktop runtime (the web app on its own) the view says so
+// instead of showing an empty list.
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 import type { SkillPlanRequest, SkillScope } from '@adea-ai/types/dev-runtime'
@@ -19,6 +19,9 @@ import { createSkillsResource } from './skills-resource'
 
 export type SkillsClientLoader = () => Promise<SkillsClient | undefined>
 
+/** Which half of Skills is showing: the directory, or what is on this computer. */
+type SkillsView = 'discover' | 'installed'
+
 /** Where a change lands: the scope and, for a project, its folder. */
 export type SkillsTarget = Readonly<{ scope: SkillScope; projectRoot?: string }>
 
@@ -26,20 +29,34 @@ export type SkillsTarget = Readonly<{ scope: SkillScope; projectRoot?: string }>
 export const validProjectRoot = (path: string) =>
   path.startsWith('/') && !path.split('/').includes('..')
 
-export default function SkillsPane(props: { client?: SkillsClientLoader; projectRoot?: string }) {
+export default function SkillsPane(props: {
+  client?: SkillsClientLoader
+  view: SkillsView
+  /** The scope, when the host keeps it across views; otherwise the pane keeps its own. */
+  scope?: SkillScope
+  onScopeChange?: (scope: SkillScope) => void
+  projectRoot?: string
+  onProjectRootChange?: (projectRoot: string) => void
+}) {
   const [client] = createSkillsResource(async () => {
     const loaded = await props.client?.()
     return loaded?.available() ? loaded : null
   })
-  const [view, setView] = createSignal<'installed' | 'browse'>('installed')
-  const [scope, setScope] = createSignal<SkillScope>('global')
-  const [projectRoot, setProjectRoot] = createSignal(props.projectRoot ?? '')
+  const [ownScope, setOwnScope] = createSignal<SkillScope>('global')
+  const [ownProjectRoot, setOwnProjectRoot] = createSignal('')
+  const scope = () => props.scope ?? ownScope()
+  const setScope = (value: SkillScope) =>
+    props.onScopeChange ? props.onScopeChange(value) : setOwnScope(value)
+  const projectRoot = () => props.projectRoot ?? ownProjectRoot()
+  const setProjectRoot = (value: string) =>
+    props.onProjectRootChange ? props.onProjectRootChange(value) : setOwnProjectRoot(value)
   const target = (): SkillsTarget | undefined =>
     scope() === 'global'
       ? { scope: 'global' }
       : validProjectRoot(projectRoot().trim())
         ? { scope: 'project', projectRoot: projectRoot().trim() }
         : undefined
+  const folderInvalid = () => !!projectRoot().trim() && !target()
   const [request, setRequest] = createSignal<SkillPlanRequest>()
   // Bumped after a change is applied, so the installed list reads the disk again.
   const [version, setVersion] = createSignal(0)
@@ -58,13 +75,17 @@ export default function SkillsPane(props: { client?: SkillsClientLoader; project
         }
       >
         {(current) => (
-          <div class="flex min-w-0 flex-col gap-3" data-skills-scope={scope()}>
-            <div class="flex min-w-0 flex-wrap items-end gap-2">
+          <div
+            class="flex min-w-0 flex-col gap-3"
+            data-skills-scope={scope()}
+            data-skills-view={props.view}
+          >
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
               <ToggleGroup
                 attached
                 size="sm"
                 variant="outline"
-                aria-label="Scope"
+                aria-label="Install for"
                 value={scope()}
                 onChange={(value: string | null) => {
                   if (value === 'global' || value === 'project') setScope(value)
@@ -73,54 +94,51 @@ export default function SkillsPane(props: { client?: SkillsClientLoader; project
                 <ToggleGroupItem value="global">Global</ToggleGroupItem>
                 <ToggleGroupItem value="project">Project</ToggleGroupItem>
               </ToggleGroup>
-              <span class="text-xs text-muted-foreground">This computer</span>
+              <Show
+                when={scope() === 'project'}
+                fallback={<span class="text-xs text-muted-foreground">This computer</span>}
+              >
+                <div class="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-md">
+                  <Input
+                    name="projectRoot"
+                    aria-label="Project folder"
+                    aria-invalid={folderInvalid() ? 'true' : undefined}
+                    placeholder="/Users/you/project"
+                    value={projectRoot()}
+                    onChange={(event: Event & { currentTarget: HTMLInputElement }) =>
+                      setProjectRoot(event.currentTarget.value)
+                    }
+                  />
+                  <Show when={folderInvalid()}>
+                    <p class="text-xs text-destructive" role="alert">
+                      Use the full path to the folder.
+                    </p>
+                  </Show>
+                </div>
+              </Show>
             </div>
-            <Show when={scope() === 'project'}>
-              <FormField
-                label="Project folder"
-                error={
-                  projectRoot().trim() && !target() ? 'Use the full path to the folder.' : undefined
+            <Show
+              when={props.view === 'installed'}
+              fallback={
+                <SkillsBrowsePane client={current()} target={target()} onPlan={setRequest} />
+              }
+            >
+              <Show
+                when={target()}
+                fallback={
+                  <EmptyDescription role="status">Choose a project folder.</EmptyDescription>
                 }
               >
-                <Input
-                  name="projectRoot"
-                  placeholder="/Users/you/project"
-                  value={projectRoot()}
-                  onChange={(event: Event & { currentTarget: HTMLInputElement }) =>
-                    setProjectRoot(event.currentTarget.value)
-                  }
-                />
-              </FormField>
+                {(where) => (
+                  <SkillsInstalledPane
+                    client={current()}
+                    target={where()}
+                    version={version()}
+                    onPlan={setRequest}
+                  />
+                )}
+              </Show>
             </Show>
-            <Tabs
-              value={view()}
-              onChange={(value: string) => setView(value === 'browse' ? 'browse' : 'installed')}
-            >
-              <TabsList aria-label="Skills view">
-                <TabsTrigger value="installed">Installed</TabsTrigger>
-                <TabsTrigger value="browse">Browse</TabsTrigger>
-              </TabsList>
-              <TabsContent value="installed">
-                <Show
-                  when={target()}
-                  fallback={
-                    <EmptyDescription role="status">Choose a project folder.</EmptyDescription>
-                  }
-                >
-                  {(where) => (
-                    <SkillsInstalledPane
-                      client={current()}
-                      target={where()}
-                      version={version()}
-                      onPlan={setRequest}
-                    />
-                  )}
-                </Show>
-              </TabsContent>
-              <TabsContent value="browse">
-                <SkillsBrowsePane client={current()} target={target()} onPlan={setRequest} />
-              </TabsContent>
-            </Tabs>
             <Show when={request()}>
               {(planned) => (
                 <SkillsPlanDialog
