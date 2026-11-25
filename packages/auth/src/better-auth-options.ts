@@ -99,6 +99,9 @@ export function createBetterAuthOptions({
     },
     emailVerification: {
       autoSignInAfterVerification: true,
+      // An unverified account that signs in with the right password gets a fresh link at once, so
+      // the check-email view never waits on a manual send.
+      sendOnSignIn: config.emailVerificationRequired,
       sendOnSignUp: config.emailVerificationRequired,
       sendVerificationEmail,
     },

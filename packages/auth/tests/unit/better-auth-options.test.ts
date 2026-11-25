@@ -61,8 +61,10 @@ describe('shared Better Auth options', () => {
 
     expect(required.emailAndPassword?.requireEmailVerification).toBe(true)
     expect(required.emailVerification?.sendOnSignUp).toBe(true)
+    expect(required.emailVerification?.sendOnSignIn).toBe(true)
     expect(optional.emailAndPassword?.requireEmailVerification).toBe(false)
     expect(optional.emailVerification?.sendOnSignUp).toBe(false)
+    expect(optional.emailVerification?.sendOnSignIn).toBe(false)
     expect(optional.emailVerification?.autoSignInAfterVerification).toBe(true)
   })
 

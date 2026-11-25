@@ -151,7 +151,7 @@ export function SignInForm(props: {
       if (currentMode === 'sign-up') {
         await authentication.signUp({ email, name, password })
       } else {
-        await authentication.signIn({ email, password })
+        await authentication.signIn({ email, password, callbackURL: props.returnTo })
       }
       if (!isCurrentOperation(operation)) return
       window.location.assign(props.returnTo)
@@ -323,41 +323,55 @@ export function SignInForm(props: {
           </>
         }
       >
-        <section class="mt-5 grid gap-4" aria-labelledby="check-email-title">
-          <Heading
-            as="h2"
-            size="subsection"
-            id="check-email-title"
-            tabindex={-1}
-            ref={(element) => (checkEmailTitle = element)}
-          >
-            Check your email
-          </Heading>
-          <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
-            {CHECK_EMAIL_MESSAGE}
-          </p>
-          <p role="status" aria-live="polite" aria-atomic="true">
-            {resendPending() ? RESEND_PENDING_MESSAGE : resendStatus()}
-          </p>
-          <div class="grid gap-2 sm:grid-cols-2">
+        <section class="grid gap-5" aria-labelledby="check-email-title">
+          <div class="grid gap-1">
+            <Heading
+              as="h2"
+              size="subsection"
+              id="check-email-title"
+              tabindex={-1}
+              ref={(element) => (checkEmailTitle = element)}
+            >
+              Check your email
+            </Heading>
+            <p class="text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
+              {CHECK_EMAIL_MESSAGE}
+            </p>
+            <p
+              class="text-sm text-muted-foreground"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {resendPending() ? RESEND_PENDING_MESSAGE : resendStatus()}
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
             <Button
               type="button"
               disabled={!interactiveReady() || resendPending()}
               onClick={resendVerificationEmail}
             >
-              {resendPending() ? 'Sending verification email…' : 'Resend verification email'}
-            </Button>
-            <Button type="button" disabled={!interactiveReady()} onClick={() => returnToForm()}>
-              Edit email
+              {resendPending() ? 'Sending…' : 'Send again'}
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={!interactiveReady()}
-              onClick={() => returnToForm('sign-in')}
+              onClick={() => returnToForm()}
             >
-              Return to sign in
+              Edit email
             </Button>
+            <Show when={mode() === 'sign-up'}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={!interactiveReady()}
+                onClick={() => returnToForm('sign-in')}
+              >
+                Return to sign in
+              </Button>
+            </Show>
           </div>
         </section>
       </Show>

@@ -12,7 +12,13 @@ import { createSignal } from 'solid-js'
 
 GlobalRegistrator.register()
 
-type Attempt = { mode: 'sign-in' | 'sign-up'; email: string; password: string; name?: string }
+type Attempt = {
+  mode: 'sign-in' | 'sign-up'
+  email: string
+  password: string
+  name?: string
+  callbackURL?: string
+}
 type ResendAttempt = { email: string; callbackURL: string }
 
 const attempts: Attempt[] = []
@@ -35,7 +41,7 @@ const fakeClient = {
     return normalizeEmailWithProductionRules(value)
   },
   createAuthClientAdapter: () => ({
-    signIn: async (input: { email: string; password: string }) => {
+    signIn: async (input: { email: string; password: string; callbackURL?: string }) => {
       attempts.push({ mode: 'sign-in', ...input })
       await signInBehavior()
       if (providerError) throw providerError
@@ -172,6 +178,31 @@ describe('sign-in form submit', () => {
     ])
   })
 
+  test('sign-in sends the return destination for the verification link it may trigger', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => <SignInForm returnTo="/workspaces/one?tab=tasks" loadAuthClient={loadFake} />,
+        container
+      )
+    )
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
+
+    submitButton(container).click()
+    await settle()
+
+    expect(attempts).toEqual([
+      {
+        mode: 'sign-in',
+        email: 'person@example.test',
+        password: 'correct-horse-1',
+        callbackURL: '/workspaces/one?tab=tasks',
+      },
+    ])
+  })
+
   test('a failure before the request releases pending and shows a message', async () => {
     const container = mount()
     typeInto(field(container, 'email'), 'person@example.test')
@@ -221,11 +252,11 @@ describe('sign-in form submit', () => {
     expect(document.activeElement).toBe(container.querySelector('#check-email-title'))
     expect(
       [...container.querySelectorAll('button')].map((button) => button.textContent?.trim())
-    ).toEqual(['Resend verification email', 'Edit email', 'Return to sign in'])
-    expect(actionButton(container, 'Resend verification email').getAttribute('type')).toBe('button')
+    ).toEqual(['Send again', 'Edit email', 'Return to sign in'])
+    expect(actionButton(container, 'Send again').getAttribute('type')).toBe('button')
   })
 
-  test('an unverified sign-in uses the same state and can return to sign in', async () => {
+  test('an unverified sign-in uses the same state and edits the email in sign-in mode', async () => {
     const container = mount()
     typeInto(field(container, 'email'), 'person@example.test')
     typeInto(field(container, 'password'), 'correct-horse-1')
@@ -236,8 +267,12 @@ describe('sign-in form submit', () => {
 
     expect(container.querySelector('form')).toBeNull()
     expect(statusText(container)).toBe('Check your inbox for a verification link.')
+    // Already in sign-in mode, "Return to sign in" would repeat "Edit email", so only two show.
+    expect(
+      [...container.querySelectorAll('button')].map((button) => button.textContent?.trim())
+    ).toEqual(['Send again', 'Edit email'])
     const returnButton = [...container.querySelectorAll('button')].find(
-      (button) => button.textContent?.trim() === 'Return to sign in'
+      (button) => button.textContent?.trim() === 'Edit email'
     )
     expect(returnButton).toBeDefined()
     returnButton!.click()
@@ -301,7 +336,7 @@ describe('sign-in form submit', () => {
     submitButton(container).click()
     await settle()
 
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
 
     expect(resendAttempts).toEqual([{ email: 'Person@Example.test', callbackURL: '/' }])
@@ -321,7 +356,7 @@ describe('sign-in form submit', () => {
       throw { code: 'USER_NOT_FOUND', message: 'private provider detail' }
     }
 
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
 
     expect(resendStatusText(container)).toBe('Check your inbox for a verification link.')
@@ -339,7 +374,7 @@ describe('sign-in form submit', () => {
       throw { code: 'EMAIL_DELIVERY_FAILED' }
     }
 
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
 
     expect(resendStatusText(container)).toBe(
@@ -358,7 +393,7 @@ describe('sign-in form submit', () => {
       throw { code: 'TOO_MANY_REQUESTS' }
     }
 
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
 
     expect(resendStatusText(container)).toBe('Too many attempts. Wait a moment, then try again.')
@@ -377,7 +412,7 @@ describe('sign-in form submit', () => {
     })
     resendBehavior = () => resendGate
 
-    const resend = actionButton(container, 'Resend verification email')
+    const resend = actionButton(container, 'Send again')
     resend.click()
     resend.click()
     await settle()
@@ -459,7 +494,7 @@ describe('sign-in form submit', () => {
       resolveResend = resolve
     })
     resendBehavior = () => resendGate
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
     expect(resendAttempts).toHaveLength(1)
 
@@ -489,7 +524,7 @@ describe('sign-in form submit', () => {
       resolveResend = resolve
     })
     resendBehavior = () => resendGate
-    actionButton(container, 'Resend verification email').click()
+    actionButton(container, 'Send again').click()
     await settle()
 
     setReturnTo('/another-safe-target')
@@ -500,7 +535,7 @@ describe('sign-in form submit', () => {
     expect(resendAttempts).toEqual([{ email: 'person@example.test', callbackURL: '/' }])
     expect(container.querySelector('h2')?.textContent).toBe('Check your email')
     expect(resendStatusText(container)).toBe('')
-    expect(actionButton(container, 'Resend verification email').disabled).toBe(false)
+    expect(actionButton(container, 'Send again').disabled).toBe(false)
   })
 
   test('a rejected client import shows the load message and releases pending', async () => {
