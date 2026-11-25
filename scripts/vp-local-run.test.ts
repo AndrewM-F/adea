@@ -1129,7 +1129,8 @@ async function withEnv<T>(vars: Record<string, string>, work: () => Promise<T> |
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
-    process.exitCode = exitCode
+    // Bun ignores assigning undefined, so restore its unset status as success.
+    process.exitCode = exitCode ?? 0
   }
 }
 

@@ -239,7 +239,8 @@ async function runHealthEntry(runtime: string, migration: string) {
   } finally {
     process.argv = previous.argv
     process.env = previous.env
-    process.exitCode = previous.exitCode
+    // Bun ignores assigning undefined, so restore its unset status as success.
+    process.exitCode = previous.exitCode ?? 0
     output.mockRestore()
     errors.mockRestore()
     rmSync(directory, { recursive: true, force: true })
