@@ -27,7 +27,7 @@ parameters:
   release_tooling_ref:
     type: string
     # ci-templates commit that last changed circleci/release-please-gitlab.mjs (there is no v1 branch).
-    default: a3452285875033b139a018c5d38afc29416d4478
+    default: 40f8ba9c7f41b7c2c63237d892e9f87d5f47ecd2
 
 commands:
   release-tools:

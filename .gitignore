@@ -45,6 +45,7 @@ htmlcov/
 artifacts/
 performance-results.json
 performance-results/
+.cache/
 cache/
 !.github/actions/cache/
 !.github/actions/cache/action.yml
@@ -158,6 +159,7 @@ apps/*/public/assets.backup-*/
 # commit a built web bundle there (a build could stage private pack bytes).
 apps/mobile/www/**/*
 !apps/mobile/www/index.html
+.cache/
 cache/
 !.github/actions/cache/
 !.github/actions/cache/action.yml
