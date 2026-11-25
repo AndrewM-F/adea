@@ -96,13 +96,30 @@ The suite asserts this behaviour, so a harness release that changes it fails the
 section needs a new one. ADEA does not choose a winner; it keeps every copy visible and the plan
 warns when another copy with the same name is visible.
 
+## An already-open session
+
+Every check above starts a new process. A separate live case keeps the harness alive, installs the
+fixture through ADEA between two turns, and compares the open process with a fresh one. The
+prompts are plain greetings, so a skill name in a model request means the harness listed it.
+
+| Harness             | Open process after the install | Fresh process after the install |
+| ------------------- | ------------------------------ | ------------------------------- |
+| Pi 1.6.1            | Does not list the skill        | Lists it                        |
+| Claude Code 2.1.332 | Does not list the skill        | Lists it                        |
+
+Run on the same Linux host at adea `71fc1f2e4` (2026-11-25): 9 pass, 0 fail, 125 assertions. This
+is what `reloadRequired` says: a harness that is already running needs a restart, and a new
+process sees the install. Codex is not covered by this case: `codex exec` is one-shot and its
+app-server protocol is not driven here.
+
 ## Not covered here
 
 - The installed, signed macOS app and its packaged `skills` runtime. That run is pending on the
   live certification of the installed app and is not claimed here.
-- A running session picking up a change. Each run here is a new process; a session that was
-  already open is assumed to need a restart, which is what `reloadRequired` says.
+- Codex in an already-open process. `codex exec` is one-shot; its app-server protocol is not
+  driven. Pi and Claude Code are covered by the open-session case above.
 - A real model choosing to use a skill. The stub asks for it.
 - Harness versions other than the three above. The suite prints the versions it ran against.
-- The connector compatibility packet in #277 (SSE-only negative fixture, a real Streamable HTTP
-  tool call, a stdio baseline, trust and name collisions). It is outside the skills manager.
+- The connector compatibility packet, split out to #293 (SSE-only negative fixture, a real
+  Streamable HTTP tool call, a stdio baseline, trust and name collisions). It is outside the
+  skills manager.
