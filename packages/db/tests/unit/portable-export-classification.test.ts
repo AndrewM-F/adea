@@ -64,6 +64,8 @@ const excluded: Readonly<Record<string, string>> = {
   runtime_node_challenges: 'credentials',
   runtime_node_keys: 'credentials',
   runtime_nodes: 'runtime_execution_state',
+  // Operator denials for the hosted Sim service: authority state for this installation only.
+  sim_allowlist_revocations: 'authority_grants',
   sim_launch_codes: 'credentials',
   sim_sessions: 'credentials',
   // The allowlist is an operator-managed entitlement grant for the hosted Sim service, not workspace

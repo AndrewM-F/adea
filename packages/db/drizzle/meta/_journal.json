@@ -589,6 +589,13 @@
       "when": 1794801511879,
       "tag": "0083_lead_publication_refusals",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1795650218384,
+      "tag": "0084_sim_allowlist_revocations",
+      "breakpoints": true
     }
   ]
 }

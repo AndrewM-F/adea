@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 
-import { simLaunchCodes, simSessions, simWorkspaceAllowlist, workspaces } from '../../src/schema'
+import {
+  simAllowlistRevocations,
+  simLaunchCodes,
+  simSessions,
+  simWorkspaceAllowlist,
+  workspaces,
+} from '../../src/schema'
 import {
   createSimAllowlistLookup,
   grantSimAllowlist,
+  grantSimAllowlistForEmail,
   revokeSimAllowlist,
   SimAllowlistWorkspaceUnavailableError,
   withdrawSimAccess,
@@ -75,13 +82,16 @@ describe('granting', () => {
     expect(trace(log)).toEqual([
       'transaction',
       'select workspaces +for',
+      'delete sim_allowlist_revocations',
       'insert sim_workspace_allowlist',
       `execute ${LOCK}`,
       'update sim_launch_codes',
       'update sim_sessions',
       'commit',
     ])
-    const [, select, insert] = log as Statement[]
+    const [, select, cleared, insert] = log as Statement[]
+    const lifted = renderSql(stepOf(cleared!, 'where')!.args[0])
+    expect(lifted.params).toEqual([WORKSPACE, 'hq'])
     expect(stepOf(select!, 'for')!.args).toEqual(['share'])
     const { sql } = renderSql(stepOf(select!, 'where')!.args[0])
     expect(sql).toContain('"deleted_at" is null')
@@ -110,6 +120,7 @@ describe('granting', () => {
     expect(trace(log)).toEqual([
       'transaction',
       'select workspaces +for',
+      'delete sim_allowlist_revocations',
       'insert sim_workspace_allowlist',
       'commit',
     ])
@@ -144,6 +155,7 @@ describe('revoking one grant', () => {
     expect(trace(removed.log)).toEqual([
       'transaction',
       'execute select pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      'insert sim_allowlist_revocations',
       'delete sim_workspace_allowlist',
       'execute select pg_advisory_xact_lock(hashtext($1), hashtext($2))',
       'update sim_launch_codes',
@@ -162,6 +174,13 @@ describe('revoking one grant', () => {
     )
     expect(trace(none.log)).not.toContain('update sim_launch_codes')
     expect(trace(none.log)).not.toContain('update sim_sessions')
+    // A revoke with no grant still records the denial.
+    expect(trace(none.log)).toContain('insert sim_allowlist_revocations')
+    const denial = (none.log as Statement[]).find(
+      (entry) => entry.op === 'insert' && entry.table === simAllowlistRevocations
+    )
+    expect(stepOf(denial!, 'values')!.args).toEqual([{ workspaceId: WORKSPACE, surface: 'hq' }])
+    expect(stepOf(denial!, 'onConflictDoNothing')).toBeDefined()
   })
 })
 
@@ -181,8 +200,17 @@ describe('withdrawing all access for a workspace', () => {
       `execute ${LOCK}`,
       'update sim_launch_codes',
       'update sim_sessions',
+      'insert sim_allowlist_revocations',
       'delete sim_workspace_allowlist',
       'commit',
+    ])
+    const denial = (log as Statement[]).find((entry) => entry.op === 'insert')
+    expect(stepOf(denial!, 'values')!.args).toEqual([
+      [
+        { workspaceId: WORKSPACE, surface: 'hq' },
+        { workspaceId: WORKSPACE, surface: 'room-designer' },
+        { workspaceId: WORKSPACE, surface: 'character-designer' },
+      ],
     ])
   })
 
@@ -231,5 +259,52 @@ describe('withdrawing all access for a workspace', () => {
     })
     expect(trace(log).filter((entry) => entry === 'transaction')).toHaveLength(2)
     expect(trace(log).at(-1)).toBe('commit')
+  })
+})
+
+describe('the verified-email grant', () => {
+  const active = new Map<unknown, unknown[] | Error>([[workspaces, [{ id: WORKSPACE }]]])
+
+  test('an active workspace without a denial gets the grant row, under the authority lock', async () => {
+    const { database, log } = recordingDatabase(answers(active))
+    expect(
+      await grantSimAllowlistForEmail(database, { workspaceId: WORKSPACE, surface: 'hq' })
+    ).toBe(true)
+    expect(trace(log)).toEqual([
+      'transaction',
+      `execute ${LOCK}`,
+      'select workspaces +for',
+      'select sim_allowlist_revocations',
+      'insert sim_workspace_allowlist',
+      'commit',
+    ])
+    const insert = (log as Statement[]).find((entry) => entry.op === 'insert')
+    expect(stepOf(insert!, 'values')!.args).toEqual([{ workspaceId: WORKSPACE, surface: 'hq' }])
+    expect(stepOf(insert!, 'onConflictDoNothing')).toBeDefined()
+    // It adds a grant only; nothing it does ends or revives authority.
+    expect(trace(log)).not.toContain('update sim_launch_codes')
+    expect(trace(log)).not.toContain('delete sim_allowlist_revocations')
+  })
+
+  test('an operator denial for this surface is kept: nothing is written', async () => {
+    const denied = new Map(active)
+    denied.set(simAllowlistRevocations, [{ id: 'denial' }])
+    const { database, log } = recordingDatabase(answers(denied))
+    expect(
+      await grantSimAllowlistForEmail(database, { workspaceId: WORKSPACE, surface: 'hq' })
+    ).toBe(false)
+    expect(trace(log)).not.toContain('insert sim_workspace_allowlist')
+    const check = (log as Statement[]).find((entry) => entry.table === simAllowlistRevocations)
+    const { params } = renderSql(stepOf(check!, 'where')!.args[0])
+    expect(params).toEqual([WORKSPACE, 'hq'])
+  })
+
+  test('a missing, archived or deletion-pending workspace is refused', async () => {
+    const { database, log } = recordingDatabase()
+    await expect(
+      grantSimAllowlistForEmail(database, { workspaceId: WORKSPACE, surface: 'hq' })
+    ).rejects.toThrow(SimAllowlistWorkspaceUnavailableError)
+    expect(trace(log)).not.toContain('insert sim_workspace_allowlist')
+    expect(trace(log).at(-1)).toBe('rollback')
   })
 })

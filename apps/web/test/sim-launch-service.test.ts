@@ -121,6 +121,10 @@ test('database application composition binds the verified principal after both a
       events.push(`store:${userId}:${workspaceId}`)
       return memory.createStore(workspaceId)
     },
+    grantSimAllowlistForEmail: async () => {
+      events.push('grant')
+      return true
+    },
   }
   const api = await createSimDatabaseApplicationApi({
     database: {} as unknown as AgentHqDatabase,
@@ -160,6 +164,85 @@ test('database application composition binds the verified principal after both a
   ])
   expect(memory.store.rows.size).toBe(1)
   expect([...memory.store.rows.values()][0]?.workspaceId).toBe('workspace-one')
+})
+
+function emailGrantApi(options: { allowlisted: boolean; archived?: boolean; revoked?: boolean }) {
+  const memory = memoryStore()
+  const grants = new Set<string>()
+  const events: string[] = []
+  const adapters: SimDatabaseLaunchAdapters = {
+    createSimAllowlistLookup: () => async (scope) =>
+      grants.has(`${scope.workspaceId}:${scope.surface}`),
+    createSimMembershipIssuerStores: () => (workspaceId) => memory.createStore(workspaceId),
+    grantSimAllowlistForEmail: async (_database, scope) => {
+      events.push(`grant:${scope.workspaceId}:${scope.surface}`)
+      if (options.revoked) return false
+      if (options.archived) {
+        const error = new Error('Sim allowlist workspace is not available')
+        error.name = 'SimAllowlistWorkspaceUnavailableError'
+        throw error
+      }
+      grants.add(`${scope.workspaceId}:${scope.surface}`)
+      return true
+    },
+  }
+  return {
+    memory,
+    events,
+    grants,
+    api: createSimDatabaseApplicationApi({
+      database: {} as unknown as AgentHqDatabase,
+      frameOrigin: FRAME_ORIGIN,
+      trustedHostOrigins: ['https://app.example'],
+      adapters,
+      resolvePrincipal: () => ({ kind: 'user', userId: 'user-one' }),
+      authorizeWorkspace: () => true,
+      emailAllowlisted: () => options.allowlisted,
+    }),
+  }
+}
+
+async function launchOnce(api: ReturnType<typeof emailGrantApi>['api']) {
+  const response = await (
+    await api
+  ).launch(
+    new Request('https://app.example/api/sim/launch', {
+      method: 'POST',
+      headers: { origin: 'https://app.example', 'content-type': 'application/json' },
+      body: JSON.stringify(body()),
+    })
+  )
+  return response.json()
+}
+
+test('an allowlisted email adds the missing grant once, then launches from the row', async () => {
+  const subject = emailGrantApi({ allowlisted: true })
+  expect((await launchOnce(subject.api)).status).toBe('granted')
+  expect((await launchOnce(subject.api)).status).toBe('granted')
+  expect(subject.events).toEqual(['grant:workspace-one:hq'])
+  expect([...subject.grants]).toEqual(['workspace-one:hq'])
+  expect(subject.memory.store.rows.size).toBe(2)
+})
+
+test('an email off the allowlist adds no grant and is denied', async () => {
+  const subject = emailGrantApi({ allowlisted: false })
+  expect((await launchOnce(subject.api)).status).toBe('denied')
+  expect(subject.events).toEqual([])
+  expect(subject.memory.store.rows.size).toBe(0)
+})
+
+test('an allowlisted email cannot undo an operator revocation', async () => {
+  const subject = emailGrantApi({ allowlisted: true, revoked: true })
+  expect((await launchOnce(subject.api)).status).toBe('denied')
+  expect((await launchOnce(subject.api)).status).toBe('denied')
+  expect([...subject.grants]).toEqual([])
+  expect(subject.memory.store.rows.size).toBe(0)
+})
+
+test('an allowlisted email cannot grant an archived workspace', async () => {
+  const subject = emailGrantApi({ allowlisted: true, archived: true })
+  expect((await launchOnce(subject.api)).status).toBe('denied')
+  expect(subject.memory.store.rows.size).toBe(0)
 })
 
 test('missing application composition stays unavailable', async () => {

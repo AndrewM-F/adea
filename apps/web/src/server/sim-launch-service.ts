@@ -136,23 +136,57 @@ type SimDatabaseIssuerOptions = {
   authorizeWorkspace: SimWorkspaceAuthorizer<UserPrincipalRef>
   /** Production uses the DB package; tests can supply disposable adapter factories. */
   adapters?: SimDatabaseLaunchAdapters
+  /**
+   * Whether the request's principal holds a verified email on the Sim email allowlist
+   * (sim-email-allowlist.ts). It is asked only after the principal has workspace read, and only
+   * when the workspace has no grant for the surface: then the grant row is added before the code is
+   * issued, so every later check still reads a grant row. An operator revocation is never undone.
+   */
+  emailAllowlisted?: () => boolean
 }
 
 export type SimDatabaseLaunchAdapters = Pick<
   typeof import('@adea-ai/db'),
-  'createSimAllowlistLookup' | 'createSimMembershipIssuerStores'
+  'createSimAllowlistLookup' | 'createSimMembershipIssuerStores' | 'grantSimAllowlistForEmail'
 >
+
+/**
+ * The launch-time allowlist: a grant row answers as before. Without one, a principal on the email
+ * allowlist adds the grant through `grantSimAllowlistForEmail`. That refuses a workspace an operator
+ * revoked (or archived, or asked to delete), so an operator denial always wins over the email list.
+ */
+function launchAllowlistLookup(
+  adapters: SimDatabaseLaunchAdapters,
+  database: SimDatabaseIssuerOptions['database'],
+  emailAllowlisted: (() => boolean) | undefined
+): SimAllowlistLookup {
+  const lookup = adapters.createSimAllowlistLookup(database)
+  return async (scope) => {
+    if ((await lookup(scope)) === true) return true
+    if (emailAllowlisted?.() !== true) return false
+    try {
+      if ((await adapters.grantSimAllowlistForEmail(database, scope)) !== true) return false
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SimAllowlistWorkspaceUnavailableError')
+        return false
+      throw error
+    }
+    return (await lookup(scope)) === true
+  }
+}
 
 /** Resolve the production adapters only when an admitted request needs to issue a code. */
 export async function createSimDatabaseLaunchIssuer(options: SimDatabaseIssuerOptions) {
   const adapters = options.adapters ?? (await import('@adea-ai/db'))
-  const { createSimAllowlistLookup, createSimMembershipIssuerStores } = adapters
+  const { createSimMembershipIssuerStores } = adapters
   return createSimLaunchService({
     frameOrigin: options.frameOrigin,
     ports: {
       resolvePrincipal: options.resolvePrincipal,
       authorizeWorkspace: options.authorizeWorkspace,
-      policy: createSimAllowlistPolicy(createSimAllowlistLookup(options.database)),
+      policy: createSimAllowlistPolicy(
+        launchAllowlistLookup(adapters, options.database, options.emailAllowlisted)
+      ),
     },
     createStore: (workspaceId, principal) => {
       if (!isUserPrincipalRef(principal)) throw new Error('Sim user principal required')
