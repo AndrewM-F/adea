@@ -253,6 +253,7 @@ integration:
     - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
       alias: postgres-capture
       variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
         POSTGRES_PASSWORD: capture
   variables:
     ADEA_INTEGRATION_SERVICE_DATABASE: '1'
@@ -352,6 +353,7 @@ e2e:
         - job: e2e-build
     - when: on_success
   variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
     ADEA_E2E_PREINSTALLED_BROWSERS: '1'
     # Serve e2e-build's output instead of starting a dev server (playwright.config.ts).
     E2E_SERVER: build
