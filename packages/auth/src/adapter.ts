@@ -8,6 +8,11 @@ import {
 export type AuthCredentials = Readonly<{
   email: string
   password: string
+  /**
+   * Where the verification link sent on an unverified sign-in returns to. Better Auth defaults it
+   * to `/`, so callers pass the same validated destination they redirect to after sign-in.
+   */
+  callbackURL?: string
 }>
 
 export type AuthRegistration = AuthCredentials &

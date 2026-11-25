@@ -40,13 +40,15 @@
   text-transform: uppercase;
 }
 
+/* The title keeps to one line where the panel has room ("Connect this desktop" used to break at
+   13ch) and balances its lines on a phone. */
 [data-auth-title] {
-  max-width: 13ch;
+  text-wrap: balance;
 }
 
 .auth-introduction {
   max-width: 52ch;
-  margin: 1.5rem 0;
+  margin: 0.5rem 0 1.75rem;
   color: var(--auth-muted);
   line-height: 1.6;
 }

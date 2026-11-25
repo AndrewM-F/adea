@@ -176,7 +176,7 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
 
   await openUnverifiedSignUp(page, { width: 1440, height: 900 })
   await expectNoHorizontalOverflow(page)
-  const resendButton = page.getByRole('button', { name: 'Resend verification email' })
+  const resendButton = page.getByRole('button', { name: 'Send again' })
   const editEmailButton = page.getByRole('button', { name: 'Edit email' })
   const returnToSignInButton = page.getByRole('button', { name: 'Return to sign in' })
   const resendBounds = await resendButton.boundingBox()
@@ -185,9 +185,11 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
   expect(resendBounds).not.toBeNull()
   expect(editBounds).not.toBeNull()
   expect(returnBounds).not.toBeNull()
+  // All three actions share one row on a desktop-width panel.
   expect(editBounds!.x).toBeGreaterThan(resendBounds!.x)
+  expect(returnBounds!.x).toBeGreaterThan(editBounds!.x)
   expect(Math.abs(editBounds!.y - resendBounds!.y)).toBeLessThanOrEqual(1)
-  expect(returnBounds!.y).toBeGreaterThan(resendBounds!.y)
+  expect(Math.abs(returnBounds!.y - resendBounds!.y)).toBeLessThanOrEqual(1)
   await attachScreenshot(page, testInfo, 'verification-check-email-desktop')
 
   try {
@@ -197,7 +199,7 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     )
     await resendStarted
 
-    await expect(page.getByRole('button', { name: 'Sending verification email…' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled()
     await expect(page.locator('[role="status"]').nth(1)).toHaveText(
       'Requesting a verification link…'
     )
@@ -213,7 +215,7 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
   await expect(page.locator('[role="status"]').nth(1)).toHaveText(
     'Too many attempts. Wait a moment, then try again.'
   )
-  await expect(page.getByRole('button', { name: 'Resend verification email' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Send again' })).toBeEnabled()
   expect(mocks.unexpectedRoutes).toEqual([])
   expect(mocks.resendBodies).toHaveLength(1)
   await attachScreenshot(page, testInfo, 'verification-resend-desktop-rate-limit')
@@ -232,7 +234,7 @@ test('generic resend errors do not reveal account state; edit and return reset t
   await openUnverifiedSignUp(page, { width: 390, height: 844 })
   await expectNoHorizontalOverflow(page)
 
-  const resend = page.getByRole('button', { name: 'Resend verification email' })
+  const resend = page.getByRole('button', { name: 'Send again' })
   const editEmail = page.getByRole('button', { name: 'Edit email' })
   const returnToSignIn = page.getByRole('button', { name: 'Return to sign in' })
   const resendBounds = await resend.boundingBox()
@@ -241,9 +243,10 @@ test('generic resend errors do not reveal account state; edit and return reset t
   expect(resendBounds).not.toBeNull()
   expect(editBounds).not.toBeNull()
   expect(returnBounds).not.toBeNull()
-  expect(Math.abs(resendBounds!.x - editBounds!.x)).toBeLessThanOrEqual(1)
-  expect(editBounds!.y).toBeGreaterThan(resendBounds!.y)
-  expect(returnBounds!.y).toBeGreaterThan(editBounds!.y)
+  // On a phone the two main actions share a row; the third may wrap below them.
+  expect(editBounds!.x).toBeGreaterThan(resendBounds!.x)
+  expect(Math.abs(editBounds!.y - resendBounds!.y)).toBeLessThanOrEqual(1)
+  expect(returnBounds!.y).toBeGreaterThanOrEqual(editBounds!.y)
   await attachScreenshot(page, testInfo, 'verification-check-email-mobile')
 
   await resend.click()
