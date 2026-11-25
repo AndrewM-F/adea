@@ -196,7 +196,6 @@ row is the family that owns the file's behaviour.
 | `apps/web/src/server/effect/channel-route.ts`                 | effect runtime (boundary, services, request database) |
 | `apps/web/src/server/effect/database.ts`                      | effect runtime (boundary, services, request database) |
 | `apps/web/src/server/effect/services.ts`                      | effect runtime (boundary, services, request database) |
-| `apps/web/src/server/effect/telemetry.ts`                     | effect runtime (boundary, services, request database) |
 | `apps/web/src/server/effect/workspace-route.ts`               | effect runtime (boundary, services, request database) |
 | `apps/web/src/server/event-cursor.ts`                         | workspace events (SSE stream)                         |
 | `apps/web/src/server/gate-request-context.ts`                 | platform: auth, desktop, request scope, database      |

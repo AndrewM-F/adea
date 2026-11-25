@@ -14,10 +14,10 @@
 // Adea never refreshes or rewrites another tool's sign-in. An expired one offers a button that asks
 // the tool itself to renew it: Claude Code refreshes its own token on its next request (a one-line
 // `claude -p` on Haiku), and when that cannot work the tool's own browser sign-in opens
-// (`claude auth login`, `codex login`). Reading the Claude Keychain item shows a macOS prompt, so
-// Claude waits for a Connect click there; file sign-ins are read once found, and each provider can
-// be turned off. Results (never credentials) are cached in memory and on disk so Home draws at once
-// after a restart.
+// (`claude auth login`, `codex login`). Nothing is read until the person clicks Connect on a row: a
+// sign-in found here is never read just because it exists, and each provider can be turned off
+// again. Results (never credentials) are cached in memory and on disk so Home draws at once after a
+// restart.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -606,11 +606,16 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
   const openCodeKey = (): string | undefined => openCodeKeys()[0]
 
-  /** Connected unless turned off; Claude through the Keychain waits for a click. */
+  /**
+   * Off until the person turns it on. Another tool's sign-in (a Keychain item, a token file, a
+   * cookie database, an environment key) is never read just because it was found: a row waits for
+   * Connect, so nothing is read or sent to a provider without a click (docs/privacy.md). A key
+   * pasted into this pane is that click.
+   */
   function isConnected(provider: UsageLimitProvider, stored: Stored): boolean {
     const choice = stored.connected?.[provider]
     if (choice !== undefined) return choice
-    return !(provider === 'claude' && usesKeychain())
+    return storedKey(provider) !== undefined
   }
 
   // ----- requests -----
@@ -881,8 +886,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           source: sourceLabel(provider),
           detected: found,
           connected,
-          needsConsent:
-            provider === 'claude' && usesKeychain() && stored.connected?.claude !== true,
+          needsConsent: stored.connected?.[provider] !== true && storedKey(provider) === undefined,
           acceptsKey: provider === 'cursor' || provider === 'opencode',
           hasKey: storedKey(provider) !== undefined,
         }

@@ -47,3 +47,7 @@ Especially interested in:
   Any way for it to see plaintext content or provider keys is serious.
 - **Build and integration secrets.** Credential exposure in pipelines,
   integrations, or local release tooling.
+- **Privacy.** Adea sends no telemetry, analytics or crash reports, and contacts
+  only the hosts [docs/privacy.md](docs/privacy.md) lists. A request it makes
+  that the page does not list, or a way to make it send content or identifiers
+  without your choice, is a finding.

@@ -223,7 +223,24 @@ describe('the host', () => {
     expect(requests).toHaveLength(0)
   })
 
-  test('Codex and OpenCode sign-ins are read once found, with their own credentials', async () => {
+  test('a sign-in found here is not read until Connect', async () => {
+    const { home, host, requests } = setup()
+    write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 'codex-token' } })
+    write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
+      opencode: { type: 'api', key: 'oc-key' },
+    })
+    const accounts = await host().read()
+    for (const provider of ['codex', 'opencode'] as const)
+      expect(accounts.find((account) => account.provider === provider)).toMatchObject({
+        detected: true,
+        connected: false,
+        needsConsent: true,
+        state: 'off',
+      })
+    expect(requests).toHaveLength(0)
+  })
+
+  test('Codex and OpenCode sign-ins are read after Connect, with their own credentials', async () => {
     const { home, host, requests, replies } = setup()
     write(join(home, '.codex', 'auth.json'), {
       tokens: { access_token: 'codex-token', account_id: 'acct' },
@@ -243,9 +260,11 @@ describe('the host', () => {
       status: 200,
       body: { usage: { rolling: { percent: 60 } } },
     })
-    const accounts = await host().read()
+    const limits = host()
+    await limits.connect('opencode', true)
+    const accounts = await limits.connect('codex', true)
     const codex = accounts.find((account) => account.provider === 'codex')!
-    expect(codex).toMatchObject({ connected: true, state: 'ok' })
+    expect(codex).toMatchObject({ connected: true, needsConsent: false, state: 'ok' })
     expect(codex.windows[0]!.usedPercent).toBe(20)
     expect(requests.find((r) => r.url.includes('chatgpt'))!.headers).toMatchObject({
       Authorization: 'Bearer codex-token',
@@ -282,7 +301,9 @@ describe('the host', () => {
       ].join('\n')
     )
     replies.set('chatgpt.com', { status: 401 })
-    const codex = (await host().read()).find((account) => account.provider === 'codex')!
+    const codex = (await host().connect('codex', true)).find(
+      (account) => account.provider === 'codex'
+    )!
     expect(codex.state).toBe('ok')
     expect(codex.message).toBe('From your last Codex session')
     expect(codex.windows[0]!.usedPercent).toBe(33)
@@ -329,7 +350,9 @@ describe('the host', () => {
     ctx.replies.set('api.anthropic.com', { status: 200, body: { five_hour: { utilization: 20 } } })
     credentials(NOW - 1)
     const limits = ctx.host()
-    const before = (await limits.read()).find((account) => account.provider === 'claude')!
+    const before = (await limits.connect('claude', true)).find(
+      (account) => account.provider === 'claude'
+    )!
     expect(before).toMatchObject({ state: 'expired', renew: 'renew', message: 'Sign-in expired' })
     // Codex has no tool on this machine, so it offers no button.
     expect((await limits.read()).find((a) => a.provider === 'codex')!.renew).toBeUndefined()
@@ -378,7 +401,7 @@ describe('the host', () => {
         },
       },
     })
-    await host().read()
+    await host().connect('codex', true)
     expect(requests).toHaveLength(1)
     // A new process answers from the saved reading without asking ChatGPT again.
     const again = await host().read()
@@ -413,7 +436,9 @@ describe('the host', () => {
       'opencode-go': { type: 'api', key: 'go-key' },
       opencode: { type: 'api', key: 'zen-key' },
     })
-    const rejected = (await host().read()).find((account) => account.provider === 'opencode')!
+    const rejected = (await host().connect('opencode', true)).find(
+      (account) => account.provider === 'opencode'
+    )!
     expect(rejected).toMatchObject({ state: 'expired', acceptsKey: true })
     expect(rejected.message).toContain('opencode.ai/console')
     expect(tried).toEqual(['go-key', 'zen-key'])
@@ -421,7 +446,9 @@ describe('the host', () => {
     accepted.add('zen-key')
     tried.length = 0
     rmSync(join(home, 'usage'), { recursive: true, force: true })
-    const read = (await host().read()).find((account) => account.provider === 'opencode')!
+    const read = (await host().connect('opencode', true)).find(
+      (account) => account.provider === 'opencode'
+    )!
     expect(read).toMatchObject({ state: 'ok' })
     expect(read.windows.map((window) => window.usedPercent)).toEqual([40])
     expect(tried).toEqual(['go-key', 'zen-key'])
@@ -467,7 +494,9 @@ describe('the host', () => {
       sqliteItem: () => token,
     })
     write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
-    const cursor = (await host.read()).find((account) => account.provider === 'cursor')!
+    const cursor = (await host.connect('cursor', true)).find(
+      (account) => account.provider === 'cursor'
+    )!
     expect(cursor.windows[0]!.usedPercent).toBe(12)
     expect(seen[0]!.Cookie).toBe(`WorkosCursorSessionToken=user_123%3A%3A${token}`)
   })

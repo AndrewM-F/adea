@@ -28,7 +28,6 @@ import { Route as ApiMarketplaceCatalogRouteImport } from './routes/api/marketpl
 import { Route as ApiMarketplaceInstallRouteImport } from './routes/api/marketplace/install'
 import { Route as ApiSimConfigRouteImport } from './routes/api/sim/config'
 import { Route as ApiSimLaunchRouteImport } from './routes/api/sim/launch'
-import { Route as ApiTelemetryScenePerformanceRouteImport } from './routes/api/telemetry/scene-performance'
 import { Route as ApiV1PortableImportsRouteImport } from './routes/api/v1/portable-imports'
 import { Route as ApiWorkspaceInvitationsAcceptRouteImport } from './routes/api/workspace-invitations/accept'
 import { Route as ApiWorkspaceInvitationsPreviewRouteImport } from './routes/api/workspace-invitations/preview'
@@ -228,12 +227,6 @@ const ApiSimLaunchRoute = ApiSimLaunchRouteImport.update({
   path: '/api/sim/launch',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiTelemetryScenePerformanceRoute =
-  ApiTelemetryScenePerformanceRouteImport.update({
-    id: '/api/telemetry/scene-performance',
-    path: '/api/telemetry/scene-performance',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiV1PortableImportsRoute = ApiV1PortableImportsRouteImport.update({
   id: '/api/v1/portable-imports',
   path: '/api/v1/portable-imports',
@@ -876,7 +869,6 @@ export interface FileRoutesByFullPath {
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
-  '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
   '/api/v1/portable-imports': typeof ApiV1PortableImportsRoute
   '/api/workspace-invitations/accept': typeof ApiWorkspaceInvitationsAcceptRoute
   '/api/workspace-invitations/preview': typeof ApiWorkspaceInvitationsPreviewRoute
@@ -1001,7 +993,6 @@ export interface FileRoutesByTo {
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
-  '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
   '/api/v1/portable-imports': typeof ApiV1PortableImportsRoute
   '/api/workspace-invitations/accept': typeof ApiWorkspaceInvitationsAcceptRoute
   '/api/workspace-invitations/preview': typeof ApiWorkspaceInvitationsPreviewRoute
@@ -1128,7 +1119,6 @@ export interface FileRoutesById {
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
-  '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
   '/api/v1/portable-imports': typeof ApiV1PortableImportsRoute
   '/api/workspace-invitations/accept': typeof ApiWorkspaceInvitationsAcceptRoute
   '/api/workspace-invitations/preview': typeof ApiWorkspaceInvitationsPreviewRoute
@@ -1255,7 +1245,6 @@ export interface FileRouteTypes {
     | '/api/marketplace/install'
     | '/api/sim/config'
     | '/api/sim/launch'
-    | '/api/telemetry/scene-performance'
     | '/api/v1/portable-imports'
     | '/api/workspace-invitations/accept'
     | '/api/workspace-invitations/preview'
@@ -1380,7 +1369,6 @@ export interface FileRouteTypes {
     | '/api/marketplace/install'
     | '/api/sim/config'
     | '/api/sim/launch'
-    | '/api/telemetry/scene-performance'
     | '/api/v1/portable-imports'
     | '/api/workspace-invitations/accept'
     | '/api/workspace-invitations/preview'
@@ -1506,7 +1494,6 @@ export interface FileRouteTypes {
     | '/api/marketplace/install'
     | '/api/sim/config'
     | '/api/sim/launch'
-    | '/api/telemetry/scene-performance'
     | '/api/v1/portable-imports'
     | '/api/workspace-invitations/accept'
     | '/api/workspace-invitations/preview'
@@ -1628,7 +1615,6 @@ export interface RootRouteChildren {
   ApiMarketplaceInstallRoute: typeof ApiMarketplaceInstallRoute
   ApiSimConfigRoute: typeof ApiSimConfigRoute
   ApiSimLaunchRoute: typeof ApiSimLaunchRoute
-  ApiTelemetryScenePerformanceRoute: typeof ApiTelemetryScenePerformanceRoute
   ApiV1PortableImportsRoute: typeof ApiV1PortableImportsRoute
   ApiWorkspaceInvitationsAcceptRoute: typeof ApiWorkspaceInvitationsAcceptRoute
   ApiWorkspaceInvitationsPreviewRoute: typeof ApiWorkspaceInvitationsPreviewRoute
@@ -1815,13 +1801,6 @@ declare module '@tanstack/solid-router' {
       path: '/api/sim/launch'
       fullPath: '/api/sim/launch'
       preLoaderRoute: typeof ApiSimLaunchRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/telemetry/scene-performance': {
-      id: '/api/telemetry/scene-performance'
-      path: '/api/telemetry/scene-performance'
-      fullPath: '/api/telemetry/scene-performance'
-      preLoaderRoute: typeof ApiTelemetryScenePerformanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/portable-imports': {
@@ -2962,7 +2941,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMarketplaceInstallRoute: ApiMarketplaceInstallRoute,
   ApiSimConfigRoute: ApiSimConfigRoute,
   ApiSimLaunchRoute: ApiSimLaunchRoute,
-  ApiTelemetryScenePerformanceRoute: ApiTelemetryScenePerformanceRoute,
   ApiV1PortableImportsRoute: ApiV1PortableImportsRoute,
   ApiWorkspaceInvitationsAcceptRoute: ApiWorkspaceInvitationsAcceptRoute,
   ApiWorkspaceInvitationsPreviewRoute: ApiWorkspaceInvitationsPreviewRoute,

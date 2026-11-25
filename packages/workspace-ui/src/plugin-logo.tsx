@@ -1,10 +1,12 @@
 import { Sparkles } from '@lucide/solid'
 import { createEffect, createSignal, Show } from 'solid-js'
 
+import { mirroredIconUrl } from './mirrored-icon'
+
 export function PluginLogo(props: { iconKey?: string; iconUrl?: string; name: string }) {
   const [failed, setFailed] = createSignal(false)
   let timeout: ReturnType<typeof setTimeout> | null = null
-  const source = () => safeIconUrl(props.iconUrl)
+  const source = () => mirroredIconUrl(props.iconUrl)
   const clearFallbackTimer = () => {
     if (timeout) {
       clearTimeout(timeout)
@@ -43,16 +45,6 @@ export function PluginLogo(props: { iconKey?: string; iconUrl?: string; name: st
       </Show>
     </span>
   )
-}
-
-function safeIconUrl(value: string | undefined): string | undefined {
-  if (!value) return undefined
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' ? url.toString() : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function initials(name: string): string {

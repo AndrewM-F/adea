@@ -130,6 +130,8 @@ export type OnlinePricesInput = Readonly<{
   cachePath: string
   fetch?: (url: string, signal: AbortSignal) => Promise<string>
   now?: () => number
+  /** Non-essential traffic is off (../../network-policy.ts): only a catalog already saved is used. */
+  offline?: boolean
 }>
 
 const defaultFetch = async (url: string, signal: AbortSignal) => {
@@ -187,6 +189,7 @@ export function createOnlinePrices(input: OnlinePricesInput): OnlinePrices {
     async lookup() {
       memo ??= fromDisk()
       if (memo && now() - memo.at < CATALOG_MAX_AGE_MS) return memo.lookup
+      if (input.offline) return memo?.lookup
       pending ??= download().finally(() => {
         pending = undefined
       })

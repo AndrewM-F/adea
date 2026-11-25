@@ -204,7 +204,14 @@ type Fetch = (url: string, init: { signal: AbortSignal }) => Promise<Response>
  * its answer is fresh, and never rejects: a package that could not be read stays unknown.
  */
 export function createLatestVersionCache(
-  options: { fetch?: Fetch; now?: () => number; ttlMs?: number; timeoutMs?: number } = {}
+  options: {
+    fetch?: Fetch
+    now?: () => number
+    ttlMs?: number
+    timeoutMs?: number
+    /** Non-essential traffic is off (../../network-policy.ts): the registry is never read. */
+    offline?: boolean
+  } = {}
 ) {
   const fetcher = options.fetch ?? ((url, init) => fetch(url, init))
   const now = options.now ?? Date.now
@@ -239,6 +246,7 @@ export function createLatestVersionCache(
       known.delete(packageName)
     },
     async refresh(packageNames: readonly string[]): Promise<void> {
+      if (options.offline) return
       await Promise.all(
         [...new Set(packageNames)].map((packageName) => {
           if (!NPM_PACKAGE.test(packageName)) return undefined

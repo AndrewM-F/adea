@@ -1,0 +1,115 @@
+# Privacy and network traffic
+
+What Adea sends, to whom, and when. This page is the contract: `bun run check:privacy` (part of
+`bun run lint`, so every merge train runs it) fails when the code adds a host, an analytics or crash
+SDK, a telemetry beacon or a credential read that this page does not list.
+
+## What Adea never does
+
+- No product telemetry, analytics, usage statistics or session replay, on or off. There is no
+  setting for it because there is nothing to turn off.
+- No crash or error reporting to Adea or anyone else. Errors stay in local logs.
+- No install, hardware or advertising identifier exists to send. A machine you connect to an Adea
+  account is known to that account by the key pair it creates when you pair it, and only the
+  relay you pair with sees the public half.
+- No third-party analytics, crash, tracing or tracking SDK is a dependency of any package in this
+  repository.
+- No prompt, file, transcript, model name or usage figure leaves the machine unless a feature you
+  turned on sends it to the provider or machine you chose.
+- No other tool's sign-in is read before you ask. Usage limits reads Claude Code, Codex, Cursor or
+  OpenCode sign-ins only after you click Connect on that row.
+
+No account is needed. Without one, the app talks only to the hosts below that a feature you use
+needs.
+
+## Hosts Adea contacts
+
+`fetch` means Adea makes the request itself. `link` means the address only opens in your browser
+when you click it. `install` means an installer you started downloads from it. Reserved test names
+(`.example`, `.invalid`, `.localhost`, `.test`) are never contacted and are not listed.
+
+| Host                                                 | Kind    | When and what is sent                                                                                                                  |
+| ---------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `octy.ink`                                           | fetch   | The Adea cloud, only for account features (sign-in, hosted workspaces, remote control relay). Relayed content is end-to-end encrypted. |
+| `adea.dev`                                           | fetch   | Release feed: the app's own update check and add-on downloads (Cortana, voice). Sends the version being checked.                       |
+| `control-planecontrol-api-production.up.railway.app` | fetch   | The hosted Control Plane, called by the Adea cloud for account workspaces. Never called by the desktop app directly.                   |
+| `agent-sim.adea-ai.workers.dev`                      | fetch   | The hosted Virtual view engine, when you open the Virtual view.                                                                        |
+| `api.resend.com`                                     | fetch   | The Adea cloud sends sign-in and password-reset email through it.                                                                      |
+| `gitlab.com`                                         | fetch   | Plugins: the published marketplace catalog and its mirrored logos, when you open Plugins. Feedback opens a new issue page (link).      |
+| `github.com`                                         | fetch   | Git operations and skill sources you add or install; release pages (link).                                                             |
+| `registry.npmjs.org`                                 | fetch   | The newest version of each installed harness, by package name only. Off with the switch below.                                         |
+| `models.dev`                                         | fetch   | Usage's online prices, only when you turn them on; at most once a day; nothing is sent. Off with the switch below.                     |
+| `skills.sh`                                          | fetch   | Skills search, only when you search; sends the search words.                                                                           |
+| `api.anthropic.com`                                  | fetch   | Usage limits for Claude, after you click Connect; sends your Claude Code sign-in to Anthropic only.                                    |
+| `chatgpt.com`                                        | fetch   | Usage limits for Codex, after Connect; sends your Codex sign-in to OpenAI only. Codex installer (install).                             |
+| `cursor.com`                                         | fetch   | Usage limits for Cursor, after Connect; sends your Cursor sign-in to Cursor only. Homepage (link).                                     |
+| `opencode.ai`                                        | fetch   | Usage limits for OpenCode Go, after Connect; sends your OpenCode key to OpenCode only. Homepage (link).                                |
+| `duckduckgo.com`                                     | link    | The Dev view browser searches here when you type words instead of an address.                                                          |
+| `gitbutler.com`                                      | link    | GitButler's homepage.                                                                                                                  |
+| `pi.dev`                                             | install | The Pi harness installer and homepage.                                                                                                 |
+| `raw.githubusercontent.com`                          | install | The Hermes harness installer.                                                                                                          |
+| `block.github.io`                                    | link    | Goose's homepage.                                                                                                                      |
+| `cli.devin.ai`                                       | install | The Devin CLI installer.                                                                                                               |
+| `devin.ai`                                           | link    | Devin's homepage.                                                                                                                      |
+| `cli.kiro.dev`                                       | install | The Kiro CLI installer.                                                                                                                |
+| `kiro.dev`                                           | link    | Kiro's homepage.                                                                                                                       |
+| `kilo.ai`                                            | link    | Kilo's homepage and installer.                                                                                                         |
+| `www.augmentcode.com`                                | link    | Augment's homepage.                                                                                                                    |
+| `claude.ai`                                          | link    | Claude Code's homepage and installer.                                                                                                  |
+| `claude.com`                                         | link    | Claude Code's homepage.                                                                                                                |
+| `developers.openai.com`                              | link    | Codex's homepage.                                                                                                                      |
+| `platform.openai.com`                                | link    | Where to create an OpenAI key.                                                                                                         |
+| `console.anthropic.com`                              | link    | Where to create an Anthropic key.                                                                                                      |
+| `aistudio.google.com`                                | link    | Where to create a Gemini key.                                                                                                          |
+| `console.x.ai`                                       | link    | Where to create an xAI key.                                                                                                            |
+| `console.groq.com`                                   | link    | Where to create a Groq key.                                                                                                            |
+| `console.mistral.ai`                                 | link    | Where to create a Mistral key.                                                                                                         |
+| `platform.deepseek.com`                              | link    | Where to create a DeepSeek key.                                                                                                        |
+| `openrouter.ai`                                      | link    | Where to create an OpenRouter key.                                                                                                     |
+| `doc.rust-lang.org`                                  | link    | Sample links in the chat view's built-in previews.                                                                                     |
+| `www.w3.org`                                         | link    | XML namespace names in SVG markup; never requested.                                                                                    |
+
+Model providers you connect (Anthropic, OpenAI, OpenRouter and others) and the harnesses you
+install talk to their own services under their own terms. Adea does not add telemetry to them.
+
+## Other tools' files Adea reads
+
+| What                                                                                  | Where in the code                                                                                                    | When                                                   |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | After Connect on a Usage limits row                    |
+| Browser cookies (Chrome, Firefox, Safari profiles)                                    | `apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts`                                                       | Only when you import cookies into the Dev view browser |
+| Adea's own sign-in in the system keychain                                             | `apps/desktop/shell/src/desktop-auth-store.ts`                                                                       | When you sign in to an Adea account                    |
+| Adea's own credential vault in the system keychain                                    | `apps/desktop/shell/src/dev-runtime/vault.ts`                                                                        | When a connection you saved is used                    |
+| Whether a harness is signed in (the file or Keychain item exists; never its contents) | `apps/desktop/shell/src/dev-runtime/discovery/families.ts`, `apps/desktop/shell/src/dev-runtime/discovery/source.ts` | When Adea lists installed harnesses                    |
+
+## Turning off non-essential traffic
+
+For managed machines, one switch stops every request Adea makes on its own that no feature you are
+using needs right now: the idle Adea update check (Settings, Updates still checks when asked), the
+harness version reads from `registry.npmjs.org`, and the `models.dev` price catalog. It is on when
+any of these holds:
+
+- `DO_NOT_TRACK=1` in Adea's environment,
+- `ADEA_DISABLE_NONESSENTIAL_TRAFFIC=1` in Adea's environment,
+- the managed policy file contains `{ "nonessentialTraffic": false }`:
+  - macOS: `/Library/Application Support/Adea/policy.json`
+  - Linux: `/etc/adea/policy.json`
+  - Windows: `%ProgramData%\Adea\policy.json`
+
+A Dock or Finder launch does not see shell variables, so MDM tools should install the policy file.
+The code is `apps/desktop/shell/src/network-policy.ts`.
+
+## The guard
+
+`scripts/check-privacy.ts` runs in `bun run lint`. It fails when:
+
+- any `package.json` here depends on an analytics, crash-reporting, session-replay or tracing
+  exporter SDK,
+- shipped source (`apps/web/src`, `apps/web/start`, `apps/desktop/shell/src`, `packages/*/src`)
+  calls `navigator.sendBeacon`, posts to an `/api/telemetry` route, loads logos from a favicon or
+  icon service, or loads a Cloudflare analytics beacon,
+- shipped source names a host the table above does not list,
+- a file not listed under "Other tools' files Adea reads" reads another tool's sign-in.
+
+Adding a host or a read is fine when it is needed: add it to this page in the same change, so the
+reviewer sees it.

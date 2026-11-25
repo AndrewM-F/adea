@@ -14,7 +14,8 @@ import type {
   WorkspacePluginsProviderState,
 } from './platform'
 
-import { PLUGIN_ORG_DOMAINS } from './plugin-brand-domains'
+import { mirroredIconUrl } from './mirrored-icon'
+
 type JsonObject = Record<string, unknown>
 
 export type RegistryArtifactBundle = Readonly<{
@@ -46,7 +47,25 @@ export function compiledBrandMarks(
   if (!isObject(parsed) || !isObject(parsed.brandMarks)) return new Map()
   const marks = new Map<string, string>()
   for (const [productKey, url] of Object.entries(parsed.brandMarks)) {
-    if (typeof url === 'string' && url.startsWith('https://')) marks.set(productKey, url)
+    const mirrored = mirroredIconUrl(url)
+    if (mirrored) marks.set(productKey, mirrored)
+  }
+  return marks
+}
+
+/** The mirrored mark each product in a verified browsing index carries, keyed by product key. */
+function indexBrandMarks(indexText: string): ReadonlyMap<string, string> {
+  const marks = new Map<string, string>()
+  try {
+    const parsed: unknown = JSON.parse(indexText)
+    if (!isObject(parsed) || !isObject(parsed.products)) return marks
+    for (const [productKey, product] of Object.entries(parsed.products)) {
+      const url = isObject(product) && isObject(product.icon) ? product.icon.assetUrl : undefined
+      const mirrored = mirroredIconUrl(url)
+      if (mirrored) marks.set(productKey, mirrored)
+    }
+  } catch {
+    // An unreadable index carries no marks.
   }
   return marks
 }
@@ -304,124 +323,6 @@ function parseCatalog(value: unknown): RegistryCatalog {
   }
 }
 
-// Upstream plugin sources publish no icon data (`icons: []`), so logos are
-// resolved from the plugin's own brand presence, mirroring how other agent
-// clients (Open Grok, Cursor) do it: Google's favicon service keyed by the
-// company's domain returns the real colored logo for nearly every provider;
-// the Simple Icons CDN covers brands by name; plugins with neither fall
-// back to the logo initials.
-const GOOGLE_FAVICON_BASE = 'https://www.google.com/s2/favicons'
-const SIMPLE_ICONS_BASE = 'https://cdn.simpleicons.org'
-
-// Code hosts host the plugin SOURCE, not the brand — their favicon is never
-// the provider logo.
-const CODE_HOSTS = new Set(['github.com', 'www.github.com', 'gitlab.com'])
-
-// Upstream names that map to a different Simple Icons slug than themselves
-// (compound names like `deploy-on-aws`, or brands Simple Icons spells
-// differently, like `google-drive` → `googledrive`).
-const BRAND_SLUG_ALIASES: Readonly<Record<string, string>> = {
-  'amazon-location-service': 'amazonaws',
-  amazon: 'amazonaws',
-  'atlassian-twg-cli': 'atlassian',
-  'azure-cosmos-db-assistant': 'azurecosmosdb',
-  azure: 'microsoftazure',
-  'google-calendar': 'googlecalendar',
-  'google-cloud-storage': 'googlecloud',
-  'google-drive': 'googledrive',
-  outlook: 'microsoftoutlook',
-  'outlook-calendar': 'microsoftoutlook',
-  'outlook-email': 'microsoftoutlook',
-  'slack-by-salesforce': 'slack',
-}
-
-// Brand keywords recognized inside compound plugin names: the first token
-// match wins, longest alias first.
-const BRAND_TOKEN_SLUGS: Readonly<Record<string, string>> = {
-  adobe: 'adobe',
-  aws: 'amazonaws',
-  azure: 'microsoftazure',
-  cloudflare: 'cloudflare',
-  figma: 'figma',
-  github: 'github',
-  gitlab: 'gitlab',
-  google: 'google',
-  outlook: 'microsoftoutlook',
-  playwright: 'playwright',
-  slack: 'slack',
-}
-
-function homepageHost(homepage: string): string | undefined {
-  try {
-    return new URL(homepage).hostname || undefined
-  } catch {
-    return undefined
-  }
-}
-
-function faviconForDomain(domain: string): string {
-  return `${GOOGLE_FAVICON_BASE}?domain=${encodeURIComponent(domain)}&sz=64`
-}
-
-function homepageFaviconUrl(homepage: string): string | undefined {
-  const host = homepageHost(homepage)
-  return host ? faviconForDomain(host) : undefined
-}
-
-export function pluginBrandIconUrl(upstreamName: string): string | undefined {
-  const name = upstreamName.trim().toLowerCase()
-  if (!name) return undefined
-  const alias = BRAND_SLUG_ALIASES[name]
-  if (alias) return `${SIMPLE_ICONS_BASE}/${alias}`
-  const tokens = name.split(/[-_. ]+/).filter(Boolean)
-  for (const token of tokens) {
-    const slug = BRAND_TOKEN_SLUGS[token]
-    if (slug) return `${SIMPLE_ICONS_BASE}/${slug}`
-  }
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return undefined
-  return `${SIMPLE_ICONS_BASE}/${name}`
-}
-
-/**
- * Best-effort logo resolution for a catalog plugin: upstream-provided icon,
- * the company website's favicon (via the brand domain for repository
- * homepages), the Simple Icons brand mark, or undefined — the caller falls
- * back to the logo initials.
- */
-export function pluginIconUrl(
-  plugin: {
-    icons: readonly unknown[]
-    homepage?: unknown
-    upstreamPluginName?: unknown
-  },
-  /** Mark compiled and mirrored by the marketplace, when it publishes one. */
-  compiledMarkUrl?: string
-): string | undefined {
-  const upstream = plugin.icons.find((icon): icon is string => typeof icon === 'string')
-  if (upstream) return upstream
-  // A compiled mark is the vendor's own file or their site's icon, resolved and
-  // mirrored at publication, so it beats resolving one from a brand name or a
-  // third-party favicon service at render time.
-  if (compiledMarkUrl) return compiledMarkUrl
-  const upstreamName =
-    typeof plugin.upstreamPluginName === 'string' ? plugin.upstreamPluginName : undefined
-  if (typeof plugin.homepage === 'string') {
-    const host = homepageHost(plugin.homepage)
-    if (host === undefined) return undefined
-    // The company website's favicon is the provider logo itself.
-    if (!CODE_HOSTS.has(host)) return homepageFaviconUrl(plugin.homepage)
-    // Repository homepage: a mapped GitHub org gives the company's favicon…
-    const org = new URL(plugin.homepage).pathname.split('/')[1]?.toLowerCase()
-    const orgDomain = org ? PLUGIN_ORG_DOMAINS[org] : undefined
-    if (orgDomain) return faviconForDomain(orgDomain)
-    // …otherwise fall back to a brand mark by plugin name.
-    if (upstreamName) return pluginBrandIconUrl(upstreamName)
-    return undefined
-  }
-  if (upstreamName) return pluginBrandIconUrl(upstreamName)
-  return undefined
-}
-
 /** The index URL the navigation artifact publishes, when it publishes one. */
 export function navigationCatalogIndexUrl(navigationText: string | undefined): string | undefined {
   if (!navigationText) return undefined
@@ -522,13 +423,16 @@ export async function loadPublicBrowsingCatalog(
     if (!indexText || (await canonicalDigest(indexText)) !== declared) return undefined
     const catalog = catalogFromIndex(indexText)
     if (!catalog || catalog.catalogId !== integrity.catalogId) return undefined
-    // The navigation artifact only adds mirrored vendor marks; without a match the cards
-    // fall back to the icons the index resolves.
+    // Marks are the mirrored files the catalog compiled: the verified index's own, then the
+    // navigation artifact's. Without one a card draws the logo initials.
     const marksTrusted =
       navigationText !== undefined &&
       (await canonicalDigest(navigationText)) ===
         declaredArtifactDigest(integrityText, 'categories.v1.json')
-    return { catalog, brandMarks: marksTrusted ? compiledBrandMarks(navigationText) : new Map() }
+    const brandMarks = new Map(indexBrandMarks(indexText))
+    if (marksTrusted)
+      for (const [key, url] of compiledBrandMarks(navigationText)) brandMarks.set(key, url)
+    return { catalog, brandMarks }
   } catch {
     return undefined
   }
@@ -613,9 +517,6 @@ export function catalogFromIndex(indexText: string): RegistryCatalog | undefined
       license: { name: stringValue(product.license) ?? 'Unknown' },
       pluginId: stringValue(product.pluginId) ?? '',
       productGroupingKey: productKey,
-      // The icon fallback chain resolves a brand mark by the plugin's upstream
-      // name, so an index-derived plugin must carry it or those products lose
-      // their icon entirely.
       upstreamPluginName: stringValue(product.upstreamName) ?? productKey,
       provenance: isObject(product.provenance) ? product.provenance : {},
       securityClassification: isObject(product.securityClassification)
@@ -698,7 +599,10 @@ export function mapRegistryCatalog(
       harnessCompatibility: plugin.harnessCompatibility,
       homepage: plugin.homepage,
       iconKey: `registry:${plugin.pluginId}`,
-      iconUrl: pluginIconUrl(plugin, compiledMarks.get(plugin.productGroupingKey)),
+      // Only the mark the catalog compiled and mirrored at publication: a logo is never looked up
+      // at render time from a favicon or icon service, nor loaded from a vendor's own URL, since
+      // either would tell that host which plugins this person browses (docs/privacy.md).
+      iconUrl: mirroredIconUrl(compiledMarks.get(plugin.productGroupingKey)),
       icons: plugin.icons,
       id: plugin.pluginId,
       installed: installationStatus === 'installed',

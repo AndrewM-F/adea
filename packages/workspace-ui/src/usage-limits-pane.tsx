@@ -1,9 +1,9 @@
 /*
  * Settings › Providers › Usage limits: the subscriptions whose plan usage Home's Usage left shows.
  * The desktop shell finds each provider's own sign-in on this machine (Claude Code, Codex, the
- * Cursor app, OpenCode); a row turns its provider on or off, Claude asks once because reading its
- * Keychain item shows a macOS prompt, and Cursor and OpenCode take a pasted key when no sign-in is
- * found. No credential reaches this pane.
+ * Cursor app, OpenCode) but reads none of them until a row's Connect is clicked; a row then turns its
+ * provider on or off, and Cursor and OpenCode take a pasted key when no sign-in is found. No
+ * credential reaches this pane.
  */
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'

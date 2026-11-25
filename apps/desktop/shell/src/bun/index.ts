@@ -135,6 +135,7 @@ import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
+import { nonessentialTrafficDisabled } from '../network-policy'
 
 // Opt-in boot timing (ADEA_STARTUP_TRACE=1): one stderr line per boot phase, in milliseconds
 // since the process started, so a slow cold start can be attributed on the machine that has it.
@@ -549,7 +550,9 @@ const updates = await createDesktopUpdater({
   changelog: installedChangelog(import.meta.dir),
   // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
   helperScript: 'update-helper.js',
-  checkWhenIdle: true,
+  // No idle release check when non-essential traffic is off (../network-policy.ts); Settings ›
+  // Updates still checks when asked.
+  checkWhenIdle: !nonessentialTrafficDisabled(),
   quit: () => Utils.quit(),
   log: (line) => console.error(`desktop shell: ${line}`),
 }).catch((error: unknown) => {
