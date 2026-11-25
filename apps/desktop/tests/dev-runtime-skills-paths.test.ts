@@ -30,6 +30,23 @@ describe('skills path table', () => {
     expect(roots['/home/me/.claude/skills']).toEqual(['claude-code'])
   })
 
+  test("PI_CODING_AGENT_DIR moves Pi's own global folder; the shared .agents folder stays", () => {
+    const roots = byPath(
+      resolveSkillRoots({ home, env: { PI_CODING_AGENT_DIR: '/opt/pi' }, scopes: ['global'] })
+    )
+    expect(roots['/opt/pi/skills']).toEqual(['pi'])
+    expect(roots['/home/me/.pi/agent/skills']).toBeUndefined()
+    expect(roots['/home/me/.agents/skills']).toEqual(['codex', 'pi'])
+    const relative = byPath(
+      resolveSkillRoots({ home, env: { PI_CODING_AGENT_DIR: 'pi' }, scopes: ['global'] })
+    )
+    expect(relative['/home/me/.pi/agent/skills']).toEqual(['pi'])
+    const tilde = byPath(
+      resolveSkillRoots({ home, env: { PI_CODING_AGENT_DIR: '~/pi-agent' }, scopes: ['global'] })
+    )
+    expect(tilde['/home/me/pi-agent/skills']).toEqual(['pi'])
+  })
+
   test('project scope walks every folder of the ancestry and nothing global', () => {
     const roots = resolveSkillRoots({
       home,

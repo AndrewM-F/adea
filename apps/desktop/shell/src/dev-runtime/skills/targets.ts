@@ -11,7 +11,7 @@ import { isAbsolute, join } from 'node:path'
 import type { SkillHarness, SkillScope } from '../../../../../../packages/types/src/dev-runtime'
 
 import { SkillError } from './errors'
-import { resolveSkillRoots } from './paths'
+import { piAgentDir, resolveSkillRoots } from './paths'
 
 export type SkillTargets = Readonly<{
   /** The folder the skill's files are written to. */
@@ -67,7 +67,7 @@ function ownFolder(
     if (harness === 'codex') return join(root, '.agents', 'skills')
     return join(root, '.claude', 'skills')
   }
-  if (harness === 'pi') return join(home, '.pi', 'agent', 'skills')
+  if (harness === 'pi') return join(piAgentDir(home, env), 'skills')
   if (harness === 'codex') return join(configured(env.CODEX_HOME, join(home, '.codex')), 'skills')
   return join(configured(env.CLAUDE_CONFIG_DIR, join(home, '.claude')), 'skills')
 }
