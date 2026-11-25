@@ -3,8 +3,8 @@
 // `live-main.mjs` refreshes the worktree on every launch with this, and the same rules keep the
 // in-app "Pull latest changes" (apps/desktop/shell/src/dev-pull.ts) honest:
 //
-//   1. refuse local changes (a merge would overwrite them or stop halfway), except a lockfile
-//      only the launcher rewrote, which is restored to HEAD first;
+//   1. refuse local changes (a merge would overwrite them or stop halfway), and restore nothing:
+//      an install's lockfile rewrite is indistinguishable from a person's edit (#283);
 //   2. fetch `origin/main`;
 //   3. refuse unless the current HEAD is an ancestor of it — a clean checkout can still hold
 //      commits of its own, or a diverged history, and nothing here may move HEAD off them;
@@ -12,8 +12,7 @@
 //
 // Never `reset --hard`: "clean" does not mean "no commits".
 import { spawnSync } from 'node:child_process'
-import { readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { realpathSync } from 'node:fs'
 
 /** Run a command to completion; every caller wants { status, output }. */
 export function defaultRun(command, args, cwd) {
@@ -27,24 +26,6 @@ function lastLine(output) {
 }
 
 /**
- * Whether the dirty `bun.lock` is what an install leaves behind, rather than a
- * person's text edit. An install writes a lockfile object; a comment-only marker
- * carries no work to lose. Anything else, or a missing lockfile, is local work.
- */
-function launcherWroteLockfile(worktreePath) {
-  try {
-    const text = readFileSync(join(worktreePath, 'bun.lock'), 'utf8')
-    const bare = text
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*(?:\/\/|#).*$/gm, '')
-      .trim()
-    return bare === '' || (bare.startsWith('{') && bare.endsWith('}'))
-  } catch {
-    return false
-  }
-}
-
-/**
  * Fast-forwards `worktreePath` to `<remote>/<branch>`.
  *
  * Returns `{ ok, from, to, commits, message }`; every refusal and every git failure comes back as
@@ -53,31 +34,24 @@ function launcherWroteLockfile(worktreePath) {
 export function updateMainWorktree({ run, worktreePath, remote = 'origin', branch = 'main' }) {
   const target = `${remote}/${branch}`
 
-  // Any local change refuses, except a lockfile only the launcher's own install rewrote: restoring
-  // that file to HEAD discards no work, and refusing here would block every later launch. A
-  // lockfile beside another edit is still someone's work and refuses like any other change.
+  // Any local change refuses, and nothing is restored, checked out or reset on the way. A lockfile
+  // an install rewrote carries the same status and the same JSON shape as one a person edited by
+  // hand, so no content test can prove who wrote those bytes; refusing keeps both copies intact.
   const dirty = run('git', ['status', '--porcelain'], worktreePath)
   if (dirty.status !== 0)
     return {
       ok: false,
       message: `Could not read ${worktreePath}${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
-  const entries = dirty.output.split('\n').filter((line) => line.trim() !== '')
-  const lockfileOnly =
-    entries.length > 0 &&
-    entries.every((line) => /^.. bun\.lock$/.test(line)) &&
-    launcherWroteLockfile(worktreePath)
-  if (lockfileOnly) {
-    const restored = run('git', ['checkout', 'HEAD', '--', 'bun.lock'], worktreePath)
-    if (restored.status !== 0)
-      return { ok: false, message: `could not restore bun.lock: ${lastLine(restored.output)}` }
-  } else if (entries.length > 0) {
-    const changed = entries.map((line) => line.trim())
+  const changed = dirty.output
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.trim())
+  if (changed.length > 0)
     return {
       ok: false,
       message: `${worktreePath} has local changes (${changed.slice(0, 3).join(', ')}); commit or discard them, then try again`,
     }
-  }
 
   const fetched = run('git', ['fetch', '--prune', remote, branch], worktreePath)
   if (fetched.status !== 0)
