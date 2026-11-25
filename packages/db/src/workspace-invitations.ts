@@ -8,7 +8,8 @@ import type {
   WorkspaceMemberRole,
   WorkspaceMemberSummary,
 } from '@adea-ai/types'
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, isNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
@@ -108,17 +109,11 @@ export async function listWorkspaceMembersForUser(
   workspaceId: string,
   principal: UserPrincipalRef
 ): Promise<readonly WorkspaceMemberSummary[]> {
-  const [own] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!own) throw new Error('Workspace unavailable')
+  // One statement: the roster is returned only when the asking principal holds a membership in the
+  // same workspace, checked by the same query (adea#292). It used to be two round trips, an own
+  // membership read and then the roster, on every Share dialog and sharing-hint read. A caller who
+  // is not a member gets no rows, which is the same refusal as before.
+  const own = alias(workspaceMemberships, 'own_membership')
   const rows = await database
     .select({
       createdAt: workspaceMemberships.createdAt,
@@ -128,8 +123,19 @@ export async function listWorkspaceMembersForUser(
     })
     .from(workspaceMemberships)
     .innerJoin(users, eq(users.id, workspaceMemberships.userId))
-    .where(eq(workspaceMemberships.workspaceId, workspaceId))
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        exists(
+          database
+            .select({ id: own.id })
+            .from(own)
+            .where(and(eq(own.workspaceId, workspaceId), eq(own.userId, principal.userId)))
+        )
+      )
+    )
     .orderBy(asc(workspaceMemberships.createdAt), asc(workspaceMemberships.userId))
+  if (rows.length === 0) throw new Error('Workspace unavailable')
   return Object.freeze(
     rows.map(({ displayName, role, userId }) => Object.freeze({ displayName, role, userId }))
   )

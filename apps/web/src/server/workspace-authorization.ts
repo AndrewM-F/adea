@@ -12,7 +12,7 @@ import {
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { and, eq } from 'drizzle-orm'
 
-type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
+export type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
 
 export async function authorizeWorkspace(
   principal: UserPrincipalRef,
@@ -28,19 +28,26 @@ export async function authorizeWorkspace(
      * cost one lookup.
      */
     membership?: WorkspaceMembership
+    /**
+     * Told the membership this check read from the database, so a caller can hand it to a later
+     * check in the same request as `membership`. Not called when `membership` was given.
+     */
+    observeMembership?: (membership: WorkspaceMembership) => void
   }>
 ) {
-  const { database, membership } = options
+  const { database, membership, observeMembership } = options
   return authorizeWorkspaceAction(
     { permission, principal, workspaceId },
     {
       audit: (record) => recordWorkspaceAuthorizationDecision(database, record),
-      findMembership: ({ principal: member, workspaceId: id }) =>
-        membership !== undefined
-          ? Promise.resolve(membership)
-          : findWorkspaceMembership(database, id, member, {
-              includeArchived: options.includeArchived,
-            }),
+      findMembership: async ({ principal: member, workspaceId: id }) => {
+        if (membership !== undefined) return membership
+        const read = await findWorkspaceMembership(database, id, member, {
+          includeArchived: options.includeArchived,
+        })
+        observeMembership?.(read)
+        return read
+      },
     }
   )
 }

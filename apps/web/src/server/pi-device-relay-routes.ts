@@ -48,7 +48,7 @@ import {
   type RelayNamespace,
 } from './pi-device-relay'
 import { workerBindings } from './worker-bindings'
-import { authorizeWorkspace } from './workspace-authorization'
+import { authorizeWorkspace, type WorkspaceMembership } from './workspace-authorization'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { resolveWorkspacePrincipalAtEdge } from './workspace-principal-edge'
 import {
@@ -360,6 +360,15 @@ export type RelayAccess = Readonly<{
   workspaceId: string
   /** The signed-in member, as the principal the primary device approves keys for. */
   principalId: string
+  /** The Adea workspace the access check authorized, which {@link membership} belongs to. */
+  adeaWorkspaceId: string
+  /**
+   * The membership row this request's access check read, so a second permission check in the
+   * same request (a manager listing every member's approvals) decides on the same read instead of
+   * querying it again. It lives only as long as the request; nothing caches it across requests.
+   * Undefined when the check did not report one; the second check then reads it itself.
+   */
+  membership?: WorkspaceMembership
 }>
 
 /**
@@ -381,8 +390,17 @@ export async function relayAccess(
   const database = openDatabase()
   const resolution = await resolveWorkspacePrincipalAtEdge(request, { database, environment })
   if (!resolution) return workspaceUnavailableResponse(request, 401)
+  // One membership read serves this check and any later one in the same request (adea#292).
+  let membership: WorkspaceMembership | undefined
   if (
-    !(await authorizeWorkspace(resolution.principal, permission, workspaceId, { database })).allowed
+    !(
+      await authorizeWorkspace(resolution.principal, permission, workspaceId, {
+        database,
+        observeMembership: (read) => {
+          membership = read
+        },
+      })
+    ).allowed
   )
     return workspaceUnavailableResponse(request)
   const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
@@ -395,6 +413,8 @@ export async function relayAccess(
     namespace,
     workspaceId: scope.workspaceId,
     principalId: `user:${resolution.principal.userId}`,
+    adeaWorkspaceId: workspaceId,
+    ...(membership === undefined ? {} : { membership }),
   }
 }
 
@@ -428,6 +448,10 @@ async function managesWorkspace(access: RelayAccess, workspaceId: string): Promi
   return (
     await authorizeWorkspace(access.resolution.principal, 'workspace.update', workspaceId, {
       database: access.database,
+      // The access check's read, when it was for this workspace; otherwise a fresh one.
+      ...(workspaceId === access.adeaWorkspaceId && access.membership !== undefined
+        ? { membership: access.membership }
+        : {}),
     })
   ).allowed
 }
