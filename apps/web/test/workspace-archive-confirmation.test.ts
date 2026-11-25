@@ -1,12 +1,23 @@
+import type { AgentHqDatabase } from '@adea-ai/db'
 import { Effect } from 'effect'
 import { expect, mock, test } from 'bun:test'
 
+import { requestDatabaseLayer } from '../src/server/effect/database'
 import type { ManagementOperations } from '../src/server/management-operations'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
 
 // The handler's module graph imports server-only, which only a Server Component may load. The
 // test drives the handler directly, so the marker is replaced before the handler loads.
 mock.module('server-only', () => ({}))
+// The principal port receives a request-scoped client even though this fixture never queries it.
+const database = {} as AgentHqDatabase
+mock.module('../src/server/database', () => ({
+  provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      program,
+      requestDatabaseLayer(() => database)
+    ),
+}))
 const { workspaceArchivePost } = await import('../src/server/workspace-archive-handler')
 
 function resolution(): WorkspacePrincipalResolution {

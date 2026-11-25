@@ -204,9 +204,14 @@ describe('CircleCI publish decision covers every published package', () => {
     expect(result.output).toContain('could not read @adea-ai/spatial@1.2.0')
   })
 
-  test('both the empty-release fallback and the latest guard use the per-package check', () => {
+  test('tag retry, shared-package fallback and final guard use the per-package check', () => {
     const config = read('.circleci/config.yml')
-    expect(config.match(/node "\$pending\/publish-pending\.mjs" "\$v"/g)).toHaveLength(2)
+    const pendingProbe = 'node "$pending/publish-pending.mjs" "$v"'
+    expect(config).toContain(
+      'git rev-parse -q --verify "refs/tags/v$v" >/dev/null && ' + pendingProbe + '; then'
+    )
+    expect(config).toContain('elif ' + pendingProbe + '; then')
+    expect(config).toContain('if ! ' + pendingProbe + '; then')
     expect(config).not.toMatch(/npm view "@adea-ai\/audio/)
     expect(config).toContain(
       'cp scripts/publish-pending.mjs scripts/publish-version.mjs "$pending/"'
