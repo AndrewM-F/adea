@@ -131,13 +131,10 @@ const RESTORED_BEHAVIOUR_BUDGET_MS = CONNECT_TIMEOUT_MS + 5 * DB_QUERY_TIMEOUT_M
 // whose ledger was altered).
 const APPLICATION_DOCUMENT_BUDGET_MS =
   2 * CONNECT_TIMEOUT_MS + 4 * DB_QUERY_TIMEOUT_MS + 2 * TOOL_TIMEOUT_MS
-// The historical-prefix phase: four connections (the source document, the
-// prefix target read twice, the connection the seed rows are written on and the
-// drop's own connection), seven statements (the source document, the create, the
-// two seed inserts, the prefix document, the document after the repair and the
-// drop) and two child processes (the prefix runner and the migration verifier).
+// The historical-prefix phase: three connections (source, prefix, and seed),
+// six statements, and two child processes. Its drop is owned by afterAll.
 const HISTORICAL_PREFIX_BUDGET_MS =
-  4 * CONNECT_TIMEOUT_MS + 7 * DB_QUERY_TIMEOUT_MS + PREFIX_TOOL_TIMEOUT_MS + TOOL_TIMEOUT_MS
+  3 * CONNECT_TIMEOUT_MS + 6 * DB_QUERY_TIMEOUT_MS + PREFIX_TOOL_TIMEOUT_MS + TOOL_TIMEOUT_MS
 // The blocked-lock phase: three connections (the holder of the lock and the two
 // own-statement calls) and seven statements: the probe table, the transaction,
 // the lock, the blocked drop, the rollback, the drop and the check.
@@ -148,11 +145,11 @@ const CLEANUP_LIFECYCLE_BUDGET_MS = CONNECT_TIMEOUT_MS + DB_QUERY_TIMEOUT_MS + C
 // The failure-path phase: three connections (one per failure shape), one
 // statement and one child process.
 const FAILURE_PATH_BUDGET_MS = 3 * CONNECT_TIMEOUT_MS + DB_QUERY_TIMEOUT_MS + TOOL_TIMEOUT_MS
-// The historical-prefix setup phase: three connections (the source document,
-// the prefix target and the drop's own connection) and four statements.
-const PREFIX_SETUP_FAILURE_BUDGET_MS = 3 * CONNECT_TIMEOUT_MS + 4 * DB_QUERY_TIMEOUT_MS
+// The historical-prefix setup failure uses the shared admin, its own pools,
+// and three statements. Its database also has its own afterAll drop.
+const PREFIX_SETUP_FAILURE_BUDGET_MS = 2 * CONNECT_TIMEOUT_MS + 3 * DB_QUERY_TIMEOUT_MS
 // The cleanup stages, each individually bounded and settled before the next one
-// runs: the reap of the child processes, five statements on their own
+// runs: the reap of the child processes, six statements on their own
 // connections, the statement that proves the seeded rows are gone on the admin
 // connection, the close of the admin pool, the close of the pools this file
 // still owns and the removal of the work directory.
@@ -168,10 +165,10 @@ const OWNED_POOL_LIMIT = 6
 const CLEANUP_OWNED_POOLS_BUDGET_MS = OWNED_POOL_LIMIT * CONNECT_TIMEOUT_MS
 // The number of cleanup stages, and therefore the settle grace every stage can
 // spend when it is abandoned and cannot be stopped.
-const CLEANUP_STAGES = 10
+const CLEANUP_STAGES = 11
 const AFTER_ALL_BUDGET_MS =
   CLEANUP_REAP_BUDGET_MS +
-  5 * CLEANUP_STAGE_BUDGET_MS +
+  6 * CLEANUP_STAGE_BUDGET_MS +
   CLEANUP_PROVE_BUDGET_MS +
   CLEANUP_POOL_BUDGET_MS +
   CLEANUP_OWNED_POOLS_BUDGET_MS +
@@ -213,9 +210,12 @@ const schema = `auth_bkp_${suffix}`
 const restoredDatabase = `auth_bkp_restore_${suffix}`
 /**
  * The database the historical-prefix regression owns: it carries the migration
- * chain's prefix, not a restore. It is created and dropped inside that test.
+ * chain's prefix, not a restore. The shared cleanup proves its removal.
  */
 const prefixDatabase = `auth_bkp_prefix_${suffix}`
+// The deliberate duplicate-creation test must not reuse a database whose
+// earlier proof might have failed before cleanup completed.
+const prefixSetupFailureDatabase = `auth_bkp_prefix_fail_${suffix}`
 /**
  * The application schema the disposable lane migrates into the same instance
  * before this file runs. Its ledger (`app.__drizzle_migrations`) is the target
@@ -1275,6 +1275,10 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
         'drop the historical prefix database',
         `DROP DATABASE IF EXISTS "${prefixDatabase}" WITH (FORCE)`
       ),
+      ownStatementStage(
+        'drop the historical prefix setup-failure database',
+        `DROP DATABASE IF EXISTS "${prefixSetupFailureDatabase}" WITH (FORCE)`
+      ),
       ownStatementStage('drop the schema', `DROP SCHEMA IF EXISTS "${schema}" CASCADE`),
       ...seededRowCleanupSteps(),
     ]
@@ -1711,14 +1715,13 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       const validated = target!
       const sourceConnection = urlFor(validated, validated.pathname.slice(1))
       const prefixConnection = urlFor(validated, prefixDatabase)
-      // Four connections for the phase: the source document, the prefix target
-      // (read twice), the connection the seed rows are written on and the drop's
-      // own connection. The drop runs on its own connection, as every cleanup
-      // statement does. Every pool is owned by this file, and the whole setup is
-      // inside the protected lifetime, so a failure here closes them too.
+      // Each pool is owned by this file. Close them even on a failed setup;
+      // the shared cleanup drops the database on its own bounded connection
+      // after the assertions, so cleanup cannot mask the proof's failure.
       const sourcePool = ownPool(sourceConnection)
       const prefixPool = ownPool(prefixConnection)
       const count = prefixMigrationCount()
+      let phase = 'read the source document'
 
       try {
         // 1. The source document and the database that carries the chain's
@@ -1727,18 +1730,22 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
         //    decides what that database is; the database package's own preflight
         //    decides that below.
         const source = await applicationDocument(sourcePool)
+        phase = 'create the historical-prefix database'
         await admin!.query(`CREATE DATABASE "${prefixDatabase}"`)
+        phase = 'apply the historical prefix'
         const applied = await runPrefixRunner(prefixDatabase, count)
         expect(applied.applied).toBe(count)
 
         // 2. The same seeded rows the source carries, so the comparison below is
         //    about the schema and the ledger and not about the rows.
+        phase = 'seed the historical-prefix database'
         await seedApplicationRows(prefixConnection)
 
         // 3. The prefix target's raw document is not the source's document: the
         //    fence's trigger is missing and the ledger is shorter. This is the
         //    comparison the proof runs first, and it is what refuses a restore
         //    that carried an older state.
+        phase = 'compare the raw historical prefix'
         const prefixDocument = (await applicationDocument(prefixPool)) as {
           ledger?: unknown[]
           triggers?: unknown[]
@@ -1756,15 +1763,19 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
         //    therefore compare a repaired database and pass a restore that was
         //    never complete. The raw comparison above is what refuses it, and the
         //    proof's verdict is taken from that comparison.
+        phase = 'run the migration verifier and compare the repaired target'
         const repaired = await runMigrationVerifier(prefixDatabase)
         expect(repaired.code).toBe(0)
         expect(repaired.stderr).not.toContain('Migration history preflight failed')
         const afterRepair = await applicationDocument(prefixPool)
         expect(afterRepair).toEqual(source)
+      } catch (error) {
+        throw new Error(`historical-prefix proof failed while attempting to ${phase}`, {
+          cause: error,
+        })
       } finally {
         await closeOwnedPool(sourcePool)
         await closeOwnedPool(prefixPool)
-        await runOwnStatement(`DROP DATABASE IF EXISTS "${prefixDatabase}" WITH (FORCE)`)
       }
     },
     HISTORICAL_PREFIX_BUDGET_MS
@@ -1854,9 +1865,8 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
     async () => {
       const validated = target!
       const missing = urlFor(validated, `adea_missing_${suffix}`)
-      // The prefix phase reads the source document and creates its database
-      // before its own protected lifetime. A failure in either must not leave a
-      // pool or a connection behind.
+      // Exercise document and database-creation failures independently from
+      // the historical-prefix proof. Both pools must be closed by their owner.
       const sourcePool = ownPool(missing)
       let queryFailed = false
       try {
@@ -1866,15 +1876,14 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       }
       expect(queryFailed).toBe(true)
 
-      const prefixPool = ownPool(urlFor(validated, prefixDatabase))
-      await admin!.query(`CREATE DATABASE "${prefixDatabase}"`)
-      let createFailed = false
-      try {
-        await admin!.query(`CREATE DATABASE "${prefixDatabase}"`)
-      } catch {
-        createFailed = true
-      }
-      expect(createFailed).toBe(true)
+      const prefixPool = ownPool(urlFor(validated, prefixSetupFailureDatabase))
+      const create = `CREATE DATABASE "${prefixSetupFailureDatabase}"`
+      await admin!.query(create)
+      // A timeout or lost connection is not proof that creation was refused
+      // for the intended reason: the fixture already exists.
+      expect(await admin!.query(create).catch((error: unknown) => error)).toMatchObject({
+        code: '42P04',
+      })
 
       // Every pool is still owned, and the owner's cleanup closes all of them.
       expect(ownedPoolCount()).toBe(2)
@@ -1886,9 +1895,6 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       expect(sourcePool.totalCount).toBe(0)
       expect(prefixPool.totalCount).toBe(0)
       expect(ownedPoolCount()).toBe(0)
-
-      // The database the failed create left behind is dropped again.
-      await runOwnStatement(`DROP DATABASE IF EXISTS "${prefixDatabase}" WITH (FORCE)`)
     },
     PREFIX_SETUP_FAILURE_BUDGET_MS
   )
