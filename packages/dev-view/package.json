@@ -200,6 +200,12 @@
       "development": "./src/archived-sessions.ts",
       "import": "./dist/archived-sessions.js"
     },
+    "./machines": {
+      "types": "./dist/machines.d.ts",
+      "solid": "./src/machines.ts",
+      "development": "./src/machines.ts",
+      "import": "./dist/machines.js"
+    },
     "./utility-owner": {
       "types": "./dist/utility-owner.d.ts",
       "solid": "./src/utility-owner.ts",

@@ -12,6 +12,8 @@ import { MachinesPane } from './machines-pane'
 
 export type MachinesSectionProps = {
   context: DevUtilityContextReader
+  /** `settings` draws it as Settings › Machines › SSH; the Agents pane keeps its own heading. */
+  variant?: 'pane' | 'settings'
 }
 
 export function MachinesSection(props: MachinesSectionProps) {
@@ -19,6 +21,7 @@ export function MachinesSection(props: MachinesSectionProps) {
   return (
     <Show when={props.context().runtime.state().status === 'ready'}>
       <MachinesPane
+        variant={props.variant ?? 'pane'}
         machines={machines.machines()}
         roots={machines.roots()}
         readError={machines.readError()}

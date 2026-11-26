@@ -127,6 +127,7 @@
         "./shortcuts": "client",
         "./session-surface": "client",
         "./archived-sessions": "client",
+        "./machines": "client",
         "./utility-owner": "client",
         "./utility-host": "client"
       }

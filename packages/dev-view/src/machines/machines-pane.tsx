@@ -24,6 +24,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
+import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
@@ -63,6 +64,16 @@ function resolvedLabel(host: SshConfigHost): string {
   return host.user ? `${host.user}@${where}` : where
 }
 
+/** Where Settings opens on Machines, which lists SSH and paired machines together. */
+const MACHINE_SETTINGS_HASH = '#settings/workspace-machines'
+
+function openMachineSettings(): void {
+  if (typeof window !== 'undefined') window.location.hash = MACHINE_SETTINGS_HASH
+}
+
+const SETTINGS_HELP =
+  'Machines this Mac reaches over SSH. Hosts from your SSH config are suggested; Adea runs terminals and agents there in the folders you allow.'
+
 /** The config hosts a person would pick from: those matching what they typed, not yet added. */
 const SUGGESTION_LIMIT = 6
 
@@ -94,6 +105,11 @@ function TextField(props: {
 }
 
 export function MachinesPane(props: {
+  /**
+   * `pane` draws the section with its own heading (the Agents pane, harnesses); `settings` draws it
+   * as a Settings section with Add machine as the section's action.
+   */
+  variant?: 'pane' | 'settings'
   machines: readonly Machine[]
   roots: readonly MachineRoot[]
   readError?: string | undefined
@@ -147,20 +163,20 @@ export function MachinesPane(props: {
     props.onStartAdd(draft)
   }
 
-  return (
-    <section aria-label="Machines" class="dev-machines">
-      <p class="flex flex-wrap items-center gap-2">
-        <strong>Machines</strong>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={props.busy || props.add.step !== 'idle'}
-          onClick={() => (adding() ? setAdding(false) : openAdd())}
-        >
-          Add machine
-        </Button>
-      </p>
+  const addButton = () => (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={props.busy || props.add.step !== 'idle'}
+      onClick={() => (adding() ? setAdding(false) : openAdd())}
+    >
+      Add machine
+    </Button>
+  )
+
+  const body = () => (
+    <>
       <Show when={props.readError}>
         <p role="status" class="text-xs">
           {props.readError}
@@ -466,6 +482,34 @@ export function MachinesPane(props: {
           </For>
         </ul>
       </Show>
-    </section>
+    </>
+  )
+
+  return (
+    <Show
+      when={props.variant === 'settings'}
+      fallback={
+        <section aria-label="Machines" class="dev-machines">
+          <p class="flex flex-wrap items-center gap-2">
+            <strong>Machines</strong>
+            {addButton()}
+            <Button type="button" variant="ghost" size="sm" onClick={openMachineSettings}>
+              Manage
+            </Button>
+          </p>
+          {body()}
+        </section>
+      }
+    >
+      <SettingsSection
+        title="SSH"
+        help={SETTINGS_HELP}
+        action={addButton()}
+        bodyLayout="content"
+        aria-label="SSH machines"
+      >
+        <div class="dev-machines dev-machines--settings">{body()}</div>
+      </SettingsSection>
+    </Show>
   )
 }
