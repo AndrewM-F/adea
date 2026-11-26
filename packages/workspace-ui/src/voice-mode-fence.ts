@@ -27,6 +27,7 @@ export type VoiceModeFence = Readonly<{
 export function createVoiceModeFence(): VoiceModeFence {
   // Bumped by every opening and every end; `opening` is the generation the current open belongs to.
   let generation = 0
+  let endEpoch = 0
   let opening: number | undefined
   let pendingOpen: Promise<void> | undefined
   const current = (mine: number | undefined) => mine !== undefined && mine === generation
@@ -68,14 +69,19 @@ export function createVoiceModeFence(): VoiceModeFence {
   }
 
   const end = () => {
+    endEpoch++
     generation++
   }
 
   const conversation = (inner: VoiceConversation): VoiceConversation => {
     // An open waits out one still settling, so its generation is the only one in flight.
     const opened = async (run: () => Promise<void>) => {
+      const intentEpoch = endEpoch
       if (inner.state() !== 'off') return run()
-      if (pendingOpen) await pendingOpen.catch(() => undefined)
+      while (pendingOpen) {
+        await pendingOpen.catch(() => undefined)
+        if (intentEpoch !== endEpoch) return
+      }
       if (inner.state() !== 'off') return run()
       opening = ++generation
       const attempt = run()
