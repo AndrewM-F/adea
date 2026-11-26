@@ -50,6 +50,7 @@ const childEnvironment = {
 let provider: ReturnType<typeof postgres> | undefined
 let runtimeService: ReturnType<typeof createBetterAuthService> | undefined
 let migrated: ReturnType<typeof postgres> | undefined
+let phase = 'create-canonical-db'
 let bodyFailed = false
 let bodyError: unknown
 let migrationCount = 0
@@ -81,13 +82,16 @@ async function child(command: string, args: string[]) {
 }
 try {
   await createCanonicalDatabase(admin, urlFor, name)
+  phase = 'database-health'
   await child('node', ['scripts/database-health.mjs'])
+  phase = 'verify-migrations'
   await child('bun', [
     '--no-env-file',
     '--conditions=react-server',
     'run',
     'packages/db/src/verify-migrations.ts',
   ])
+  phase = 'migration-invariants'
   migrated = postgres(migrationUrl, { max: 1, onnotice: () => {} })
   const journal = JSON.parse(
     await readFile(new URL('../../packages/db/drizzle/meta/_journal.json', import.meta.url), 'utf8')
@@ -101,6 +105,7 @@ try {
     const rows = await migrated`SELECT count(*)::int AS count FROM ${migrated('app.' + table)}`
     assert.equal(rows[0]?.count, 0, 'fresh product table not empty')
   }
+  phase = 'provider-schema'
   await migrated.unsafe('CREATE SCHEMA auth_acceptance AUTHORIZATION ' + MIGRATION_ROLE)
   await migrated.unsafe('GRANT USAGE ON SCHEMA auth_acceptance TO ' + RUNTIME_ROLE)
   const recorder = createRecordingAuthDelivery()
@@ -124,10 +129,12 @@ try {
     environment(withProviderSchema(runtimeUrl)),
     recorder.delivery
   )
+  phase = 'fresh-auth-journey'
   await runFreshAuthAcceptance(runtimeService, recorder, provider)
   // The desktop principal lifecycle phase owns its own application connection
   // and closes it again. This fixture owns the runtime connection of the auth
   // service and closes it below.
+  phase = 'desktop-principal-journey'
   desktopPrincipal = await runDesktopPrincipalLifecycle({
     applicationDatabaseUrl: runtimeUrl,
     providerSchema: 'auth_acceptance',
@@ -153,6 +160,8 @@ try {
     }
   }
 }
+if (bodyFailed || cleanupErrors.length)
+  console.error('FRESH_SCHEMA_FAILURE_PHASE ' + (bodyFailed ? phase : 'cleanup'))
 throwScratchFailures(bodyFailed, bodyError, cleanupErrors)
 console.log(
   'FRESH_SCHEMA_ACCEPTANCE ' +

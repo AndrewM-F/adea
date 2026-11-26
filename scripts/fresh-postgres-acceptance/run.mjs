@@ -167,6 +167,17 @@ try {
   )
   if (result.error || result.status !== 0) {
     // Child failures may include SQL/URL parameters. Do not relay raw output or tokens.
+    const phase = (result.stderr ?? '')
+      .split(/\r?\n/)
+      .map(
+        (line) =>
+          /^FRESH_SCHEMA_FAILURE_PHASE (create-canonical-db|database-health|verify-migrations|migration-invariants|provider-schema|fresh-auth-journey|desktop-principal-journey|cleanup)$/.exec(
+            line
+          )?.[1]
+      )
+      .findLast((candidate) => candidate !== undefined)
+    // Only fixed allow-listed tokens survive; stderr remains otherwise withheld.
+    if (phase) console.error('fresh-schema fixture phase: ' + phase)
     throw new Error('fresh-schema fixture failed; exit=' + result.status)
   }
   const line = result.stdout
