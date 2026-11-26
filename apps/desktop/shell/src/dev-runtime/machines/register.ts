@@ -8,7 +8,9 @@
 //   - the machine description is structured and validated (see machines.ts);
 //     nothing a renderer sends is a command line;
 //   - installing Core on a machine, which changes that machine, is its own
-//     flag on the add, never implied.
+//     flag on the add, never implied;
+//   - a password or passphrase ssh asks for while dialing is answered here by
+//     the person, for that one question, and kept nowhere (askpass.ts).
 import type {
   DevCommand,
   DevError,
@@ -23,6 +25,7 @@ import {
   type MachineErrorCode,
   type Machines,
 } from '../../herdr-core/machines'
+import type { SshAskpass } from '../../herdr-core/askpass'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 
@@ -139,6 +142,8 @@ export function registerMachinesRuntime(input: {
   scope: Scope
   machines: Machines
   roots: MachineRoots
+  /** The questions ssh is waiting on; without it none are listed and none can be answered. */
+  askpass?: Pick<SshAskpass, 'pending' | 'answer'>
   now?: () => number
 }): MachinesRuntimeRegistration {
   const now = input.now ?? Date.now
@@ -252,6 +257,26 @@ export function registerMachinesRuntime(input: {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.rename'].request(command.body)
       return guarded(() => input.machines.rename(body.name as string, body.newName as string))
+    },
+
+    'dev.machine.askpassList': async (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.machine.askpassList'].request(command.body)
+      return page(input.askpass?.pending() ?? [])
+    },
+
+    'dev.machine.askpassAnswer': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.askpassAnswer'].request(command.body)
+      const id = body.id as string
+      const secret = body.secret as string | undefined
+      if (secret !== undefined && /[\r\n]/.test(secret))
+        throw devError('invalid_state', 'an answer is one line')
+      const prompt = input.askpass?.pending().find((entry) => entry.id === id)
+      // The answer goes to the one ssh that asked; it is not echoed, kept or logged.
+      if (!prompt || !input.askpass?.answer(id, secret))
+        throw devError('not_found', 'that question is no longer waiting for an answer')
+      return prompt
     },
 
     'dev.machine.remove': async (command) => {

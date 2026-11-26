@@ -4471,8 +4471,8 @@ A runtime node can reach other machines over ssh; Herdr Core dials them, keeps
 the connection, and runs terminals, programs and file edits there (a remote
 terminal has an address such as `vps/t7`, and Adea's terminal id and scope
 labels travel with it, so an app restart adopts it exactly like a local one).
-Core runs ssh in batch mode and never asks anything, so the decisions about
-trust are Adea's:
+Core has no terminal for ssh and never asks anything, so the decisions about
+trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
 
 - A machine is described by structured fields (`name`, `host`, optional
   `port`, optional `user`, optional absolute `identityFile`), validated before
@@ -4515,6 +4515,27 @@ trust are Adea's:
   `capability_unavailable`.
 - A machine's state is Core's: `connecting`, `connected`, `needs_login` or
   `unreachable`, with Core's reason. `dev.machine.reconnect` dials now.
+- A password, a key passphrase or a one-time code ssh needs while dialing is
+  asked in Adea (`herdr-core/askpass.ts`). On macOS and Linux Core's dial
+  command starts ssh through `/usr/bin/env` with `SSH_ASKPASS` naming a helper
+  written beside Adea's known_hosts (mode 700, with its script mode 600) and
+  `SSH_ASKPASS_REQUIRE=force`; Core's own environment, and every terminal it
+  runs, never carries them. The helper hands ssh's question to the app over
+  loopback with a per-run bearer token (a request with an `Origin` header or
+  without the token is 403) and prints the answer for ssh. A yes/no
+  confirmation is refused and a notice (touch your security key) needs no
+  answer. `dev.machine.askpassList` lists the waiting questions (`machine`,
+  `kind`: `password`, `passphrase` or `code`, and ssh's printable question,
+  never an answer); `dev.machine.askpassAnswer` with an `id` and a one-line
+  `secret` of at most 1024 characters answers one, and without `secret`
+  cancels it. A question that already ended is `not_found`. An answer goes to
+  the ssh that asked and is not stored, logged or returned. A question no one
+  answers ends after two minutes, and when the app is not running the helper
+  cannot reach it: either way ssh fails as it did in batch mode. So that
+  installing Core (several dials) asks once, those dials share one login
+  (`ControlMaster=auto`, a socket beside the helper, `ControlPersist=60`).
+  Windows keeps batch mode: its Core has no `env` to start ssh with. Machines
+  added before this keep the dial command they were added with.
 
 #### Directly paired machines
 

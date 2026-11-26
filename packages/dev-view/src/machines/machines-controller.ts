@@ -10,6 +10,7 @@
  * operation the runtime authorizes.
  */
 import type {
+  AskpassPrompt,
   DevError,
   DirectMachine,
   HostKeyOffer,
@@ -280,6 +281,55 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     body: Record<string, unknown>
   ) => executeDevUtilityCommand<T>(fence, operation, body)
 
+  // Questions ssh asks while dialing (a password, a key passphrase, a one-time code). They come
+  // from Core's dials, not from a reply, so they are read on a timer: every second while
+  // something is being connected or a question is open, otherwise every five. A question waits
+  // two minutes on the shell side, so this never makes one time out.
+  const [prompts, setPrompts] = createSignal<readonly AskpassPrompt[]>([])
+  const loadPrompts = async () => {
+    const fence = fences.capture('scope')
+    if (!fence) return
+    try {
+      const page = await readDevUtilityCommand<{ items: readonly AskpassPrompt[] }>(
+        fence,
+        'dev.machine.askpassList',
+        {}
+      )
+      setPrompts(page?.items ?? [])
+    } catch {
+      // A host without askpass has no questions to show.
+      setPrompts([])
+    }
+  }
+  const dialing = () =>
+    busy() ||
+    add().step !== 'idle' ||
+    prompts().length > 0 ||
+    currentMachines().some((machine) => machine.state === 'connecting')
+  let promptTicks = 0
+  const promptTimer = setInterval(() => {
+    promptTicks += 1
+    if (dialing() || promptTicks % 5 === 0) void loadPrompts()
+  }, 1_000)
+  onCleanup(() => clearInterval(promptTimer))
+  /**
+   * Hands the person's answer (or a cancel, `undefined`) to the ssh that asked. Not an action:
+   * it must go through while the add that is waiting on it holds the busy flag.
+   */
+  const answerPrompt = async (id: string, secret: string | undefined) => {
+    const fence = fences.capture('scope')
+    if (!fence) return
+    setPrompts((list) => list.filter((prompt) => prompt.id !== id))
+    try {
+      await send(fence, 'dev.machine.askpassAnswer', secret === undefined ? { id } : { id, secret })
+    } catch (error) {
+      // A question that ended meanwhile (answered elsewhere, or timed out) needs no notice.
+      if (!isDevUtilityContextChanged(error) && typedError(error)?.code !== 'not_found')
+        setActionError(failureMessage(error, "Couldn't send that answer."))
+    }
+    void loadPrompts()
+  }
+
   const [configHosts, setConfigHosts] = createSignal<readonly SshConfigHost[]>([])
   /** The machines the person's SSH config names, to suggest while they type; nothing is connected. */
   const loadConfigHosts = async () => {
@@ -458,6 +508,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     add,
     configHosts,
     loadConfigHosts,
+    prompts,
+    loadPrompts,
+    answerPrompt,
     gitStatus: (rootId: string) => gitByRoot()[rootId],
     startAdd,
     approveHostKey,

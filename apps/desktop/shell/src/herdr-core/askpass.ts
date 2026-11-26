@@ -1,0 +1,280 @@
+// Password and passphrase prompts for SSH machines.
+//
+// Core dials a machine with no terminal, so ssh cannot ask on one. Instead
+// Core's dial command starts ssh through `env` with `SSH_ASKPASS` naming a
+// small helper Adea writes beside its known_hosts file, and
+// `SSH_ASKPASS_REQUIRE=force`. Only that one ssh gets those variables: Core's
+// own environment, and so every terminal it runs, never sees them.
+//
+// When ssh needs a password, a key passphrase or a one-time code, it runs the
+// helper with the question. The helper hands the question to this process
+// over loopback with a per-run token, waits, and prints what the person typed
+// for ssh to read. The question waits here until the person answers it in
+// Settings, cancels it, or two minutes pass. An answer goes to that one ssh
+// and is then dropped: it is never stored, logged or shown again.
+//
+// When the app is not running, the helper cannot reach it and exits with an
+// error, so ssh fails as it did in batch mode. Windows keeps batch mode: its
+// Core has no `env` to start ssh with.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/** What ssh asked for, as Adea can tell from its question. */
+export type AskpassKind = 'password' | 'passphrase' | 'code'
+
+/** One question ssh is waiting on. The answer is never part of it. */
+type AskpassPrompt = Readonly<{
+  id: string
+  /** The Core machine name the dial is for. */
+  machine: string
+  kind: AskpassKind
+  /** ssh's question as it asked it, trimmed; for a one-time code it is the server's text. */
+  prompt: string
+  askedAt: string
+}>
+
+export type SshAskpass = {
+  /**
+   * The words Core's dial command starts with, before `ssh`, for one machine; empty when prompts
+   * are not available here (Windows, or a helper path ssh could not be given).
+   */
+  launcher(machine: string): readonly string[]
+  /**
+   * ssh options that let one login carry every dial to the same host for a minute: Core dials
+   * several times to install itself, and the person should be asked once, not each time.
+   */
+  sshOptions(): readonly string[]
+  /** The questions waiting for an answer, oldest first. */
+  pending(): readonly AskpassPrompt[]
+  /** Answers one question, or cancels it with `undefined`. False when it is no longer waiting. */
+  answer(id: string, secret: string | undefined): boolean
+  /** Fires whenever a question arrives or ends. */
+  onChange(listener: () => void): () => void
+  close(): void
+}
+
+const ASKPASS_TIMEOUT_MS = 120_000
+/** How long a login stays open for the next dial once nothing uses it. */
+const CONTROL_PERSIST_SECONDS = 60
+/** At most this many questions wait at once; ssh asks one at a time per dial. */
+const MAX_PENDING = 8
+const MAX_PROMPT = 512
+const MAX_SECRET = 1024
+const MACHINE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+const SESSION = /^[a-z0-9][a-z0-9-]{0,63}$/
+/** ssh is handed the helper path through a whitespace-split command line. */
+const SSH_SAFE = /^[A-Za-z0-9/._~:+@-]+$/
+
+/** The kind of question from ssh's wording. */
+export function askpassKind(prompt: string): AskpassKind {
+  if (/passphrase/i.test(prompt)) return 'passphrase'
+  if (/password/i.test(prompt)) return 'password'
+  return 'code'
+}
+
+/** A question as it can be shown: printable, one block of text, bounded. */
+function shownPrompt(prompt: string): string {
+  // eslint-disable-next-line no-control-regex
+  const printable = prompt.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()
+  return printable.length > MAX_PROMPT ? `${printable.slice(0, MAX_PROMPT - 1)}…` : printable
+}
+
+function shellQuoted(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** The helper ssh runs: hands the question to this app, prints the answer, nothing else. */
+function helperScript(port: number, token: string): string {
+  return `// Written by Adea for ssh's SSH_ASKPASS. Asks the running Adea app; holds no secret.
+const kind = process.env.SSH_ASKPASS_PROMPT
+// A notice (touch your security key) needs no answer; a yes/no confirmation is refused.
+if (kind === 'none') process.exit(0)
+if (kind === 'confirm') process.exit(1)
+try {
+  const reply = await fetch('http://127.0.0.1:${port}/askpass', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ${token}', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      machine: process.env.ADEA_ASKPASS_MACHINE ?? '',
+      prompt: process.argv[2] ?? '',
+    }),
+  })
+  if (reply.status !== 200) process.exit(1)
+  process.stdout.write((await reply.text()) + '\\n')
+} catch {
+  process.exit(1)
+}
+`
+}
+
+function writePrivate(path: string, text: string, mode: number): void {
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, text, { mode })
+  chmodSync(temporary, mode)
+  renameSync(temporary, path)
+}
+
+type Waiting = {
+  prompt: AskpassPrompt
+  settle: (secret: string | undefined) => void
+}
+
+export function createSshAskpass(input: {
+  /** The directory beside Adea's known_hosts: private to this user and free of whitespace. */
+  dir: string
+  /** The Core session the helper is for, so two app profiles never share one. */
+  session: string
+  /** The Bun the helper runs with: the app's own. */
+  runtime: string
+  platform?: NodeJS.Platform
+  timeoutMs?: number
+  now?: () => number
+}): SshAskpass {
+  const platform = input.platform ?? process.platform
+  const timeoutMs = input.timeoutMs ?? ASKPASS_TIMEOUT_MS
+  const now = input.now ?? Date.now
+  const waiting = new Map<string, Waiting>()
+  const listeners = new Set<() => void>()
+  const changed = () => {
+    for (const listener of listeners) listener()
+  }
+  const token = Buffer.from(randomBytes(32).toString('base64url'))
+  const helper = join(input.dir, `askpass-${input.session}`)
+  const usable = platform !== 'win32' && SESSION.test(input.session) && SSH_SAFE.test(helper)
+
+  function ask(machine: string, prompt: string): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const id = randomUUID()
+      const timer = setTimeout(() => settle(undefined), timeoutMs)
+      const settle = (secret: string | undefined) => {
+        if (!waiting.delete(id)) return
+        clearTimeout(timer)
+        resolve(secret)
+        changed()
+      }
+      waiting.set(id, {
+        prompt: {
+          id,
+          machine,
+          kind: askpassKind(prompt),
+          prompt: shownPrompt(prompt) || 'Password',
+          askedAt: new Date(now()).toISOString(),
+        },
+        settle,
+      })
+      changed()
+    })
+  }
+
+  function authorized(request: Request): boolean {
+    const header = request.headers.get('authorization') ?? ''
+    const given = Buffer.from(header.startsWith('Bearer ') ? header.slice(7) : '')
+    return given.length === token.length && timingSafeEqual(given, token)
+  }
+
+  async function handle(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (request.method !== 'POST' || url.pathname !== '/askpass')
+      return new Response(null, { status: 404 })
+    // A web page in a browser cannot reach this: it would carry an Origin and no token.
+    if (request.headers.get('origin') !== null || !authorized(request))
+      return new Response(null, { status: 403 })
+    const text = await request.text()
+    if (text.length > 4096) return new Response(null, { status: 413 })
+    let body: { machine?: unknown; prompt?: unknown }
+    try {
+      body = JSON.parse(text) as typeof body
+    } catch {
+      return new Response(null, { status: 400 })
+    }
+    if (typeof body.machine !== 'string' || !MACHINE.test(body.machine))
+      return new Response(null, { status: 400 })
+    if (typeof body.prompt !== 'string') return new Response(null, { status: 400 })
+    if (waiting.size >= MAX_PENDING) return new Response(null, { status: 429 })
+    const secret = await ask(body.machine, body.prompt)
+    if (secret === undefined) return new Response(null, { status: 410 })
+    return new Response(secret, {
+      status: 200,
+      headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' },
+    })
+  }
+
+  let server: ReturnType<typeof Bun.serve> | undefined
+  let ready = false
+  if (usable) {
+    try {
+      server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        // A question waits for a person; the timer above bounds it, not the socket.
+        idleTimeout: 0,
+        maxRequestBodySize: 8192,
+        fetch: handle,
+      })
+      mkdirSync(input.dir, { recursive: true, mode: 0o700 })
+      writePrivate(`${helper}.mjs`, helperScript(server.port!, token.toString()), 0o600)
+      writePrivate(
+        helper,
+        `#!/bin/sh\nexec ${shellQuoted(input.runtime)} ${shellQuoted(`${helper}.mjs`)} "$@"\n`,
+        0o700
+      )
+      ready = true
+    } catch {
+      server?.stop(true)
+      server = undefined
+    }
+  }
+
+  return {
+    launcher(machine) {
+      if (!ready || !MACHINE.test(machine)) return []
+      return [
+        '/usr/bin/env',
+        `SSH_ASKPASS=${helper}`,
+        'SSH_ASKPASS_REQUIRE=force',
+        `ADEA_ASKPASS_MACHINE=${machine}`,
+      ]
+    },
+    sshOptions() {
+      // `%C` is a 40-character hash of the connection; a Unix socket path is at most 104 bytes.
+      if (!ready) return []
+      // Profiles can share the known_hosts parent (notably macOS's whitespace fallback).
+      // Do not let one profile reuse another profile's already-authenticated connection.
+      const session = createHash('sha256').update(input.session).digest('hex').slice(0, 20)
+      const control = join(input.dir, `cm-${session}-%C`)
+      if (Buffer.byteLength(control) - 2 + 40 > 100)
+        return ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
+      return [
+        '-o',
+        'ControlMaster=auto',
+        '-o',
+        `ControlPath=${control}`,
+        '-o',
+        `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
+      ]
+    },
+    pending() {
+      return [...waiting.values()].map((entry) => entry.prompt)
+    },
+    answer(id, secret) {
+      const entry = waiting.get(id)
+      if (!entry) return false
+      if (secret !== undefined && (secret.length > MAX_SECRET || /[\r\n]/.test(secret)))
+        throw new RangeError('an answer is one line of at most 1024 characters')
+      entry.settle(secret)
+      return true
+    },
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    close() {
+      // Deleting the entry being visited is safe while iterating a Map.
+      for (const entry of waiting.values()) entry.settle(undefined)
+      server?.stop(true)
+      server = undefined
+      ready = false
+    },
+  }
+}

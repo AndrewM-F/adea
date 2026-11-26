@@ -517,6 +517,8 @@ export const devOperationMetadata = {
   },
   'dev.harness.runs': { capabilities: capabilities22, resource: null },
   'dev.machine.add': { capabilities: capabilities23, resource: null },
+  'dev.machine.askpassAnswer': { capabilities: capabilities23, resource: null },
+  'dev.machine.askpassList': { capabilities: capabilities24, resource: null },
   'dev.machine.directCheck': { capabilities: capabilities24, resource: null },
   'dev.machine.directList': { capabilities: capabilities24, resource: null },
   'dev.machine.directPair': { capabilities: capabilities23, resource: null },

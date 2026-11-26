@@ -7,6 +7,7 @@
  * the controller's typed operations.
  */
 import type {
+  AskpassPrompt,
   DirectMachine,
   HostKeyOffer,
   Machine,
@@ -125,6 +126,59 @@ function TextField(props: {
   )
 }
 
+const ASKPASS_TITLE: Record<AskpassPrompt['kind'], string> = {
+  password: 'Password',
+  passphrase: 'Key passphrase',
+  code: 'Code',
+}
+
+/**
+ * One question ssh is waiting on. The field is cleared as soon as it is sent, and the answer is
+ * never kept here or shown again.
+ */
+function AskpassForm(props: {
+  prompt: AskpassPrompt
+  onAnswer: (secret: string | undefined) => void
+}) {
+  const id = createUniqueId()
+  const title = () => `${ASKPASS_TITLE[props.prompt.kind]} for ${props.prompt.machine}`
+  return (
+    <form
+      aria-label={title()}
+      class="dev-machines-askpass flex flex-col gap-1 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const field = event.currentTarget.elements.namedItem('secret') as HTMLInputElement
+        const secret = field.value
+        field.value = ''
+        props.onAnswer(secret)
+      }}
+    >
+      <Label for={id}>{title()}</Label>
+      <span class="truncate text-muted-foreground">{props.prompt.prompt}</span>
+      <span class="flex items-center gap-2">
+        <span class="flex min-w-0 flex-1 flex-col">
+          <Input
+            id={id}
+            name="secret"
+            type="password"
+            autocomplete="off"
+            autofocus
+            spellcheck={false}
+            maxlength={1024}
+          />
+        </span>
+        <Button type="submit" size="sm">
+          Continue
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => props.onAnswer(undefined)}>
+          Cancel
+        </Button>
+      </span>
+    </form>
+  )
+}
+
 export function MachinesPane(props: {
   /**
    * `pane` draws the section with its own heading (the Agents pane, harnesses); `settings` draws it
@@ -156,6 +210,10 @@ export function MachinesPane(props: {
   onPair?: (invite: string, name: string) => void
   onCheckDirect?: (id: string) => void
   onRemoveDirect?: (id: string) => void
+  /** Questions ssh is waiting on while it dials a machine. */
+  prompts?: readonly AskpassPrompt[]
+  /** Answers one, or cancels it with `undefined`. */
+  onAnswerPrompt?: (id: string, secret: string | undefined) => void
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [adding, setAdding] = createSignal(false)
@@ -213,6 +271,17 @@ export function MachinesPane(props: {
         <p role="status" class="text-xs">
           {props.readError}
         </p>
+      </Show>
+
+      <Show when={props.onAnswerPrompt}>
+        <For each={props.prompts ?? []}>
+          {(prompt) => (
+            <AskpassForm
+              prompt={prompt}
+              onAnswer={(secret) => props.onAnswerPrompt?.(prompt.id, secret)}
+            />
+          )}
+        </For>
       </Show>
 
       <Show when={showForm()}>

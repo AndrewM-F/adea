@@ -1758,6 +1758,17 @@ export type SshConfigHost = Readonly<{
   label?: string
 }>
 
+/** A question ssh asked while dialing a machine; the person answers it and it is gone. */
+export type AskpassPrompt = Readonly<{
+  id: string
+  /** The machine name the dial is for. */
+  machine: string
+  kind: 'password' | 'passphrase' | 'code'
+  /** ssh's question as it asked it; for a one-time code it is the server's text. */
+  prompt: string
+  askedAt: string
+}>
+
 /** Where a directly paired machine stands, as Adea last saw it. */
 export type DirectMachineState = 'paired' | 'reachable' | 'unreachable' | 'revoked'
 
@@ -4785,6 +4796,17 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 253)
     return value
   }
+  if (name === 'AskpassPrompt') {
+    const item = record(value, path)
+    exactKeys(item, ['id', 'machine', 'kind', 'prompt', 'askedAt'], [], path)
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.machine, `${path}.machine`, 1, 32)
+    if (!['password', 'passphrase', 'code'].includes(item.kind as string))
+      fail(`${path}.kind`, 'expected password, passphrase or code')
+    stringValue(item.prompt, `${path}.prompt`, 1, 512)
+    stringValue(item.askedAt, `${path}.askedAt`, 1, 64)
+    return value
+  }
   if (name === 'DirectMachine') {
     const item = record(value, path)
     exactKeys(
@@ -5045,6 +5067,11 @@ const machineDecoder =
     namedType(name, value, name)
     return value as T
   }
+
+export function decodeAskpassPrompt(value: unknown): AskpassPrompt {
+  namedType('AskpassPrompt', value, 'askpassPrompt')
+  return value as AskpassPrompt
+}
 
 export function decodeDirectMachine(value: unknown): DirectMachine {
   namedType('DirectMachine', value, 'directMachine')
@@ -5603,6 +5630,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.scanHostKeys': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.machine.trustHostKey': (value) => decodeHostKeyOffer(value),
   'dev.machine.sshHosts': (value) => decodeDevRuntimePage(decodeSshConfigHost, value),
+  'dev.machine.askpassList': (value) => decodeDevRuntimePage(decodeAskpassPrompt, value),
+  'dev.machine.askpassAnswer': (value) => decodeAskpassPrompt(value),
   'dev.machine.directList': (value) => decodeDevRuntimePage(decodeDirectMachine, value),
   'dev.machine.directPair': (value) => decodeDirectMachine(value),
   'dev.machine.directCheck': (value) => decodeDirectMachine(value),

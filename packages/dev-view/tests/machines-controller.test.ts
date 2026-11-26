@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { createRoot, flush } from 'solid-js'
 
 import type {
+  AskpassPrompt,
   DevCommand,
   DevReply,
   DirectMachine,
@@ -41,6 +42,9 @@ type World = {
   failing: Set<string>
   /** Machines paired directly; the code that pairs is `RIGHT-CODE`. */
   direct?: DirectMachine[]
+  /** Questions ssh is waiting on, and what each was answered with (`null` for a cancel). */
+  prompts?: AskpassPrompt[]
+  answers?: Record<string, string | null>
 }
 
 function fakeRuntime(world: World) {
@@ -136,6 +140,15 @@ function fakeRuntime(world: World) {
           const gone = world.machines.find((machine) => machine.name === body.name)
           world.machines = world.machines.filter((machine) => machine.name !== body.name)
           return ok(gone)
+        }
+        case 'dev.machine.askpassList':
+          return ok({ items: world.prompts ?? [], observedAt: '2026-11-01T00:00:00Z' })
+        case 'dev.machine.askpassAnswer': {
+          const found = (world.prompts ?? []).find((prompt) => prompt.id === body.id)
+          if (!found) return refuse('not_found', 'that question is no longer waiting')
+          world.prompts = (world.prompts ?? []).filter((prompt) => prompt.id !== body.id)
+          world.answers = { ...world.answers, [found.id]: (body.secret as string) ?? null }
+          return ok(found)
         }
         case 'dev.machine.directList':
           return ok({ items: world.direct ?? [], observedAt: '2026-11-01T00:00:00Z' })
@@ -388,6 +401,49 @@ describe('approved folders', () => {
     await withController(state, async (controller) => {
       expect(controller.readError()).toBe('it is down')
       expect(controller.machines()).toEqual([])
+    })
+  })
+})
+
+const question = (id: string, kind: AskpassPrompt['kind']): AskpassPrompt => ({
+  id,
+  machine: 'lab',
+  kind,
+  prompt: kind === 'password' ? "dev@lab's password:" : "Enter passphrase for key '/k':",
+  askedAt: '2026-11-01T00:00:00Z',
+})
+
+describe('password and passphrase questions', () => {
+  test('are listed, answered or cancelled, and a question that ended needs no notice', async () => {
+    const state = world({ prompts: [question('q1', 'password'), question('q2', 'passphrase')] })
+    await withController(state, async (controller, commands) => {
+      await controller.loadPrompts()
+      flush()
+      expect(controller.prompts().map((prompt) => prompt.id)).toEqual(['q1', 'q2'])
+      await controller.answerPrompt('q1', 'hunter2')
+      await controller.answerPrompt('q2', undefined)
+      expect(state.answers).toEqual({ q1: 'hunter2', q2: null })
+      await settle()
+      flush()
+      expect(controller.prompts()).toEqual([])
+      const sent = commands
+        .filter((command) => command.operation === 'dev.machine.askpassAnswer')
+        .map((command) => command.body)
+      expect(sent).toEqual([{ id: 'q1', secret: 'hunter2' }, { id: 'q2' }])
+      // Already gone on the shell side (timed out): nothing to tell the person.
+      await controller.answerPrompt('q1', 'again')
+      expect(controller.actionError()).toBeUndefined()
+    })
+  })
+
+  test('can be answered while the add that waits on them is still running', async () => {
+    const state = world({ knownToYou: ['lab.example'], prompts: [question('q1', 'password')] })
+    await withController(state, async (controller) => {
+      const adding = controller.startAdd(DRAFT)
+      await controller.answerPrompt('q1', 'pw')
+      await adding
+      expect(state.answers).toEqual({ q1: 'pw' })
+      expect(controller.machines().map((machine) => machine.name)).toEqual(['lab'])
     })
   })
 })
