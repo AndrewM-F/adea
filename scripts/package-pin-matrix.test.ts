@@ -26,6 +26,7 @@ const CONTRACT_PACKAGES = [
   '@adea-ai/sdk',
   '@adea-ai/runtime-gateway-protocol',
 ] as const
+const RELEASE_TOOLS = '@adea-ai/app-framework-release-tools'
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 type Manifest = Partial<Record<(typeof DEPENDENCY_FIELDS)[number], Record<string, string>>>
@@ -49,13 +50,15 @@ function declaredSpecs(name: string): Map<string, string> {
   return specs
 }
 
+const { packages: lockedPackages } = Bun.JSONC.parse(readFileSync(`${root}bun.lock`, 'utf8')) as {
+  packages: Record<string, [string, string, { dependencies?: Record<string, string> }, unknown?]>
+}
+
 /** Every version the lockfile resolves for a package name, hoisted or nested. */
-function lockedVersions(name: string): Set<string> {
-  const lock = Bun.JSONC.parse(readFileSync(`${root}bun.lock`, 'utf8')) as {
-    packages: Record<string, [string, ...unknown[]]>
-  }
+function lockedVersions(name: string, isolatedKey?: string): Set<string> {
   const versions = new Set<string>()
-  for (const [key, entry] of Object.entries(lock.packages)) {
+  for (const [key, entry] of Object.entries(lockedPackages)) {
+    if (key === isolatedKey) continue
     if (key !== name && !key.endsWith(`/${name}`)) continue
     const resolved = entry[0]
     if (!resolved.startsWith(`${name}@`)) continue
@@ -71,8 +74,21 @@ test('effect is pinned exactly in every manifest that declares it', () => {
 })
 
 test('the lockfile resolves effect to the exact version the web app pins', () => {
-  const [pinned] = [...declaredSpecs('effect').values()]
-  expect(lockedVersions('effect')).toEqual(new Set([pinned!]))
+  const specs = declaredSpecs('effect')
+  const pinned = specs.get('apps/web')
+  expect(pinned).toMatch(EXACT_VERSION)
+  expect(new Set(specs.values())).toEqual(new Set([pinned!]))
+  const releaseEffect = lockedPackages[RELEASE_TOOLS]?.[2].dependencies?.effect
+  let isolatedKey: string | undefined
+  if (releaseEffect && releaseEffect !== pinned) {
+    // This independently published release CLI is not part of the web runtime.
+    // The alternate version must be exactly the CLI's declared, nested dependency.
+    expect(releaseEffect).toMatch(EXACT_VERSION)
+    isolatedKey = `${RELEASE_TOOLS}/effect`
+    expect(lockedPackages[isolatedKey]?.[0]).toBe(`effect@${releaseEffect}`)
+  }
+  expect(lockedPackages.effect?.[0]).toBe(`effect@${pinned}`)
+  expect(lockedVersions('effect', isolatedKey)).toEqual(new Set([pinned!]))
 })
 
 for (const name of CONTRACT_PACKAGES) {
@@ -88,22 +104,19 @@ for (const name of CONTRACT_PACKAGES) {
 /** The exact published bytes the app release driver resolves, independently verified from npm. */
 const RELEASE_PINS = {
   '@adea-ai/app-framework': {
-    version: '0.59.1',
+    version: '0.60.1',
     integrity:
-      'sha512-mWjgyH7sptC/RT1OZMYfVIjaM69xx2py/FBT8U2Bzs7u13EHCjOv+soMLhV0z+Omgh5i+FYSAicLvXzMD3nFbw==',
+      'sha512-rkbGa7xyQswsfyWh/1fCkBdx9KCaFx3G+1LcAiSVc2i1Nk61ou2076JfCuinuSt8Qix1DuosygTl3eqf+Ke6zA==',
   },
-  '@adea-ai/app-framework-release-tools': {
-    version: '0.9.0',
+  [RELEASE_TOOLS]: {
+    version: '0.9.1',
     integrity:
-      'sha512-bK7Gl9G/6RNxqTK7WEJd3mR8Z7VVWVHZlKe0a1r9lpk3I/p1BE0xma1F/yY+gf/kgaHcastQ1BFXvX328aFVjw==',
+      'sha512-CZEWGFB6JIdofwd3EB4VQPZogV37s8Ootgyk5NaT+2ag9J6HbLSJQyvWmStWegRXZlpPANWElMRIwrEOCWJEWg==',
   },
 } as const
 
 function lockedIntegrity(name: string, version: string): string | undefined {
-  const lock = Bun.JSONC.parse(readFileSync(`${root}bun.lock`, 'utf8')) as {
-    packages: Record<string, [string, string, unknown, unknown?]>
-  }
-  for (const [key, entry] of Object.entries(lock.packages)) {
+  for (const [key, entry] of Object.entries(lockedPackages)) {
     if (key !== name && !key.endsWith(`/${name}`)) continue
     if (entry[0] === `${name}@${version}`)
       return typeof entry[3] === 'string' ? entry[3] : undefined
