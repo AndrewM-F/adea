@@ -121,14 +121,10 @@ export function retryAfterMs(header: string | null, now: number): number | undef
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined
 }
 
-export function normalizeQuery(query: string): string {
+/** The query as it is sent, or `undefined` when too little of it is left to search for. */
+export function normalizeQuery(query: string): string | undefined {
   const text = sanitizeLabel(query, SKILL_SEARCH_LIMITS.queryMax) ?? ''
-  if (text.length < SKILL_SEARCH_LIMITS.queryMin)
-    throw new SkillError(
-      'upstream',
-      `a search needs ${SKILL_SEARCH_LIMITS.queryMin} to ${SKILL_SEARCH_LIMITS.queryMax} characters`
-    )
-  return text
+  return text.length < SKILL_SEARCH_LIMITS.queryMin ? undefined : text
 }
 
 async function readBoundedJson(response: Response, max: number): Promise<unknown> {
@@ -178,6 +174,9 @@ export function createSkillsShSearch(options: SkillsShSearchOptions = {}): Skill
     id: 'skills.sh',
     async search(query, searchOptions = {}) {
       const text = normalizeQuery(query)
+      // Too little is left to search for (one character, or only control or invisible ones): no
+      // match and nothing to retry, so no request is sent.
+      if (text === undefined) return { results: [], cached: false }
       const limit = Math.max(1, Math.min(SKILL_SEARCH_LIMITS.results, searchOptions.limit ?? 10))
       const key = `${text.toLowerCase()}\0${limit}`
       const hit = cache.get(key)

@@ -56,11 +56,16 @@
 - **Time-of-check to time-of-use between plan and apply.** Apply re-checks every target and lock
   against the plan (`stale-plan`), runs one apply at a time, and plans expire after 10 minutes.
   (`lifecycle.ts`)
-- **Crash or failure halfway.** Each step is journaled first. New folders are renamed into place,
-  replaced ones are kept until the commit, and any failure or cancel rolls back. At start the
-  runtime finishes or rolls back a left-over journal. (`lifecycle.ts`, `lock-writer.ts`)
+- **Crash or failure halfway.** Each step is journaled first. New and replaced copies wait in
+  `.adea-skills-apply-<plan>` beside the harness skills folder, never inside it, so a harness
+  started meanwhile sees no second copy. New folders are renamed into place, replaced ones are
+  kept until the commit, and any failure or cancel rolls back. At start the runtime finishes or
+  rolls back a left-over journal. (`lifecycle.ts`, `lock-writer.ts`)
 - **Corrupting a lock another tool reads.** A lock that cannot be read as its schema stops the
-  operation. Writers take upstream's `.lock` mutex and keep every entry they do not own.
+  operation. Project lock writes and rollback restores take upstream's `skills-lock.json.lock`
+  mutex; upstream takes none for the global lock, which ADEA writes atomically and checks again
+  before apply. Writers keep every entry they do not own, and a removal drops an entry only while
+  it still records what ADEA wrote (the folder digest, or the git tree id of a GitHub source).
   (`lock-writer.ts`, `locks.ts`)
 - **Search service abuse or hostile replies.** 8 s timeout, redirects refused, 256 KiB cap, at most
   20 results, 5 minute cache, 429 backoff honouring `Retry-After`. The reply is decoded strictly.
