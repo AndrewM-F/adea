@@ -397,11 +397,6 @@ e2e:
     expire_in: 7 days
     paths:
       - e2e-source-receipts/
-      # One mockWorkspace screenshot, never generic traces or test-results.
-      - test-results/conventional-workspace-nav-3298b-t-group-and-thread-surfaces-app/workspace-direct-agent-actual.png
-      - test-results/conventional-workspace-nav-3298b-t-group-and-thread-surfaces-app/workspace-direct-agent-diff.png
-      - test-results/conventional-workspace-nav-3298b-t-group-and-thread-surfaces-app-retry1/workspace-direct-agent-actual.png
-      - test-results/conventional-workspace-nav-3298b-t-group-and-thread-surfaces-app-retry1/workspace-direct-agent-diff.png
     reports:
       junit: junit-reports/*.xml
 
