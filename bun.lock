@@ -39,6 +39,7 @@
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.18.0",
         "@adea-ai/types": "workspace:*",
+        "@adea-ai/voice": "0.5.0",
         "skills": "1.9.0",
       },
       "devDependencies": {
@@ -373,7 +374,7 @@
 
     "@adea-ai/ui": ["@adea-ai/ui@0.162.1", "", { "dependencies": { "@adea-ai/themes": ">=0.12.0 <0.13.0", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.77.0", "@ui-sdk/core": "0.1.0-beta.13", "@ui-sdk/solid": "0.1.0-beta.13", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.0.10", "@babel/parser": "^8.0.10", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.3", "chart.js": "^4.6.1", "embla-carousel": "^8.6.0", "solid-js": "^2.0.3", "vite": "^8.3.5" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "embla-carousel", "vite"] }, "sha512-G1Owrx5l87pCQmCeF4mNzDDA+bPGN+x41544DpDjPw2+dw6t0wc70OoQ8Lp2TwnAzcua3Uxk6ZYWDQSu7wlfSw=="],
 
-    "@adea-ai/voice": ["@adea-ai/voice@0.5.1", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-Qhm72K3/yLNRXYwLSUXwe6MGXeAGy+WShWgjh0m7opKgVs+Zv1iXEgUjRIzIZivVY8rLhC9zOvrtMne3gnMExQ=="],
+    "@adea-ai/voice": ["@adea-ai/voice@0.5.0", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-urli6mkkLGmewakKn7pGg7tIiU9Td/verhpnyKEhZCFM0QNeJTcgsLA0aq8afXxbXpEeKMQDV5IU6pi9vEYLdQ=="],
 
     "@adea-ai/web": ["@adea-ai/web@workspace:apps/web"],
 
@@ -1815,7 +1816,7 @@
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
-    "@adea-ai/app-framework/@adea-ai/voice": ["@adea-ai/voice@0.5.0", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-urli6mkkLGmewakKn7pGg7tIiU9Td/verhpnyKEhZCFM0QNeJTcgsLA0aq8afXxbXpEeKMQDV5IU6pi9vEYLdQ=="],
+    "@adea-ai/web/@adea-ai/voice": ["@adea-ai/voice@0.5.1", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-Qhm72K3/yLNRXYwLSUXwe6MGXeAGy+WShWgjh0m7opKgVs+Zv1iXEgUjRIzIZivVY8rLhC9zOvrtMne3gnMExQ=="],
 
     "@ampproject/remapping/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
