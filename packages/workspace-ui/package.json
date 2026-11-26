@@ -351,7 +351,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.60.1",
+    "@adea-ai/app-framework": "0.60.3",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",
@@ -359,7 +359,7 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.162.2",
+    "@adea-ai/ui": "0.162.4",
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
     "@lucide/solid": "1.77.0",
