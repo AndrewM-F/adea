@@ -116,7 +116,7 @@ commands:
 jobs:
   release:
     docker:
-      - image: cimg/node:24.22.2
+      - image: cimg/node:24.22.3
     resource_class: small
     steps:
       - checkout
@@ -136,7 +136,7 @@ jobs:
 
   publish:
     docker:
-      - image: cimg/node:24.22.2
+      - image: cimg/node:24.22.3
     resource_class: small
     steps:
       - attach_workspace:
@@ -176,7 +176,7 @@ jobs:
       - run:
           name: Install bun and npm 12.2.0
           command: |
-            npm install --prefix "$HOME/tools" --no-audit --no-fund bun@1.4.4 npm@12.2.0
+            npm install --prefix "$HOME/tools" --no-audit --no-fund bun@1.4.5 npm@12.2.0
             echo "export PATH=$HOME/tools/node_modules/.bin:\$PATH" >> "$BASH_ENV"
       - run:
           name: Plan pending package builds

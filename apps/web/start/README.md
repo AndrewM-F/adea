@@ -94,7 +94,7 @@ stripped from inbound requests first, so a caller cannot forge it;
 
 ## Validation
 
-Use Node 24.22.2 and Bun 1.4.4. From the repository root:
+Use Node 24.22.3 and Bun 1.4.5. From the repository root:
 
 ```sh
 bun install --frozen-lockfile

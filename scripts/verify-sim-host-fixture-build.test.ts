@@ -7,7 +7,7 @@ const ROOT = resolve(import.meta.dir, '..')
 const FIXTURE = resolve(ROOT, 'packages/db/tests/fixtures/sim-procedural')
 const SOURCE_REVISION = 'c74618b69f6e25b3b4d40d6fd0a929151408ba52'
 const FIXTURE_VERSION = '0.15.26'
-const BUN_VERSION = '1.4.4'
+const BUN_VERSION = '1.4.5'
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 describe('pinned Agent Sim procedural fixture export', () => {
