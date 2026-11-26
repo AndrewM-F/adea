@@ -30,12 +30,12 @@
     "@adea-ai/app-framework": "0.59.1",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
-    "@adea-ai/runtime-gateway-protocol": "1.18.0",
+    "@adea-ai/runtime-gateway-protocol": "1.18.2",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/voice": "0.5.0",
+    "@adea-ai/voice": "0.5.1",
     "skills": "1.9.0"
   },
   "devDependencies": {
-    "@adea-ai/app-framework-release-tools": "0.9.0"
+    "@adea-ai/app-framework-release-tools": "0.9.1"
   }
 }
