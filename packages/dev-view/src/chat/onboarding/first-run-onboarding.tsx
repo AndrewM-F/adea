@@ -21,6 +21,8 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type FirstRunOnboardingProps = Readonly<{
   facts: FirstRunFacts
+  /** Keep an open picker dismissible, but suspend launch and install actions during refresh. */
+  refreshing?: boolean
   port: Readonly<{
     installHarness(harnessId: string): Promise<HarnessInstallStatus>
     harnessInstallStatus(harnessId: string): Promise<HarnessInstallStatus>
@@ -42,13 +44,23 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   const [harness, setHarness] = createSignal<FirstRunHarness | undefined>()
   const [installed, setInstalled] = createSignal<ReadonlySet<string>>(new Set())
   const [picking, setPicking] = createSignal(false)
+  const installPorts = new Map<string, FirstRunOnboardingProps['port']>()
   const installer = createHarnessInstallController(
     {
-      install: (id) => props.port.installHarness(id),
-      status: (id) => props.port.harnessInstallStatus(id),
+      install: (id) => {
+        const port = props.port
+        installPorts.set(id, port)
+        return port.installHarness(id)
+      },
+      status: (id) => {
+        const port = installPorts.get(id)
+        if (!port) throw new Error('First-run install was not started')
+        return port.harnessInstallStatus(id)
+      },
     },
     {
       onReady: (status) => {
+        if (installPorts.get(status.harnessId) !== props.port) return
         setInstalled((current) => new Set([...current, status.harnessId]))
         setHarness({ state: 'ready' })
         setPicking(false)
@@ -81,16 +93,17 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   })
 
   const act = async (kind: FirstRunActionKind) => {
-    if (pending()) return
+    if (pending() || props.refreshing) return
     setNotice(undefined)
     if (kind === 'install_harness') {
       setPicking(true)
       return
     }
     if (kind === 'start') {
+      const onConversation = props.onConversation
       setPending(true)
       try {
-        props.onConversation(await controller.start(prompt(), facts()))
+        onConversation(await controller.start(prompt(), facts()))
       } catch (error) {
         if (error instanceof ChatRuntimeError && error.code === 'auth_required')
           setAuthRequired(true)
@@ -112,52 +125,58 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   }
 
   return (
-    <main class="dev-onboarding" aria-busy={pending() || state().busy ? 'true' : 'false'}>
-      <section class="dev-onboarding__panel" aria-labelledby="dev-onboarding-title">
-        <Text as="p" variant="overline">
-          ADEA chat
-        </Text>
-        <Heading as="h1" size="title" id="dev-onboarding-title">
-          {state().heading}
-        </Heading>
-        <p class="dev-onboarding__message">{state().message}</p>
-        <Show when={state().stage === 'compose'}>
-          <Label for="dev-onboarding-prompt">Your first message</Label>
-          <Textarea
-            id="dev-onboarding-prompt"
-            class="min-h-28 w-full"
-            value={prompt()}
-            onInput={(event) => setPrompt(event.currentTarget.value)}
-            placeholder="What would you like help with?"
-            disabled={pending()}
-          />
-        </Show>
-        <div class="dev-onboarding__actions">
-          <For each={state().actions}>
-            {(action) => (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={pending() || (action.kind === 'start' && !prompt().trim())}
-                onClick={() => void act(action.kind)}
-              >
-                {action.label}
-              </Button>
-            )}
-          </For>
-        </div>
-        <Show when={notice()}>
-          <p class="dev-onboarding__notice" role="alert">
-            {notice()}
-          </p>
-        </Show>
-      </section>
+    <main
+      class="dev-onboarding"
+      aria-busy={pending() || state().busy || props.refreshing ? 'true' : 'false'}
+    >
+      <Show when={!props.refreshing}>
+        <section class="dev-onboarding__panel" aria-labelledby="dev-onboarding-title">
+          <Text as="p" variant="overline">
+            ADEA chat
+          </Text>
+          <Heading as="h1" size="title" id="dev-onboarding-title">
+            {state().heading}
+          </Heading>
+          <p class="dev-onboarding__message">{state().message}</p>
+          <Show when={state().stage === 'compose'}>
+            <Label for="dev-onboarding-prompt">Your first message</Label>
+            <Textarea
+              id="dev-onboarding-prompt"
+              class="min-h-28 w-full"
+              value={prompt()}
+              onInput={(event) => setPrompt(event.currentTarget.value)}
+              placeholder="What would you like help with?"
+              disabled={pending()}
+            />
+          </Show>
+          <div class="dev-onboarding__actions">
+            <For each={state().actions}>
+              {(action) => (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending() || (action.kind === 'start' && !prompt().trim())}
+                  onClick={() => void act(action.kind)}
+                >
+                  {action.label}
+                </Button>
+              )}
+            </For>
+          </div>
+          <Show when={notice()}>
+            <p class="dev-onboarding__notice" role="alert">
+              {notice()}
+            </p>
+          </Show>
+        </section>
+      </Show>
       <HarnessInstallDialog
         open={picking()}
         onOpenChange={setPicking}
         noHarness
         controller={installer}
+        refreshing={props.refreshing === true}
         installed={installed()}
       />
     </main>

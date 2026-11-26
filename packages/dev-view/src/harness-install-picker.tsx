@@ -167,6 +167,8 @@ export function HarnessInstallDialog(
       onOpenChange: (open: boolean) => void
       /** Absent when the device already has a harness and the person opened this to add one. */
       noHarness?: boolean
+      /** Leave the dialog dismissible without offering actions on stale inventory. */
+      refreshing?: boolean
     }>
 ): JSX.Element {
   return (
@@ -181,7 +183,12 @@ export function HarnessInstallDialog(
             your terminal too.
           </DialogDescription>
         </DialogHeader>
-        <HarnessInstallPicker {...props} />
+        <Show
+          when={!props.refreshing}
+          fallback={<p role="status">Refreshing harness availability…</p>}
+        >
+          <HarnessInstallPicker {...props} />
+        </Show>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
             {props.noHarness ? 'Not now' : 'Done'}
