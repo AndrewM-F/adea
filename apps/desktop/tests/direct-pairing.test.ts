@@ -1,0 +1,797 @@
+// Direct pairing end to end on loopback: the CLI's listener and pairing state in front of a stand-in
+// Pi host that verifies every envelope against the keyring it was handed, exactly as the packaged
+// host does, and Adea's client pairing with the code and then sending sealed commands.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  AuthenticatedRelayError,
+  DeviceRelayRequestSchema,
+  generateRelaySigningKeyPair,
+  InMemoryRelayReplayStore,
+  openAuthenticatedRelayCommand,
+  relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyPairFromSeed,
+  sealAuthenticatedRelayResult,
+  verifyAuthorizedSenderKeyring,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import {
+  DIRECT_PAIR_CODE_ATTEMPTS,
+  DIRECT_PAIR_CODE_TTL_MS,
+  DIRECT_KEYRING_PATH,
+  DIRECT_PAIR_HELLO_PATH,
+  canonicalDirectPairCode,
+  formatDirectPairInvite,
+  generateDirectPairCode,
+  parseDirectPairHello,
+  parseDirectPairInvite,
+} from '../../../packages/types/src/direct-pair'
+import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
+import {
+  DirectPairError,
+  openDirectMachineSession,
+  pairDirectMachine,
+} from '../shell/src/pi-device/direct-client'
+import {
+  approveDirectSession,
+  directKeyringSessions,
+  readDirectKeyring,
+  revokeDirectSessions,
+} from '../shell/src/pi-device/direct-keyring'
+import {
+  createDirectListenerHandler,
+  directListenAddresses,
+  isLanAddress,
+  isTailscaleAddress,
+} from '../shell/src/pi-device/direct-listener'
+import {
+  createDirectPairing,
+  DIRECT_PAIR_ATTEMPTS_PER_NETWORK,
+  peerNetwork,
+} from '../shell/src/pi-device/direct-pairing'
+import { startDirectService } from '../shell/src/cli/direct'
+import {
+  readApprovedRelaySessions,
+  readDirectPairRequest,
+  requestDirectPairCode,
+  requestRelayRevocation,
+  takeDirectPairCode,
+} from '../shell/src/cli/state'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+
+const cleanups: Array<() => void> = []
+/** These tests dial loopback, which a real invite may never name. */
+const loopback = (address: string) => address.startsWith('127.0.0.1:')
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+/** The Pi host's relay routes, as the packaged host answers them. */
+async function startStandInHost(
+  seed: Buffer,
+  identity: ReturnType<typeof derivePiDeviceIdentity>,
+  pairing: ReturnType<typeof deriveLocalPiDevicePairing>
+) {
+  const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const encryption = await relayEncryptionKeyPairFromPrivateKey(
+    identity.relaySecrets.encryptionPrivateKey
+  )
+  const pinned = {
+    primaryDeviceId: pairing.relay.primaryDeviceId,
+    keyId: signing.keyId,
+    publicKey: signing.publicKey,
+  }
+  const replay = new InMemoryRelayReplayStore()
+  let keyring: AuthorizedSenderKeyring | undefined
+  const runs: string[] = []
+  const answer = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url)
+      const text = await request.text()
+      if (pathname === '/v1/relay/keyring' && request.method === 'PUT') {
+        try {
+          keyring = await verifyAuthorizedSenderKeyring({
+            keyring: JSON.parse(text),
+            pinned,
+            workspaceId: pairing.controlPlaneWorkspaceId,
+            minimumRevision: keyring?.revision ?? 1,
+          })
+          return answer(200, { revision: keyring.revision })
+        } catch (error) {
+          if (error instanceof AuthenticatedRelayError) return answer(400, { code: error.code })
+          throw error
+        }
+      }
+      if (pathname === '/v1/relay/envelopes' && request.method === 'POST') {
+        if (!keyring) return answer(400, { code: 'RELAY_KEYRING_INVALID' })
+        let opened
+        try {
+          opened = await openAuthenticatedRelayCommand({
+            envelope: JSON.parse(text),
+            recipient: encryption,
+            deviceId: pairing.runtimeNodeRefId,
+            workspaceId: pairing.controlPlaneWorkspaceId,
+            keyring,
+            replay,
+          })
+        } catch (error) {
+          if (!(error instanceof AuthenticatedRelayError)) throw error
+          return answer(401, { code: error.code })
+        }
+        const command = DeviceRelayRequestSchema.parse(
+          JSON.parse(new TextDecoder().decode(opened.plaintext))
+        )
+        runs.push(`${command.method} ${command.path}`)
+        const result = await sealAuthenticatedRelayResult({
+          command: opened.header,
+          payloadType: 'device_response',
+          payloadSchemaVersion: 1,
+          plaintext: new TextEncoder().encode(
+            JSON.stringify({ status: 200, body: { ran: command.path } })
+          ),
+          device: {
+            keyId: signing.keyId,
+            principalId: pairing.relay.principalId,
+            privateKey: signing.privateKey,
+          },
+          issuedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+        })
+        return answer(200, result)
+      }
+      return answer(404, { code: 'NOT_FOUND' })
+    },
+  })
+  cleanups.push(() => void server.stop(true))
+  return { origin: `http://127.0.0.1:${server.port}`, runs, keyring: () => keyring, seed }
+}
+
+async function machine(options: { now?: () => number } = {}) {
+  const seed = Buffer.alloc(32, 11)
+  const identity = derivePiDeviceIdentity(seed)
+  const pairing = deriveLocalPiDevicePairing(seed, identity)
+  const dir = mkdtempSync(join(tmpdir(), 'adea-direct-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const keyringInput = { pairing, identity, statePath: join(dir, 'direct-keyring.json') }
+  const host = await startStandInHost(seed, identity, pairing)
+  // Keyring changes run one at a time, and forwards wait for them.
+  let chain: Promise<unknown> = Promise.resolve()
+  const queue = <T>(step: () => Promise<T>): Promise<T> => {
+    const next = chain.then(step)
+    chain = next.catch(() => undefined)
+    return next
+  }
+  const log: string[] = []
+  const state = createDirectPairing({
+    responder: () => ({
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      primaryDeviceId: pairing.relay.primaryDeviceId,
+      primarySigningPublicKey: pairing.relay.primarySigningPublicKey,
+    }),
+    approve: (hello) => queue(() => approveDirectSession(keyringInput, hello)),
+    log: (line) => log.push(line),
+    ...(options.now ? { now: options.now } : {}),
+  })
+  const handler = createDirectListenerHandler({
+    pairing: state,
+    host: () => ({ hostOrigin: host.origin, ready: () => true, recheck: () => undefined }),
+    keyring: () => readDirectKeyring(keyringInput),
+    barrier: () => chain,
+  })
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: (request, srv) => handler(request, srv.requestIP(request)?.address ?? 'unknown'),
+  })
+  cleanups.push(() => void server.stop(true))
+  return {
+    pairing,
+    keyringInput,
+    host,
+    state,
+    log,
+    queue,
+    address: `127.0.0.1:${server.port}`,
+  }
+}
+
+describe('direct pairing codes', () => {
+  test('are ten Crockford symbols, typed in any case and with I, L and O read as digits', () => {
+    const code = generateDirectPairCode(() => Uint8Array.from([0, 1, 2, 31, 32, 255, 8, 9, 10, 11]))
+    expect(code).toBe('012Z0-Z89AB')
+    expect(new TextDecoder().decode(canonicalDirectPairCode(' 0123z 0z89a ')!)).toBe('0123Z0Z89A')
+    expect(new TextDecoder().decode(canonicalDirectPairCode('OI23Z-OZ89A')!)).toBe('0123Z0Z89A')
+    expect(canonicalDirectPairCode('0123Z-0Z89')).toBeNull()
+    expect(canonicalDirectPairCode('0123U-0Z89A')).toBeNull()
+  })
+
+  test('travel with their addresses in an invite, and nothing malformed parses', () => {
+    const invite = { code: 'ABCDE-FGHJK', addresses: ['100.101.1.2:3290', '192.168.1.4:3290'] }
+    expect(parseDirectPairInvite(formatDirectPairInvite(invite))).toEqual(invite)
+    expect(parseDirectPairInvite('adea-pair:ABCDE-FGHJK@evil host:1')).toBeNull()
+    expect(parseDirectPairInvite('adea-pair:ABCDE@100.1.1.1:3290')).toBeNull()
+    expect(parseDirectPairInvite('adea-pair:ABCDE-FGHJK@100.1.1.1:99999')).toBeNull()
+  })
+})
+
+describe('listen scope', () => {
+  const v4 = (address: string) => ({ address, family: 'IPv4', internal: false })
+  const interfaces = {
+    lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    docker0: [v4('172.17.0.1')],
+    en0: [v4('192.168.1.20')],
+    eth1: [v4('203.0.113.7')],
+    tailscale0: [v4('100.88.1.2')],
+  } as unknown as Parameters<typeof directListenAddresses>[1]
+
+  test('binds the Tailscale address by default, the LAN one when asked, and all only by name', () => {
+    expect(directListenAddresses('tailscale', interfaces)).toEqual({
+      hostname: '100.88.1.2',
+      advertised: ['100.88.1.2'],
+      exposesPublic: false,
+    })
+    // A container bridge sorts first but is never the LAN.
+    expect(directListenAddresses('lan', interfaces).hostname).toBe('192.168.1.20')
+    // All binds everything, invites with LAN and Tailscale addresses only (no container
+    // bridge), and says so.
+    expect(directListenAddresses('all', interfaces)).toEqual({
+      hostname: '0.0.0.0',
+      advertised: ['192.168.1.20', '100.88.1.2'],
+      exposesPublic: true,
+    })
+  })
+
+  test('on macOS the address must be one the tailscale command reports', () => {
+    // Tailscale and Cloudflare WARP both use utun interfaces and 100.64.0.0/10 addresses.
+    const mac = {
+      en0: [v4('192.168.1.20')],
+      utun3: [v4('100.96.0.7')],
+      utun5: [v4('100.88.1.2')],
+    } as unknown as typeof interfaces
+    expect(directListenAddresses('tailscale', mac, ['100.88.1.2']).hostname).toBe('100.88.1.2')
+    expect(() => directListenAddresses('tailscale', mac)).toThrow(/could not confirm/)
+    expect(directListenAddresses('all', mac, ['100.88.1.2']).advertised).toEqual([
+      '192.168.1.20',
+      '100.88.1.2',
+    ])
+  })
+
+  test('takes 100.64.0.0/10 only on Tailscale’s own interface, and never guesses between two', () => {
+    // Carrier-grade NAT hands out the same range on an ordinary interface.
+    const cgnat = { eth0: [v4('100.70.3.4')] } as unknown as typeof interfaces
+    expect(() => directListenAddresses('tailscale', cgnat)).toThrow(/no Tailscale address/)
+    const two = {
+      utun3: [v4('100.70.3.4')],
+      utun4: [v4('100.80.1.1')],
+    } as unknown as typeof interfaces
+    expect(() => directListenAddresses('tailscale', two, ['100.70.3.4', '100.80.1.1'])).toThrow(
+      /more than one/
+    )
+  })
+
+  test('refuses a scope this machine has no address for', () => {
+    expect(() => directListenAddresses('tailscale', { lo: interfaces!.lo! })).toThrow(/Tailscale/)
+    expect(isTailscaleAddress('100.63.0.1')).toBe(false)
+    expect(isTailscaleAddress('100.127.255.255')).toBe(true)
+    expect(isLanAddress('172.32.0.1')).toBe(false)
+    expect(isLanAddress('172.31.0.1')).toBe(true)
+  })
+})
+
+describe('direct pairing on loopback', () => {
+  test('pairs with the code, then runs sealed commands through the listener', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Test Mac',
+    })
+    expect(paired.record.workspaceId).toBe(m.pairing.controlPlaneWorkspaceId)
+    expect(paired.machineFingerprint).toBe(
+      await piRelayKeyFingerprint(m.pairing.relay.primarySigningPublicKey)
+    )
+    const sessions = await directKeyringSessions(
+      m.keyringInput,
+      await readDirectKeyring(m.keyringInput)
+    )
+    expect(sessions.map((session) => session.fingerprint)).toEqual([paired.sessionFingerprint])
+
+    const session = await openDirectMachineSession(paired.record)
+    const answer = await session.call({ method: 'GET', path: '/v1/health' })
+    expect(answer.status).toBe(200)
+    expect(answer.body).toEqual({ ran: '/v1/health' })
+    expect(m.host.runs).toEqual(['GET /v1/health'])
+    expect(m.log.join('\n')).not.toContain(code)
+  })
+
+  test('a used code pairs nothing more', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    await pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'First',
+    })
+    const again = pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Second',
+    })
+    await expect(again).rejects.toMatchObject({
+      code: 'DIRECT_PAIR_REFUSED',
+      detail: 'DIRECT_PAIR_CLOSED',
+    })
+  })
+
+  test('a wrong code fails on the client before it confirms, and burns the code after five runs', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    const wrong = code.startsWith('A') ? 'BBBBB-BBBBB' : 'AAAAA-AAAAA'
+    const guess = () =>
+      pairDirectMachine({ dialable: loopback, addresses: [m.address], code: wrong, label: 'Guess' })
+    for (let attempt = 1; attempt <= DIRECT_PAIR_ATTEMPTS_PER_NETWORK; attempt += 1) {
+      const result = guess()
+      await expect(result).rejects.toBeInstanceOf(DirectPairError)
+      await expect(result).rejects.toMatchObject({ code: 'DIRECT_PAIR_WRONG_CODE' })
+    }
+    // One network cannot spend the rest of the code's attempts.
+    await expect(guess()).rejects.toMatchObject({ detail: 'DIRECT_PAIR_ATTEMPTS_USED' })
+    expect(m.state.open()).toBe(true)
+    // Bad shares from other networks spend the rest, and the code burns.
+    const key = async () => (await generateRelaySigningKeyPair('session')).publicKey
+    const peers = ['10.0.1.5', '10.0.2.5', '10.0.3.5']
+    expect(peers.length).toBe(DIRECT_PAIR_CODE_ATTEMPTS - DIRECT_PAIR_ATTEMPTS_PER_NETWORK)
+    for (const peer of peers) {
+      const hello = m.state.hello(
+        {
+          nonce: 'A'.repeat(43),
+          label: 'Guess',
+          signingPublicKey: await key(),
+          encryptionPublicKey: await key(),
+        },
+        peer
+      )
+      const { runId } = hello.body as { runId: string }
+      expect(m.state.share({ runId, share: 'A'.repeat(43) }, peer).status).toBe(400)
+    }
+    expect(m.state.open()).toBe(false)
+    // Even the right code no longer pairs.
+    const right = pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Late',
+    })
+    await expect(right).rejects.toMatchObject({ detail: 'DIRECT_PAIR_CLOSED' })
+    expect(
+      await directKeyringSessions(m.keyringInput, await readDirectKeyring(m.keyringInput))
+    ).toEqual([])
+    expect(m.log.some((line) => line.includes('burned'))).toBe(true)
+  })
+
+  test('a listener that swaps the machine key cannot finish a run, even with the code', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    const other = await generateRelaySigningKeyPair('device')
+    // An on-path party rewrites the welcome to its own key: CI then differs on the two sides.
+    const tampering: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await fetch(input, init)
+      if (!String(input).endsWith(DIRECT_PAIR_HELLO_PATH)) return response
+      const body = (await response.json()) as Record<string, unknown>
+      return new Response(JSON.stringify({ ...body, primarySigningPublicKey: other.publicKey }), {
+        status: response.status,
+      })
+    }) as typeof fetch
+    const result = pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Victim',
+      fetchImpl: tampering,
+    })
+    await expect(result).rejects.toMatchObject({ code: 'DIRECT_PAIR_WRONG_CODE' })
+    expect(
+      await directKeyringSessions(m.keyringInput, await readDirectKeyring(m.keyringInput))
+    ).toEqual([])
+  })
+
+  test('the code expires', async () => {
+    let at = 1_000_000
+    const m = await machine({ now: () => at })
+    const { code } = m.state.issueCode()
+    at += DIRECT_PAIR_CODE_TTL_MS
+    const late = pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Late',
+    })
+    await expect(late).rejects.toMatchObject({ detail: 'DIRECT_PAIR_CLOSED' })
+  })
+
+  test('revoking a session refuses its next command, and the client learns it is revoked', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Laptop',
+    })
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.call({ method: 'GET', path: '/v1/a' })).status).toBe(200)
+
+    const { revoked } = await m.queue(() =>
+      revokeDirectSessions(m.keyringInput, new Set([paired.sessionFingerprint]))
+    )
+    expect(revoked).toEqual([paired.sessionFingerprint])
+    // A fresh client (its keyring cache empty) learns from the signed keyring that it is revoked.
+    const fresh = await openDirectMachineSession(paired.record)
+    await expect(fresh.call({ method: 'GET', path: '/v1/b' })).rejects.toMatchObject({
+      code: 'DIRECT_PAIR_KEYRING_INVALID',
+    })
+    // The old one, still holding its cached keyring, is refused by the host.
+    await expect(session.call({ method: 'GET', path: '/v1/c' })).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(m.host.runs).toEqual(['GET /v1/a'])
+    // A revoked key is never listed again.
+    await expect(approveDirectSession(m.keyringInput, paired.record as never)).rejects.toThrow()
+  })
+
+  test('keeps this machine’s own loopback keys in every revision', async () => {
+    const m = await machine()
+    const first = await readDirectKeyring(m.keyringInput)
+    expect(first.revision).toBe(3)
+    expect(first.entries).toHaveLength(2)
+    const { code } = m.state.issueCode()
+    await pairDirectMachine({
+      dialable: loopback,
+      addresses: [m.address],
+      code,
+      label: 'Laptop',
+    })
+    const after = await readDirectKeyring(m.keyringInput)
+    expect(after.revision).toBe(4)
+    expect(after.entries.slice(0, 2).map((entry) => entry.senderKeyId)).toEqual(
+      first.entries.map((entry) => entry.senderKeyId)
+    )
+  })
+
+  test('only the five routes answer, bodies are capped, and pairing is closed without a code', async () => {
+    const m = await machine()
+    const at = (path: string, init?: RequestInit) => fetch(`http://${m.address}${path}`, init)
+    expect((await at('/v1/dev/ops', { method: 'POST', body: '{}' })).status).toBe(404)
+    expect((await at('/v1/relay/keyring', { method: 'PUT', body: '{}' })).status).toBe(405)
+    expect((await at(DIRECT_PAIR_HELLO_PATH, { method: 'POST', body: '{}' })).status).toBe(404)
+    m.state.issueCode()
+    const big = await at(DIRECT_PAIR_HELLO_PATH, { method: 'POST', body: 'x'.repeat(5_000) })
+    expect(big.status).toBe(413)
+    expect((await at(DIRECT_PAIR_HELLO_PATH, { method: 'POST', body: '{"nonce":1}' })).status).toBe(
+      400
+    )
+  })
+})
+
+describe('adea serve --listen', () => {
+  async function service(local = true) {
+    const seed = Buffer.alloc(32, 13)
+    const identity = derivePiDeviceIdentity(seed)
+    const derived = deriveLocalPiDevicePairing(seed, identity)
+    const pairing = local
+      ? derived
+      : { ...derived, assertionIssuer: 'https://runtime-nodes.adea.invalid/rnr_X' }
+    const standIn = await startStandInHost(seed, identity, derived)
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-direct-serve-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const log: string[] = []
+    const started = startDirectService({
+      dataDir,
+      scope: 'tailscale',
+      host: () => ({
+        workspaceId: pairing.controlPlaneWorkspaceId,
+        hostOrigin: standIn.origin,
+        pairing,
+        identity,
+        ready: () => true,
+        recheck: () => undefined,
+      }),
+      log: (line) => log.push(line),
+      // Loopback in place of the Tailscale address.
+      start: (options) => {
+        const handler = createDirectListenerHandler(options)
+        const server = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch: (request, srv) => handler(request, srv.requestIP(request)?.address ?? 'unknown'),
+        })
+        cleanups.push(() => void server.stop(true))
+        return {
+          hostname: '127.0.0.1',
+          port: server.port!,
+          advertised: [`127.0.0.1:${server.port}`],
+          stop: () => void server.stop(true),
+        }
+      },
+      setTimer: () => undefined,
+      clearTimer: () => undefined,
+    })
+    cleanups.push(() => started.stop())
+    return { dataDir, log, started, standIn }
+  }
+
+  test('issues a code for adea pair, pairs, lists the session and revokes it', async () => {
+    const { dataDir, log, started, standIn } = await service()
+    expect(log[0]).toContain('listening for direct pairing on 127.0.0.1:')
+    const requestId = requestDirectPairCode(dataDir)
+    await started.poll()
+    const issued = takeDirectPairCode(dataDir, requestId)!
+    expect(issued.routes).toEqual([...started.routes])
+    expect(log.join('\n')).not.toContain(issued.code)
+
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.routes,
+      code: issued.code,
+      label: 'Laptop',
+    })
+    await started.poll()
+    expect(readApprovedRelaySessions(dataDir)).toMatchObject([
+      { fingerprint: paired.sessionFingerprint, kind: 'session', access: 'commands' },
+    ])
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.call({ method: 'GET', path: '/v1/x' })).status).toBe(200)
+
+    expect(requestRelayRevocation(dataDir, paired.sessionFingerprint)).toBe(true)
+    await started.poll()
+    expect(readApprovedRelaySessions(dataDir)[0]?.revokedAt).toBeString()
+    await expect(session.call({ method: 'GET', path: '/v1/y' })).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(standIn.runs).toEqual(['GET /v1/x'])
+  })
+
+  test('pairs nothing while the machine is signed in to a workspace', async () => {
+    const { dataDir, log, started } = await service(false)
+    const requestId = requestDirectPairCode(dataDir)
+    await started.poll()
+    expect(takeDirectPairCode(dataDir, requestId)).toBeUndefined()
+    expect(log.at(-1)).toContain('without an account')
+    const at = await fetch(`http://${started.routes[0]}/v1/relay/envelopes`, {
+      method: 'POST',
+      body: '{}',
+    })
+    expect(at.status).toBe(503)
+  })
+})
+
+describe('hardening', () => {
+  test('a key has one spelling: set trailing bits are refused', async () => {
+    const key = (await generateRelaySigningKeyPair('session')).publicKey
+    const other = (await generateRelaySigningKeyPair('session')).publicKey
+    const hello = {
+      nonce: 'A'.repeat(42) + 'A',
+      label: 'Mac',
+      signingPublicKey: key,
+      encryptionPublicKey: other,
+    }
+    expect(parseDirectPairHello(hello)).not.toBeNull()
+    const last = key.at(-1)!
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    // The final symbol of 32 bytes carries 2 data bits; any of its low 4 bits set is non-canonical.
+    const respelled = key.slice(0, -1) + alphabet[alphabet.indexOf(last) | 1]
+    expect(parseDirectPairHello({ ...hello, signingPublicKey: respelled })).toBeNull()
+  })
+
+  test('an invite may not point at this machine or a link-local address', async () => {
+    for (const address of [
+      '127.0.0.1:3290',
+      'localhost:3290',
+      '0.0.0.0:3290',
+      '169.254.1.1:3290',
+      '[::1]:3290',
+      // Spellings the URL parser turns into this machine or a link-local address.
+      '127.1:3290',
+      '0177.0.0.1:3290',
+      '2130706433:3290',
+      '0x7f000001:3290',
+      '0:3290',
+      '[0:0:0:0:0:0:0:1]:3290',
+      '[::0:1]:3290',
+      '[::ffff:7f00:1]:3290',
+      '[::ffff:127.0.0.1]:3290',
+      '0xa9fea9fe:3290',
+      '[fe80::1]:3290',
+      // Names are refused outright: an invite carries the addresses a listener advertised.
+      'nas.tail1234.ts.net:3290',
+    ])
+      expect(parseDirectPairInvite(`adea-pair:ABCDE-FGHJK@${address}`)).toBeNull()
+    await expect(
+      pairDirectMachine({ addresses: ['127.0.0.1:3290'], code: 'ABCDE-FGHJK', label: 'Mac' })
+    ).rejects.toMatchObject({ code: 'DIRECT_PAIR_ADDRESS_INVALID' })
+    for (const address of ['100.88.1.2:3290', '192.168.1.4:3290', '[fd7a:115c:a1e0::2]:3290'])
+      expect(parseDirectPairInvite(`adea-pair:ABCDE-FGHJK@${address}`)).not.toBeNull()
+  })
+
+  test('limits that one machine could dodge with more addresses key on its network', () => {
+    expect(peerNetwork('192.168.1.20')).toBe('192.168.1.0/24')
+    expect(peerNetwork('::ffff:192.168.1.77')).toBe('192.168.1.0/24')
+    expect(peerNetwork('fd7a:115c:a1e0::2')).toBe('fd7a:115c:a1e0:0::/64')
+    expect(peerNetwork('fd7a:115c:a1e0:0000:ffff::9')).toBe('fd7a:115c:a1e0:0::/64')
+    expect(peerNetwork('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2::/64')
+  })
+
+  test('carrier-grade NAT that Tailscale does not confirm counts as public', () => {
+    const v4 = (address: string) => ({ address, family: 'IPv4', internal: false })
+    const cellular = {
+      en0: [v4('192.168.1.20')],
+      pdp_ip0: [v4('100.72.9.9')],
+    } as unknown as Parameters<typeof directListenAddresses>[1]
+    expect(directListenAddresses('all', cellular, ['100.88.1.2'])).toEqual({
+      hostname: '0.0.0.0',
+      advertised: ['192.168.1.20'],
+      exposesPublic: true,
+    })
+  })
+
+  test('a request from a web page is refused before any route runs', async () => {
+    const m = await machine()
+    m.state.issueCode()
+    const handler = createDirectListenerHandler({
+      pairing: m.state,
+      host: () => ({ hostOrigin: m.host.origin, ready: () => true, recheck: () => undefined }),
+      keyring: () => readDirectKeyring(m.keyringInput),
+      barrier: async () => undefined,
+    })
+    for (const path of [DIRECT_PAIR_HELLO_PATH, DIRECT_KEYRING_PATH]) {
+      const answer = await handler(
+        new Request(`http://x${path}`, {
+          method: path === DIRECT_KEYRING_PATH ? 'GET' : 'POST',
+          headers: { origin: 'http://rebound.example' },
+          body: path === DIRECT_KEYRING_PATH ? undefined : '{}',
+        }),
+        '192.168.1.9'
+      )
+      expect(answer.status).toBe(403)
+    }
+  })
+
+  test('peers that stall their uploads cannot starve other addresses', async () => {
+    const m = await machine()
+    m.state.issueCode()
+    const handler = createDirectListenerHandler({
+      pairing: m.state,
+      host: () => ({ hostOrigin: m.host.origin, ready: () => true, recheck: () => undefined }),
+      keyring: () => readDirectKeyring(m.keyringInput),
+      barrier: async () => undefined,
+    })
+    // Each stalling request sends 1 MiB and then nothing.
+    const stalled: Array<ReadableStreamDefaultController<Uint8Array>> = []
+    const stall = (address: string) =>
+      handler(
+        new Request('http://x/v1/relay/envelopes', {
+          method: 'POST',
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(1024 * 1024))
+              stalled.push(controller)
+            },
+          }),
+          // @ts-expect-error Bun needs duplex for a streamed body.
+          duplex: 'half',
+        }),
+        address
+      )
+    const held = ['a', 'a', 'a', 'a', 'b', 'b', 'b', 'b'].map(stall)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // A small envelope and a hello from a third address are still read at once.
+    const envelope = await handler(
+      new Request('http://x/v1/relay/envelopes', { method: 'POST', body: '{}' }),
+      'c'
+    )
+    expect(envelope.status).not.toBe(413)
+    expect(envelope.status).not.toBe(503)
+    const hello = await handler(
+      new Request(`http://x${DIRECT_PAIR_HELLO_PATH}`, { method: 'POST', body: '{"nonce":1}' }),
+      'c'
+    )
+    expect(hello.status).toBe(400)
+    // The stalled uploads are dropped once they go quiet, not answered as too large.
+    const answers = await Promise.all(held)
+    for (const answer of answers) expect([400, 503]).toContain(answer.status)
+    for (const controller of stalled) {
+      try {
+        controller.close()
+      } catch {
+        // the listener already cancelled this upload
+      }
+    }
+  }, 10_000)
+
+  test('hellos alone cannot hold every run slot: the oldest gives way, one per address', async () => {
+    const m = await machine()
+    m.state.issueCode()
+    const key = async () => (await generateRelaySigningKeyPair('session')).publicKey
+    const hello = async () => ({
+      nonce: 'A'.repeat(43),
+      label: 'Mac',
+      signingPublicKey: await key(),
+      encryptionPublicKey: await key(),
+    })
+    const ids: string[] = []
+    for (const peer of ['a', 'b', 'c', 'd', 'e']) {
+      const answer = m.state.hello(await hello(), peer)
+      expect(answer.status).toBe(200)
+      ids.push((answer.body as { runId: string }).runId)
+    }
+    // The first run was evicted for the fifth; the rest still share.
+    expect(m.state.share({ runId: ids[0], share: 'A'.repeat(43) }, 'a').status).toBe(404)
+    // A run belongs to the address that started it.
+    expect(m.state.share({ runId: ids[1], share: 'A'.repeat(43) }, 'z').status).toBe(404)
+    // A second hello from one address replaces its waiting run.
+    m.state.hello(await hello(), 'b')
+    expect(m.state.share({ runId: ids[1], share: 'A'.repeat(43) }, 'b').status).toBe(404)
+  })
+
+  test('nothing is forwarded while the host holds a newer keyring than the file', async () => {
+    const m = await machine()
+    const refusedAt: number[] = []
+    let forwarded = 0
+    const handler = createDirectListenerHandler({
+      pairing: m.state,
+      host: () => ({
+        hostOrigin: 'http://127.0.0.1:9',
+        ready: () => true,
+        recheck: () => undefined,
+      }),
+      keyring: () => readDirectKeyring(m.keyringInput),
+      barrier: async () => undefined,
+      onKeyringRefused: (revision) => refusedAt.push(revision),
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/v1/relay/keyring'))
+          return new Response('{"code":"RELAY_KEYRING_STALE"}', { status: 400 })
+        forwarded += 1
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch,
+    })
+    const answer = await handler(
+      new Request('http://x/v1/relay/envelopes', { method: 'POST', body: '{}' }),
+      'peer'
+    )
+    expect(answer.status).toBe(503)
+    expect(forwarded).toBe(0)
+    expect(refusedAt).toEqual([3])
+  })
+
+  test('a deleted or rolled-back keyring file is refused, not signed again from the start', async () => {
+    const m = await machine()
+    const { code } = m.state.issueCode()
+    await pairDirectMachine({ dialable: loopback, addresses: [m.address], code, label: 'Mac' })
+    const before = await readDirectKeyring(m.keyringInput)
+    rmSync(m.keyringInput.statePath)
+    await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')
+    writeFileSync(m.keyringInput.statePath, JSON.stringify({ ...before, revision: 3 }))
+    await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')
+  })
+
+  test('a pair request adea pair gave up on issues no code', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-direct-req-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const id = requestDirectPairCode(dir, () => 1_000)
+    expect(readDirectPairRequest(dir, 15_000, () => 2_000)).toBe(id)
+    expect(readDirectPairRequest(dir, 15_000, () => 20_000)).toBeUndefined()
+  })
+})

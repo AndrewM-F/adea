@@ -159,6 +159,8 @@ export type CliServeStatus = Readonly<{
    * `controlPlaneWorkspaceId`), which names its store; null before a host started.
    */
   hostWorkspaceId?: string | null
+  /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
+  listening?: readonly string[]
   startedAt: string
   updatedAt: string
 }>
@@ -184,6 +186,10 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,
     hostPort: value.hostPort,
     hostWorkspaceId: typeof value.hostWorkspaceId === 'string' ? value.hostWorkspaceId : null,
+    ...(Array.isArray(value.listening) &&
+    value.listening.every((route: unknown) => typeof route === 'string')
+      ? { listening: value.listening }
+      : {}),
     startedAt: value.startedAt,
     updatedAt: value.updatedAt,
   }
@@ -459,4 +465,97 @@ export function requestRelayRevocation(dataDir: string, fingerprint: string): bo
   )
   writeJson(relayRevocationsPath(dataDir), { revoke })
   return true
+}
+
+function directPairRequestPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'direct-pair-request.json')
+}
+
+function directPairCodePath(dataDir: string): string {
+  return join(dataDir, 'cli', 'direct-pair-code.json')
+}
+
+/** `adea pair` asks the running serve for a new pairing code under this id. */
+export function requestDirectPairCode(dataDir: string, now: () => number = Date.now): string {
+  const requestId = randomBytes(12).toString('base64url')
+  rmSync(directPairCodePath(dataDir), { force: true })
+  writeJson(directPairRequestPath(dataDir), { requestId, requestedAt: now() })
+  return requestId
+}
+
+/** `adea pair` gave up: its request is withdrawn, and any code issued for it removed. */
+export function withdrawDirectPairRequest(dataDir: string, requestId: string): void {
+  const value = readJson(directPairRequestPath(dataDir)) as { requestId?: unknown } | undefined
+  if (value?.requestId === requestId) rmSync(directPairRequestPath(dataDir), { force: true })
+  const code = readJson(directPairCodePath(dataDir)) as { requestId?: unknown } | undefined
+  if (code?.requestId === requestId) rmSync(directPairCodePath(dataDir), { force: true })
+}
+
+/** The pending request's id, when it was made within `freshMs`. */
+export function readDirectPairRequest(
+  dataDir: string,
+  freshMs = Number.POSITIVE_INFINITY,
+  now: () => number = Date.now
+): string | undefined {
+  const value = readJson(directPairRequestPath(dataDir)) as
+    | { requestId?: unknown; requestedAt?: unknown }
+    | undefined
+  return typeof value?.requestId === 'string' &&
+    /^[A-Za-z0-9_-]{16}$/.test(value.requestId) &&
+    typeof value.requestedAt === 'number' &&
+    now() - value.requestedAt <= freshMs
+    ? value.requestId
+    : undefined
+}
+
+/** A code serve issued, for `adea pair` to show once. Owner-only, and removed once shown. */
+export type DirectPairCodeFile = Readonly<{
+  requestId: string
+  code: string
+  expiresAt: string
+  routes: readonly string[]
+}>
+
+export function writeDirectPairCode(
+  dataDir: string,
+  file: DirectPairCodeFile,
+  now: () => number = Date.now
+): void {
+  writeJson(directPairCodePath(dataDir), { ...file, issuedAt: now() })
+}
+
+/** Removes a code file nobody took within `afterMs`, so a live code does not wait on disk. */
+export function removeStaleDirectPairCode(
+  dataDir: string,
+  afterMs: number,
+  now: () => number = Date.now
+): void {
+  const value = readJson(directPairCodePath(dataDir)) as { issuedAt?: unknown } | undefined
+  if (value === undefined) return
+  if (typeof value.issuedAt !== 'number' || now() - value.issuedAt > afterMs)
+    rmSync(directPairCodePath(dataDir), { force: true })
+}
+
+/** Reads the code issued for `requestId` and removes the file, so the code is on disk briefly. */
+export function takeDirectPairCode(
+  dataDir: string,
+  requestId: string
+): DirectPairCodeFile | undefined {
+  const value = readJson(directPairCodePath(dataDir)) as Partial<DirectPairCodeFile> | undefined
+  if (
+    value?.requestId !== requestId ||
+    typeof value.code !== 'string' ||
+    typeof value.expiresAt !== 'string' ||
+    !Array.isArray(value.routes) ||
+    !value.routes.every((route) => typeof route === 'string')
+  )
+    return undefined
+  rmSync(directPairCodePath(dataDir), { force: true })
+  rmSync(directPairRequestPath(dataDir), { force: true })
+  return {
+    requestId,
+    code: value.code,
+    expiresAt: value.expiresAt,
+    routes: value.routes,
+  }
 }

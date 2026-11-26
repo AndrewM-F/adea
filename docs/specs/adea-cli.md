@@ -37,6 +37,8 @@ digest. The CLI never edits or forks it.
 | `adea workspace list`                      | Lists the workspaces the account belongs to (`GET /api/workspaces`).            |
 | `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.     |
 | `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                           |
+| `adea serve --listen[=lan\|all]`           | Also accepts direct pairing with no account (see "Direct pairing").             |
+| `adea pair`                                | Shows a one-time code a running `adea serve --listen` issued.                   |
 | `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.   |
 | `adea run "<prompt>" [--model <sel>]`      | Local check: runs one turn on this machine's Pi agent (see "Local turn check"). |
 | `adea sync use <dir>\|off`                 | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").     |
@@ -125,9 +127,10 @@ unit uses the same store.
 
 ## Bind policy and remote access
 
-- `adea serve` opens no listener of its own. The Pi host binds `127.0.0.1` only
-  (`CONTROL_PLANE_BIND_HOST`, set by `piHostEnvironment`), on port 3210 unless `--port` says
-  otherwise. Nothing binds beyond loopback, and no flag widens it.
+- Without `--listen`, `adea serve` opens no listener of its own. The Pi host binds `127.0.0.1`
+  only (`CONTROL_PLANE_BIND_HOST`, set by `piHostEnvironment`), on port 3210 unless `--port` says
+  otherwise. Nothing binds beyond loopback. `--listen` is the one exception, and it never widens
+  the Pi host: see "Direct pairing".
 - The desktop shell's loopback trust (launch bootstrap, `/__adea/*` channel) is not served at all,
   so no loopback-only trust can reach a non-loopback origin.
 - Browsers and phones reach the machine only through the relay. Pairing is the existing
@@ -149,6 +152,79 @@ unit uses the same store.
   content. Revocations and approvals run one at a time, so revisions never race. A refused
   publication stays requested and is retried. Without a running serve nothing can sign the
   revision; the command says so and exits 1.
+
+## Direct pairing
+
+For a machine with no account, `adea serve --listen` lets the desktop app pair with it over the
+network, without Adea. Nothing changes without the flag, and the desktop app never starts a
+listener on its own.
+
+- Scope: `--listen` binds the 100.64.0.0/10 address that `tailscale ip -4` reports, or, when that
+  command is missing, the one on Tailscale's own interface (`tailscale0` or `Tailscale`). The same
+  range is also carrier-grade NAT, so an address in it that Tailscale does not confirm never
+  counts; on macOS, where Tailscale's interface is an unnamed `utunN`, serve stops when the command
+  cannot confirm it, and two candidates stop serve rather than being guessed between.
+  `--listen=lan` binds the first RFC 1918 address that is not a container bridge, VM network or
+  tunnel. `--listen=all` binds every interface; its invite lists only LAN and Tailscale addresses
+  (never container bridges), and serve warns when a public address is bound too. Port 3290, or a
+  free one when it is busy. Serve logs the bound routes at start and records them in `cli/serve-status.json`. A
+  scope with no address on the machine stops serve with exit 1.
+- It serves only the device-local pairing (`pi-device/local-pairing.ts`). While the machine is
+  signed in to a workspace, no code is issued (the pairing routes answer 404) and the relay routes
+  answer 503: that machine is reachable through the relay and keeps its keyring there. Direct
+  sessions are then not listed by `adea sessions` and cannot be revoked until it is signed out
+  again, when they work again.
+- Routes (`pi-device/direct-listener.ts`): `POST /v1/pair/hello`, `/v1/pair/share` and
+  `/v1/pair/confirm` while a code is live; `GET /v1/relay/keyring`, the signed keyring (public keys
+  only); and `POST /v1/relay/envelopes`, forwarded unchanged to the loopback Pi host, with the relay
+  client's size and time limits. Anything else is 404, a request carrying an `Origin` header (a
+  web page) is 403, and a `Host` other than an advertised address is 421, so DNS rebinding cannot
+  reach the routes. Pairing bodies are capped at 4 KiB and envelopes at the relay limit; every body
+  must finish within 10 seconds with no gap over 2 seconds. An envelope body must also keep up
+  64 KiB a second after its first second (up to its declared length). Envelope bodies being read
+  are capped at 2 MiB per network (a /24, or a /64 for IPv6) and 32 MiB in all, and a body over
+  those budgets is refused with 503 and `retry-after: 1`. 32 envelopes are forwarded at once, and
+  an envelope takes a forward slot only once its body is read. Each address may send 20 pairing
+  and 600 relay requests a minute and hold 4 requests open. The keyring read is
+  public: it shows the workspace and principal ids, and how many sessions are paired and when.
+- Code: `adea pair` asks the running serve for one through `cli/direct-pair-request.json`; serve
+  answers in `cli/direct-pair-code.json` (owner-only), which `adea pair` removes as it prints it.
+  The code is ten Crockford base32 symbols (50 bits), lives ten minutes, pairs one session, and
+  allows five runs: each run is one online guess. It never reaches serve's log, and the file is
+  removed after 20 seconds if `adea pair` did not take it; a request older than 15 seconds is
+  ignored. A new `adea pair` replaces the live code. Each address holds one waiting run, and when
+  all four slots are taken the oldest gives way, so hellos cannot lock the code's holder out. One
+  network (a /24, or a /64) may spend two of the five runs, so a stranger on the LAN cannot spend
+  them all; five bad shares from several networks do burn the code, which an attempt-limited PAKE
+  cannot avoid. The log names the address of each failed attempt.
+- Pairing (`packages/types/src/direct-pair.ts`) runs CPace (`packages/types/src/cpace.ts`,
+  draft-irtf-cfrg-cpace-21, ristretto255 and SHA-512, with the draft's key confirmation) keyed by
+  the code. The sid hashes both sides' fresh nonces. CI lists the protocol version, the session's
+  signing and encryption keys and label, and the machine's workspace, device id and primary key,
+  so nobody without the code can swap any of them. Adea checks the machine's tag before it sends
+  its own. Only after the machine checks Adea's tag does it burn the code and sign a keyring
+  revision listing the session (`pi-device/direct-keyring.ts`) as a session key of the machine's
+  own person. That is owner access: besides running work, it can answer the machine's approval
+  prompts, as the person's own desktop window can.
+- The direct keyring is the loopback keyring's two keys plus the paired sessions, signed by the
+  same primary key at revision 3 and up (`keyring-origin.ts`), kept at
+  `components/pi-relay/<workspace>.direct-keyring.json`, with the highest revision signed kept
+  beside it: a deleted or older file is refused, never signed again from revision 3. The listener
+  hands the keyring to the Pi host before forwarding, a forward that follows a revocation waits for
+  the revoking revision, and while the host holds a newer revision than the file nothing is
+  forwarded and serve logs it. The revision floor lives in the same data directory, so restoring
+  an older backup of that directory brings back the keys it held, revoked ones included. After a
+  restore, run `adea sessions` and revoke again any session that should stay gone.
+- `adea sessions` lists the paired sessions, and `adea sessions revoke <code>` revokes one within a
+  second: the entry stays in a new signed revision marked `revokedAt`, and the host refuses the
+  key's next envelope. Work the host already accepted runs to its end. A revoked key is never
+  listed again.
+- The desktop app dials only the addresses in the invite: IP literals in their usual spelling, never
+  loopback, link-local or host names.
+- The transport is plain HTTP. Every envelope is sealed and signed end to end, as through the
+  relay, and CPace is safe over an open channel. An observer on the path sees sizes and timing,
+  which is why the default is the Tailscale address, where WireGuard encrypts the path. Direct
+  sessions have no content key wraps yet, so they run work but do not read synced history.
 
 ## Background service
 

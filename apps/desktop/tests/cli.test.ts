@@ -100,12 +100,14 @@ import {
   SERVE_LOCK_STALE_MS,
   readApprovedRelaySessions,
   readCliConfig,
+  readDirectPairRequest,
   readRelayApprovals,
   readRelayRevocations,
   readServeStatus,
   requestRelayRevocation,
   writeApprovedRelaySessions,
   writeCliConfig,
+  writeDirectPairCode,
   writeRelayApprovals,
   writeServeStatus,
 } from '../shell/src/cli/state'
@@ -1442,6 +1444,77 @@ describe('adea commands', () => {
     expect(seen?.runtime).toBe(runtime)
     // Without --port, serve leaves the port to the Pi device, which skips a busy 3210.
     expect(seen?.port).toBeUndefined()
+  })
+
+  test('serve listens for direct pairing only with --listen, on Tailscale unless told otherwise', async () => {
+    const scopes: unknown[] = []
+    const terminal = io(scratch(), {
+      serve: (options) => {
+        scopes.push(options.listen)
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: async () => true,
+        }
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve'], terminal)).toBe(0)
+    expect(await runCli(['serve', '--listen'], terminal)).toBe(0)
+    expect(await runCli(['serve', '--listen=lan'], terminal)).toBe(0)
+    expect(await runCli(['serve', '--listen=all'], terminal)).toBe(0)
+    expect(scopes).toEqual([undefined, 'tailscale', 'lan', 'all'])
+    expect(await runCli(['serve', '--listen=wifi'], terminal)).toBe(2)
+    // A bare word after --listen is not its value: --listen takes one only inline.
+    expect(await runCli(['serve', '--listen', 'all'], terminal)).toBe(2)
+  })
+
+  test('serve that cannot bind its listen scope stops and says why', async () => {
+    const terminal = io(scratch(), {
+      serve: () => {
+        throw new Error(
+          'this machine has no Tailscale address: start Tailscale, or use --listen=lan'
+        )
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve', '--listen'], terminal)).toBe(1)
+    expect(terminal.stderr.at(-1)).toContain('no Tailscale address')
+  })
+
+  test('adea pair shows the code a listening serve issues, and removes it from disk', async () => {
+    const dataDir = scratch()
+    const idle = io(dataDir)
+    expect(await runCli(['pair'], idle)).toBe(1)
+    expect(idle.stderr.at(-1)).toContain('adea serve --listen')
+    const now = new Date().toISOString()
+    writeServeStatus(dataDir, {
+      pid: process.pid,
+      status: 'running',
+      workspaceId: null,
+      hostPort: 3210,
+      listening: ['100.88.1.2:3290'],
+      startedAt: now,
+      updatedAt: now,
+    })
+    // serve's poll round, standing in: it answers the request with a code.
+    const terminal = io(dataDir, {
+      sleep: async () => {
+        const requestId = readDirectPairRequest(dataDir)
+        if (requestId)
+          writeDirectPairCode(dataDir, {
+            requestId,
+            code: 'ABCDE-FGHJK',
+            expiresAt: now,
+            routes: ['100.88.1.2:3290'],
+          })
+      },
+    })
+    expect(await runCli(['pair'], terminal)).toBe(0)
+    expect(terminal.stdout[0]).toBe('Pairing code: ABCDE-FGHJK')
+    expect(terminal.stdout.at(-1)).toBe('adea-pair:ABCDE-FGHJK@100.88.1.2:3290')
+    expect(existsSync(join(dataDir, 'cli', 'direct-pair-code.json'))).toBe(false)
+    expect(existsSync(join(dataDir, 'cli', 'direct-pair-request.json'))).toBe(false)
   })
 })
 

@@ -85,7 +85,7 @@ function memoryStore(record: RelaySessionRecord): RelaySessionStore {
  * the device's own relay secret under their own labels. It is listed in the keyring this machine's
  * primary key signs, like a browser the person approved, and sends nothing but approvals.
  */
-async function localApprover(target: LocalHostTarget) {
+async function localApprover(target: Pick<LocalHostTarget, 'identity'>) {
   const root = Buffer.from(target.identity.relaySecrets.signingSeed, 'base64url')
   const derive = (label: string) =>
     Buffer.from(
@@ -102,7 +102,9 @@ async function localApprover(target: LocalHostTarget) {
  * they are ones the published keyring never signs, so the host never holds two different keyrings
  * at one revision and a published one is always the newer.
  */
-export async function signLocalKeyring(target: LocalHostTarget): Promise<
+export async function signLocalKeyring(
+  target: Pick<LocalHostTarget, 'pairing' | 'identity'>
+): Promise<
   Readonly<{
     keyring: AuthorizedSenderKeyring
     primary: Awaited<ReturnType<typeof relaySigningKeyPairFromSeed>>
