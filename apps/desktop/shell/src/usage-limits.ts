@@ -18,6 +18,11 @@
 // sign-in found here is never read just because it exists, and each provider can be turned off
 // again. Results (never credentials) are cached in memory and on disk so Home draws at once after a
 // restart.
+//
+// An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's: an
+// acceptance or certification run beside the real install) never touches the machine's real
+// sign-ins: not the Keychain, not another tool's files, not an environment key, and it never runs
+// another tool's sign-in. Only a key or cookie pasted into that profile is used.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -92,6 +97,11 @@ type UsageLimitsKeyStore = Readonly<{
 export type UsageLimitsInput = Readonly<{
   /** `<data>/usage`: the connect choices and the last results (no credentials). */
   stateDir: string
+  /**
+   * Whether the sign-ins other tools keep on this machine may be looked for and read (after
+   * Connect). False in an isolated profile: only keys pasted into this profile are used.
+   */
+  hostSignIns?: boolean
   home?: string
   platform?: NodeJS.Platform
   env?: Readonly<Record<string, string | undefined>>
@@ -500,6 +510,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const sqliteItem = input.sqliteItem ?? defaultSqliteItem
   const findCli = input.findCli ?? defaultFindCli
   const runCli = input.runCli ?? defaultRunCli
+  const hostSignIns = input.hostSignIns ?? true
   const statePath = join(input.stateDir, 'limits.json')
   const cachePath = join(input.stateDir, 'limits-cache.json')
   const cache = new Map<UsageLimitProvider, Cached>()
@@ -570,6 +581,9 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const usesKeychain = () => platform === 'darwin' && !existsSync(claudeFile())
 
   async function detected(provider: UsageLimitProvider): Promise<boolean> {
+    // An isolated profile looks only at what was pasted into it: no Keychain item, file or
+    // environment key of the real install is even checked for.
+    if (!hostSignIns) return storedKey(provider) !== undefined
     switch (provider) {
       case 'claude':
         return usesKeychain() ? keychainHas(CLAUDE_KEYCHAIN) : existsSync(claudeFile())
@@ -594,6 +608,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       if (key && !keys.includes(key)) keys.push(key)
     }
     add(storedKey('opencode'))
+    if (!hostSignIns) return keys
     add(env.OPENCODE_GO_API_KEY)
     add(env.OPENCODE_API_KEY)
     add(env.OPENCODE_ZEN_API_KEY)
@@ -643,6 +658,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   async function readClaude(): Promise<Reading> {
+    if (!hostSignIns) return { state: 'missing', message: missingText('claude'), windows: [] }
     const secret = usesKeychain()
       ? await keychainRead(CLAUDE_KEYCHAIN)
       : existsSync(claudeFile())
@@ -753,6 +769,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   async function readCodex(): Promise<Reading> {
+    if (!hostSignIns) return { state: 'missing', message: missingText('codex'), windows: [] }
     const auth = readJsonFile(codexAuth())
     const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
     const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
@@ -784,6 +801,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       const value = pasted.replace(/^WorkosCursorSessionToken=/, '').trim()
       cookie = value.includes('%3A%3A') || value.includes('::') ? value : sessionCookie(value)
     } else {
+      if (!hostSignIns) return { state: 'missing', message: missingText('cursor'), windows: [] }
       const token = sqliteItem(cursorDb(), 'cursorAuth/accessToken')?.trim()
       if (!token) return { state: 'missing', message: 'Sign in to Cursor', windows: [] }
       if (!token.includes('.'))
@@ -924,6 +942,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     provider: UsageLimitProvider,
     state: UsageLimitState
   ): { renew?: UsageLimitRenew } {
+    // Renewing runs the real install's own tool on its real sign-in: never from an isolated profile.
+    if (!hostSignIns) return {}
     if (!(provider in RENEWABLE) || (state !== 'expired' && state !== 'missing')) return {}
     if (!findCli(provider as RenewableProvider)) return {}
     // Claude Code renews an expired token by itself; anything else needs its browser sign-in.
@@ -932,6 +952,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function renew(provider: UsageLimitProvider) {
     if (!(provider in RENEWABLE)) throw new Error('no sign-in for provider')
+    if (!hostSignIns) throw new Error('isolated_profile')
     const cli = findCli(provider as RenewableProvider)
     if (!cli) throw new Error('cli_not_found')
     const fresh = async () => {
@@ -968,6 +989,12 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   function missingText(provider: UsageLimitProvider): string {
+    if (!hostSignIns)
+      return provider === 'cursor'
+        ? 'Paste a session cookie for this profile'
+        : provider === 'opencode'
+          ? 'Paste a key for this profile'
+          : 'Not read in this profile'
     return {
       claude: 'Sign in to Claude Code',
       codex: 'Sign in to Codex with ChatGPT',

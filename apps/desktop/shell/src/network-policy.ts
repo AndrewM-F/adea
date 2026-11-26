@@ -2,9 +2,15 @@
 // that no feature the person is using needs right now. Adea sends no telemetry, analytics or crash
 // reports at all (docs/privacy.md); this switch also stops the few background reads that remain:
 //
-// - the idle check for a newer Adea release (Settings › Updates still checks when asked),
-// - the npm registry read of each installed harness's newest version,
-// - the models.dev price catalog for Usage's online prices.
+// - the idle check for a newer Adea release (off unless opted in, see below; the version dialog
+//   still checks when the person opens it),
+// - the npm registry read of each installed harness's newest version (only when Settings ›
+//   Harnesses is open),
+// - the models.dev price catalog for Usage's online prices (only once they are turned on).
+//
+// Startup contacts nothing. The idle release check is opt-in: it runs only when
+// `ADEA_UPDATE_CHECK_WHEN_IDLE=1` or the managed policy says `{ "updateCheckWhenIdle": true }`, and
+// never while the switch below is on.
 //
 // It is on when `DO_NOT_TRACK=1`, when `ADEA_DISABLE_NONESSENTIAL_TRAFFIC=1`, or when the managed
 // policy file an administrator installs says `{ "nonessentialTraffic": false }`:
@@ -33,32 +39,47 @@ function managedPolicyPath(
   return '/etc/adea/policy.json'
 }
 
-/** Whether the managed policy turns non-essential traffic off. A missing or unreadable file does not. */
-function managedPolicyDisablesTraffic(
+type ManagedPolicy = Readonly<{ nonessentialTraffic?: unknown; updateCheckWhenIdle?: unknown }>
+
+/** The managed policy file's object, or an empty one when it is missing, unreadable or not JSON. */
+function managedPolicy(
   path: string,
   read: (path: string) => string = (file) => readFileSync(file, 'utf8')
-): boolean {
+): ManagedPolicy {
   try {
     const policy: unknown = JSON.parse(read(path))
-    return (
-      typeof policy === 'object' &&
-      policy !== null &&
-      (policy as { nonessentialTraffic?: unknown }).nonessentialTraffic === false
-    )
+    return typeof policy === 'object' && policy !== null ? (policy as ManagedPolicy) : {}
   } catch {
-    return false
+    return {}
   }
 }
 
+type PolicyInput = {
+  env?: Env
+  platform?: NodeJS.Platform
+  read?: (path: string) => string
+}
+
 /** True when Adea must make no non-essential network request. */
-export function nonessentialTrafficDisabled(
-  input: {
-    env?: Env
-    platform?: NodeJS.Platform
-    read?: (path: string) => string
-  } = {}
-): boolean {
+export function nonessentialTrafficDisabled(input: PolicyInput = {}): boolean {
   const env = input.env ?? process.env
   if (truthy(env.DO_NOT_TRACK) || truthy(env.ADEA_DISABLE_NONESSENTIAL_TRAFFIC)) return true
-  return managedPolicyDisablesTraffic(managedPolicyPath(input.platform, env), input.read)
+  return (
+    managedPolicy(managedPolicyPath(input.platform, env), input.read).nonessentialTraffic === false
+  )
+}
+
+/**
+ * True only when the person or an administrator opted in to the idle release check
+ * (`ADEA_UPDATE_CHECK_WHEN_IDLE=1`, or `{ "updateCheckWhenIdle": true }` in the managed policy),
+ * and non-essential traffic is not off. Without it, starting Adea asks the release feed nothing:
+ * the version dialog checks when it is opened.
+ */
+export function idleUpdateCheckAllowed(input: PolicyInput = {}): boolean {
+  if (nonessentialTrafficDisabled(input)) return false
+  const env = input.env ?? process.env
+  if (truthy(env.ADEA_UPDATE_CHECK_WHEN_IDLE)) return true
+  return (
+    managedPolicy(managedPolicyPath(input.platform, env), input.read).updateCheckWhenIdle === true
+  )
 }

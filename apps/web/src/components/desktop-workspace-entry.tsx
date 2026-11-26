@@ -187,9 +187,10 @@ export function DesktopWorkspaceEntry(props: {
   // Set when Settings › Delete account finds the account gone and this app signs out.
   const [accountGoneNotice, setAccountGoneNotice] = createSignal(false)
   // Seed the update-pending badge from the shell's own updater state once per
-  // desktop session. `desktop_update_status` answers from (or lazily starts)
-  // the same check the version dialog drives — no second update-checker — so
-  // the rail dot lights before the user ever opens the dialog.
+  // desktop session. `desktop_update_status` answers from the same updater the
+  // version dialog drives (no second update-checker). It starts a release
+  // check only where the idle check is opted in (shell network-policy.ts), so
+  // a default start contacts no release feed.
   onSettled(() => {
     void invoke<{ phase: string }>('desktop_update_status')
       .then((snapshot) => noteUpdatePhase(snapshot.phase))

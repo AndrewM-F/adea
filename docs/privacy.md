@@ -22,6 +22,22 @@ SDK, a telemetry beacon or a credential read that this page does not list.
 No account is needed. Without one, the app talks only to the hosts below that a feature you use
 needs.
 
+## At startup
+
+Starting Adea contacts no host. Every request below waits for the feature that needs it, or for an
+explicit opt-in:
+
+- The Adea release check runs when you open the version dialog. The background check that lights
+  the update dot on its own is off unless you opt in (see below).
+- Harness versions are read from `registry.npmjs.org` only while Settings, Harnesses is open.
+- Usage limits reads nothing until you click Connect on a row.
+- `models.dev` is read only after you turn on online prices in Usage.
+
+An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's, as
+acceptance and certification runs use) never looks for or reads the machine's real Claude Code,
+Codex, Cursor or OpenCode sign-ins, even after Connect. Only a key or cookie pasted into that
+profile is used, and it never runs another tool's sign-in.
+
 ## Hosts Adea contacts
 
 `fetch` means Adea makes the request itself. `link` means the address only opens in your browser
@@ -31,13 +47,13 @@ when you click it. `install` means an installer you started downloads from it. R
 | Host                                                 | Kind    | When and what is sent                                                                                                                  |
 | ---------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `octy.ink`                                           | fetch   | The Adea cloud, only for account features (sign-in, hosted workspaces, remote control relay). Relayed content is end-to-end encrypted. |
-| `adea.dev`                                           | fetch   | Release feed: the app's own update check and add-on downloads (Cortana, voice). Sends the version being checked.                       |
+| `adea.dev`                                           | fetch   | Release feed: the update check when you open the version dialog (or when idle, if opted in) and add-on downloads. Sends the version.   |
 | `control-planecontrol-api-production.up.railway.app` | fetch   | The hosted Control Plane, called by the Adea cloud for account workspaces. Never called by the desktop app directly.                   |
 | `agent-sim.adea-ai.workers.dev`                      | fetch   | The hosted Virtual view engine, when you open the Virtual view.                                                                        |
 | `api.resend.com`                                     | fetch   | The Adea cloud sends sign-in and password-reset email through it.                                                                      |
 | `gitlab.com`                                         | fetch   | Plugins: the published marketplace catalog and its mirrored logos, when you open Plugins. Feedback opens a new issue page (link).      |
 | `github.com`                                         | fetch   | Git operations and skill sources you add or install; release pages (link).                                                             |
-| `registry.npmjs.org`                                 | fetch   | The newest version of each installed harness, by package name only. Off with the switch below.                                         |
+| `registry.npmjs.org`                                 | fetch   | The newest version of each installed harness, by name only, while Settings, Harnesses is open. Off with the switch below.              |
 | `models.dev`                                         | fetch   | Usage's online prices, only when you turn them on; at most once a day; nothing is sent. Off with the switch below.                     |
 | `skills.sh`                                          | fetch   | Skills search, only when you search; sends the search words.                                                                           |
 | `api.anthropic.com`                                  | fetch   | Usage limits for Claude, after you click Connect; sends your Claude Code sign-in to Anthropic only.                                    |
@@ -82,7 +98,7 @@ the address you paired with and to no other host. See `docs/specs/adea-cli.md`, 
 
 | What                                                                                  | Where in the code                                                                                                    | When                                                   |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | After Connect on a Usage limits row                    |
+| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | After Connect; never in an isolated profile            |
 | Browser cookies (Chrome, Firefox, Safari profiles)                                    | `apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts`                                                       | Only when you import cookies into the Dev view browser |
 | Adea's own sign-in in the system keychain                                             | `apps/desktop/shell/src/desktop-auth-store.ts`                                                                       | When you sign in to an Adea account                    |
 | Adea's own credential vault in the system keychain                                    | `apps/desktop/shell/src/dev-runtime/vault.ts`                                                                        | When a connection you saved is used                    |
@@ -104,6 +120,16 @@ What remains are the Worker's own console diagnostics, such as an error code, a 
 request id, which Cloudflare keeps for its standard retention so an operator can see why a request
 failed. What the hosting providers log at the network edge is described in the
 [Privacy Policy](https://adea.dev/privacy-policy/).
+
+## The idle update check
+
+Without an opt-in, Adea checks its release feed only when you open the version dialog. To let it
+check in the background (so the update dot lights on its own), set either:
+
+- `ADEA_UPDATE_CHECK_WHEN_IDLE=1` in Adea's environment, or
+- `{ "updateCheckWhenIdle": true }` in the managed policy file below.
+
+The switch below overrides both.
 
 ## Turning off non-essential traffic
 
