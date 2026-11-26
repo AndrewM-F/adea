@@ -70,11 +70,14 @@ export const LEAD_TURN_UNKNOWN_COPY = 'Refresh to check. Don’t resend.'
 /** A start refused because the recorded model or payer changed after review. */
 export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
 
+/** A turn this computer's spend cap refused before anything ran. */
+const LEAD_TURN_SPEND_CAP_COPY = 'Nothing ran. This computer’s spend limit is reached.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
 export type LeadTurnNotice = Readonly<{
-  kind: 'readiness' | 'publication' | 'model' | 'payer' | 'setup' | 'read' | 'unknown'
+  kind: 'readiness' | 'publication' | 'model' | 'payer' | 'spend' | 'setup' | 'read' | 'unknown'
   text: string
 }>
 
@@ -104,7 +107,7 @@ export function leadTurnPresentation(
     ? turn.readinessReason
     : turn.state === 'blocked' &&
         !turn.reasonCode?.match(
-          /^(REQUESTED_MODEL_MISMATCH|REQUESTED_PAYER_MISMATCH|PUBLICATION_WITHHELD)$/
+          /^(REQUESTED_MODEL_MISMATCH|REQUESTED_PAYER_MISMATCH|PUBLICATION_WITHHELD|SPEND_CAP_REACHED)$/
         )
       ? lastRefusal
       : undefined
@@ -144,6 +147,13 @@ export function leadTurnPresentation(
         kind: 'payer',
         text: 'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
       },
+    }
+  // Final: the cap refused the turn before anything ran, so it never reads as still preparing.
+  if (turn.reasonCode === 'SPEND_CAP_REACHED')
+    return {
+      label: 'Spend limit reached',
+      tone: 'bad',
+      notice: { kind: 'spend', text: LEAD_TURN_SPEND_CAP_COPY },
     }
   if (turn.state === 'blocked' && settling && !turn.dispatchId)
     return { label: 'Preparing', tone: 'live', notice: null }

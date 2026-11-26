@@ -73,6 +73,11 @@ export function LeadTurnControls(props: {
   channelId: string
   audienceEpoch: number
   receipt?: ApiLeadTurnStatus | null
+  /**
+   * The receipt is of a turn the person just sent from this view. Its preparation starts at once,
+   * so the model and payer are there to review as the composer promised; it never starts the turn.
+   */
+  sent?: boolean
   onTimelineChange: () => void
 }) {
   const [view, setView] = createSignal<LeadTurnView>({
@@ -111,9 +116,28 @@ export function LeadTurnControls(props: {
     ([, , , receipt]) => {
       controller.reset(receipt)
       setConfirmed(false)
-      void controller.refresh()
+      void controller.refresh().then(() => {
+        if (props.sent && receipt) void reviewSent(receipt.intentId)
+      })
     }
   )
+  // A just-sent turn is prepared once, by itself. A refusal then says why, and nothing retries it:
+  // Review stays there for the person to try again.
+  const reviewed = new Set<string>()
+  const reviewSent = async (intentId: string) => {
+    const turn = view().turn
+    if (
+      reviewed.has(intentId) ||
+      turn?.intentId !== intentId ||
+      turn.state !== 'blocked' ||
+      turn.dispatchId ||
+      view().lastRefusal ||
+      view().notice
+    )
+      return
+    reviewed.add(intentId)
+    await controller.prepare()
+  }
   const funding = createMemo(() => {
     const binding = leadFundingBinding(view().turn)
     if (!binding) return null

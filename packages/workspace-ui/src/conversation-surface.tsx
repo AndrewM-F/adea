@@ -924,6 +924,7 @@ export function ConversationSurface(props: {
                         channelId={openChannelId()}
                         audienceEpoch={audienceEpoch()}
                         receipt={leadReceipt()}
+                        sent={leadReceipt() !== null}
                         onTimelineChange={() => void messageQuery.refetch()}
                       />
                     </Loading>

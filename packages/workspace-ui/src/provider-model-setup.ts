@@ -46,6 +46,8 @@ export type ModelSetupResult =
       connection: ApiModelConnection
       /** The model the lead now starts on, when this setup chose it. */
       leadModel?: string
+      /** The workspace still has no lead model: setup would have had to guess, so the person picks. */
+      chooseLead?: true
       /** Roles whose saved default moved from a replaced connection to the new one. */
       moved: readonly ApiModelRole[]
       /** Replaced connections left in place: still named by a default, or refused revocation. */
@@ -247,5 +249,12 @@ export async function setUpProviderModels(
       kept += 1
     }
   }
-  return { kind: 'ready', connection, moved, kept, ...(leadModel ? { leadModel } : {}) }
+  return {
+    kind: 'ready',
+    connection,
+    moved,
+    kept,
+    ...(leadModel ? { leadModel } : {}),
+    ...(final?.lead ? {} : { chooseLead: true as const }),
+  }
 }

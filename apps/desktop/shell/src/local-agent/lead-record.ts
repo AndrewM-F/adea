@@ -66,8 +66,13 @@ function errorOf(answer: DecodedAnswer): Readonly<{ code?: string; reason?: stri
 }
 
 const MODEL_NOT_READY = 'PI_LEAD_MODEL_NOT_READY'
+/** The host refused the turn because its ceiling would take the workspace past the spend cap. */
+const SPEND_CAP_REACHED = 'PI_LEAD_SPEND_CAP_REACHED'
 
-/** A refusal read as the product's reason: the model is not ready, or the runtime is unavailable. */
+/**
+ * A refusal read as the product's reason: the model is not ready, the spend cap is reached, or the
+ * runtime is unavailable.
+ */
 function refused(status: ApiLeadTurnStatus, answer: DecodedAnswer): ApiLeadTurnStatus {
   const { code, reason } = errorOf(answer)
   if (code === MODEL_NOT_READY)
@@ -77,6 +82,8 @@ function refused(status: ApiLeadTurnStatus, answer: DecodedAnswer): ApiLeadTurnS
       reasonCode: 'MODEL_NOT_READY',
       ...(reason ? { readinessReason: reason } : {}),
     }
+  if (code === SPEND_CAP_REACHED)
+    return { ...status, availability: 'unavailable', reasonCode: 'SPEND_CAP_REACHED' }
   return { ...status, availability: 'unavailable', reasonCode: 'RUNTIME_UNAVAILABLE' }
 }
 
