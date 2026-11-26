@@ -44,11 +44,26 @@ export type RowActions = Readonly<{
   onPointerOver: (event: PointerEvent) => void
   /** For the row element: focus anywhere in the row mounts its controls. */
   onFocusIn: (event: FocusEvent) => void
+  /**
+   * For the row element: focus moving to another control of the same row keeps the actions
+   * shown while it moves (see `FOCUS_MOVING_ATTRIBUTE`).
+   */
+  onFocusOut: (event: FocusEvent) => void
 }>
 
 /** Pairs a placeholder with the real control that replaces it. */
 const ACTION_ATTRIBUTE = 'data-row-action'
 const PLACEHOLDER_ATTRIBUTE = 'data-row-action-placeholder'
+
+/**
+ * Set on the row while focus moves between two of its own controls. The actions are
+ * `display: none` unless the row has `:focus-within` (workspace-nav.css), and a focus move blurs
+ * the old control before it focuses the new one. WebKit checks the new control again in between,
+ * finds it no longer rendered and drops focus to the body, so Tab from the row to its first action,
+ * or from one action to the next, ended the walk. The attribute keeps the actions shown across
+ * that moment and goes once focus has landed.
+ */
+const FOCUS_MOVING_ATTRIBUTE = 'data-row-focus-moving'
 
 /** Focuses the real control for `action` inside `container`. */
 function focusControl(container: Element, action: string) {
@@ -82,6 +97,7 @@ export function createRowActions(): RowActions {
       if (event.pointerType === 'mouse') mount()
     },
     onFocusIn(event) {
+      ;(event.currentTarget as Element | null)?.removeAttribute(FOCUS_MOVING_ATTRIBUTE)
       if (mounted()) return
       const target = event.target
       if (!(target instanceof HTMLElement) || !target.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
@@ -102,6 +118,14 @@ export function createRowActions(): RowActions {
         flush()
         focusControl(row, action)
       }, 0)
+    },
+    onFocusOut(event) {
+      const row = event.currentTarget as Element | null
+      if (!row?.contains(event.relatedTarget as Node | null)) return
+      row.setAttribute(FOCUS_MOVING_ATTRIBUTE, '')
+      // Normally the focus that lands clears it; a focus move that is refused must not leave the
+      // actions shown.
+      setTimeout(() => row.removeAttribute(FOCUS_MOVING_ATTRIBUTE), 0)
     },
   }
 }

@@ -375,6 +375,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           props.onLeafIntent?.(leaf)
           actions.onFocusIn(event)
         }}
+        onFocusOut={actions.onFocusOut}
         leading={leading()}
         trailing={trailing}
       >
@@ -553,6 +554,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       }
                       onPointerOver={actions.onPointerOver}
                       onFocusIn={actions.onFocusIn}
+                      onFocusOut={actions.onFocusOut}
                       leading={leading()}
                       trailing={trailing}
                     >
