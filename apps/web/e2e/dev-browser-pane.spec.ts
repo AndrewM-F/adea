@@ -967,25 +967,21 @@ const annotateCommands = (page: import('@playwright/test').Page) =>
       .commands.filter((command) => command.operation === 'dev.browser.annotate')
   )
 
-test('BrowserPane disables annotate with a reason while the lane is agent-owned', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
-  )
-  await page.goto(`${BROWSER_PANE_HARNESS_PATH}?owner=agent`)
-  await page.addScriptTag({
-    type: 'module',
-    content: browserPaneHarnessModuleSource(),
-  })
-  const pane = page.getByRole('region', { name: 'Browser' })
-  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
+test('BrowserPane can annotate a visible frame while the lane is agent-owned', async ({ page }) => {
+  const { annotate, surface } = await mountAnnotateSurface(page, '?owner=agent')
+  await dragRegion(page, surface, { x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 })
+  await annotate.getByRole('button', { name: 'Submit annotation' }).click()
 
-  const menu = await openBrowserMenu(pane, 'More browser actions')
-  const annotate = menu.getByRole('menuitem', { name: 'Annotate frame' })
-  await expect(annotate).toBeDisabled()
-  await expect(annotate).toHaveAttribute('title', /agent-owned/)
+  await expect(annotate.getByRole('status', { name: 'Annotation result' })).toContainText(
+    'annotation 00000000'
+  )
+  const commands = await annotateCommands(page)
+  expect(commands).toHaveLength(1)
+  expect(commands[0].resource).toEqual({
+    kind: 'browser_lane',
+    id: 'browser-pane-fixture-lane',
+    generation: 7,
+  })
 })
 
 test('BrowserPane submits a dragged region bound to lane, target, and generation', async ({
@@ -1226,8 +1222,15 @@ function chromeChooseButton(pane: import('@playwright/test').Locator) {
 /** Chooses the Chrome profile's example.com and github.com, then asks for the preview. */
 async function previewChromeImport(pane: import('@playwright/test').Locator) {
   await chromeChooseButton(pane).click()
-  await pane.getByRole('checkbox', { name: 'example.com' }).check()
-  await pane.getByRole('checkbox', { name: 'github.com' }).check()
+  const domains = pane.locator('[aria-label="Domains"]')
+  for (const domain of ['example.com', 'github.com']) {
+    // The checkbox input is visually hidden; its visible label toggles it.
+    await domains
+      .locator('label')
+      .and(domains.getByText(domain, { exact: true }))
+      .click()
+    await expect(domains.getByRole('checkbox', { name: domain, exact: true })).toBeChecked()
+  }
   await pane.getByRole('button', { name: /^Preview import/ }).click()
 }
 
@@ -1357,7 +1360,7 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
   expect(planCommand).toMatchObject({
     body: {
       browserLaneId: 'browser-pane-fixture-lane',
-      domains: [],
+      domains: ['example.com', 'github.com'],
       expectedGeneration: 7,
       sourceProfileId: 'chrome:Default',
     },
