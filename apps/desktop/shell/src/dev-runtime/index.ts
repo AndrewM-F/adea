@@ -63,6 +63,7 @@ import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './ter
 import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineRoots } from '../herdr-core/machine-roots'
 import { createSshAskpass } from '../herdr-core/askpass'
+import { createAskpassNotifier } from '../notifications/askpass-notifications'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { ADEA_CORE_SESSION } from '../herdr-core/transport'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
@@ -213,6 +214,15 @@ export type CreateDevRuntimeHostInput = {
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
    *  (ccusage/install.ts); defaults to the checkout's. */
   ccusageShippedDir?: string
+  /**
+   * How a waiting SSH question reaches the person when Settings, Machines is not open: the shell's
+   * fixed OS notification (notifications/askpass-notifications.ts). Absent, nothing is sent.
+   */
+  askpassNotification?: Readonly<{
+    windowFocused: () => boolean
+    enabled: () => boolean
+    request: () => void
+  }>
   /** The GitButler host (tests inject one); defaults to the user's own `but`. */
   gitButlerHost?: GitButlerHost
   /** Required: durable single-use owner-approval authority (M10 #34). */
@@ -655,8 +665,19 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             runtime: process.execPath,
           })
           const machines = createMachines({ core: input.core, knownHostsPath, askpass })
+          const notify = input.askpassNotification
+          const notifier = notify
+            ? createAskpassNotifier({
+                pending: () => askpass.pending(),
+                onChange: (listener) => askpass.onChange(listener),
+                windowFocused: notify.windowFocused,
+                enabled: notify.enabled,
+                request: notify.request,
+              })
+            : undefined
           return {
             askpass,
+            notifier,
             machines,
             roots: createMachineRoots({
               machines,
@@ -671,7 +692,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       machines: machineRoots.machines,
       roots: machineRoots.roots,
-      askpass: machineRoots.askpass,
+      askpass: {
+        // Settings, Machines reads this while it is open; a question then needs no notification.
+        pending: () => {
+          machineRoots.notifier?.viewed()
+          return machineRoots.askpass.pending()
+        },
+        answer: (id, secret) => machineRoots.askpass.answer(id, secret),
+      },
     })
 
   // Machines paired directly with `adea serve --listen`: their session keys are sealed under a key
@@ -1302,6 +1330,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       stopRevokingOnRebind()
       git?.statusWatchers.stopAll()
       terminal?.dispose()
+      machineRoots?.notifier?.dispose()
       machineRoots?.askpass.close()
     },
   }

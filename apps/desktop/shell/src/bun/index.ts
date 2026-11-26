@@ -87,6 +87,7 @@ import {
   requestNativeChatNotification,
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
+import { requestNativeAskpassNotification } from '../notifications/askpass-notifications'
 import { readNotificationPreferences } from '../notifications/notification-preferences'
 import { createFileStreamRelay, FILE_STREAM_RELAY_EVENT } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
@@ -941,6 +942,14 @@ function composeHost(scope = identity.currentScope()): {
         scope,
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),
+        askpassNotification: {
+          windowFocused: () => desktopWindowFocused,
+          enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),
+          request: () =>
+            void requestNativeAskpassNotification(Utils, {
+              sound: readNotificationPreferences(DATA_DIR).sound,
+            }),
+        },
         readRemoteChild: createRemoteChildReader({
           cloudOrigin: CLOUD_ORIGIN,
           shellOrigin: SHELL_ORIGIN,
