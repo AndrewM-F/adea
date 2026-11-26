@@ -28,13 +28,14 @@ import {
   mkdir,
   mkdtemp,
   readlink,
+  realpath,
   rename,
   rm,
   rmdir,
   symlink,
   unlink,
 } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import type {
   SkillConflictChoice,
@@ -75,7 +76,12 @@ import {
 } from './manifest'
 import type { SkillPreviewService } from './preview'
 import { readStagedSkill, writeSkillFiles } from './stage'
-import { checkProjectRoot, resolveSkillTargets, skillFolderName } from './targets'
+import {
+  checkProjectRoot,
+  resolveSkillTargets,
+  skillFolderName,
+  type SkillTargets,
+} from './targets'
 
 const PLAN_TTL_MS = 10 * 60_000
 const PLANS_MAX = 8
@@ -201,6 +207,24 @@ async function folderDigest(path: string): Promise<string | undefined> {
   return files === 'budget' ? undefined : skillDigest(files)
 }
 
+/**
+ * The path with every parent folder that exists resolved through links. The last segment is kept
+ * as it is, so a link there is reported rather than followed. The inventory reports real paths, so
+ * targets, links and ownership records use them too: a project, home or config folder reached
+ * through a link (macOS `/var`, a dotfiles `~/.claude`) is still the folder ADEA wrote.
+ */
+async function realLocation(path: string): Promise<string> {
+  const parent = dirname(path)
+  if (parent === path) return path
+  const real = await realpath(parent).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return realLocation(parent)
+  })
+  return join(real, basename(path))
+}
+
+const inside = (path: string, root: string) => path === root || path.startsWith(root + sep)
+
 async function linkTarget(path: string): Promise<string | undefined> {
   const stats = await lstat(path).catch(() => undefined)
   if (!stats?.isSymbolicLink()) return undefined
@@ -318,7 +342,11 @@ export function createSkillLifecycle(
     if (harnesses.length === 0)
       throw new SkillError('unsupported-harness', 'choose at least one harness')
     const scope = request.skillScope
-    const projectRoot = checkProjectRoot(request.projectRoot, scope)
+    const requestedRoot = checkProjectRoot(request.projectRoot, scope)
+    const projectRoot =
+      requestedRoot === undefined
+        ? undefined
+        : await realpath(requestedRoot).catch(() => realLocation(requestedRoot))
     const lockPath = lockPathFor(scope, projectRoot)
     const lockKind: LockKind = scope === 'project' ? 'project' : 'global'
     // A malformed lock stops the plan here, before anything is staged or written.
@@ -347,6 +375,22 @@ export function createSkillLifecycle(
     const at = new Date(now()).toISOString()
 
     const recordFor = (realPath: string) => records.find((record) => record.targetPath === realPath)
+    // A path ADEA will write, through its real parent folders. A project install stays inside the
+    // project: a folder linked out of it (a cloned repository can ship `.claude/skills` as a link
+    // to anywhere) is refused, not followed.
+    const confine = async (path: string) => {
+      const real = await realLocation(path)
+      if (projectRoot !== undefined && !inside(real, projectRoot))
+        throw new SkillError('unsafe-path', `${path} leads out of the project through a link`)
+      return real
+    }
+    const confineTargets = async (targets: SkillTargets): Promise<SkillTargets> => ({
+      ...targets,
+      canonical: await confine(targets.canonical),
+      links: await Promise.all(
+        targets.links.map(async (link) => ({ ...link, path: await confine(link.path) }))
+      ),
+    })
 
     try {
       if (request.action === 'install' || request.action === 'update') {
@@ -390,14 +434,16 @@ export function createSkillLifecycle(
               `${name} changed since the preview; preview it again`
             )
           const folder = skillFolderName(name)
-          const targets = resolveSkillTargets({
-            scope,
-            ...(projectRoot ? { projectRoot } : {}),
-            home: input.home,
-            env: input.env,
-            harnesses,
-            folder,
-          })
+          const targets = await confineTargets(
+            resolveSkillTargets({
+              scope,
+              ...(projectRoot ? { projectRoot } : {}),
+              home: input.home,
+              env: input.env,
+              harnesses,
+              folder,
+            })
+          )
           for (const harness of targets.alsoVisibleTo) alsoVisible.add(harness)
           const existing = byPath.get(targets.canonical)
           const record = recordFor(targets.canonical)
@@ -697,7 +743,7 @@ export function createSkillLifecycle(
               continue
             }
             const target = sideBySide
-              ? join(dirname(record.targetPath), skillFolderName(newName))
+              ? await confine(join(dirname(record.targetPath), skillFolderName(newName)))
               : record.targetPath
             if (sideBySide && (await exists(target)))
               conflicts.push({
@@ -715,10 +761,12 @@ export function createSkillLifecycle(
               ...(sideBySide ? {} : { replaces: entry.digest! }),
             })
             const newLinks = sideBySide
-              ? record.links.map((link) => ({
-                  harness: link.harness,
-                  path: join(dirname(link.path), skillFolderName(newName)),
-                }))
+              ? await Promise.all(
+                  record.links.map(async (link) => ({
+                    harness: link.harness,
+                    path: await confine(join(dirname(link.path), skillFolderName(newName))),
+                  }))
+                )
               : record.links
             if (sideBySide)
               for (const link of newLinks) {
@@ -808,7 +856,11 @@ export function createSkillLifecycle(
               continue
             }
             const ours = new Set([record.targetPath, ...record.links.map((link) => link.path)])
-            const outside = entry.linkPaths.filter((path) => !ours.has(path))
+            // A sighting reached through a linked parent folder is still ours.
+            const located = await Promise.all(
+              entry.linkPaths.map((path) => realLocation(path).catch(() => path))
+            )
+            const outside = located.filter((path) => !ours.has(path))
             const unlinking = record.links.filter((link) => harnesses.includes(link.harness))
             for (const link of unlinking)
               if ((await linkTarget(link.path)) === record.targetPath)
@@ -963,6 +1015,8 @@ export function createSkillLifecycle(
   /** Every step's precondition, checked again right before the first write. */
   async function stillAsPlanned(held: HeldPlan): Promise<string | undefined> {
     for (const step of held.steps) {
+      // A parent folder swapped for a link since the plan would move the write elsewhere.
+      if ((await realLocation(step.path).catch(() => undefined)) !== step.path) return step.path
       if (step.kind === 'place') {
         if (step.replaces) {
           if ((await folderDigest(step.path)) !== step.replaces) return step.path

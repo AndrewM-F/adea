@@ -37,8 +37,11 @@
   names and symlinks refused). (`stage.ts`, `lifecycle.ts`)
 - **Writing outside the intended folder.** Targets come from a fixed table per harness and scope. A
   skill name must be a single safe segment (no separators, drive letters or backslashes), and
-  staged paths are checked again before apply. A rollback deletes a folder only when its digest is
-  the one ADEA wrote. (`targets.ts`, `lifecycle.ts`)
+  staged paths are checked again before apply. Targets and links are resolved through their real
+  parent folders, and a project install whose folder links out of the project (a cloned repository
+  can ship `.claude/skills` as a link) is refused. Apply checks the real location again, so a
+  folder swapped for a link after the plan makes it stale. A rollback deletes a folder only when
+  its digest is the one ADEA wrote. (`targets.ts`, `lifecycle.ts`)
 - **Overwriting the user's own edits or another tool's skill.** A folder ADEA did not install is
   `external` and untouched. A managed folder whose digest changed is `modified` and blocks the plan
   until the person picks Keep mine, Replace mine or Install beside mine. (`lifecycle.ts`)
