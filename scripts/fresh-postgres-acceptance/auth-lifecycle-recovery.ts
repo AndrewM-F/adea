@@ -244,9 +244,14 @@ export async function runAuthLifecycleRecovery(
   )
   // The account is either absent or unverified. Both are closed: it cannot be
   // used until a verification arrives.
+  const sentVerifications = () =>
+    sent.filter((entry) => entry.kind === 'verification' && entry.email === email)
+  assert.equal(sentVerifications().length, 0, 'the failed delivery sent no verification email')
   const unusable = await request('/sign-in/email', { email, password })
   assert.equal(unusable.status, 403)
   assert.equal((await unusable.json()).code, 'EMAIL_NOT_VERIFIED')
+  assert.equal(cookies(unusable), '', 'the unverified sign-in must not issue a session cookie')
+  assert.equal(sentVerifications().length, 1, 'the denied sign-in sends a verification email')
 
   // 2. A write the provider refuses leaves no partial state: the account is
   //    still unverified and it still holds no session.
@@ -296,11 +301,12 @@ export async function runAuthLifecycleRecovery(
   // 3. The retry: the verification is asked for again, the working delivery
   //    carries it, and the account becomes usable. A reset is single use, so a
   //    replayed reset is refused.
+  // The denied sign-in already sent one verification email. Count only the
+  // new delivery caused by the explicit resend.
+  const beforeResend = sentVerifications().length
   const resent = await request('/send-verification-email', { email })
   assert.equal(resent.status, 200)
-  const resentMessages = sent.filter(
-    (entry) => entry.kind === 'verification' && entry.email === email
-  )
+  const resentMessages = sentVerifications().slice(beforeResend)
   assert.equal(resentMessages.length, 1)
   const resentToken = resentMessages[0]!.token
   const verifiedAgain = await request(`/verify-email?token=${encodeURIComponent(resentToken)}`)
