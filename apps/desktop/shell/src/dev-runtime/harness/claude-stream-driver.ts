@@ -24,7 +24,7 @@
 // folder. Elsewhere it loads only the person's user settings (`--setting-sources user`): print mode
 // skips Claude's workspace trust dialog, so the project's `.mcp.json` servers and settings hooks
 // would otherwise start in a folder nobody trusted (adea-ai/adea#293).
-import { awaitHarnessExit, type AcpLaneDriver } from './acp-lane'
+import { ACP_PROMPT_IMAGE, awaitHarnessExit, type AcpLaneDriver } from './acp-lane'
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessLaunchArgs } from './launch-options'
 
@@ -286,7 +286,8 @@ export function createClaudeStreamDriver(
         ok: true,
         handshake: {
           protocolVersion: '1',
-          capabilities: ['session'],
+          // Claude Code's stream-json input takes base64 image blocks in a user message.
+          capabilities: ['session', ACP_PROMPT_IMAGE],
           sessionOperations: ['session.new', 'session.prompt'],
           history: 'unavailable',
           processIdentity: `pid:${child.pid}`,
@@ -316,7 +317,16 @@ export function createClaudeStreamDriver(
       stdin.write(
         `${JSON.stringify({
           type: 'user',
-          message: { role: 'user', content: [{ type: 'text', text: input.prompt }] },
+          message: {
+            role: 'user',
+            content: [
+              { type: 'text', text: input.prompt },
+              ...(input.images ?? []).map((image) => ({
+                type: 'image',
+                source: { type: 'base64', media_type: image.mediaType, data: image.contentBase64 },
+              })),
+            ],
+          },
         })}\n`
       )
       stdin.flush?.()

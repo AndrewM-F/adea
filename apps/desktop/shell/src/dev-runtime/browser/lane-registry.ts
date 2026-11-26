@@ -213,7 +213,12 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
         createdAt: now(),
         profilePolicyId: policyId,
         recording: false,
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false },
+        viewport: {
+          width: 1280,
+          height: 720,
+          deviceScaleFactor: 1,
+          mobile: false,
+        },
         profileDirectory: profileId,
       }
       lanes.set(record.id, record)
@@ -233,7 +238,8 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
         record.state !== 'recovering'
       )
         throw new BrowserLaneError('invalid_state', `lane is ${record.state}, not readyable`)
-      return save({ ...record, state: 'ready' })
+      // A lane under human takeover stays suspended for the agent after its navigation lands.
+      return save({ ...record, state: restingState(record) })
     },
 
     get: lane,
@@ -272,16 +278,12 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
      * first navigation completes provisioning), and `recovering` may
      * navigate; a crashed lane recovers through this transition
      * (crashed → recovering → navigating), so an engine fault never strands
-     * the lane. Suspended lanes must release takeover first; concurrent and
-     * closed lanes refuse.
+     * the lane. A lane suspended under human takeover navigates too (the person drives it;
+     * the agent's grants died with the takeover's generation bump) and returns to suspended
+     * when the navigation lands. Concurrent and closed lanes refuse.
      */
     navigate(id: string): BrowserLaneRecord {
       const record = lane(id)
-      if (record.state === 'suspended')
-        throw new BrowserLaneError(
-          'invalid_state',
-          'lane is suspended under human takeover; release it before navigating'
-        )
       if (record.state === 'navigating')
         throw new BrowserLaneError('invalid_state', 'lane is already navigating')
       if (record.state === 'closing' || record.state === 'closed')
@@ -305,7 +307,7 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
      */
     markIdle(id: string): BrowserLaneRecord {
       const record = lane(id)
-      if (record.state === 'navigating') return save({ ...record, state: 'ready' })
+      if (record.state === 'navigating') return save({ ...record, state: restingState(record) })
       return record
     },
 
@@ -341,7 +343,10 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
         deviceScaleFactor > DEVICE_SCALE_MAX
       )
         throw new BrowserLaneError('limit_exceeded', 'device scale factor is out of range')
-      return save({ ...record, viewport: { width, height, deviceScaleFactor, mobile } })
+      return save({
+        ...record,
+        viewport: { width, height, deviceScaleFactor, mobile },
+      })
     },
 
     /**
@@ -357,7 +362,14 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
         ...record,
         automationOwner: 'human_takeover',
         generation: record.generation + 1,
-        state: record.state === 'crashed' ? record.state : 'suspended',
+        // A navigation in flight keeps its transient state and settles to suspended when it
+        // lands (markReady), so taking over mid-navigation never strands the lane.
+        state:
+          record.state === 'crashed' ||
+          record.state === 'navigating' ||
+          record.state === 'recovering'
+            ? record.state
+            : 'suspended',
       })
     },
 
@@ -437,14 +449,28 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
       const record = lane(id)
       assertGeneration(record, expectedGeneration)
       if (record.state === 'closed') return record
-      return save({ ...record, state: 'closed', automationOwner: 'none', recording: false })
+      return save({
+        ...record,
+        state: 'closed',
+        automationOwner: 'none',
+        recording: false,
+      })
     },
 
     closeForSession(runtimeSessionId: string): void {
       for (const record of lanes.values())
         if (record.runtimeSessionId === runtimeSessionId && record.state !== 'closed')
-          lanes.set(record.id, { ...record, state: 'closed', automationOwner: 'none' })
+          lanes.set(record.id, {
+            ...record,
+            state: 'closed',
+            automationOwner: 'none',
+          })
     },
+  }
+
+  /** Where a lane settles once a navigation ends: suspended while a person holds it. */
+  function restingState(record: BrowserLaneRecord): 'ready' | 'suspended' {
+    return record.automationOwner === 'human_takeover' ? 'suspended' : 'ready'
   }
 
   function save(record: BrowserLaneRecord): BrowserLaneRecord {

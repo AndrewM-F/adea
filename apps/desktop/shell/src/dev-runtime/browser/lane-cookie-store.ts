@@ -18,7 +18,7 @@
 // The caller owns the "is the lane stopped" question: a running engine caches
 // its cookies in memory and rewrites the file, so a write to a live profile
 // would be lost or interleaved. `register.ts` enforces it before commit.
-import { Database } from 'bun:sqlite'
+import { Database, type Statement } from 'bun:sqlite'
 import { createCipheriv, createHash } from 'node:crypto'
 import { mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,11 +27,13 @@ import type { ImportedCookie, LaneCookieStore } from './cookie-import'
 import {
   chromiumSameSiteFromColumn,
   chromiumSameSiteToColumn,
-  decryptChromiumValue,
-  deriveChromiumKey,
-  readKeychainSecretWithSecurity,
   type KeychainSecretReader,
 } from './cookie-sources'
+import {
+  keychainLaneCipher,
+  type LaneCookieCipher,
+  type LaneCookieCipherResult,
+} from './lane-cookie-cipher'
 
 /** Chromium's epoch: microseconds since 1601-01-01. */
 const CHROMIUM_EPOCH_OFFSET_MS = 11_644_473_600_000
@@ -162,6 +164,11 @@ export type ChromiumLaneCookieStoreOptions = Readonly<{
    */
   keychainService: string
   keychainSecret?: KeychainSecretReader
+  /**
+   * How this profile's values are sealed. Defaults to the Keychain item above (macOS); Linux and
+   * Windows hosts pass their own (`lane-cookie-cipher.ts`).
+   */
+  cipher?: () => Promise<LaneCookieCipherResult> | LaneCookieCipherResult
   now?: () => number
 }>
 
@@ -173,20 +180,18 @@ export type ChromiumLaneCookieStoreOptions = Readonly<{
 export function createChromiumLaneCookieStore(
   options: ChromiumLaneCookieStoreOptions
 ): LaneCookieStore {
-  const keychain = options.keychainSecret ?? readKeychainSecretWithSecurity
   const now = options.now ?? (() => Date.now())
-  let cachedKey: Buffer | null = null
+  let cached: LaneCookieCipher | null = null
 
-  async function key(): Promise<Buffer> {
-    if (cachedKey) return cachedKey
-    const secret = await keychain(options.keychainService)
-    if (secret === null)
-      throw new LaneCookieStoreError(
-        'keychain_denied',
-        `the "${options.keychainService}" Keychain item could not be read; cookies are never written unencrypted`
-      )
-    cachedKey = deriveChromiumKey(secret)
-    return cachedKey
+  async function key(): Promise<LaneCookieCipher> {
+    if (cached) return cached
+    const result = await (options.cipher
+      ? options.cipher()
+      : keychainLaneCipher(options.keychainService, options.keychainSecret))
+    if ('unavailable' in result)
+      throw new LaneCookieStoreError('keychain_denied', result.unavailable)
+    cached = result
+    return cached
   }
 
   /** Opens the store, creating a fresh Chromium-shaped one when a lane has
@@ -203,8 +208,13 @@ export function createChromiumLaneCookieStore(
     } catch {
       throw new LaneCookieStoreError('unreadable', 'the lane cookie store could not be opened')
     }
-    database.exec(COOKIE_TABLE_DDL)
-    database.exec(COOKIE_INDEX_DDL)
+    try {
+      database.exec(COOKIE_TABLE_DDL)
+      database.exec(COOKIE_INDEX_DDL)
+    } catch (error) {
+      database.close()
+      throw error
+    }
     return database
   }
 
@@ -242,13 +252,13 @@ export function createChromiumLaneCookieStore(
           )
           .all() as Array<Record<string, unknown>>
         const cookies: ImportedCookie[] = []
-        let profileKey: Buffer | undefined
+        let profileKey: LaneCookieCipher | undefined
         for (const row of rows) {
           const encrypted = row.encrypted_value as Uint8Array | null
           let value: string
           if (encrypted && encrypted.byteLength > 0) {
             profileKey ??= await key()
-            const decrypted = decryptChromiumValue(encrypted, profileKey)
+            const decrypted = profileKey.decrypt(encrypted, String(row.host_key ?? ''))
             if (decrypted === null)
               // The snapshot is the rollback truth: a row that cannot be read
               // is a row that could not be restored, so the transaction fails
@@ -294,9 +304,10 @@ export function createChromiumLaneCookieStore(
     async remove(cookies: readonly ImportedCookie[]): Promise<void> {
       if (cookies.length === 0) return
       const database = openForWrite()
+      let statement: Statement | undefined
       try {
         assertChromiumShape(database)
-        const statement = database.prepare(
+        statement = database.prepare(
           `DELETE FROM cookies WHERE host_key = $host AND name = $name AND path = $path
              AND top_frame_site_key = $top`
         )
@@ -311,7 +322,7 @@ export function createChromiumLaneCookieStore(
         if (error instanceof LaneCookieStoreError) throw error
         throw new LaneCookieStoreError('unreadable', 'the lane cookie store could not be written')
       } finally {
-        database.close()
+        closeStore(database, statement)
       }
     },
 
@@ -321,6 +332,7 @@ export function createChromiumLaneCookieStore(
       // write at all, never a plaintext fallback.
       const profileKey = await key()
       const database = openForWrite()
+      let statement: Statement | undefined
       try {
         assertChromiumShape(database)
         const columns = columnsOf(database)
@@ -348,7 +360,7 @@ export function createChromiumLaneCookieStore(
           has_cross_site_ancestor: 0,
         }
         const writable = Object.keys(row).filter((column) => columns.has(column))
-        const statement = database.prepare(
+        statement = database.prepare(
           `INSERT OR REPLACE INTO cookies (${writable.join(', ')})
              VALUES (${writable.map((column) => `$${column}`).join(', ')})`
         )
@@ -362,7 +374,7 @@ export function createChromiumLaneCookieStore(
               top_frame_site_key: partition?.topLevelSite ?? '',
               name: cookie.name,
               value: '',
-              encrypted_value: encryptChromiumValue(cookie.value, profileKey, cookie.domain),
+              encrypted_value: profileKey.encrypt(cookie.value, cookie.domain),
               path: cookie.path.length > 0 ? cookie.path : '/',
               expires_utc: expiresUtc,
               is_secure: cookie.secure ? 1 : 0,
@@ -382,10 +394,20 @@ export function createChromiumLaneCookieStore(
           `the lane cookie store could not be written: ${messageOf(error)}`
         )
       } finally {
-        database.close()
+        closeStore(database, statement)
       }
     },
   }
+}
+
+/**
+ * Closes the store at once. A prepared statement left unfinalized keeps SQLite's file open after
+ * `close()` until it is collected, which on Windows locks the lane's `Cookies` file against
+ * Chrome and against deleting the profile.
+ */
+function closeStore(database: Database, statement: Statement | undefined): void {
+  statement?.finalize()
+  database.close()
 }
 
 /** The underlying failure is the actionable part; SQLite messages carry column

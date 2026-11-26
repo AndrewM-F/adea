@@ -1,12 +1,13 @@
 import {
   exactKeys,
   fail,
+  finiteNumber,
   integerValue,
   record,
   stringValue,
   uint64Pattern,
 } from './dev-runtime-validation-internal'
-import type { DevStreamFrame } from './dev-runtime'
+import type { BrowserVideoPage, DevStreamFrame } from './dev-runtime'
 
 export const DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX = 128 * 1024
 export const BROWSER_VIDEO_RELAY_CHUNK_BYTES_MAX = 64 * 1024
@@ -31,7 +32,40 @@ export type DevStreamVideoRelayChunk = Readonly<{
   byteOffset: number
   totalBytes: number
   bytes: string
+  /** Only on the first chunk of a frame. */
+  page?: BrowserVideoPage
 }>
+
+/** The largest scroll offset or document size a frame's page state may report (CSS pixels). */
+const BROWSER_PAGE_EXTENT_MAX = 10_000_000
+
+/** Validates a video frame's optional page state (see `BrowserVideoPage`). */
+function decodeBrowserVideoPage(value: unknown, path: string): BrowserVideoPage {
+  const item = record(value, path)
+  exactKeys(
+    item,
+    ['scrollX', 'scrollY', 'scale'],
+    ['contentWidth', 'contentHeight', 'inputSequence', 'surfaceWidth', 'surfaceHeight'],
+    path
+  )
+  finiteNumber(item.scrollX, `${path}.scrollX`, -BROWSER_PAGE_EXTENT_MAX, BROWSER_PAGE_EXTENT_MAX)
+  finiteNumber(item.scrollY, `${path}.scrollY`, -BROWSER_PAGE_EXTENT_MAX, BROWSER_PAGE_EXTENT_MAX)
+  finiteNumber(item.scale, `${path}.scale`, 0.01, 100)
+  if (item.contentWidth !== undefined)
+    integerValue(item.contentWidth, `${path}.contentWidth`, 0, BROWSER_PAGE_EXTENT_MAX)
+  if (item.contentHeight !== undefined)
+    integerValue(item.contentHeight, `${path}.contentHeight`, 0, BROWSER_PAGE_EXTENT_MAX)
+  if (item.inputSequence !== undefined)
+    integerValue(item.inputSequence, `${path}.inputSequence`, 0, Number.MAX_SAFE_INTEGER)
+  // Both or neither: the surface the frame's pixels show when it is larger than the page.
+  if ((item.surfaceWidth === undefined) !== (item.surfaceHeight === undefined))
+    fail(`${path}.surfaceWidth`, 'expected surfaceWidth and surfaceHeight together')
+  if (item.surfaceWidth !== undefined)
+    integerValue(item.surfaceWidth, `${path}.surfaceWidth`, 1, BROWSER_VIDEO_DIMENSION_MAX)
+  if (item.surfaceHeight !== undefined)
+    integerValue(item.surfaceHeight, `${path}.surfaceHeight`, 1, BROWSER_VIDEO_DIMENSION_MAX)
+  return value as BrowserVideoPage
+}
 
 const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 /** Sextet per char code (255 = not in the alphabet), so decode is one array read per char. */
@@ -146,10 +180,11 @@ export function decodeDevStreamVideoFrame(value: unknown): DevStreamVideoFrame {
       'keyframe',
       'bytes',
     ],
-    [],
+    ['page'],
     'stream frame'
   )
   if (item.type !== 'video') fail('stream frame.type', 'expected video')
+  if (item.page !== undefined) decodeBrowserVideoPage(item.page, 'stream frame.page')
   const sequence = stringValue(item.sequence, 'stream frame.sequence', 1, 64)
   if (!uint64Pattern.test(sequence))
     fail('stream frame.sequence', 'expected canonical uint64 string')
@@ -196,6 +231,7 @@ export function encodeDevStreamVideoRelayChunks(
       byteOffset,
       totalBytes,
       bytes: encodeRelayBase64(bytes),
+      ...(chunkIndex === 0 && valid.page ? { page: valid.page } : {}),
     })
   }
   return chunks
@@ -226,7 +262,7 @@ export function decodeDevStreamRelayVideoChunk(value: unknown): DevStreamVideoRe
       'totalBytes',
       'bytes',
     ],
-    [],
+    ['page'],
     'video relay chunk'
   )
   if (item.type !== 'video_chunk') fail('video relay chunk.type', 'expected video_chunk')
@@ -257,6 +293,10 @@ export function decodeDevStreamRelayVideoChunk(value: unknown): DevStreamVideoRe
     0,
     chunkCount - 1
   )
+  if (item.page !== undefined) {
+    if (chunkIndex !== 0) fail('video relay chunk.page', 'only the first chunk carries page state')
+    decodeBrowserVideoPage(item.page, 'video relay chunk.page')
+  }
   const expectedOffset = chunkIndex * BROWSER_VIDEO_RELAY_CHUNK_BYTES_MAX
   const byteOffset = integerValue(
     item.byteOffset,

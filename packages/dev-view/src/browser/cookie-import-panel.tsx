@@ -1,7 +1,9 @@
 /*
- * Cookie import surface (#646): sources → preview → confirm over
- * `dev.browser.cookieSources`, `dev.browser.cookieImportPlan` and
- * `dev.browser.cookieImportCommit`. The panel owns no authority: the pane
+ * Cookie import surface (#646): sources → domains → preview → confirm over
+ * `dev.browser.cookieSources`, `dev.browser.cookieSourceDomains`,
+ * `dev.browser.cookieImportPlan` and `dev.browser.cookieImportCommit`. Each
+ * browser profile is its own source; its domains are listed with counts only
+ * (never a cookie name or value), and the person picks them or types one. The panel owns no authority: the pane
  * supplies the lane binding and runs the commands under the workspace scope,
  * and every value it renders comes from a value-free plan fact.
  */
@@ -11,15 +13,22 @@ import { createSignal, For, Show } from 'solid-js'
 import { createShownResource } from '../shown-resource'
 import {
   canCommit,
+  COOKIE_IMPORT_MAX_DOMAINS,
+  cookieCountLabel,
   cookieSourceLabel,
   cookieSourceState,
+  filterCookieDomains,
   importOutcomeMessage,
   previewFromPlan,
   previewSummary,
+  typedCookieDomain,
   type CookieImportPreview,
   type CookieSource,
+  type CookieSourceDomain,
 } from './cookie-import-model'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { isDevUtilityContextChanged } from '../utility-context'
 
@@ -68,13 +77,87 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
         }
         return { items: page.items, failure: undefined }
       } catch (error) {
-        return { items: [] as readonly CookieSource[], failure: errorMessage(error) }
+        return {
+          items: [] as readonly CookieSource[],
+          failure: errorMessage(error),
+        }
       }
     },
     { suspend: false }
   )
 
-  async function planFor(source: CookieSource): Promise<void> {
+  // The source whose domains are being chosen, and the choice.
+  const [chosen, setChosen] = createSignal<CookieSource | undefined>(undefined)
+  const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set())
+  const [query, setQuery] = createSignal('')
+  const [typed, setTyped] = createSignal('')
+  const [typedInvalid, setTypedInvalid] = createSignal(false)
+  // Typed domains the source does not list (no cookies yet, or past the listing).
+  const [extra, setExtra] = createSignal<readonly string[]>([])
+
+  const [domains] = createShownResource(
+    () => chosen()?.id,
+    async (sourceProfileId) => {
+      try {
+        const items: CookieSourceDomain[] = []
+        let cursor: string | undefined
+        // The host lists the busiest domains first, at most a few thousand: ten pages.
+        for (let page = 0; page < 10; page += 1) {
+          const reply = (await props.run('dev.browser.cookieSourceDomains', {
+            sourceProfileId,
+            limit: 500,
+            ...(cursor === undefined ? {} : { cursor }),
+          })) as { items: readonly CookieSourceDomain[]; nextCursor?: string }
+          items.push(...reply.items)
+          if (!reply.nextCursor) break
+          cursor = reply.nextCursor
+        }
+        return { sourceProfileId, items, failure: undefined }
+      } catch (error) {
+        return {
+          sourceProfileId,
+          items: [] as readonly CookieSourceDomain[],
+          failure: errorMessage(error),
+        }
+      }
+    },
+    { suspend: false }
+  )
+  const listed = () => (domains()?.sourceProfileId === chosen()?.id ? (domains()?.items ?? []) : [])
+  const shown = () => filterCookieDomains(listed(), query())
+
+  function choose(source: CookieSource): void {
+    setChosen(source)
+    setSelected(new Set<string>())
+    setExtra([])
+    setQuery('')
+    setTyped('')
+    setTypedInvalid(false)
+    setFailure(undefined)
+    setOutcome(undefined)
+  }
+
+  function toggle(domain: string, on: boolean): void {
+    const next = new Set(selected())
+    if (on && next.size < COOKIE_IMPORT_MAX_DOMAINS) next.add(domain)
+    else next.delete(domain)
+    setSelected(next)
+  }
+
+  function addTyped(): void {
+    const domain = typedCookieDomain(typed())
+    if (!domain) {
+      setTypedInvalid(true)
+      return
+    }
+    setTypedInvalid(false)
+    setTyped('')
+    if (!listed().some((entry) => entry.domain === domain) && !extra().includes(domain))
+      setExtra([...extra(), domain])
+    toggle(domain, true)
+  }
+
+  async function planFor(source: CookieSource, chosenDomains: readonly string[]): Promise<void> {
     setBusy(true)
     setFailure(undefined)
     setOutcome(undefined)
@@ -83,7 +166,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
         'dev.browser.cookieImportPlan',
         {
           browserLaneId: props.laneId,
-          domains: [],
+          domains: [...chosenDomains],
           expectedGeneration: props.generation,
           sourceProfileId: source.id,
         },
@@ -158,43 +241,152 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
           />
         }
       >
-        <Show when={sources()?.failure}>
-          {(message) => (
-            <p class="dev-browser__row" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={sources.loading}>
-          <span class="dev-terminal-muted">Reading browser profiles…</span>
-        </Show>
-        <For each={sources()?.items ?? []}>
-          {(source) => {
-            const state = () => cookieSourceState(source)
-            return (
-              <div class="dev-browser__diagnostic">
-                <span class="dev-browser__row-meta">{source.kind}</span>
-                <span>{cookieSourceLabel(source)}</span>
-                <Show when={state().note}>
-                  {(note) => <span class="dev-browser__row-meta">{note()}</span>}
+        <Show when={chosen()}>
+          {(source) => (
+            <div class="dev-browser__cookies-domains">
+              <div class="dev-browser__row">
+                <span>{cookieSourceLabel(source())}</span>
+                <div class="dev-browser__actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setChosen(undefined)}
+                  >
+                    Back
+                  </Button>
+                </div>
+              </div>
+              <Input
+                type="search"
+                aria-label="Search domains"
+                placeholder="Search domains"
+                value={query()}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+              <Show when={domains()?.failure}>
+                {(message) => (
+                  <p class="dev-browser__row" role="alert">
+                    {message()}
+                  </p>
+                )}
+              </Show>
+              <Show when={domains.loading}>
+                <span class="dev-terminal-muted">Reading domains…</span>
+              </Show>
+              <div class="dev-browser__cookies-domain-list" aria-label="Domains">
+                <For each={extra()}>
+                  {(domain) => (
+                    <Checkbox
+                      checked={selected().has(domain)}
+                      onChange={(on) => toggle(domain, on)}
+                      label={domain}
+                      description="Typed"
+                    />
+                  )}
+                </For>
+                <For each={shown()}>
+                  {(entry) => (
+                    <Checkbox
+                      checked={selected().has(entry.domain)}
+                      disabled={entry.importable === false}
+                      onChange={(on) => toggle(entry.domain, on)}
+                      label={entry.domain}
+                      description={
+                        entry.importable === false
+                          ? `${cookieCountLabel(entry.cookies)}, not importable`
+                          : cookieCountLabel(entry.cookies)
+                      }
+                    />
+                  )}
+                </For>
+                <Show
+                  when={
+                    !domains.loading &&
+                    !domains()?.failure &&
+                    shown().length === 0 &&
+                    extra().length === 0
+                  }
+                >
+                  <span class="dev-terminal-muted">
+                    {query().trim() ? 'No domain matches.' : 'This profile has no cookies.'}
+                  </span>
                 </Show>
+              </div>
+              <form
+                class="dev-browser__actions"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  addTyped()
+                }}
+              >
+                <Input
+                  aria-label="Add a domain"
+                  placeholder="example.com"
+                  value={typed()}
+                  aria-invalid={typedInvalid() ? 'true' : undefined}
+                  onInput={(event) => {
+                    setTyped(event.currentTarget.value)
+                    setTypedInvalid(false)
+                  }}
+                />
+                <Button type="submit" variant="outline" size="sm" disabled={!typed().trim()}>
+                  Add
+                </Button>
+              </form>
+              <div class="dev-browser__actions">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={!state().selectable || busy()}
-                  onClick={() => void planFor(source)}
+                  disabled={selected().size === 0 || busy()}
+                  onClick={() => void planFor(source(), [...selected()])}
                 >
-                  Preview import
+                  {selected().size === 0 ? 'Preview import' : `Preview import (${selected().size})`}
                 </Button>
               </div>
-            )
-          }}
-        </For>
-        <Show
-          when={!sources.loading && !sources()?.failure && (sources()?.items?.length ?? 0) === 0}
-        >
-          <span class="dev-terminal-muted">No browser profiles found.</span>
+            </div>
+          )}
+        </Show>
+        <Show when={!chosen()}>
+          <Show when={sources()?.failure}>
+            {(message) => (
+              <p class="dev-browser__row" role="alert">
+                {message()}
+              </p>
+            )}
+          </Show>
+          <Show when={sources.loading}>
+            <span class="dev-terminal-muted">Reading browser profiles…</span>
+          </Show>
+          <For each={sources()?.items ?? []}>
+            {(source) => {
+              const state = () => cookieSourceState(source)
+              return (
+                <div class="dev-browser__diagnostic">
+                  <span class="dev-browser__row-meta">{source.kind}</span>
+                  <span>{cookieSourceLabel(source)}</span>
+                  <Show when={state().note}>
+                    {(note) => <span class="dev-browser__row-meta">{note()}</span>}
+                  </Show>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!state().selectable || busy()}
+                    onClick={() => choose(source)}
+                  >
+                    Choose domains
+                  </Button>
+                </div>
+              )
+            }}
+          </For>
+          <Show
+            when={!sources.loading && !sources()?.failure && (sources()?.items?.length ?? 0) === 0}
+          >
+            <span class="dev-terminal-muted">No browser profiles found.</span>
+          </Show>
         </Show>
       </Show>
     </div>

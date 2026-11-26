@@ -13,14 +13,68 @@ import {
   uuidPattern,
 } from './dev-runtime-validation-internal'
 
-export const chatAttachmentLimits = Object.freeze({
+export const chatAttachmentLimits = /* @__PURE__ */ Object.freeze({
   maxBytes: 128 * 1024,
   maxBase64Chars: 174_764,
   maxNameChars: 128,
   maxRecordsPerScope: 256,
   maxLiveBytesPerScope: 16 * 1024 * 1024,
 })
-export const chatAttachmentMediaTypes = ['text/plain'] as const
+/** Text stays inert text; images reach a harness only as image content it declared it takes. */
+const chatAttachmentTextMediaTypes = ['text/plain'] as const
+export const chatAttachmentImageMediaTypes = ['image/png', 'image/jpeg', 'image/webp'] as const
+export const chatAttachmentMediaTypes = [
+  ...chatAttachmentTextMediaTypes,
+  ...chatAttachmentImageMediaTypes,
+] as const
+export type ChatAttachmentMediaType = (typeof chatAttachmentMediaTypes)[number]
+export type ChatAttachmentImageMediaType = (typeof chatAttachmentImageMediaTypes)[number]
+/** The display extensions each media type may carry; a name and its bytes must agree. */
+export const chatAttachmentExtensions: Readonly<
+  Record<ChatAttachmentMediaType, readonly string[]>
+> = /* @__PURE__ */ Object.freeze({
+  'text/plain': ['.txt', '.log', '.md', '.json'],
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/webp': ['.webp'],
+})
+
+export function isChatAttachmentImageType(
+  mediaType: string
+): mediaType is ChatAttachmentImageMediaType {
+  return (chatAttachmentImageMediaTypes as readonly string[]).includes(mediaType)
+}
+
+/**
+ * The image type the bytes themselves say they are (PNG, JPEG or WebP signature), or undefined.
+ * The declared media type and the display extension must both match this.
+ */
+export function sniffChatAttachmentImage(
+  bytes: Uint8Array
+): ChatAttachmentImageMediaType | undefined {
+  const at = (index: number) => bytes[index] ?? -1
+  if (
+    bytes.length >= 8 &&
+    [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => at(index) === value)
+  )
+    return 'image/png'
+  if (bytes.length >= 3 && at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg'
+  const ascii = (start: number, text: string) =>
+    [...text].every((character, index) => at(start + index) === character.charCodeAt(0))
+  if (bytes.length >= 12 && ascii(0, 'RIFF') && ascii(8, 'WEBP')) return 'image/webp'
+  return undefined
+}
+
+/** The media type a display name's extension names, or undefined when it names none we take. */
+export function chatAttachmentMediaTypeForName(
+  displayName: string
+): ChatAttachmentMediaType | undefined {
+  const lower = displayName.toLowerCase()
+  for (const mediaType of chatAttachmentMediaTypes)
+    if (chatAttachmentExtensions[mediaType].some((extension) => lower.endsWith(extension)))
+      return mediaType
+  return undefined
+}
 export type ChatAttachmentUpload = Readonly<{
   name: string
   mediaType: string
@@ -28,7 +82,7 @@ export type ChatAttachmentUpload = Readonly<{
 }>
 export type ChatAttachmentReference = Readonly<{
   attachmentId: string
-  mediaType: 'text/plain'
+  mediaType: ChatAttachmentMediaType
   byteLength: number
   state: 'available' | 'removed'
 }>
@@ -44,7 +98,8 @@ export type ChatAttachment = ChatAttachmentReference &
 export type ChatAttachmentOpenResult = Readonly<{
   attachment: ChatAttachment
   contentBase64: string
-  disposition: 'inert_text'
+  /** Text is never interpreted; an image is never rendered as anything but a raster. */
+  disposition: 'inert_text' | 'inert_image'
 }>
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -168,7 +223,16 @@ export function decodeChatAttachmentOpenResult(value: unknown): ChatAttachmentOp
     fail('attachmentOpen.contentBase64', 'byte count mismatch')
   if (sha256Hex(bytes) !== attachment.digestSha256)
     fail('attachmentOpen.attachment.digestSha256', 'content digest mismatch')
-  literal(item.disposition, ['inert_text'], 'attachmentOpen.disposition')
+  literal(
+    item.disposition,
+    [isChatAttachmentImageType(attachment.mediaType) ? 'inert_image' : 'inert_text'],
+    'attachmentOpen.disposition'
+  )
+  if (
+    isChatAttachmentImageType(attachment.mediaType) &&
+    sniffChatAttachmentImage(bytes) !== attachment.mediaType
+  )
+    fail('attachmentOpen.contentBase64', 'image bytes do not match the media type')
   return value as ChatAttachmentOpenResult
 }
 

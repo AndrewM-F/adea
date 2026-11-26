@@ -19,7 +19,7 @@ type FixtureCookieSource = Readonly<{
   id: string
   kind: 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox' | 'safari'
   label: string
-  availability: 'available' | 'locked' | 'unsupported_format' | 'unreadable'
+  availability: 'available' | 'locked' | 'unsupported_format' | 'unsupported' | 'unreadable'
   detail?: string
 }>
 
@@ -67,13 +67,13 @@ const fixtureCookieSourceRows: readonly FixtureCookieSource[] = [
   {
     id: 'chrome:Default',
     kind: 'chrome',
-    label: 'Google Chrome — Default',
+    label: 'Google Chrome · Default',
     availability: 'available',
   },
   {
     id: 'firefox:dev-edition',
     kind: 'firefox',
-    label: 'Firefox — dev',
+    label: 'Firefox · dev',
     availability: 'locked',
     detail: 'the running browser holds its cookie store open',
   },
@@ -123,7 +123,22 @@ export function cookieSourcesReply(command: DevCommand, mode: CookieFixtureMode)
       message: 'fixture cookie source read failed',
     })
   }
-  return okReply(command, { items: fixtureCookieSourceRows, observedAt: FIXTURE_OBSERVED_AT })
+  return okReply(command, {
+    items: fixtureCookieSourceRows,
+    observedAt: FIXTURE_OBSERVED_AT,
+  })
+}
+
+/** `dev.browser.cookieSourceDomains`: a source's domain families with counts, never values. */
+export function cookieSourceDomainsReply(command: DevCommand): DevReply {
+  return okReply(command, {
+    items: [
+      { domain: 'github.com', cookies: 12, importable: true },
+      { domain: 'example.com', cookies: 3, importable: true },
+      { domain: 'google.com', cookies: 40, importable: false },
+    ],
+    observedAt: FIXTURE_OBSERVED_AT,
+  })
 }
 
 /**
@@ -148,7 +163,11 @@ export function cookieImportPlanReply(
     id: fixtureCookiePlanId,
     operation: 'dev.browser.cookieImportCommit',
     scope: command.scope,
-    resource: { kind: 'browser_lane', id: lane.id, generation: lane.generation },
+    resource: {
+      kind: 'browser_lane',
+      id: lane.id,
+      generation: lane.generation,
+    },
     factVersions: {
       sourceProfileId: 'chrome:Default',
       domains: 'example.com,github.com',
@@ -158,7 +177,12 @@ export function cookieImportPlanReply(
     },
     steps: [
       { id: 'remove', kind: 'cookie_remove', targetId: lane.id, dependsOn: [] },
-      { id: 'write', kind: 'cookie_write', targetId: lane.id, dependsOn: ['remove'] },
+      {
+        id: 'write',
+        kind: 'cookie_write',
+        targetId: lane.id,
+        dependsOn: ['remove'],
+      },
     ],
     blockers:
       mode === 'blocked'

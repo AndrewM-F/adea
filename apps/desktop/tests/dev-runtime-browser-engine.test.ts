@@ -3,17 +3,20 @@ import { tmpdir } from 'node:os'
 import { describe, expect, test } from 'bun:test'
 
 import {
+  browserLaneProfileDirectory,
   createBunWebViewLaneEngine,
   LANE_RENDER_SCALE,
   screencastBounds,
   type BrowserWebView,
   type BrowserWebViewFactory,
 } from '../shell/src/dev-runtime/browser/engine'
+import { queueCdp } from '../shell/src/dev-runtime/browser/webview-host'
+import { desktopDataDir } from '../shell/src/desktop-profile'
 import {
   createBrowserLaneRegistry,
   type BrowserLaneRecord,
 } from '../shell/src/dev-runtime/browser/lane-registry'
-import { encodeCbor } from '../../../packages/types/src/dev-runtime'
+import { decodeCbor, encodeCbor } from '../../../packages/types/src/dev-runtime'
 import type { DevStreamFrame } from '../../../packages/types/src/dev-runtime'
 
 const scope = {
@@ -85,7 +88,13 @@ class FakeWebView implements BrowserWebView {
     if (method === 'DOM.describeNode') return { node: { attributes: ['role', 'button'] } } as T
     if (method === 'DOM.getBoxModel' && this.boxModelError) throw this.boxModelError
     if (method === 'DOM.getBoxModel')
-      return { model: { border: [1, 2, 21, 2, 21, 12, 1, 12] } } as T
+      return {
+        model: {
+          border: [1, 2, 21, 2, 21, 12, 1, 12],
+          content: [100, 50, 300, 50, 300, 150, 100, 150],
+        },
+      } as T
+    if (method === 'DOM.getFrameOwner') return { backendNodeId: 70 } as T
     if (method === 'DOM.requestNode') return { nodeId: 3 } as T
     // The text read resolves the node the query already found and calls a
     // constant function on it (no selector interpolated into code), so the
@@ -144,12 +153,60 @@ class FakeWebView implements BrowserWebView {
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
 
+  /** Any CDP event, as Chrome would send it. */
+  emit(type: string, data: unknown): void {
+    this.dispatch(type, data)
+  }
+
   screencast(bytes = [1, 2, 3]): void {
     this.dispatch('Page.screencastFrame', {
       sessionId: 9,
       data: Buffer.from(bytes).toString('base64'),
       metadata: { isKeyFrame: true, deviceWidth: 1920, deviceHeight: 1080 },
     })
+  }
+}
+
+/** A host with out-of-process frames: each frame session answers its own CDP calls. */
+class FramedWebView extends FakeWebView {
+  readonly frameCalls: {
+    session: string
+    method: string
+    params?: Record<string, unknown>
+  }[] = []
+  private readonly frameListeners = new Map<
+    string,
+    ((event: { data: unknown; sessionId: string }) => void)[]
+  >()
+  /** Where each session's frame element sits in its parent, as getBoxModel's content origin. */
+  readonly ownerOrigins = new Map<string, [number, number]>()
+
+  readonly frames = {
+    cdp: async <T = unknown>(
+      session: string,
+      method: string,
+      params?: Record<string, unknown>
+    ): Promise<T> => {
+      this.frameCalls.push({ session, method, ...(params ? { params } : {}) })
+      if (method === 'DOM.getFrameOwner') return { backendNodeId: 80 } as T
+      if (method === 'DOM.getBoxModel') {
+        const [x, y] = this.ownerOrigins.get(session) ?? [0, 0]
+        return {
+          model: { content: [x, y, x + 10, y, x + 10, y + 10, x, y + 10] },
+        } as T
+      }
+      return {} as T
+    },
+    addEventListener: (
+      type: string,
+      listener: (event: { data: unknown; sessionId: string }) => void
+    ) => {
+      this.frameListeners.set(type, [...(this.frameListeners.get(type) ?? []), listener])
+    },
+  }
+
+  emitIn(sessionId: string, type: string, data: unknown): void {
+    for (const listener of this.frameListeners.get(type) ?? []) listener({ data, sessionId })
   }
 }
 
@@ -176,7 +233,9 @@ function admission(url: string) {
 
 describe('live Bun WebView/CDP browser engine', () => {
   test('does not pretend the shell CEF context is a Bun CDP target', async () => {
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory([]) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory([]),
+    })
     expect(() => engine.targets(lane('human_embedded'))).toThrow(
       'packaged CEF BrowserView/CDP handle is not exposed'
     )
@@ -184,20 +243,30 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('refuses live-target operations typed-unavailable on an engine-less host', async () => {
     const lanes = createBrowserLaneRegistry()
-    const browserLane = lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
-    const engine = createBunWebViewLaneEngine({ webViewBackendProbe: () => false })
+    const browserLane = lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
+    const engine = createBunWebViewLaneEngine({
+      webViewBackendProbe: () => false,
+    })
     // The missing WebView backend is an environmental absence: the refusal is
     // the typed capability_unavailable (which the provider maps to a
     // retryable, lane-recovering error), never the bare factory TypeError
     // that would be misclassified as crash_loop.
     await expect(
-      engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+      engine.navigate(browserLane, 'https://example.test/', {
+        admitHop: admission,
+      })
     ).rejects.toMatchObject({ code: 'capability_unavailable' })
     await expect(engine.screenshot(browserLane, { format: 'png' })).rejects.toMatchObject({
       code: 'capability_unavailable',
     })
     await expect(
-      engine.inspect(browserLane, { targetId: `browser-target-${browserLane.id}` })
+      engine.inspect(browserLane, {
+        targetId: `browser-target-${browserLane.id}`,
+      })
     ).rejects.toMatchObject({ code: 'capability_unavailable' })
     // Nothing was provisioned behind the refusal: no lease, no state, and
     // close stays a safe no-op so a later retry is unobstructed.
@@ -221,11 +290,17 @@ describe('live Bun WebView/CDP browser engine', () => {
     })
     expect(views).toHaveLength(1)
     expect(views[0]?.cdpCalls.map((call) => call.method)).toEqual([
+      'Emulation.setDeviceMetricsOverride',
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
       'Network.enable',
       'Fetch.enable',
+      'Runtime.addBinding',
+      'Page.addScriptToEvaluateOnNewDocument',
+      'Log.enable',
+      'Page.setInterceptFileChooserDialog',
+      'Emulation.setFocusEmulationEnabled',
       'Fetch.continueRequest',
       'Page.getFrameTree',
     ])
@@ -256,9 +331,13 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('inspects iframe targets through a frame-specific execution context', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     const frameTarget = engine.targets(browserLane).find((target) => target.type === 'frame')
     expect(frameTarget).toBeDefined()
     const inspection = await engine.inspect(browserLane, {
@@ -277,9 +356,13 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('validates page selectors and preserves CDP selector errors', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
 
     await expect(
       engine.inspect(browserLane, {
@@ -299,9 +382,13 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('returns matched elements without bounds when CDP has no box model', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     const view = views[0]
     if (!view) throw new Error('expected fake WebView')
 
@@ -330,7 +417,9 @@ describe('live Bun WebView/CDP browser engine', () => {
     })
     const first = lane()
     const second = lane()
-    await engine.navigate(first, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(first, 'https://example.test/', {
+      admitHop: admission,
+    })
     await expect(
       engine.navigate(second, 'https://example.test/', { admitHop: admission })
     ).rejects.toMatchObject({ code: 'capability_unavailable' })
@@ -344,9 +433,13 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('publishes bounded video frames and admits CBOR input/resize through the live view', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     const frames: DevStreamFrame[] = []
     const session = {
       grant: {
@@ -393,7 +486,11 @@ describe('live Bun WebView/CDP browser engine', () => {
   test('provisions a lane when the first frames stream attaches before navigation', async () => {
     const views: FakeWebView[] = []
     const lanes = createBrowserLaneRegistry()
-    const browserLane = lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const browserLane = lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     const engine = createBunWebViewLaneEngine({
       webViewFactory: fakeFactory(views),
       laneLookup: (laneId) => {
@@ -435,7 +532,11 @@ describe('live Bun WebView/CDP browser engine', () => {
       releasePrepare = resolve
     })
     const lanes = createBrowserLaneRegistry()
-    const browserLane = lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const browserLane = lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     const engine = createBunWebViewLaneEngine({
       webViewFactory: (options) => {
         const view = new (class extends FakeWebView {
@@ -488,7 +589,11 @@ describe('live Bun WebView/CDP browser engine', () => {
       releasePrepare = resolve
     })
     const lanes = createBrowserLaneRegistry()
-    const browserLane = lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const browserLane = lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     const engine = createBunWebViewLaneEngine({
       webViewFactory: (options) =>
         new (class extends FakeWebView {
@@ -537,7 +642,9 @@ describe('live Bun WebView/CDP browser engine', () => {
       onEscape: (laneId) => released.push(laneId),
     })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     const session = {
       grant: {
         maxFrameBytes: 1024,
@@ -561,7 +668,9 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('admits a document the page starts after navigation through the page-navigation gate', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
     const gates: string[][] = []
     const pageNavigation = () => {
@@ -613,9 +722,13 @@ describe('live Bun WebView/CDP browser engine', () => {
 
   test('refuses a page-started document when the navigation offered no page gate', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     await views[0]!.pageRequest('https://example.test/next', 'page-1')
     expect(views[0]!.cdpCalls.at(-1)).toEqual({
       method: 'Fetch.failRequest',
@@ -646,9 +759,13 @@ describe('browser engine rendering and input', () => {
 
   test('Chrome renders at the Retina scale and the screencast keeps its device pixels', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     expect(LANE_RENDER_SCALE).toBe(2)
     expect(views[0]?.options.backend.argv).toContain('--force-device-scale-factor=2')
     engine.attachStream(streamSession(browserLane, 'read', []))
@@ -671,7 +788,10 @@ describe('browser engine rendering and input', () => {
       params: { width: 900, height: 600, deviceScaleFactor: 2, mobile: false },
     })
     const restarted = views[0]?.cdpCalls.filter((call) => call.method === 'Page.startScreencast')
-    expect(restarted?.at(-1)?.params).toMatchObject({ maxWidth: 1800, maxHeight: 1200 })
+    expect(restarted?.at(-1)?.params).toMatchObject({
+      maxWidth: 1800,
+      maxHeight: 1200,
+    })
   })
 
   test('screencast bounds are device pixels within the 4096 limit', () => {
@@ -687,9 +807,13 @@ describe('browser engine rendering and input', () => {
 
   test('the input stream takes input in order and is sent no frames', async () => {
     const views: FakeWebView[] = []
-    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+    })
     const browserLane = lane()
-    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
     const readFrames: DevStreamFrame[] = []
     const writeFrames: DevStreamFrame[] = []
     const write = streamSession(browserLane, 'write', writeFrames)
@@ -723,5 +847,823 @@ describe('browser engine rendering and input', () => {
       method: 'Input.dispatchMouseEvent',
       params: { type: 'mouseWheel', x: 40, y: 50, deltaX: 0, deltaY: 120 },
     })
+  })
+})
+
+/** A JPEG header with just a start-of-frame segment, enough for its size. */
+function jpegHeader(width: number, height: number): number[] {
+  return [
+    0xff,
+    0xd8,
+    0xff,
+    0xc0,
+    0x00,
+    0x11,
+    0x08,
+    height >> 8,
+    height & 0xff,
+    width >> 8,
+    width & 0xff,
+    0x03,
+  ]
+}
+
+describe('the lane fast path', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  function session(
+    browserLane: BrowserLaneRecord,
+    direction: 'read' | 'write',
+    frames: DevStreamFrame[]
+  ) {
+    return {
+      grant: {
+        direction,
+        maxFrameBytes: direction === 'read' ? 8 * 1024 * 1024 : 65_536,
+        resource: { id: browserLane.id, generation: browserLane.generation },
+      },
+      send: (frame: DevStreamFrame) => frames.push(frame),
+      close: () => {},
+      onFrame: undefined as ((frame: DevStreamFrame) => void) | undefined,
+      onClose: undefined as (() => void) | undefined,
+    }
+  }
+  async function live(options: Partial<Parameters<typeof createBunWebViewLaneEngine>[0]> = {}) {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+      ...options,
+    })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+    })
+    const read: DevStreamFrame[] = []
+    const write = session(browserLane, 'write', [])
+    engine.attachStream(write)
+    engine.attachStream(session(browserLane, 'read', read))
+    await tick()
+    const view = views[0]!
+    let inputSequence = 0
+    const send = (value: Record<string, unknown>) =>
+      write.onFrame?.({
+        type: 'input',
+        sequence: String(inputSequence++ * 200),
+        generation: browserLane.generation,
+        bytes: encodeCbor(value),
+      })
+    const controls = () =>
+      read.flatMap((frame) =>
+        frame.type === 'data' ? [decodeCbor(frame.bytes).value as Record<string, unknown>] : []
+      )
+    return { engine, browserLane, view, read, send, controls }
+  }
+  const inputCalls = (view: FakeWebView) =>
+    view.cdpCalls.filter((call) => call.method.startsWith('Input.'))
+
+  test('a batch goes to Chrome in order, one CDP call per event, without waiting on replies', async () => {
+    const { view, send } = await live({ platform: 'linux' })
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [
+        { t: 'move', x: 10, y: 10, b: 0, m: 0 },
+        { t: 'down', x: 10, y: 10, button: 0, b: 1, n: 1, m: 0 },
+        { t: 'up', x: 10, y: 10, button: 0, b: 0, n: 1, m: 0 },
+        { t: 'wheel', x: 10, y: 10, dx: 0, dy: 53.5, m: 0 },
+        {
+          t: 'key',
+          type: 'down',
+          key: 'a',
+          code: 'KeyA',
+          kc: 65,
+          text: 'a',
+          m: 0,
+          loc: 0,
+        },
+        { t: 'key', type: 'up', key: 'a', code: 'KeyA', kc: 65, m: 0, loc: 0 },
+      ],
+    })
+    // Sent in the same turn: nothing waited on a reply.
+    expect(inputCalls(view).map((call) => call.params?.type)).toEqual([
+      'mouseMoved',
+      'mousePressed',
+      'mouseReleased',
+      'mouseWheel',
+      'keyDown',
+      'keyUp',
+    ])
+    expect(inputCalls(view)[3]?.params).toMatchObject({ deltaY: 53.5 })
+  })
+
+  test('the first frame Chrome drew after a batch carries its sequence and the page scroll', async () => {
+    const { view, send, read } = await live()
+    send({
+      kind: 'batch',
+      seq: 7,
+      events: [{ t: 'wheel', x: 1, y: 1, dx: 0, dy: 100, m: 0 }],
+    })
+    await tick()
+    view.emit('Page.screencastFrame', {
+      sessionId: 3,
+      data: Buffer.from(jpegHeader(2560, 1440)).toString('base64'),
+      metadata: {
+        deviceWidth: 1280,
+        deviceHeight: 720,
+        pageScaleFactor: 1,
+        scrollOffsetX: 0,
+        scrollOffsetY: 100,
+        timestamp: Date.now() / 1000 + 1,
+      },
+    })
+    await tick()
+    const video = read.findLast((frame) => frame.type === 'video')
+    expect(video).toMatchObject({
+      width: 1280,
+      height: 720,
+      page: { scrollY: 100, scale: 1, inputSequence: 7 },
+    })
+  })
+
+  test('a frame whose pixels are of another shape than its metadata is acked and not shown', async () => {
+    const { view, read } = await live()
+    const frame = (width: number, height: number, sessionId: number) =>
+      view.emit('Page.screencastFrame', {
+        sessionId,
+        data: Buffer.from(jpegHeader(width, height)).toString('base64'),
+        metadata: {
+          deviceWidth: 640,
+          deviceHeight: 400,
+          scrollOffsetX: 0,
+          scrollOffsetY: 0,
+        },
+      })
+    frame(1280, 626, 1)
+    await tick()
+    expect(read.some((entry) => entry.type === 'video')).toBe(false)
+    expect(view.cdpCalls).toContainEqual({
+      method: 'Page.screencastFrameAck',
+      params: { sessionId: 1 },
+    })
+    frame(1280, 800, 2)
+    await tick()
+    expect(read.filter((entry) => entry.type === 'video')).toHaveLength(1)
+  })
+
+  test('the Phone preset draws the page, not the window around it, at full scale', async () => {
+    const { engine, browserLane, view, read } = await live()
+    const phone = {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 3,
+      mobile: true,
+    }
+    await engine.applyViewport(browserLane, phone)
+    expect(
+      view.cdpCalls.findLast((call) => call.method === 'Emulation.setDeviceMetricsOverride')
+    ).toEqual({ method: 'Emulation.setDeviceMetricsOverride', params: phone })
+    view.emit('Page.screencastFrame', {
+      sessionId: 4,
+      data: Buffer.from(jpegHeader(780, 1317)).toString('base64'),
+      metadata: {
+        deviceWidth: 390,
+        deviceHeight: 844,
+        scrollOffsetX: 0,
+        scrollOffsetY: 0,
+      },
+    })
+    await tick()
+    const video = read.findLast((entry) => entry.type === 'video')
+    expect(video).toMatchObject({
+      width: 390,
+      height: 844,
+      page: { surfaceWidth: 500, surfaceHeight: 844 },
+    })
+    // The screencast is started again with room for the whole surface at the render scale.
+    expect(view.cdpCalls.findLast((call) => call.method === 'Page.startScreencast')).toMatchObject({
+      params: { maxWidth: 1000, maxHeight: 1688 },
+    })
+  })
+
+  test('viewport changes apply one at a time, the newest last, skipping ones it overtook', async () => {
+    const { engine, browserLane, view } = await live()
+    // A resize that takes a while, as a real window's does.
+    const resized: number[] = []
+    view.resize = async (width: number) => {
+      await tick()
+      resized.push(width)
+    }
+    const size = (width: number) => ({
+      width,
+      height: 600,
+      deviceScaleFactor: 2,
+      mobile: false,
+    })
+    await Promise.all([
+      engine.applyViewport(browserLane, size(700)),
+      engine.applyViewport(browserLane, size(800)),
+      engine.applyViewport(browserLane, size(900)),
+    ])
+    // 700 was already under way; 800 was overtaken by 900 before it started.
+    expect(resized).toEqual([700, 900])
+    const overrides = view.cdpCalls
+      .filter((call) => call.method === 'Emulation.setDeviceMetricsOverride')
+      .map((call) => call.params?.width)
+    expect(overrides.slice(-2)).toEqual([700, 900])
+    expect(view.cdpCalls.findLast((call) => call.method === 'Page.startScreencast')).toMatchObject({
+      params: { maxWidth: 1800, maxHeight: 1200 },
+    })
+  })
+
+  test('frames that keep disagreeing with the lane size get the size applied again', async () => {
+    const { view } = await live()
+    const before = view.cdpCalls.filter(
+      (call) => call.method === 'Emulation.setDeviceMetricsOverride'
+    ).length
+    for (let index = 0; index < 10; index += 1)
+      view.emit('Page.screencastFrame', {
+        sessionId: index,
+        data: Buffer.from(jpegHeader(1280, 452)).toString('base64'),
+        metadata: { deviceWidth: 640, deviceHeight: 226 },
+      })
+    await tick()
+    const after = view.cdpCalls.filter(
+      (call) => call.method === 'Emulation.setDeviceMetricsOverride'
+    )
+    expect(after.length).toBe(before + 1)
+  })
+
+  test('a link, a history push and a same-page anchor move the address the pane shows', async () => {
+    const { engine, browserLane, view, controls } = await live()
+    view.emit('Page.frameNavigated', {
+      frame: { id: 'root-frame', url: 'https://example.test/html' },
+    })
+    expect(controls()).toContainEqual({
+      kind: 'location',
+      url: 'https://example.test/html',
+    })
+    expect(engine.targets(browserLane)[0]?.url).toBe('https://example.test/html')
+    view.emit('Page.navigatedWithinDocument', {
+      frameId: 'root-frame',
+      url: 'https://example.test/html#select',
+    })
+    expect(engine.targets(browserLane)[0]?.url).toBe('https://example.test/html#select')
+    // A child frame's move and Chrome's error page leave the address alone.
+    view.emit('Page.navigatedWithinDocument', {
+      frameId: 'child',
+      url: 'https://embed.test/#x',
+    })
+    view.emit('Page.frameNavigated', {
+      frame: { id: 'root-frame', url: 'chrome-error://chromewebdata/' },
+    })
+    expect(engine.targets(browserLane)[0]?.url).toBe('https://example.test/html#select')
+    expect(controls().filter((message) => message.kind === 'location')).toHaveLength(2)
+  })
+
+  test("a page's JS error, 404 and console call reach the lane diagnostics", async () => {
+    const seen: {
+      laneId: string
+      category: string
+      level: string
+      message: string
+    }[] = []
+    const { view, browserLane } = await live({
+      onDiagnostic: (laneId, diagnostic) => seen.push({ laneId, ...diagnostic }),
+    })
+    expect(view.cdpCalls.map((call) => call.method)).toContain('Log.enable')
+    view.emit('Runtime.exceptionThrown', {
+      exceptionDetails: {
+        text: 'Uncaught',
+        exception: { description: 'TypeError: x is null' },
+      },
+    })
+    view.emit('Network.responseReceived', {
+      requestId: 'r1',
+      response: {
+        status: 404,
+        statusText: 'Not Found',
+        url: 'https://example.test/gone.css',
+      },
+    })
+    view.emit('Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: 'hi' }],
+    })
+    expect(seen).toEqual([
+      {
+        laneId: browserLane.id,
+        category: 'console',
+        level: 'error',
+        message: 'TypeError: x is null',
+      },
+      {
+        laneId: browserLane.id,
+        category: 'network',
+        level: 'warning',
+        message: '404 Not Found: https://example.test/gone.css',
+      },
+      {
+        laneId: browserLane.id,
+        category: 'console',
+        level: 'info',
+        message: 'log: hi',
+      },
+    ])
+  })
+
+  test('page diagnostics stay in the lane and never reach the durable host log', async () => {
+    const scoped: string[] = []
+    const hostLines: string[] = []
+    const { view } = await live({
+      onDiagnostic: (_laneId, diagnostic) => scoped.push(diagnostic.message),
+      hostLog: (line) => hostLines.push(line),
+    })
+    view.emit('Runtime.exceptionThrown', {
+      exceptionDetails: {
+        text: 'Uncaught',
+        exception: { description: 'TypeError: /Users/someone/private/app.js' },
+      },
+    })
+    view.emit('Network.responseReceived', {
+      requestId: 'r1',
+      response: {
+        status: 403,
+        statusText: 'Forbidden for account someone',
+        url: 'https://example.test/accounts/someone/settings',
+      },
+    })
+    expect(scoped).toEqual([
+      'TypeError: /Users/someone/private/app.js',
+      '403 Forbidden for account someone: https://example.test/accounts/someone/settings',
+    ])
+    expect(hostLines).toEqual([])
+  })
+
+  test('a popup in an in-process frame is placed on the page and committed in that frame', async () => {
+    const { view, send, controls } = await live()
+    // The frame tree (Page.getFrameTree) knows `child-frame`; its agent world is not the main one.
+    view.emit('Runtime.executionContextCreated', {
+      context: {
+        id: 5,
+        name: 'adea-lane-agent',
+        auxData: { frameId: 'root-frame' },
+      },
+    })
+    view.emit('Runtime.executionContextCreated', {
+      context: {
+        id: 9,
+        name: 'adea-lane-agent',
+        auxData: { frameId: 'child-frame' },
+      },
+    })
+    view.emit('Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 9,
+      payload: JSON.stringify({
+        kind: 'popup',
+        id: 'p1',
+        control: 'select',
+        rect: { x: 10, y: 20, width: 80, height: 24 },
+        selectedIndex: 0,
+        options: [{ label: 'One' }, { label: 'Two' }],
+      }),
+    })
+    await tick()
+    const popup = controls().find((message) => message.kind === 'popup')
+    // The frame element's content box starts at (100, 50) on the page.
+    expect(popup).toMatchObject({
+      rect: { x: 110, y: 70, width: 80, height: 24 },
+    })
+    expect(view.cdpCalls).toContainEqual({
+      method: 'DOM.getFrameOwner',
+      params: { frameId: 'child-frame' },
+    })
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [{ t: 'popup', id: popup!.id, choice: { index: 1 } }],
+    })
+    await tick()
+    expect(view.cdpCalls).toContainEqual({
+      method: 'Runtime.evaluate',
+      params: {
+        contextId: 9,
+        expression: 'globalThis.__adeaLaneCommit("p1", {"index":1})',
+        returnByValue: true,
+      },
+    })
+    // A frame's background is not the page's, and its pointer never scrolls the page ahead.
+    view.emit('Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 9,
+      payload: JSON.stringify({ kind: 'page', background: 'rgb(0, 0, 0)' }),
+    })
+    view.emit('Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 9,
+      payload: JSON.stringify({
+        kind: 'pointer',
+        cursor: 'text',
+        scrollsDocument: true,
+      }),
+    })
+    expect(controls().filter((message) => message.kind === 'page')).toEqual([])
+    expect(controls().at(-1)).toEqual({
+      kind: 'pointer',
+      cursor: 'text',
+      scrollsDocument: false,
+    })
+  })
+
+  test('a cross-site frame attaches paused, gets the agent, runs, and its popup lands on the page', async () => {
+    const views: FramedWebView[] = []
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: (options) => {
+        const view = new FramedWebView(options)
+        views.push(view)
+        return view
+      },
+    })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+      pageNavigation: () => ({ admitHop: admission }),
+    })
+    const read: DevStreamFrame[] = []
+    const write = session(browserLane, 'write', [])
+    engine.attachStream(write)
+    engine.attachStream(session(browserLane, 'read', read))
+    await tick()
+    const view = views[0]!
+    expect(view.cdpCalls).toContainEqual({
+      method: 'Target.setAutoAttach',
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    })
+    view.emit('Target.attachedToTarget', {
+      sessionId: 'oopif-1',
+      targetInfo: { type: 'iframe', targetId: 'frame-a' },
+      waitingForDebugger: true,
+    })
+    // A nested cross-site frame inside it attaches through its session.
+    view.emitIn('oopif-1', 'Target.attachedToTarget', {
+      sessionId: 'oopif-2',
+      targetInfo: { type: 'iframe', targetId: 'frame-b' },
+      waitingForDebugger: true,
+    })
+    // A worker is let run and nothing more.
+    view.emit('Target.attachedToTarget', {
+      sessionId: 'worker-1',
+      targetInfo: { type: 'worker', targetId: 'worker-a' },
+    })
+    await tick()
+    const methodsIn = (id: string) =>
+      view.frameCalls.filter((call) => call.session === id).map((call) => call.method)
+    expect(methodsIn('oopif-1')).toEqual([
+      'Runtime.addBinding',
+      'Page.addScriptToEvaluateOnNewDocument',
+      'Runtime.enable',
+      'DOM.enable',
+      'Network.enable',
+      'Log.enable',
+      'Fetch.enable',
+      'Target.setAutoAttach',
+      'Runtime.runIfWaitingForDebugger',
+    ])
+    expect(methodsIn('worker-1')).toEqual(['Runtime.runIfWaitingForDebugger'])
+
+    // frame-a's element is at (100, 50) on the page (the page's own DOM answers); frame-b's is at
+    // (30, 40) inside frame-a.
+    view.ownerOrigins.set('oopif-1', [30, 40])
+    view.emitIn('oopif-2', 'Runtime.executionContextCreated', {
+      context: {
+        id: 3,
+        name: 'adea-lane-agent',
+        auxData: { frameId: 'frame-b' },
+      },
+    })
+    view.emitIn('oopif-2', 'Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 3,
+      payload: JSON.stringify({
+        kind: 'popup',
+        id: 'p1',
+        control: 'date',
+        rect: { x: 1, y: 2, width: 100, height: 20 },
+        value: '2026-01-01',
+      }),
+    })
+    await tick()
+    const controls = read.flatMap((frame) =>
+      frame.type === 'data' ? [decodeCbor(frame.bytes).value as Record<string, unknown>] : []
+    )
+    const popup = controls.find((message) => message.kind === 'popup')
+    expect(popup).toMatchObject({
+      control: 'date',
+      rect: { x: 131, y: 92, width: 100, height: 20 },
+    })
+    // frame-b's owner was asked of its parent's session, frame-a's of the page.
+    expect(view.frameCalls).toContainEqual({
+      session: 'oopif-1',
+      method: 'DOM.getFrameOwner',
+      params: { frameId: 'frame-b' },
+    })
+    expect(view.cdpCalls).toContainEqual({
+      method: 'DOM.getFrameOwner',
+      params: { frameId: 'frame-a' },
+    })
+    write.onFrame?.({
+      type: 'input',
+      sequence: '0',
+      generation: browserLane.generation,
+      bytes: encodeCbor({
+        kind: 'batch',
+        seq: 1,
+        events: [{ t: 'popup', id: popup!.id, choice: { value: '2026-02-03' } }],
+      }),
+    })
+    await tick()
+    expect(view.frameCalls).toContainEqual({
+      session: 'oopif-2',
+      method: 'Runtime.evaluate',
+      params: {
+        contextId: 3,
+        expression: 'globalThis.__adeaLaneCommit("p1", {"value":"2026-02-03"})',
+        returnByValue: true,
+      },
+    })
+
+    // A document the frame navigates to is gated in the frame's own session.
+    view.emitIn('oopif-1', 'Fetch.requestPaused', {
+      requestId: 'frame-doc-1',
+      resourceType: 'Document',
+      frameId: 'frame-a',
+      request: { url: 'https://embed.test/next' },
+    })
+    await tick()
+    expect(view.frameCalls).toContainEqual({
+      session: 'oopif-1',
+      method: 'Fetch.continueRequest',
+      params: { requestId: 'frame-doc-1', url: 'https://embed.test/next' },
+    })
+    // A detached frame's worlds are gone: its reports no longer reach the pane.
+    view.emit('Target.detachedFromTarget', { sessionId: 'oopif-2' })
+    const before = read.length
+    view.emitIn('oopif-2', 'Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 3,
+      payload: JSON.stringify({ kind: 'pointer', cursor: 'text' }),
+    })
+    expect(read.length).toBe(before)
+  })
+
+  test('a page popup reaches the pane, and the choice is committed in the agent world that opened it', async () => {
+    const { view, send, controls } = await live()
+    view.emit('Runtime.executionContextCreated', {
+      context: {
+        id: 5,
+        name: 'adea-lane-agent',
+        auxData: { frameId: 'root-frame' },
+      },
+    })
+    view.emit('Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 5,
+      payload: JSON.stringify({
+        kind: 'popup',
+        id: 'p1',
+        control: 'select',
+        rect: { x: 1, y: 2, width: 3, height: 4 },
+        selectedIndex: 0,
+        options: [{ label: 'One' }, { label: 'Two' }],
+      }),
+    })
+    // A report from another world is not the page's.
+    view.emit('Runtime.bindingCalled', {
+      name: '__adeaLaneReport',
+      executionContextId: 6,
+      payload: JSON.stringify({ kind: 'pointer', cursor: 'text' }),
+    })
+    expect(controls()).toEqual([
+      expect.objectContaining({
+        kind: 'popup',
+        id: 'p1',
+        control: 'select',
+        selectedIndex: 0,
+      }),
+    ])
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [{ t: 'popup', id: 'p1', choice: { index: 1 } }],
+    })
+    await tick()
+    expect(view.cdpCalls).toContainEqual({
+      method: 'Runtime.evaluate',
+      params: {
+        contextId: 5,
+        expression: 'globalThis.__adeaLaneCommit("p1", {"index":1})',
+        returnByValue: true,
+      },
+    })
+  })
+
+  test('a file input opens the dialog only right after a person used the page', async () => {
+    const picks: boolean[] = []
+    let clock = 1_000_000
+    const { view, send } = await live({
+      now: () => clock,
+      pickFiles: async ({ multiple }) => {
+        picks.push(multiple)
+        return ['/home/a/one.txt', '/home/a/two.txt']
+      },
+    })
+    // No gesture: a page that opens its own chooser gets nothing.
+    view.emit('Page.fileChooserOpened', {
+      backendNodeId: 9,
+      mode: 'selectSingle',
+    })
+    await tick()
+    expect(picks).toEqual([])
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [{ t: 'down', x: 1, y: 1, button: 0, b: 1, n: 1, m: 0 }],
+    })
+    view.emit('Page.fileChooserOpened', {
+      backendNodeId: 9,
+      mode: 'selectSingle',
+    })
+    await tick()
+    await tick()
+    expect(picks).toEqual([false])
+    expect(view.cdpCalls).toContainEqual({
+      method: 'DOM.setFileInputFiles',
+      params: { files: ['/home/a/one.txt'], backendNodeId: 9 },
+    })
+    clock += 60_000
+    view.emit('Page.fileChooserOpened', {
+      backendNodeId: 9,
+      mode: 'selectMultiple',
+    })
+    await tick()
+    expect(picks).toEqual([false])
+  })
+
+  test('a first-use browser download reports its progress to the pane before the page streams', async () => {
+    const views: FakeWebView[] = []
+    const browserLane = lane()
+    let finish: (() => void) | undefined
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory(views),
+      laneLookup: (id) => (id === browserLane.id ? browserLane : undefined),
+      resolveExecutable: async (report) => {
+        report({ phase: 'downloading', receivedBytes: 50, totalBytes: 200 })
+        await new Promise<void>((resolve) => (finish = resolve))
+        report({ phase: 'verifying', receivedBytes: 200, totalBytes: 200 })
+        return '/chrome'
+      },
+    })
+    const read: DevStreamFrame[] = []
+    engine.attachStream(session(browserLane, 'read', read))
+    await tick()
+    const installs = () =>
+      read.flatMap((frame) => (frame.type === 'data' ? [decodeCbor(frame.bytes).value] : []))
+    expect(installs()).toEqual([{ kind: 'install', phase: 'downloading', percent: 25 }])
+    finish?.()
+    await tick()
+    await tick()
+    expect(installs()).toContainEqual({
+      kind: 'install',
+      phase: 'verifying',
+      percent: 100,
+    })
+    expect((views[0]!.options.backend as { path?: string }).path).toBe('/chrome')
+    expect(read.map((frame) => frame.sequence)).toEqual(read.map((_, index) => String(index + 1)))
+  })
+
+  test('a failed download tells the pane before the stream closes', async () => {
+    const browserLane = lane()
+    const closed: string[] = []
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: fakeFactory([]),
+      laneLookup: (id) => (id === browserLane.id ? browserLane : undefined),
+      resolveExecutable: async (report) => {
+        report({ phase: 'downloading', receivedBytes: 0, totalBytes: 200 })
+        throw new Error('offline')
+      },
+    })
+    const read: DevStreamFrame[] = []
+    const stream = {
+      ...session(browserLane, 'read', read),
+      close: (code: string) => closed.push(code),
+    }
+    engine.attachStream(stream)
+    await tick()
+    await tick()
+    const last = read.at(-1)
+    expect(last?.type === 'data' ? decodeCbor(last.bytes).value : undefined).toEqual({
+      kind: 'install',
+      phase: 'failed',
+      percent: 0,
+    })
+    expect(closed).toEqual(['incompatible'])
+  })
+})
+
+// Bun's WebView refuses a cdp() while another is pending; a refused screencast acknowledgement
+// stopped the pane's frames after the first click.
+test('a Bun view runs its CDP calls one at a time, in order', async () => {
+  const order: string[] = []
+  let pending = 0
+  const view = {
+    async cdp(method: string) {
+      if (pending > 0) throw new Error('Invalid state: a cdp() is already pending')
+      pending += 1
+      order.push(`start ${method}`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      order.push(`end ${method}`)
+      pending -= 1
+      return method
+    },
+  } as unknown as BrowserWebView
+  queueCdp(view)
+  const results = await Promise.all([
+    view.cdp('Page.screencastFrameAck'),
+    view.cdp('Input.dispatchMouseEvent'),
+  ])
+  expect(results).toEqual(['Page.screencastFrameAck', 'Input.dispatchMouseEvent'])
+  expect(order).toEqual([
+    'start Page.screencastFrameAck',
+    'end Page.screencastFrameAck',
+    'start Input.dispatchMouseEvent',
+    'end Input.dispatchMouseEvent',
+  ])
+})
+
+test('a viewport fit sent while the lane is being prepared lands after preparation, not under it', async () => {
+  const views: FakeWebView[] = []
+  let releaseBlank: (() => void) | undefined
+  const factory: BrowserWebViewFactory = (options) => {
+    const view = new FakeWebView(options)
+    const navigate = view.navigate.bind(view)
+    // Preparation's first step waits until the test lets it go.
+    view.navigate = async (url: string) => {
+      if (url === 'about:blank' && !releaseBlank) {
+        await new Promise<void>((resolve) => (releaseBlank = resolve))
+        return
+      }
+      return navigate(url)
+    }
+    views.push(view)
+    return view
+  }
+  const engine = createBunWebViewLaneEngine({ webViewFactory: factory })
+  const browserLane = lane()
+  const navigation = engine.navigate(browserLane, 'https://example.test/', {
+    admitHop: admission,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const fit = engine.applyViewport?.(browserLane, {
+    width: 429,
+    height: 711,
+    deviceScaleFactor: 2,
+    mobile: false,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  // Nothing reached the view before preparation finished.
+  expect(views[0]?.cdpCalls).toEqual([])
+  releaseBlank?.()
+  await Promise.all([navigation, fit])
+  const overrides = views[0]!.cdpCalls.filter(
+    (call) => call.method === 'Emulation.setDeviceMetricsOverride'
+  )
+  // The last size applied is the pane's.
+  expect(overrides.at(-1)?.params).toMatchObject({
+    width: 429,
+    height: 711,
+    deviceScaleFactor: 2,
+  })
+})
+
+describe('the lane profile root', () => {
+  test("follows the shell's data directory: ADEA_DATA_DIR, else the platform default", () => {
+    const saved = process.env.ADEA_DATA_DIR
+    try {
+      const iso = join(tmpdir(), 'adea-iso')
+      process.env.ADEA_DATA_DIR = iso
+      expect(browserLaneProfileDirectory({ profileDirectory: 'p1' })).toBe(
+        join(iso, 'dev-runtime', 'browser', 'profiles', 'p1')
+      )
+      delete process.env.ADEA_DATA_DIR
+      expect(browserLaneProfileDirectory({ profileDirectory: 'p1' })).toBe(
+        join(desktopDataDir({ ...process.env }), 'dev-runtime', 'browser', 'profiles', 'p1')
+      )
+      // An explicit data directory still wins over both.
+      expect(browserLaneProfileDirectory({ profileDirectory: 'p1' }, tmpdir())).toBe(
+        join(tmpdir(), 'dev-runtime', 'browser', 'profiles', 'p1')
+      )
+    } finally {
+      if (saved === undefined) delete process.env.ADEA_DATA_DIR
+      else process.env.ADEA_DATA_DIR = saved
+    }
   })
 })

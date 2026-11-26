@@ -50,6 +50,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'browser_lane', idField: 'browserLaneId' },
     stream: { protocol: 'browser-frames-v1', direction: 'read' },
   },
+  'dev.browser.capture': {
+    body: "{ browserLaneId: string; expectedGeneration: integer; targetId: string; mode: 'viewport'|'full_page'|'element'; selector?: string; clip?: { x: number; y: number; width: number; height: number }; maxBytes?: integer(1024..131072) }",
+    capabilities: ['dev.browser.read'],
+    reply: 'BrowserCapture',
+    resource: { kind: 'browser_lane', idField: 'browserLaneId' },
+    stream: null,
+  },
   'dev.browser.cookieImportCommit': {
     body: '{ planId: string; planDigest: sha256 }',
     capabilities: ['dev.browser.cookies'],
@@ -62,6 +69,13 @@ export const devOperationDefinitions = {
     capabilities: ['dev.browser.cookies'],
     reply: 'MutationPlan',
     resource: { kind: 'browser_lane', idField: 'browserLaneId' },
+    stream: null,
+  },
+  'dev.browser.cookieSourceDomains': {
+    body: '{ sourceProfileId: string; query?: string; cursor?: string; limit?: integer(1..500) }',
+    capabilities: ['dev.browser.cookies'],
+    reply: 'Page<CookieSourceDomain>',
+    resource: null,
     stream: null,
   },
   'dev.browser.cookieSources': {

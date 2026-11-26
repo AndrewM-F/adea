@@ -32,6 +32,7 @@ import {
 import {
   createLaneScreencast,
   SCREENCAST_BUDGET_DEFAULTS,
+  SCREENCAST_FPS_MAX,
 } from '../shell/src/dev-runtime/browser/screencast'
 import { createScreenshotStore } from '../shell/src/dev-runtime/browser/screenshots'
 import { BROWSER_VIDEO_FRAME_BYTES_MAX } from '../../../packages/types/src/dev-runtime'
@@ -434,7 +435,8 @@ describe('screencast flow control', () => {
   })
 
   test('spec defaults match the consolidated limits registry', () => {
-    expect(SCREENCAST_BUDGET_DEFAULTS.maxFps).toBe(15)
+    expect(SCREENCAST_BUDGET_DEFAULTS.maxFps).toBe(30)
+    expect(SCREENCAST_FPS_MAX).toBe(60)
     expect(SCREENCAST_BUDGET_DEFAULTS.maxFrameBytes).toBe(BROWSER_VIDEO_FRAME_BYTES_MAX)
     expect(SCREENCAST_BUDGET_DEFAULTS.maxInputPerSecond).toBe(240)
   })

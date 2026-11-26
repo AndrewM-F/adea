@@ -33,9 +33,14 @@ function declaredFields(operation: keyof typeof devOperationDefinitions): {
 }
 
 const sourcesBody = {}
+const domainsBody = {
+  sourceProfileId: 'chrome:Default',
+  limit: 500,
+  cursor: '500',
+}
 const planBody = {
   browserLaneId: 'lane-1',
-  domains: [],
+  domains: ['github.com'],
   expectedGeneration: 4,
   sourceProfileId: 'chrome:Default',
 }
@@ -44,6 +49,7 @@ const commitBody = { planDigest: 'a'.repeat(64), planId: 'plan-1' }
 test('every body the surface sends declares exactly the registry fields', () => {
   const cases = [
     ['dev.browser.cookieSources', sourcesBody],
+    ['dev.browser.cookieSourceDomains', domainsBody],
     ['dev.browser.cookieImportPlan', planBody],
     ['dev.browser.cookieImportCommit', commitBody],
   ] as const
@@ -58,6 +64,7 @@ test('every body the surface sends declares exactly the registry fields', () => 
 
 test('the source listing binds no resource and the plan/commit pair binds the lane', () => {
   expect(devOperationDefinitions['dev.browser.cookieSources'].resource).toBeNull()
+  expect(devOperationDefinitions['dev.browser.cookieSourceDomains'].resource).toBeNull()
 
   const listing = buildDevCommand({
     body: sourcesBody,

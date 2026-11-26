@@ -22,6 +22,7 @@ import {
   cookieFixtureMode,
   cookieImportCommitReply,
   cookieImportPlanReply,
+  cookieSourceDomainsReply,
   cookieSourcesReply,
   type CookieFixtureLane,
 } from './dev-browser-pane-cookie-fixtures'
@@ -253,7 +254,10 @@ function janitorFixturePlan(itemIds: readonly string[]) {
   janitorFixtureLastPlan = itemIds
   const items = janitorFixtureAllItems()
     .filter((item) => itemIds.includes(item.id))
-    .map((item) => ({ ...janitorFixtureWithFacts(item), bytes: janitorFixtureBytes[item.id] }))
+    .map((item) => ({
+      ...janitorFixtureWithFacts(item),
+      bytes: janitorFixtureBytes[item.id],
+    }))
   const total = itemIds.reduce((sum, id) => sum + Number(janitorFixtureBytes[id] ?? 0), 0)
   return {
     plan: {
@@ -774,6 +778,8 @@ const runtime = {
         return reply(command, { items: [] })
       case 'dev.browser.cookieSources':
         return cookieSourcesReply(command, cookiesFixtureMode())
+      case 'dev.browser.cookieSourceDomains':
+        return cookieSourceDomainsReply(command)
       case 'dev.browser.cookieImportPlan': {
         if (nextDeferredCookiePlanId !== undefined) {
           const requestId = nextDeferredCookiePlanId
@@ -781,7 +787,12 @@ const runtime = {
           const laneSnapshot = cookieLaneSnapshot()
           const mode = cookiesFixtureMode()
           return await new Promise<DevReply>((resolve) => {
-            deferredCookiePlans.set(requestId, { command, lane: laneSnapshot, mode, resolve })
+            deferredCookiePlans.set(requestId, {
+              command,
+              lane: laneSnapshot,
+              mode,
+              resolve,
+            })
           })
         }
         return cookieImportPlanReply(command, lane, cookiesFixtureMode())
@@ -793,7 +804,12 @@ const runtime = {
           const laneSnapshot = cookieLaneSnapshot()
           const mode = cookiesFixtureMode()
           return await new Promise<DevReply>((resolve) => {
-            deferredCookieCommits.set(requestId, { command, lane: laneSnapshot, mode, resolve })
+            deferredCookieCommits.set(requestId, {
+              command,
+              lane: laneSnapshot,
+              mode,
+              resolve,
+            })
           })
         }
         return cookieImportCommitReply(command, lane, cookiesFixtureMode())

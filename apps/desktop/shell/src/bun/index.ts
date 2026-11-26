@@ -115,6 +115,7 @@ import { reconcileSupervisionAtBoot } from './boot-supervision'
 import {
   ACTIVE_DESKTOP_PROFILE,
   assertProfileDataDir,
+  desktopDataDir,
   isolatedCredentialServiceName,
   isolatedDesktopProfile,
 } from '../desktop-profile'
@@ -169,8 +170,9 @@ const CLIENT_ROOT =
     : join(import.meta.dir, '../../../../web/dist-desktop/client'))
 // A named profile (ADEA_PROFILE, desktop-profile.ts) refuses to start on the default data directory.
 assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
-const DATA_DIR =
-  process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
+// ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
+// formula the browser engine uses for lane profiles.
+const DATA_DIR = desktopDataDir()
 // Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
 const shellLog = createShellLog(DATA_DIR)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
@@ -986,6 +988,8 @@ function composeHost(scope = identity.currentScope()): {
             ready: () => loginShellPathImport,
           }),
         ],
+        // A browser lane page's file input opens the same files dialog as the agent toolbar.
+        pickFiles: () => pickFiles({}),
         runLsof: async () => {
           const proc = Bun.spawn(['lsof', '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], {
             stdout: 'pipe',

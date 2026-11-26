@@ -10,6 +10,7 @@
 // `capability_unavailable` instead of pretending success.
 import type {
   BrowserAnnotation,
+  BrowserCapture,
   BrowserInspectedElement,
   DevCommand,
   DevErrorCode,
@@ -17,7 +18,10 @@ import type {
   MutationPlan,
   ScreenshotRef,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { BROWSER_VIDEO_FRAME_BYTES_MAX } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  BROWSER_VIDEO_FRAME_BYTES_MAX,
+  chatAttachmentLimits,
+} from '../../../../../../packages/types/src/dev-runtime'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { ChannelIdentity } from '../channel/authority'
@@ -44,6 +48,10 @@ import {
   type NavigationDecisionCode,
 } from './navigation-policy'
 import { ScreenshotStoreError } from './screenshots'
+import { CaptureError, type CaptureMode, type CaptureRect, type FittedCapture } from './capture'
+
+/** A capture for chat fits one chat attachment, so it can be staged as one without re-encoding. */
+const CHAT_CAPTURE_BYTES_MAX = chatAttachmentLimits.maxBytes
 
 export class DevCommandProviderError extends Error {
   readonly code: DevErrorCode
@@ -64,6 +72,13 @@ export class DevCommandProviderError extends Error {
  * that cannot pin its connection to them (CDP request interception, native
  * resolver hooks) MUST NOT treat the hop as admitted.
  */
+/**
+ * One redirect chain's ledger: the URLs the provider's gate admitted, in order, and whether the
+ * engine already re-checked the initial hop once (a real engine's interception layer sees the
+ * initial request too; a THIRD sight of any admitted URL is a loop).
+ */
+type NavigationLedger = { urls: string[]; initialRegated: boolean }
+
 export type LaneHopAdmission =
   | Readonly<{
       allowed: true
@@ -90,7 +105,9 @@ export type LaneNavigationHooks = Readonly<{
    * same per-hop policy as `admitHop`, and its loop and hop limits count that navigation alone.
    * An engine without it refuses page-started document requests.
    */
-  pageNavigation?(): Readonly<{ admitHop(targetUrl: string): Promise<LaneHopAdmission> }>
+  pageNavigation?(): Readonly<{
+    admitHop(targetUrl: string): Promise<LaneHopAdmission>
+  }>
 }>
 
 export type LaneNavigationOutcome = Readonly<{
@@ -117,15 +134,38 @@ export type LaneEngine = Readonly<{
   /** Captures a PNG/JPEG/WebP screenshot of the lane's active target. */
   screenshot(
     lane: BrowserLaneRecord,
-    input: Readonly<{ targetId?: string; format: 'png' | 'jpeg' | 'webp'; quality?: number }>
+    input: Readonly<{
+      targetId?: string
+      format: 'png' | 'jpeg' | 'webp'
+      quality?: number
+    }>
   ): Promise<Readonly<{ bytes: Uint8Array; width: number; height: number }>>
+  /**
+   * A screenshot fitted to a byte budget for a chat message (visible area, whole page or one
+   * element), with the element's description when it was cropped to one. Optional: an engine
+   * without it answers `capability_unavailable`.
+   */
+  capture?(
+    lane: BrowserLaneRecord,
+    input: Readonly<{
+      targetId: string
+      mode: CaptureMode
+      selector?: string
+      clip?: CaptureRect
+      maxBytes: number
+    }>
+  ): Promise<FittedCapture>
   /**
    * Reads a DOM element description for the picker/inspect flow: the element a selector matches,
    * or the one under a point of the page (the interactive picker).
    */
   inspect(
     lane: BrowserLaneRecord,
-    input: Readonly<{ targetId: string; selector?: string; point?: { x: number; y: number } }>
+    input: Readonly<{
+      targetId: string
+      selector?: string
+      point?: { x: number; y: number }
+    }>
   ): Promise<
     Readonly<{
       nodeId?: string
@@ -205,6 +245,8 @@ export type BrowserProvidersInput = Readonly<{
    * real home; tests script it so detection never depends on the machine.
    */
   cookieSourceHomeDir?: () => string
+  /** The platform whose browser layout detection looks for; defaults to this host's. */
+  cookieSourcePlatform?: NodeJS.Platform
   /** Keychain read for the Chromium family; defaults to the host's own. */
   keychainSecret?: KeychainSecretReader
   /**
@@ -214,8 +256,20 @@ export type BrowserProvidersInput = Readonly<{
    */
   cookieImport?: Readonly<{
     service: CookieImportService
-    /** Reads one detected source by its `<kind>:<profile>` id. */
-    readSource: (sourceProfileId: string) => Promise<readonly ImportedCookie[]>
+    /**
+     * Reads one detected source by its `<kind>:<profile>` id; with `domains`, only the rows under
+     * those domains' families.
+     */
+    readSource: (
+      sourceProfileId: string,
+      domains?: readonly string[]
+    ) => Promise<readonly ImportedCookie[]>
+    /** The domain families one source holds cookies under, with counts; never a name or value. */
+    sourceDomains?: (sourceProfileId: string) => readonly Readonly<{
+      domain: string
+      cookies: number
+      importable: boolean
+    }>[]
     /** The write target: the lane profile's own cookie store. */
     targetStore: (lane: BrowserLaneRecord) => LaneCookieStore
     /**
@@ -341,13 +395,6 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
 
   /** Redirect ceiling; a chain longer than this is refused, never followed. */
   const MAX_NAVIGATION_HOPS = 10
-  /**
-   * Per-lane ledger for one navigation: the URLs this provider's gate
-   * admitted, in order, and whether the engine already re-checked the
-   * initial hop once (a real engine's interception layer sees the initial
-   * request too; a THIRD sight of any admitted URL is a loop).
-   */
-  const navigationLedger = new Map<string, { urls: string[]; initialRegated: boolean }>()
   /** The last URL a lane actually navigated to (the provider-admitted one). */
   const lastAdmittedUrlByLane = new Map<string, string>()
   /** Engine seam is mutable so the registrar can install a production engine. */
@@ -365,10 +412,8 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     laneId: string,
     targetUrl: string,
     report: (id: string) => LaneDiagnostics,
-    pageLedger?: { urls: string[]; initialRegated: boolean }
+    ledger: NavigationLedger
   ): Promise<LaneHopAdmission> {
-    const ledger = pageLedger ?? navigationLedger.get(laneId) ?? { urls: [], initialRegated: false }
-    if (!pageLedger) navigationLedger.set(laneId, ledger)
     if (ledger.urls.length >= MAX_NAVIGATION_HOPS)
       return refused(
         laneId,
@@ -412,7 +457,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         report
       )
     ledger.urls.push(decision.normalizedUrl)
-    return { allowed: true, normalizedUrl: decision.normalizedUrl, pinnedAddresses: resolved }
+    return {
+      allowed: true,
+      normalizedUrl: decision.normalizedUrl,
+      pinnedAddresses: resolved,
+    }
   }
 
   function resolveFor(hop: URL): Promise<readonly LaneHostAddress[]> {
@@ -438,7 +487,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         `hop ${hop.protocol}//${hop.host} refused on re-check: ${decision.reason}`,
         report
       )
-    return { allowed: true, normalizedUrl: decision.normalizedUrl, pinnedAddresses: resolved }
+    return {
+      allowed: true,
+      normalizedUrl: decision.normalizedUrl,
+      pinnedAddresses: resolved,
+    }
   }
 
   const providers: Partial<
@@ -484,7 +537,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const expected = expectedGeneration(command)
       assertGeneration(lane, expected)
       const closed = input.lanes.close(lane.id, expected)
-      input.engine?.close?.(closed)
+      engine?.close?.(closed)
       return closed
     },
     'dev.browser.navigate': async (command) => {
@@ -493,7 +546,10 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const url = requireString(body(command).url, 'url')
       // First pass: the requested URL is evaluated before any state mutates,
       // so a policy refusal never even enters `navigating`.
-      const initial = await admitHopFor(lane.id, url, diagnosticsFor)
+      // Each navigation the person or agent starts gets its own ledger, captured by every hop
+      // callback below: a late hop from an earlier chain can never count against this one.
+      const ledger: NavigationLedger = { urls: [], initialRegated: false }
+      const initial = await admitHopFor(lane.id, url, diagnosticsFor, ledger)
       if (!initial.allowed) {
         diagnosticsFor(lane.id).policy(`navigation refused: ${initial.reason}`)
         throw new DevCommandProviderError(
@@ -506,13 +562,17 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       try {
         const result = engine
           ? await engine.navigate(lane, initial.normalizedUrl, {
-              admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor),
+              admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
               // A page-started navigation was never admitted up front, so its first hop gets the
               // full policy check rather than the initial-URL re-check.
               pageNavigation: () => {
-                const ledger = { urls: [] as string[], initialRegated: true }
+                const pageLedger: NavigationLedger = {
+                  urls: [],
+                  initialRegated: true,
+                }
                 return {
-                  admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
+                  admitHop: (targetUrl) =>
+                    admitHopFor(lane.id, targetUrl, diagnosticsFor, pageLedger),
                 }
               },
             })
@@ -521,10 +581,8 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         // last URL this provider's own gate admitted. Anything else means the
         // engine landed somewhere policy never admitted, or reported a hop it
         // did not take — either way it can no longer be trusted.
-        const ledger = navigationLedger.get(lane.id)
-        navigationLedger.delete(lane.id)
-        const hopsTaken = ledger?.urls.length ?? 0
-        const finalUrl = ledger?.urls[hopsTaken - 1]
+        const hopsTaken = ledger.urls.length
+        const finalUrl = ledger.urls[hopsTaken - 1]
         if (finalUrl === undefined || result.finalUrl !== finalUrl) {
           engineViolatedContract = true
           input.lanes.markCrashed(lane.id)
@@ -552,7 +610,6 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
           observedAt: new Date().toISOString(),
         }
       } catch (error) {
-        navigationLedger.delete(lane.id)
         // A contract-violating engine was already crashed and diagnosed.
         if (engineViolatedContract) throw error
         const engineCode =
@@ -614,7 +671,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const updated = input.lanes.viewport(lane.id, expectedGeneration(command), viewport)
       // Responsive emulation reaches the live target through the engine when
       // one is attached; the registry state stays authoritative either way.
-      void engine?.applyViewport?.(updated, viewport)
+      void Promise.resolve(engine?.applyViewport?.(updated, viewport)).catch(() => undefined)
       return updated
     },
     'dev.browser.screenshot': async (command) => {
@@ -653,6 +710,56 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         },
       })
     },
+    'dev.browser.capture': async (command): Promise<BrowserCapture> => {
+      const lane = laneFor(command)
+      assertGeneration(lane, expectedGeneration(command))
+      const req = body(command)
+      const targetId = requireString(req.targetId, 'targetId')
+      const mode = req.mode as CaptureMode
+      const maxBytes = typeof req.maxBytes === 'number' ? req.maxBytes : CHAT_CAPTURE_BYTES_MAX
+      const clip = req.clip as CaptureRect | undefined
+      if (!engine?.capture) return unavailableEngine()
+      const capture = await engine.capture(lane, {
+        targetId,
+        mode,
+        ...(typeof req.selector === 'string' ? { selector: req.selector } : {}),
+        ...(clip ? { clip } : {}),
+        maxBytes: Math.min(maxBytes, CHAT_CAPTURE_BYTES_MAX),
+      })
+      const screenshot = input.screenshotRecorder.record({
+        bytes: capture.bytes,
+        format: capture.format,
+        width: capture.width,
+        height: capture.height,
+        provenance: {
+          ownerId: lane.id,
+          laneKind: lane.kind,
+          profileId: lane.profileId,
+          origin: lastAdmittedUrlByLane.get(lane.id) ?? 'about:blank',
+          viewport: {
+            width: lane.viewport.width,
+            height: lane.viewport.height,
+            deviceScaleFactor: lane.viewport.deviceScaleFactor,
+          },
+          redacted: false,
+        },
+      })
+      return {
+        screenshot,
+        contentBase64: Buffer.from(capture.bytes).toString('base64'),
+        mode,
+        page: {
+          ...capture.page,
+          // The page reports its own address; the reply carries the one the gate admitted.
+          url: (lastAdmittedUrlByLane.get(lane.id) ?? capture.page.url) || 'about:blank',
+          title: capture.page.title.slice(0, 1024),
+        },
+        clip: capture.clip,
+        scale: capture.scale,
+        ...(capture.element ? { element: capture.element } : {}),
+        observedAt: new Date().toISOString(),
+      }
+    },
     'dev.browser.annotate': async (command) => {
       const lane = laneFor(command)
       assertGeneration(lane, expectedGeneration(command))
@@ -680,8 +787,8 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const text = raw.text
       if (kind === 'text' && (typeof text !== 'string' || text.length > 4096))
         throw new DevCommandProviderError('invalid_state', 'text annotation requires bounded text')
-      const capture = input.engine
-        ? await input.engine.screenshot(lane, { targetId, format: 'png' })
+      const capture = engine
+        ? await engine.screenshot(lane, { targetId, format: 'png' })
         : unavailableEngine()
       const screenshot = input.screenshotRecorder.record({
         bytes: capture.bytes,
@@ -746,20 +853,20 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     'dev.browser.takeover': (command) => {
       const lane = laneFor(command)
       const updated = input.lanes.takeover(lane.id, expectedGeneration(command))
-      input.engine?.generationChanged?.(updated.id, updated.generation)
+      engine?.generationChanged?.(updated.id, updated.generation)
       return updated
     },
     'dev.browser.release': (command) => {
       const lane = laneFor(command)
       const updated = input.lanes.release(lane.id, expectedGeneration(command))
-      input.engine?.generationChanged?.(updated.id, updated.generation)
+      engine?.generationChanged?.(updated.id, updated.generation)
       return updated
     },
     'dev.browser.profileReset': (command) => {
       const lane = laneFor(command)
       const confirmationId = requireString(body(command).confirmationId, 'confirmationId')
       const updated = input.lanes.profileReset(lane.id, expectedGeneration(command), confirmationId)
-      input.engine?.close?.(updated)
+      engine?.close?.(updated)
       return updated
     },
     'dev.browser.profilePolicies': () => ({
@@ -779,7 +886,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       return input.mintStreamGrant({
         identity,
         scope: command.scope,
-        resource: { kind: 'browser_lane', id: lane.id, generation: lane.generation },
+        resource: {
+          kind: 'browser_lane',
+          id: lane.id,
+          generation: lane.generation,
+        },
         direction: 'read',
         maxFrameBytes: BROWSER_VIDEO_FRAME_BYTES_MAX,
         fromSequence:
@@ -799,7 +910,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       return input.mintStreamGrant({
         identity,
         scope: command.scope,
-        resource: { kind: 'browser_lane', id: lane.id, generation: lane.generation },
+        resource: {
+          kind: 'browser_lane',
+          id: lane.id,
+          generation: lane.generation,
+        },
         direction: 'write',
         fromSequence:
           typeof requestBody.fromSequence === 'string' ? requestBody.fromSequence : undefined,
@@ -810,7 +925,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       // what this machine has, typed — a browser that exists but cannot be
       // parsed or read appears as a typed row rather than being hidden.
       const home = input.cookieSourceHomeDir?.() ?? homedir()
-      const rows = detectCookieSources(home).map((source) => ({
+      const rows = detectCookieSources(home, {
+        ...(input.cookieSourcePlatform ? { platform: input.cookieSourcePlatform } : {}),
+        // A scripted home is the whole layout: the host's XDG and AppData paths stay out of it.
+        env: input.cookieSourceHomeDir ? {} : process.env,
+      }).map((source) => ({
         id: source.id,
         kind: source.kind,
         label: source.label,
@@ -824,6 +943,25 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       // browser listing.
       return { items: rows, observedAt: new Date().toISOString() }
     },
+    'dev.browser.cookieSourceDomains': (command) => {
+      const seam = input.cookieImport
+      if (!seam?.sourceDomains) return unavailableEngine()
+      const req = body(command)
+      const sourceProfileId = requireString(req.sourceProfileId, 'sourceProfileId')
+      const query =
+        typeof req.query === 'string' ? req.query.trim().toLowerCase().slice(0, 253) : ''
+      const limit = typeof req.limit === 'number' ? Math.min(Math.max(req.limit, 1), 500) : 200
+      const offset = typeof req.cursor === 'string' ? Number.parseInt(req.cursor, 10) || 0 : 0
+      const all = seam
+        .sourceDomains(sourceProfileId)
+        .filter((entry) => query.length === 0 || entry.domain.includes(query))
+      const items = all.slice(offset, offset + limit)
+      return {
+        items,
+        ...(offset + limit < all.length ? { nextCursor: String(offset + limit) } : {}),
+        observedAt: new Date().toISOString(),
+      }
+    },
     'dev.browser.cookieImportPlan': async (command) => {
       const lane = laneFor(command)
       assertGeneration(lane, expectedGeneration(command))
@@ -834,13 +972,14 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       if (!seam) return unavailableEngine()
       const req = body(command)
       const sourceProfileId = String(req.sourceProfileId ?? '')
+      const domains = Array.isArray(req.domains) ? req.domains.map((domain) => String(domain)) : []
       const plan = await seam.service.plan({
         browserLaneId: lane.id,
         laneGeneration: lane.generation,
         sourceProfileId,
-        domains: Array.isArray(req.domains) ? req.domains.map((domain) => String(domain)) : [],
+        domains,
         includeExcluded: req.includeExcluded === true,
-        readSource: () => seam.readSource(sourceProfileId),
+        readSource: () => seam.readSource(sourceProfileId, domains),
         targetStore: seam.targetStore(lane),
       })
       return cookieMutationPlan(command, plan)
@@ -915,8 +1054,18 @@ function cookieMutationPlan(command: DevCommand, plan: CookieImportPlan): Mutati
       skipped: String(plan.skipped),
     },
     steps: [
-      { id: 'remove', kind: 'cookie_remove', targetId: plan.browserLaneId, dependsOn: [] },
-      { id: 'write', kind: 'cookie_write', targetId: plan.browserLaneId, dependsOn: ['remove'] },
+      {
+        id: 'remove',
+        kind: 'cookie_remove',
+        targetId: plan.browserLaneId,
+        dependsOn: [],
+      },
+      {
+        id: 'write',
+        kind: 'cookie_write',
+        targetId: plan.browserLaneId,
+        dependsOn: ['remove'],
+      },
     ],
     blockers: [],
     requiredApprovalIds: [],
@@ -937,6 +1086,7 @@ export function browserProviderError(error: unknown): DevCommandProviderError {
     return new DevCommandProviderError(error.code as DevErrorCode, error.message)
   if (error instanceof ScreenshotStoreError)
     return new DevCommandProviderError(error.code as DevErrorCode, error.message)
+  if (error instanceof CaptureError) return new DevCommandProviderError(error.code, error.message)
   if (error instanceof Error) {
     const code = (error as Error & { code?: unknown }).code
     if (

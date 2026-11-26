@@ -32,9 +32,21 @@ const fullAvailability = {
 describe('region geometry', () => {
   test('normalizes a drag in any direction into a nonnegative top-left rect', () => {
     const draggedRight = dragRegion({ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.6 })
-    expect(draggedRight).toEqual({ kind: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 })
+    expect(draggedRight).toEqual({
+      kind: 'rect',
+      x: 0.1,
+      y: 0.2,
+      width: 0.3,
+      height: 0.4,
+    })
     const draggedLeft = dragRegion({ x: 0.4, y: 0.6 }, { x: 0.1, y: 0.2 })
-    expect(draggedLeft).toEqual({ kind: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 })
+    expect(draggedLeft).toEqual({
+      kind: 'rect',
+      x: 0.1,
+      y: 0.2,
+      width: 0.3,
+      height: 0.4,
+    })
   })
 
   test('clamps pointer coordinates outside the frame', () => {
@@ -53,7 +65,13 @@ describe('region geometry', () => {
 })
 
 describe('keyboard adjustment', () => {
-  const draft = { kind: 'rect' as const, x: 0.4, y: 0.4, width: 0.2, height: 0.2 }
+  const draft = {
+    kind: 'rect' as const,
+    x: 0.4,
+    y: 0.4,
+    width: 0.2,
+    height: 0.2,
+  }
 
   test('arrows move the region and clamp at the frame edges', () => {
     expect(nudgeRegion(draft, 'left').x).toBeCloseTo(0.4 - NUDGE_STEP)
@@ -86,15 +104,18 @@ describe('availability reasons', () => {
       /unavailable/
     )
     expect(annotationDisabledReason({ ...fullAvailability, hasLane: false })).toMatch(/lane/)
-    expect(annotationDisabledReason({ ...fullAvailability, laneKind: 'human_embedded' })).toMatch(
-      /cannot serve captures/
-    )
+    expect(
+      annotationDisabledReason({
+        ...fullAvailability,
+        laneKind: 'human_embedded',
+      })
+    ).toMatch(/cannot serve captures/)
     expect(annotationDisabledReason({ ...fullAvailability, laneState: 'crashed' })).toMatch(
       /crashed/
     )
-    expect(annotationDisabledReason({ ...fullAvailability, automationOwner: 'agent' })).toMatch(
-      /agent-owned/
-    )
+    // Annotation sends no page input, so the owner never disables it.
+    for (const automationOwner of ['none', 'agent', 'human_takeover'] as const)
+      expect(annotationDisabledReason({ ...fullAvailability, automationOwner })).toBeUndefined()
     expect(annotationDisabledReason({ ...fullAvailability, targetsLoading: true })).toMatch(
       /loading/
     )
@@ -116,16 +137,32 @@ describe('request binding', () => {
       browserLaneId: 'lane-1',
       expectedGeneration: 3,
       targetId: 'target-9',
-      annotation: { targetId: 'target-9', kind: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+      annotation: {
+        targetId: 'target-9',
+        kind: 'rect',
+        x: 0.1,
+        y: 0.2,
+        width: 0.3,
+        height: 0.4,
+      },
     })
-    expect(request.resource).toEqual({ kind: 'browser_lane', id: 'lane-1', generation: 3 })
+    expect(request.resource).toEqual({
+      kind: 'browser_lane',
+      id: 'lane-1',
+      generation: 3,
+    })
   })
 
   test('a note draft maps to a bounded text annotation at its anchor', () => {
     const request = annotationRequest({
       lane: { id: 'lane-1', generation: 3 },
       target: { id: 'target-9' },
-      draft: { kind: 'text', x: 0.25, y: 0.5, text: 'This heading overlaps its badge.' },
+      draft: {
+        kind: 'text',
+        x: 0.25,
+        y: 0.5,
+        text: 'This heading overlaps its badge.',
+      },
     })
     expect(request.body.annotation).toEqual({
       targetId: 'target-9',

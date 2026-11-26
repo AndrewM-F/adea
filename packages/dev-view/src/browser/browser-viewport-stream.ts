@@ -5,7 +5,7 @@
  * so clicks never go to a page the person can no longer see.
  */
 import type { DevStreamFrame, DevStreamGrant } from '@adea-ai/types/dev-runtime'
-import { encodeCbor } from '@adea-ai/types/dev-runtime-browser'
+import { decodeCbor, encodeCbor } from '@adea-ai/types/dev-runtime-browser'
 
 import type { DevStreamTransport, DevStreamTransportSocket } from '../platform'
 
@@ -17,6 +17,25 @@ export type BrowserViewportAttach = (
 export type ViewportState = 'connecting' | 'live' | 'blank' | 'disconnected' | 'unavailable'
 
 export type VideoFrame = Extract<DevStreamFrame, { type: 'video' }>
+
+/**
+ * A control message the lane sends on the read stream (a `data` frame of canonical CBOR): the
+ * page's cursor, a popup to draw, copied text, a first-use browser download's progress.
+ */
+export type ViewportControl = Readonly<Record<string, unknown> & { kind: string }>
+
+/** A control frame's message, or undefined when it is not one. */
+export function controlMessage(bytes: Uint8Array): ViewportControl | undefined {
+  if (bytes.byteLength === 0 || bytes.byteLength > 128 * 1024) return undefined
+  try {
+    const value = decodeCbor(bytes).value
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+    const kind = (value as { kind?: unknown }).kind
+    return typeof kind === 'string' ? (value as ViewportControl) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** How long a lane may send no frame before the pane shows its blank page. */
 const BLANK_AFTER_MS = 1500
@@ -60,6 +79,8 @@ export function connectBrowserViewportStream(options: {
   /** Draws one frame; resolves true once it is on screen. */
   draw: (frame: VideoFrame) => Promise<boolean>
   setState: (state: ViewportState) => void
+  /** The lane's control messages, in the order they came. */
+  onControl?: (message: ViewportControl) => void
   schedule?: (run: () => void, ms: number) => unknown
 }): BrowserViewportStream {
   const schedule = options.schedule ?? ((run, ms) => setTimeout(run, ms))
@@ -128,7 +149,10 @@ export function connectBrowserViewportStream(options: {
       read = options.streams.connect(grant, {
         onFrame: (frame) => {
           if (frame.type === 'video') draw(frame, grant)
-          else if (frame.type === 'close' || frame.type === 'error') lost()
+          else if (frame.type === 'data') {
+            const message = controlMessage(frame.bytes)
+            if (message) options.onControl?.(message)
+          } else if (frame.type === 'close' || frame.type === 'error') lost()
         },
         onClose: () => lost(),
       })

@@ -14,15 +14,17 @@ import { ChatUsage } from './chat-usage'
 import type { ChatDraftValue } from './model'
 import type { ChatDraftIdentity as ScopedChatDraftIdentity } from './draft'
 import { chatComposerDisabledReason } from './composer-availability'
-import { listenInsertText } from '../insert-text'
+import { listenInsertFiles, listenInsertText } from '../insert-text'
 import { createCurrentSignal } from '../current-signal'
 import { ChatFollowUps, followUpsReady, type FollowUpsBinding } from './chat-follow-ups'
 import {
   attachmentsVisible,
   ChatAttachButton,
   ChatAttachments,
+  pastedImage,
   type AttachmentsBinding,
 } from './chat-attachments'
+import type { AttachmentFile } from './model'
 import {
   chatDraftScopeKey,
   createChatSendRequests,
@@ -469,18 +471,53 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     input.setSelectionRange(end, end)
   }
 
+  /**
+   * "Send to chat" from the browser: the files join this conversation's tray, and the field takes
+   * focus so the person can say what to do with them.
+   */
+  async function insertFiles(
+    section: HTMLElement,
+    files: readonly AttachmentFile[]
+  ): Promise<string | undefined> {
+    const binding = props.attachments
+    if (!binding) return 'This chat cannot take files.'
+    if (disabledReason() !== undefined) return disabledReason()
+    const refusal = await binding.pick(files)
+    section.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+    return refusal
+  }
+
+  /** An image pasted into the composer is attached like one chosen from the picker. */
+  function pasteFiles(event: ClipboardEvent): void {
+    const binding = props.attachments
+    if (!binding || disabledReason() !== undefined) return
+    const images = Array.from(event.clipboardData?.files ?? []).filter((file) =>
+      /^image\/(?:png|jpeg|webp)$/.test(file.type)
+    )
+    if (images.length === 0) return
+    event.preventDefault()
+    void binding.pick(images.map((file, index) => pastedImage(file, index)))
+  }
+
   // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
   let stopInsertText: (() => void) | undefined
-  onCleanup(() => stopInsertText?.())
+  let stopInsertFiles: (() => void) | undefined
+  onCleanup(() => {
+    stopInsertText?.()
+    stopInsertFiles?.()
+  })
   return (
     <section
       class="border-t border-border bg-background px-4 py-3"
       aria-label="Chat composer"
       data-chat-composer=""
       data-insert-text=""
+      data-insert-files={props.attachments ? '' : undefined}
       ref={(element) => {
         stopInsertText = listenInsertText(element, (text) => insertFromWorkspace(element, text))
+        stopInsertFiles = listenInsertFiles(element, (files) => insertFiles(element, files))
       }}
+      onPaste={pasteFiles}
     >
       <AtomicChatComposer
         value={draft().text}

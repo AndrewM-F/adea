@@ -1,25 +1,58 @@
-// Live browser lane engine for Bun 1.4's headless WebView/CDP backend.
+// Live browser lane engine: one headless Chrome per lane, driven over CDP.
 //
-// The shell itself remains the bundled Electrobun/CEF window. Browser lanes
-// get their own WebView process and owner-only profile directory, so a lane
-// can never reuse the shell or another lane's profile. Navigation is paused at
-// the CDP Fetch request boundary and every document hop goes back through the
+// The shell itself remains the bundled Electrobun window. Browser lanes get
+// their own Chrome process and owner-only profile directory, so a lane can
+// never reuse the shell or another lane's profile. Navigation is paused at the
+// CDP Fetch request boundary and every document hop goes back through the
 // provider admission hook before it is continued. The engine is deliberately
-// injected at the WebView seam in tests; production uses Bun.WebView with the
-// Chrome backend so CDP and screencast events are available on macOS too.
+// injected at the WebView seam in tests; production spawns the resolved Chrome
+// itself and drives it over its debugging pipe (chrome-pipe.ts), keeping the
+// `Bun.WebView` surface the engine was written against.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
   BROWSER_VIDEO_FRAME_BYTES_MAX,
   decodeCbor,
+  encodeCbor,
   type BrowserInspectedElement,
+  type BrowserVideoPage,
   type DevStreamFrame,
 } from '../../../../../../packages/types/src/dev-runtime'
 import type { StreamProvider } from '../channel/server'
 
-import { createLaneScreencast, type LaneScreencast } from './screencast'
-import { createSubprocessWebView, hostLogWriter } from './webview-host'
+import { CaptureError, captureFitted } from './capture'
+import { hostBrowserResolveDeps, resolveLaneBrowser } from './browser-resolve'
+import { desktopDataDir } from '../../desktop-profile'
+import { createPipeWebView, PipeUnsupportedError } from './chrome-pipe'
+import { laneCookieKeyArgv } from './lane-cookie-cipher'
+import { ensureHeadlessShell, type HeadlessShellProgress } from './headless-shell'
+import { hostLogWriter } from './host-log'
+import { createPageDiagnostics } from './page-diagnostics'
+import {
+  LANE_AGENT_BINDING,
+  LANE_AGENT_SCRIPT,
+  LANE_AGENT_WORLD,
+  parseLaneAgentReport,
+  popupChoice,
+  type LaneAgentReport,
+} from './lane-agent'
+import {
+  cdpInputFor,
+  parseLaneInputBatch,
+  reflectedInputSequence,
+  type LaneInputBatch,
+  type LaneInputEvent,
+} from './lane-input'
+import {
+  createLaneScreencast,
+  frameAspectMatches,
+  jpegPixelSize,
+  pageSurface,
+  screencastFpsFor,
+  type LaneScreencast,
+} from './screencast'
+import { createSubprocessWebView, queueCdp } from './webview-host'
 import type {
   LaneEngine,
   LaneHopAdmission,
@@ -49,13 +82,27 @@ export type BrowserWebView = Readonly<{
   press(key: string): Promise<void>
   scroll(dx: number, dy: number): Promise<void>
   close(): void
+  /**
+   * Out-of-process frames (cross-site iframes) as CDP sessions of their own, on hosts that have
+   * them (the pipe client). Without it only the page's in-process frames get the page agent.
+   */
+  frames?: LaneFrameSessions
+}>
+
+type LaneFrameSessions = Readonly<{
+  cdp<T = unknown>(sessionId: string, method: string, params?: Record<string, unknown>): Promise<T>
+  addEventListener(
+    type: string,
+    listener: (event: WebViewEvent & { sessionId: string }) => void
+  ): void
 }>
 
 export type BrowserWebViewFactory = (options: {
   width: number
   height: number
   headless: true
-  backend: { type: 'chrome'; url: false; argv?: string[] }
+  /** `path` is the resolved browser executable (browser-resolve.ts), when the engine resolved one. */
+  backend: { type: 'chrome'; url: false; argv?: string[]; path?: string }
   dataStore: { directory: string }
   console: (type: string, ...args: unknown[]) => void
 }) => BrowserWebView
@@ -64,7 +111,26 @@ type BrowserEngineDiagnostic = Readonly<{
   level: 'info' | 'warning' | 'error'
   category: 'console' | 'network' | 'crash' | 'policy'
   message: string
+  /**
+   * A fixed, content-free code for a failure of the host itself. Only these reach the durable
+   * host log; page console and network entries (which can carry URLs, account names or local
+   * paths) stay in the lane's scoped diagnostics.
+   */
+  hostCode?: BrowserHostFailureCode
 }>
+
+type BrowserHostFailureCode =
+  | 'screencast-ack-failed'
+  | 'resize-reapply-failed'
+  | 'frame-invalid'
+  | 'input-failed'
+  | 'file-dialog-failed'
+  | 'file-set-failed'
+  | 'screencast-start-failed'
+  | 'navigation-refused'
+  | 'no-browser'
+  | 'resize-failed'
+  | 'stream-setup-failed'
 
 export type BrowserFrameStream = Parameters<StreamProvider>[0]
 
@@ -83,8 +149,26 @@ export type BunWebViewLaneEngineOptions = Readonly<{
   laneLookup?: (laneId: string) => BrowserLaneRecord | undefined
   laneGeneration?: (laneId: string) => number | undefined
   onDiagnostic?: (laneId: string, diagnostic: BrowserEngineDiagnostic) => void
+  /**
+   * The durable host log, beside Chrome's own stderr. Defaults to the data dir's browser host log
+   * when no `webViewFactory` is injected. It is given only content-free host failure codes.
+   */
+  hostLog?: (line: string) => void
   onEscape?: (laneId: string) => void
   now?: () => number
+  /**
+   * Resolves the browser executable before a lane's first view, reporting a first-use download's
+   * progress. Defaults to the installed Chrome, Edge on Windows, or the pinned headless shell
+   * (browser-resolve.ts, headless-shell.ts) when no `webViewFactory` is injected.
+   */
+  resolveExecutable?: (report: (progress: HeadlessShellProgress) => void) => Promise<string>
+  /**
+   * The shell's native open-file dialog, for a page's file input. Without it a page's file
+   * chooser stays closed.
+   */
+  pickFiles?: (request: Readonly<{ multiple: boolean }>) => Promise<readonly string[]>
+  /** The platform the lane's Chrome runs on (key commands differ on macOS). */
+  platform?: NodeJS.Platform
 }>
 
 /** Page-started navigations tracked at once per lane; older ones are forgotten. */
@@ -100,6 +184,10 @@ type Subscriber = {
   session: BrowserFrameStream
   pacer: LaneScreencast
   creditBytes: number
+  /** The read stream's control frames (`data`, canonical CBOR) are numbered on their own. */
+  controlSequence: bigint
+  /** Whether the stream is sent frames and control (a read grant). */
+  watches: boolean
 }
 
 type LaneState = {
@@ -117,7 +205,69 @@ type LaneState = {
   frameSequence: bigint
   screencastStarted: boolean
   subscribers: Set<Subscriber>
+  /** The main frame's address as Chrome last reported it (frame and same-document moves). */
+  location?: string
+  /** The page agent's isolated worlds (lane-agent.ts): the main frame's and each frame's. */
+  agentContexts: Map<string, AgentContext>
+  /** The open popup's agent and the id that agent gave it, by the id the pane knows it by. */
+  popupContexts: Map<string, { context: AgentContext; agentId: string }>
+  popupSequence: number
+  /** Out-of-process frames attached as sessions: each one's frame and the session it hangs from. */
+  frameSessions: Map<string, { frameId: string; parent?: string }>
+  /** The newest pane batches Chrome has handled, with when (wall clock), for latency. */
+  handledInputs: { seq: number; at: number }[]
+  /** When a person last pressed a button or key in the pane (a file chooser needs one). */
+  lastHumanInputAt: number
+  /** Inputs that must run before later ones (a resize, a legacy awaited input). */
+  inputBarrier?: Promise<void>
+  /** The document's scrollable size, refreshed from `Page.getLayoutMetrics` as frames arrive. */
+  contentSize?: { width: number; height: number }
+  metricsAt: number
+  metricsPending: boolean
+  /** The latest pointer and page reports, replayed to a stream that attaches later. */
+  pointer?: LaneAgentReport
+  pageReport?: LaneAgentReport
+  inputWarnedAt: number
+  /** The larger surface the page sits in, once frames show one (pageSurface in screencast.ts). */
+  surface?: Readonly<{ width: number; height: number }>
+  /** The newest viewport waiting to be applied, and the run applying them (applyViewport). */
+  pendingViewport?: LaneViewport
+  viewportApplying?: Promise<void>
+  /** The device metrics last applied, re-applied when frames stop matching them. */
+  metrics: LaneMetrics
+  /** Frames in a row whose pixels or CSS size disagree with `metrics`. */
+  frameMismatches: number
+  metricsReassertedAt: number
+  /** Settles once the view is prepared; a call that finds the lane earlier waits for it. */
+  ready?: Promise<void>
 }
+
+/** One page-agent world: in the page's own session, or in an out-of-process frame's session. */
+type AgentContext = Readonly<{
+  session?: string
+  contextId: number
+  frameId?: string
+  /** The main frame's world, which alone speaks for the page (its background, the selection). */
+  main: boolean
+}>
+
+const MAX_AGENT_CONTEXTS = 256
+const MAX_FRAME_DEPTH = 8
+
+function agentKey(session: string | undefined, contextId: number): string {
+  return `${session ?? ''}#${contextId}`
+}
+
+type LaneMetrics = Readonly<{
+  width: number
+  height: number
+  deviceScaleFactor: number
+  mobile: boolean
+}>
+
+/** Frames in a row that may disagree with the lane's metrics before they are applied again. */
+const FRAME_MISMATCH_REASSERT = 10
+const METRICS_REASSERT_INTERVAL_MS = 2000
 
 type FrameState = Readonly<{
   id: string
@@ -157,13 +307,41 @@ function removeSubscriber(state: LaneState, subscriber: Subscriber): void {
  * a frame has one pixel per Retina screen pixel, and a 1x display downsamples it.
  */
 export const LANE_RENDER_SCALE = 2
+/**
+ * `--disable-smooth-scrolling`: a wheel moves the page by its whole delta in one frame. With smooth
+ * scrolling the lane animates it over several frames, and the pane's predicted scroll (which
+ * already moved the full delta) would snap back to the animation's first step.
+ */
 const LANE_CHROME_ARGV = [
   '--disable-background-networking',
+  '--disable-smooth-scrolling',
   `--force-device-scale-factor=${LANE_RENDER_SCALE}`,
+  // The lane profile's values must be sealed the way cookie import seals them (Linux: basic).
+  ...laneCookieKeyArgv(process.platform),
 ]
 
-/** The screencast's frame format: JPEG keeps a 2x frame near 350 KB where PNG is over 2 MB. */
+/**
+ * The screencast's frame format: JPEG keeps a 2x frame near 350 KB where PNG is over 2 MB. 90
+ * keeps text edges clean at 2x; below it ringing shows around small type.
+ */
 const SCREENCAST_FORMAT = { format: 'jpeg', quality: 90 } as const
+
+/** The lane's frame-rate ceiling: 60 for a small frame, else the 30 default (screencast.ts). */
+export function laneFps(viewport: Readonly<{ width: number; height: number }>): number {
+  const bounds = screencastBounds(viewport)
+  return screencastFpsFor(bounds.maxWidth, bounds.maxHeight)
+}
+
+/** How often the document's scrollable size is re-read while frames arrive. */
+const LAYOUT_METRICS_INTERVAL_MS = 250
+/** Pane batches remembered for latency; a frame reflects the newest one handled before it. */
+const HANDLED_INPUTS_KEPT = 32
+/** A file chooser opens the native dialog only this soon after a person's click or key. */
+const FILE_CHOOSER_GESTURE_MS = 10_000
+/** Copied text a control frame carries (the relay bounds one at 128 KiB). */
+const CLIPBOARD_TEXT_MAX = 64 * 1024
+/** A control frame larger than this drops its popup options from the end. */
+const CONTROL_FRAME_BYTES_MAX = 60_000
 
 /** The screencast's frame limits for a viewport: its CSS size in device pixels. */
 export function screencastBounds(viewport: Readonly<{ width: number; height: number }>) {
@@ -173,13 +351,39 @@ export function screencastBounds(viewport: Readonly<{ width: number; height: num
   }
 }
 
-async function prepareBrowserView(
-  view: BrowserWebView,
-  viewport: BrowserLaneRecord['viewport']
-): Promise<void> {
+/**
+ * The lane's size and scale, set the same way everywhere: the window (so the surface Chrome
+ * renders and screencasts is the viewport) and the emulated metrics (so `innerWidth`, media
+ * queries and `devicePixelRatio` match it). Without the override, Bun.WebView's resize left
+ * `devicePixelRatio` at 1 while Chrome rendered at 2, so pages chose 1x images; and a window a
+ * few pixels short of the viewport (full headless Chrome's frame) gave frames of another aspect.
+ */
+async function applyLaneMetrics(view: BrowserWebView, metrics: LaneMetrics): Promise<void> {
+  await view.resize(metrics.width, metrics.height)
+  await view.cdp('Emulation.setDeviceMetricsOverride', {
+    width: metrics.width,
+    height: metrics.height,
+    deviceScaleFactor: metrics.deviceScaleFactor,
+    mobile: metrics.mobile,
+  })
+}
+
+/** A lane record's viewport as device metrics: its scale, or the render scale when it has none. */
+function laneMetrics(viewport: BrowserLaneRecord['viewport'], mobile = false): LaneMetrics {
+  const scale = viewport.deviceScaleFactor
+  return {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor:
+      typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : LANE_RENDER_SCALE,
+    mobile,
+  }
+}
+
+async function prepareBrowserView(view: BrowserWebView, metrics: () => LaneMetrics): Promise<void> {
   await view.navigate('about:blank')
   // Under a forced device scale the first window is not the size it was asked for.
-  await view.resize(viewport.width, viewport.height)
+  await applyLaneMetrics(view, metrics())
   await view.cdp('Page.enable')
   await view.cdp('Runtime.enable')
   await view.cdp('DOM.enable')
@@ -187,9 +391,64 @@ async function prepareBrowserView(
   await view.cdp('Fetch.enable', {
     patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
   })
+  // The page agent and the headless gaps it covers. Each is best effort: a Chrome without one
+  // still streams and takes input.
+  const optional = (method: string, params?: Record<string, unknown>) =>
+    view.cdp(method, params).catch(() => undefined)
+  await optional('Runtime.addBinding', {
+    name: LANE_AGENT_BINDING,
+    executionContextName: LANE_AGENT_WORLD,
+  })
+  await optional('Page.addScriptToEvaluateOnNewDocument', {
+    source: LANE_AGENT_SCRIPT,
+    worldName: LANE_AGENT_WORLD,
+    runImmediately: true,
+  })
+  // Browser-side messages (an intervention, a deprecation, a CSP refusal) for the console list.
+  await optional('Log.enable')
+  await optional('Page.setInterceptFileChooserDialog', { enabled: true })
+  // A headless page is never the focused window: without this it shows no caret or :focus.
+  await optional('Emulation.setFocusEmulationEnabled', { enabled: true })
+  // Cross-site frames run out of process: each attaches paused, gets the agent, then runs. Only a
+  // host that can talk to them asks, or every such frame would wait forever.
+  if (view.frames) await optional('Target.setAutoAttach', FRAME_AUTO_ATTACH)
 }
 
-const DEFAULT_DATA_DIR = join(process.env.HOME ?? '.', 'Library', 'Application Support', 'Adea')
+const FRAME_AUTO_ATTACH = {
+  autoAttach: true,
+  waitForDebuggerOnStart: true,
+  flatten: true,
+}
+
+/**
+ * Readies one out-of-process frame as the page itself is readied: the agent's binding and
+ * script, the domains the lane reads (contexts, network diagnostics, document gating), its own
+ * nested frames, and then lets it run. Every step is best effort, and the frame always runs.
+ */
+async function prepareFrameSession(frames: LaneFrameSessions, session: string): Promise<void> {
+  const optional = (method: string, params?: Record<string, unknown>) =>
+    frames.cdp(session, method, params).catch(() => undefined)
+  await optional('Runtime.addBinding', {
+    name: LANE_AGENT_BINDING,
+    executionContextName: LANE_AGENT_WORLD,
+  })
+  await optional('Page.addScriptToEvaluateOnNewDocument', {
+    source: LANE_AGENT_SCRIPT,
+    worldName: LANE_AGENT_WORLD,
+    runImmediately: true,
+  })
+  await optional('Runtime.enable')
+  await optional('DOM.enable')
+  await optional('Network.enable')
+  await optional('Log.enable')
+  // A link followed inside the frame is a navigation of the frame's own target: it is gated here.
+  await optional('Fetch.enable', {
+    patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
+  })
+  await optional('Target.setAutoAttach', FRAME_AUTO_ATTACH)
+  await optional('Runtime.runIfWaitingForDebugger')
+}
+
 const MAX_INPUT_BYTES = 4096
 const MAX_TEXT_INPUT = 4096
 
@@ -200,7 +459,7 @@ const MAX_TEXT_INPUT = 4096
  * confidently writing a store the browser never reads.
  */
 function browserLaneProfileRoot(dataDir?: string): string {
-  const root = dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR
+  const root = dataDir ?? desktopDataDir()
   return join(root, 'dev-runtime', 'browser', 'profiles')
 }
 
@@ -213,15 +472,90 @@ export function browserLaneProfileDirectory(
 
 /** Where the browser host processes' stderr is kept: the packaged app's own stderr is discarded. */
 function browserHostLogPath(dataDir?: string): string {
-  return join(dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR, 'logs', 'browser-host.log')
+  return join(dataDir ?? desktopDataDir(), 'logs', 'browser-host.log')
+}
+
+type LaneBrowserHost = 'pipe' | 'bun-webview'
+
+/**
+ * Which host runs a lane's Chrome. `ADEA_BROWSER_HOST=bun-webview` or `=pipe` chooses; otherwise
+ * the debugging pipe, except on Windows: Chrome there reads its pipe from inherited fds 3 and 4,
+ * which Bun's Windows spawn has not been shown to hand over, so Windows starts on Bun.WebView.
+ */
+export function laneBrowserHost(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, string | undefined>>
+): LaneBrowserHost {
+  if (env.ADEA_BROWSER_HOST === 'bun-webview') return 'bun-webview'
+  if (env.ADEA_BROWSER_HOST === 'pipe') return 'pipe'
+  return platform === 'win32' ? 'bun-webview' : 'pipe'
+}
+
+const useBunWebView = () => laneBrowserHost(process.platform, process.env) === 'bun-webview'
+
+type LaneHostDeps = Readonly<{
+  platform: NodeJS.Platform
+  env: Readonly<Record<string, string | undefined>>
+  /** `unusable` is called when the pipe turns out not to work after its spawn returned. */
+  pipe: (options: Parameters<BrowserWebViewFactory>[0], unusable: () => void) => BrowserWebView
+  bunWebView: BrowserWebViewFactory
+  log?: (line: string) => void
+}>
+
+/**
+ * The lane factory: the chosen host, and Bun.WebView from then on once the pipe proves it cannot
+ * work here. Anywhere, a spawn that cannot open the pipe (`PipeUnsupportedError`) falls back at
+ * once. On Windows, a browser that exits before its first pipe record also counts, so the lane's
+ * recovery relaunch runs on Bun.WebView. Elsewhere such an exit stays a browser crash.
+ */
+export function laneHostFactory(deps: LaneHostDeps): BrowserWebViewFactory {
+  let host = laneBrowserHost(deps.platform, deps.env)
+  const fallBack = (reason: string) => {
+    if (host === 'bun-webview') return
+    deps.log?.(`the debugging pipe is unavailable here (${reason}); using Bun.WebView`)
+    host = 'bun-webview'
+  }
+  return (options) => {
+    if (host === 'pipe') {
+      try {
+        return deps.pipe(options, () => {
+          if (deps.platform === 'win32') fallBack('the browser exited before it answered')
+        })
+      } catch (error) {
+        if (!(error instanceof PipeUnsupportedError)) throw error
+        fallBack(error.message)
+      }
+    }
+    return deps.bunWebView(options)
+  }
 }
 
 function defaultFactory(logPath: string): BrowserWebViewFactory {
-  return (options) => {
+  return laneHostFactory({
+    platform: process.platform,
+    env: process.env,
+    pipe: (options, unusable) =>
+      createPipeWebView(options, { logPath, onExitBeforeFirstRecord: unusable }),
     // Bun's Chrome backend only runs on a main thread. The packaged shell is a worker, so there
     // the view lives in a child process (webview-host.ts), whose stderr goes to `logPath`.
-    if (!Bun.isMainThread) return createSubprocessWebView(options, process.execPath, logPath)
-    return new Bun.WebView(options) as unknown as BrowserWebView
+    bunWebView: (options) =>
+      Bun.isMainThread
+        ? queueCdp(new Bun.WebView(options) as unknown as BrowserWebView)
+        : createSubprocessWebView(options, process.execPath, logPath),
+    log: hostLogWriter(logPath),
+  })
+}
+
+/** The installed Chromium, or the pinned headless shell after a first-use download. */
+function defaultResolveExecutable(
+  dataDir: string,
+  log?: (line: string) => void
+): NonNullable<BunWebViewLaneEngineOptions['resolveExecutable']> {
+  return async (report) => {
+    const found = resolveLaneBrowser(hostBrowserResolveDeps())
+    if (found.kind === 'installed') return found.path
+    log?.(`no usable installed browser (${found.reason}); using the pinned headless shell`)
+    return ensureHeadlessShell({ dataDir, onProgress: report })
   }
 }
 
@@ -232,8 +566,38 @@ function defaultFactory(logPath: string): BrowserWebViewFactory {
  * instead of letting the bare factory TypeError crash the lane.
  */
 function probeBunWebViewBackend(): boolean {
+  if (!useBunWebView()) return typeof Bun.spawn === 'function'
   const backend = (globalThis as { Bun?: { WebView?: unknown } }).Bun?.WebView
   return typeof backend === 'function'
+}
+
+/** A frame's page state from its screencast metadata, or undefined when it reports none. */
+export function framePage(
+  metadata: Record<string, unknown> | undefined,
+  contentSize: { width: number; height: number } | undefined,
+  inputSequence: number | undefined
+): BrowserVideoPage | undefined {
+  const scrollX = metadata?.scrollOffsetX
+  const scrollY = metadata?.scrollOffsetY
+  const scale = metadata?.pageScaleFactor ?? 1
+  const inRange = (value: unknown, min: number, max: number): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+  if (!inRange(scrollX, -1e7, 1e7) || !inRange(scrollY, -1e7, 1e7) || !inRange(scale, 0.01, 100))
+    return undefined
+  const size =
+    contentSize && inRange(contentSize.width, 0, 1e7) && inRange(contentSize.height, 0, 1e7)
+      ? {
+          contentWidth: Math.round(contentSize.width),
+          contentHeight: Math.round(contentSize.height),
+        }
+      : {}
+  return {
+    scrollX,
+    scrollY,
+    scale,
+    ...size,
+    ...(inputSequence === undefined ? {} : { inputSequence }),
+  }
 }
 
 function messageFrom(value: unknown): string {
@@ -386,7 +750,12 @@ async function inspectPoint(
   await view.cdp('DOM.getDocument', { depth: 0 })
   const located = await view.cdp<{ backendNodeId?: number; nodeId?: number }>(
     'DOM.getNodeForLocation',
-    { x: point.x, y: point.y, includeUserAgentShadowDOM: false, ignorePointerEventsNone: true }
+    {
+      x: point.x,
+      y: point.y,
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: true,
+    }
   )
   if (typeof located.backendNodeId !== 'number') return {}
   let executionContextId: number | undefined
@@ -405,10 +774,13 @@ async function inspectPoint(
   const objectId = resolved.object?.objectId
   if (!objectId) return {}
   try {
-    const described = await view.cdp<{ result?: { value?: DescribedElement | null } }>(
-      'Runtime.callFunctionOn',
-      { objectId, functionDeclaration: DESCRIBE_ELEMENT, returnByValue: true }
-    )
+    const described = await view.cdp<{
+      result?: { value?: DescribedElement | null }
+    }>('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: DESCRIBE_ELEMENT,
+      returnByValue: true,
+    })
     const value = described.result?.value
     if (!value || typeof value.tag !== 'string') return {}
     const isNumber = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
@@ -466,7 +838,9 @@ async function inspectFrame(
   const objectId = selected.result?.objectId
   if (!objectId) return {}
   try {
-    const node = await view.cdp<{ nodeId?: number }>('DOM.requestNode', { objectId })
+    const node = await view.cdp<{ nodeId?: number }>('DOM.requestNode', {
+      objectId,
+    })
     const description = await view.cdp<{
       result?: {
         value?: {
@@ -507,20 +881,25 @@ export function createBunWebViewLaneEngine(
   generationChanged(laneId: string, generation: number): void
 } {
   const factory = options.webViewFactory ?? defaultFactory(browserHostLogPath(options.dataDir))
-  const dataDir = options.dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR
+  const dataDir = options.dataDir ?? desktopDataDir()
   const now = options.now ?? (() => Date.now())
   const lanes = new Map<string, LaneState>()
   const profileOwners = new Map<string, string>()
 
   // A live engine also keeps its failures in the host log, beside Chrome's own stderr.
   const hostLog =
-    options.webViewFactory || options.webViewBackendProbe
+    options.hostLog ??
+    (options.webViewFactory || options.webViewBackendProbe
       ? undefined
-      : hostLogWriter(browserHostLogPath(options.dataDir))
+      : hostLogWriter(browserHostLogPath(options.dataDir)))
+  const resolveExecutable =
+    options.resolveExecutable ??
+    (options.webViewFactory ? undefined : defaultResolveExecutable(dataDir, hostLog))
+
   function diagnostic(laneId: string, value: BrowserEngineDiagnostic): void {
     options.onDiagnostic?.(laneId, value)
-    if (value.category !== 'console' && value.level !== 'info')
-      hostLog?.(`[${value.level}] lane ${laneId}: ${value.message}`)
+    if (value.hostCode !== undefined && value.level !== 'info')
+      hostLog?.(`[${value.level}] lane ${laneId}: ${value.hostCode}`)
   }
 
   function directoryFor(lane: BrowserLaneRecord): string {
@@ -560,8 +939,79 @@ export function createBunWebViewLaneEngine(
         level: 'warning',
         category: 'crash',
         message: `browser screencast acknowledgement failed: ${messageFrom(error)}`,
+        hostCode: 'screencast-ack-failed',
       })
     }
+  }
+
+  /** Re-reads the document's scrollable size, at most every 250 ms, without holding a frame. */
+  function refreshLayoutMetrics(state: LaneState): void {
+    if (state.metricsPending || now() - state.metricsAt < LAYOUT_METRICS_INTERVAL_MS) return
+    state.metricsPending = true
+    state.metricsAt = now()
+    state.view
+      .cdp<{
+        cssContentSize?: { width?: number; height?: number }
+        contentSize?: { width?: number; height?: number }
+      }>('Page.getLayoutMetrics')
+      .then((metrics) => {
+        const size = metrics.cssContentSize ?? metrics.contentSize
+        if (typeof size?.width === 'number' && typeof size.height === 'number')
+          state.contentSize = { width: size.width, height: size.height }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        state.metricsPending = false
+      })
+  }
+
+  /** Sends one control message (canonical CBOR in a `data` frame) to every watching stream. */
+  function sendControl(state: LaneState, value: Record<string, unknown>): void {
+    let bytes = encodeCbor(value)
+    // A popup with very many options is cut to fit one relay frame.
+    if (bytes.byteLength > CONTROL_FRAME_BYTES_MAX && Array.isArray(value.options)) {
+      let kept = value.options as unknown[]
+      while (bytes.byteLength > CONTROL_FRAME_BYTES_MAX && kept.length > 1) {
+        kept = kept.slice(0, Math.floor(kept.length / 2))
+        bytes = encodeCbor({ ...value, options: kept })
+      }
+    }
+    if (bytes.byteLength > CONTROL_FRAME_BYTES_MAX) return
+    for (const subscriber of state.subscribers) sendControlTo(subscriber, bytes)
+  }
+
+  function sendControlTo(subscriber: Subscriber, bytes: Uint8Array): void {
+    if (!subscriber.watches) return
+    subscriber.controlSequence += 1n
+    try {
+      subscriber.session.send({
+        type: 'data',
+        sequence: subscriber.controlSequence.toString(10),
+        bytes,
+      })
+    } catch {
+      // A closing socket drops the message; the next one carries current state.
+    }
+  }
+
+  /**
+   * Frames that keep disagreeing with the lane's metrics mean the window and the emulation drifted
+   * apart (a resize Chrome took only in part): they are applied again, at most every 2 s.
+   */
+  function frameMismatch(state: LaneState): void {
+    state.frameMismatches += 1
+    if (state.frameMismatches < FRAME_MISMATCH_REASSERT) return
+    if (now() - state.metricsReassertedAt < METRICS_REASSERT_INTERVAL_MS) return
+    state.metricsReassertedAt = now()
+    state.frameMismatches = 0
+    void applyLaneMetrics(state.view, state.metrics).catch((error: unknown) =>
+      diagnostic(state.lane.id, {
+        level: 'warning',
+        category: 'policy',
+        message: `the browser lane's size could not be applied again: ${messageFrom(error)}`,
+        hostCode: 'resize-reapply-failed',
+      })
+    )
   }
 
   function publishFrame(state: LaneState, data: Record<string, unknown>): void {
@@ -569,12 +1019,14 @@ export function createBunWebViewLaneEngine(
     if (typeof encoded !== 'string' || !ensureGeneration(state)) return
     let bytes: Uint8Array
     try {
-      bytes = Uint8Array.from(Buffer.from(encoded, 'base64'))
+      const decoded = Buffer.from(encoded, 'base64')
+      bytes = new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength)
     } catch {
       diagnostic(state.lane.id, {
         level: 'warning',
         category: 'network',
         message: 'browser screencast frame was not valid base64',
+        hostCode: 'frame-invalid',
       })
       return
     }
@@ -591,14 +1043,52 @@ export function createBunWebViewLaneEngine(
         : fallback
     }
     const keyframe = Boolean(metadata?.isKeyFrame)
+    // Chrome stamps a frame with when it was drawn (seconds since the epoch); the newest input it
+    // had handled by then is the newest one the frame shows.
+    const drawnAt =
+      typeof metadata?.timestamp === 'number' && Number.isFinite(metadata.timestamp)
+        ? metadata.timestamp * 1000
+        : Date.now()
+    const page = framePage(
+      metadata,
+      state.contentSize,
+      reflectedInputSequence(state.handledInputs, drawnAt)
+    )
+    refreshLayoutMetrics(state)
+    let width = dimension('deviceWidth', state.metrics.width)
+    let height = dimension('deviceHeight', state.metrics.height)
+    const pixels = jpegPixelSize(bytes)
+    // A page narrower than a window can be (a phone) comes in the corner of a larger surface: the
+    // frame names the page, and the pane draws only that corner.
+    const surface = pageSurface(pixels, { width, height }, state.metrics)
+    if (surface) {
+      width = state.metrics.width
+      height = state.metrics.height
+      surfaceSeen(state, surface)
+    }
+    const consistent = Boolean(surface) || !pixels || frameAspectMatches(pixels, { width, height })
+    if (!consistent || width !== state.metrics.width || height !== state.metrics.height)
+      frameMismatch(state)
+    else state.frameMismatches = 0
+    // A frame whose pixels show another area than its metadata names (a surface mid-resize) would
+    // be drawn stretched and mapped wrong; the next frame comes within a frame interval.
+    if (!consistent) return
+    const shown: BrowserVideoPage | undefined = surface
+      ? {
+          ...(page ?? { scrollX: 0, scrollY: 0, scale: 1 }),
+          surfaceWidth: surface.width,
+          surfaceHeight: surface.height,
+        }
+      : page
     const frame = {
       sequence: state.frameSequence.toString(10),
       generation: state.lane.generation,
       viewportSequence: state.viewportSequence,
-      width: dimension('deviceWidth', state.lane.viewport.width),
-      height: dimension('deviceHeight', state.lane.viewport.height),
+      width,
+      height,
       keyframe,
       bytes,
+      ...(shown ? { page: shown } : {}),
     }
     for (const subscriber of state.subscribers) {
       if (subscriber.session.grant.resource.generation !== state.lane.generation) {
@@ -610,58 +1100,450 @@ export function createBunWebViewLaneEngine(
         }
         continue
       }
-      subscriber.pacer.publish(frame)
+      if (subscriber.watches) subscriber.pacer.publish(frame)
     }
   }
 
-  async function handleInput(
-    state: LaneState,
-    subscriber: Subscriber,
-    frame: DevStreamFrame
-  ): Promise<void> {
-    if (frame.type !== 'input' && frame.type !== 'resize') return
-    if (!ensureGeneration(state)) return
-    if (frame.type === 'resize') {
-      if (frame.cols < 1 || frame.rows < 1 || frame.cols > 4096 || frame.rows > 4096) return
-      await state.view.resize(frame.cols, frame.rows)
-      state.viewportSequence += 1
-      return
+  async function applyOneViewport(state: LaneState, viewport: LaneViewport): Promise<void> {
+    state.metrics = laneMetrics(viewport, viewport.mobile)
+    state.frameMismatches = 0
+    state.surface = undefined
+    await applyLaneMetrics(state.view, state.metrics)
+    state.viewportSequence += 1
+    for (const subscriber of state.subscribers) subscriber.pacer.setMaxFps(laneFps(viewport))
+    // New bounds for the new size. Chrome refuses a second start while one runs ("Screencast is
+    // already active"), which left the old bounds: a grown pane got frames scaled down to the
+    // old size, soft. The screencast is stopped and started again with the new bounds.
+    if (state.screencastStarted) {
+      await state.view.cdp('Page.stopScreencast').catch(() => undefined)
+      await state.view.cdp('Page.startScreencast', {
+        ...SCREENCAST_FORMAT,
+        ...screencastBounds(viewport),
+        everyNthFrame: 1,
+      })
     }
+  }
+
+  /**
+   * A surface larger than the page shares the frame's pixels with the blank beyond the page: the
+   * screencast is restarted once with the surface's bounds so the page keeps its full scale.
+   */
+  function surfaceSeen(
+    state: LaneState,
+    surface: Readonly<{ width: number; height: number }>
+  ): void {
+    const known = state.surface
+    if (known && known.width === surface.width && known.height === surface.height) return
+    state.surface = surface
+    if (!state.screencastStarted) return
+    void (async () => {
+      await state.view.cdp('Page.stopScreencast').catch(() => undefined)
+      if (!state.screencastStarted || state.surface !== surface) return
+      await state.view
+        .cdp('Page.startScreencast', {
+          ...SCREENCAST_FORMAT,
+          ...screencastBounds(surface),
+          everyNthFrame: 1,
+        })
+        .catch(() => undefined)
+    })()
+  }
+
+  function inputFailed(state: LaneState, error: unknown): void {
+    // One diagnostic a second at most: a dead view fails every queued input at once.
+    if (now() - state.inputWarnedAt < 1000) return
+    state.inputWarnedAt = now()
+    diagnostic(state.lane.id, {
+      level: 'warning',
+      category: 'network',
+      message: `browser input failed: ${messageFrom(error)}`,
+      hostCode: 'input-failed',
+    })
+  }
+
+  function recordHandled(state: LaneState, seq: number): void {
+    state.handledInputs.push({ seq, at: Date.now() })
+    if (state.handledInputs.length > HANDLED_INPUTS_KEPT)
+      state.handledInputs.splice(0, state.handledInputs.length - HANDLED_INPUTS_KEPT)
+  }
+
+  /** The page's selection as text, sent to the pane for its clipboard. */
+  async function copySelection(
+    state: LaneState,
+    event: Extract<LaneInputEvent, { t: 'copy' }>
+  ): Promise<void> {
+    // The selection is in the focused frame: each world answers only when its document has focus
+    // (a frame's parent has focus too, so a frame's non-empty answer wins over the main one's).
+    const contexts = [...state.agentContexts.values()]
+    const answers = await Promise.all(
+      contexts.map((context) =>
+        cdpIn<{ result?: { value?: unknown } }>(state, context.session, 'Runtime.evaluate', {
+          contextId: context.contextId,
+          expression:
+            'document.hasFocus() && globalThis.__adeaLaneSelection ? globalThis.__adeaLaneSelection() : ""',
+          returnByValue: true,
+        })
+          .then((result) => (typeof result.result?.value === 'string' ? result.result.value : ''))
+          .catch(() => '')
+      )
+    )
+    const framed = answers.find((answer, index) => answer && !contexts[index]!.main)
+    const text = framed ?? answers.find((answer, index) => answer && contexts[index]!.main) ?? ''
+    sendControl(state, {
+      kind: 'clipboard',
+      id: event.id,
+      text: text.slice(0, CLIPBOARD_TEXT_MAX),
+    })
+  }
+
+  /** The pane's popover choice, applied in the page by the agent that opened the popup. */
+  async function commitPopup(
+    state: LaneState,
+    event: Extract<LaneInputEvent, { t: 'popup' }>
+  ): Promise<void> {
+    const open = state.popupContexts.get(event.id)
+    state.popupContexts.delete(event.id)
+    const choice = popupChoice(event.choice)
+    if (open === undefined || !choice) return
+    // Both arguments are checked data (an id like `p12`, an index or a date/colour value) written
+    // as JSON literals; nothing from the page reaches this expression.
+    await cdpIn(state, open.context.session, 'Runtime.evaluate', {
+      contextId: open.context.contextId,
+      expression: `globalThis.__adeaLaneCommit(${JSON.stringify(open.agentId)}, ${JSON.stringify(choice)})`,
+      returnByValue: true,
+    }).catch((error: unknown) => inputFailed(state, error))
+  }
+
+  /**
+   * Sends one batch's events to Chrome in order without waiting on each reply: the pipe keeps
+   * their order. A copy reads the selection first, so the batch then waits for it before a cut
+   * can change the page.
+   */
+  function dispatchBatch(state: LaneState, batch: LaneInputBatch): Promise<void> | undefined {
+    const platform = options.platform ?? process.platform
+    let last: Promise<unknown> | undefined
+    const send = (event: LaneInputEvent) => {
+      if (event.t === 'down' || (event.t === 'key' && event.type === 'down'))
+        state.lastHumanInputAt = now()
+      if (event.t === 'key' && event.type === 'down' && event.key === 'Escape')
+        options.onEscape?.(state.lane.id)
+      if (event.t === 'wheel') state.metricsAt = 0
+      if (event.t === 'popup') {
+        last = commitPopup(state, event)
+        return
+      }
+      const call = cdpInputFor(event, platform)
+      if (!call) return
+      last = state.view
+        .cdp(call.method, call.params)
+        .catch((error: unknown) => inputFailed(state, error))
+    }
+    const finish = () => {
+      const handled = last ?? Promise.resolve()
+      void handled.then(() => recordHandled(state, batch.seq))
+    }
+    const copyAt = batch.events.findIndex((event) => event.t === 'copy')
+    if (copyAt === -1) {
+      for (const event of batch.events) send(event)
+      finish()
+      return undefined
+    }
+    return (async () => {
+      for (const event of batch.events) {
+        if (event.t === 'copy') await copySelection(state, event)
+        else send(event)
+      }
+      finish()
+    })()
+  }
+
+  /**
+   * Runs one input or resize frame. A batch is sent at once and returns nothing; a resize and the
+   * older single-event inputs return the promise later inputs must wait behind.
+   */
+  function dispatchInput(state: LaneState, frame: DevStreamFrame): Promise<void> | undefined {
+    if (frame.type === 'resize') {
+      if (frame.cols < 1 || frame.rows < 1 || frame.cols > 4096 || frame.rows > 4096)
+        return undefined
+      return state.view.resize(frame.cols, frame.rows).then(() => {
+        state.viewportSequence += 1
+      })
+    }
+    if (frame.type !== 'input') return undefined
     const value = inputObject(frame.bytes)
-    if (!value) return
+    if (!value) return undefined
     const kind = value.kind
+    if (kind === 'batch') {
+      const batch = parseLaneInputBatch(value)
+      return batch ? dispatchBatch(state, batch) : undefined
+    }
     if (kind === 'click' && finite(value.x, 0, 4096) && finite(value.y, 0, 4096)) {
-      await state.view.click(value.x, value.y)
-      return
+      state.lastHumanInputAt = now()
+      return state.view.click(value.x, value.y)
     }
     if (kind === 'scroll' && finite(value.dx, -4096, 4096) && finite(value.dy, -4096, 4096)) {
       // A wheel under the pointer scrolls what the person is pointing at (a sidebar, a code
       // block); the view's own scroll always wheels the viewport's centre.
-      if (finite(value.x, 0, 4096) && finite(value.y, 0, 4096)) {
-        await state.view.cdp('Input.dispatchMouseEvent', {
-          type: 'mouseWheel',
-          x: value.x,
-          y: value.y,
-          deltaX: value.dx,
-          deltaY: value.dy,
-        })
-        return
-      }
-      await state.view.scroll(value.dx, value.dy)
-      return
+      if (finite(value.x, 0, 4096) && finite(value.y, 0, 4096))
+        return state.view
+          .cdp('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            x: value.x,
+            y: value.y,
+            deltaX: value.dx,
+            deltaY: value.dy,
+          })
+          .then(() => undefined)
+      return state.view.scroll(value.dx, value.dy)
     }
-    if (kind === 'type' && typeof value.text === 'string' && value.text.length <= MAX_TEXT_INPUT) {
-      await state.view.type(value.text)
-      return
-    }
+    if (kind === 'type' && typeof value.text === 'string' && value.text.length <= MAX_TEXT_INPUT)
+      return state.view.type(value.text)
     if (kind === 'key') {
       const key = keyName(value.key)
-      if (!key) return
+      if (!key) return undefined
+      state.lastHumanInputAt = now()
       if (key === 'Escape') options.onEscape?.(state.lane.id)
-      await state.view.press(key)
+      return state.view.press(key)
+    }
+    return undefined
+  }
+
+  /** Admits one input frame (generation, viewport sequence, 240/s), then runs it in order. */
+  function handleInput(state: LaneState, subscriber: Subscriber, frame: DevStreamFrame): void {
+    if (frame.type !== 'input' && frame.type !== 'resize') return
+    if (!ensureGeneration(state)) return
+    if (frame.generation !== currentGeneration(state)) return
+    if (frame.type === 'input') {
+      const verdict = subscriber.pacer.admitInput(
+        {
+          sequence: frame.sequence,
+          generation: frame.generation,
+          viewportSequence: state.viewportSequence,
+          bytes: frame.bytes,
+        },
+        currentGeneration(state)
+      )
+      if (!('accepted' in verdict)) {
+        if (verdict.rejected === 'rate_limited' || verdict.rejected === 'limit_exceeded')
+          inputFailed(state, new Error(`input ${verdict.rejected.replace('_', ' ')}`))
+        return
+      }
+    }
+    const run = () => {
+      const pending = dispatchInput(state, frame)
+      if (!pending) return
+      const barrier: Promise<void> = pending
+        .catch((error: unknown) => inputFailed(state, error))
+        .finally(() => {
+          if (state.inputBarrier === barrier) state.inputBarrier = undefined
+        })
+      state.inputBarrier = barrier
+      return barrier
+    }
+    if (!state.inputBarrier) {
+      try {
+        run()
+      } catch (error) {
+        inputFailed(state, error)
+      }
       return
     }
-    void subscriber
+    // Behind a resize or an awaited input: this one waits its turn, and becomes the barrier.
+    const queued: Promise<void> = state.inputBarrier
+      .then(() => run())
+      .catch((error: unknown) => inputFailed(state, error))
+      .finally(() => {
+        if (state.inputBarrier === queued) state.inputBarrier = undefined
+      })
+    state.inputBarrier = queued
+  }
+
+  /** A page's file input: the shell's open dialog, only right after a person used the pane. */
+  async function handleFileChooser(state: LaneState, data: unknown): Promise<void> {
+    const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+    const backendNodeId = record.backendNodeId
+    if (typeof backendNodeId !== 'number' || !options.pickFiles) return
+    if (now() - state.lastHumanInputAt > FILE_CHOOSER_GESTURE_MS) return
+    let files: readonly string[]
+    try {
+      files = await options.pickFiles({
+        multiple: record.mode === 'selectMultiple',
+      })
+    } catch (error) {
+      diagnostic(state.lane.id, {
+        level: 'warning',
+        category: 'policy',
+        message: `the file dialog could not open: ${messageFrom(error)}`,
+        hostCode: 'file-dialog-failed',
+      })
+      return
+    }
+    const chosen = files.filter((file) => typeof file === 'string' && file.length > 0).slice(0, 100)
+    if (chosen.length === 0) return
+    await state.view
+      .cdp('DOM.setFileInputFiles', {
+        files: record.mode === 'selectMultiple' ? chosen : chosen.slice(0, 1),
+        backendNodeId,
+      })
+      .catch((error: unknown) =>
+        diagnostic(state.lane.id, {
+          level: 'warning',
+          category: 'policy',
+          message: `the chosen files could not be set: ${messageFrom(error)}`,
+          hostCode: 'file-set-failed',
+        })
+      )
+  }
+
+  /** A CDP call in the page's own session, or in an out-of-process frame's. */
+  function cdpIn<T = unknown>(
+    state: LaneState,
+    session: string | undefined,
+    method: string,
+    params?: Record<string, unknown>
+  ): Promise<T> {
+    if (session === undefined) return state.view.cdp<T>(method, params)
+    if (!state.view.frames) return Promise.reject(new Error('this host has no frame sessions'))
+    return state.view.frames.cdp<T>(session, method, params)
+  }
+
+  /** Where a frame's element sits in its owner's local root, in CSS px (its content box). */
+  async function ownerBox(
+    state: LaneState,
+    session: string | undefined,
+    frameId: string
+  ): Promise<{ x: number; y: number } | undefined> {
+    const owner = await cdpIn<{ backendNodeId?: unknown }>(state, session, 'DOM.getFrameOwner', {
+      frameId,
+    }).catch(() => undefined)
+    if (typeof owner?.backendNodeId !== 'number') return undefined
+    const box = await cdpIn<{ model?: { content?: unknown } }>(state, session, 'DOM.getBoxModel', {
+      backendNodeId: owner.backendNodeId,
+    }).catch(() => undefined)
+    const content = box?.model?.content
+    if (!Array.isArray(content) || !finite(content[0], -1e6, 1e6) || !finite(content[1], -1e6, 1e6))
+      return undefined
+    return { x: content[0], y: content[1] }
+  }
+
+  /**
+   * A frame's viewport origin in the page's, in CSS px. Each step adds the frame element's box in
+   * its owner's local root, then continues from that root: an in-process frame's box is already
+   * in the main frame's terms, and an out-of-process frame's is in its own session's root.
+   */
+  async function frameOffset(
+    state: LaneState,
+    context: AgentContext
+  ): Promise<{ x: number; y: number } | undefined> {
+    let session = context.session
+    let frameId = context.frameId
+    let x = 0
+    let y = 0
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      if (session === undefined && (frameId === undefined || frameId === state.rootFrameId))
+        return { x, y }
+      if (frameId === undefined) return undefined
+      const local = session === undefined ? undefined : state.frameSessions.get(session)
+      if (session !== undefined && !local) return undefined
+      // A session's own root frame has its element in the parent session; any other frame has it
+      // in the session it lives in.
+      const owner = local && local.frameId === frameId ? local.parent : session
+      const box = await ownerBox(state, owner, frameId)
+      if (!box) return undefined
+      x += box.x
+      y += box.y
+      if (owner === undefined) return { x, y }
+      session = owner
+      frameId = state.frameSessions.get(owner)?.frameId
+    }
+    return undefined
+  }
+
+  function agentWorldCreated(state: LaneState, data: unknown, session?: string): void {
+    const context = (data as { context?: Record<string, unknown> } | undefined)?.context
+    if (!context || context.name !== LANE_AGENT_WORLD || typeof context.id !== 'number') return
+    const frameId = (context.auxData as { frameId?: unknown } | undefined)?.frameId
+    const frame = typeof frameId === 'string' ? frameId : undefined
+    // The main frame's world: a child frame's id is in the frame table, or not the root's.
+    const main =
+      session === undefined &&
+      !(frame !== undefined && state.frames.has(frame)) &&
+      (state.rootFrameId === undefined || frame === state.rootFrameId)
+    const key = agentKey(session, context.id)
+    state.agentContexts.delete(key)
+    state.agentContexts.set(key, {
+      ...(session === undefined ? {} : { session }),
+      contextId: context.id,
+      ...(frame === undefined ? {} : { frameId: frame }),
+      main,
+    })
+    while (state.agentContexts.size > MAX_AGENT_CONTEXTS) {
+      const oldest = state.agentContexts.keys().next().value
+      if (oldest === undefined) break
+      state.agentContexts.delete(oldest)
+    }
+  }
+
+  function agentWorldsGone(
+    state: LaneState,
+    session: string | undefined,
+    contextId?: number
+  ): void {
+    for (const [key, context] of state.agentContexts)
+      if (
+        context.session === session &&
+        (contextId === undefined || context.contextId === contextId)
+      )
+        state.agentContexts.delete(key)
+    for (const [id, open] of state.popupContexts)
+      if (
+        open.context.session === session &&
+        (contextId === undefined || open.context.contextId === contextId)
+      )
+        state.popupContexts.delete(id)
+  }
+
+  function handleAgentReport(state: LaneState, data: unknown, session?: string): void {
+    const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+    if (record.name !== LANE_AGENT_BINDING) return
+    const contextId = record.executionContextId
+    // Only the agent's own worlds speak; a frame's world speaks for that frame alone.
+    if (typeof contextId !== 'number') return
+    const context = state.agentContexts.get(agentKey(session, contextId))
+    if (!context) return
+    const report = parseLaneAgentReport(record.payload)
+    if (!report) return
+    if (report.kind === 'page') {
+      if (!context.main) return
+      state.pageReport = report
+      sendControl(state, report as unknown as Record<string, unknown>)
+      return
+    }
+    if (report.kind === 'pointer') {
+      // A wheel over a frame scrolls the frame first, so the pane does not scroll ahead of it.
+      const pointer = context.main ? report : { ...report, scrollsDocument: false }
+      state.pointer = pointer
+      sendControl(state, pointer as unknown as Record<string, unknown>)
+      return
+    }
+    void (async () => {
+      const offset = context.main ? { x: 0, y: 0 } : await frameOffset(state, context)
+      // A frame that cannot be placed on the page gets no popover rather than a misplaced one.
+      if (!offset || !state.agentContexts.has(agentKey(session, contextId))) return
+      state.popupSequence = (state.popupSequence % 999_999_999) + 1
+      const id = `p${state.popupSequence}`
+      state.popupContexts.clear()
+      state.popupContexts.set(id, { context, agentId: report.id })
+      sendControl(state, {
+        ...report,
+        id,
+        rect: {
+          ...report.rect,
+          x: report.rect.x + offset.x,
+          y: report.rect.y + offset.y,
+        },
+      } as unknown as Record<string, unknown>)
+    })()
   }
 
   async function startScreencast(state: LaneState): Promise<void> {
@@ -670,7 +1552,7 @@ export function createBunWebViewLaneEngine(
     try {
       await state.view.cdp('Page.startScreencast', {
         ...SCREENCAST_FORMAT,
-        ...screencastBounds(state.lane.viewport),
+        ...screencastBounds(state.surface ?? state.metrics),
         everyNthFrame: 1,
       })
     } catch (error) {
@@ -679,9 +1561,21 @@ export function createBunWebViewLaneEngine(
         level: 'error',
         category: 'crash',
         message: `browser screencast could not start: ${messageFrom(error)}`,
+        hostCode: 'screencast-start-failed',
       })
       closeSubscribers(state, 'incompatible', 'browser screencast unavailable')
     }
+  }
+
+  /**
+   * The main frame now shows `url`, whoever moved it (a link, a form, script, history): the
+   * address is kept for targets and the pane is told, so its URL field follows.
+   */
+  function pageMoved(state: LaneState, url: string): void {
+    // Chrome's own error page stands in for a refused or failed load: the address stays put.
+    if (url.length === 0 || url.length > 8192 || url.startsWith('chrome-error:')) return
+    state.location = url
+    sendControl(state, { kind: 'location', url })
   }
 
   function wireEvents(state: LaneState): void {
@@ -692,9 +1586,28 @@ export function createBunWebViewLaneEngine(
       const data = event.data
       if (data && typeof data === 'object') {
         const record = data as Record<string, unknown>
+        // Acked on arrival, before the frame is decoded or paced: Chrome draws the next frame
+        // while this one travels to the pane.
         void ackScreencast(state, record)
         publishFrame(state, record)
       }
+    })
+    state.view.addEventListener('Runtime.executionContextCreated', (event) => {
+      agentWorldCreated(state, event.data)
+    })
+    state.view.addEventListener('Runtime.executionContextDestroyed', (event) => {
+      const id = (event.data as { executionContextId?: unknown } | undefined)?.executionContextId
+      if (typeof id === 'number') agentWorldsGone(state, undefined, id)
+    })
+    state.view.addEventListener('Runtime.executionContextsCleared', () => {
+      agentWorldsGone(state, undefined)
+    })
+    state.view.addEventListener('Runtime.bindingCalled', (event) => {
+      handleAgentReport(state, event.data)
+    })
+    wireFrameSessions(state)
+    state.view.addEventListener('Page.fileChooserOpened', (event) => {
+      void handleFileChooser(state, event.data)
     })
     state.view.addEventListener('Page.frameNavigated', (event) => {
       const data = event.data
@@ -707,14 +1620,25 @@ export function createBunWebViewLaneEngine(
       const url = frame?.url
       if (!frame || typeof id !== 'string' || typeof url !== 'string') return
       const parentId = typeof frame.parentId === 'string' ? frame.parentId : undefined
-      if (!parentId) state.rootFrameId = id
-      else
+      if (!parentId) {
+        state.rootFrameId = id
+        pageMoved(state, url)
+      } else
         state.frames.set(id, {
           id,
           parentId,
           url,
           title: typeof frame.name === 'string' ? frame.name : '',
         })
+    })
+    // A same-document move (an anchor, history.pushState or replaceState, a back or forward
+    // between entries of one document) changes the address without a frameNavigated.
+    state.view.addEventListener('Page.navigatedWithinDocument', (event) => {
+      const data = event.data
+      const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+      if (typeof record.url !== 'string') return
+      if (state.rootFrameId !== undefined && record.frameId !== state.rootFrameId) return
+      pageMoved(state, record.url)
     })
     state.view.addEventListener('Page.frameDetached', (event) => {
       const data = event.data
@@ -725,29 +1649,78 @@ export function createBunWebViewLaneEngine(
       for (const frame of state.frames.values())
         if (frame.parentId === id) state.frames.delete(frame.id)
     })
-    state.view.addEventListener('Runtime.consoleAPICalled', (event) => {
-      const data = event.data
+    const pageDiagnostics = createPageDiagnostics()
+    for (const method of pageDiagnostics.methods) {
+      const translate = (event: WebViewEvent) => {
+        const translated = pageDiagnostics.translate(method, event.data)
+        if (translated) diagnostic(state.lane.id, translated)
+      }
+      state.view.addEventListener(method, translate)
+      state.view.frames?.addEventListener(method, translate)
+    }
+  }
+
+  /**
+   * Out-of-process frames: each attaches paused and is readied like the page (prepareFrameSession);
+   * its agent worlds, reports and document requests are handled as the page's are, in its session.
+   * Anything else that attaches (a worker) is simply let run.
+   */
+  function wireFrameSessions(state: LaneState): void {
+    const frames = state.view.frames
+    if (!frames) return
+    const attached = (data: unknown, parent?: string) => {
       const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
-      const type = typeof record.type === 'string' ? record.type : 'log'
-      const args = Array.isArray(record.args) ? record.args.map(messageFrom).join(' ') : ''
-      diagnostic(state.lane.id, {
-        level: type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'info',
-        category: 'console',
-        message: `${type}: ${args}`.slice(0, 4096),
+      const session = record.sessionId
+      const info =
+        record.targetInfo && typeof record.targetInfo === 'object'
+          ? (record.targetInfo as Record<string, unknown>)
+          : {}
+      if (typeof session !== 'string') return
+      if (info.type !== 'iframe' || typeof info.targetId !== 'string') {
+        void frames.cdp(session, 'Runtime.runIfWaitingForDebugger').catch(() => undefined)
+        return
+      }
+      state.frameSessions.set(session, {
+        frameId: info.targetId,
+        ...(parent === undefined ? {} : { parent }),
       })
+      void prepareFrameSession(frames, session)
+    }
+    const detached = (data: unknown) => {
+      const session = (data as { sessionId?: unknown } | undefined)?.sessionId
+      if (typeof session !== 'string') return
+      state.frameSessions.delete(session)
+      agentWorldsGone(state, session)
+    }
+    state.view.addEventListener('Target.attachedToTarget', (event) => attached(event.data))
+    state.view.addEventListener('Target.detachedFromTarget', (event) => detached(event.data))
+    frames.addEventListener('Target.attachedToTarget', (event) =>
+      attached(event.data, event.sessionId)
+    )
+    frames.addEventListener('Target.detachedFromTarget', (event) => detached(event.data))
+    frames.addEventListener('Runtime.executionContextCreated', (event) =>
+      agentWorldCreated(state, event.data, event.sessionId)
+    )
+    frames.addEventListener('Runtime.executionContextDestroyed', (event) => {
+      const id = (event.data as { executionContextId?: unknown } | undefined)?.executionContextId
+      if (typeof id === 'number') agentWorldsGone(state, event.sessionId, id)
     })
-    state.view.addEventListener('Network.loadingFailed', (event) => {
-      const data = event.data
-      const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
-      diagnostic(state.lane.id, {
-        level: 'error',
-        category: 'network',
-        message: `network request failed: ${messageFrom(record.errorText ?? 'unknown error')}`,
-      })
+    frames.addEventListener('Runtime.executionContextsCleared', (event) =>
+      agentWorldsGone(state, event.sessionId)
+    )
+    frames.addEventListener('Runtime.bindingCalled', (event) =>
+      handleAgentReport(state, event.data, event.sessionId)
+    )
+    frames.addEventListener('Fetch.requestPaused', (event) => {
+      void handlePausedRequest(state, event.data, event.sessionId)
     })
   }
 
-  async function handlePausedRequest(state: LaneState, value: unknown): Promise<void> {
+  async function handlePausedRequest(
+    state: LaneState,
+    value: unknown,
+    session?: string
+  ): Promise<void> {
     const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
     const request =
       record.request && typeof record.request === 'object'
@@ -759,7 +1732,7 @@ export function createBunWebViewLaneEngine(
     const resourceType = record.resourceType
     if (resourceType !== undefined && resourceType !== 'Document') {
       try {
-        await state.view.cdp('Fetch.continueRequest', { requestId })
+        await cdpIn(state, session, 'Fetch.continueRequest', { requestId })
       } catch {
         // The navigation may have ended while the subrequest was paused.
       }
@@ -767,15 +1740,20 @@ export function createBunWebViewLaneEngine(
     }
     // A frame inside the page loading its document is not the page's navigation: it gets a gate of
     // its own, so an iframe that revisits a URL or is refused never fails (or blocks) the page.
+    // Every document of an out-of-process frame is a frame's.
     const subframe =
-      state.rootFrameId !== undefined &&
-      typeof record.frameId === 'string' &&
-      record.frameId !== state.rootFrameId
+      session !== undefined ||
+      (state.rootFrameId !== undefined &&
+        typeof record.frameId === 'string' &&
+        record.frameId !== state.rootFrameId)
     const navigation =
       (subframe ? undefined : state.navigation) ?? pageNavigationFor(state, requestId, record)
     if (!navigation) {
       try {
-        await state.view.cdp('Fetch.failRequest', { requestId, errorReason: 'Aborted' })
+        await cdpIn(state, session, 'Fetch.failRequest', {
+          requestId,
+          errorReason: 'Aborted',
+        })
       } catch {
         // The view may have closed.
       }
@@ -793,9 +1771,17 @@ export function createBunWebViewLaneEngine(
     }
     if (!admission.allowed) {
       navigation.refused = { code: admission.code, reason: admission.reason }
-      diagnostic(state.lane.id, { level: 'warning', category: 'policy', message: admission.reason })
+      diagnostic(state.lane.id, {
+        level: 'warning',
+        category: 'policy',
+        message: admission.reason,
+        hostCode: 'navigation-refused',
+      })
       try {
-        await state.view.cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+        await cdpIn(state, session, 'Fetch.failRequest', {
+          requestId,
+          errorReason: 'BlockedByClient',
+        })
       } catch {
         // The browser can close before the fail command is delivered.
       }
@@ -806,7 +1792,7 @@ export function createBunWebViewLaneEngine(
       status: Number(record.responseStatusCode) || 200,
     })
     try {
-      await state.view.cdp('Fetch.continueRequest', {
+      await cdpIn(state, session, 'Fetch.continueRequest', {
         requestId,
         // Chromium follows the exact URL admitted by the provider. The
         // provider's pinned address ledger remains the source of truth for
@@ -814,7 +1800,10 @@ export function createBunWebViewLaneEngine(
         url: admission.normalizedUrl,
       })
     } catch (error) {
-      navigation.refused = { code: 'navigation_blocked', reason: messageFrom(error) }
+      navigation.refused = {
+        code: 'navigation_blocked',
+        reason: messageFrom(error),
+      }
     }
   }
 
@@ -879,15 +1868,61 @@ export function createBunWebViewLaneEngine(
     state.frames = frames
   }
 
-  async function stateFor(lane: BrowserLaneRecord): Promise<LaneState> {
+  /** A lane's view being provisioned: everyone who asks meanwhile shares it and its progress. */
+  type Provisioning = {
+    promise: Promise<LaneState>
+    listeners: Set<(progress: HeadlessShellProgress) => void>
+    last?: HeadlessShellProgress
+  }
+  const provisioning = new Map<string, Provisioning>()
+
+  function stateFor(
+    lane: BrowserLaneRecord,
+    onInstall?: (progress: HeadlessShellProgress) => void
+  ): Promise<LaneState> {
     const existing = lanes.get(lane.id)
     if (existing) {
       // The registry owns the generation and state. A takeover/release can
       // update that record while the WebView stays alive; keep the engine's
       // immutable identity fields and refresh the authoritative record.
       existing.lane = lane
-      return existing
+      // A lane still being prepared: a viewport fit sent while the pane opens reached the browser
+      // target before the page session existed (measured on macOS, "'Emulation.
+      // setDeviceMetricsOverride' wasn't found"), and the preparation's own resize then put the
+      // page back to its first 16:9 size, which the pane drew stretched. Callers wait for it.
+      return existing.ready ? existing.ready.then(() => existing) : Promise.resolve(existing)
     }
+    const running = provisioning.get(lane.id)
+    if (running) {
+      if (onInstall) {
+        running.listeners.add(onInstall)
+        if (running.last) onInstall(running.last)
+      }
+      return running.promise.then((state) => {
+        state.lane = lane
+        return state
+      })
+    }
+    const entry: Provisioning = {
+      promise: Promise.resolve(undefined as unknown as LaneState),
+      listeners: new Set(onInstall ? [onInstall] : []),
+    }
+    entry.promise = provision(lane, (progress) => {
+      entry.last = progress
+      for (const listener of entry.listeners) listener(progress)
+    })
+    provisioning.set(lane.id, entry)
+    const settled = () => {
+      if (provisioning.get(lane.id) === entry) provisioning.delete(lane.id)
+    }
+    entry.promise.then(settled, settled)
+    return entry.promise
+  }
+
+  async function provision(
+    lane: BrowserLaneRecord,
+    report: (progress: HeadlessShellProgress) => void
+  ): Promise<LaneState> {
     // An injected factory owns its own failure semantics. The default path
     // must refuse typed-unavailable BEFORE any profile directory is created
     // or leased, so an environmental absence never surfaces as the bare
@@ -901,6 +1936,26 @@ export function createBunWebViewLaneEngine(
         new Error('this host does not provide the headless WebView backend browser lanes require'),
         { code: 'capability_unavailable' }
       )
+    let executable: string | undefined
+    if (resolveExecutable) {
+      try {
+        executable = await resolveExecutable(report)
+      } catch (error) {
+        diagnostic(lane.id, {
+          level: 'error',
+          category: 'crash',
+          message: `no browser for the lane: ${messageFrom(error)}`,
+          hostCode: 'no-browser',
+        })
+        throw Object.assign(new Error(`no browser for the lane: ${messageFrom(error)}`), {
+          code: 'capability_unavailable',
+          cause: error,
+        })
+      }
+      // The lane may have been provisioned by another path while the browser was resolved.
+      const raced = lanes.get(lane.id)
+      if (raced) return raced
+    }
     const directory = profileDirectory(lane)
     let view: BrowserWebView
     try {
@@ -908,7 +1963,12 @@ export function createBunWebViewLaneEngine(
         width: lane.viewport.width,
         height: lane.viewport.height,
         headless: true,
-        backend: { type: 'chrome', url: false, argv: LANE_CHROME_ARGV },
+        backend: {
+          type: 'chrome',
+          url: false,
+          argv: LANE_CHROME_ARGV,
+          ...(executable ? { path: executable } : {}),
+        },
         dataStore: { directory },
         console: (type, ...args) => {
           diagnostic(lane.id, {
@@ -932,11 +1992,26 @@ export function createBunWebViewLaneEngine(
       subscribers: new Set(),
       frames: new Map(),
       pageNavigations: new Map(),
+      agentContexts: new Map(),
+      popupContexts: new Map(),
+      popupSequence: 0,
+      frameSessions: new Map(),
+      handledInputs: [],
+      lastHumanInputAt: 0,
+      metricsAt: 0,
+      metricsPending: false,
+      inputWarnedAt: 0,
+      metrics: laneMetrics(lane.viewport, lane.viewport.mobile),
+      frameMismatches: 0,
+      metricsReassertedAt: 0,
     }
     lanes.set(lane.id, created)
     wireEvents(created)
+    // Preparation reads the lane's metrics as they are when it applies them, so a viewport fit that
+    // lands meanwhile is not undone by the preparation's own first resize.
+    created.ready = prepareBrowserView(created.view, () => created.metrics)
     try {
-      await prepareBrowserView(created.view, lane.viewport)
+      await created.ready
     } catch (error) {
       lanes.delete(lane.id)
       profileOwners.delete(directory)
@@ -961,7 +2036,7 @@ export function createBunWebViewLaneEngine(
       const page = {
         id: state?.targetId ?? `browser-target-${lane.id}`,
         type: 'page' as const,
-        url: state?.view.url ?? 'about:blank',
+        url: state?.location ?? state?.view.url ?? 'about:blank',
         title: state?.view.title ?? '',
       }
       const frames = state
@@ -990,6 +2065,19 @@ export function createBunWebViewLaneEngine(
       }
     },
 
+    async capture(lane, input) {
+      requireCdpLane(lane)
+      const state = await stateFor(lane)
+      if (input.targetId !== state.targetId)
+        throw new CaptureError('not_found', 'captures are taken of the page target')
+      const cdp = <T>(method: string, params?: Record<string, unknown>) =>
+        state.view.cdp<T>(method, params)
+      return captureFitted(cdp, {
+        ...input,
+        worldName: `adea-capture-${lane.id}`,
+      })
+    },
+
     async inspect(lane, input) {
       requireCdpLane(lane)
       const state = await stateFor(lane)
@@ -1012,20 +2100,18 @@ export function createBunWebViewLaneEngine(
         selector,
       })
       if (!found.nodeId) return {}
-      const described = await state.view.cdp<{ node?: { attributes?: string[] } }>(
-        'DOM.describeNode',
-        {
-          nodeId: found.nodeId,
-        }
-      )
+      const described = await state.view.cdp<{
+        node?: { attributes?: string[] }
+      }>('DOM.describeNode', {
+        nodeId: found.nodeId,
+      })
       let box: { model?: { border?: number[]; content?: number[] } } = {}
       try {
-        box = await state.view.cdp<{ model?: { border?: number[]; content?: number[] } }>(
-          'DOM.getBoxModel',
-          {
-            nodeId: found.nodeId,
-          }
-        )
+        box = await state.view.cdp<{
+          model?: { border?: number[]; content?: number[] }
+        }>('DOM.getBoxModel', {
+          nodeId: found.nodeId,
+        })
       } catch (error) {
         if (!isUnavailableBoxModelError(error)) throw error
       }
@@ -1109,23 +2195,36 @@ export function createBunWebViewLaneEngine(
       }
     },
 
+    /**
+     * Viewport changes run one at a time, and only the newest waiting one runs: two fits sent
+     * close together (a pane resized while a panel opens) used to interleave, the older one's
+     * resize or screencast bounds landing last, and the frame kept the older size.
+     */
     async applyViewport(lane, viewport: LaneViewport): Promise<void> {
       requireCdpLane(lane)
       const state = await stateFor(lane)
-      await state.view.resize(viewport.width, viewport.height)
-      await state.view.cdp('Emulation.setDeviceMetricsOverride', {
-        width: viewport.width,
-        height: viewport.height,
-        deviceScaleFactor: viewport.deviceScaleFactor,
-        mobile: viewport.mobile,
-      })
-      state.viewportSequence += 1
-      if (state.screencastStarted)
-        await state.view.cdp('Page.startScreencast', {
-          ...SCREENCAST_FORMAT,
-          ...screencastBounds(viewport),
-          everyNthFrame: 1,
-        })
+      state.pendingViewport = viewport
+      if (state.viewportApplying) return state.viewportApplying
+      const run = (async () => {
+        try {
+          while (state.pendingViewport) {
+            const next = state.pendingViewport
+            state.pendingViewport = undefined
+            await applyOneViewport(state, next).catch((error: unknown) =>
+              diagnostic(state.lane.id, {
+                level: 'warning',
+                category: 'crash',
+                message: `the page could not take its new size: ${messageFrom(error)}`,
+                hostCode: 'resize-failed',
+              })
+            )
+          }
+        } finally {
+          state.viewportApplying = undefined
+        }
+      })()
+      state.viewportApplying = run
+      return run
     },
 
     attachStream(session) {
@@ -1136,6 +2235,9 @@ export function createBunWebViewLaneEngine(
         return
       }
       let closed = false
+      // Control frames before the view exists (a browser download's progress) share the stream's
+      // numbering with the ones after it.
+      let installSequence = 0n
       let cleanup: (() => void) | undefined
       session.onClose = () => {
         closed = true
@@ -1150,11 +2252,16 @@ export function createBunWebViewLaneEngine(
           session.close('stale_generation', 'browser lane generation changed')
           return
         }
+        // The pane's input stream is a write grant: it takes input and is sent no frames.
+        const watches = session.grant.direction !== 'write'
         let subscriber: Subscriber
         subscriber = {
           session,
           creditBytes: session.grant.maxFrameBytes,
+          controlSequence: installSequence,
+          watches,
           pacer: createLaneScreencast({
+            budget: { maxFps: laneFps(state.lane.viewport) },
             onFrame: (frame) => {
               if (subscriber.creditBytes < frame.bytes.byteLength) return
               subscriber.creditBytes -= frame.bytes.byteLength
@@ -1169,6 +2276,7 @@ export function createBunWebViewLaneEngine(
                   height: frame.height,
                   keyframe: frame.keyframe,
                   bytes: frame.bytes,
+                  ...(frame.page ? { page: frame.page } : {}),
                 })
               } catch {
                 removeSubscriber(state, subscriber)
@@ -1176,31 +2284,26 @@ export function createBunWebViewLaneEngine(
             },
           }),
         }
-        // The pane's input stream is a write grant: it takes input and is sent no frames.
-        const watches = session.grant.direction !== 'write'
-        if (watches) state.subscribers.add(subscriber)
+        if (watches) {
+          state.subscribers.add(subscriber)
+          // A pane that attaches later still learns the cursor and the page colour.
+          for (const known of [state.pointer, state.pageReport])
+            if (known)
+              sendControlTo(subscriber, encodeCbor(known as unknown as Record<string, unknown>))
+        }
         cleanup = () => {
           if (!cleanup) return
           cleanup = undefined
           removeSubscriber(state, subscriber)
         }
-        // Inputs run one at a time, in the order they came: a scroll never lands before the
-        // click the person made first.
-        let inputs = Promise.resolve()
+        // Inputs reach Chrome in the order they came (one pipe), without waiting on each
+        // reply: a scroll never lands before the click the person made first.
         session.onFrame = (frame) => {
           if (frame.type === 'ack') {
             subscriber.creditBytes = frame.availableCreditBytes
             subscriber.pacer.ack(frame.throughSequence, subscriber.creditBytes > 0 ? 1 : 0)
           } else if (frame.type === 'input' || frame.type === 'resize') {
-            inputs = inputs.then(() =>
-              handleInput(state, subscriber, frame).catch((error) => {
-                diagnostic(state.lane.id, {
-                  level: 'warning',
-                  category: 'network',
-                  message: `browser input failed: ${messageFrom(error)}`,
-                })
-              })
-            )
+            handleInput(state, subscriber, frame)
           }
         }
         if (watches) void startScreencast(state)
@@ -1216,7 +2319,29 @@ export function createBunWebViewLaneEngine(
       // A stream may be attached immediately after laneCreate, before the
       // first navigate/screenshot call has provisioned the view. Provision
       // that view here instead of misclassifying a valid grant as stale.
-      void stateFor(lane)
+      // A first-use browser download reports its progress to the pane meanwhile.
+      const installing = (progress: HeadlessShellProgress | { phase: 'failed' }) => {
+        if (closed || session.grant.direction === 'write') return
+        installSequence += 1n
+        const percent =
+          'totalBytes' in progress && progress.totalBytes > 0
+            ? Math.min(100, Math.floor((progress.receivedBytes / progress.totalBytes) * 100))
+            : 0
+        try {
+          session.send({
+            type: 'data',
+            sequence: installSequence.toString(10),
+            bytes: encodeCbor({
+              kind: 'install',
+              phase: progress.phase,
+              percent,
+            }),
+          })
+        } catch {
+          // The socket is closing.
+        }
+      }
+      void stateFor(lane, installing)
         .then((state) => {
           const current = options.laneLookup?.(laneId) ?? state.lane
           if (!current || session.grant.resource.generation !== current.generation) {
@@ -1232,7 +2357,9 @@ export function createBunWebViewLaneEngine(
             level: 'error',
             category: 'crash',
             message: `browser stream setup failed: ${messageFrom(error)}`,
+            hostCode: 'stream-setup-failed',
           })
+          if (installSequence > 0n) installing({ phase: 'failed' })
           session.close('incompatible', 'browser stream setup unavailable')
         })
     },

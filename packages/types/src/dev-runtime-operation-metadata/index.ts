@@ -3,8 +3,10 @@
 
 export * from './dev_browser_annotate'
 export * from './dev_browser_attach'
+export * from './dev_browser_capture'
 export * from './dev_browser_cookieImportCommit'
 export * from './dev_browser_cookieImportPlan'
+export * from './dev_browser_cookieSourceDomains'
 export * from './dev_browser_cookieSources'
 export * from './dev_browser_diagnostics'
 export * from './dev_browser_input'

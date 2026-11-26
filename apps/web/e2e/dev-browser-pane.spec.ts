@@ -39,7 +39,11 @@ async function devTool(
   pane: import('@playwright/test').Locator,
   name: 'Console' | 'Inspect' | 'Lanes and ports'
 ) {
-  const tool = { Console: 'console', Inspect: 'inspect', 'Lanes and ports': 'lanes' }[name]
+  const tool = {
+    Console: 'console',
+    Inspect: 'inspect',
+    'Lanes and ports': 'lanes',
+  }[name]
   if ((await pane.getAttribute('data-dev-tool')) === tool) return
   if (name === 'Inspect') {
     await pane
@@ -61,7 +65,10 @@ async function captureScreenshot(pane: import('@playwright/test').Locator) {
 
 async function expectScreenshotEnabled(pane: import('@playwright/test').Locator, enabled = true) {
   const content = await openBrowserMenu(pane, 'More browser actions')
-  const item = content.getByRole('menuitem', { name: 'Screenshot', exact: true })
+  const item = content.getByRole('menuitem', {
+    name: 'Screenshot',
+    exact: true,
+  })
   if (enabled) await expect(item).toBeEnabled()
   else await expect(item).toBeDisabled()
   await pane.page().keyboard.press('Escape')
@@ -109,7 +116,10 @@ async function mountBrowserPane(page: import('@playwright/test').Page, query = '
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}${query}`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   await expectScreenshotEnabled(pane)
@@ -122,7 +132,10 @@ async function mountDevicesPane(page: import('@playwright/test').Page, query = '
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=devices${query}`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const pane = page.getByRole('region', { name: 'Devices' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   return pane
@@ -134,7 +147,10 @@ async function mountResourcesPane(page: import('@playwright/test').Page) {
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=resources`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const pane = page.getByRole('region', { name: 'Runtime resources' })
   await expect(pane).toBeVisible()
   await expect(pane.locator('.dev-resources__code')).toHaveText('localhost:5173')
@@ -241,7 +257,10 @@ test('synthetic BrowserPane preview exposes tooltips and supports pointer and ke
   const pane = await mountBrowserPane(page)
   await pickBrowserMenuItem(pane, 'More browser actions', 'Float preview')
 
-  const preview = page.getByRole('region', { name: 'Browser preview', exact: true })
+  const preview = page.getByRole('region', {
+    name: 'Browser preview',
+    exact: true,
+  })
   await expect(preview).toBeVisible()
   await expect.poll(async () => (await preview.boundingBox())?.width ?? 0).toBeGreaterThan(100)
 
@@ -286,7 +305,9 @@ test('synthetic BrowserPane preview exposes tooltips and supports pointer and ke
     .poll(async () => (await preview.boundingBox())?.y ?? 0)
     .toBeGreaterThan(beforePointerMove!.y)
 
-  const resize = page.getByRole('button', { name: 'Resize Browser preview east' })
+  const resize = page.getByRole('button', {
+    name: 'Resize Browser preview east',
+  })
   await resize.hover()
   await expect(
     page.getByRole('tooltip', {
@@ -389,8 +410,14 @@ test('BrowserPane sizes the lane from the free-size bar and hands the pane back 
   await pane.getByRole('button', { name: 'Free size', exact: true }).click()
   await expect(bar).toHaveCount(0)
   await expect.poll(async () => (await commands()).length).toBe(4)
-  expect((await commands())[3].body).toMatchObject({ deviceScaleFactor: 1, mobile: false })
-  expect((await commands())[3].body).not.toMatchObject({ width: 500, height: 844 })
+  expect((await commands())[3].body).toMatchObject({
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+  expect((await commands())[3].body).not.toMatchObject({
+    width: 500,
+    height: 844,
+  })
 })
 
 test('BrowserPane gives a lane picked while free size is on the same size', async ({ page }) => {
@@ -629,7 +656,10 @@ test('the Agents tab Machines section pads its content like its neighbouring sec
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=machines`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const content = page.getByTestId('utility-content')
   const section = content.getByRole('region', { name: 'Machines' })
   await expect(section).toBeVisible()
@@ -660,7 +690,10 @@ test('BrowserPane inspects a CSS selector on the active page with a generation-b
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(BROWSER_PANE_HARNESS_PATH)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
 
   const pane = page.getByRole('region', { name: 'Browser' })
   await devTool(pane, 'Inspect')
@@ -907,7 +940,9 @@ async function mountAnnotateSurface(page: import('@playwright/test').Page, query
   await pickBrowserMenuItem(pane, 'More browser actions', 'Annotate frame')
   const annotate = pane.getByRole('region', { name: 'Annotate frame' })
   await expect(annotate).toBeVisible()
-  const surface = annotate.getByRole('application', { name: /Annotate frame for/ })
+  const surface = annotate.getByRole('application', {
+    name: /Annotate frame for/,
+  })
   await expect(surface).toBeVisible()
   return { pane, annotate, surface }
 }
@@ -940,7 +975,10 @@ test('BrowserPane disables annotate with a reason while the lane is agent-owned'
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?owner=agent`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
 
@@ -1179,10 +1217,18 @@ test('BrowserPane discards a late annotation completion after the canonical sess
 // operations (pinned in apps/web/test/browser-pane-cookie-fixtures.test.ts),
 // so this lane renders the same wire shapes the packaged app decodes.
 
-function chromePreviewButton(pane: import('@playwright/test').Locator) {
+function chromeChooseButton(pane: import('@playwright/test').Locator) {
   return pane
-    .locator('.dev-browser__diagnostic', { hasText: 'Google Chrome — Default' })
-    .getByRole('button', { name: 'Preview import' })
+    .locator('.dev-browser__diagnostic', { hasText: 'Google Chrome · Default' })
+    .getByRole('button', { name: 'Choose domains' })
+}
+
+/** Chooses the Chrome profile's example.com and github.com, then asks for the preview. */
+async function previewChromeImport(pane: import('@playwright/test').Locator) {
+  await chromeChooseButton(pane).click()
+  await pane.getByRole('checkbox', { name: 'example.com' }).check()
+  await pane.getByRole('checkbox', { name: 'github.com' }).check()
+  await pane.getByRole('button', { name: /^Preview import/ }).click()
 }
 
 test('BrowserPane discards a late cookie plan after the canonical session changes', async ({
@@ -1190,10 +1236,10 @@ test('BrowserPane discards a late cookie plan after the canonical session change
 }) => {
   const pane = await mountBrowserPane(page, '?context-control=enabled')
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
-  await expect(chromePreviewButton(pane)).toBeEnabled()
+  await expect(chromeChooseButton(pane)).toBeEnabled()
 
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextCookiePlan())
-  await chromePreviewButton(pane).click()
+  await previewChromeImport(pane)
   await expect
     .poll(async () =>
       page.evaluate(
@@ -1208,7 +1254,7 @@ test('BrowserPane discards a late cookie plan after the canonical session change
 
   await page.getByRole('button', { name: 'Switch runtime session' }).click()
   await expect(page.getByTestId('canonical-session')).toHaveText('browser-pane-fixture-session-2')
-  await expect(chromePreviewButton(pane)).toBeVisible()
+  await expect(chromeChooseButton(pane)).toBeVisible()
   await expect(pane.locator('.dev-browser__cookies-preview')).toHaveCount(0)
 
   await page.evaluate((id) => window.browserPaneHarness.resolveCookiePlan(id), requestId)
@@ -1221,7 +1267,7 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
 }) => {
   const pane = await mountBrowserPane(page)
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
-  await chromePreviewButton(pane).click()
+  await previewChromeImport(pane)
   const preview = pane.locator('.dev-browser__cookies-preview')
   await expect(preview).toContainText('12 cookies to import')
 
@@ -1247,7 +1293,7 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane.getByText('gen 8', { exact: true })).toBeVisible()
-  await expect(chromePreviewButton(pane)).toBeVisible()
+  await expect(chromeChooseButton(pane)).toBeVisible()
   await expect(pane.locator('.dev-browser__cookies-preview')).toHaveCount(0)
 
   await page.evaluate((id) => window.browserPaneHarness.resolveCookieCommit(id), requestId)
@@ -1263,17 +1309,20 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
 
   // One typed row per detected profile; a browser this runtime cannot read is
   // a row that states why, never an absence that reads as "no browsers".
-  await expect(pane.getByText('Google Chrome — Default')).toBeVisible()
-  const firefoxRow = pane.locator('.dev-browser__diagnostic', { hasText: 'Firefox — dev' })
+  await expect(pane.getByText('Google Chrome · Default')).toBeVisible()
+  const firefoxRow = pane.locator('.dev-browser__diagnostic', {
+    hasText: 'Firefox · dev',
+  })
   await expect(firefoxRow.getByText('Locked by the browser. Quit it, then reload.')).toBeVisible()
-  await expect(firefoxRow.getByRole('button', { name: 'Preview import' })).toBeDisabled()
-  const safariRow = pane.locator('.dev-browser__diagnostic', { hasText: 'Safari' })
+  await expect(firefoxRow.getByRole('button', { name: 'Choose domains' })).toBeDisabled()
+  const safariRow = pane.locator('.dev-browser__diagnostic', {
+    hasText: 'Safari',
+  })
   await expect(safariRow.getByText('Cookie format not supported.')).toBeVisible()
-  await expect(safariRow.getByRole('button', { name: 'Preview import' })).toBeDisabled()
+  await expect(safariRow.getByRole('button', { name: 'Choose domains' })).toBeDisabled()
 
-  const previewButton = chromePreviewButton(pane)
-  await expect(previewButton).toBeEnabled()
-  await previewButton.click()
+  await expect(chromeChooseButton(pane)).toBeEnabled()
+  await previewChromeImport(pane)
 
   const preview = pane.locator('.dev-browser__cookies-preview')
   await expect(
@@ -1312,7 +1361,11 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
       expectedGeneration: 7,
       sourceProfileId: 'chrome:Default',
     },
-    resource: { kind: 'browser_lane', id: 'browser-pane-fixture-lane', generation: 7 },
+    resource: {
+      kind: 'browser_lane',
+      id: 'browser-pane-fixture-lane',
+      generation: 7,
+    },
   })
   const commitCommands = commands.filter(
     (command) => command.operation === 'dev.browser.cookieImportCommit'
@@ -1337,7 +1390,7 @@ test('BrowserPane cookie import surfaces a denied Keychain as typed guidance, ne
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=keychain')
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
-  await chromePreviewButton(pane).click()
+  await previewChromeImport(pane)
 
   await expect(pane.getByRole('alert')).toContainText(
     'Keychain item could not be read; cookies are never written unencrypted'
@@ -1352,7 +1405,7 @@ test('BrowserPane cookie import reports a stale plan instead of guessing what mo
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=stale')
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
-  await chromePreviewButton(pane).click()
+  await previewChromeImport(pane)
 
   const preview = pane.locator('.dev-browser__cookies-preview')
   await expect(preview).toContainText('12 cookies to import')
@@ -1381,7 +1434,7 @@ test('BrowserPane cookie import refuses the commit while the plan carries a bloc
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=blocked')
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
-  await chromePreviewButton(pane).click()
+  await previewChromeImport(pane)
 
   await expect(pane.getByRole('alert')).toContainText(
     'the lane engine still owns this profile; close the lane before importing'
@@ -1424,13 +1477,18 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   const note = annotate.getByRole('textbox', { name: 'Note text' })
   await note.fill('This annotation uses readable content typography.')
   await note.press('Enter')
-  const annotation = annotate.getByRole('status', { name: 'Annotation result' })
+  const annotation = annotate.getByRole('status', {
+    name: 'Annotation result',
+  })
   await expect(annotation).toBeVisible()
   await expectFontLoaded(page, 'Geist')
   await expect(annotation).toHaveCSS('font-size', '18px')
   await expect(annotation).toHaveCSS('font-family', /Geist/)
 
-  const smallerCodeSettings = { ...settings, code: { family: 'jetbrains-mono', size: 12 } } as const
+  const smallerCodeSettings = {
+    ...settings,
+    code: { family: 'jetbrains-mono', size: 12 },
+  } as const
   await page.evaluate((fonts) => window.browserPaneHarness.setFonts(fonts), smallerCodeSettings)
   await expect(inspection).toHaveCSS('font-size', '12px')
   await expect(annotation).toHaveCSS('font-size', '18px')
@@ -1471,10 +1529,16 @@ for (const [pane, title, description] of [
 ] as const) {
   test(`shared empty state gives ${pane} actionable guidance`, async ({ page }) => {
     await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
-      route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
+      route.fulfill({
+        contentType: 'text/html',
+        body: browserPaneHarnessHtml(),
+      })
     )
     await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=${pane}`)
-    await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+    await page.addScriptTag({
+      type: 'module',
+      content: browserPaneHarnessModuleSource(),
+    })
     const empty = page.locator('[data-slot="empty"]')
     await expect(empty).toBeVisible()
     await expect(empty.getByRole('heading', { name: title, level: 2 })).toBeVisible()
@@ -1489,7 +1553,10 @@ test('a session without a lane opens one through the host default policy', async
     route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?lanes=none`)
-  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  await page.addScriptTag({
+    type: 'module',
+    content: browserPaneHarnessModuleSource(),
+  })
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   await expectScreenshotEnabled(pane)

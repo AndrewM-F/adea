@@ -86,6 +86,30 @@ describe('shortcut registry', () => {
       { id: 'dev.quick-open', label: 'Open a file', keys: ['⌘', 'P'], conflicts: [] },
       { id: 'dev.new-worktree', label: 'New worktree', keys: ['⌘', '⇧', 'N'], conflicts: [] },
       {
+        id: 'dev.browser-pick',
+        label: 'Select an element in the browser',
+        keys: ['⌘', '⇧', 'C'],
+        conflicts: [],
+      },
+      {
+        id: 'dev.browser-screenshot',
+        label: 'Send a browser screenshot to chat',
+        keys: ['⌘', '⇧', 'S'],
+        conflicts: [],
+      },
+      {
+        id: 'dev.browser-full-page',
+        label: 'Send the whole page to chat',
+        keys: ['⌘', 'Alt', 'S'],
+        conflicts: [],
+      },
+      {
+        id: 'dev.browser-annotate',
+        label: 'Annotate the browser page',
+        keys: ['⌘', 'Alt', 'A'],
+        conflicts: [],
+      },
+      {
         id: 'dev.pane-move',
         label: 'Move the focused pane',
         keys: ['⌘', 'Alt', '←/→/↑/↓'],

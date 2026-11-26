@@ -12,7 +12,7 @@ export type CookieSource = Readonly<{
   id: string
   kind: 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox' | 'safari'
   label: string
-  availability: 'available' | 'locked' | 'unsupported_format' | 'unreadable'
+  availability: 'available' | 'locked' | 'unsupported_format' | 'unsupported' | 'unreadable'
   detail?: string
 }>
 
@@ -65,8 +65,17 @@ export function cookieSourceState(source: CookieSource): Readonly<{
         selectable: false,
         note: 'Cookie format not supported.',
       }
+    case 'unsupported':
+      // The host names the reason ("app-bound encryption"); the row says it rather than hiding.
+      return {
+        selectable: false,
+        note: source.detail ? `Not supported: ${source.detail}.` : 'Not supported on this system.',
+      }
     case 'unreadable':
-      return { selectable: false, note: 'The profile exists but could not be read.' }
+      return {
+        selectable: false,
+        note: 'The profile exists but could not be read.',
+      }
   }
 }
 
@@ -132,4 +141,45 @@ export function importOutcomeMessage(result: {
   if (result.rolledBack) return 'Import failed. Nothing changed.'
   const imported = `${result.imported} ${result.imported === 1 ? 'cookie' : 'cookies'} imported`
   return result.skipped > 0 ? `${imported} · ${result.skipped} skipped.` : `${imported}.`
+}
+
+/** Mirrors the wire `CookieSourceDomain`: a domain family and its cookie count, no values. */
+export type CookieSourceDomain = Readonly<{
+  domain: string
+  cookies: number
+  importable?: boolean
+}>
+
+/** The most domains one import plan takes (the plan's own bound). */
+export const COOKIE_IMPORT_MAX_DOMAINS = 128
+
+/** The listed domains whose name holds `query` (case-insensitive), in the source's order. */
+export function filterCookieDomains(
+  domains: readonly CookieSourceDomain[],
+  query: string
+): readonly CookieSourceDomain[] {
+  const needle = query.trim().toLowerCase()
+  return needle.length === 0 ? domains : domains.filter((entry) => entry.domain.includes(needle))
+}
+
+/**
+ * A domain the person typed, as the plan reads it: a bare host, lowercase, without a scheme, a
+ * path or a leading dot. Undefined when it is not a host the plan could import.
+ */
+export function typedCookieDomain(text: string): string | undefined {
+  let host = text.trim().toLowerCase()
+  if (host.length === 0 || host.length > 253) return undefined
+  // A pasted address: keep its host.
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//.exec(host)
+  if (scheme) host = host.slice(scheme[0].length)
+  host = host.split(/[/?#]/, 1)[0] ?? ''
+  host = host.replace(/^\.+/, '')
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return undefined
+  if (host.split('.').some((label) => label.length === 0 || label.length > 63)) return undefined
+  return host
+}
+
+/** One cookie count as the list shows it. */
+export function cookieCountLabel(count: number): string {
+  return count === 1 ? '1 cookie' : `${count.toLocaleString('en-US')} cookies`
 }

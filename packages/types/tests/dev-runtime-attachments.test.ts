@@ -26,6 +26,8 @@ import {
   decodeChatAttachmentOpenResult,
   decodeChatAttachmentUpload,
   chatAttachmentLimits,
+  chatAttachmentMediaTypeForName,
+  sniffChatAttachmentImage,
 } from '../src/dev-runtime-attachments'
 import { decodeRuntimeEvent, devOperationDecoders } from '../src/dev-runtime'
 
@@ -206,4 +208,54 @@ test('operation success replies must agree with upload/remove state', () => {
   expect(reply('dev.session.attachmentRemove', removed).ok).toBe(true)
   expect(() => reply('dev.session.attachmentUpload', removed)).toThrow('available')
   expect(() => reply('dev.session.attachmentRemove', descriptor)).toThrow('removed')
+})
+
+describe('chat attachment images', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+  const base64 = btoa(String.fromCharCode(...png))
+  const digest = createHash('sha256').update(png).digest('hex')
+
+  test('the name decides the media type, and only known image signatures sniff', () => {
+    expect(chatAttachmentMediaTypeForName('shot.PNG')).toBe('image/png')
+    expect(chatAttachmentMediaTypeForName('shot.jpeg')).toBe('image/jpeg')
+    expect(chatAttachmentMediaTypeForName('notes.md')).toBe('text/plain')
+    expect(chatAttachmentMediaTypeForName('vector.svg')).toBeUndefined()
+    expect(sniffChatAttachmentImage(png)).toBe('image/png')
+    expect(sniffChatAttachmentImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg')
+    expect(
+      sniffChatAttachmentImage(new TextEncoder().encode('RIFF\u0000\u0000\u0000\u0000WEBPVP8 '))
+    ).toBe('image/webp')
+    expect(sniffChatAttachmentImage(new TextEncoder().encode('<svg>'))).toBeUndefined()
+  })
+
+  test('an image opens as inert_image only when its bytes are the declared type', () => {
+    const attachment = {
+      ...descriptor,
+      name: 'shot.png',
+      mediaType: 'image/png',
+      byteLength: png.length,
+      digestSha256: digest,
+    }
+    expect(
+      decodeChatAttachmentOpenResult({
+        attachment,
+        contentBase64: base64,
+        disposition: 'inert_image',
+      })
+    ).toBeTruthy()
+    expect(() =>
+      decodeChatAttachmentOpenResult({
+        attachment,
+        contentBase64: base64,
+        disposition: 'inert_text',
+      })
+    ).toThrow()
+    expect(() =>
+      decodeChatAttachmentOpenResult({
+        attachment: { ...attachment, mediaType: 'image/jpeg', name: 'shot.jpg' },
+        contentBase64: base64,
+        disposition: 'inert_image',
+      })
+    ).toThrow()
+  })
 })

@@ -99,8 +99,18 @@ export type DesktopFrameStreamControl = Readonly<{
   stopForLane: (laneId: string, code: StreamCloseCode, reason: string) => void
 }>
 
+/**
+ * Screen frames keep 15 FPS: each tick is a whole-display capture, so the browser screencast's
+ * higher default does not carry over. The screencast's ceiling still bounds an override.
+ */
+const DESKTOP_FRAME_FPS_DEFAULT = 15
+
 export function createDesktopFrameStream(deps: DesktopFrameStreamDeps): DesktopFrameStreamControl {
-  const budget = { ...SCREENCAST_BUDGET_DEFAULTS, ...deps.budget }
+  const budget = {
+    ...SCREENCAST_BUDGET_DEFAULTS,
+    maxFps: DESKTOP_FRAME_FPS_DEFAULT,
+    ...deps.budget,
+  }
   const tickMs = deps.tickMs ?? Math.max(1, Math.ceil(1000 / budget.maxFps))
   // Per-lane monotonic frame sequence, shared across reconnects within the
   // lane (mirrors the browser lane's lane-scoped counter; the wire layer

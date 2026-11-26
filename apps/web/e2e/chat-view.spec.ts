@@ -1034,31 +1034,33 @@ const textFile = (name: string, content: string) => ({
 test('without a host attachment store there is no picker', async ({ page }) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page)
-  await expect(page.getByRole('button', { name: 'Attach a text file' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Attach a file' })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
 test('a text file is stored and the surface says the next message sends it', async ({ page }) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page, 'ok')
-  const picker = page.getByRole('button', { name: 'Attach a text file' })
+  const picker = page.getByRole('button', { name: 'Attach a file' })
   await expect(picker).toBeVisible()
   await expect(
-    page.getByText('Text files only (.txt, .log, .md, .json), up to 128 KiB.')
+    page.getByText('Text (.txt, .log, .md, .json) or images (PNG, JPEG, WebP), up to 128 KiB each.')
   ).toHaveCount(1)
   await page.locator('[data-chat-attach-input]').setInputFiles(textFile('notes.txt', 'hello'))
   const list = page.getByRole('list', { name: 'Attached files' })
   await expect(list.getByText('notes.txt')).toBeVisible()
   await expect(list.getByText('5 B')).toBeVisible()
   await expect(page.locator('[data-chat-attachments-status]')).toHaveText(
-    'Stored on this device. Sent as text with your next message.'
+    'Stored on this device. Sent with your next message.'
   )
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
   await expect(list).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
-test('a file the host cannot take is refused in words and never staged', async ({ page }) => {
+test('an image whose bytes are not that image is refused in words and never staged', async ({
+  page,
+}) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page, 'ok')
   await page.locator('[data-chat-attach-input]').setInputFiles({
@@ -1067,7 +1069,7 @@ test('a file the host cannot take is refused in words and never staged', async (
     buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
   })
   await expect(page.locator('[data-chat-attach-refusal]')).toContainText(
-    'photo.png: Only text files can be attached.'
+    'photo.png: This file is not the image its name says it is.'
   )
   await expect(page.getByRole('list', { name: 'Attached files' })).toHaveCount(0)
   expect(errors).toEqual([])

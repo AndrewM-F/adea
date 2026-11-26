@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 
-import { LANE_KIND_LABEL } from '../src/browser/lane-kind-label'
+import { CREATABLE_LANE_KINDS, LANE_KIND_LABEL } from '../src/browser/lane-kind-label'
 
 const WIRE_KINDS = ['human_embedded', 'task_owned', 'user_context'] as const
 
@@ -21,5 +21,9 @@ describe('lane kind labels', () => {
       expect(label).not.toBe(kind)
       expect(label).not.toMatch(/_/)
     }
+  })
+
+  test('the pane never offers the human-embedded lane, which the packaged shell cannot drive', () => {
+    expect([...CREATABLE_LANE_KINDS]).toEqual(['task_owned', 'user_context'])
   })
 })

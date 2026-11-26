@@ -9,6 +9,7 @@ import {
   ChatRuntimeError,
   createAttachmentPort,
   createAttachmentTray,
+  messageBudgetRefusal,
   prepareAttachment,
   stageSelection,
   type AttachmentFile,
@@ -73,6 +74,9 @@ const reasons = async (candidate: AttachmentFile) => {
   return result.ok ? undefined : result.reason
 }
 
+const trayItemOf = (byteLength: number) =>
+  ({ id: String(byteLength), name: 'a.txt', byteLength, state: 'stored' }) as never
+
 describe('attachment preparation', () => {
   test('accepts only what the host accepts, and says why otherwise', async () => {
     const ok = await prepareAttachment(file('notes.txt', 'hello'))
@@ -84,13 +88,33 @@ describe('attachment preparation', () => {
     })
     expect((await prepareAttachment(file('NOTES.MD', '# hi'))).ok).toBe(true)
 
-    expect(await reasons(file('photo.png', 'x'))).toContain(ATTACHMENT_LIMIT_TEXT)
+    expect(await reasons(file('archive.zip', 'x'))).toContain(ATTACHMENT_LIMIT_TEXT)
+    expect(await reasons(file('photo.png', 'x'))).toContain('not the image')
     expect(await reasons(file('empty.txt', ''))).toContain('empty')
     expect(await reasons(file('big.txt', 'x'.repeat(128 * 1024 + 1)))).toContain('128 KiB')
     expect(await reasons(file('bad.txt', new Uint8Array([0xff, 0xfe, 0x41])))).toContain('UTF-8')
     expect(await reasons(file('nul.txt', 'a\u0000b'))).toContain('control characters')
     expect(await reasons(file('../x.txt', 'a'))).toContain('Invalid name')
     expect(await reasons(file('.hidden.txt', 'a'))).toContain('Invalid name')
+  })
+
+  test('an image is accepted when its bytes are the type its name says, with a preview', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    const ok = await prepareAttachment(file('shot.png', png))
+    expect(ok.ok && ok.upload.mediaType).toBe('image/png')
+    expect(ok.ok && ok.previewSrc).toStartWith('data:image/png;base64,')
+    expect(await reasons(file('shot.jpg', png))).toContain('not the image')
+  })
+
+  test('one message carries at most 4 files and 256 KiB', () => {
+    expect(messageBudgetRefusal([trayItemOf(1), trayItemOf(2), trayItemOf(3)], 1)).toBeUndefined()
+    expect(
+      messageBudgetRefusal([trayItemOf(1), trayItemOf(2), trayItemOf(3), trayItemOf(4)], 1)
+    ).toContain('up to 4')
+    expect(messageBudgetRefusal([trayItemOf(128 * 1024)], 128 * 1024)).toBeUndefined()
+    expect(messageBudgetRefusal([trayItemOf(128 * 1024), trayItemOf(1)], 128 * 1024)).toContain(
+      '256 KiB'
+    )
   })
 
   test('the largest accepted file is exactly the host limit', async () => {
@@ -203,6 +227,7 @@ describe('attachment tray', () => {
         id: 'id1',
         name: 'notes.txt',
         byteLength: 5,
+        mediaType: 'text/plain',
         state: 'stored',
         attachmentId: ATTACHMENT_ID,
       },

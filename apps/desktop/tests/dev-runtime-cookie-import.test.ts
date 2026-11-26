@@ -4,7 +4,7 @@
 // value at all.
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -30,6 +30,7 @@ import {
 import { createBrowserLaneRegistry } from '../shell/src/dev-runtime/browser/lane-registry'
 import { createScreenshotStore } from '../shell/src/dev-runtime/browser/screenshots'
 import { createBrowserProviders } from '../shell/src/dev-runtime/browser/providers'
+import { removeScratch } from './support/remove-scratch'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -41,7 +42,7 @@ const SECRET = 'lane-profile-secret'
 
 function scratch(): { root: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'adea-cookie-import-'))
-  return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+  return { root, cleanup: () => removeScratch(root) }
 }
 
 /** A Chromium source store written the way a browser writes one. */
@@ -61,7 +62,7 @@ function sourceStore(
     expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER,
     top_frame_site_key TEXT, has_cross_site_ancestor INTEGER
   )`)
-  const insert = database.prepare(
+  const insert = database.query(
     'INSERT INTO cookies VALUES ($host, $name, $value, $plain, $path, $expires, $secure, $httpOnly, $sameSite, $top, $flag)'
   )
   // One transaction for the whole fixture: a row-per-commit fixture spends its
@@ -126,7 +127,49 @@ function rowsIn(profileDirectory: string): Array<Record<string, unknown>> {
   }
 }
 
+/** How many of this process's open files are the lane's cookie store (Linux, where /proc shows it). */
+function openStoreHandles(profileDirectory: string): number {
+  const store = join(profileDirectory, 'Default', 'Cookies')
+  return readdirSync('/proc/self/fd').filter((fd) => {
+    try {
+      return readlinkSync(join('/proc/self/fd', fd)).startsWith(store)
+    } catch {
+      return false
+    }
+  }).length
+}
+
 describe('lane cookie store (#610)', () => {
+  // A statement left unfinalized holds SQLite's file after close(); on Windows that locks the
+  // lane's Cookies file against Chrome and against deleting the profile.
+  test.skipIf(!existsSync('/proc/self/fd'))(
+    'write, list and remove leave no handle on the store open',
+    async () => {
+      const { root, cleanup } = scratch()
+      try {
+        const profile = join(root, 'profile')
+        const store = laneStore(profile)
+        const cookie: ImportedCookie = {
+          domain: '.example.com',
+          name: 'session',
+          value: 'v',
+          path: '/',
+          secure: true,
+          httpOnly: false,
+          sameSite: 'lax',
+        }
+        await store.write([cookie])
+        expect(openStoreHandles(profile)).toBe(0)
+        expect(await store.list()).toHaveLength(1)
+        expect(openStoreHandles(profile)).toBe(0)
+        await store.remove([cookie])
+        expect(openStoreHandles(profile)).toBe(0)
+      } finally {
+        cleanup()
+      }
+    }
+  )
+
   test('writes encrypted values a Chromium engine can read back', async () => {
     const { root, cleanup } = scratch()
     try {
@@ -535,7 +578,7 @@ describe('cookie import through the provider seam (#610)', () => {
       providers,
       profileDirectory,
       domains,
-      cleanup: () => rmSync(profileDirectory, { recursive: true, force: true }),
+      cleanup: () => removeScratch(profileDirectory),
     }
   }
 

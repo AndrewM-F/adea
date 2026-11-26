@@ -87,9 +87,11 @@ export function isDevChordInTerminal(
   if (!terminalYieldsChord(event, mac)) return false
   const chord = matchingShortcut(event, 'dev')
   // The tab chords are the program's own keys again in the vertical layout, which has no tabs.
+  // The browser chords never reach into a terminal (Ctrl+Shift+C copies there).
   return (
     chord !== undefined &&
     chord.id !== 'dev.quick-open' &&
+    !chord.id.startsWith('dev.browser-') &&
     (!chord.id.startsWith('dev.tab-') || devSessionTabsOn())
   )
 }

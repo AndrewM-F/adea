@@ -6,11 +6,22 @@
  */
 
 export type Size = Readonly<{ width: number; height: number }>
-export type Rect = Readonly<{ left: number; top: number; width: number; height: number }>
+export type Rect = Readonly<{
+  left: number
+  top: number
+  width: number
+  height: number
+}>
 export type Point = Readonly<{ x: number; y: number }>
 
-/** How the frame is fitted into the canvas element's box (its CSS `object-fit`). */
-export type FrameFit = 'fill' | 'contain'
+/**
+ * How the frame is fitted into the canvas element's box. Both keep the frame's aspect ratio: a
+ * frame is never stretched on one axis. `start` (full size) pins it to the box's top-left corner,
+ * as `object-fit: contain; object-position: left top` does, so while the lane catches up with a
+ * resized pane the page keeps its shape and the strip it does not cover stays empty. `contain`
+ * (free size) letterboxes it centred, as `object-fit: contain` does.
+ */
+export type FrameFit = 'start' | 'contain'
 
 /** The device scale factors the lane accepts (the runtime's own bounds are wider). */
 const SCALE_MIN = 1
@@ -26,20 +37,53 @@ export function deviceScaleFor(devicePixelRatio: number | undefined): number {
   return Math.min(SCALE_MAX, Math.max(SCALE_MIN, rounded))
 }
 
-/**
- * Where the frame is drawn inside the canvas element's box. `fill` stretches it over the box;
- * `contain` letterboxes it at its own aspect ratio, centred, as `object-fit: contain` does.
- */
+/** Where the frame is drawn inside the canvas element's box, at the frame's own aspect ratio. */
 export function drawnRect(element: Rect, frame: Size, fit: FrameFit): Rect {
-  if (fit === 'fill' || frame.width <= 0 || frame.height <= 0) return element
+  if (frame.width <= 0 || frame.height <= 0) return element
   const scale = Math.min(element.width / frame.width, element.height / frame.height)
   const width = frame.width * scale
   const height = frame.height * scale
+  if (fit === 'start') return { left: element.left, top: element.top, width, height }
   return {
     left: element.left + (element.width - width) / 2,
     top: element.top + (element.height - height) / 2,
     width,
     height,
+  }
+}
+
+/**
+ * Whether a decoded frame's pixels show the CSS area the frame names, at one scale on both axes.
+ * The canvas is sized to the pixels and the pointer is mapped through the CSS size, so a frame
+ * that fails (pixels from a surface mid-resize) would draw stretched and take clicks off target:
+ * the pane keeps the previous frame instead. One pixel or 2% of rounding is allowed.
+ */
+export function framePixelsMatch(pixels: Size, css: Size): boolean {
+  if (pixels.width <= 0 || pixels.height <= 0 || css.width <= 0 || css.height <= 0) return false
+  const expectedHeight = css.height * (pixels.width / css.width)
+  return Math.abs(pixels.height - expectedHeight) <= Math.max(1.5, expectedHeight * 0.02)
+}
+
+/**
+ * The pixels of a frame that show the page, when the frame shows a larger surface around it (a
+ * window held at its minimum size around a phone-sized page): the surface's top-left part, in
+ * the frame's pixels. Undefined when the frame is the page.
+ */
+export function pageCrop(
+  pixels: Size,
+  page: Size,
+  surface: Partial<Size> | undefined
+): Rect | undefined {
+  const surfaceWidth = surface?.width
+  const surfaceHeight = surface?.height
+  if (!surfaceWidth || !surfaceHeight || surfaceWidth <= 0 || surfaceHeight <= 0) return undefined
+  if (surfaceWidth < page.width || surfaceHeight < page.height) return undefined
+  if (surfaceWidth === page.width && surfaceHeight === page.height) return undefined
+  return {
+    left: 0,
+    top: 0,
+    width: Math.max(1, Math.round((pixels.width * page.width) / surfaceWidth)),
+    height: Math.max(1, Math.round((pixels.height * page.height) / surfaceHeight)),
   }
 }
 

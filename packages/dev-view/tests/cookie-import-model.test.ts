@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   canCommit,
+  cookieCountLabel,
   cookieSourceLabel,
+  filterCookieDomains,
+  typedCookieDomain,
   cookieSourceState,
   importOutcomeMessage,
   previewFromPlan,
@@ -22,14 +25,17 @@ function source(overrides: Partial<CookieSource> = {}): CookieSource {
     availability: 'available',
     id: 'chrome:Default',
     kind: 'chrome',
-    label: 'Google Chrome — Default',
+    label: 'Google Chrome · Default',
     ...overrides,
   }
 }
 
 function plan(facts: Record<string, string>, blockers: readonly { message: string }[] = []) {
   return {
-    blockers: blockers.map((blocker) => ({ ...blocker, code: 'plan_blocked' as const })),
+    blockers: blockers.map((blocker) => ({
+      ...blocker,
+      code: 'plan_blocked' as const,
+    })),
     digest: 'a'.repeat(64),
     expiresAt: '2026-09-25T12:05:00.000Z',
     factVersions: facts,
@@ -59,8 +65,18 @@ describe('cookie import sources', () => {
     })
   })
 
+  test('an unsupported source says why: the host names the reason', () => {
+    expect(
+      cookieSourceState(source({ availability: 'unsupported', detail: 'app-bound encryption' }))
+    ).toEqual({ selectable: false, note: 'Not supported: app-bound encryption.' })
+    expect(cookieSourceState(source({ availability: 'unsupported' }))).toEqual({
+      selectable: false,
+      note: 'Not supported on this system.',
+    })
+  })
+
   test('names the browser when a source carries no label of its own', () => {
-    expect(cookieSourceLabel(source())).toBe('Google Chrome — Default')
+    expect(cookieSourceLabel(source())).toBe('Google Chrome · Default')
     expect(cookieSourceLabel(source({ kind: 'firefox', label: '   ' }))).toBe('Firefox')
   })
 })
@@ -132,5 +148,37 @@ describe('cookie import preview', () => {
     expect(importOutcomeMessage({ imported: 9, rolledBack: false, skipped: 2 })).toBe(
       '9 cookies imported · 2 skipped.'
     )
+  })
+})
+
+describe('choosing domains', () => {
+  const listed = [
+    { domain: 'github.com', cookies: 12 },
+    { domain: 'githubusercontent.com', cookies: 1 },
+    { domain: 'example.com', cookies: 3 },
+  ]
+
+  test('search keeps the listed order and matches any part of the name', () => {
+    expect(filterCookieDomains(listed, 'GitHub').map((entry) => entry.domain)).toEqual([
+      'github.com',
+      'githubusercontent.com',
+    ])
+    expect(filterCookieDomains(listed, '  ')).toBe(listed)
+    expect(filterCookieDomains(listed, 'nothing')).toEqual([])
+  })
+
+  test('a typed domain is a bare host, whatever was pasted', () => {
+    expect(typedCookieDomain('Example.COM')).toBe('example.com')
+    expect(typedCookieDomain('https://app.example.com/path?q=1')).toBe('app.example.com')
+    expect(typedCookieDomain('.example.com')).toBe('example.com')
+    expect(typedCookieDomain('localhost')).toBeUndefined()
+    expect(typedCookieDomain('exa mple.com')).toBeUndefined()
+    expect(typedCookieDomain('a..com')).toBeUndefined()
+    expect(typedCookieDomain('')).toBeUndefined()
+  })
+
+  test('counts read as cookies', () => {
+    expect(cookieCountLabel(1)).toBe('1 cookie')
+    expect(cookieCountLabel(1200)).toBe('1,200 cookies')
   })
 })

@@ -5,6 +5,8 @@ import { describe, expect, test } from 'bun:test'
 import {
   deviceScaleFor,
   drawnRect,
+  framePixelsMatch,
+  pageCrop,
   pagePointAt,
   paneBoxFor,
   viewportFor,
@@ -24,16 +26,34 @@ describe('device scale', () => {
   })
 
   test('the pane box becomes a whole-pixel viewport within the runtime limits', () => {
-    expect(viewportFor({ width: 640.4, height: 480.6 })).toEqual({ width: 640, height: 481 })
-    expect(viewportFor({ width: 9000, height: 0.2 })).toEqual({ width: 4096, height: 1 })
+    expect(viewportFor({ width: 640.4, height: 480.6 })).toEqual({
+      width: 640,
+      height: 481,
+    })
+    expect(viewportFor({ width: 9000, height: 0.2 })).toEqual({
+      width: 4096,
+      height: 1,
+    })
   })
 })
 
 describe('drawn page', () => {
   const element = { left: 10, top: 20, width: 800, height: 600 }
 
-  test('full size fills the canvas box', () => {
-    expect(drawnRect(element, { width: 400, height: 400 }, 'fill')).toEqual(element)
+  test('full size covers the canvas box when the frame has the pane size', () => {
+    expect(drawnRect(element, { width: 800, height: 600 }, 'start')).toEqual(element)
+  })
+
+  test('full size never stretches a frame of another shape: it is pinned top left at its aspect', () => {
+    // The bug seen on macOS: a 640x313 page (a window short by its frame) filled a 640x400 pane,
+    // so text was drawn 1.28 times too tall.
+    const pane = { left: 0, top: 0, width: 640, height: 400 }
+    const drawn = drawnRect(pane, { width: 640, height: 313 }, 'start')
+    expect(drawn).toEqual({ left: 0, top: 0, width: 640, height: 313 })
+    expect(drawn.width / drawn.height).toBeCloseTo(640 / 313, 6)
+    // A frame wider than the pane (the pane just shrank) is scaled down evenly on both axes.
+    const wide = drawnRect(pane, { width: 1280, height: 400 }, 'start')
+    expect(wide).toEqual({ left: 0, top: 0, width: 640, height: 200 })
   })
 
   test('free size letterboxes the page at its own aspect ratio, centred', () => {
@@ -79,7 +99,10 @@ describe('pane points to page CSS pixels', () => {
     const frame = { width: 100, height: 100 }
     expect(pagePointAt({ x: -1, y: 5 }, drawn, frame)).toBeUndefined()
     expect(pagePointAt({ x: 5, y: 101 }, drawn, frame)).toBeUndefined()
-    expect(pagePointAt({ x: 100, y: 100 }, drawn, frame)).toEqual({ x: 99, y: 99 })
+    expect(pagePointAt({ x: 100, y: 100 }, drawn, frame)).toEqual({
+      x: 99,
+      y: 99,
+    })
     expect(pagePointAt({ x: 1, y: 1 }, { ...drawn, width: 0 }, frame)).toBeUndefined()
   })
 
@@ -121,7 +144,10 @@ describe('wheel deltas', () => {
   })
 
   test('line and page deltas become pixels', () => {
-    expect(wheelDelta({ x: 0, y: 3 }, 1, undefined, undefined)).toEqual({ x: 0, y: 48 })
+    expect(wheelDelta({ x: 0, y: 3 }, 1, undefined, undefined)).toEqual({
+      x: 0,
+      y: 48,
+    })
     expect(wheelDelta({ x: 0, y: 1 }, 2, undefined, { width: 400, height: 700 })).toEqual({
       x: 0,
       y: 700,
@@ -134,5 +160,59 @@ describe('wheel deltas', () => {
       x: 0,
       y: 20,
     })
+  })
+})
+
+describe('frame pixels against the CSS area they name', () => {
+  test('a frame at one scale on both axes matches, downscaled to the screencast bounds or not', () => {
+    // CSS size times the render scale is the canvas backing size.
+    expect(framePixelsMatch({ width: 1280, height: 800 }, { width: 640, height: 400 })).toBe(true)
+    // Chrome scaled a 1600x1026 surface into 1280x800 bounds: same aspect, still a match.
+    expect(framePixelsMatch({ width: 1248, height: 800 }, { width: 800, height: 513 })).toBe(true)
+    // An odd height rounds by a pixel.
+    expect(framePixelsMatch({ width: 781, height: 401 }, { width: 390, height: 200 })).toBe(true)
+  })
+
+  test('pixels from a surface mid-resize do not match their metadata', () => {
+    // Measured from headless Chrome right after a resize to 640x400.
+    expect(framePixelsMatch({ width: 1280, height: 626 }, { width: 640, height: 400 })).toBe(false)
+    expect(framePixelsMatch({ width: 1248, height: 800 }, { width: 640, height: 400 })).toBe(false)
+    expect(framePixelsMatch({ width: 0, height: 800 }, { width: 640, height: 400 })).toBe(false)
+  })
+
+  test('a pointer over a pinned frame maps to the page, and the empty strip below maps to nothing', () => {
+    const pane = { left: 0, top: 0, width: 640, height: 400 }
+    const frame = { width: 640, height: 313 }
+    const drawn = drawnRect(pane, frame, 'start')
+    expect(pagePointAt({ x: 320, y: 312 }, drawn, frame)).toEqual({
+      x: 320,
+      y: 312,
+    })
+    expect(pagePointAt({ x: 320, y: 380 }, drawn, frame)).toBeUndefined()
+  })
+})
+
+describe('a page in a larger surface', () => {
+  test("the Phone preset's page is the top-left of a window held at its minimum width", () => {
+    // 390x844 in a 500x844 surface, screencast into 780 px wide: 780x1317 pixels.
+    const crop = pageCrop(
+      { width: 780, height: 1317 },
+      { width: 390, height: 844 },
+      { width: 500, height: 844 }
+    )
+    expect(crop).toEqual({ left: 0, top: 0, width: 608, height: 1317 })
+    // What is drawn is the page's shape, so pointer mapping stays exact.
+    expect(framePixelsMatch(crop!, { width: 390, height: 844 })).toBe(true)
+  })
+
+  test('a frame that is the page, or names no surface, is drawn whole', () => {
+    const page = { width: 390, height: 844 }
+    expect(pageCrop({ width: 780, height: 1688 }, page, undefined)).toBeUndefined()
+    expect(pageCrop({ width: 780, height: 1688 }, page, {})).toBeUndefined()
+    expect(pageCrop({ width: 780, height: 1688 }, page, page)).toBeUndefined()
+    // A surface smaller than the page is no surface around it.
+    expect(
+      pageCrop({ width: 780, height: 1688 }, page, { width: 300, height: 844 })
+    ).toBeUndefined()
   })
 })

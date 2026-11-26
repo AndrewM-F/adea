@@ -138,7 +138,9 @@ describe('Dev Runtime operation registry', () => {
     // project), both ported from T3 Code.
     // Main adds six operations and quick open adds dev.files.find.
     // Adding machines from the SSH config adds dev.machine.sshHosts and dev.machine.trustKnownHost.
-    expect(devOperations).toHaveLength(288)
+    // Send to chat adds dev.browser.capture: a fitted screenshot with its bytes.
+    // Cookie import adds dev.browser.cookieSourceDomains: a source's domains, counts only.
+    expect(devOperations).toHaveLength(290)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -234,7 +236,10 @@ describe('Dev Runtime operation registry', () => {
     expect(decodeDevCommand(request)).toEqual(request)
     expect(devOperationDecoders[operation].request(body)).toEqual(body)
     expect(() =>
-      devOperationDecoders[operation].request({ ...body, ownerInstanceId: 'forged' })
+      devOperationDecoders[operation].request({
+        ...body,
+        ownerInstanceId: 'forged',
+      })
     ).toThrow()
     expect(() => decodeDevCommand({ ...request, capabilities: ['dev.session.manage'] })).toThrow(
       'capabilities'
@@ -244,7 +249,9 @@ describe('Dev Runtime operation registry', () => {
   test('strictly decodes every empty or representative request body', () => {
     expect(devOperationDecoders['dev.capability.snapshot'].request({})).toEqual({})
     expect(() =>
-      devOperationDecoders['dev.capability.snapshot'].request({ injected: true })
+      devOperationDecoders['dev.capability.snapshot'].request({
+        injected: true,
+      })
     ).toThrow('unknown key')
 
     // Hunk-level staging (#399 residue): the plan body carries structured
@@ -336,7 +343,10 @@ describe('Dev Runtime operation registry', () => {
       })
     ).toThrow('unknown key')
     expect(() =>
-      devOperationDecoders['dev.project.create'].request({ name: 'Adea', repoIds: [] })
+      devOperationDecoders['dev.project.create'].request({
+        name: 'Adea',
+        repoIds: [],
+      })
     ).toThrow()
     expect(() =>
       devOperationDecoders['dev.project.update'].request({
@@ -346,10 +356,16 @@ describe('Dev Runtime operation registry', () => {
       })
     ).toThrow('unknown key')
     expect(
-      devOperationDecoders['dev.project.unbind'].request({ projectId, expectedVersion: 3 })
+      devOperationDecoders['dev.project.unbind'].request({
+        projectId,
+        expectedVersion: 3,
+      })
     ).toMatchObject({ expectedVersion: 3 })
     expect(() =>
-      devOperationDecoders['dev.project.unbind'].request({ projectId, expectedVersion: 'x' })
+      devOperationDecoders['dev.project.unbind'].request({
+        projectId,
+        expectedVersion: 'x',
+      })
     ).toThrow()
   })
 
@@ -377,7 +393,12 @@ describe('Dev Runtime operation registry', () => {
       destinationBookmarkId: repoId,
     })
     expect(
-      clone({ projectId, remote, mode: 'checkout', destinationBookmarkId: repoId })
+      clone({
+        projectId,
+        remote,
+        mode: 'checkout',
+        destinationBookmarkId: repoId,
+      })
     ).toMatchObject({ mode: 'checkout' })
     for (const bad of [
       { projectId, remote, mode: 'mirror' },
@@ -388,18 +409,37 @@ describe('Dev Runtime operation registry', () => {
     ])
       expect(() => clone(bad)).toThrow()
 
-    const managedBinding = { repoId, canonicalRoot: '/data/managed.git', layout: 'bare_managed' }
-    const project = { id: projectId, scope, repoIds: [repoId], lifecycle: 'ready', version: 1 }
+    const managedBinding = {
+      repoId,
+      canonicalRoot: '/data/managed.git',
+      layout: 'bare_managed',
+    }
+    const project = {
+      id: projectId,
+      scope,
+      repoIds: [repoId],
+      lifecycle: 'ready',
+      version: 1,
+    }
     expect(cloneReply({ ...project, repos: [managedBinding] }).ok).toBe(true)
     // A managed binding carries no bookmark; an ordinary one must carry one.
     expect(() =>
-      cloneReply({ ...project, repos: [{ ...managedBinding, rootBookmarkId: repoId }] })
+      cloneReply({
+        ...project,
+        repos: [{ ...managedBinding, rootBookmarkId: repoId }],
+      })
     ).toThrow()
     expect(() =>
-      cloneReply({ ...project, repos: [{ ...managedBinding, layout: 'bare' }] })
+      cloneReply({
+        ...project,
+        repos: [{ ...managedBinding, layout: 'bare' }],
+      })
     ).toThrow()
     expect(() =>
-      cloneReply({ ...project, repos: [{ repoId, canonicalRoot: '/data/checkout' }] })
+      cloneReply({
+        ...project,
+        repos: [{ repoId, canonicalRoot: '/data/checkout' }],
+      })
     ).toThrow()
 
     const repo = {
@@ -597,7 +637,11 @@ describe('Dev Runtime event envelope', () => {
           confidence: 'bounded_projection',
           kind: 'turn.assistant_delta',
           harnessRunId: 'run-1',
-          payload: { messageId: 'message-1', deltaIndex: 0, text: 'bounded text' },
+          payload: {
+            messageId: 'message-1',
+            deltaIndex: 0,
+            text: 'bounded text',
+          },
         },
         { source: 'terminal_fallback' }
       )
@@ -620,7 +664,10 @@ describe('Dev Runtime reply envelope', () => {
     }
     expect(decodeDevReply(value)).toEqual(value)
     expect(() =>
-      decodeDevReply({ ...value, error: { ...value.error, details: 'private' } })
+      decodeDevReply({
+        ...value,
+        error: { ...value.error, details: 'private' },
+      })
     ).toThrow('unknown key')
   })
 
@@ -629,7 +676,11 @@ describe('Dev Runtime reply envelope', () => {
       schemaVersion: 1,
       requestId: '00000000-0000-4000-8000-000000000004',
       ok: false,
-      error: { code: 'unavailable', retryable: true, message: 'Project data is unavailable' },
+      error: {
+        code: 'unavailable',
+        retryable: true,
+        message: 'Project data is unavailable',
+      },
     }
     for (const operation of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
       expect(() => decodeDevReply({ ...base, operation })).toThrow('unknown operation')
@@ -687,13 +738,19 @@ describe('Dev Runtime reply envelope', () => {
     expect(() =>
       decodeDevReply({
         ...reply,
-        value: { items: [{ ...session, transcript: 'private conversation' }], observedAt },
+        value: {
+          items: [{ ...session, transcript: 'private conversation' }],
+          observedAt,
+        },
       })
     ).toThrow('unknown key')
     expect(() =>
       decodeDevReply({
         ...reply,
-        value: { items: Array.from({ length: 501 }, () => session), observedAt },
+        value: {
+          items: Array.from({ length: 501 }, () => session),
+          observedAt,
+        },
       })
     ).toThrow('page exceeds 500 items')
   })
@@ -781,7 +838,10 @@ describe('PortRecord preview association', () => {
         value: {
           ...reply.value,
           items: [
-            { ...reply.value.items[0], preview: { ...reply.value.items[0].preview, extra: true } },
+            {
+              ...reply.value.items[0],
+              preview: { ...reply.value.items[0].preview, extra: true },
+            },
           ],
         },
       })
@@ -796,7 +856,12 @@ describe('M10 grant DTOs (RootBookmark, CredentialRef)', () => {
     label: 'Primary checkout',
     kind: 'repository',
     canonicalRoot: '/Users/dev/work/adea',
-    rootIdentity: { device: '1', inode: '42', mtimeNs: '1700000000000000000', size: '4096' },
+    rootIdentity: {
+      device: '1',
+      inode: '42',
+      mtimeNs: '1700000000000000000',
+      size: '4096',
+    },
     state: 'active',
     generation: 1,
     version: 1,
@@ -905,7 +970,10 @@ describe('M10 grant DTOs (RootBookmark, CredentialRef)', () => {
 
   test('validates bookmark listing request bodies', () => {
     expect(
-      devOperationDecoders['dev.project.bookmarks'].request({ kind: 'directory', limit: 500 })
+      devOperationDecoders['dev.project.bookmarks'].request({
+        kind: 'directory',
+        limit: 500,
+      })
     ).toMatchObject({ kind: 'directory', limit: 500 })
     expect(() => devOperationDecoders['dev.project.bookmarks'].request({ kind: 'file' })).toThrow(
       'directory'
@@ -917,7 +985,10 @@ describe('M10 grant DTOs (RootBookmark, CredentialRef)', () => {
       'integer'
     )
     expect(
-      devOperationDecoders['dev.repo.credentialRefs'].request({ host: 'github.com', limit: 1 })
+      devOperationDecoders['dev.repo.credentialRefs'].request({
+        host: 'github.com',
+        limit: 1,
+      })
     ).toMatchObject({ host: 'github.com', limit: 1 })
   })
 })
@@ -935,7 +1006,13 @@ describe('M10 discovery DTOs (HarnessInstallation, RuntimeConnection inventory)'
     auth: 'ready',
     health: 'healthy',
     capabilities: ['native', 'models', 'resume'],
-    models: [{ id: 'claude-sonnet', displayName: 'Claude Sonnet', capabilities: ['tools'] }],
+    models: [
+      {
+        id: 'claude-sonnet',
+        displayName: 'Claude Sonnet',
+        capabilities: ['tools'],
+      },
+    ],
     observedAt,
     generation: 1,
   } as const
@@ -984,7 +1061,10 @@ describe('M10 discovery DTOs (HarnessInstallation, RuntimeConnection inventory)'
       'UUID'
     )
     expect(() =>
-      decodeHarnessInstallation({ ...harnessInstallation, executableLabel: 'x'.repeat(257) })
+      decodeHarnessInstallation({
+        ...harnessInstallation,
+        executableLabel: 'x'.repeat(257),
+      })
     ).toThrow('string length')
     expect(() =>
       decodeHarnessInstallation({
@@ -1004,18 +1084,30 @@ describe('M10 discovery DTOs (HarnessInstallation, RuntimeConnection inventory)'
       'unknown key'
     )
     expect(() =>
-      decodeRuntimeConnectionInventoryEntry({ ...inventoryEntry, provenance: 'system' })
+      decodeRuntimeConnectionInventoryEntry({
+        ...inventoryEntry,
+        provenance: 'system',
+      })
     ).toThrow('provenance')
     expect(() =>
-      decodeRuntimeConnectionInventoryEntry({ ...inventoryEntry, transport: 'carrier_pigeon' })
+      decodeRuntimeConnectionInventoryEntry({
+        ...inventoryEntry,
+        transport: 'carrier_pigeon',
+      })
     ).toThrow('transport')
     expect(() =>
-      decodeRuntimeConnectionInventoryEntry({ ...inventoryEntry, acpAvailability: 'maybe' })
+      decodeRuntimeConnectionInventoryEntry({
+        ...inventoryEntry,
+        acpAvailability: 'maybe',
+      })
     ).toThrow('acpAvailability')
     expect(() =>
       decodeRuntimeConnectionInventoryEntry({
         ...inventoryEntry,
-        eligibility: { eligible: false, blockers: [{ code: 'made_up_code', message: 'x' }] },
+        eligibility: {
+          eligible: false,
+          blockers: [{ code: 'made_up_code', message: 'x' }],
+        },
       })
     ).toThrow('code')
     expect(() =>
@@ -1045,10 +1137,16 @@ describe('M10 discovery DTOs (HarnessInstallation, RuntimeConnection inventory)'
       'one freshness per item'
     )
     expect(() =>
-      decodeRuntimeConnectionInventorySnapshot({ ...snapshot, freshness: ['fresh', 'stale'] })
+      decodeRuntimeConnectionInventorySnapshot({
+        ...snapshot,
+        freshness: ['fresh', 'stale'],
+      })
     ).toThrow('one freshness per item')
     expect(() =>
-      decodeRuntimeConnectionInventorySnapshot({ ...snapshot, freshness: ['old'] })
+      decodeRuntimeConnectionInventorySnapshot({
+        ...snapshot,
+        freshness: ['old'],
+      })
     ).toThrow('fresh')
     expect(() =>
       decodeRuntimeConnectionInventorySnapshot({
@@ -1107,29 +1205,48 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
     expect(decodeDevChannelHandshakeRequest(handshakeRequest)).toEqual(handshakeRequest)
     expect(decodeDevChannelHandshakeReply(handshakeReply)).toEqual(handshakeReply)
     expect(() =>
-      decodeDevChannelHandshakeRequest({ ...handshakeRequest, method: 'dev.runtime.execute.v1' })
+      decodeDevChannelHandshakeRequest({
+        ...handshakeRequest,
+        method: 'dev.runtime.execute.v1',
+      })
     ).toThrow('method')
     expect(() =>
-      decodeDevChannelHandshakeRequest({ ...handshakeRequest, bootstrap: 'short' })
+      decodeDevChannelHandshakeRequest({
+        ...handshakeRequest,
+        bootstrap: 'short',
+      })
     ).toThrow('bootstrap')
     expect(() =>
-      decodeDevChannelHandshakeRequest({ ...handshakeRequest, nonce: 'bad*nonce*chars' })
+      decodeDevChannelHandshakeRequest({
+        ...handshakeRequest,
+        nonce: 'bad*nonce*chars',
+      })
     ).toThrow('nonce')
     expect(() =>
-      decodeDevChannelHandshakeRequest({ ...handshakeRequest, supportedProtocolVersions: [] })
+      decodeDevChannelHandshakeRequest({
+        ...handshakeRequest,
+        supportedProtocolVersions: [],
+      })
     ).toThrow('supportedProtocolVersions')
     expect(() => decodeDevChannelHandshakeReply({ ...handshakeReply, extra: 1 })).toThrow(
       'unknown key'
     )
     expect(() =>
-      decodeDevChannelHandshakeReply({ ...handshakeReply, channelId: 'not-a-uuid' })
+      decodeDevChannelHandshakeReply({
+        ...handshakeReply,
+        channelId: 'not-a-uuid',
+      })
     ).toThrow('UUID')
     const refused = {
       schemaVersion: 1 as const,
       method: 'dev.runtime.handshake.v1' as const,
       requestId: handshakeRequest.requestId,
       ok: false as const,
-      error: { code: 'channel_unauthenticated', retryable: false, message: 'Refused' },
+      error: {
+        code: 'channel_unauthenticated',
+        retryable: false,
+        message: 'Refused',
+      },
     }
     expect(decodeDevChannelHandshakeReply(refused)).toEqual(refused)
   })
@@ -1144,7 +1261,10 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
     }
     expect(decodeAuthorizedDevFrame(frame)).toEqual(frame)
     expect(() =>
-      decodeAuthorizedDevFrame({ ...frame, command: { ...snapshotCommand, scope: 1 } })
+      decodeAuthorizedDevFrame({
+        ...frame,
+        command: { ...snapshotCommand, scope: 1 },
+      })
     ).toThrow()
     expect(() => decodeAuthorizedDevFrame({ ...frame, proof: 'short' })).toThrow('proof')
     expect(() => decodeAuthorizedDevFrame({ ...frame, clientCredentialId: 'not-a-uuid' })).toThrow(
@@ -1157,20 +1277,30 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
       '{"a":{"c":[true,null],"d":1},"b":2}'
     )
     const snapshotCommand = command('dev.capability.snapshot', {})
-    const input = { channelId, clientCredentialId: credentialId, command: snapshotCommand }
+    const input = {
+      channelId,
+      clientCredentialId: credentialId,
+      command: snapshotCommand,
+    }
     expect(devCommandProofMessage(input)).toBe(devCommandProofMessage({ ...input }))
     // Every bound field changes the proof input: scope, capabilities, times,
     // nonce, request id, credential, channel, and the body itself.
     expect(
       devCommandProofMessage({
         ...input,
-        command: { ...snapshotCommand, nonce: base64url('a-different-request-nonce-value') },
+        command: {
+          ...snapshotCommand,
+          nonce: base64url('a-different-request-nonce-value'),
+        },
       })
     ).not.toBe(devCommandProofMessage(input))
     expect(
       devCommandProofMessage({
         ...input,
-        command: { ...snapshotCommand, capabilities: [...snapshotCommand.capabilities] },
+        command: {
+          ...snapshotCommand,
+          capabilities: [...snapshotCommand.capabilities],
+        },
       })
     ).toBe(devCommandProofMessage(input))
     expect(
@@ -1237,13 +1367,21 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
       attach,
     })
     expect(
-      devStreamAttachProofMessage({ channelId, attach: { ...attach, fromSequence: '5' } })
+      devStreamAttachProofMessage({
+        channelId,
+        attach: { ...attach, fromSequence: '5' },
+      })
     ).not.toBe(attachMessage)
   })
 
   test('strictly decodes every bulk stream frame variant', () => {
     const frames = [
-      { type: 'opened', protocol: 'terminal-bytes-v1', generation: 1, nextSequence: '0' },
+      {
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      },
       { type: 'data', sequence: '1', bytes: new Uint8Array([1, 2, 3]) },
       {
         type: 'video',
@@ -1256,21 +1394,46 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
         keyframe: true,
         bytes: new Uint8Array([9]),
       },
-      { type: 'input', sequence: '3', generation: 1, bytes: new Uint8Array([4]) },
-      { type: 'gesture', sequence: '4', generation: 1, gesture: { kind: 'tap', x: 0.5, y: 0.5 } },
+      {
+        type: 'input',
+        sequence: '3',
+        generation: 1,
+        bytes: new Uint8Array([4]),
+      },
       {
         type: 'gesture',
         sequence: '4',
         generation: 1,
-        gesture: { kind: 'swipe', fromX: 0.1, fromY: 0.2, toX: 0.3, toY: 0.4, durationMs: 220 },
+        gesture: { kind: 'tap', x: 0.5, y: 0.5 },
+      },
+      {
+        type: 'gesture',
+        sequence: '4',
+        generation: 1,
+        gesture: {
+          kind: 'swipe',
+          fromX: 0.1,
+          fromY: 0.2,
+          toX: 0.3,
+          toY: 0.4,
+          durationMs: 220,
+        },
       },
       { type: 'resize', sequence: '5', generation: 1, cols: 80, rows: 24 },
       { type: 'ack', throughSequence: '6', availableCreditBytes: 1024 },
-      { type: 'heartbeat', observedAt: '2026-09-15T12:00:00.000Z', throughSequence: '6' },
+      {
+        type: 'heartbeat',
+        observedAt: '2026-09-15T12:00:00.000Z',
+        throughSequence: '6',
+      },
       { type: 'resync', reason: 'sequence_gap', checkpointSequence: '7' },
       {
         type: 'error',
-        error: { code: 'backpressure', retryable: true, message: 'Slow subscriber' },
+        error: {
+          code: 'backpressure',
+          retryable: true,
+          message: 'Slow subscriber',
+        },
       },
       { type: 'close', code: 'stale_generation' },
     ] as const
@@ -1292,7 +1455,14 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
         type: 'gesture',
         sequence: '4',
         generation: 1,
-        gesture: { kind: 'swipe', fromX: 0.1, fromY: 0.2, toX: 0.3, toY: 0.4, durationMs: 5 },
+        gesture: {
+          kind: 'swipe',
+          fromX: 0.1,
+          fromY: 0.2,
+          toX: 0.3,
+          toY: 0.4,
+          durationMs: 5,
+        },
       })
     ).toThrow('durationMs')
     expect(() =>
@@ -1305,10 +1475,19 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
     ).toThrow('text')
     expect(() => decodeDevStreamFrame({ type: 'close', code: 'bogus' })).toThrow('close')
     expect(() =>
-      decodeDevStreamFrame({ type: 'resync', reason: 'bogus', checkpointSequence: '7' })
+      decodeDevStreamFrame({
+        type: 'resync',
+        reason: 'bogus',
+        checkpointSequence: '7',
+      })
     ).toThrow('reason')
     expect(() =>
-      decodeDevStreamFrame({ type: 'data', sequence: '1', bytes: new Uint8Array([1]), extra: 1 })
+      decodeDevStreamFrame({
+        type: 'data',
+        sequence: '1',
+        bytes: new Uint8Array([1]),
+        extra: 1,
+      })
     ).toThrow('unknown key')
   })
 
@@ -1364,7 +1543,10 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
       granted: ['dev.appearance.read'] as const,
       unavailable: [
         { capability: 'dev.terminal.attach', reason: 'capability_unavailable' },
-        { capability: 'dev.appLibrary.manage', reason: 'capability_unavailable' },
+        {
+          capability: 'dev.appLibrary.manage',
+          reason: 'capability_unavailable',
+        },
       ],
       channelGeneration: 1,
       observedAt: '2026-09-15T12:00:00.000Z',
@@ -1374,10 +1556,16 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
       'capability'
     )
     expect(() =>
-      decodeCapabilitySnapshot({ ...snapshot, unavailable: [{ capability: 'dev.git.read' }] })
+      decodeCapabilitySnapshot({
+        ...snapshot,
+        unavailable: [{ capability: 'dev.git.read' }],
+      })
     ).toThrow('reason')
     expect(() =>
-      decodeCapabilitySnapshot({ ...snapshot, scope: { ...scope, accountId: 'x' } })
+      decodeCapabilitySnapshot({
+        ...snapshot,
+        scope: { ...scope, accountId: 'x' },
+      })
     ).toThrow('UUID')
   })
 
@@ -1439,8 +1627,14 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
     }
     // Map keys are stored by their encoded bytes: two-entry maps decode to the
     // same canonical key order regardless of insertion order.
-    expect(decodeCbor(encodeCbor({ b: 1, a: 2 })).value).toEqual({ a: 2, b: 1 })
-    expect(decodeCbor(encodeCbor({ b: 1, aa: 2 })).value).toEqual({ aa: 2, b: 1 })
+    expect(decodeCbor(encodeCbor({ b: 1, a: 2 })).value).toEqual({
+      a: 2,
+      b: 1,
+    })
+    expect(decodeCbor(encodeCbor({ b: 1, aa: 2 })).value).toEqual({
+      aa: 2,
+      b: 1,
+    })
     const specialKeys = JSON.parse(
       '{"__proto__":{"polluted":true},"constructor":"own","toString":"own"}'
     ) as Record<string, unknown>
@@ -1471,7 +1665,12 @@ describe('worktree DTOs (ADR 0011)', () => {
     repoId: '00000000-0000-4000-8000-000000000030',
     projectId: '00000000-0000-4000-8000-000000000020',
     canonicalRoot: '/Users/dev/work/adea',
-    rootIdentity: { device: '1', inode: '42', mtimeNs: '1700000000000000000', size: '4096' },
+    rootIdentity: {
+      device: '1',
+      inode: '42',
+      mtimeNs: '1700000000000000000',
+      size: '4096',
+    },
     provenance: 'external',
     branchRef: 'refs/heads/feature',
     headRef: 'refs/heads/feature',
@@ -1485,7 +1684,12 @@ describe('worktree DTOs (ADR 0011)', () => {
 
   test('strictly decodes the Worktree record with kind, title, and task link', () => {
     expect(decodeWorktree(worktree)).toEqual(worktree)
-    const managed = { ...worktree, kind: 'managed', title: 'Fix login', taskId: 'task-123' }
+    const managed = {
+      ...worktree,
+      kind: 'managed',
+      title: 'Fix login',
+      taskId: 'task-123',
+    }
     expect(decodeWorktree(managed)).toEqual(managed)
     expect(() => decodeWorktree({ ...worktree, extra: true })).toThrow('unknown key')
     expect(() => decodeWorktree({ ...worktree, kind: 'checkout' })).toThrow('kind')
@@ -1511,10 +1715,22 @@ describe('worktree DTOs (ADR 0011)', () => {
 
     const rename = devOperationDecoders['dev.worktree.rename']
     expect(
-      rename.request({ worktreeId: worktree.id, expectedVersion: 1, title: 'Fix login' })
-    ).toEqual({ worktreeId: worktree.id, expectedVersion: 1, title: 'Fix login' })
+      rename.request({
+        worktreeId: worktree.id,
+        expectedVersion: 1,
+        title: 'Fix login',
+      })
+    ).toEqual({
+      worktreeId: worktree.id,
+      expectedVersion: 1,
+      title: 'Fix login',
+    })
     expect(() =>
-      rename.request({ worktreeId: worktree.id, expectedVersion: 1, title: 'x'.repeat(121) })
+      rename.request({
+        worktreeId: worktree.id,
+        expectedVersion: 1,
+        title: 'x'.repeat(121),
+      })
     ).toThrow()
     expect(() => rename.request({ worktreeId: worktree.id, title: 'x' })).toThrow()
     expect(devOperationDefinitions['dev.worktree.rename']).toMatchObject({
@@ -1523,7 +1739,9 @@ describe('worktree DTOs (ADR 0011)', () => {
     })
 
     const diff = devOperationDecoders['dev.worktree.diffSummary']
-    expect(diff.request({ worktreeIds: [worktree.id] })).toEqual({ worktreeIds: [worktree.id] })
+    expect(diff.request({ worktreeIds: [worktree.id] })).toEqual({
+      worktreeIds: [worktree.id],
+    })
     expect(() => diff.request({ worktreeIds: Array.from({ length: 51 }, () => 'x') })).toThrow(
       'array exceeds 50'
     )
@@ -1555,7 +1773,10 @@ describe('worktree DTOs (ADR 0011)', () => {
     ).toBeTruthy()
     expect(() =>
       devOperationDecoders['dev.worktree.list'].reply(
-        reply('dev.worktree.list', { items: [{ ...worktree, kind: 'bogus' }], observedAt })
+        reply('dev.worktree.list', {
+          items: [{ ...worktree, kind: 'bogus' }],
+          observedAt,
+        })
       )
     ).toThrow('kind')
     expect(
@@ -1591,7 +1812,10 @@ describe('dev.summary.workspaces (ADR 0011 counts-only status)', () => {
 
   test('strictly decodes the counts-only reply', () => {
     expect(decodeWorkspaceRunSummary(summary)).toEqual(summary)
-    expect(decodeWorkspaceRunSummary({ items: [], observedAt })).toEqual({ items: [], observedAt })
+    expect(decodeWorkspaceRunSummary({ items: [], observedAt })).toEqual({
+      items: [],
+      observedAt,
+    })
     expect(() => decodeWorkspaceRunSummary({ ...summary, nextCursor: 'x' })).toThrow('unknown key')
     expect(() =>
       decodeWorkspaceRunSummary({
@@ -1650,7 +1874,10 @@ describe('dev.summary.workspaces (ADR 0011 counts-only status)', () => {
     expect(decoder.reply(reply(summary))).toBeTruthy()
     expect(() =>
       decoder.reply(
-        reply({ items: [{ ...summary.items[0], runtimeSessionId: workspaceB }], observedAt })
+        reply({
+          items: [{ ...summary.items[0], runtimeSessionId: workspaceB }],
+          observedAt,
+        })
       )
     ).toThrow('unknown key')
   })
@@ -1712,7 +1939,12 @@ describe('repository registry DTOs (#398 follow-up)', () => {
   test('strictly decodes the RepoInspection reply with git facts', () => {
     const inspection = {
       repo,
-      rootIdentity: { device: '1', inode: '42', mtimeNs: '1700000000000000000', size: '4096' },
+      rootIdentity: {
+        device: '1',
+        inode: '42',
+        mtimeNs: '1700000000000000000',
+        size: '4096',
+      },
       headRef: 'refs/heads/main',
       headSha: 'a'.repeat(40),
       dirty: false,
@@ -1817,7 +2049,10 @@ describe('repository registry DTOs (#398 follow-up)', () => {
       })
     ).toMatchObject({ expectedVersion: 1 })
     expect(() =>
-      devOperationDecoders['dev.repo.adopt'].request({ repoId: 'r', expectedVersion: 1 })
+      devOperationDecoders['dev.repo.adopt'].request({
+        repoId: 'r',
+        expectedVersion: 1,
+      })
     ).toThrow()
     expect(() => devOperationDecoders['dev.repo.adopt'].request({ expectedVersion: 1 })).toThrow()
     expect(
@@ -1846,7 +2081,11 @@ describe('mutation plan preview consequences', () => {
         detail: 'the worktree folder is moved to quarantine',
         kind: 'worktree_removal',
       },
-      { blocking: true, detail: 'uncommitted changes', kind: 'uncommitted_changes' },
+      {
+        blocking: true,
+        detail: 'uncommitted changes',
+        kind: 'uncommitted_changes',
+      },
     ],
     digest: 'a'.repeat(64),
     expiresAt: '2026-10-09T00:00:00.000Z',
@@ -1854,7 +2093,11 @@ describe('mutation plan preview consequences', () => {
     id: '00000000-0000-4000-8000-0000000000aa',
     operation: 'dev.worktree.cleanupCommit',
     requiredApprovalIds: [],
-    resource: { generation: 4, id: '00000000-0000-4000-8000-0000000000bb', kind: 'worktree' },
+    resource: {
+      generation: 4,
+      id: '00000000-0000-4000-8000-0000000000bb',
+      kind: 'worktree',
+    },
     scope: {
       accountId: '00000000-0000-4000-8000-000000000001',
       runtimeNodeId: '00000000-0000-4000-8000-000000000002',
@@ -1885,7 +2128,14 @@ describe('mutation plan preview consequences', () => {
     expect(() =>
       decodeDevMutationPlan({
         ...plan,
-        consequences: [{ blocking: false, detail: 'x', kind: 'worktree_removal', path: '/tmp' }],
+        consequences: [
+          {
+            blocking: false,
+            detail: 'x',
+            kind: 'worktree_removal',
+            path: '/tmp',
+          },
+        ],
       })
     ).toThrow()
   })
