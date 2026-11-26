@@ -1024,6 +1024,14 @@ dispose = render(() => {
               { alias: 'devbox', hostname: '10.0.0.4', port: 22, user: 'dev', known: true },
               { alias: 'gpu', hostname: 'gpu.internal', port: 2222, user: 'ops', known: false },
               { alias: 'build-box', hostname: 'build-box.local', port: 22, known: true },
+              {
+                alias: 'nas.tail1234.ts.net',
+                hostname: 'nas.tail1234.ts.net',
+                port: 22,
+                known: false,
+                source: 'tailscale',
+                label: 'nas',
+              },
             ]}
             gitStatus={() => undefined}
             onStartAdd={() => {}}

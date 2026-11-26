@@ -1732,6 +1732,10 @@ export type SshConfigHost = Readonly<{
   user?: string
   /** Whether Adea or the person's own known_hosts already trusts its host key. */
   known: boolean
+  /** Set for a machine on the person's tailnet rather than in their SSH config. */
+  source?: 'tailscale'
+  /** The tailnet machine's short name, shown instead of its full MagicDNS name. */
+  label?: string
 }>
 
 export type DevRuntimePage<T> = Readonly<{
@@ -4599,12 +4603,15 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'SshConfigHost') {
     const item = record(value, path)
-    exactKeys(item, ['alias', 'hostname', 'port', 'known'], ['user'], path)
+    exactKeys(item, ['alias', 'hostname', 'port', 'known'], ['user', 'source', 'label'], path)
     stringValue(item.alias, `${path}.alias`, 1, 253)
     stringValue(item.hostname, `${path}.hostname`, 1, 253)
     integerValue(item.port, `${path}.port`, 1)
     if (item.user !== undefined) stringValue(item.user, `${path}.user`, 1, 256)
     if (typeof item.known !== 'boolean') fail(`${path}.known`, 'expected boolean')
+    if (item.source !== undefined && item.source !== 'tailscale')
+      fail(`${path}.source`, 'expected tailscale')
+    if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 253)
     return value
   }
   if (name === 'HostKeyOffer') {

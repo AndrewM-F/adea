@@ -4411,7 +4411,12 @@ trust are Adea's:
 - `dev.machine.sshHosts` lists the concrete `Host` aliases of the person's
   `~/.ssh/config` (following `Include`, leaving patterns out, at most 64), each
   as ssh resolves it and with `known` set when Adea or the person's own
-  known_hosts already trusts its key. Nothing is connected to.
+  known_hosts already trusts its key. After them come the online machines of
+  the person's tailnet (`tailscale status --json`, at most 32, phones left out,
+  none the config already names), with `source: "tailscale"` and their short
+  `label`; their `alias` is the MagicDNS name, or the tailnet IPv4 address
+  without MagicDNS. Their host keys are approved like any other host's. Nothing
+  is connected to.
 - Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
   fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
   fingerprint this process just showed (it expires after ten minutes) and a

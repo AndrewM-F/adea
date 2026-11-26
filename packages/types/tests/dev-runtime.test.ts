@@ -712,6 +712,42 @@ describe('Dev Runtime reply envelope', () => {
   })
 })
 
+function sshHostsReply(item: Record<string, unknown>) {
+  return {
+    schemaVersion: 1,
+    operation: 'dev.machine.sshHosts',
+    requestId: '00000000-0000-4000-8000-000000000005',
+    ok: true,
+    value: { items: [item], observedAt: '2026-11-26T00:00:00.000Z' },
+    observedAt: '2026-11-26T00:00:00.000Z',
+  }
+}
+
+describe('SshConfigHost tailnet machines', () => {
+  const decode = devOperationDecoders['dev.machine.sshHosts'].reply
+  const nas = {
+    alias: 'nas.tail1234.ts.net',
+    hostname: 'nas.tail1234.ts.net',
+    port: 22,
+    known: false,
+    source: 'tailscale',
+    label: 'nas',
+  }
+
+  test('a tailnet machine carries its source and short name; a config host carries neither', () => {
+    expect(decode(sshHostsReply(nas))).toEqual(sshHostsReply(nas))
+    const { source: _source, label: _label, ...config } = nas
+    expect(decode(sshHostsReply(config))).toEqual(sshHostsReply(config))
+  })
+
+  test('an unknown source or an empty label is refused', () => {
+    expect(() => decode(sshHostsReply({ ...nas, source: 'zerotier' }))).toThrow(
+      'expected tailscale'
+    )
+    expect(() => decode(sshHostsReply({ ...nas, label: '' }))).toThrow()
+  })
+})
+
 describe('PortRecord preview association', () => {
   test('decodes an optional browser preview link strictly', () => {
     const reply = {
