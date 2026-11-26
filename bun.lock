@@ -74,7 +74,7 @@
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.18.2",
-        "@adea-ai/sdk": "4.3.1",
+        "@adea-ai/sdk": "4.3.2",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -362,7 +362,7 @@
 
     "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@3.2.2", "", { "dependencies": { "@adea-ai/contracts": "^5.2.1", "zod": "4.6.7" } }, "sha512-1ppXgOP+7SkEBDnayG/uqfg1AA2YNJx1Jph1ilfneSbmbavzmtnn+T/P5JrfRV8Xk9WhoeJOzJPnblot6l0vZw=="],
 
-    "@adea-ai/sdk": ["@adea-ai/sdk@4.3.1", "", { "dependencies": { "@adea-ai/contracts": "^5.2.1", "@adea-ai/runtime-sdk": "^3.2.2", "zod": "4.6.7" } }, "sha512-8Zxe0YqWFoEmhpo4GcF20ejQEnLImiom7lGsgKl0J7zdJtsMY9+mMr2EZ/oly9Z4F/hUyQ5a+toy4VAJk4T4BQ=="],
+    "@adea-ai/sdk": ["@adea-ai/sdk@4.3.2", "", { "dependencies": { "@adea-ai/contracts": "^5.2.1", "@adea-ai/runtime-sdk": "^3.2.2", "zod": "4.6.7" } }, "sha512-dwM7ZogxyOcRy9WuCs4Zq0Q5FrNv3oXfpmPU/hfPPuWxyURez7qDiTjgehmhoJfRqF+B/4fZ1YOiB2RZYXVLkA=="],
 
     "@adea-ai/spatial": ["@adea-ai/spatial@workspace:packages/spatial"],
 
