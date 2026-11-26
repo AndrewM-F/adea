@@ -101,36 +101,41 @@ for (const name of CONTRACT_PACKAGES) {
   })
 }
 
-/** The exact published bytes the app release driver resolves, independently verified from npm. */
-const RELEASE_PINS = {
-  '@adea-ai/app-framework': {
-    version: '0.60.6',
-    integrity:
-      'sha512-Fs0/xEW9Sk4y8ara0pTmPTBLDifUgZD3Bl3fG9LEMnd9tedZ55rUBnJdF1vczjc76l9WB0oEcxv/edKkrp44GQ==',
-  },
-  [RELEASE_TOOLS]: {
-    version: '0.9.1',
-    integrity:
-      'sha512-CZEWGFB6JIdofwd3EB4VQPZogV37s8Ootgyk5NaT+2ag9J6HbLSJQyvWmStWegRXZlpPANWElMRIwrEOCWJEWg==',
-  },
-} as const
+const RELEASE_PACKAGES = ['@adea-ai/app-framework', RELEASE_TOOLS] as const
+const RELEASE_INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/
 
-function lockedIntegrity(name: string, version: string): string | undefined {
-  for (const [key, entry] of Object.entries(lockedPackages)) {
-    if (key !== name && !key.endsWith(`/${name}`)) continue
-    if (entry[0] === `${name}@${version}`)
-      return typeof entry[3] === 'string' ? entry[3] : undefined
-  }
-  return undefined
+/** A separate receipt for published bytes, never an expectation derived from bun.lock. */
+function readReleasePins() {
+  const pins: unknown = JSON.parse(
+    readFileSync(new URL('./release-package-pins.json', import.meta.url), 'utf8')
+  )
+  if (pins === null || typeof pins !== 'object' || Array.isArray(pins))
+    throw new Error('Release package receipt must be an object')
+  expect(Object.keys(pins).toSorted()).toEqual(RELEASE_PACKAGES.toSorted())
+  return pins as Record<(typeof RELEASE_PACKAGES)[number], unknown>
 }
 
-for (const [name, pin] of Object.entries(RELEASE_PINS)) {
+for (const name of RELEASE_PACKAGES) {
   test(`${name} is pinned to the verified published release everywhere`, () => {
+    const pin = readReleasePins()[name]
+    if (pin === null || typeof pin !== 'object' || !('version' in pin) || !('integrity' in pin))
+      throw new Error(`Missing release receipt for ${name}`)
+    expect(Object.keys(pin).toSorted()).toEqual(['integrity', 'version'])
+    const { version, integrity } = pin
+    if (typeof version !== 'string' || !EXACT_VERSION.test(version))
+      throw new Error(`Invalid exact version in release receipt for ${name}`)
+    if (typeof integrity !== 'string' || !RELEASE_INTEGRITY.test(integrity))
+      throw new Error(`Invalid SHA-512 in release receipt for ${name}`)
+
     const specs = declaredSpecs(name)
     expect(specs.size).toBeGreaterThan(0)
-    for (const [directory, spec] of specs)
-      expect([directory, spec]).toEqual([directory, pin.version])
-    expect(lockedVersions(name)).toEqual(new Set([pin.version]))
-    expect(lockedIntegrity(name, pin.version)).toBe(pin.integrity)
+    for (const [directory, spec] of specs) expect([directory, spec]).toEqual([directory, version])
+    expect(lockedVersions(name)).toEqual(new Set([version]))
+    const entries = Object.entries(lockedPackages).filter(
+      ([key]) => key === name || key.endsWith(`/${name}`)
+    )
+    expect(entries.length).toBeGreaterThan(0)
+    for (const [key, entry] of entries)
+      expect([key, entry[0], entry[3]]).toEqual([key, `${name}@${version}`, integrity])
   })
 }
