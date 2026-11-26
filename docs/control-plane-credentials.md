@@ -113,7 +113,7 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   The administration hop uses the published `@adea-ai/sdk` **4.0.0** and
   `@adea-ai/contracts` **4.0.0**, pinned exactly in the web manifest and Bun
   lockfile. The SDK owns request and response validation and contract-version
-  compatibility. The repository pins Node 24.22.3 to meet both packages' runtime
+  compatibility. The repository pins Node 26.13.1 to meet both packages' runtime
   requirement. Adea also verifies response request/trace identity, sends
   both correlation headers, refuses redirects, and bounds each hop to five
   seconds. An incompatible, malformed, or miscorrelated response is unavailable;
