@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { getTableConfig } from 'drizzle-orm/pg-core'
 
-import { simWorkspaceAllowlist } from '../../src/schema'
+import { simAllowlistRevocations, simWorkspaceAllowlist } from '../../src/schema'
 import {
   createSimAllowlistLookup,
   grantSimAllowlist,
@@ -26,6 +26,30 @@ describe('hosted Sim allowlist schema', () => {
       'sim_workspace_allowlist_surface_closed',
     ])
     // A grant can only name a workspace that exists, and removing the workspace removes its grants.
+    expect(config.foreignKeys).toHaveLength(1)
+    const { columns, foreignColumns } = config.foreignKeys[0]!.reference()
+    expect(columns.map(({ name }) => name)).toEqual(['workspace_id'])
+    expect(getTableConfig(foreignColumns[0]!.table).name).toBe('workspaces')
+    expect(foreignColumns[0]!.name).toBe('id')
+    expect(config.foreignKeys[0]!.onDelete).toBe('cascade')
+  })
+
+  test('records a denial for one existing workspace and one closed surface', () => {
+    const config = getTableConfig(simAllowlistRevocations)
+
+    expect(config.schema).toBe('app')
+    expect(config.name).toBe('sim_allowlist_revocations')
+    expect(config.uniqueConstraints.map(({ name }) => name)).toEqual([
+      'sim_allowlist_revocations_workspace_surface_unique',
+    ])
+    expect(config.uniqueConstraints[0]!.columns.map(({ name }) => name)).toEqual([
+      'workspace_id',
+      'surface',
+    ])
+    expect(config.checks.map(({ name }) => name)).toEqual([
+      'sim_allowlist_revocations_surface_closed',
+    ])
+    // A denial belongs to a workspace and ends with permanent deletion.
     expect(config.foreignKeys).toHaveLength(1)
     const { columns, foreignColumns } = config.foreignKeys[0]!.reference()
     expect(columns.map(({ name }) => name)).toEqual(['workspace_id'])
