@@ -123,6 +123,9 @@ describe('desktop packaging and single-UI client boundary', () => {
     const apiManifest = JSON.parse(
       await readFile(join(root, 'packages/api-client/package.json'), 'utf8')
     )
+    const frameworkManifest = JSON.parse(
+      await readFile(join(root, 'node_modules/@adea-ai/app-framework/package.json'), 'utf8')
+    )
     const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
     const shellRunner = await readFile(join(root, 'apps/desktop/scripts/shell.mjs'), 'utf8')
     const webBuild = await readFile(join(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
@@ -142,6 +145,9 @@ describe('desktop packaging and single-UI client boundary', () => {
         apiManifest.dependencies['@adea-ai/runtime-gateway-protocol'],
       // The host notification preference projection shared with the web client.
       '@adea-ai/types': 'workspace:*',
+      // The shell's voice host (shell/src/voice.ts), pinned to the Voice app-framework's voice
+      // host runs, so both use one copy.
+      '@adea-ai/voice': frameworkManifest.dependencies['@adea-ai/voice'],
       // The skills manager's upstream adapter, pinned exactly (skills/upstream.ts).
       skills: '1.9.0',
     })

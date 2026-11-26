@@ -12,8 +12,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createVoiceHost, type VoiceHost } from '@adea-ai/app-framework/voice-host'
 import { resolveVoiceHelperPaths } from '@adea-ai/app-framework/voice-build'
+import { createDesktopVoice, type DesktopOS } from '@adea-ai/voice/desktop'
 
 import type { MacPermissionReport } from '../../../../packages/types/src/desktop-permissions'
+import { isolatedDesktopDataDir } from './desktop-profile'
 import type { MacPermissionService } from './desktop-permissions'
 
 export type VoiceCommandReply =
@@ -37,11 +39,66 @@ export function voiceHelpersDir(
   return join(bundleDir, '..', '..', 'build', 'voice-helpers')
 }
 
-export function createShellVoice(options: { bundleDir: string; log?: (message: string) => void }) {
-  const paths = resolveVoiceHelperPaths(voiceHelpersDir(options.bundleDir))
+/**
+ * Test seam: `ADEA_VOICE_OS=darwin|linux|win32` tells Voice which OS's engines and routing to use
+ * instead of the one it runs on. It exists so the Linux end-to-end lane can drive the scripted
+ * stand-in for the macOS helper (apps/web/e2e/helpers/fake-voice-helper.ts), which Voice only
+ * starts on macOS.
+ *
+ * Only a shell run from source honours it, never a packaged or signed build. A source run is the
+ * TypeScript entry itself (`index.ts` in the bundle directory; a built bundle ships `index.js`
+ * only), outside an `.app` bundle, on an isolated `ADEA_DATA_DIR` (one that is not the default
+ * install's, as the headless test shell always sets). Anything else, or a value that is not an OS
+ * name, is ignored and logged. It adds no network or privacy surface: it only picks among the
+ * on-device helpers the run already has.
+ */
+const VOICE_OS_ENV = 'ADEA_VOICE_OS'
+
+const DESKTOP_OSES: readonly DesktopOS[] = ['darwin', 'linux', 'win32']
+
+/** Whether this shell runs from source (see `VOICE_OS_ENV`); never true for a packaged build. */
+function isSourceShellRun(
+  bundleDir: string,
+  env: Readonly<Record<string, string | undefined>>
+): boolean {
+  if (bundleDir.includes('.app/') || bundleDir.endsWith('.app')) return false
+  if (!existsSync(join(bundleDir, 'index.ts'))) return false
+  return isolatedDesktopDataDir(env) !== null
+}
+
+/** The OS Voice acts as: the `VOICE_OS_ENV` override for a source run, otherwise none. */
+function voiceOsOverride(
+  bundleDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  log?: (message: string) => void
+): DesktopOS | undefined {
+  const value = env[VOICE_OS_ENV]
+  if (!value) return undefined
+  if (!isSourceShellRun(bundleDir, env)) {
+    log?.(`voice: ignoring ${VOICE_OS_ENV}: only a shell run from source may set it`)
+    return undefined
+  }
+  const os = DESKTOP_OSES.find((candidate) => candidate === value)
+  if (!os) log?.(`voice: ignoring ${VOICE_OS_ENV}=${JSON.stringify(value)}: not an OS name`)
+  return os
+}
+
+export function createShellVoice(options: {
+  bundleDir: string
+  log?: (message: string) => void
+  /** The environment to read; the process's own by default (a test passes its own). */
+  env?: Readonly<Record<string, string | undefined>>
+}) {
+  const env = options.env ?? process.env
+  const paths = resolveVoiceHelperPaths(voiceHelpersDir(options.bundleDir, env))
+  const helpers = { voice: paths.voice, transcribe: paths.transcribe, tts: paths.tts }
+  const log = options.log ? { log: options.log } : {}
+  const os = voiceOsOverride(options.bundleDir, env, options.log)
+  if (os) options.log?.(`voice: acting as ${os} (${VOICE_OS_ENV}, a shell run from source)`)
   const host = createVoiceHost({
-    helpers: { voice: paths.voice, transcribe: paths.transcribe, tts: paths.tts },
-    ...(options.log ? { log: options.log } : {}),
+    helpers,
+    ...log,
+    ...(os ? { voice: createDesktopVoice({ helpers, os, ...log }) } : {}),
   })
   if (paths.unavailable) options.log?.(`voice: unavailable in this build: ${paths.unavailable}`)
   return host
