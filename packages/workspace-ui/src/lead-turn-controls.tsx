@@ -439,6 +439,7 @@ export function LeadTurnControls(props: {
             workspaceId={props.workspaceId}
             intentId={intentId()}
             live={leadTurnCanCancel({ turn: view().turn, busy: false })}
+            observed={`${view().turn?.state ?? ''}:${view().cursor}`}
           />
         )}
       </Show>
