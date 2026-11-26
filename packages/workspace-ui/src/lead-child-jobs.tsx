@@ -39,6 +39,12 @@ export function LeadChildJobs(props: {
   intentId: string
   /** Re-read while the lead is live; a finished lead is read once. */
   live: boolean
+  /**
+   * What the lead turn last showed: its state and how far its progress has read. Each change is one
+   * read, shown or not, so a child that started or ended between polls is listed, and a lead that
+   * just ended is read once more after its last child ended.
+   */
+  observed?: string
   /** Opens a child's own session in Dev, the same way the lead's thread does. */
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
@@ -74,6 +80,17 @@ export function LeadChildJobs(props: {
     setNotice(null)
     void refresh(input)
   })
+  // The turn moved on (a step such as delegate_child, or its end): read the jobs again. The first
+  // value is the mount, which the effect above already read.
+  let observed: string | undefined
+  createEffect(
+    () => ({ next: props.observed, input: lead() }),
+    ({ next, input }) => {
+      const changed = observed !== undefined && next !== observed
+      observed = next
+      if (changed) void refresh(input)
+    }
+  )
   // The live re-read runs only while the jobs are on screen: a hidden view or
   // window skips its ticks and reads once when it is shown again.
   const active = useViewActive()

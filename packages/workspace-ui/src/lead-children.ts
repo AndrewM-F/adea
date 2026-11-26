@@ -50,10 +50,17 @@ export function useLeadChildren(input: {
       void refresh(ids)
     }
   )
+  // A lead that just ended is read once more: its last child may have ended after the last poll.
+  let polled = false
   createEffect(
     () => input.live() && Boolean(input.intentId()),
     (polling) => {
-      if (!polling) return
+      if (!polling) {
+        if (polled) void refresh()
+        polled = false
+        return
+      }
+      polled = true
       const timer = setInterval(() => void refresh(), 5_000)
       return () => clearInterval(timer)
     }
