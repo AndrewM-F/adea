@@ -286,6 +286,32 @@ describe('local encrypted chat attachments (#1392)', () => {
       expect(ctx.events.events()).toHaveLength(1)
     }))
 
+  test('an image is stored when its bytes are the type its name and media type say, and opens inert', () =>
+    fixture((ctx) => {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+      const image = {
+        name: 'shot.png',
+        mediaType: 'image/png',
+        contentBase64: png.toString('base64'),
+      } as const
+      const attachment = ctx.store.upload(binding, image, 'image-1')
+      expect(attachment.mediaType).toBe('image/png')
+      const opened = ctx.store.open(binding, attachment.attachmentId)
+      expect(decodeChatAttachmentOpenResult(opened)).toEqual(opened)
+      expect(opened.disposition).toBe('inert_image')
+      expect(Buffer.from(opened.contentBase64, 'base64').equals(png)).toBe(true)
+      for (const payload of [
+        { ...image, name: 'shot.jpg' },
+        { ...image, mediaType: 'image/jpeg' },
+        { ...image, contentBase64: Buffer.from('not an image').toString('base64') },
+        { ...image, mediaType: 'text/plain', name: 'shot.txt' },
+      ])
+        code(
+          () => ctx.store.upload(binding, payload as never, 'bad-image'),
+          'unsupported_capability'
+        )
+    }))
+
   test('missing device-key capability refuses without minting a credential or storing bytes', () =>
     fixture((ctx) => {
       const store = ctx.make(scope, () => undefined)

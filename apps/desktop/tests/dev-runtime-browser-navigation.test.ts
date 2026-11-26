@@ -89,7 +89,10 @@ async function makeLane(
   providers: ReturnType<typeof createBrowserProviders>['providers']
 ): Promise<BrowserLaneRecord> {
   return (await providers['dev.browser.laneCreate']!(
-    command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+    command('dev.browser.laneCreate', {
+      runtimeSessionId: sessionId,
+      kind: 'task_owned',
+    })
   )) as BrowserLaneRecord
 }
 
@@ -113,7 +116,11 @@ function gateFollowingEngine(options: {
   const gateCalls: string[] = []
   const engine: LaneEngine = {
     targets: () => [],
-    screenshot: async () => ({ bytes: new Uint8Array([1]), width: 1, height: 1 }),
+    screenshot: async () => ({
+      bytes: new Uint8Array([1]),
+      width: 1,
+      height: 1,
+    }),
     inspect: async () => ({}),
     async navigate(_lane, url, hooks: LaneNavigationHooks) {
       const hops: { url: string; status: number }[] = []
@@ -198,7 +205,9 @@ describe('per-hop SSRF enforcement (redirect remediation)', () => {
       ['169.254.169.254', [{ address: '169.254.169.254', family: 4 }]],
     ])
     const fake = gateFollowingEngine({
-      redirects: { 'http://public.test/': 'http://169.254.169.254/latest/meta-data/' },
+      redirects: {
+        'http://public.test/': 'http://169.254.169.254/latest/meta-data/',
+      },
     })
     const h = harness(dns, fake.engine)
     const lane = await makeLane(h.providers)
@@ -240,7 +249,10 @@ describe('per-hop SSRF enforcement (redirect remediation)', () => {
       engine: fake.engine,
     })
     const lane = (await runtime.providers['dev.browser.laneCreate']!(
-      command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+      command('dev.browser.laneCreate', {
+        runtimeSessionId: sessionId,
+        kind: 'task_owned',
+      })
     )) as BrowserLaneRecord
     await expect(
       runtime.providers['dev.browser.navigate']!(
@@ -384,6 +396,37 @@ describe('per-hop SSRF enforcement (redirect remediation)', () => {
     expect(h.lanes.get(lane.id).state).toBe('ready')
   })
 
+  test('opening the same URL again and again is never a redirect loop', async () => {
+    const dns: DnsAnswers = new Map([['example.test', PUBLIC]])
+    const fake = gateFollowingEngine({ redirects: {} })
+    let lateHop: ((url: string) => Promise<unknown>) | undefined
+    const engine: LaneEngine = {
+      ...fake.engine,
+      navigate: async (lane, url, hooks) => {
+        const outcome = await fake.engine.navigate(lane, url, hooks)
+        // The live engine can still call the gate of a finished navigation (a late request
+        // interception); that stray hop must not count against the next navigation.
+        lateHop ??= hooks.admitHop
+        return outcome
+      },
+    }
+    const h = harness(dns, engine)
+    const lane = await makeLane(h.providers)
+    for (let visit = 0; visit < 4; visit += 1) {
+      const reply = (await h.providers['dev.browser.navigate']!(
+        command('dev.browser.navigate', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          url: 'http://example.test/',
+        })
+      )) as { finalUrl: string }
+      expect(reply.finalUrl).toBe('http://example.test/')
+      await lateHop?.('http://example.test/')
+      await lateHop?.('http://example.test/')
+    }
+    expect(h.lanes.get(lane.id).state).toBe('ready')
+  })
+
   test('redirect chains longer than the hop ceiling are refused', async () => {
     const dns: DnsAnswers = new Map()
     const redirects: Record<string, string> = {}
@@ -438,11 +481,17 @@ describe('page-started navigation (links and forms in the live view)', () => {
 
     // A link back to the page the explicit navigation landed on is a new navigation, not a loop.
     const first = gate!()
-    expect(await first.admitHop('http://public.test/')).toMatchObject({ allowed: true })
-    expect(await first.admitHop('http://public.test/next')).toMatchObject({ allowed: true })
+    expect(await first.admitHop('http://public.test/')).toMatchObject({
+      allowed: true,
+    })
+    expect(await first.admitHop('http://public.test/next')).toMatchObject({
+      allowed: true,
+    })
     // Within one page navigation a bounce back (A -> B -> A) is allowed once; a third visit of the
     // same URL is a redirect loop.
-    expect(await first.admitHop('http://public.test/')).toMatchObject({ allowed: true })
+    expect(await first.admitHop('http://public.test/')).toMatchObject({
+      allowed: true,
+    })
     expect(await first.admitHop('http://public.test/')).toMatchObject({
       allowed: false,
       code: 'navigation_blocked',
@@ -543,18 +592,47 @@ describe('lane lifecycle transitions', () => {
     expect(registry.navigate(recoveringAgain.id).state).toBe('navigating')
   })
 
-  test('navigating while suspended under takeover is refused', () => {
+  test('a person navigates a lane they took over, and it stays theirs', () => {
     const registry = createBrowserLaneRegistry()
-    const lane = registry.create({ scope, runtimeSessionId: sessionId, kind: 'task_owned' })
+    const lane = registry.create({
+      scope,
+      runtimeSessionId: sessionId,
+      kind: 'task_owned',
+    })
     const ready = registry.markReady(lane.id)
     const takeover = registry.takeover(ready.id, ready.generation)
     expect(takeover.state).toBe('suspended')
-    expect(() => registry.navigate(takeover.id)).toThrow(/suspended under human takeover/)
+    const navigating = registry.navigate(takeover.id)
+    expect(navigating.state).toBe('navigating')
+    expect(navigating.automationOwner).toBe('human_takeover')
+    expect(() => registry.navigate(takeover.id)).toThrow(/already navigating/)
+    const landed = registry.markReady(takeover.id)
+    expect(landed.state).toBe('suspended')
+    expect(landed.automationOwner).toBe('human_takeover')
+    expect(landed.generation).toBe(takeover.generation)
+    // A refused navigation settles back to suspended too.
+    registry.navigate(takeover.id)
+    expect(registry.markIdle(takeover.id).state).toBe('suspended')
     const released = registry.release(takeover.id, takeover.generation)
+    expect(released.state).toBe('ready')
     expect(() => {
       registry.navigate(released.id)
       registry.navigate(released.id)
     }).toThrow(/already navigating/)
+  })
+
+  test('taking over mid-navigation settles to suspended when the navigation lands', () => {
+    const registry = createBrowserLaneRegistry()
+    const lane = registry.create({
+      scope,
+      runtimeSessionId: sessionId,
+      kind: 'task_owned',
+    })
+    const ready = registry.markReady(lane.id)
+    registry.navigate(ready.id)
+    const takeover = registry.takeover(ready.id, ready.generation)
+    expect(takeover.state).toBe('navigating')
+    expect(registry.markReady(takeover.id).state).toBe('suspended')
   })
 
   test('stale generation fails before any state mutation', async () => {

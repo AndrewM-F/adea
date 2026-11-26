@@ -4,9 +4,9 @@
 // bounded screenshot store, and stream grants minted by the authority
 // against the caller's authenticated channel identity. The attach path is
 // exercised end-to-end through a real handshake and a proven command frame.
-import { createHmac } from 'node:crypto'
+import { createCipheriv, createHash, createHmac } from 'node:crypto'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,9 +25,17 @@ import {
   createChromiumLaneCookieStore,
   encryptChromiumValue,
 } from '../shell/src/dev-runtime/browser/lane-cookie-store'
-import { deriveChromiumKey } from '../shell/src/dev-runtime/browser/cookie-sources'
+import {
+  deriveChromiumKey,
+  deriveLinuxChromiumKey,
+} from '../shell/src/dev-runtime/browser/cookie-sources'
+import {
+  basicLaneCipher,
+  windowsLaneCipher,
+} from '../shell/src/dev-runtime/browser/lane-cookie-cipher'
 import { RESPONSIVE_DEVICE_INVENTORY_ID } from '../shell/src/dev-runtime/devices/device-sessions'
 import { registerBrowserDeviceRuntime } from '../shell/src/dev-runtime/browser/register'
+import { removeScratch } from './support/remove-scratch'
 
 const SECRET = 'registrar-profile-secret'
 
@@ -154,15 +162,26 @@ describe('production registrar composition', () => {
       }
     ).items
     const responsive = inventory.find((item) => item.kind === 'responsive')!
-    expect(responsive).toMatchObject({ id: RESPONSIVE_DEVICE_INVENTORY_ID, generation: 1 })
+    expect(responsive).toMatchObject({
+      id: RESPONSIVE_DEVICE_INVENTORY_ID,
+      generation: 1,
+    })
     const runtimeSessionId = '00000000-0000-4000-8000-000000000020'
     const started = await executeCommand(
       authority,
       channel,
       issue(
         'dev.device.start',
-        { inventoryId: responsive.id, expectedGeneration: responsive.generation, runtimeSessionId },
-        { kind: 'device_inventory', id: responsive.id, generation: responsive.generation }
+        {
+          inventoryId: responsive.id,
+          expectedGeneration: responsive.generation,
+          runtimeSessionId,
+        },
+        {
+          kind: 'device_inventory',
+          id: responsive.id,
+          generation: responsive.generation,
+        }
       )
     )
     expect(started.ok).toBe(true)
@@ -195,7 +214,11 @@ describe('production registrar composition', () => {
       issue(
         'dev.device.stop',
         { deviceSessionId: session.id, expectedGeneration: session.generation },
-        { kind: 'device_session', id: session.id, generation: session.generation }
+        {
+          kind: 'device_session',
+          id: session.id,
+          generation: session.generation,
+        }
       )
     )
     expect(stopped.ok).toBe(true)
@@ -208,7 +231,11 @@ describe('production registrar composition', () => {
     // gate; none is missing and none was double-registered.
     expect(runtime.registeredCommandCount).toBe(BROWSER_DEVICE_OPERATIONS)
     // The full lane registry flows work on the production composition.
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     expect(lane.profileId).toMatch(/^adea-browser-profile-v1-[0-9a-f]{64}$/)
     runtime.lanes.navigate(lane.id)
     expect(runtime.lanes.markReady(lane.id).state).toBe('ready')
@@ -256,7 +283,11 @@ describe('production registrar composition', () => {
         },
       ],
     })
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     runtime.lanes.navigate(lane.id)
     runtime.lanes.markReady(lane.id)
 
@@ -270,7 +301,11 @@ describe('production registrar composition', () => {
   test('attach grants are minted by the authority against the channel identity', async () => {
     const { authority, runtime } = productionRuntime()
     const channel = handshakeChannel(authority)
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     runtime.lanes.navigate(lane.id)
     const ready = runtime.lanes.markReady(lane.id)
     const reply = await executeCommand(
@@ -313,7 +348,11 @@ describe('production registrar composition', () => {
   test('input grants mint write-direction grants bound to the same generation', async () => {
     const { authority, runtime } = productionRuntime()
     const channel = handshakeChannel(authority)
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     runtime.lanes.navigate(lane.id)
     const ready = runtime.lanes.markReady(lane.id)
     const reply = await executeCommand(
@@ -350,7 +389,11 @@ describe('production registrar composition', () => {
       expiresAt: new Date(Date.now() + 30_000).toISOString(),
       scope,
       capabilities: definition.capabilities,
-      resource: { kind: 'device_session', id: session.id, generation: session.generation },
+      resource: {
+        kind: 'device_session',
+        id: session.id,
+        generation: session.generation,
+      },
       body: {
         deviceSessionId: session.id,
         expectedGeneration: session.generation,
@@ -367,8 +410,15 @@ describe('production registrar composition', () => {
   test('scope crossover and stale generations fail closed through the gate', async () => {
     const { authority, runtime } = productionRuntime()
     const channel = handshakeChannel(authority)
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
-    const foreignScope = { ...scope, workspaceId: '00000000-0000-4000-8000-000000000099' }
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
+    const foreignScope = {
+      ...scope,
+      workspaceId: '00000000-0000-4000-8000-000000000099',
+    }
     const definition = devOperationDefinitions['dev.browser.attach']
     const reply = await executeCommand(authority, channel, {
       schemaVersion: 1,
@@ -379,8 +429,16 @@ describe('production registrar composition', () => {
       expiresAt: new Date(Date.now() + 30_000).toISOString(),
       scope: foreignScope,
       capabilities: definition.capabilities,
-      resource: { kind: 'browser_lane', id: lane.id, generation: lane.generation },
-      body: { browserLaneId: lane.id, expectedGeneration: lane.generation, direction: 'read' },
+      resource: {
+        kind: 'browser_lane',
+        id: lane.id,
+        generation: lane.generation,
+      },
+      body: {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        direction: 'read',
+      },
     })
     expect(reply.ok).toBe(false)
     expect(reply.error?.code).toBe('profile_scope_denied')
@@ -400,7 +458,11 @@ describe('production registrar composition', () => {
       resolveDns: async () => [{ address: '93.184.216.34', family: 4 }],
     })
     const channel = handshakeChannel(authority)
-    const lane = runtime.lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+    const lane = runtime.lanes.create({
+      scope,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+    })
     // Attach mints its stream grant against the channel identity even while
     // the lane is still provisioning.
     const attach = await executeCommand(
@@ -408,7 +470,11 @@ describe('production registrar composition', () => {
       channel,
       browserCommand(
         'dev.browser.attach',
-        { browserLaneId: lane.id, expectedGeneration: lane.generation, direction: 'read' },
+        {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          direction: 'read',
+        },
         lane.id,
         lane.generation,
         '00000000-0000-4000-8000-0000000000a1',
@@ -484,7 +550,7 @@ describe('production registrar composition', () => {
         top_frame_site_key TEXT, has_cross_site_ancestor INTEGER
       )`)
       database
-        .prepare(
+        .query(
           'INSERT INTO cookies VALUES ($host, $name, $value, $plain, $path, $expires, $secure, $httpOnly, $sameSite, $top, $flag)'
         )
         .run({
@@ -510,8 +576,12 @@ describe('production registrar composition', () => {
         authority,
         dataDir,
         cookieSourceHomeDir: () => home,
+        cookiePlatform: 'darwin',
         keychainSecret: () => SECRET,
-        cookieImport: { keychainService: 'Test Safe Storage', laneKinds: ['user_context'] },
+        cookieImport: {
+          keychainService: 'Test Safe Storage',
+          laneKinds: ['user_context'],
+        },
       })
       const channel = handshakeChannel(authority)
       const lane = runtime.lanes.create({
@@ -519,6 +589,22 @@ describe('production registrar composition', () => {
         runtimeSessionId: 'session-cookie-1',
         kind: 'user_context',
       })
+
+      // The panel lists the source's domains first: counts only, through the signed channel.
+      const { resource: _resource, ...unbound } = browserCommand(
+        'dev.browser.cookieSourceDomains',
+        { sourceProfileId: 'chrome:Default', query: 'EXAMPLE' },
+        lane.id,
+        lane.generation,
+        '00000000-0000-4000-8000-0000000000b0',
+        'Y29va2llLWRvbWFpbnMtbm9uY2Utd2l0aC0xMjgtYml0cy1vZi1lbnRyb3B5'
+      )
+      const domains = await executeCommand(authority, channel, unbound as DevCommand)
+      expect(domains.ok, JSON.stringify(domains.error)).toBe(true)
+      expect((domains.value as { items: unknown[] }).items).toEqual([
+        { domain: 'example.com', cookies: 1, importable: true },
+      ])
+      expect(JSON.stringify(domains.value)).not.toContain('imported-value')
 
       const planned = await executeCommand(
         authority,
@@ -608,7 +694,7 @@ describe('production registrar composition', () => {
       expect(refused.ok).toBe(false)
       expect(refused.error?.code).toBe('capability_unavailable')
     } finally {
-      rmSync(root, { recursive: true, force: true })
+      removeScratch(root)
     }
   })
 
@@ -627,7 +713,7 @@ describe('production registrar composition', () => {
         top_frame_site_key TEXT, has_cross_site_ancestor INTEGER
       )`)
       database
-        .prepare(
+        .query(
           'INSERT INTO cookies VALUES ($host, $name, $value, $plain, $path, $expires, $secure, $httpOnly, $sameSite, $top, $flag)'
         )
         .run({
@@ -655,6 +741,7 @@ describe('production registrar composition', () => {
         authority,
         dataDir,
         cookieSourceHomeDir: () => home,
+        cookiePlatform: 'darwin',
         keychainSecret: () => SECRET,
       })
       const channel = handshakeChannel(authority)
@@ -685,7 +772,191 @@ describe('production registrar composition', () => {
         (planned.value as { factVersions: Record<string, string> }).factVersions
       ).toMatchObject({ stagedWrites: '1' })
     } finally {
-      rmSync(root, { recursive: true, force: true })
+      removeScratch(root)
+    }
+  })
+})
+
+/** Plans and commits one cookie import of `domains` from `sourceProfileId` into a new lane. */
+async function importThroughRegistrar(
+  runtime: ReturnType<typeof registerBrowserDeviceRuntime>,
+  authority: ReturnType<typeof createChannelAuthority>,
+  sourceProfileId: string,
+  domains: string[]
+) {
+  const channel = handshakeChannel(authority)
+  const lane = runtime.lanes.create({
+    scope,
+    runtimeSessionId: 'session-cookie-platform',
+    kind: 'user_context',
+  })
+  const planned = await executeCommand(
+    authority,
+    channel,
+    browserCommand(
+      'dev.browser.cookieImportPlan',
+      {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        sourceProfileId,
+        domains,
+      },
+      lane.id,
+      lane.generation,
+      '00000000-0000-4000-8000-0000000000c1',
+      'cGxhdGZvcm0tcGxhbi1ub25jZS13aXRoLTEyOC1iaXRzLW9mLWVudHJvcHk'
+    )
+  )
+  expect(planned.ok, JSON.stringify(planned.error)).toBe(true)
+  const plan = planned.value as { id: string; digest: string }
+  const committed = await executeCommand(
+    authority,
+    channel,
+    browserCommand(
+      'dev.browser.cookieImportCommit',
+      { planId: plan.id, planDigest: plan.digest },
+      lane.id,
+      lane.generation,
+      '00000000-0000-4000-8000-0000000000c2',
+      'cGxhdGZvcm0tY29tbWl0LW5vbmNlLXdpdGgtMTI4LWJpdHMtb2YtZW50cm9weQ'
+    )
+  )
+  expect(committed.ok, JSON.stringify(committed.error)).toBe(true)
+  return lane
+}
+
+describe('cookie import on Linux and Windows hosts (#610)', () => {
+  test('Linux: a keyring-sealed Chrome profile imports into a lane sealed for the basic store', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-cookie-linux-'))
+    const dataDir = join(root, 'data')
+    const home = join(root, 'home')
+    try {
+      const sourceDir = join(home, '.config', 'google-chrome', 'Profile 1')
+      mkdirSync(sourceDir, { recursive: true })
+      const database = new Database(join(sourceDir, 'Cookies'))
+      database.exec(
+        "CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('version', '24')"
+      )
+      database.exec(`CREATE TABLE cookies (
+        host_key TEXT, name TEXT, encrypted_value BLOB, value TEXT, path TEXT,
+        expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER,
+        top_frame_site_key TEXT, has_cross_site_ancestor INTEGER
+      )`)
+      const cipher = createCipheriv(
+        'aes-128-cbc',
+        deriveLinuxChromiumKey(SECRET),
+        Buffer.alloc(16, ' ')
+      )
+      const sealed = Buffer.concat([
+        Buffer.from('v11'),
+        cipher.update(
+          Buffer.concat([
+            createHash('sha256').update('.example.com').digest(),
+            Buffer.from('linux-value'),
+          ])
+        ),
+        cipher.final(),
+      ])
+      database
+        .query(
+          "INSERT INTO cookies VALUES ('.example.com', 'session', $sealed, '', '/', 0, 1, 0, 1, '', 0)"
+        )
+        .run({ $sealed: sealed })
+      database.close()
+
+      const asked: string[] = []
+      const authority = createChannelAuthority({
+        shellHost: '127.0.0.1',
+        shellOrigin: 'https://127.0.0.1:4789',
+      })
+      const runtime = registerBrowserDeviceRuntime({
+        authority,
+        dataDir,
+        cookieSourceHomeDir: () => home,
+        cookiePlatform: 'linux',
+        secretService: async (lookup) => {
+          asked.push(lookup.service)
+          return { state: 'found', secret: SECRET }
+        },
+        // A macOS Keychain read on a Linux host is a bug: it must never be asked.
+        keychainSecret: () => {
+          throw new Error('the Keychain was asked on Linux')
+        },
+      })
+      const lane = await importThroughRegistrar(runtime, authority, 'chrome:Profile 1', [
+        'example.com',
+      ])
+      expect(asked.length).toBeGreaterThan(0)
+      expect(new Set(asked)).toEqual(new Set(['Chrome Safe Storage']))
+
+      const listed = await createChromiumLaneCookieStore({
+        profileDirectory: browserLaneProfileDirectory(lane, dataDir),
+        keychainService: 'unused on Linux',
+        cipher: () => basicLaneCipher(),
+      }).list()
+      expect(listed.map((cookie) => [cookie.domain, cookie.name, cookie.value])).toEqual([
+        ['.example.com', 'session', 'linux-value'],
+      ])
+    } finally {
+      removeScratch(root)
+    }
+  })
+
+  test('Windows: a Firefox profile imports into a lane sealed with a DPAPI Local State key', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-cookie-windows-'))
+    const dataDir = join(root, 'data')
+    const home = join(root, 'home')
+    try {
+      const profile = join(
+        home,
+        'AppData',
+        'Roaming',
+        'Mozilla',
+        'Firefox',
+        'Profiles',
+        'w.default'
+      )
+      mkdirSync(profile, { recursive: true })
+      const database = new Database(join(profile, 'cookies.sqlite'))
+      database.exec(`CREATE TABLE moz_cookies (
+        host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
+        isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER
+      )`)
+      database.exec(
+        "INSERT INTO moz_cookies VALUES ('.example.com', 'sid', 'firefox-value', '/', 0, 1, 1, 1)"
+      )
+      database.close()
+
+      const mask = (data: Uint8Array) => Buffer.from(data).map((byte) => byte ^ 0x33)
+      const dpapi = {
+        protect: async (data: Uint8Array) => mask(data),
+        unprotect: async (data: Uint8Array) => mask(data),
+      }
+      const authority = createChannelAuthority({
+        shellHost: '127.0.0.1',
+        shellOrigin: 'https://127.0.0.1:4789',
+      })
+      const runtime = registerBrowserDeviceRuntime({
+        authority,
+        dataDir,
+        cookieSourceHomeDir: () => home,
+        cookiePlatform: 'win32',
+        dpapi,
+      })
+      const lane = await importThroughRegistrar(runtime, authority, 'firefox:w.default', [
+        'example.com',
+      ])
+      const profileDirectory = browserLaneProfileDirectory(lane, dataDir)
+      const listed = await createChromiumLaneCookieStore({
+        profileDirectory,
+        keychainService: 'unused on Windows',
+        cipher: () => windowsLaneCipher(profileDirectory, dpapi),
+      }).list()
+      expect(listed.map((cookie) => [cookie.domain, cookie.name, cookie.value])).toEqual([
+        ['.example.com', 'sid', 'firefox-value'],
+      ])
+    } finally {
+      removeScratch(root)
     }
   })
 })

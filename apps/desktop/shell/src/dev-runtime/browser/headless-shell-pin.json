@@ -1,0 +1,34 @@
+{
+  "product": "chrome-headless-shell",
+  "channel": "Stable",
+  "version": "158.0.8127.88",
+  "revision": "1727472",
+  "host": "storage.googleapis.com",
+  "url": "https://storage.googleapis.com/chrome-for-testing-public/{version}/{platform}/chrome-headless-shell-{platform}.zip",
+  "platforms": {
+    "linux-arm64": {
+      "sha256": "9f89b7ef6574e4bbf6ddda9f17f1fab5626e93d6f7d852653232d0d3554df975",
+      "bytes": 129942265
+    },
+    "linux64": {
+      "sha256": "63401333cc587645bfaeea7f0c90958b327d249251e23954a47f30112ca23d5b",
+      "bytes": 132091593
+    },
+    "mac-arm64": {
+      "sha256": "69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3",
+      "bytes": 105060087
+    },
+    "mac-x64": {
+      "sha256": "dc1ac31965cb2ec7794aed8c66127aceea304ae15353cd56fc4b8bde44091548",
+      "bytes": 112314759
+    },
+    "win32": {
+      "sha256": "936ad5e7f530bdd66b7261d0a2ceed76b057d429cf31b770a95fd903a7969856",
+      "bytes": 122509314
+    },
+    "win64": {
+      "sha256": "e935ea2d4633495b5e9ab7bc66bcd982806329c0ee9ecbafc1ac9596a3b34cdb",
+      "bytes": 127879225
+    }
+  }
+}

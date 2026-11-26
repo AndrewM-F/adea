@@ -11,9 +11,11 @@ import {
   TEST_SPEND_ALERT_ENV,
   TEST_SPEND_CAP_ENV,
 } from '../shell/src/pi-device/host'
+import { defaultDesktopDataDir } from '../shell/src/desktop-profile'
 
 const HOME = '/Users/a'
 const DEFAULTS = { capUsd: '25', alertUsd: '10' }
+const DEFAULT_DIR = defaultDesktopDataDir(HOME, process.platform, {})
 const ISOLATED = { HOME, ADEA_DATA_DIR: '/private/tmp/adea-live-cert/data' }
 
 function limits(env: Record<string, string | undefined>) {
@@ -34,14 +36,9 @@ describe('a normal install ignores the override, and says so', () => {
   test.each([
     ['no data directory', { HOME }],
     ['an empty data directory', { HOME, ADEA_DATA_DIR: '' }],
-    [
-      'the default data directory',
-      { HOME, ADEA_DATA_DIR: `${HOME}/Library/Application Support/Adea` },
-    ],
-    [
-      'the default data directory, spelled differently',
-      { HOME, ADEA_DATA_DIR: `${HOME}/Library/Application Support/Adea/` },
-    ],
+    // The default directory is this host platform's (desktop-profile.ts).
+    ['the default data directory', { HOME, ADEA_DATA_DIR: DEFAULT_DIR }],
+    ['the default data directory, spelled differently', { HOME, ADEA_DATA_DIR: `${DEFAULT_DIR}/` }],
   ])('%s', (_name, env) => {
     const run = limits({ ...env, [TEST_SPEND_CAP_ENV]: '0.05', [TEST_SPEND_ALERT_ENV]: '0.02' })
     expect(run.limits).toEqual(DEFAULTS)

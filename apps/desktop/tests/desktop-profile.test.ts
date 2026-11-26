@@ -17,6 +17,7 @@ import {
   dataDirCoreSessionName,
   DEFAULT_CORE_SESSION,
   defaultDesktopDataDir,
+  desktopDataDir,
   DESKTOP_DATA_DIR_ENV,
   DESKTOP_PROFILE_ENV,
   desktopProfileFromEnv,
@@ -148,7 +149,7 @@ describe('an isolated data directory gets its own Herdr Core session (adea #272)
   const CERT_DIR = '/private/tmp/adea-live-cert/data'
 
   test('the default data directory is the one the shell falls back to', () => {
-    expect(defaultDesktopDataDir(HOME)).toBe(DEFAULT_DIR)
+    expect(defaultDesktopDataDir(HOME, 'darwin', {})).toBe(DEFAULT_DIR)
   })
 
   test('no, an empty or the default data directory keeps the default session', () => {
@@ -159,15 +160,15 @@ describe('an isolated data directory gets its own Herdr Core session (adea #272)
       { HOME, ADEA_DATA_DIR: `${DEFAULT_DIR}/` },
       { HOME, ADEA_DATA_DIR: `${HOME}/Library/Application Support/../Application Support/Adea` },
     ]) {
-      expect(isolatedDesktopDataDir(env)).toBeNull()
-      expect(activeCoreSessionName(null, env)).toBe('adea')
+      expect(isolatedDesktopDataDir(env, 'darwin')).toBeNull()
+      expect(activeCoreSessionName(null, env, 'darwin')).toBe('adea')
     }
   })
 
   test('another data directory derives a short, stable session of its own', () => {
     const env = { HOME, ADEA_DATA_DIR: CERT_DIR }
-    expect(isolatedDesktopDataDir(env)).toBe(CERT_DIR)
-    const session = activeCoreSessionName(null, env)
+    expect(isolatedDesktopDataDir(env, 'darwin')).toBe(CERT_DIR)
+    const session = activeCoreSessionName(null, env, 'darwin')
     expect(session).toMatch(/^adea-d[0-9a-f]{12}$/)
     expect(session).toBe(dataDirCoreSessionName(CERT_DIR))
     // The same directory, however it is spelled, reaches the same session.
@@ -179,7 +180,9 @@ describe('an isolated data directory gets its own Herdr Core session (adea #272)
   })
 
   test('a profile names its own session whatever the data directory', () => {
-    expect(activeCoreSessionName('acc', { HOME, ADEA_DATA_DIR: CERT_DIR })).toBe('adea-acc')
+    expect(activeCoreSessionName('acc', { HOME, ADEA_DATA_DIR: CERT_DIR }, 'darwin')).toBe(
+      'adea-acc'
+    )
   })
 
   test('no profile can take a data directory session', () => {
@@ -234,5 +237,53 @@ describe('an invalid profile is refused, never coerced', () => {
     const run = loadedNames('Not_Valid')
     expect(run.code).not.toBe(0)
     expect(run.stderr).toContain('ADEA_PROFILE must be')
+  })
+})
+
+describe('the default data directory per platform', () => {
+  test('macOS, Linux and Windows each use their own per-user data location', () => {
+    expect(defaultDesktopDataDir('/Users/a', 'darwin', {})).toBe(
+      '/Users/a/Library/Application Support/Adea'
+    )
+    expect(defaultDesktopDataDir('/home/a', 'linux', {})).toBe('/home/a/.local/share/adea')
+    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', {})).toBe(
+      'C:\\Users\\a\\AppData\\Local\\Adea'
+    )
+  })
+
+  test('an absolute XDG_DATA_HOME or LOCALAPPDATA moves it; a relative one is ignored', () => {
+    expect(defaultDesktopDataDir('/home/a', 'linux', { XDG_DATA_HOME: '/data/a' })).toBe(
+      '/data/a/adea'
+    )
+    expect(defaultDesktopDataDir('/home/a', 'linux', { XDG_DATA_HOME: 'data' })).toBe(
+      '/home/a/.local/share/adea'
+    )
+    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', { LOCALAPPDATA: 'D:\\Local' })).toBe(
+      'D:\\Local\\Adea'
+    )
+    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', { LOCALAPPDATA: 'Local' })).toBe(
+      'C:\\Users\\a\\AppData\\Local\\Adea'
+    )
+    // macOS has no such variable to honour.
+    expect(defaultDesktopDataDir('/Users/a', 'darwin', { XDG_DATA_HOME: '/data/a' })).toBe(
+      '/Users/a/Library/Application Support/Adea'
+    )
+  })
+
+  test('ADEA_DATA_DIR still wins, and an empty one means the default', () => {
+    expect(desktopDataDir({ HOME: '/home/a', ADEA_DATA_DIR: '/tmp/iso' }, 'linux')).toBe('/tmp/iso')
+    expect(desktopDataDir({ HOME: '/home/a', ADEA_DATA_DIR: '' }, 'linux')).toBe(
+      '/home/a/.local/share/adea'
+    )
+    expect(desktopDataDir({ HOME: '/home/a' }, 'darwin')).toBe(
+      '/home/a/Library/Application Support/Adea'
+    )
+  })
+
+  test('on Linux the default directory keeps the default session, as on macOS', () => {
+    const env = { HOME: '/home/a', ADEA_DATA_DIR: '/home/a/.local/share/adea/' }
+    expect(isolatedDesktopDataDir(env, 'linux')).toBeNull()
+    expect(activeCoreSessionName(null, env, 'linux')).toBe('adea')
+    expect(isolatedDesktopDataDir(env, 'darwin')).toBe('/home/a/.local/share/adea')
   })
 })

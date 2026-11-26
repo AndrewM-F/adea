@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import type { RuntimeSession, Scope } from '../../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from '../channel/authority'
-import type { AcpLane } from './acp-lane'
+import { ACP_PROMPT_IMAGE, type AcpLane } from './acp-lane'
 import { EVENT_PAGE_MAX, type SessionEventLog } from './events'
 import type { RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES } from './status'
@@ -87,6 +87,9 @@ export function registerFollowUpQueue(input: {
           run !== undefined &&
           connection.harnessInstallationId === run.installationId,
         ...(connection ? { deliveryBinding: `${connection.id}:${connection.generation}` } : {}),
+        ...(connection
+          ? { imageDelivery: connection.negotiatedCapabilities.includes(ACP_PROMPT_IMAGE) }
+          : {}),
       }
     },
     isPublished: (payload) => {
@@ -134,7 +137,15 @@ export function registerFollowUpQueue(input: {
         sourceEventId: queueSourceEventId(payload),
       })
     },
-    deliver: async ({ runtimeSessionId, generation, runId, text, signal, deliveryBinding }) => {
+    deliver: async ({
+      runtimeSessionId,
+      generation,
+      runId,
+      text,
+      images,
+      signal,
+      deliveryBinding,
+    }) => {
       if (signal.aborted) return { ok: false }
       const lane = input.lane.readyFor(runtimeSessionId)
       const run = input.runs.get(runId)
@@ -157,6 +168,7 @@ export function registerFollowUpQueue(input: {
         runtimeSessionId,
         harnessRunId: runId,
         prompt: text,
+        ...(images && images.length > 0 ? { images } : {}),
         signal,
       })
       return { ok: result.ok && result.bytes === new TextEncoder().encode(text).byteLength }

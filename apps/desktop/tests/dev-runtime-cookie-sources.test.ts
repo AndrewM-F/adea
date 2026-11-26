@@ -6,12 +6,13 @@
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { createCipheriv, createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
   COOKIE_IMPORT_MAX_COOKIES,
+  countCookieDomains,
   decryptChromiumValue,
   deriveChromiumKey,
   detectCookieSources,
@@ -20,12 +21,18 @@ import {
 } from '../shell/src/dev-runtime/browser/cookie-sources'
 import { COOKIE_IMPORT_MAX_SERIALIZED_BYTES } from '../shell/src/dev-runtime/browser/cookie-limits'
 import { createCookieImportService } from '../shell/src/dev-runtime/browser/cookie-import'
+import { removeScratch } from './support/remove-scratch'
 
 const SALT = 'saltysalt'
+/** The macOS layout these fixtures are built in, whatever host runs them. */
+const MAC = { platform: 'darwin' } as const
 
 function scratch(): { home: string; cleanup: () => void } {
   const home = mkdtempSync(join(tmpdir(), 'adea-cookie-sources-'))
-  return { home, cleanup: () => rmSync(home, { recursive: true, force: true }) }
+  return {
+    home,
+    cleanup: () => removeScratch(home),
+  }
 }
 
 type ChromiumFixtureRow = Readonly<{
@@ -66,7 +73,7 @@ function chromiumStore(
     expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER,
     top_frame_site_key TEXT, ${flagColumn} INTEGER
   )`)
-  const insert = database.prepare(
+  const insert = database.query(
     `INSERT INTO cookies VALUES ($host, $name, $value, $plain, $path, $expires, $secure, $httpOnly, $sameSite, $top, $flag)`
   )
   for (const row of rows) {
@@ -107,7 +114,7 @@ function firefoxStore(
     host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
     isSecure INTEGER, isHttpOnly INTEGER, sameSite TEXT
   )`)
-  const insert = database.prepare(
+  const insert = database.query(
     'INSERT INTO moz_cookies VALUES ($host, $name, $value, $path, $expiry, $secure, $httpOnly, $sameSite)'
   )
   for (const row of rows) {
@@ -144,13 +151,16 @@ describe('cookie source detection (#610)', () => {
       mkdirSync(join(home, 'Library/Cookies'), { recursive: true })
       writeFileSync(join(home, 'Library/Cookies/Cookies.binarycookies'), 'cook')
 
-      const sources = detectCookieSources(home)
+      const sources = detectCookieSources(home, MAC)
       const byId = Object.fromEntries(sources.map((source) => [source.id, source]))
 
-      expect(byId['chrome:Default']).toMatchObject({ kind: 'chrome', availability: 'available' })
+      expect(byId['chrome:Default']).toMatchObject({
+        kind: 'chrome',
+        availability: 'available',
+      })
       expect(byId['chrome:Profile 1']).toMatchObject({
         kind: 'chrome',
-        label: 'Chrome — Profile 1',
+        label: 'Chrome · Profile 1',
         availability: 'available',
       })
       expect(byId['firefox:abc.default']).toMatchObject({
@@ -174,10 +184,46 @@ describe('cookie source detection (#610)', () => {
     }
   })
 
+  test('each Chrome profile is its own source, found in Network/Cookies and named as Chrome names it', async () => {
+    const { home, cleanup } = scratch()
+    try {
+      const chromeRoot = join(home, 'Library/Application Support/Google/Chrome')
+      // Chrome 96 and later keep the store under Network/; an old profile keeps it at the top.
+      for (const profile of ['Default', 'Profile 1', 'Profile 3'])
+        mkdirSync(join(chromeRoot, profile, 'Network'), { recursive: true })
+      chromiumStore(join(chromeRoot, 'Default/Network/Cookies'), [])
+      chromiumStore(join(chromeRoot, 'Profile 1/Network/Cookies'), [])
+      chromiumStore(join(chromeRoot, 'Profile 3/Cookies'), [])
+      // A directory without a store (System Profile, Guest) is no source.
+      mkdirSync(join(chromeRoot, 'System Profile'), { recursive: true })
+      writeFileSync(
+        join(chromeRoot, 'Local State'),
+        JSON.stringify({
+          profile: {
+            info_cache: {
+              Default: { name: 'Personal' },
+              'Profile 1': { name: 'Work\u0007' },
+            },
+          },
+        })
+      )
+      const sources = detectCookieSources(home, MAC).filter((source) => source.kind === 'chrome')
+      expect(sources.map((source) => [source.id, source.label])).toEqual([
+        ['chrome:Default', 'Chrome · Personal'],
+        ['chrome:Profile 1', 'Chrome · Work'],
+        ['chrome:Profile 3', 'Chrome · Profile 3'],
+      ])
+      expect(sources[0]?.storePath.endsWith(join('Default', 'Network', 'Cookies'))).toBe(true)
+      expect(sources[2]?.storePath.endsWith(join('Profile 3', 'Cookies'))).toBe(true)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a machine with no supported browser reports no sources rather than failing', async () => {
     const { home, cleanup } = scratch()
     try {
-      expect(detectCookieSources(home)).toEqual([])
+      expect(detectCookieSources(home, MAC)).toEqual([])
     } finally {
       cleanup()
     }
@@ -189,16 +235,19 @@ describe('the Keychain read', () => {
     let ticks = 0
     const ticker = setInterval(() => (ticks += 1), 5)
     try {
+      // The command is this Bun, so the test runs the same on every platform (no `sh` on Windows).
       const read = readKeychainSecretWithSecurity('Chrome Safe Storage', [
-        'sh',
-        '-c',
-        'sleep 0.2; echo " keychain-secret "',
+        process.execPath,
+        '-e',
+        'await Bun.sleep(200); console.log(" keychain-secret ")',
       ])
       // Before: a spawnSync that held the whole shell until the prompt was answered.
       expect(read).toBeInstanceOf(Promise)
       expect(await read).toBe('keychain-secret')
       expect(ticks).toBeGreaterThan(5)
-      expect(await readKeychainSecretWithSecurity('x', ['sh', '-c', 'exit 44'])).toBeNull()
+      expect(
+        await readKeychainSecretWithSecurity('x', [process.execPath, '-e', 'process.exit(44)'])
+      ).toBeNull()
       expect(await readKeychainSecretWithSecurity('x', ['/no/such/security'])).toBeNull()
     } finally {
       clearInterval(ticker)
@@ -207,6 +256,90 @@ describe('the Keychain read', () => {
 })
 
 describe('cookie source reading (#610)', () => {
+  test("a source's domains are its families with counts, read without a value or the Keychain", async () => {
+    const { home, cleanup } = scratch()
+    try {
+      const path = join(home, 'Cookies')
+      chromiumStore(path, [
+        { domain: '.github.com', name: 'a', value: 'secret-a' },
+        { domain: 'api.github.com', name: 'b', value: 'secret-b' },
+        { domain: 'github.com', name: 'c', value: 'secret-c' },
+        { domain: '.google.com', name: 'd', value: 'secret-d' },
+        { domain: 'shop.example.co.uk', name: 'e', value: 'secret-e' },
+        { domain: 'localhost', name: 'f', value: 'secret-f' },
+      ])
+      const result = countCookieDomains({
+        id: 'chrome:Default',
+        kind: 'chrome',
+        label: 'Chrome',
+        storePath: path,
+        availability: 'available',
+      })
+      expect(result).toEqual({
+        ok: true,
+        domains: [
+          { domain: 'github.com', cookies: 3, importable: true },
+          { domain: 'example.co.uk', cookies: 1, importable: true },
+          { domain: 'google.com', cookies: 1, importable: false },
+        ],
+      })
+      expect(JSON.stringify(result)).not.toContain('secret')
+      expect(
+        countCookieDomains({
+          id: 'safari:legacy',
+          kind: 'safari',
+          label: 'Safari',
+          storePath: path,
+          availability: 'unsupported_format',
+        })
+      ).toMatchObject({ ok: false, code: 'unsupported_format' })
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a read for chosen domains reads only the rows under their families', async () => {
+    const { home, cleanup } = scratch()
+    try {
+      const path = join(home, 'Cookies')
+      chromiumStore(path, [
+        { domain: '.github.com', name: 'a', value: 'one' },
+        { domain: 'api.github.com', name: 'b', value: 'two' },
+        { domain: 'notgithub.com', name: 'c', value: 'three' },
+        { domain: 'example.com', name: 'd', value: 'four' },
+        { domain: 'git_hub.com', name: 'e', value: 'five' },
+      ])
+      const source = {
+        id: 'chrome:Default',
+        kind: 'chrome' as const,
+        label: 'Chrome',
+        storePath: path,
+        availability: 'available' as const,
+      }
+      const read = await readCookieSource(source, { keychainSecret: () => 'test-secret' }, [
+        'https://api.github.com/',
+        'GitHub.com',
+      ])
+      expect(read.ok && read.cookies.map((cookie) => cookie.name).toSorted()).toEqual(['a', 'b'])
+      // `_` is a LIKE wildcard: it matches only itself.
+      const literal = await readCookieSource(source, { keychainSecret: () => 'test-secret' }, [
+        'git_hub.com',
+      ])
+      expect(literal.ok && literal.cookies.map((cookie) => cookie.name)).toEqual(['e'])
+      // A large profile is no longer refused for cookies outside the chosen domains.
+      const capped = await readCookieSource(
+        source,
+        { keychainSecret: () => 'test-secret', maxCookies: 2 },
+        ['example.com']
+      )
+      expect(capped.ok && capped.cookies.map((cookie) => cookie.name)).toEqual(['d'])
+      const none = await readCookieSource(source, { keychainSecret: () => 'test-secret' }, [])
+      expect(none.ok && none.cookies).toEqual([])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a Firefox store reads its plaintext cookies with fields mapped', async () => {
     const { home, cleanup } = scratch()
     try {
@@ -260,7 +393,9 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = await readCookieSource(source, { keychainSecret: () => 'test-secret' })
+      const result = await readCookieSource(source, {
+        keychainSecret: () => 'test-secret',
+      })
       expect(result.ok).toBe(true)
       if (!result.ok) return
       expect(result.cookies).toHaveLength(1)
@@ -332,7 +467,12 @@ describe('cookie source reading (#610)', () => {
       chromiumStore(
         path,
         [
-          { domain: '.plain.example', name: 'ordinary', value: 'v', crossSiteAncestor: 1 },
+          {
+            domain: '.plain.example',
+            name: 'ordinary',
+            value: 'v',
+            crossSiteAncestor: 1,
+          },
           {
             domain: '.part.example',
             name: 'partitioned',
@@ -409,7 +549,12 @@ describe('cookie source reading (#610)', () => {
     try {
       const path = join(home, 'Cookies')
       chromiumStore(path, [
-        { domain: '.example.com', name: 'plain', value: 'plain-value', plaintext: true },
+        {
+          domain: '.example.com',
+          name: 'plain',
+          value: 'plain-value',
+          plaintext: true,
+        },
       ])
       const result = await readCookieSource(
         {
@@ -467,7 +612,9 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const refused = await readCookieSource(source, { keychainSecret: () => null })
+      const refused = await readCookieSource(source, {
+        keychainSecret: () => null,
+      })
       expect(refused).toMatchObject({
         ok: false,
         code: 'keychain_denied',
@@ -492,7 +639,9 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = await readCookieSource(source, { keychainSecret: () => 'a-different-key' })
+      const result = await readCookieSource(source, {
+        keychainSecret: () => 'a-different-key',
+      })
       expect(result).toMatchObject({ ok: false, code: 'decryption_failed' })
       // The refusal must not carry the value it could not decrypt.
       expect(JSON.stringify(result)).not.toContain('secret-value')

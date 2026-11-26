@@ -25,6 +25,8 @@ export type FollowUpLiveState = Readonly<{
   deliverySupported: boolean
   /** Actual structured connection identity/generation, when one is bound. */
   deliveryBinding?: string
+  /** The bound harness declared it takes image content with a prompt. */
+  imageDelivery?: boolean
 }>
 type State = {
   schemaVersion: 1
@@ -42,6 +44,18 @@ type State = {
 }
 /** One stored attachment's authorized text, as the attachment store opened it just now. */
 export type FollowUpAttachmentText = Readonly<{ name: string; text: string }>
+/** One stored image, as the attachment store opened it just now: inert raster bytes. */
+export type FollowUpAttachmentImage = Readonly<{
+  name: string
+  image: Readonly<{
+    mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
+    contentBase64: string
+    byteLength: number
+  }>
+}>
+export type FollowUpAttachment = FollowUpAttachmentText | FollowUpAttachmentImage
+/** An image handed to the harness beside the prompt text, in the order the message named it. */
+export type FollowUpPromptImage = FollowUpAttachmentImage['image'] & Readonly<{ name: string }>
 /**
  * Opens a message's attachments for this exact session generation. Throws the store's own
  * refusal (for example `not_found` once a file was removed); never returns a partial list.
@@ -49,19 +63,27 @@ export type FollowUpAttachmentText = Readonly<{ name: string; text: string }>
 export type FollowUpAttachmentReader = (
   binding: Readonly<{ runtimeSessionId: string; generation: number }>,
   attachmentIds: readonly string[]
-) => readonly FollowUpAttachmentText[]
+) => readonly FollowUpAttachment[]
+
+function isImage(attachment: FollowUpAttachment): attachment is FollowUpAttachmentImage {
+  return 'image' in attachment
+}
 
 /**
- * The prompt a message with attachments becomes: the typed text, then each file as a fenced
+ * The prompt a message with attachments becomes: the typed text, then each text file as a fenced
  * text block under its display name. The fence is longer than any backtick run in the file, so
- * file content cannot close it; the content is inert text and is never interpreted here.
+ * file content cannot close it; the content is inert text and is never interpreted here. An
+ * image is named by a line in its place and travels beside the text (`followUpPromptImages`).
  */
 export function composeFollowUpPrompt(
   text: string,
-  attachments: readonly FollowUpAttachmentText[]
+  attachments: readonly FollowUpAttachment[]
 ): string {
   if (attachments.length === 0) return text
-  const blocks = attachments.map(({ name, text: body }) => {
+  const blocks = attachments.map((attachment) => {
+    if (isImage(attachment))
+      return `Attached image: ${attachment.name} (${attachment.image.mediaType}, ${attachment.image.byteLength} bytes)`
+    const { name, text: body } = attachment
     const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (match) => match[0].length))
     const fence = '`'.repeat(Math.max(3, longest + 1))
     const bytes = new TextEncoder().encode(body).byteLength
@@ -72,9 +94,23 @@ export function composeFollowUpPrompt(
   return [text, ...blocks].join('\n\n')
 }
 
-function attachmentBytes(attachments: readonly FollowUpAttachmentText[]): number {
+/** The images of a message, in order, for a transport that takes image content. */
+export function followUpPromptImages(
+  attachments: readonly FollowUpAttachment[]
+): readonly FollowUpPromptImage[] {
+  return attachments.filter(isImage).map((attachment) => ({
+    name: attachment.name,
+    ...attachment.image,
+  }))
+}
+
+function attachmentBytes(attachments: readonly FollowUpAttachment[]): number {
   const encoder = new TextEncoder()
-  return attachments.reduce((sum, item) => sum + encoder.encode(item.text).byteLength, 0)
+  return attachments.reduce(
+    (sum, item) =>
+      sum + (isImage(item) ? item.image.byteLength : encoder.encode(item.text).byteLength),
+    0
+  )
 }
 
 type Authorization = { idempotencyKey?: string; authorize: () => Promise<() => void> }
@@ -84,6 +120,8 @@ type Attempt = {
   item: FollowUpQueueItem
   /** The text handed to the transport: the message plus its attachments. */
   prompt: string
+  /** The message's images, handed beside the text. */
+  images: readonly FollowUpPromptImage[]
   live: FollowUpLiveState
   fence: () => void
 }
@@ -107,6 +145,8 @@ export function createFollowUpQueue(input: {
     runId: string
     messageId: string
     text: string
+    /** Images beside the text; only sent when the live state said the harness takes them. */
+    images?: readonly FollowUpPromptImage[]
     signal: AbortSignal
     deliveryBinding?: string
   }) => Promise<{ ok: boolean }>
@@ -357,15 +397,19 @@ export function createFollowUpQueue(input: {
             error('capability_unavailable', 'this host cannot send attachments with a message')
           // Opened now only to refuse a missing, removed or oversized file before it is queued;
           // delivery opens them again and sends what is stored then.
-          if (
-            attachmentBytes(
-              input.attachments(
-                { runtimeSessionId: request.runtimeSessionId, generation: state.generation },
-                ids
-              )
-            ) > FOLLOW_UP_ATTACHMENT_BYTES_MAX
+          const files = input.attachments(
+            { runtimeSessionId: request.runtimeSessionId, generation: state.generation },
+            ids
           )
+          if (attachmentBytes(files) > FOLLOW_UP_ATTACHMENT_BYTES_MAX)
             error('limit_exceeded', 'attachments are too large to send with one message')
+          // A bound harness that said it takes no images refuses now, not at the queue's head.
+          if (
+            live.deliverySupported &&
+            live.imageDelivery === false &&
+            followUpPromptImages(files).length > 0
+          )
+            error('capability_unavailable', 'this harness cannot take images with a message')
         }
         state.items.push({
           id: request.messageId,
@@ -402,6 +446,7 @@ export function createFollowUpQueue(input: {
         // Re-open the attachments at use time, before any claim: a file removed since the
         // message was queued refuses delivery plainly instead of making it ambiguous.
         let prompt = item.text
+        let images: readonly FollowUpPromptImage[] = []
         if (item.attachmentIds) {
           if (!input.attachments)
             error('capability_unavailable', 'this host cannot send attachments with a message')
@@ -411,6 +456,10 @@ export function createFollowUpQueue(input: {
           )
           if (attachmentBytes(files) > FOLLOW_UP_ATTACHMENT_BYTES_MAX)
             error('limit_exceeded', 'attachments are too large to send with one message')
+          images = followUpPromptImages(files)
+          // Refused before the claim, so the message stays queued rather than ambiguous.
+          if (images.length > 0 && !live.imageDelivery)
+            error('capability_unavailable', 'this harness cannot take images with a message')
           prompt = composeFollowUpPrompt(item.text, files)
         }
         releaseDeliveryClaim = await storage.tryDeliveryClaim(request.runtimeSessionId)
@@ -424,7 +473,7 @@ export function createFollowUpQueue(input: {
         // Persist the claim before handing text to any transport. A crash here
         // is intentionally ambiguous and never causes a blind retry.
         publish(state, 'delivery_started')
-        return { attempt: true, request, item, prompt, live, fence }
+        return { attempt: true, request, item, prompt, images, live, fence }
       }
       fence()
       liveFor(request)
@@ -466,7 +515,7 @@ export function createFollowUpQueue(input: {
     attempt: Attempt,
     retain: (pending: Promise<{ ok: boolean }>) => void
   ): Promise<FollowUpQueueSnapshot> {
-    const { request, item, prompt, fence } = attempt
+    const { request, item, prompt, images, fence } = attempt
     const controller = new AbortController()
     const flightKey = `${request.runtimeSessionId}:${request.expectedGeneration}`
     inFlight.set(flightKey, controller)
@@ -498,6 +547,7 @@ export function createFollowUpQueue(input: {
         runId: attempt.live.runId!,
         messageId: item.id,
         text: prompt,
+        ...(images.length > 0 ? { images } : {}),
         signal: controller.signal,
         deliveryBinding: attempt.live.deliveryBinding,
       })

@@ -23,7 +23,8 @@
 //
 // Every such name is built here and nowhere else.
 import { createHash } from 'node:crypto'
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { posix, resolve, win32 } from 'node:path'
 
 /** The environment variable that names a non-default profile. */
 export const DESKTOP_PROFILE_ENV = 'ADEA_PROFILE'
@@ -89,9 +90,44 @@ export function coreSessionName(profile: string | null): string {
   return profile === null ? DEFAULT_CORE_SESSION : `${DEFAULT_CORE_SESSION}-${profile}`
 }
 
-/** The default install's data directory (macOS), as the shell resolves it with no `ADEA_DATA_DIR`. */
-export function defaultDesktopDataDir(home: string = process.env.HOME ?? '.'): string {
-  return join(home, 'Library/Application Support/Adea')
+/**
+ * The default install's data directory, as the shell resolves it with no `ADEA_DATA_DIR`. The
+ * names follow the CLI's (`cli/state.ts`), without its " CLI" suffix:
+ *
+ *   - macOS: `~/Library/Application Support/Adea`
+ *   - Windows: `%LOCALAPPDATA%\Adea` (default `~\AppData\Local\Adea`)
+ *   - Linux and others: `$XDG_DATA_HOME/adea` (default `~/.local/share/adea`)
+ *
+ * An environment directory counts only when it is absolute, as the XDG spec requires; a relative
+ * one would move with the working directory.
+ */
+export function defaultDesktopDataDir(
+  home: string = process.env.HOME ?? homedir(),
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  // Spelled with the target platform's separators, whatever host computes it.
+  if (platform === 'darwin') return posix.join(home, 'Library/Application Support/Adea')
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA
+    return win32.join(
+      local && win32.isAbsolute(local) ? local : win32.join(home, 'AppData', 'Local'),
+      'Adea'
+    )
+  }
+  const data = env.XDG_DATA_HOME
+  return posix.join(
+    data && posix.isAbsolute(data) ? data : posix.join(home, '.local', 'share'),
+    'adea'
+  )
+}
+
+/** The data directory the shell and the dev runtime use: a non-empty `ADEA_DATA_DIR`, else the default. */
+export function desktopDataDir(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return env[DESKTOP_DATA_DIR_ENV] || defaultDesktopDataDir(env.HOME ?? homedir(), platform, env)
 }
 
 /**
@@ -99,12 +135,15 @@ export function defaultDesktopDataDir(home: string = process.env.HOME ?? '.'): s
  * `ADEA_DATA_DIR` is unset, empty or names the default directory.
  */
 export function isolatedDesktopDataDir(
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform
 ): string | null {
   const dataDir = env[DESKTOP_DATA_DIR_ENV]
   if (!dataDir) return null
   const resolved = resolve(dataDir)
-  return resolved === resolve(defaultDesktopDataDir(env.HOME ?? '.')) ? null : resolved
+  return resolved === resolve(defaultDesktopDataDir(env.HOME ?? homedir(), platform, env))
+    ? null
+    : resolved
 }
 
 /**
@@ -136,10 +175,11 @@ export function dataDirCoreSessionName(dataDir: string): string {
  */
 export function activeCoreSessionName(
   profile: string | null,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform
 ): string {
   if (profile !== null) return coreSessionName(profile)
-  const isolated = isolatedDesktopDataDir(env)
+  const isolated = isolatedDesktopDataDir(env, platform)
   return isolated === null ? DEFAULT_CORE_SESSION : dataDirCoreSessionName(isolated)
 }
 

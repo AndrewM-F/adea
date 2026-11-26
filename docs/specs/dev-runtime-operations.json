@@ -52,6 +52,12 @@
         "direction": "read"
       }
     },
+    "dev.browser.capture": {
+      "capabilities": ["dev.browser.read"],
+      "resource": "browser_lane:required",
+      "body": "{ browserLaneId: string; expectedGeneration: integer; targetId: string; mode: 'viewport'|'full_page'|'element'; selector?: string; clip?: { x: number; y: number; width: number; height: number }; maxBytes?: integer(1024..131072) }",
+      "reply": "BrowserCapture"
+    },
     "dev.browser.cookieImportCommit": {
       "capabilities": ["dev.browser.cookies"],
       "resource": "browser_lane:required",
@@ -63,6 +69,12 @@
       "resource": "browser_lane:required",
       "body": "{ browserLaneId: string; expectedGeneration: integer; sourceProfileId: string; domains: string[]<=128; includeExcluded?: boolean }",
       "reply": "MutationPlan"
+    },
+    "dev.browser.cookieSourceDomains": {
+      "capabilities": ["dev.browser.cookies"],
+      "resource": null,
+      "body": "{ sourceProfileId: string; query?: string; cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<CookieSourceDomain>"
     },
     "dev.browser.cookieSources": {
       "capabilities": ["dev.browser.cookies"],

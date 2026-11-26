@@ -5,7 +5,11 @@ import {
   type RuntimeSession,
   type Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import type { ChatAttachmentUpload } from '../../../../../../packages/types/src/dev-runtime-attachments'
+import {
+  isChatAttachmentImageType,
+  type ChatAttachmentUpload,
+} from '../../../../../../packages/types/src/dev-runtime-attachments'
+import type { FollowUpAttachment } from '../harness/follow-ups'
 import { sameScope } from '../authority'
 import type { ChannelAuthority } from '../channel/authority'
 import type { SessionEventLog } from '../harness/events'
@@ -68,14 +72,28 @@ export function registerChatAttachmentRuntime(input: {
     })
   }
   /**
-   * #1392 delivery: the text of each available attachment, in order, for this exact session
-   * generation. Any missing, removed or foreign id refuses the whole read with the store's code.
+   * #1392 delivery: each available attachment, in order, for this exact session generation: a
+   * text file's text, or an image's media type and canonical base64. Any missing, removed or
+   * foreign id refuses the whole read with the store's code.
    */
-  function readForDelivery(binding: AttachmentBinding, attachmentIds: readonly string[]) {
+  function readForDelivery(
+    binding: AttachmentBinding,
+    attachmentIds: readonly string[]
+  ): readonly FollowUpAttachment[] {
     const session = assertBinding(binding)
     if (session.archived) throw new AttachmentError('invalid_state')
-    return attachmentIds.map((attachmentId) => {
+    return attachmentIds.map((attachmentId): FollowUpAttachment => {
       const opened = store.open(binding, attachmentId)
+      const mediaType = opened.attachment.mediaType
+      if (isChatAttachmentImageType(mediaType))
+        return {
+          name: opened.attachment.name,
+          image: {
+            mediaType,
+            contentBase64: opened.contentBase64,
+            byteLength: opened.attachment.byteLength,
+          },
+        }
       return {
         name: opened.attachment.name,
         text: Buffer.from(opened.contentBase64, 'base64').toString('utf8'),

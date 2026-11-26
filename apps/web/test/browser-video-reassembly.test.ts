@@ -38,6 +38,18 @@ describe('browser video relay reassembly', () => {
     expect(frame?.bytes).toEqual(video('1').bytes)
   })
 
+  test('passes the page state of the frame through, from its first chunk', () => {
+    const reassembler = createBrowserVideoReassembler({ generation: 7 })
+    const page = { scrollX: 0, scrollY: 300, scale: 1, inputSequence: 4 }
+    const chunks = encodeDevStreamVideoRelayChunks({ ...video('1'), page })
+    expect(reassembler.push(chunks[0])).toBeUndefined()
+    expect(reassembler.push(chunks[1])?.page).toEqual(page)
+    const plain = createBrowserVideoReassembler({ generation: 7 })
+    const without = encodeDevStreamVideoRelayChunks(video('2'))
+    plain.push(without[0])
+    expect(plain.push(without[1])).not.toHaveProperty('page')
+  })
+
   test('rejects duplicate, skipped, metadata-changing, and stale-generation chunks', () => {
     const reassembler = createBrowserVideoReassembler({ generation: 7 })
     const chunks = encodeDevStreamVideoRelayChunks(video('1'))

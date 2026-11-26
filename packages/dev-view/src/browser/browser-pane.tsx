@@ -15,6 +15,7 @@
  */
 import type {
   BrowserAnnotation,
+  BrowserCapture,
   BrowserInspection,
   BrowserLane,
   BrowserTarget,
@@ -37,6 +38,7 @@ import {
   FileDown,
   FileImage,
   Layers,
+  MessageSquarePlus,
   MonitorSmartphone,
   MousePointerClick,
   PictureInPicture2,
@@ -90,8 +92,14 @@ import {
 } from './navigation-model'
 import { isPreviewableRow, mergeServers, type PreviewableServer } from './ports-model'
 import { MiniPreview } from './mini-preview'
+import { streamStatsLabel, type StreamStats } from './browser-latency'
 import { BrowserViewport } from './browser-viewport'
-import { LANE_KIND_LABEL } from './lane-kind-label'
+import {
+  DIAGNOSTICS_PAGE_LIMIT,
+  DIAGNOSTICS_POLL_MS,
+  readDiagnosticsTail,
+} from './diagnostics-tail'
+import { CREATABLE_LANE_KINDS, LANE_KIND_LABEL } from './lane-kind-label'
 import {
   EMPTY_BROWSER_HISTORY,
   canGoBack,
@@ -112,6 +120,16 @@ import {
   type FreeViewportKind,
 } from './free-viewport'
 import { exportCanvasPdf, exportCanvasPng, pageExportName } from './page-export'
+import {
+  AnnotationBatchBar,
+  BrowserCaptureMenu,
+  SendTargetPicker,
+  chordTooltip,
+  chordText,
+  createSendToChat,
+  type CaptureMode,
+} from './send-to-chat'
+import { CHAT_IMAGE_BYTES } from './send-to-chat-model'
 import { AnnotationSurface } from '@adea-ai/ui/components/ui/annotation-surface'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -136,14 +154,23 @@ export type BrowserPaneProps = {
   context: DevUtilityContextReader
 }
 
-type LanePage = { contextKey?: string; items: readonly BrowserLane[]; nextCursor?: string }
+type LanePage = {
+  contextKey?: string
+  items: readonly BrowserLane[]
+  nextCursor?: string
+}
 type TargetsPage = { contextKey?: string; items: readonly BrowserTarget[] }
 type PortsPage = { contextKey?: string; items: readonly PortRecord[] }
 type DiagnosticsPage = {
   contextKey?: string
   laneId?: string
   laneGeneration?: number
-  items: readonly { id: string; level: string; category: string; message: string }[]
+  items: readonly {
+    id: string
+    level: string
+    category: string
+    message: string
+  }[]
 }
 type ScreenshotContext = {
   runtime: DevRuntimeService
@@ -250,6 +277,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [activeLaneId, setActiveLaneId] = createSignal<string | undefined>(undefined)
   /** The developer tool open under the URL bar; none keeps the whole pane for the page. */
   const [devTool, setDevTool] = createSignal<DevTool>()
+  const [streamStats, setStreamStats] = createSignal<StreamStats>()
   /** Bumped when the page should take the pane's whole size again (free size turned off). */
   const [refitKey, setRefitKey] = createSignal(0)
   /** The element picker: hovering the page outlines elements, a click picks one. */
@@ -462,6 +490,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         )
           return
         setAnnotationResult(value)
+        sendToChat.annotationSubmitted(value)
         clearAnnotationDraft()
       })
       .catch((reply) => {
@@ -588,7 +617,9 @@ export function BrowserPane(props: BrowserPaneProps) {
     () => {
       const key = utilityContextKey()
       const lane = activeLane()
-      return key && lane
+      // A human-embedded lane has no CDP handle in the packaged shell: asking for its targets
+      // only ever logs a refusal, so the pane does not ask.
+      return key && lane && lane.kind !== 'human_embedded'
         ? { key: JSON.stringify([key, lane.id, lane.generation]), lane }
         : undefined
     },
@@ -662,20 +693,38 @@ export function BrowserPane(props: BrowserPaneProps) {
         key !== JSON.stringify([devUtilityContextKey(fence.context), lane.id, lane.generation])
       )
         return { items: [] as DiagnosticsPage['items'] }
-      const page = await readDevUtilityCommand<DiagnosticsPage>(
-        fence,
-        'dev.browser.diagnostics',
-        { browserLaneId: lane.id, expectedGeneration: lane.generation },
-        { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+      // The host pages oldest first; the pane reads to the newest and keeps the latest rows.
+      const items = await readDiagnosticsTail((cursor) =>
+        readDevUtilityCommand<DiagnosticsPage & { nextCursor?: string }>(
+          fence,
+          'dev.browser.diagnostics',
+          {
+            browserLaneId: lane.id,
+            expectedGeneration: lane.generation,
+            ...(cursor === undefined ? {} : { cursor }),
+            limit: DIAGNOSTICS_PAGE_LIMIT,
+          },
+          { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+        )
       )
       return {
-        ...(page ?? { items: [] as DiagnosticsPage['items'] }),
+        items,
         contextKey: devUtilityContextKey(fence.context),
         laneId: lane.id,
         laneGeneration: lane.generation,
       }
     },
     sameKey
+  )
+
+  // Console and network rows arrive as the page runs: while the console tool is open, read again.
+  createEffect(
+    () => devTool() === 'console' && Boolean(activeLane()),
+    (polling) => {
+      if (!polling) return
+      const timer = setInterval(() => void refetchDiagnostics(), DIAGNOSTICS_POLL_MS)
+      return () => clearInterval(timer)
+    }
   )
 
   const portRows = (): readonly PreviewableServer[] =>
@@ -915,11 +964,9 @@ export function BrowserPane(props: BrowserPaneProps) {
     // undefined and Take over / Screenshot / Cookies / mini-preview were
     // permanently disabled.
     try {
-      const policies = await executeDevUtilityCommand<{ items: readonly ProfilePolicy[] }>(
-        fence,
-        'dev.browser.profilePolicies',
-        {}
-      )
+      const policies = await executeDevUtilityCommand<{
+        items: readonly ProfilePolicy[]
+      }>(fence, 'dev.browser.profilePolicies', {})
       if (!fence.isCurrent()) return
       // A policy minted for this scope wins; otherwise the host's scope-free default for the
       // lane kind. The desktop host only offers the defaults (nil scope), so matching on scope
@@ -1015,7 +1062,11 @@ export function BrowserPane(props: BrowserPaneProps) {
           browserScopeKey(reference.scope) !== browserScopeKey(currentScope)
         )
           throw new Error('screenshot reply is missing valid scope or redaction provenance')
-        setScreenshotResult({ reference, contextKey: requestContextKey, runtime: context.runtime })
+        setScreenshotResult({
+          reference,
+          contextKey: requestContextKey,
+          runtime: context.runtime,
+        })
         setError(undefined)
       })
       .catch((reply) => {
@@ -1065,6 +1116,43 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   const [picked, setPicked] = createSignal<BrowserInspection>()
+
+  /** `dev.browser.capture` of the active page, fitted for one chat attachment. */
+  function captureForChat(
+    mode: CaptureMode,
+    options: Readonly<{
+      selector?: string
+      clip?: Readonly<{ x: number; y: number; width: number; height: number }>
+    }> = {}
+  ): Promise<BrowserCapture> {
+    const lane = activeLane()
+    const target = activePageTarget()
+    const fence = captureSessionFence()
+    if (!fence || !lane || !target) return Promise.reject(new Error('Open a page to capture it'))
+    return executeDevUtilityCommand<BrowserCapture>(
+      fence,
+      'dev.browser.capture',
+      {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        targetId: target.id,
+        mode,
+        ...(options.selector ? { selector: options.selector } : {}),
+        ...(options.clip ? { clip: { ...options.clip } } : {}),
+        maxBytes: CHAT_IMAGE_BYTES,
+      },
+      { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+    )
+  }
+  const sendToChat = createSendToChat({
+    capture: captureForChat,
+    canCapture: () => Boolean(activeLane() && activePageTarget() && currentUrl()),
+    pageUrl: currentUrl,
+    pageTitle: () => activePageTarget()?.title ?? '',
+    togglePicker: () => toggleDevTool('inspect'),
+    toggleAnnotate: toggleAnnotateMode,
+  })
+  onCleanup(sendToChat.bindKeys())
 
   /** Types the picked element into the terminal or chat in front of the person. */
   function sendPickedToTerminal(inspection: BrowserInspection): void {
@@ -1137,15 +1225,24 @@ export function BrowserPane(props: BrowserPaneProps) {
    * responsive preset owns it. A failure keeps the page at its last size and is logged.
    */
   function fitLaneViewport(
-    lane: BrowserLane,
-    size: Readonly<{ width: number; height: number; deviceScaleFactor: number }>
-  ) {
+    laneId: string,
+    size: Readonly<{
+      width: number
+      height: number
+      deviceScaleFactor: number
+    }>
+  ): Promise<boolean> {
+    // The lane as it is now: a takeover or release moved its generation since the page mounted,
+    // and a fit under the old one would be refused as stale.
+    const lane = activeLane()
+    if (!lane || lane.id !== laneId) return Promise.resolve(false)
     // Free size owns the viewport while it is on or while its request is in flight: a fit sent
     // then could land after it and undo it.
-    if (viewportForActiveLane() || freeViewport() || presetsInFlight.has(lane.id)) return
+    if (viewportForActiveLane() || freeViewport() || presetsInFlight.has(lane.id))
+      return Promise.resolve(false)
     const fence = captureSessionFence()
-    if (!fence) return
-    void executeDevUtilityCommand<BrowserLane>(
+    if (!fence) return Promise.resolve(false)
+    return executeDevUtilityCommand<BrowserLane>(
       fence,
       'dev.browser.viewport',
       {
@@ -1158,11 +1255,27 @@ export function BrowserPane(props: BrowserPaneProps) {
         mobile: false,
       },
       { kind: 'browser_lane', id: lane.id, generation: lane.generation }
-    ).catch((reply: unknown) => {
-      if (!isDevUtilityContextChanged(reply))
-        console.warn('[dev-browser] fitting the page to the pane failed', reply)
-    })
+    ).then(
+      () => true,
+      (reply: unknown) => {
+        if (!isDevUtilityContextChanged(reply))
+          console.warn('[dev-browser] fitting the page to the pane failed', reply)
+        return false
+      }
+    )
   }
+
+  // A takeover, a release or a navigation that lands changes the lane, not the pane: the page is
+  // fitted to the pane again under the lane's new state.
+  createEffect(
+    () => {
+      const lane = activeLane()
+      return lane ? `${lane.id}|${lane.generation}|${lane.state}|${lane.automationOwner}` : ''
+    },
+    (key, previous) => {
+      if (key && previous !== undefined && key !== previous) setRefitKey((count) => count + 1)
+    }
+  )
 
   // The pane is a browser: a session with no lane gets one, once, instead of a "create a lane"
   // menu. A session-owned lane, since the embedded one cannot be driven yet.
@@ -1251,7 +1364,10 @@ export function BrowserPane(props: BrowserPaneProps) {
         if (requestId !== latestViewportRequests.get(lane.id) || !fence.isCurrent()) return
         const currentLane = (refreshed?.items ?? laneItems()).find((item) => item.id === lane.id)
         if (failure.code === 'stale_generation' && currentLane)
-          refusedAsStale.set(lane.id, { generation: currentLane.generation, free })
+          refusedAsStale.set(lane.id, {
+            generation: currentLane.generation,
+            free,
+          })
         if (errorRevision !== revisionBeforeRefresh) return
         if (activeLane()?.id !== lane.id) return
         if (currentLane?.generation === lane.generation) {
@@ -1475,11 +1591,13 @@ export function BrowserPane(props: BrowserPaneProps) {
           <BrowserAction
             aria-label="Inspect"
             tooltip="Select an element on the page"
+            tooltipShortcut={chordTooltip('dev.browser-pick')}
             aria-pressed={devTool() === 'inspect' ? 'true' : 'false'}
             onClick={() => toggleDevTool('inspect')}
           >
             <MousePointerClick aria-hidden="true" />
           </BrowserAction>
+          <BrowserCaptureMenu controller={sendToChat} disabled={!currentUrl()} />
           <DropdownMenu placement="bottom-end">
             <DropdownMenuTrigger
               as={ActionButton}
@@ -1518,6 +1636,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               <DropdownMenuItem
                 disabled={Boolean(annotateReason())}
                 title={annotateReason()}
+                shortcut={chordText('dev.browser-annotate')}
                 onSelect={toggleAnnotateMode}
               >
                 <SquarePen aria-hidden="true" />
@@ -1548,10 +1667,17 @@ export function BrowserPane(props: BrowserPaneProps) {
               size="sm"
               aria-label="Device"
               value={viewport().kind}
-              options={FREE_VIEWPORT_KINDS.map((kind) => ({ value: kind.id, label: kind.label }))}
+              options={FREE_VIEWPORT_KINDS.map((kind) => ({
+                value: kind.id,
+                label: kind.label,
+              }))}
               onChange={(event) => {
                 const next = freeViewportFor(event.currentTarget.value as FreeViewportKind)
-                updateFreeViewport({ kind: next.kind, width: next.width, height: next.height })
+                updateFreeViewport({
+                  kind: next.kind,
+                  width: next.width,
+                  height: next.height,
+                })
               }}
             />
             <Input
@@ -1592,12 +1718,16 @@ export function BrowserPane(props: BrowserPaneProps) {
                 label: zoom.label,
               }))}
               onChange={(event) =>
-                updateFreeViewport({ zoom: parseFreeViewportZoom(event.currentTarget.value) })
+                updateFreeViewport({
+                  zoom: parseFreeViewportZoom(event.currentTarget.value),
+                })
               }
             />
           </div>
         )}
       </Show>
+
+      <SendTargetPicker controller={sendToChat} />
 
       <Show when={annotateMode() && activeLane() && activePageTarget()}>
         {(target) => (
@@ -1642,6 +1772,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             <p class="dev-browser__row-meta" role="status" aria-live="polite">
               {describeDraft(activeDraft())}
             </p>
+            <AnnotationBatchBar controller={sendToChat} />
             <div class="dev-browser__actions">
               <Button
                 type="button"
@@ -1862,7 +1993,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 </Show>
               </div>
               <div class="dev-browser__actions">
-                <For each={['human_embedded', 'task_owned', 'user_context'] as const}>
+                <For each={CREATABLE_LANE_KINDS}>
                   {(kind) => (
                     <Button
                       type="button"
@@ -1974,6 +2105,16 @@ export function BrowserPane(props: BrowserPaneProps) {
                     </code>
                     <span class="dev-browser__row-meta">{inspection().element!.selector}</span>
                     <div class="dev-browser__actions">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        disabled={sendToChat.busy()}
+                        onClick={() => sendToChat.sendElement(inspection())}
+                      >
+                        <MessageSquarePlus aria-hidden="true" />
+                        Send to chat
+                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -2096,6 +2237,9 @@ export function BrowserPane(props: BrowserPaneProps) {
 
             <Show when={devTool() === 'console'}>
               <BrowserSectionLabel>Diagnostics</BrowserSectionLabel>
+              <div class="dev-browser__stream-stats" aria-label="Page stream" aria-live="off">
+                {streamStatsLabel(streamStats())}
+              </div>
               <div class="dev-browser__diagnostics" aria-label="Console and network diagnostics">
                 <For each={diagnosticItems()}>
                   {(entry) => (
@@ -2155,11 +2299,13 @@ export function BrowserPane(props: BrowserPaneProps) {
                     generation: lane.generation,
                   })
                 }}
-                fitViewport={(size) => fitLaneViewport(lane, size)}
+                fitViewport={(size) => fitLaneViewport(lane.id, size)}
                 responsive={Boolean(viewportForActiveLane())}
                 zoom={freeViewport()?.zoom}
                 canvasRef={(element) => (pageCanvas = element)}
                 refitKey={refitKey()}
+                onStats={setStreamStats}
+                onLocation={() => void refetchTargets()}
                 picker={
                   picking()
                     ? {

@@ -190,6 +190,40 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     shift: true,
     key: 'n',
   },
+  // The browser chords follow Chrome's own (Cmd/Ctrl+Shift+C picks an element) and work while
+  // the browser is open, from anywhere in the view but a program in a terminal.
+  {
+    id: 'dev.browser-pick',
+    label: 'Select an element in the browser',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 'c',
+  },
+  {
+    id: 'dev.browser-screenshot',
+    label: 'Send a browser screenshot to chat',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 's',
+  },
+  {
+    id: 'dev.browser-full-page',
+    label: 'Send the whole page to chat',
+    scope: 'dev',
+    mod: true,
+    alt: true,
+    key: 's',
+  },
+  {
+    id: 'dev.browser-annotate',
+    label: 'Annotate the browser page',
+    scope: 'dev',
+    mod: true,
+    alt: true,
+    key: 'a',
+  },
   {
     id: 'dev.pane-move-left',
     label: 'Move the focused pane left',

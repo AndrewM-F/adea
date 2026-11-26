@@ -108,6 +108,14 @@ const streamGrant = {
   maxFrameBytes: 65_536,
 }
 
+function sources(items: unknown[]) {
+  return decodeDevReply(reply('dev.browser.cookieSources', { items, observedAt: now }))
+}
+
+function domainsPage(items: unknown[]) {
+  return reply('dev.browser.cookieSourceDomains', { items, observedAt: now })
+}
+
 describe('browser lane commands', () => {
   test('decodes lane create with the ADR 0006 lane kinds', () => {
     for (const kind of ['human_embedded', 'task_owned', 'user_context'] as const) {
@@ -171,7 +179,14 @@ describe('browser lane commands', () => {
     expect(
       devOperationDecoders['dev.browser.annotate'].request({
         ...base,
-        annotation: { targetId: 'target-1', kind: 'rect', x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+        annotation: {
+          targetId: 'target-1',
+          kind: 'rect',
+          x: 0.1,
+          y: 0.1,
+          width: 0.2,
+          height: 0.2,
+        },
       })
     ).toMatchObject({ annotation: { kind: 'rect' } })
   })
@@ -244,7 +259,10 @@ describe('device session commands', () => {
         runtimeSessionId: sessionId,
       })
     )
-    expect(decoded.resource).toMatchObject({ kind: 'device_inventory', id: 'device-1' })
+    expect(decoded.resource).toMatchObject({
+      kind: 'device_inventory',
+      id: 'device-1',
+    })
   })
 
   test('constrains device gestures to the spec ranges on the stream', () => {
@@ -252,12 +270,26 @@ describe('device session commands', () => {
     expect(() => decodeDevStreamFrame(gestureFrame({ kind: 'tap', x: 1.5, y: 0.5 }))).toThrow('x')
     expect(() =>
       decodeDevStreamFrame(
-        gestureFrame({ kind: 'swipe', fromX: 0, fromY: 0, toX: 1, toY: 1, durationMs: 5 })
+        gestureFrame({
+          kind: 'swipe',
+          fromX: 0,
+          fromY: 0,
+          toX: 1,
+          toY: 1,
+          durationMs: 5,
+        })
       )
     ).toThrow('durationMs')
     expect(() =>
       decodeDevStreamFrame(
-        gestureFrame({ kind: 'swipe', fromX: 0, fromY: 0, toX: 1, toY: 1, durationMs: 300 })
+        gestureFrame({
+          kind: 'swipe',
+          fromX: 0,
+          fromY: 0,
+          toX: 1,
+          toY: 1,
+          durationMs: 300,
+        })
       )
     ).not.toThrow()
     expect(() =>
@@ -292,6 +324,38 @@ describe('device session commands', () => {
     })
   })
 
+  test('a cookie source may be unsupported, with the reason as its detail', () => {
+    const chrome = {
+      id: 'chrome:Default',
+      kind: 'chrome',
+      label: 'Chrome',
+      availability: 'unsupported',
+      detail: 'app-bound encryption',
+    }
+    expect((sources([chrome]) as { value: unknown }).value).toMatchObject({ items: [chrome] })
+    expect(() => sources([{ ...chrome, availability: 'sealed' }])).toThrow()
+  })
+
+  test("a cookie source's domains are families with counts, never names or values", () => {
+    expect(
+      (
+        decodeDevReply(
+          domainsPage([
+            { domain: 'github.com', cookies: 12 },
+            { domain: 'google.com', cookies: 40, importable: false },
+          ])
+        ) as { value: unknown }
+      ).value
+    ).toMatchObject({
+      items: [{ domain: 'github.com', cookies: 12 }, { importable: false }],
+    })
+    expect(() =>
+      decodeDevReply(domainsPage([{ domain: 'github.com', cookies: 1, value: 'x' }]))
+    ).toThrow()
+    expect(() => decodeDevReply(domainsPage([{ domain: '', cookies: 1 }]))).toThrow()
+    expect(() => decodeDevReply(domainsPage([{ domain: 'github.com', cookies: -1 }]))).toThrow()
+  })
+
   test('decodes device platform capability reports and rejects contradictory rows', () => {
     const report = {
       items: [
@@ -306,7 +370,11 @@ describe('device session commands', () => {
       observedAt: now,
     }
     expect(
-      (decodeDevReply(reply('dev.device.capabilities', report)) as { value: unknown }).value
+      (
+        decodeDevReply(reply('dev.device.capabilities', report)) as {
+          value: unknown
+        }
+      ).value
     ).toEqual(report)
 
     expect(() =>
@@ -362,14 +430,21 @@ describe('browser lane replies', () => {
         kind: 'task_owned',
       })
     }
-    const lanes = reply('dev.browser.lanes', { items: [lane], nextCursor: 'c', observedAt: now })
+    const lanes = reply('dev.browser.lanes', {
+      items: [lane],
+      nextCursor: 'c',
+      observedAt: now,
+    })
     expect((decodeDevReply(lanes) as { value: unknown }).value).toMatchObject({
       items: [{ profileId: 'profile-task-1' }],
     })
   })
 
   test('rejects a lane with an unknown automation owner (fail closed)', () => {
-    const bad = reply('dev.browser.laneCreate', { ...lane, automationOwner: 'everyone' })
+    const bad = reply('dev.browser.laneCreate', {
+      ...lane,
+      automationOwner: 'everyone',
+    })
     expect(() => decodeDevReply(bad)).toThrow('automationOwner')
   })
 
@@ -457,7 +532,11 @@ describe('browser lane replies', () => {
       ).value
     ).toMatchObject({ kind: 'point' })
     expect(
-      (decodeDevReply(reply('dev.browser.screenshot', screenshotRef)) as { value: unknown }).value
+      (
+        decodeDevReply(reply('dev.browser.screenshot', screenshotRef)) as {
+          value: unknown
+        }
+      ).value
     ).toMatchObject({ contentType: 'image/png' })
     expect(
       (
@@ -501,7 +580,11 @@ describe('browser lane replies', () => {
       ).value
     ).toMatchObject({ operation: 'dev.browser.cookieImportPlan' })
     expect(
-      (decodeDevReply(reply('dev.browser.input', streamGrant)) as { value: unknown }).value
+      (
+        decodeDevReply(reply('dev.browser.input', streamGrant)) as {
+          value: unknown
+        }
+      ).value
     ).toMatchObject({ protocol: 'browser-frames-v1' })
     expect(
       (
@@ -523,7 +606,12 @@ describe('browser lane replies', () => {
 
   test('rejects a screenshot ref with a non-canonical byte length', () => {
     expect(() =>
-      decodeDevReply(reply('dev.browser.screenshot', { ...screenshotRef, byteLength: '12 KB' }))
+      decodeDevReply(
+        reply('dev.browser.screenshot', {
+          ...screenshotRef,
+          byteLength: '12 KB',
+        })
+      )
     ).toThrow('byteLength')
     expect(() =>
       decodeDevReply(reply('dev.browser.screenshot', { ...screenshotRef, sha256: 'zz' }))
@@ -542,5 +630,75 @@ describe('browser lane replies', () => {
         })
       )
     ).toThrow('rolledBack')
+  })
+})
+
+const decodeCapture = (value: unknown) =>
+  devOperationDecoders['dev.browser.capture'].reply(reply('dev.browser.capture', value))
+
+// Send to chat: a capture carries its bytes inline, exactly the screenshot it names, under the
+// chat attachment limit.
+describe('dev.browser.capture', () => {
+  const bytes = 'x'.repeat(30)
+  const capture = {
+    screenshot: { ...screenshotRef, byteLength: '30' },
+    contentBase64: btoa(bytes),
+    mode: 'element',
+    page: {
+      url: 'https://example.test/task',
+      title: 'Task',
+      width: 1280,
+      height: 720,
+      scrollX: 0,
+      scrollY: 40,
+      deviceScaleFactor: 2,
+    },
+    clip: { x: 10, y: 50, width: 100, height: 40 },
+    scale: 2,
+    element: {
+      selector: '#save',
+      tag: 'button',
+      role: 'button',
+      name: 'Save',
+      html: '<button id="save">Save</button>',
+      text: 'Save',
+      box: { x: 18, y: 18, width: 84, height: 24 },
+      styles: { color: 'rgb(0, 0, 0)' },
+    },
+    observedAt: now,
+  }
+
+  test('is a browser read on the lane, with a bounded byte budget', () => {
+    expect(devOperationDefinitions['dev.browser.capture']).toMatchObject({
+      capabilities: ['dev.browser.read'],
+      resource: { kind: 'browser_lane', idField: 'browserLaneId' },
+    })
+    const body = {
+      browserLaneId: laneId,
+      expectedGeneration: 3,
+      targetId: 't',
+      mode: 'viewport',
+    }
+    expect(() => devOperationDecoders['dev.browser.capture'].request(body)).not.toThrow()
+    for (const bad of [
+      { ...body, mode: 'window' },
+      { ...body, maxBytes: 131_073 },
+      { ...body, maxBytes: 10 },
+    ])
+      expect(() => devOperationDecoders['dev.browser.capture'].request(bad)).toThrow()
+  })
+
+  test('a reply decodes only when its bytes are the screenshot it names', () => {
+    expect(() => decodeCapture(capture)).not.toThrow()
+    const { element: _element, ...withoutElement } = capture
+    expect(() => decodeCapture({ ...withoutElement, mode: 'viewport' })).not.toThrow()
+    for (const bad of [
+      { ...capture, screenshot: { ...screenshotRef, byteLength: '31' } },
+      { ...capture, contentBase64: 'not base64!' },
+      { ...capture, element: { ...capture.element, cookie: 'x' } },
+      { ...capture, page: { ...capture.page, deviceScaleFactor: 100 } },
+      { ...capture, extra: true },
+    ])
+      expect(() => decodeCapture(bad)).toThrow()
   })
 })

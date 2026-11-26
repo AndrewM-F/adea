@@ -60,6 +60,12 @@ export const BASELINED_ORIGINS = [
     files: ['apps/desktop/shell/src/dev-runtime/harness/update.ts'],
   },
   {
+    origin: 'https://storage.googleapis.com',
+    reason:
+      "Chrome for Testing's store the shell process downloads the sha256-pinned headless shell from on first use, when the machine has no Chromium of its own (never the webview)",
+    files: ['apps/desktop/shell/src/dev-runtime/browser/headless-shell-pin.json'],
+  },
+  {
     origin: 'https://api.github.com',
     reason: 'the release feed the desktop update check polls (shell process, never the webview)',
   },

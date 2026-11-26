@@ -38,8 +38,24 @@ const ACP_PROTOCOL_VERSION = '1'
  * degrades explicitly.
  */
 const ACP_REQUIRED_CAPABILITIES: readonly string[] = ['session']
+/**
+ * The harness takes image content with a prompt (ACP `promptCapabilities.image`). Without it a
+ * message with images is refused before delivery, never sent with its images dropped.
+ */
+export const ACP_PROMPT_IMAGE = 'prompt.image'
 /** Optional capability names the adapter understands but never requires. */
-const ACP_OPTIONAL_CAPABILITIES: readonly string[] = ['history', 'models', 'tools']
+const ACP_OPTIONAL_CAPABILITIES: readonly string[] = [
+  'history',
+  'models',
+  'tools',
+  ACP_PROMPT_IMAGE,
+]
+
+/** One image handed with a prompt: inert raster bytes the harness declared it takes. */
+type AcpPromptImage = Readonly<{
+  mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
+  contentBase64: string
+}>
 
 type AcpHandshake = Readonly<{
   protocolVersion: string
@@ -136,6 +152,8 @@ export type AcpLaneDriver = Readonly<{
     processIdentity: string
     harnessRunId: string
     prompt: string
+    /** Sent only to a connection that negotiated `prompt.image`. */
+    images?: readonly AcpPromptImage[]
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult>
   /**
@@ -219,6 +237,8 @@ export type AcpLane = Readonly<{
     runtimeSessionId: string
     harnessRunId: string
     prompt: string
+    /** Sent only to a connection that negotiated `prompt.image`. */
+    images?: readonly AcpPromptImage[]
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult>
   /**
@@ -491,6 +511,8 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     runtimeSessionId: string
     harnessRunId: string
     prompt: string
+    /** Sent only to a connection that negotiated `prompt.image`. */
+    images?: readonly AcpPromptImage[]
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult> {
     const record = load().find((entry) => entry.id === deliverInput.acpConnectionId)
@@ -529,6 +551,14 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
         message: `ACP driver ${input.driver.driverId} does not implement structured prompt delivery`,
       }
     }
+    const images = deliverInput.images ?? []
+    if (images.length > 0 && !record.negotiatedCapabilities.includes(ACP_PROMPT_IMAGE)) {
+      return {
+        ok: false,
+        code: 'capability_unavailable',
+        message: 'this harness did not declare that it takes images with a prompt',
+      }
+    }
     try {
       if (deliverInput.signal?.aborted)
         return {
@@ -542,6 +572,14 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
         processIdentity: record.processIdentity ?? record.id,
         harnessRunId: deliverInput.harnessRunId,
         prompt: deliverInput.prompt,
+        ...(images.length > 0
+          ? {
+              images: images.map((image) => ({
+                mediaType: image.mediaType,
+                contentBase64: image.contentBase64,
+              })),
+            }
+          : {}),
         ...(deliverInput.signal ? { signal: deliverInput.signal } : {}),
       })
       input.audit?.append(

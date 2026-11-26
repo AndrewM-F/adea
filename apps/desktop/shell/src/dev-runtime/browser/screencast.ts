@@ -2,13 +2,16 @@
 // the newest complete frame — never an incremental backlog — and the input
 // path is fenced by lane generation and viewport sequence with a hard rate
 // cap. Frame budget defaults come from the Dev Runtime spec's consolidated
-// limits (15 FPS default/30 max, 4096×4096, 8 MiB/frame, 240 inputs/s); the
+// limits (30 FPS default/60 max, 4096×4096, 8 MiB/frame, 240 inputs/s); the
 // newest-frame-under-backpressure shape follows Buzz's bounded
 // publication/subscription lesson (Apache-2.0, revision
 // eed74bde2f4797714335ac10c56c0b0244c1def4) and Orca's frame pacer (MIT,
 // revision 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7), with Adea's
 // generation/sequence authorization added on top.
-import { BROWSER_VIDEO_FRAME_BYTES_MAX } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  BROWSER_VIDEO_FRAME_BYTES_MAX,
+  type BrowserVideoPage,
+} from '../../../../../../packages/types/src/dev-runtime'
 
 export type ScreencastFrame = Readonly<{
   sequence: string
@@ -18,10 +21,12 @@ export type ScreencastFrame = Readonly<{
   height: number
   keyframe: boolean
   bytes: Uint8Array
+  /** Browser frames: the page's scroll state when Chrome drew the frame. */
+  page?: BrowserVideoPage
 }>
 
 export type ScreencastBudget = Readonly<{
-  /** Frames per second ceiling; the spec default is 15, hard limit 30. */
+  /** Frames per second ceiling; the spec default is 30, hard limit 60. */
   maxFps: number
   maxFrameBytes: number
   maxWidth: number
@@ -30,13 +35,30 @@ export type ScreencastBudget = Readonly<{
   maxInputPerSecond: number
 }>
 
+/** The hard frame-rate ceiling (spec). */
+export const SCREENCAST_FPS_MAX = 60
+
+/**
+ * A frame of at most this many device pixels may stream at the 60 FPS ceiling; larger frames keep
+ * the 30 FPS default. About a phone preset at 2x (390x844 CSS is 1.32M) or a 1265x1265 frame: past
+ * it a 60 FPS JPEG stream costs more to encode, relay and decode than the smoother motion is worth.
+ */
+const SCREENCAST_SMALL_FRAME_PIXELS = 1_600_000
+
 export const SCREENCAST_BUDGET_DEFAULTS: ScreencastBudget = Object.freeze({
-  maxFps: 15,
+  maxFps: 30,
   maxFrameBytes: BROWSER_VIDEO_FRAME_BYTES_MAX,
   maxWidth: 4096,
   maxHeight: 4096,
   maxInputPerSecond: 240,
 })
+
+/** The frame-rate ceiling for frames of this device-pixel size. */
+export function screencastFpsFor(frameWidth: number, frameHeight: number): number {
+  return frameWidth * frameHeight <= SCREENCAST_SMALL_FRAME_PIXELS
+    ? SCREENCAST_FPS_MAX
+    : SCREENCAST_BUDGET_DEFAULTS.maxFps
+}
 
 export type ScreencastInputEvent = Readonly<{
   sequence: string
@@ -62,9 +84,13 @@ export function createLaneScreencast(
     onFrame?: (frame: ScreencastFrame) => void
   }> = {}
 ) {
-  const budget: ScreencastBudget = { ...SCREENCAST_BUDGET_DEFAULTS, ...options.budget }
-  if (budget.maxFps > 30) throw new Error('screencast FPS ceiling is 30')
-  const minFrameIntervalMs = 1000 / budget.maxFps
+  const budget: ScreencastBudget = {
+    ...SCREENCAST_BUDGET_DEFAULTS,
+    ...options.budget,
+  }
+  if (budget.maxFps > SCREENCAST_FPS_MAX)
+    throw new Error(`screencast FPS ceiling is ${SCREENCAST_FPS_MAX}`)
+  let minFrameIntervalMs = 1000 / budget.maxFps
 
   let inFlight = false
   let newest: ScreencastFrame | undefined
@@ -111,6 +137,12 @@ export function createLaneScreencast(
 
     get isClosed(): boolean {
       return closed
+    },
+
+    /** Retunes the frame-rate ceiling (a resized lane), within the spec's hard limit. */
+    setMaxFps(maxFps: number): void {
+      if (!Number.isFinite(maxFps) || maxFps <= 0) return
+      minFrameIntervalMs = 1000 / Math.min(SCREENCAST_FPS_MAX, maxFps)
     },
 
     /**
@@ -183,3 +215,101 @@ export function createLaneScreencast(
 }
 
 export type LaneScreencast = ReturnType<typeof createLaneScreencast>
+
+/**
+ * A JPEG's pixel size from its start-of-frame header, or undefined when the bytes are not a
+ * baseline or progressive JPEG. Reads only the marker headers, never the image data.
+ */
+export function jpegPixelSize(
+  bytes: Uint8Array
+): Readonly<{ width: number; height: number }> | undefined {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined
+  let at = 2
+  while (at + 9 <= bytes.length) {
+    if (bytes[at] !== 0xff) return undefined
+    const marker = bytes[at + 1]!
+    // Fill bytes and markers without a length.
+    if (marker === 0xff) {
+      at += 1
+      continue
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      at += 2
+      continue
+    }
+    const length = (bytes[at + 2]! << 8) | bytes[at + 3]!
+    if (length < 2) return undefined
+    // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC).
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = (bytes[at + 5]! << 8) | bytes[at + 6]!
+      const width = (bytes[at + 7]! << 8) | bytes[at + 8]!
+      return width > 0 && height > 0 ? { width, height } : undefined
+    }
+    at += 2 + length
+  }
+  return undefined
+}
+
+/** How far a frame's pixel aspect may drift from its CSS size's before it is held back. */
+const FRAME_ASPECT_TOLERANCE = 0.02
+
+/**
+ * Whether a screencast frame's pixels show the CSS area its metadata names. While Chrome resizes
+ * its surface it can send a frame or two from the old surface (1280x626 pixels for a 640x400 CSS
+ * viewport, measured): drawn as that viewport it would stretch the page and every click on it
+ * would land off target, so such a frame is acked and not shown. Pixels Chrome only scaled down
+ * to the screencast bounds keep the aspect and pass. One pixel of rounding on either side is
+ * allowed for small frames.
+ */
+export function frameAspectMatches(
+  pixels: Readonly<{ width: number; height: number }>,
+  css: Readonly<{ width: number; height: number }>
+): boolean {
+  if (pixels.width <= 0 || pixels.height <= 0 || css.width <= 0 || css.height <= 0) return false
+  const scale = pixels.width / css.width
+  const expectedHeight = css.height * scale
+  return (
+    Math.abs(pixels.height - expectedHeight) <=
+    Math.max(1.5, expectedHeight * FRAME_ASPECT_TOLERANCE)
+  )
+}
+
+/**
+ * The widest or tallest a window can be held at its minimum beyond the page it shows, in CSS px.
+ * Chrome keeps a window at least about 500 px wide; a page narrower than that (a phone) sits in
+ * the top-left of a larger surface.
+ */
+const SURFACE_MINIMUM = 640
+
+/**
+ * The CSS size of the surface a frame shows, when it is larger than the page: a window held at
+ * its minimum size around a narrow (or short) emulated page, which Chrome on macOS screencasts
+ * whole. The page is the surface's top-left `page.width` x `page.height`. Undefined when the
+ * frame shows the page itself, or a shape no window minimum explains (a frame mid-resize).
+ * `named` is the size the frame's metadata gives, which may be the page's or the surface's.
+ */
+export function pageSurface(
+  pixels: Readonly<{ width: number; height: number }> | undefined,
+  named: Readonly<{ width: number; height: number }>,
+  page: Readonly<{ width: number; height: number }>
+): Readonly<{ width: number; height: number }> | undefined {
+  if (!pixels || pixels.width <= 0 || pixels.height <= 0 || page.width <= 0 || page.height <= 0)
+    return undefined
+  const explains = (surface: Readonly<{ width: number; height: number }>) =>
+    surface.width >= page.width &&
+    surface.height >= page.height &&
+    (surface.width > page.width || surface.height > page.height) &&
+    surface.width <= Math.max(page.width, SURFACE_MINIMUM) &&
+    surface.height <= Math.max(page.height, SURFACE_MINIMUM) &&
+    frameAspectMatches(pixels, surface)
+  if (explains(named)) return { width: named.width, height: named.height }
+  if (frameAspectMatches(pixels, page)) return undefined
+  const aspect = pixels.width / pixels.height
+  const wider = {
+    width: Math.round(page.height * aspect),
+    height: page.height,
+  }
+  if (explains(wider)) return wider
+  const taller = { width: page.width, height: Math.round(page.width / aspect) }
+  return explains(taller) ? taller : undefined
+}

@@ -1,8 +1,11 @@
 /*
  * The browser pane's live page (ADR 0006: the pane is a view onto a lane). The lane's screencast
  * (`dev.browser.attach`, browser-frames-v1 video frames) is drawn on a canvas, and the person's
- * clicks, wheel scrolls and keys go back to the lane over its input stream (`dev.browser.input`).
- * The lane's viewport follows the pane's size, so the page is laid out for the space it has.
+ * pointer, wheel and keys go back to the lane over its input stream (`dev.browser.input`), in
+ * batches of one display frame. A wheel scrolls the drawn page at once, ahead of the lane's own
+ * frame (browser-scroll-prediction.ts). The page agent's messages mirror the page's cursor and
+ * draw the popups a headless page cannot show. The lane's viewport follows the pane's size, so
+ * the page is laid out for the space it has.
  */
 import type { BrowserInspection, BrowserLane } from '@adea-ai/types/dev-runtime'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
@@ -10,16 +13,24 @@ import { type JSX } from '@solidjs/web'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevStreamTransport } from '../platform'
+import { createFrameDecoder } from './browser-frame-decoder'
+import { createInputCoalescer, type PaneInputEvent } from './browser-input-coalescer'
+import { createLatencyTracker, type StreamStats } from './browser-latency'
+import { BrowserPagePopup, pagePopupFrom, type PagePopup } from './browser-page-popup'
+import { createScrollPredictor, type ScrollOffset } from './browser-scroll-prediction'
 import {
   connectBrowserViewportStream,
-  frameImageType,
   type BrowserViewportAttach,
   type BrowserViewportStream,
+  type VideoFrame,
+  type ViewportControl,
   type ViewportState,
 } from './browser-viewport-stream'
 import {
   deviceScaleFor,
   drawnRect,
+  framePixelsMatch,
+  pageCrop,
   pagePointAt,
   paneBoxFor,
   viewportFor,
@@ -30,30 +41,20 @@ import {
 
 export type { BrowserViewportAttach } from './browser-viewport-stream'
 
-/** Keys the lane presses by name; anything else that is one character is typed as text. */
-const NAMED_KEYS = new Set([
-  'Enter',
-  'Tab',
-  'Backspace',
-  'Delete',
-  'Escape',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-])
-
 const RESIZE_SETTLE_MS = 200
+/** How often the stream readout refreshes while the page is live. */
+const STATS_INTERVAL_MS = 500
+/** A paste whose clipboard event never came is read from the clipboard API after this long. */
+const PASTE_FALLBACK_MS = 80
 
 const pixelRatio = () =>
   deviceScaleFor(typeof window === 'undefined' ? undefined : window.devicePixelRatio)
 
 /** The pane's box as the lane's viewport, at this display's pixel ratio. */
-const paneViewport = (box: Size) => ({ ...viewportFor(box), deviceScaleFactor: pixelRatio() })
+const paneViewport = (box: Size) => ({
+  ...viewportFor(box),
+  deviceScaleFactor: pixelRatio(),
+})
 
 /** Calls `onChange` whenever the display's pixel ratio changes; returns the unsubscribe. */
 function watchPixelRatio(onChange: () => void): () => void {
@@ -72,16 +73,81 @@ function watchPixelRatio(onChange: () => void): () => void {
   return () => query?.removeEventListener('change', changed)
 }
 
-const clampDelta = (value: number) => Math.max(-4096, Math.min(4096, Math.round(value)))
-
-const requestFrame = (callback: () => void): number =>
-  typeof requestAnimationFrame === 'function'
-    ? requestAnimationFrame(callback)
-    : (setTimeout(callback, 16) as unknown as number)
-const cancelFrame = (handle: number): void => {
-  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle)
-  else clearTimeout(handle)
+const requestFrame = (callback: () => void): (() => void) => {
+  if (typeof requestAnimationFrame === 'function') {
+    const handle = requestAnimationFrame(callback)
+    return () => cancelAnimationFrame(handle)
+  }
+  const handle = setTimeout(callback, 16)
+  return () => clearTimeout(handle)
 }
+
+const isMac = () =>
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '')
+
+/** A DOM event's modifiers as CDP bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
+function modifiersOf(event: MouseEvent | KeyboardEvent | WheelEvent): number {
+  return (
+    (event.altKey ? 1 : 0) |
+    (event.ctrlKey ? 2 : 0) |
+    (event.metaKey ? 4 : 0) |
+    (event.shiftKey ? 8 : 0)
+  )
+}
+
+/**
+ * Whether a key goes to the page. Keys without the platform's command modifier always do; with
+ * it only editing shortcuts do (select all, copy, cut, undo, redo, line and document moves), so
+ * ADEA's own shortcuts (close, reload, the command bar) keep working while the page has focus.
+ * Paste is not sent as a key: the pane's clipboard text is typed in instead.
+ */
+export function pageTakesKey(
+  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>,
+  mac: boolean
+): boolean {
+  if (event.key === 'Dead' || event.key === 'Process' || event.key === 'Unidentified') return false
+  const primary = mac ? event.metaKey : event.ctrlKey
+  if (!primary) return !(mac ? false : event.metaKey)
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+  return [
+    'a',
+    'c',
+    'x',
+    'z',
+    'y',
+    'ArrowLeft',
+    'ArrowRight',
+    'ArrowUp',
+    'ArrowDown',
+    'Backspace',
+    'Delete',
+    'Home',
+    'End',
+  ].includes(key)
+}
+
+/** The windows virtual key code the lane's key event carries, for keys Chrome cannot infer. */
+function keyCodeOf(event: KeyboardEvent): number {
+  const legacy = (event as KeyboardEvent & { keyCode?: number }).keyCode
+  return typeof legacy === 'number' && legacy > 0 && legacy < 256 ? legacy : 0
+}
+
+/** The install progress a first-use browser download reports. */
+type InstallState = Readonly<{ phase: string; percent: number }>
+
+/** What the pane says while the lane's browser is downloaded on first use. */
+export function installLabel(install: InstallState | undefined): string | undefined {
+  if (!install) return undefined
+  if (install.phase === 'downloading') return `Downloading the browser… ${install.percent}%`
+  if (install.phase === 'verifying') return 'Checking the browser…'
+  if (install.phase === 'unpacking') return 'Unpacking the browser…'
+  return undefined
+}
+
+/** The mouse buttons held, as the lane's three bits (left, right, middle). */
+const mouseButtons = (event: MouseEvent) => event.buttons & 7
+/** A wheel delta within the lane's bound. */
+const clampWheel = (value: number) => Math.max(-10_000, Math.min(10_000, value))
 
 export function BrowserViewport(props: {
   lane: BrowserLane
@@ -92,8 +158,12 @@ export function BrowserViewport(props: {
    * sharp; off while a responsive preset owns the size.
    */
   fitViewport?: (
-    size: Readonly<{ width: number; height: number; deviceScaleFactor: number }>
-  ) => void
+    size: Readonly<{
+      width: number
+      height: number
+      deviceScaleFactor: number
+    }>
+  ) => void | Promise<boolean>
   /** Free size owns the page's size: it is centred instead of filling the pane. */
   responsive?: boolean
   /** Free size's display zoom: a scale draws the page at that size, 'fit' fits it in the pane. */
@@ -104,6 +174,10 @@ export function BrowserViewport(props: {
   blank?: () => JSX.Element
   /** Each change refits the page to the pane's size, even when the pane did not resize. */
   refitKey?: number
+  /** The stream readout (input-to-frame latency, frame rate), refreshed while the page is live. */
+  onStats?: (stats: StreamStats) => void
+  /** The page moved to another address on its own (a link, a form, script, history). */
+  onLocation?: (url: string) => void
   /**
    * The element picker, while it is on: hovering the page outlines the element under the
    * pointer, a click picks it instead of clicking the page, and Escape stops.
@@ -126,42 +200,144 @@ export function BrowserViewport(props: {
   })
   // Bumped by Reconnect: the effect below attaches fresh streams.
   const [attempt, setAttempt] = createSignal(0)
+  const [install, setInstall] = createSignal<InstallState>()
+  const [popup, setPopup] = createSignal<PagePopup>()
   let stream: BrowserViewportStream | undefined
 
-  // Wheel input is summed and sent once per animation frame: a trackpad fires
-  // 60–120 wheel events a second, each of which was its own input message.
-  // Any other input sends the pending scroll first, so the lane sees the
-  // person's inputs in the order they made them.
-  let wheelX = 0
-  let wheelY = 0
-  let wheelFrame: number | undefined
-  const flushWheel = () => {
-    if (wheelFrame !== undefined) cancelFrame(wheelFrame)
-    wheelFrame = undefined
-    const dx = clampDelta(wheelX)
-    const dy = clampDelta(wheelY)
-    const at = wheelAt
-    wheelX = 0
-    wheelY = 0
-    wheelAt = undefined
-    if (dx !== 0 || dy !== 0) stream?.send({ kind: 'scroll', dx, dy, ...at })
-  }
-  // The page scrolls whatever is under the pointer, so the wheel carries where it is.
-  let wheelAt: Readonly<{ x: number; y: number }> | undefined
-  const queueWheel = (deltaX: number, deltaY: number, at: typeof wheelAt) => {
-    wheelX += deltaX
-    wheelY += deltaY
-    if (at) wheelAt = at
-    if (wheelFrame === undefined) wheelFrame = requestFrame(flushWheel)
-  }
-  onCleanup(() => {
-    if (wheelFrame !== undefined) cancelFrame(wheelFrame)
-    wheelFrame = undefined
+  // ── Input ────────────────────────────────────────────────────────────────────
+  // Moves and wheels are coalesced per display frame; presses, keys and text go out at once and
+  // in order (browser-input-coalescer.ts). Nothing waits on the lane's reply.
+  const predictor = createScrollPredictor()
+  const latency = createLatencyTracker()
+  /** Whether a wheel over the pointer scrolls the document (the page agent says so). */
+  let scrollsDocument = true
+  let background: string | undefined
+  const coalescer = createInputCoalescer({
+    schedule: requestFrame,
+    send: (batch) => {
+      stream?.send(batch as unknown as Record<string, unknown>)
+      let wheelX = 0
+      let wheelY = 0
+      let changes = false
+      for (const event of batch.events) {
+        if (event.t === 'wheel') {
+          wheelX += event.dx
+          wheelY += event.dy
+          if (!event.m) changes = true
+        } else if (event.t !== 'move') changes = true
+      }
+      if (changes) latency.sent(batch.seq, performance.now())
+      if ((wheelX !== 0 || wheelY !== 0) && scrollsDocument) {
+        predictor.sent(batch.seq, { x: wheelX, y: wheelY })
+        // The page moves now, a round trip before the lane's frame shows it.
+        paint(predictor.shift(pageViewport()))
+      }
+    },
   })
+  onCleanup(() => coalescer.dispose())
+  const push = (event: PaneInputEvent) => {
+    if (stream) coalescer.push(event)
+  }
 
-  const send = (value: Record<string, unknown>) => {
-    if (wheelFrame !== undefined) flushWheel()
-    stream?.send(value)
+  // ── Drawing ──────────────────────────────────────────────────────────────────
+  const decoder = createFrameDecoder()
+  onCleanup(() => decoder.dispose())
+  let lastBitmap: ImageBitmap | undefined
+  let lastPage: VideoFrame['page']
+  onCleanup(() => {
+    lastBitmap?.close()
+    lastBitmap = undefined
+  })
+  /** The lane's CSS viewport as the last frame reported it. */
+  const pageViewport = () => frameSize() ?? { width: 0, height: 0 }
+  /**
+   * Draws the last frame shifted by `shift` (CSS pixels): early scroll moves the content up for
+   * a downward wheel. The strip it uncovers takes the page's background, or keeps what was there.
+   */
+  const paint = (shift: ScrollOffset) => {
+    const bitmap = lastBitmap
+    const size = frameSize()
+    const context = canvas?.getContext('2d')
+    if (!bitmap || !size || !context || !canvas) return
+    const toPixels = (size.width > 0 ? bitmap.width / size.width : 1) * (lastPage?.scale ?? 1)
+    const dx = Math.round(shift.x * toPixels)
+    const dy = Math.round(shift.y * toPixels)
+    if ((dx !== 0 || dy !== 0) && background) {
+      context.fillStyle = background
+      if (dy > 0) context.fillRect(0, canvas.height - dy, canvas.width, dy)
+      if (dy < 0) context.fillRect(0, 0, canvas.width, -dy)
+      if (dx > 0) context.fillRect(canvas.width - dx, 0, dx, canvas.height)
+      if (dx < 0) context.fillRect(0, 0, -dx, canvas.height)
+    }
+    context.drawImage(bitmap, -dx, -dy)
+  }
+
+  // ── Clipboard ────────────────────────────────────────────────────────────────
+  let nextCopyId = 1
+  const copies = new Map<number, (text: string) => void>()
+  /** Asks the lane for its selection and puts it on the clipboard when it answers. */
+  const copyFromPage = (cut: boolean) => {
+    const id = nextCopyId++
+    const text = new Promise<string>((resolve) => {
+      copies.set(id, resolve)
+      setTimeout(() => {
+        if (copies.delete(id)) resolve('')
+      }, 2000)
+    })
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+    // Safari writes the clipboard only inside the key's own handler: hand it a promise now.
+    if (
+      clipboard &&
+      typeof ClipboardItem !== 'undefined' &&
+      typeof clipboard.write === 'function'
+    ) {
+      const blob = text.then((value) =>
+        value ? new Blob([value], { type: 'text/plain' }) : Promise.reject(new Error('empty'))
+      )
+      void clipboard.write([new ClipboardItem({ 'text/plain': blob })]).catch(() => undefined)
+    } else
+      void text.then((value) => {
+        if (value) void clipboard?.writeText(value).catch(() => undefined)
+      })
+    push({ t: 'copy', id, cut })
+  }
+  let pastePending: ReturnType<typeof setTimeout> | undefined
+  const pasteText = (text: string) => {
+    if (text) push({ t: 'text', text: text.slice(0, 4096) })
+  }
+
+  const onControl = (message: ViewportControl) => {
+    switch (message.kind) {
+      case 'pointer':
+        scrollsDocument = message.scrollsDocument !== false
+        if (canvas && typeof message.cursor === 'string')
+          canvas.style.setProperty('--page-cursor', message.cursor)
+        return
+      case 'page':
+        background = typeof message.background === 'string' ? message.background : undefined
+        return
+      case 'popup':
+        setPopup(pagePopupFrom(message))
+        return
+      case 'clipboard': {
+        const resolve = typeof message.id === 'number' ? copies.get(message.id) : undefined
+        if (!resolve) return
+        copies.delete(message.id as number)
+        resolve(typeof message.text === 'string' ? message.text : '')
+        return
+      }
+      case 'location':
+        if (typeof message.url === 'string') props.onLocation?.(message.url)
+        return
+      case 'install':
+        setInstall({
+          phase: typeof message.phase === 'string' ? message.phase : 'downloading',
+          percent: typeof message.percent === 'number' ? message.percent : 0,
+        })
+        return
+      default:
+        return
+    }
   }
 
   createEffect(
@@ -178,35 +354,78 @@ export function BrowserViewport(props: {
         return
       }
       setState('connecting')
+      setInstall(undefined)
+      setPopup(undefined)
+      predictor.reset()
+      latency.reset()
       let disposed = false
       const current = connectBrowserViewportStream({
         laneId,
         generation,
         streams,
         attach,
-        setState,
+        setState: (next) => {
+          if (next === 'live') setInstall(undefined)
+          setState(next)
+        },
+        onControl,
         draw: async (frame) => {
           if (disposed || !canvas) return false
-          const type = frameImageType(frame.bytes)
-          const bitmap = await createImageBitmap(
-            new Blob([frame.bytes as BlobPart], type ? { type } : undefined)
-          )
-          if (disposed) {
+          let bitmap = await decoder.decode(frame.bytes)
+          if (disposed || !canvas) {
+            bitmap.close()
+            return false
+          }
+          // A phone-sized page arrives in the corner of a larger surface: only the page is drawn.
+          const crop = pageCrop(bitmap, frame, {
+            width: frame.page?.surfaceWidth,
+            height: frame.page?.surfaceHeight,
+          })
+          if (crop) {
+            const whole = bitmap
+            bitmap = await createImageBitmap(whole, crop.left, crop.top, crop.width, crop.height)
+            whole.close()
+            if (disposed || !canvas) {
+              bitmap.close()
+              return false
+            }
+          }
+          if (
+            !framePixelsMatch(bitmap, {
+              width: frame.width,
+              height: frame.height,
+            })
+          ) {
             bitmap.close()
             return false
           }
           if (canvas.width !== bitmap.width) canvas.width = bitmap.width
           if (canvas.height !== bitmap.height) canvas.height = bitmap.height
-          canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
-          bitmap.close()
+          lastBitmap?.close()
+          lastBitmap = bitmap
+          lastPage = frame.page
           setFrameSize({ width: frame.width, height: frame.height })
+          // Drawn ahead by whatever wheel the frame does not show yet, so the real frame takes
+          // over where the early scroll already was.
+          paint(
+            predictor.frame(frame.page, {
+              width: frame.width,
+              height: frame.height,
+            })
+          )
+          latency.frame(frame.page?.inputSequence, performance.now())
           return true
         },
       })
       stream = current
+      const stats = setInterval(
+        () => props.onStats?.(latency.stats(performance.now())),
+        STATS_INTERVAL_MS
+      )
 
       return () => {
         disposed = true
+        clearInterval(stats)
         if (stream === current) stream = undefined
         current.dispose()
       }
@@ -230,7 +449,11 @@ export function BrowserViewport(props: {
           const key = `${size.width}x${size.height}@${size.deviceScaleFactor}`
           if (key === last) return
           last = key
-          fit(size)
+          // A fit the lane did not take (refused, or skipped) is sent again on the next change,
+          // even to the same size.
+          void Promise.resolve(fit(size)).then((taken) => {
+            if (taken === false && last === key) last = ''
+          })
         }, RESIZE_SETTLE_MS)
       }
       const observer = new ResizeObserver(refit)
@@ -304,7 +527,12 @@ export function BrowserViewport(props: {
     if (!bounds || !size || !drawn || !frameBox) return undefined
     const box = frameBox.getBoundingClientRect()
     const pane = paneBoxFor(
-      { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height },
+      {
+        left: bounds.x,
+        top: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+      },
       drawn,
       size,
       { x: box.left, y: box.top }
@@ -317,13 +545,13 @@ export function BrowserViewport(props: {
     }
   }
 
-  /** Where the page is drawn in the pane: free size letterboxes it, full size fills the pane. */
+  /** Where the page is drawn in the pane, at its own aspect: free size centres it, full size pins it. */
   const drawnPage = (): Rect | undefined => {
     const size = frameSize()
     if (!canvas || !size) return undefined
     const rect = canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return undefined
-    return drawnRect(rect, size, props.responsive ? 'contain' : 'fill')
+    return drawnRect(rect, size, props.responsive ? 'contain' : 'start')
   }
 
   /** Pane pixels to page CSS pixels: the frame is drawn scaled to fit the pane. */
@@ -332,6 +560,118 @@ export function BrowserViewport(props: {
     const drawn = drawnPage()
     if (!size || !drawn) return undefined
     return pagePointAt({ x: event.clientX, y: event.clientY }, drawn, size)
+  }
+
+  /** Like `pagePoint`, but a drag that leaves the page keeps its nearest edge point. */
+  const pagePointClamped = (event: MouseEvent) => {
+    const size = frameSize()
+    const drawn = drawnPage()
+    if (!size || !drawn) return undefined
+    const x = Math.min(drawn.left + drawn.width - 0.5, Math.max(drawn.left, event.clientX))
+    const y = Math.min(drawn.top + drawn.height - 0.5, Math.max(drawn.top, event.clientY))
+    return pagePointAt({ x, y }, drawn, size)
+  }
+
+  /** The open popup's control in client pixels, for the popover to sit under. */
+  const popupAnchor = () => {
+    const open = popup()
+    const size = frameSize()
+    const drawn = drawnPage()
+    if (!open || !size || !drawn) return undefined
+    const box = paneBoxFor(
+      {
+        left: open.rect.x,
+        top: open.rect.y,
+        width: open.rect.width,
+        height: open.rect.height,
+      },
+      drawn,
+      size,
+      { x: 0, y: 0 }
+    )
+    return { x: box.left, y: box.top, width: box.width, height: box.height }
+  }
+  /** The same box inside the viewport element, which the select's trigger is placed in. */
+  const popupAnchorInViewport = () => {
+    const box = popupAnchor()
+    const origin = frameBox?.getBoundingClientRect()
+    if (!box || !origin) return undefined
+    return {
+      x: box.x - origin.left,
+      y: box.y - origin.top,
+      width: box.width,
+      height: box.height,
+    }
+  }
+
+  // ── Pointer ──────────────────────────────────────────────────────────────────
+  // A press is followed to its release even outside the canvas, so a drag that leaves the page
+  // (selecting text, moving a slider) still ends there.
+  let pressed = 0
+  const onDragMove = (event: MouseEvent) => {
+    const point = pagePointClamped(event)
+    if (point)
+      push({
+        t: 'move',
+        ...point,
+        b: mouseButtons(event),
+        m: modifiersOf(event),
+      })
+  }
+  const onDragUp = (event: MouseEvent) => {
+    release(event)
+  }
+  const stopDragging = () => {
+    window.removeEventListener('mousemove', onDragMove, true)
+    window.removeEventListener('mouseup', onDragUp, true)
+  }
+  onCleanup(stopDragging)
+  const release = (event: MouseEvent) => {
+    if (pressed === 0) return
+    const point = pagePointClamped(event)
+    const button = Math.min(2, Math.max(0, event.button)) as 0 | 1 | 2
+    pressed &= ~(1 << button)
+    if (point)
+      push({
+        t: 'up',
+        ...point,
+        button,
+        b: mouseButtons(event),
+        n: Math.max(1, event.detail || 1),
+        m: modifiersOf(event),
+      })
+    if (pressed === 0) stopDragging()
+  }
+
+  // ── Keys ─────────────────────────────────────────────────────────────────────
+  // Keys reach the page only while the canvas has focus. Every key sent down is sent up too,
+  // even when focus leaves first, so the page never sees a key stuck down.
+  const held = new Map<string, Readonly<{ key: string; code: string; kc: number }>>()
+  const sendKey = (event: KeyboardEvent, type: 'down' | 'up') => {
+    const text = type === 'down' && event.key.length === 1 ? event.key : undefined
+    push({
+      t: 'key',
+      type,
+      key: event.key,
+      code: event.code,
+      kc: keyCodeOf(event),
+      ...(text ? { text } : {}),
+      m: modifiersOf(event),
+      loc: event.location,
+    })
+  }
+  const releaseHeld = () => {
+    for (const key of held.values())
+      push({
+        t: 'key',
+        type: 'up',
+        key: key.key,
+        code: key.code,
+        kc: key.kc,
+        m: 0,
+        loc: 0,
+      })
+    held.clear()
   }
 
   onCleanup(() => props.canvasRef?.(undefined))
@@ -400,51 +740,123 @@ export function BrowserViewport(props: {
         aria-label="Browser page"
         aria-roledescription="live page"
         hidden={state() !== 'live'}
-        onMouseDown={(event) => event.currentTarget.focus()}
-        onMouseMove={(event) => {
-          if (!props.picker) return
+        onMouseDown={(event) => {
+          event.currentTarget.focus()
+          if (props.picker) return
+          setPopup(undefined)
           const point = pagePoint(event)
           if (!point) return
-          pickerPoint = point
-          inspectHover()
+          event.preventDefault()
+          const button = Math.min(2, Math.max(0, event.button)) as 0 | 1 | 2
+          if (pressed === 0) {
+            window.addEventListener('mousemove', onDragMove, true)
+            window.addEventListener('mouseup', onDragUp, true)
+          }
+          pressed |= 1 << button
+          push({
+            t: 'down',
+            ...point,
+            button,
+            b: mouseButtons(event),
+            n: Math.max(1, event.detail || 1),
+            m: modifiersOf(event),
+          })
+        }}
+        onContextMenu={(event) => {
+          // The page's own context menu handlers get the right button; the pane shows none.
+          if (!props.picker) event.preventDefault()
+        }}
+        onMouseMove={(event) => {
+          const point = pagePoint(event)
+          if (!point) return
+          if (props.picker) {
+            pickerPoint = point
+            inspectHover()
+            return
+          }
+          // A drag is followed by the window listener.
+          if (pressed !== 0) return
+          push({
+            t: 'move',
+            ...point,
+            b: mouseButtons(event),
+            m: modifiersOf(event),
+          })
         }}
         onMouseLeave={() => {
           if (props.picker) setHovered(undefined)
         }}
         onClick={(event) => {
-          const point = pagePoint(event)
           const picker = props.picker
-          if (picker) {
-            // Picking reads the element under the click, never clicks the page.
-            if (!point) return
-            void picker.inspectAt(point).then((inspection) => {
-              if (inspection?.element) picker.onPick(inspection)
-            })
-            return
-          }
-          if (point) send({ kind: 'click', ...point })
+          if (!picker) return
+          // Picking reads the element under the click, never clicks the page.
+          const point = pagePoint(event)
+          if (!point) return
+          void picker.inspectAt(point).then((inspection) => {
+            if (inspection?.element) picker.onPick(inspection)
+          })
         }}
         onWheel={(event) => {
           event.preventDefault()
-          const drawn = drawnPage()
+          if (props.picker) return
+          const point = pagePoint(event)
+          if (!point) return
           const delta = wheelDelta(
             { x: event.deltaX, y: event.deltaY },
             event.deltaMode,
-            drawn,
+            drawnPage(),
             frameSize()
           )
-          queueWheel(delta.x, delta.y, pagePoint(event))
+          push({
+            t: 'wheel',
+            ...point,
+            dx: clampWheel(delta.x),
+            dy: clampWheel(delta.y),
+            m: modifiersOf(event),
+          })
         }}
         onKeyDown={(event) => {
-          if (event.metaKey || event.ctrlKey || event.altKey) return
-          if (NAMED_KEYS.has(event.key)) {
-            event.preventDefault()
-            send({ kind: 'key', key: event.key })
-          } else if (event.key.length === 1) {
-            event.preventDefault()
-            send({ kind: 'type', text: event.key })
+          if (props.picker || event.isComposing) return
+          const mac = isMac()
+          const primary = mac ? event.metaKey : event.ctrlKey
+          const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+          if (primary && !event.altKey && key === 'v') {
+            // The pane's clipboard is typed into the page: the clipboard event carries it.
+            clearTimeout(pastePending)
+            pastePending = setTimeout(() => {
+              pastePending = undefined
+              void navigator.clipboard
+                ?.readText()
+                .then(pasteText)
+                .catch(() => undefined)
+            }, PASTE_FALLBACK_MS)
+            return
           }
+          if (!pageTakesKey(event, mac)) return
+          event.preventDefault()
+          if (primary && !event.altKey && (key === 'c' || key === 'x')) copyFromPage(key === 'x')
+          held.set(event.code || event.key, {
+            key: event.key,
+            code: event.code,
+            kc: keyCodeOf(event),
+          })
+          sendKey(event, 'down')
         }}
+        onKeyUp={(event) => {
+          const id = event.code || event.key
+          if (!held.has(id)) return
+          held.delete(id)
+          event.preventDefault()
+          sendKey(event, 'up')
+        }}
+        onPaste={(event) => {
+          if (props.picker) return
+          event.preventDefault()
+          clearTimeout(pastePending)
+          pastePending = undefined
+          pasteText(event.clipboardData?.getData('text/plain') ?? '')
+        }}
+        onBlur={releaseHeld}
       />
       <Show when={props.picker && highlight()}>
         {(box) => (
@@ -463,12 +875,37 @@ export function BrowserViewport(props: {
           </div>
         )}
       </Show>
+      <Show when={popup()} keyed>
+        {(open) => (
+          <BrowserPagePopup
+            popup={open}
+            anchor={popupAnchor}
+            anchorInViewport={popupAnchorInViewport}
+            onChoose={(choice) => push({ t: 'popup', id: open.id, choice })}
+            onClose={() => {
+              setPopup(undefined)
+              canvas?.focus()
+            }}
+          />
+        )}
+      </Show>
       <Show when={state() !== 'live'}>
         <div class="dev-browser__viewport-state" role="status">
           <Show when={state() === 'connecting'}>
-            <span class="dev-terminal-muted">Opening the page…</span>
+            <span class="dev-terminal-muted">{installLabel(install()) ?? 'Opening the page…'}</span>
           </Show>
-          <Show when={state() === 'unavailable'}>
+          <Show when={state() === 'unavailable' && install()?.phase === 'failed'}>
+            <span class="dev-terminal-muted">The browser download failed.</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Retry
+            </Button>
+          </Show>
+          <Show when={state() === 'unavailable' && install()?.phase !== 'failed'}>
             <span class="dev-terminal-muted">The page view is not available on this device.</span>
           </Show>
           <Show when={state() === 'disconnected'}>

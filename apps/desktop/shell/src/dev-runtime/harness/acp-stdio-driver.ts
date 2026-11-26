@@ -17,7 +17,12 @@ import { resolveAcpAdapter } from '../discovery/acp-adapter'
 import { harnessFamilySpec } from '../discovery/families'
 import { interpreterDirs, prependPath } from '../discovery/probe'
 import { defaultPathProbe } from '../discovery/source'
-import { awaitHarnessExit, type AcpLaneDriver, type ResolvedHarnessInstallation } from './acp-lane'
+import {
+  ACP_PROMPT_IMAGE,
+  awaitHarnessExit,
+  type AcpLaneDriver,
+  type ResolvedHarnessInstallation,
+} from './acp-lane'
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
@@ -256,6 +261,10 @@ export function createStdioAcpDriver(
       ])
       if (initialized['error'] || !initialized['result'])
         return fail('the harness did not complete the ACP handshake')
+      // ACP: a harness names the content it takes beyond text in its prompt capabilities.
+      const agentCapabilities = ((initialized['result'] as Json)['agentCapabilities'] ?? {}) as Json
+      const promptCapabilities = (agentCapabilities['promptCapabilities'] ?? {}) as Json
+      const takesImages = promptCapabilities['image'] === true
       const created = await Promise.race([
         request(connection, 'session/new', { cwd: input.cwd, mcpServers: [] }),
         timeout,
@@ -288,7 +297,7 @@ export function createStdioAcpDriver(
         ok: true,
         handshake: {
           protocolVersion: '1',
-          capabilities: ['session', 'models'],
+          capabilities: ['session', 'models', ...(takesImages ? [ACP_PROMPT_IMAGE] : [])],
           sessionOperations: ['session.new', 'session.prompt'],
           history: 'unavailable',
           processIdentity: `pid:${child.pid}`,
@@ -315,7 +324,15 @@ export function createStdioAcpDriver(
         return { ok: false, code: 'invalid_state', message: 'the harness connection is not live' }
       void request(connection, 'session/prompt', {
         sessionId: connection.sessionId,
-        prompt: [{ type: 'text', text: input.prompt }],
+        // Images follow the text, each as ACP image content (base64 data and its MIME type).
+        prompt: [
+          { type: 'text', text: input.prompt },
+          ...(input.images ?? []).map((image) => ({
+            type: 'image',
+            mimeType: image.mediaType,
+            data: image.contentBase64,
+          })),
+        ],
       }).then((response) => {
         const result = (response['result'] ?? {}) as Json
         const error = response['error'] as Json | undefined

@@ -786,7 +786,12 @@ type CleanupPolicy = {
   allowedSteps: CleanupStepKind[]
 }
 
-type PaneLeaf = { kind: 'leaf'; id: string; pane: 'terminal' | 'editor'; resourceId?: string }
+type PaneLeaf = {
+  kind: 'leaf'
+  id: string
+  pane: 'terminal' | 'editor'
+  resourceId?: string
+}
 type PaneSplit = {
   kind: 'split'
   id: string
@@ -894,7 +899,12 @@ type MutationPlan = {
   scope: Scope
   resource: { kind: string; id: string; generation: number }
   factVersions: Record<string, string>
-  steps: Array<{ id: string; kind: string; targetId: string; dependsOn: string[] }>
+  steps: Array<{
+    id: string
+    kind: string
+    targetId: string
+    dependsOn: string[]
+  }>
   blockers: CleanupBlocker[]
   requiredApprovalIds: string[]
   digest: string
@@ -938,8 +948,16 @@ type FileReadResult = {
   eol: 'lf' | 'crlf' | 'mixed' | 'none'
   encoding: 'utf8' | 'binary'
 }
-type FileWriteResult = { entry: FileEntry; previousIdentity: FileIdentity; atomic: true }
-type FileMutationResult = { path: WorkspacePath; previousIdentity: FileIdentity; state: 'deleted' }
+type FileWriteResult = {
+  entry: FileEntry
+  previousIdentity: FileIdentity
+  atomic: true
+}
+type FileMutationResult = {
+  path: WorkspacePath
+  previousIdentity: FileIdentity
+  state: 'deleted'
+}
 type SearchMatch = {
   path: WorkspacePath
   identity: FileIdentity
@@ -948,14 +966,23 @@ type SearchMatch = {
   preview: string
   ranges: Array<{ start: number; end: number }>
 }
-type ExternalOpenResult = { accepted: true; path: WorkspacePath; applicationLabel?: string }
+type ExternalOpenResult = {
+  accepted: true
+  path: WorkspacePath
+  applicationLabel?: string
+}
 
 type GitStatus = {
   worktreeId: string
   headRef?: string
   headSha?: string
   indexSha: string
-  entries: Array<{ path: WorkspacePath; staged: string; unstaged: string; untracked: boolean }>
+  entries: Array<{
+    path: WorkspacePath
+    staged: string
+    unstaged: string
+    untracked: boolean
+  }>
   observedAt: string
 }
 type GitCommit = {
@@ -2417,7 +2444,7 @@ type DevOperation =
   | `dev.harness.accountProfiles.${'list' | 'create' | 'delete'}`
   | `dev.files.${'list' | 'stat' | 'read' | 'write' | 'create' | 'rename' | 'delete' | 'copy' | 'search' | 'openExternal' | 'readStream' | 'writeStream' | 'renameOverwritePlan' | 'renameOverwriteCommit' | 'deleteTreePlan' | 'deleteTreeCommit' | 'copyTreePlan' | 'copyTreeCommit'}`
   | `dev.git.${'status' | 'history' | 'diff' | 'stage' | 'unstage' | 'discardPlan' | 'discardCommit' | 'commit' | 'fetch' | 'checkpoint' | 'restorePlan' | 'restoreCommit'}`
-  | `dev.browser.${'laneCreate' | 'laneClose' | 'lanes' | 'attach' | 'navigate' | 'targets' | 'viewport' | 'screenshot' | 'annotate' | 'inspect' | 'diagnostics' | 'takeover' | 'release' | 'input' | 'cookieImportPlan' | 'cookieImportCommit' | 'cookieSources' | 'profileReset' | 'profilePolicies'}`
+  | `dev.browser.${'laneCreate' | 'laneClose' | 'lanes' | 'attach' | 'navigate' | 'targets' | 'viewport' | 'screenshot' | 'annotate' | 'inspect' | 'diagnostics' | 'takeover' | 'release' | 'input' | 'capture' | 'cookieImportPlan' | 'cookieImportCommit' | 'cookieSources' | 'cookieSourceDomains' | 'profileReset' | 'profilePolicies'}`
   | `dev.computeruse.${'capabilities' | 'lanes' | 'laneCreate' | 'laneClose' | 'consent' | 'attach' | 'input' | 'takeover' | 'release'}`
   | `dev.device.${'capabilities' | 'list' | 'sessions' | 'start' | 'attach' | 'input' | 'screenshot' | 'stop'}`
   | `dev.github.${'account' | 'repository' | 'issues' | 'milestones' | 'pullRequest' | 'pullRequests' | 'checks' | 'pushPlan' | 'pushCommit' | 'createPullRequest' | 'updatePlan' | 'updateCommit' | 'mergePlan' | 'mergeCommit'}`
@@ -2440,8 +2467,21 @@ type DevCommand<K extends DevOperation, T> = {
 }
 
 type DevReply<K extends DevOperation, T> =
-  | { schemaVersion: 1; operation: K; requestId: string; ok: true; value: T; observedAt: string }
-  | { schemaVersion: 1; operation: K; requestId: string; ok: false; error: DevError }
+  | {
+      schemaVersion: 1
+      operation: K
+      requestId: string
+      ok: true
+      value: T
+      observedAt: string
+    }
+  | {
+      schemaVersion: 1
+      operation: K
+      requestId: string
+      ok: false
+      error: DevError
+    }
 
 type AuthorizedDevFrame<K extends DevOperation, T> = {
   channelId: string
@@ -2645,7 +2685,14 @@ Defaults:
 ```ts
 type DeviceGesture =
   | { kind: 'tap'; x: number; y: number }
-  | { kind: 'swipe'; fromX: number; fromY: number; toX: number; toY: number; durationMs: number }
+  | {
+      kind: 'swipe'
+      fromX: number
+      fromY: number
+      toX: number
+      toY: number
+      durationMs: number
+    }
   | { kind: 'key'; code: string; action: 'down' | 'up' }
   | { kind: 'text'; text: string }
 
@@ -2697,11 +2744,26 @@ type DevStreamFrame =
       bytes: Uint8Array
     }
   | { type: 'input'; sequence: string; generation: number; bytes: Uint8Array }
-  | { type: 'gesture'; sequence: string; generation: number; gesture: DeviceGesture }
-  | { type: 'resize'; sequence: string; generation: number; cols: number; rows: number }
+  | {
+      type: 'gesture'
+      sequence: string
+      generation: number
+      gesture: DeviceGesture
+    }
+  | {
+      type: 'resize'
+      sequence: string
+      generation: number
+      cols: number
+      rows: number
+    }
   | { type: 'ack'; throughSequence: string; availableCreditBytes: number }
   | { type: 'heartbeat'; observedAt: string; throughSequence: string }
-  | { type: 'resync'; reason: 'sequence_gap' | 'checkpoint_required'; checkpointSequence: string }
+  | {
+      type: 'resync'
+      reason: 'sequence_gap' | 'checkpoint_required'
+      checkpointSequence: string
+    }
   | { type: 'error'; error: DevError }
   | {
       type: 'close'
@@ -2823,8 +2885,12 @@ lane generation, target, and disposal changes retire pending replies and clear
 obsolete annotation results; a late reply cannot restore them.
 The annotate control is disabled with a stated reason whenever the
 lane cannot serve a capture — service unavailable, no lane or page target, a
-crashed/closing lane, an agent-owned lane, or the packaged human-embedded
-lane whose CDP handle Electrobun does not expose. Element picking stays
+crashed/closing lane, or the packaged human-embedded lane whose CDP handle
+Electrobun does not expose. Annotating sends the page no input, so any visible
+lane can be annotated whoever owns it (agent-owned, task-owned or under
+takeover); no takeover is needed. Takeover keeps the lane's engine attached:
+annotate, capture and navigation work under it. The pane does not offer to
+create a human-embedded lane, and does not read targets for one. Element picking stays
 selector-driven through `dev.browser.inspect`; the operation deliberately
 provides no preview-pixel click picking.
 
@@ -2863,7 +2929,7 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                              |
 | `dev.files`                  | `list`, `stat`, `read`, `write`, `create`, `rename`, `delete`, `copy`, `search`, `openExternal`, `readStream`, `writeStream`, `renameOverwritePlan`, `renameOverwriteCommit`, `deleteTreePlan`, `deleteTreeCommit`, `copyTreePlan`, `copyTreeCommit`                                                                   |
 | `dev.git`                    | `status`, `history`, `diff`, `stage`, `unstage`, `discardPlan`, `discardCommit`, `commit`, `fetch`, `checkpoint`, `restorePlan`, `restoreCommit`                                                                                                                                                                       |
-| `dev.browser`                | `laneCreate`, `laneClose`, `lanes`, `attach`, `navigate`, `targets`, `viewport`, `screenshot`, `annotate`, `inspect`, `diagnostics`, `takeover`, `release`, `input`, `cookieImportPlan`, `cookieImportCommit`, `cookieSources`, `profileReset`, `profilePolicies`                                                      |
+| `dev.browser`                | `laneCreate`, `laneClose`, `lanes`, `attach`, `navigate`, `targets`, `viewport`, `screenshot`, `annotate`, `inspect`, `diagnostics`, `takeover`, `release`, `input`, `capture`, `cookieImportPlan`, `cookieImportCommit`, `cookieSources`, `cookieSourceDomains`, `profileReset`, `profilePolicies`                    |
 | `dev.computeruse`            | `capabilities`, `lanes`, `laneCreate`, `laneClose`, `consent`, `attach`, `input`, `takeover`, `release`                                                                                                                                                                                                                |
 | `dev.device`                 | `capabilities`, `list`, `sessions`, `start`, `attach`, `input`, `screenshot`, `stop`                                                                                                                                                                                                                                   |
 | `dev.github`                 | `account`, `repository`, `issues`, `milestones`, `pullRequest`, `pullRequests`, `checks`, `pushPlan`, `pushCommit`, `createPullRequest`, `updatePlan`, `updateCommit`, `mergePlan`, `mergeCommit`                                                                                                                      |
@@ -3639,7 +3705,12 @@ type RuntimeCallPayload = {
 }
 type RuntimeCallData =
   | { type: 'inline'; value: Json }
-  | { type: 'reference'; referenceId: string; byteLength?: number; sha256?: string }
+  | {
+      type: 'reference'
+      referenceId: string
+      byteLength?: number
+      sha256?: string
+    }
 ```
 
 - Call identity includes the event's `runtimeSessionId`, `generation`,
@@ -4311,7 +4382,12 @@ generation.
 ### Output
 
 ```ts
-type TerminalChunk = { terminalId: string; generation: number; seq: string; bytes: Uint8Array }
+type TerminalChunk = {
+  terminalId: string
+  generation: number
+  seq: string
+  bytes: Uint8Array
+}
 ```
 
 A read stream starts with Core's first paint (the screen as it stands) and then
@@ -5706,7 +5782,7 @@ type ChatAttachmentUpload = {
 }
 type ChatAttachmentReference = {
   attachmentId: string // host-minted lowercase UUID, never a path or URL
-  mediaType: 'text/plain'
+  mediaType: 'text/plain' | 'image/png' | 'image/jpeg' | 'image/webp'
   byteLength: number
   state: 'available' | 'removed'
 }
@@ -5721,17 +5797,29 @@ type ChatAttachment = ChatAttachmentReference & {
 type ChatAttachmentOpenResult = {
   attachment: ChatAttachment
   contentBase64: string
-  disposition: 'inert_text'
+  disposition: 'inert_text' | 'inert_image'
 }
 ```
 
-This increment supports nonempty valid UTF-8 `text/plain` attachments up to
-128 KiB, with `.txt`, `.log`, `.md`, or `.json` display extensions. All open
-results are inert text: a Markdown/JSON extension is not permission to render
-HTML, execute code, launch an application, or dereference a URL. Unsupported
-media/extensions, invalid UTF-8, NUL, and control characters other than tab,
-CR and LF return `unsupported_capability`. Binary/image/HTML/SVG/archive and
-larger-transfer support is unavailable. The limit is an explicit local control-
+Two kinds of attachment are supported, each up to 128 KiB:
+
+- nonempty valid UTF-8 `text/plain`, with `.txt`, `.log`, `.md`, or `.json`
+  display extensions;
+- raster images (2026-11-25): `image/png` (`.png`), `image/jpeg` (`.jpg`, `.jpeg`)
+  and `image/webp` (`.webp`).
+
+The display extension decides the media type (`chatAttachmentMediaTypeForName`);
+the declared `mediaType` must equal it, and an image's bytes must carry that
+type's signature (`sniffChatAttachmentImage`: the PNG signature, the JPEG SOI
+marker, or a RIFF/WEBP header). A mismatch on any of the three is
+`unsupported_capability`. An open result's disposition follows the stored type:
+`inert_text` for text, `inert_image` for images, and the open decoder checks the
+image signature again. Both are inert: a Markdown/JSON extension is not permission
+to render HTML, execute code, launch an application, or dereference a URL, and an
+image is only ever pixels. Unsupported media/extensions (including SVG), invalid
+UTF-8, NUL, and control characters other than tab, CR and LF in text return
+`unsupported_capability`. Other binary/HTML/SVG/archive and larger-transfer support
+is unavailable. The limit is an explicit local control-
 channel limit, not an invented bulk-stream capability. Canonical base64 is
 bounded to 174,764 characters; noncanonical padding and decoded-size overflow
 are rejected. The maximum supported request fits the channel's 256 KiB control
@@ -5833,11 +5921,13 @@ Open/remove always reauthorize the bound session at use time.
 The production host composition and authenticated local operations are wired.
 The dev-view chat canvas consumes upload and remove: a picker and chips for files the
 host accepts, with the limits stated before a file is chosen, an upload retried under
-one idempotency key after a lost answer, and the words "Stored on this device only. Your
-next message sends these files to the assistant as text." beside stored files. It does not
-open stored content and keeps no list beyond what it staged in the current session generation.
-Image/binary/bulk transfer, remote/cloud storage and packaged owner-journey qualification
-remain separate integration work. `attachment.added`/`attachment.removed` events are still
+one idempotency key after a lost answer, and the words "Stored on this device. Sent with
+your next message." beside stored files. Images show as cards with a thumbnail made from
+the bytes the canvas itself staged; pasting an image into the composer stages it the same
+way. The tray refuses a file that would take the next message past 4 files or 256 KiB
+before uploading it. It does not open stored content and keeps no list beyond what it
+staged in the current session generation. Other binary/bulk transfer, remote/cloud storage
+and packaged owner-journey qualification remain separate integration work. `attachment.added`/`attachment.removed` events are still
 not evidence of delivery; a consumer makes no delivered-to-agent claim from them.
 
 ### Delivery with a message (2026-11-10)
@@ -5851,21 +5941,31 @@ attachments, and the dedicated text-only input transport refuses a message with 
 - At enqueue the host opens every named file for the exact session generation, through
   the same store `open` path and live-binding checks as `dev.session.attachmentOpen`. A
   missing, removed, foreign, stale-generation or archived-session file refuses the
-  whole message; the decoded text of all files together is bounded by
+  whole message; the decoded bytes of all files together are bounded by
   `FOLLOW_UP_ATTACHMENT_BYTES_MAX` (256 KiB) or the message is `limit_exceeded`. A host
-  composed without the attachment store refuses with `capability_unavailable`.
+  composed without the attachment store refuses with `capability_unavailable`, and so
+  does a message with an image when the bound harness is known not to take images.
 - The queue keeps only the ids, inside its sealed per-generation state. They are part of
   the enqueue idempotency digest, so a retry naming other files is
   `idempotency_conflict`. `queue.updated` events carry neither ids nor text.
 - At `deliver`, before the delivery claim, the host opens the files again (use-time
   authorization). A file removed since queueing refuses delivery plainly with the
   store's code; the message stays `queued`, nothing is claimed and nothing becomes
-  ambiguous. The opened text is the snapshot handed over.
+  ambiguous. The opened content is the snapshot handed over. A message with an image
+  bound to a harness without image input is refused the same way, before the claim.
 - The harness receives one prompt: the typed text, then for each file a line
   `Attached file: <name> (text/plain, <bytes> bytes)` and a fenced `text` block whose
   backtick fence is longer than any backtick run in the file. Content is inert text; the
   host never interprets, renders or executes it. Display names are already restricted to
   the safe ASCII set above.
+- An image is named in that prompt by a line
+  `Attached image: <name> (<media type>, <bytes> bytes)` in its place among the files, and
+  its bytes ride beside the text, in message order, as the transport's own image content:
+  an ACP `image` content block (`mimeType`, base64 `data`) or a Claude stream-json
+  base64 `image` block. Image input is the optional `prompt.image` lane capability: the
+  ACP driver negotiates it from the agent's `promptCapabilities.image`, the Claude stream
+  driver always has it, and a lane without it refuses images (`capability_unavailable`)
+  rather than dropping them.
 - After the host accepts the message the canvas drops those files from its tray. Their
   stored copies stay on the device until removed, and an unconfirmed upload never rides
   on a message.
@@ -6913,8 +7013,9 @@ Kinds:
 
 - `human_embedded`: an isolated context in Electrobun's bundled CEF, which also
   renders the shell; no automation grant;
-- `task_owned`: a separate Bun 1.4 `Bun.WebView`, persistent per-task owner-only
-  profile, supervised by the authorized host. It may use macOS WebKit or a
+- `task_owned`: a separate headless Chromium the shell drives over CDP (its own
+  process per lane; Bun 1.4 `Bun.WebView` remains a fallback), persistent
+  per-task owner-only profile, supervised by the authorized host. It may use macOS WebKit or a
   dedicated local Chromium/CDP target as ADR 0006 permits; it is not the shell's
   CEF context and cannot share its profile;
 - `user_context`: dedicated external Chromium over CDP, explicit per-origin
@@ -6933,7 +7034,13 @@ obtain admission from the provider before opening every connection — the
 initial URL and every redirect target — and may connect only to the freshly
 resolved addresses that admission was computed on (DNS is re-resolved per hop,
 so rebinding between hops is refused). A redirect chain is bounded and a loop
-back onto an already-visited hop is refused. An engine-reported final URL is
+back onto an already-visited hop is refused. Visits are counted within one
+chain: each navigation the person or agent starts (and each one the page
+starts) has its own ledger, so opening the same URL again is never a loop.
+A lane under human takeover navigates too (its generation moved with the
+takeover, so the agent's old grants are inert) and returns to `suspended` when
+the navigation lands; a takeover during a navigation settles to `suspended`
+when it lands. An engine-reported final URL is
 never trusted: the provider verifies it against its own admitted-hop ledger
 and reports the last admitted URL; an engine that lands elsewhere or bypasses
 the gate fails closed (lane crashed, typed `ssrf_blocked`).
@@ -6969,16 +7076,152 @@ the same for pending replies. This metadata-only result is not a pixel preview
 and does not authorize rendering bytes when `redacted` is false. Annotation
 still has its separate control capability and provenance contract.
 
+#### Send to chat (2026-11-25)
+
+`dev.browser.capture` (capability `dev.browser.read`, `browser_lane` resource) is the
+one operation that returns screenshot bytes, and only to fit a chat attachment. Body:
+`{ browserLaneId, expectedGeneration, targetId, mode: 'viewport' | 'full_page' |
+'element', selector?, clip?, maxBytes? }`, with `maxBytes` 1,024 to 131,072 (the chat
+attachment limit, which also caps it host-side). The reply is a `BrowserCapture`: the
+recorded `ScreenshotRef`, `contentBase64` whose decoded length must equal the reference's
+`byteLength`, the page's address, title, viewport size, scroll and device scale, the
+captured `clip` in CSS px of the document, the image `scale` (image px per CSS px), and,
+for `element`, the element's description.
+
+- The host reads the page in an isolated world. `viewport` is the visible area;
+  `full_page` is the whole document, cut at 16,384 CSS px tall, captured with
+  `captureBeyondViewport`; `element` crops to the selector's box padded by 8 CSS px, or to
+  `clip` when the selector no longer matches, else `not_found`. A selector over 1,024
+  characters or with control characters is `invalid_state`.
+- The image starts at device scale, lowered to fit a 4,096 px edge and 2.4 MP. Small
+  images try PNG first, then JPEG at quality 85, 72, 60 and 48, then the scale drops by a
+  quarter, for up to six rounds. Nothing over `maxBytes` is returned: the last refusal is
+  `limit_exceeded`.
+- The element description holds a selector checked to match exactly that element (test
+  ids, then id, then name/ARIA/placeholder/title attributes, then a path), the tag, role
+  and accessible name (Chrome's accessibility tree when it answers), up to 30 computed
+  styles, the box, text cut at 2 KiB and outer HTML cut at 8 KiB. The HTML is taken from
+  a scrubbed clone: script, noscript and template contents emptied, event handler
+  attributes dropped, secret-named attributes and form field values replaced by
+  `[redacted]`. No cookie, storage value or request header is read.
+- The reply's address is the last one the navigation gate admitted when there is one.
+
+The browser pane offers it as Send to chat: a screenshot of the visible area or the full
+page, the picked element (its cropped image plus a Markdown context file), and submitted
+annotations (one image per view with numbered marks drawn in, plus a notes file with each
+mark's place in CSS px and its note; several annotations go as one message). The pane
+again redacts the address (user info, credential-named query values, a fragment with
+parameters) and the element HTML (the same scrubbing, plus credential query values in URL
+attributes and long inline data) before anything leaves it. Delivery uses the
+`adea:insert-files` event to the composer marked `data-insert-files`, the same pattern
+as `adea:insert-text`: the chat composer on screen that takes files wins; of several, the
+focused one, else the one used last, else the person picks. With no chat, element and
+annotation notes go to the terminal as text (the focused pane, else the one used last,
+else the only one, else a pick), and a screenshot is copied to the clipboard instead. The
+files are ordinary staged attachments, bound by the limits above.
+
 Cookie import is opt-in, source/profile/origin scoped, previewed, encrypted at
-rest, and atomic: any write/cancel failure rolls back the whole import. Maximum
+rest, and atomic: any write/cancel failure rolls back the whole import. Each
+browser profile is its own source (Chromium profiles keep their store under
+`Network/Cookies` since Chrome 96, or `Cookies` before; a profile is named as
+`Local State` names it). `dev.browser.cookieSourceDomains` lists one source's
+domain families with their cookie counts, busiest first, from the host column
+alone: no cookie name or value, and no Keychain read. `importable: false` marks
+a family the policy never imports (google.com). The panel lists them with a
+search and checkboxes, takes a typed domain too, and plans exactly the checked
+domains (at most 128); a plan reads only the source rows under those families,
+so a large profile is not refused for cookies the plan would skip. Maximum
 10,000 cookies and 16 MiB serialized input. Preserve partition/SameSite
 semantics. Cookie values never enter events/logs. Reset cannot affect the
 user's normal browser profile.
 
-Screencast defaults: 15 FPS, maximum 30; maximum 4096×4096 and 8 MiB/frame;
-one in-flight plus one newest complete frame; input maximum 240 events/second;
+Sources per platform:
+
+- macOS: Chromium profiles under `~/Library/Application Support/<vendor>`.
+  The key comes from the "<Vendor> Safe Storage" Keychain item (PBKDF2-SHA1,
+  1003 iterations). Firefox profiles are under `Firefox/Profiles`, and Safari
+  is reported as `unsupported_format`.
+- Linux: Chromium profiles under `$XDG_CONFIG_HOME` (default `~/.config`) in
+  `google-chrome`, `chromium`, `BraveSoftware/Brave-Browser` and
+  `microsoft-edge`.
+  - A `v10` value uses the fixed password "peanuts".
+  - A `v11` value uses the "<Vendor> Safe Storage" secret from the Secret
+    Service. It is read with a bounded `secret-tool lookup application
+    <app>`, then `kwallet-query`. Both take a fixed argv, the stdout is
+    bounded, and the stderr is only noticed, never kept.
+  - Both use PBKDF2-SHA1 with 1 iteration.
+  - The secret is asked for only when a chosen row is `v11`.
+  - Missing secrets are typed, never a partial import: no service or client
+    is `secret_service_unavailable`, and no item, or a locked one, is
+    `secret_not_found`.
+  - Firefox profiles are under `~/.mozilla/firefox`,
+    `$XDG_CONFIG_HOME/mozilla/firefox`, the snap
+    (`~/snap/firefox/common/.mozilla/firefox`) and the Flatpak
+    (`~/.var/app/org.mozilla.firefox/.mozilla/firefox`). Each is named from
+    `profiles.ini`.
+- Windows: Firefox profiles under `%APPDATA%/Mozilla/Firefox/Profiles` are
+  importable. Chrome and Edge profiles are listed with availability
+  `unsupported` and the detail "app-bound encryption"; other Chromium vendors
+  are listed as `unsupported` too.
+
+All schemes use AES-128-CBC with a 16-space IV. A store whose `meta` version
+is 24 or later prepends the SHA-256 of the host, which is checked before it is
+stripped, so a wrong key is a typed `decryption_failed`, never a misread value.
+
+The lane profile is sealed as its browser reads it:
+
+- macOS: the "Chromium Safe Storage" Keychain item.
+- Linux: the lane's Chrome runs with `--password-store=basic`, so values are
+  `v10` under "peanuts".
+- Windows: AES-256-GCM under the 32-byte `Local State` key, sealed with DPAPI
+  for the current user through a bounded PowerShell `ProtectedData` call. A
+  profile that has never run gets a fresh key.
+
+Screencast defaults: 30 FPS, maximum 60; a lane whose frame is at most
+1,600,000 device pixels (its CSS viewport times the render scale) streams at
+the 60 FPS ceiling, a larger one at 30. Maximum 4096×4096 and 8 MiB/frame;
+JPEG at quality 90; one in-flight plus one newest complete frame (each Chrome
+frame is acked on arrival and the newest wins); input maximum 240
+events/second, where one pane input batch counts as one input;
 resize/takeover/input carry lane/session/generation/viewport sequence. Stale
 subscriptions and old input are inert. Escape always releases human capture.
+
+The pane coalesces pointer moves and wheel deltas into one `batch` input per
+display frame (at most one per 16 ms); a press, release, key, pasted text,
+copy or popup choice is never dropped or reordered and flushes the batch at
+once. A batch is `{ kind: 'batch', seq, events }` with at most 64 events; the
+engine checks and bounds every event, then sends their CDP calls in order
+without awaiting each reply. A wheel is a CDP `mouseWheel` with the real
+pixel delta (line and page deltas converted by the pane). Smooth scrolling is
+off in the lane so one wheel moves the page by its whole delta in one frame.
+
+A browser `video` frame may carry `page`: the page's scroll offset and scale
+from the screencast metadata, the document's scrollable size from
+`Page.getLayoutMetrics`, and `inputSequence`, the newest batch Chrome had
+handled when it drew the frame. The pane uses it to scroll optimistically (it
+draws the last frame shifted by the unreflected wheel deltas, clamped to the
+document's scroll range, so the real frame takes over without snapping back)
+and to show input-to-frame latency and frame rate in the console devtool.
+On the relay `page` travels on a frame's first chunk only. A frame's width and
+height are the CSS size the screencast metadata names (`deviceWidth`,
+`deviceHeight`); a frame whose pixels are of another aspect than that size (a
+surface mid-resize) is acked and not shown, and the pane draws every frame at
+its own aspect, never stretched on one axis. A page narrower or shorter than a
+window can be (Chrome keeps a window about 500 px wide, so the Phone preset's
+390 px page) can arrive in the top-left of a larger surface, which macOS
+screencasts whole. When the pixels show such a surface (within 640 CSS px), the
+frame names the page's size and `page.surfaceWidth`/`surfaceHeight` the
+surface's; the pane draws only the page's corner, and the screencast is
+restarted with the surface's bounds so the page keeps the render scale.
+
+The stream's `data` frames carry CBOR control messages from the lane to the
+pane: the page agent's pointer cursor and page background, a popup to draw,
+copied text, the main frame's new address (`location`, sent on
+`Page.frameNavigated` and `Page.navigatedWithinDocument`, so a link, a form,
+`history.pushState` or an anchor moves the pane's URL field; Chrome's error
+page is not an address), and a first-use browser download's progress
+(`install`, with `phase` and `percent`, or `phase: 'failed'` before the stream
+closes).
 
 Human input reaches the lane through `dev.browser.input`, which returns a
 `DevStreamGrant` for a write-direction `browser-frames-v1` stream bound to the
@@ -6999,19 +7242,111 @@ close cleanup before provisioning begins, so a socket that closes while the
 view is starting cannot acquire a subscriber after setup completes; an
 authoritative generation change during that window also refuses the attach.
 
-The packaged browser engine uses Bun 1.4 `Bun.WebView` with the Chrome/CDP
-backend for task-owned and user-context lanes. Each view requests an
+The packaged browser engine spawns one headless Chromium per lane from the
+shell worker and drives it over `--remote-debugging-pipe` (fds 3 and 4) with
+its own CDP client, keeping the `BrowserWebView` surface, Bun.WebView's
+default flags (without `--disable-gpu`), the per-lane profile directory and
+the `url: false` start. GPU raster is requested on macOS (ANGLE Metal) and
+Windows (ANGLE D3D11); Linux keeps SwiftShader unless `ADEA_BROWSER_GPU=1`,
+and `ADEA_BROWSER_GPU=0` keeps it everywhere. `ADEA_BROWSER_HOST=bun-webview`
+selects the Bun 1.4 `Bun.WebView` host instead, and `=pipe` forces the pipe.
+Page events count only when they come from the page's own session once it is
+known; an attach announced from the browser session (Chrome's own attach of
+the page, sent before the reply that names it) is never taken as a frame.
+
+Windows starts on Bun.WebView: Chrome there reads its pipe from inherited
+fds 3 and 4, which Bun's Windows spawn is not known to pass. On any host the
+lane switches to Bun.WebView for good in two cases:
+
+- a spawn that cannot hand over the pipe (`PipeUnsupportedError`), right away.
+  This includes a pipe that fails to open with `EBADF`, `ENOTSUP`, `EOPNOTSUPP`
+  or `ENOSYS` (Bun's Windows spawn reports `EBADF` for fds 3 and 4); the browser
+  it started is stopped first;
+- on Windows only, a browser that exits before its first pipe record. The
+  lane's recovery relaunch then runs on Bun.WebView.
+
+Bun.WebView runs one `cdp()`
+at a time, so that host's CDP calls are queued in order (a refused screencast
+ack would otherwise stop the frames). Each view requests an
 owner-only persistent `dataStore` directory derived from the immutable lane
-profile identity; the shell's bundled Electrobun CEF window is never reused.
-Because Bun's Chrome backend currently shares one Chrome process (and therefore
-one process-level data store) across views, production cookie/profile
-isolation still requires the packaged host to provide a process-per-lane CDP
-adapter or an equivalent CEF profile boundary; this engine does not claim that
-acceptance evidence yet.
+profile identity, under `<data dir>/dev-runtime/browser/profiles`. The data dir is
+the shell's own: `ADEA_DATA_DIR` when it is set and not empty, otherwise
+`~/Library/Application Support/Adea` on macOS, `%LOCALAPPDATA%\Adea` on Windows,
+and `$XDG_DATA_HOME/adea` (default `~/.local/share/adea`) on Linux
+(`desktopDataDir` in `desktop-profile.ts`); the shell's bundled Electrobun CEF window is never reused.
+One process per lane gives each lane its own process-level data store; the
+packaged macOS acceptance evidence for that isolation is still required.
+
+The lane's browser is resolved in order: `ADEA_BROWSER_PATH`; an installed
+Google Chrome, Chromium or Chrome for Testing; Microsoft Edge on Windows;
+else Chrome for Testing's `chrome-headless-shell`, downloaded on first use.
+On Linux a snap Chromium is passed over, since its confinement cannot open
+the lane profile. The real binaries (`/opt/google/chrome/chrome`,
+`/usr/lib/chromium/chromium`, ...) come before the `/usr/bin` launchers, and a
+launcher script is replaced by the browser binary it execs, or passed over
+when none is found, so a person's `chromium-flags.conf` never reaches a lane.
+The browser starts without `CHROMIUM_FLAGS`-style variables, with
+`--disable-extensions`, and with the lane's own flags last. The download is pinned by version, SHA-256 and size per
+platform in `headless-shell-pin.json`, comes only from the pinned host,
+resumes a partial download with an HTTP range, is verified before anything
+is unpacked, unpacks into a staging folder that is renamed into place in one
+step, and records the executable's digest, which every later use checks
+again. The pane shows the download's progress and offers a retry when it
+fails. The resolved executable reaches the factory as `backend.path`.
+
+The lane's size is applied as the window bounds (with full headless Chrome's
+window frame, measured once on the first resize, added) and as
+`Emulation.setDeviceMetricsOverride` with the pane's device scale, at
+provisioning and on every viewport change; a viewport change that arrives
+while the lane is still being prepared waits for the preparation, so it is not
+undone by it. The screencast is stopped and started again with the new bounds.
+Viewport changes apply one at a time and only the newest waiting one runs, so
+two fits sent close together cannot interleave and leave the older size. The
+pane fits the lane to its box on every resize, after 200 ms without one, and
+again after a takeover, a release or a lane state change; a fit the lane did
+not take is sent again on the next change. Frames that keep disagreeing with
+that size get it applied again, at most every 2 s.
+
+A page agent runs in an isolated world (`adea-lane-agent`) of every frame of
+the lane and reports through a CDP binding: the main frame and its in-process
+frames get it through `Page.addScriptToEvaluateOnNewDocument`, and each
+cross-site (out-of-process) frame attaches paused through `Target.setAutoAttach`
+(`flatten`) on hosts that can talk to frame sessions (the pipe client), gets the
+binding, the script, its own document gating (`Fetch`) and diagnostics, and
+then runs. A frame's reports are in its own coordinates; the engine places a
+frame's popup on the page by adding each frame element's content box
+(`DOM.getFrameOwner` and `DOM.getBoxModel`, frame by frame up to the page) and
+commits the choice in that frame's world. Only the main frame's world reports
+the page background, and a pointer over a frame never lets the pane scroll the
+page ahead. It draws nothing in the page: it reports the cursor under the
+pointer as Chrome resolves `auto` (an I-beam on a glyph of selectable text and
+in text fields, a hand over links, the arrow beside text and where
+`user-select: none`) and the page background, and for a `<select>`
+and the date, time, datetime-local, month, week and colour inputs, whose
+popups a headless page cannot show, it keeps the native popup closed and
+reports the control and its options. The pane draws the popup as an ADEA
+popover; the choice returns as a `popup` input event, and the agent sets the
+value and fires `input` and `change` as a person's choice would. Only reports
+from the agent's own worlds are taken. A page's file input is
+intercepted (`Page.setInterceptFileChooserDialog`): within 10 s of a press or
+key in the pane, the shell's open dialog is shown and the chosen paths are set
+with `DOM.setFileInputFiles`; a chooser the page opens on its own gets nothing.
+Copy and cut read the page selection in the agent world and send it to the
+pane's clipboard; paste sends the text as `Input.insertText`. Keys reach the
+page only while its canvas is focused; app shortcuts stay with ADEA, and on
+macOS editing shortcuts carry their editing commands, which headless Chrome
+does not map itself.
 The engine enables CDP `Fetch.requestPaused` for document requests before
 navigation. It calls the provider's admission hook for the initial request and
-each redirect, continues only admitted URLs, records console and failed-network
-diagnostics, and fails closed when the view reports a navigation error. CDP
+each redirect, continues only admitted URLs, records diagnostics, and fails
+closed when the view reports a navigation error. The diagnostics the console
+devtool lists come from `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`
+(uncaught errors, with where they were thrown), `Log.entryAdded` (browser
+messages; its network lines are left to the network rows) and the network
+domain (a 4xx or 5xx response, a failed load, with origin and path only: no
+query string or fragment). A cancelled load and a document the lane's own
+policy refused already have their row. The devtool reads the lane's newest
+200 rows, again every 1.5 s while it is open. CDP
 `Page.captureScreenshot`, DOM inspection, viewport emulation, and
 `Page.startScreencast` provide the live host surface. Screencast publication
 uses the one-in-flight/latest-frame bound and sends `video` frames through the
@@ -7115,7 +7450,7 @@ authenticated channel identity, and every frame is re-admitted through the
 same gate with per-submission sequence and the lane's hard 240-inputs/second
 rate cap before the engine may inject anything.
 
-Screen frames inherit the screencast rules: 15 FPS default and 30 maximum,
+Screen frames inherit the screencast rules, keeping a 15 FPS default (60 maximum),
 4096×4096, 8 MiB per frame, one in-flight plus one newest complete frame, and
 stale generations/sequences are inert. Frames carry
 scope/lane/generation/sequence provenance, are classified before leaving the
@@ -8975,7 +9310,7 @@ never truncates silently or allocates an unbounded fallback.
 | harness discovery     | 1 MiB input; 1,000 models/commands; 64 KiB/record; 10 seconds                                                                                                                                                                                                                  |
 | workspace memory      | entry 2,000 characters; 200 entries and 20 pending proposals per workspace; launch preamble 16 KiB of whole entries, overflow reported as `memory_truncated`                                                                                                                   |
 | cookie import         | 10,000 cookies; 16 MiB serialized; atomic transaction                                                                                                                                                                                                                          |
-| screencast            | 15 FPS default/30 max; 4096×4096; 8 MiB/frame; one in-flight plus newest; 240 inputs/s                                                                                                                                                                                         |
+| screencast            | 30 FPS default/60 max (60 at ≤1.6M device px); 4096×4096; 8 MiB/frame; one in-flight plus newest; 240 inputs/s                                                                                                                                                                 |
 | computer-use frames   | same bounded publication and input caps as screencast; consent record ≤60 seconds and single-use                                                                                                                                                                               |
 | screenshot/annotation | 25 MiB/item; 1 GiB/workspace; 30 days unless user pins it                                                                                                                                                                                                                      |
 
@@ -9724,7 +10059,7 @@ can distinguish intentional spec evolution from drift:
   consent records tied to the #471 permission substrate, fresh-permission
   re-checks), a kill switch that revokes input authority immediately, stale
   input inert by generation, screencast-inherited frame/input bounds
-  (15/30 FPS, 4096×4096, 8 MiB, 240 inputs/s), and honest capability probing
+  (15 FPS default for screen frames, 60 max, 4096×4096, 8 MiB, 240 inputs/s), and honest capability probing
   — capture and accessibility-tree reading are typed
   `capability_unavailable` until the deferred native capture helper and an
   authorized AX bridge exist. Threat-model additions TM-015–TM-017
@@ -9881,7 +10216,7 @@ can distinguish intentional spec evolution from drift:
   only generation-incrementing ownership transfers and input granted under an
   old generation is inert; screencast publication keeps one in-flight plus
   the newest complete frame under credit backpressure with the spec's
-  15/30 FPS, 4096×4096, 8 MiB, and 240 inputs/s limits enforced; navigation
+  30/60 FPS, 4096×4096, 8 MiB, and 240 inputs/s limits enforced; navigation
   revalidates scheme, credentials, and every resolved address on each hop and
   admits loopback only for a proven Adea-owned service (loopback ports 80/443
   are never owned); cookie import starts from the sources the client may

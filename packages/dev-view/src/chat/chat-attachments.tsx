@@ -26,7 +26,8 @@ export type AttachmentsBinding = Readonly<{
   view: Accessor<AttachmentTrayView>
   /** Why the last chosen file or files could not be attached, in words. */
   notice: Accessor<string | undefined>
-  pick(files: readonly AttachmentFile[]): Promise<void>
+  /** Stages the files; resolves with the words for any that could not be attached. */
+  pick(files: readonly AttachmentFile[]): Promise<string | undefined>
   retry(id: string): Promise<void>
   remove(id: string): Promise<void>
   dismissNotice(): void
@@ -53,13 +54,30 @@ export function createAttachmentsBinding(input: {
     view,
     notice,
     async pick(files) {
-      setNotice(await stageSelection(tray, files))
+      const refusal = await stageSelection(tray, files)
+      setNotice(refusal)
+      return refusal
     },
     retry: tray.retry,
     remove: tray.remove,
     dismissNotice: () => setNotice(undefined),
     stored: tray.stored,
     sent: tray.sent,
+  }
+}
+
+/**
+ * A pasted image as a file the tray takes: a clipboard image is named `image.png`, which the
+ * attachment store would take, but two pastes would share it, so each gets its own number.
+ */
+export function pastedImage(file: File, index: number): AttachmentFile {
+  const extension =
+    file.type === 'image/jpeg' ? '.jpg' : file.type === 'image/webp' ? '.webp' : '.png'
+  const stamp = new Date().toISOString().slice(11, 19).replaceAll(':', '-')
+  return {
+    name: `Pasted image ${stamp}${index > 0 ? ` ${index + 1}` : ''}${extension}`,
+    size: file.size,
+    arrayBuffer: () => file.arrayBuffer(),
   }
 }
 
@@ -87,9 +105,15 @@ export function ChatAttachButton(props: {
         ref={setPicker}
         type="file"
         class="sr-only"
-        aria-label="Choose text files to attach"
+        aria-label="Choose files to attach"
         multiple
-        accept={[...ATTACHMENT_EXTENSIONS, 'text/plain'].join(',')}
+        accept={[
+          ...ATTACHMENT_EXTENSIONS,
+          'text/plain',
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+        ].join(',')}
         data-chat-attach-input=""
         tabindex={-1}
         onChange={(event) => {
@@ -103,9 +127,9 @@ export function ChatAttachButton(props: {
         type="button"
         variant="ghost"
         size="icon-sm"
-        aria-label="Attach a text file"
+        aria-label="Attach a file"
         aria-describedby={LIMITS_ID}
-        tooltip={`Attach a text file. ${ATTACHMENT_LIMIT_TEXT}`}
+        tooltip={`Attach a file. ${ATTACHMENT_LIMIT_TEXT}`}
         disabled={props.disabled}
         data-chat-attach-button=""
         onClick={() => picker()?.click()}
@@ -134,7 +158,9 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
               <li class="min-w-0">
                 <Attachment
                   name={item.name}
-                  kind="text"
+                  kind={item.previewSrc ? 'image' : 'text'}
+                  variant={item.previewSrc ? 'card' : 'chip'}
+                  {...(item.previewSrc ? { previewSrc: item.previewSrc } : {})}
                   size={item.byteLength}
                   status={
                     item.state === 'uploading' || item.state === 'removing'

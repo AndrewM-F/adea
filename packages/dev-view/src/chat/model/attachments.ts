@@ -29,10 +29,18 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import {
+  chatAttachmentExtensions,
   chatAttachmentLimits,
+  chatAttachmentMediaTypeForName,
   decodeChatAttachment,
   decodeChatAttachmentUpload,
+  isChatAttachmentImageType,
+  sniffChatAttachmentImage,
 } from '@adea-ai/types/dev-runtime'
+import {
+  FOLLOW_UP_ATTACHMENT_BYTES_MAX,
+  FOLLOW_UP_ATTACHMENTS_MAX,
+} from '@adea-ai/types/dev-runtime-follow-ups'
 
 import type { DevRuntimeService } from '../../platform'
 import { buildConversationCommand, ChatRuntimeError, executeChatCommand } from './commands'
@@ -52,15 +60,28 @@ export type AttachmentPortOptions = Readonly<{
   randomId?: () => string
 }>
 
-export const ATTACHMENT_EXTENSIONS = ['.txt', '.log', '.md', '.json'] as const
+export const TEXT_ATTACHMENT_EXTENSIONS = chatAttachmentExtensions['text/plain']
+export const IMAGE_ATTACHMENT_EXTENSIONS = [
+  ...chatAttachmentExtensions['image/png'],
+  ...chatAttachmentExtensions['image/jpeg'],
+  ...chatAttachmentExtensions['image/webp'],
+] as const
+export const ATTACHMENT_EXTENSIONS = [
+  ...TEXT_ATTACHMENT_EXTENSIONS,
+  ...IMAGE_ATTACHMENT_EXTENSIONS,
+] as const
 
 /** The limits the picker states before a file is chosen, in the host's own terms. */
-export const ATTACHMENT_LIMIT_TEXT = `Text files only (${ATTACHMENT_EXTENSIONS.join(', ')}), up to ${
-  chatAttachmentLimits.maxBytes / 1024
-} KiB.`
+export const ATTACHMENT_LIMIT_TEXT = `Text (${TEXT_ATTACHMENT_EXTENSIONS.join(
+  ', '
+)}) or images (PNG, JPEG, WebP), up to ${chatAttachmentLimits.maxBytes / 1024} KiB each.`
 
 /** What a stored file does and does not mean. Shown whenever the tray has a file in it. */
-export const ATTACHMENT_STORED_TEXT = 'Stored on this device. Sent as text with your next message.'
+export const ATTACHMENT_STORED_TEXT = 'Stored on this device. Sent with your next message.'
+
+/** A message carries at most this many files, adding up to at most this many bytes. */
+export const MESSAGE_ATTACHMENTS_MAX = FOLLOW_UP_ATTACHMENTS_MAX
+export const MESSAGE_ATTACHMENT_BYTES_MAX = FOLLOW_UP_ATTACHMENT_BYTES_MAX
 
 /** The host envelope key: letters, digits, dot, underscore, colon or hyphen, 1-128 characters. */
 function uploadKey(randomId: () => string): string {
@@ -149,7 +170,13 @@ export type AttachmentFile = Readonly<{
 }>
 
 export type PreparedAttachment =
-  | Readonly<{ ok: true; upload: ChatAttachmentUpload; byteLength: number }>
+  | Readonly<{
+      ok: true
+      upload: ChatAttachmentUpload
+      byteLength: number
+      /** A `data:` URL for an image, so the chip can show it before and after it is stored. */
+      previewSrc?: string
+    }>
   | Readonly<{ ok: false; reason: string }>
 
 function hasForbiddenCharacter(text: string): boolean {
@@ -173,9 +200,9 @@ function base64(bytes: Uint8Array): string {
  * upload. A refusal is a sentence the person can act on and never includes file content.
  */
 export async function prepareAttachment(file: AttachmentFile): Promise<PreparedAttachment> {
-  const lower = file.name.toLowerCase()
-  if (!ATTACHMENT_EXTENSIONS.some((extension) => lower.endsWith(extension)))
-    return { ok: false, reason: `Only text files can be attached. ${ATTACHMENT_LIMIT_TEXT}` }
+  const mediaType = chatAttachmentMediaTypeForName(file.name)
+  if (!mediaType)
+    return { ok: false, reason: `This kind of file cannot be attached. ${ATTACHMENT_LIMIT_TEXT}` }
   if (file.size < 1) return { ok: false, reason: 'This file is empty.' }
   if (file.size > chatAttachmentLimits.maxBytes)
     return {
@@ -194,6 +221,23 @@ export async function prepareAttachment(file: AttachmentFile): Promise<PreparedA
   const bytes = new Uint8Array(buffer)
   if (bytes.length < 1 || bytes.length > chatAttachmentLimits.maxBytes)
     return { ok: false, reason: 'This file changed while it was being read.' }
+  if (isChatAttachmentImageType(mediaType)) {
+    if (sniffChatAttachmentImage(bytes) !== mediaType)
+      return { ok: false, reason: 'This file is not the image its name says it is.' }
+    const contentBase64 = base64(bytes)
+    const upload: ChatAttachmentUpload = { name: file.name, mediaType, contentBase64 }
+    try {
+      decodeChatAttachmentUpload(upload)
+    } catch {
+      return { ok: false, reason: 'Invalid name. Use letters, digits, dot, space, _ or -.' }
+    }
+    return {
+      ok: true,
+      upload,
+      byteLength: bytes.length,
+      previewSrc: `data:${mediaType};base64,${contentBase64}`,
+    }
+  }
   let text: string
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -300,6 +344,10 @@ export type TrayItem = Readonly<{
     | 'removalUnconfirmed'
     | 'unreconciled'
   attachmentId?: string
+  /** `text/plain` or the image type the bytes are. */
+  mediaType?: string
+  /** An image's own `data:` URL, for its thumbnail. */
+  previewSrc?: string
   /** Why, in words, for an item that is not plainly stored; or a failed removal of a stored one. */
   message?: string
   /** An unconfirmed item may be tried again under the same key. */
@@ -340,6 +388,26 @@ export type UnresolvedAttachment = Readonly<{
   byteLength: number
   about: 'upload' | 'removal'
 }>
+
+/** The items that will ride on the next message: staged, or on their way to being staged. */
+const RIDING: ReadonlySet<TrayItem['state']> = new Set(['uploading', 'stored', 'unconfirmed'])
+
+/**
+ * Why one more file of `byteLength` bytes cannot go with the next message, in words, or
+ * undefined: a message carries at most four files adding up to 256 KiB.
+ */
+export function messageBudgetRefusal(
+  items: readonly TrayItem[],
+  byteLength: number
+): string | undefined {
+  const riding = items.filter((item) => RIDING.has(item.state))
+  if (riding.length >= MESSAGE_ATTACHMENTS_MAX)
+    return `A message carries up to ${MESSAGE_ATTACHMENTS_MAX} files. Send or remove one first.`
+  const total = riding.reduce((sum, item) => sum + item.byteLength, 0) + byteLength
+  if (total > MESSAGE_ATTACHMENT_BYTES_MAX)
+    return `Files for one message add up to at most ${MESSAGE_ATTACHMENT_BYTES_MAX / 1024} KiB. Send or remove one first.`
+  return undefined
+}
 
 export function createAttachmentTray(input: {
   port: AttachmentPort
@@ -466,12 +534,21 @@ export function createAttachmentTray(input: {
       const prepared = await prepareAttachment(file)
       if (!prepared.ok) return prepared
       if (disposed) return { ok: false, reason: 'This conversation is no longer open.' }
+      const refusal = messageBudgetRefusal(items, prepared.byteLength)
+      if (refusal) return { ok: false, reason: refusal }
       const id = randomId()
       uploads.set(id, prepared.upload)
       keys.set(id, uploadKey(randomId))
       publish([
         ...items,
-        { id, name: file.name, byteLength: prepared.byteLength, state: 'uploading' },
+        {
+          id,
+          name: file.name,
+          byteLength: prepared.byteLength,
+          state: 'uploading',
+          mediaType: prepared.upload.mediaType,
+          ...(prepared.previewSrc ? { previewSrc: prepared.previewSrc } : {}),
+        },
       ])
       void send(id)
       return { ok: true }

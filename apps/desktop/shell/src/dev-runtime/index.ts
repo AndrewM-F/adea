@@ -226,6 +226,8 @@ export type CreateDevRuntimeHostInput = {
   runLsof?: () => Promise<string>
   resolveDns?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>
   ownedServices?: () => readonly AdeaOwnedService[]
+  /** The shell's open-files dialog, for a browser lane page's file input. */
+  pickFiles?: (request: Readonly<{ multiple: boolean }>) => Promise<readonly string[]>
   publish?: (event: string, payload: unknown) => void
   /** Test seams: inject constructed subsystems instead of production ones. */
   worktreeService?: WorktreeService
@@ -763,6 +765,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(input.runLsof ? { runLsof: input.runLsof } : {}),
     ...(input.resolveDns ? { resolveDns: input.resolveDns } : {}),
     ...(input.ownedServices ? { ownedServices: input.ownedServices } : {}),
+    ...(input.pickFiles ? { pickFiles: input.pickFiles } : {}),
   })
 
   // #472 computer-use lanes: session-scoped grants whose consent gate

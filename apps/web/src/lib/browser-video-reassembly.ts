@@ -137,6 +137,7 @@ export function createBrowserVideoReassembler(options: {
         height: chunk.height,
         keyframe: chunk.keyframe,
         bytes: current.bytes,
+        ...(current.first.page ? { page: current.first.page } : {}),
       }
     },
 

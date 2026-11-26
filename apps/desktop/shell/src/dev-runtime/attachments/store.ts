@@ -25,6 +25,9 @@ import { join, resolve } from 'node:path'
 
 import {
   chatAttachmentLimits,
+  chatAttachmentMediaTypeForName,
+  isChatAttachmentImageType,
+  sniffChatAttachmentImage,
   decodeChatAttachment,
   decodeChatAttachmentReference,
   decodeChatAttachmentUpload,
@@ -688,23 +691,8 @@ export function createChatAttachmentStore(input: {
       )
     }
   }
-  function upload(
-    binding: AttachmentBinding,
-    value: ChatAttachmentUpload,
-    idempotencyKey: string
-  ): ChatAttachment {
-    if (!input.events) throw new AttachmentError('capability_unavailable')
-    input.assertBinding(binding)
-    let request: ChatAttachmentUpload
-    try {
-      request = decodeChatAttachmentUpload(value)
-    } catch {
-      throw new AttachmentError('invalid_state')
-    }
-    if (request.mediaType !== 'text/plain' || !/\.(?:txt|log|md|json)$/i.test(request.name))
-      throw new AttachmentError('unsupported_capability')
-    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) throw new AttachmentError('invalid_state')
-    const bytes = Buffer.from(request.contentBase64, 'base64')
+  /** Nonempty valid UTF-8 with no control characters other than tab, CR and LF. */
+  function assertPlainText(bytes: Uint8Array): void {
     let text: string
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -720,6 +708,31 @@ export function createChatAttachmentStore(input: {
       })
     )
       throw new AttachmentError('unsupported_capability')
+  }
+  function upload(
+    binding: AttachmentBinding,
+    value: ChatAttachmentUpload,
+    idempotencyKey: string
+  ): ChatAttachment {
+    if (!input.events) throw new AttachmentError('capability_unavailable')
+    input.assertBinding(binding)
+    let request: ChatAttachmentUpload
+    try {
+      request = decodeChatAttachmentUpload(value)
+    } catch {
+      throw new AttachmentError('invalid_state')
+    }
+    // The display extension, the declared type and (for an image) the bytes' own signature must
+    // all agree: a name never makes bytes into another kind of file.
+    const mediaType = chatAttachmentMediaTypeForName(request.name)
+    if (!mediaType || request.mediaType !== mediaType)
+      throw new AttachmentError('unsupported_capability')
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) throw new AttachmentError('invalid_state')
+    const bytes = Buffer.from(request.contentBase64, 'base64')
+    if (isChatAttachmentImageType(mediaType)) {
+      if (sniffChatAttachmentImage(bytes) !== mediaType)
+        throw new AttachmentError('unsupported_capability')
+    } else assertPlainText(bytes)
     const digest = createHash('sha256').update(bytes).digest('hex')
     return database(true, (db, secret) => {
       flush(db, binding, secret)
@@ -751,7 +764,7 @@ export function createChatAttachmentStore(input: {
           runtimeSessionId: binding.runtimeSessionId,
           generation: binding.generation,
           name: request.name,
-          mediaType: 'text/plain',
+          mediaType,
           byteLength: bytes.length,
           digestSha256: digest,
           state: 'available',
@@ -793,7 +806,9 @@ export function createChatAttachmentStore(input: {
         return {
           attachment: value.attachment,
           contentBase64: value.contentBase64!,
-          disposition: 'inert_text',
+          disposition: isChatAttachmentImageType(value.attachment.mediaType)
+            ? 'inert_image'
+            : 'inert_text',
         }
       })
     )

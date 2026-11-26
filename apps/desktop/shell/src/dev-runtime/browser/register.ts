@@ -40,12 +40,24 @@ import { createDeviceProviders, deviceProviderError } from '../devices/providers
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import { createCookieImportService } from './cookie-import'
-import { detectCookieSources, readCookieSource, type KeychainSecretReader } from './cookie-sources'
+import {
+  countCookieDomains,
+  detectCookieSources,
+  readCookieSource,
+  type SecretServiceReader,
+  type KeychainSecretReader,
+} from './cookie-sources'
 import {
   CHROMIUM_LANE_KEYCHAIN_SERVICE,
   CHROMIUM_LANE_KINDS,
   createChromiumLaneCookieStore,
 } from './lane-cookie-store'
+import {
+  basicLaneCipher,
+  powershellDpapi,
+  windowsLaneCipher,
+  type Dpapi,
+} from './lane-cookie-cipher'
 import { createBrowserLaneRegistry, type LaneKind } from './lane-registry'
 import { evaluateNavigation, type AdeaOwnedService } from './navigation-policy'
 import { createPortInventory } from './port-inventory'
@@ -81,6 +93,8 @@ export type BrowserDeviceRuntimeInput = Readonly<{
   webViewBackendProbe?: () => boolean
   /** Owner-only data root for persistent browser profiles. */
   dataDir?: string
+  /** The shell's open-files dialog, for a lane page's file input (engine.ts). */
+  pickFiles?: (request: Readonly<{ multiple: boolean }>) => Promise<readonly string[]>
   /**
    * Cookie import (#610) overrides. The seam is always composed — the lane
    * engine is Chromium-backed, so every lane profile is a store this can write
@@ -95,8 +109,17 @@ export type BrowserDeviceRuntimeInput = Readonly<{
   }>
   /** Home directory the cookie-source detection scans (#610). */
   cookieSourceHomeDir?: () => string
+  /**
+   * The platform whose browser layout and key stores cookie import uses: detection, the source
+   * key and the lane profile's cipher. Defaults to this host's; tests pin one.
+   */
+  cookiePlatform?: NodeJS.Platform
   /** Keychain read for the Chromium family (tests script it). */
   keychainSecret?: KeychainSecretReader
+  /** Secret Service read for a Linux Chromium source (tests script it). */
+  secretService?: SecretServiceReader
+  /** DPAPI for a Windows lane profile's key (tests script it). */
+  dpapi?: Dpapi
 }>
 
 async function runDeviceProbe(argv: string[]): Promise<DeviceToolProbe> {
@@ -143,7 +166,9 @@ type LiveBrowserEngine = LaneEngine & {
 export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   const lanes = createBrowserLaneRegistry()
   const cookies = createCookieImportService()
-  const screenshots: ScreenshotStore = createScreenshotStore({ scope: input.scope ?? LOCAL_SCOPE })
+  const screenshots: ScreenshotStore = createScreenshotStore({
+    scope: input.scope ?? LOCAL_SCOPE,
+  })
   const ports = createPortInventory({
     scope: input.scope ?? LOCAL_SCOPE,
     runLsof: input.runLsof ?? (() => Promise.reject(new Error('lsof unavailable'))),
@@ -182,7 +207,10 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   // Inventory probing: real host tooling where installed, parsed into
   // verified inventory items. Each refresh where the observed membership
   // changed bumps a generation so device start binds to verified facts.
-  let verifiedInventory: { ios?: VerifiedInventory; android?: VerifiedInventory } = {}
+  let verifiedInventory: {
+    ios?: VerifiedInventory
+    android?: VerifiedInventory
+  } = {}
   let deviceCapabilityReport: DeviceCapabilityReport
   let inventoryGeneration = 0
   let inventorySignature = ''
@@ -236,14 +264,27 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     const signature = JSON.stringify(items.map((item) => [item.id, item.state]))
     if (signature !== inventorySignature) inventoryGeneration += 1
     inventorySignature = signature
-    const generated = items.map((item) => ({ ...item, generation: inventoryGeneration }))
+    const generated = items.map((item) => ({
+      ...item,
+      generation: inventoryGeneration,
+    }))
     deviceSessions.setInventory(generated)
     verifiedInventory = {
       ...(iosItems.length
-        ? { ios: { items: generated.filter((i) => i.platform === 'ios'), observedAt } }
+        ? {
+            ios: {
+              items: generated.filter((i) => i.platform === 'ios'),
+              observedAt,
+            },
+          }
         : {}),
       ...(androidItems.length
-        ? { android: { items: generated.filter((i) => i.platform === 'android'), observedAt } }
+        ? {
+            android: {
+              items: generated.filter((i) => i.platform === 'android'),
+              observedAt,
+            },
+          }
         : {}),
     }
   }
@@ -273,6 +314,34 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
         maxFrameBytes: req.maxFrameBytes,
       })
 
+  const cookiePlatform = input.cookiePlatform ?? process.platform
+  const sourceDeps = {
+    ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
+    ...(input.secretService ? { secretService: input.secretService } : {}),
+  }
+  /** The lane profile's cipher on this platform: Keychain, basic password store, or DPAPI. */
+  const laneCipher = (profileDirectory: string) => {
+    if (cookiePlatform === 'linux') return () => basicLaneCipher()
+    if (cookiePlatform === 'win32')
+      return () => windowsLaneCipher(profileDirectory, input.dpapi ?? powershellDpapi)
+    return undefined
+  }
+
+  /** An installed source by its `<kind>:<profile>` id; a stale id is a typed refusal. */
+  const installedCookieSource = (sourceProfileId: string) => {
+    const home = (input.cookieSourceHomeDir ?? homedir)()
+    const source = detectCookieSources(home, {
+      platform: cookiePlatform,
+      env: input.cookieSourceHomeDir ? {} : process.env,
+    }).find((candidate) => candidate.id === sourceProfileId)
+    if (!source)
+      throw new DevCommandProviderError(
+        'invalid_state',
+        'no installed browser profile matches that cookie source'
+      )
+    return source
+  }
+
   const browser = createBrowserProviders({
     lanes,
     resolveDns: input.resolveDns ?? (async () => []),
@@ -280,27 +349,22 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     screenshotRecorder: screenshots,
     mintStreamGrant: mintGrant('browser-frames-v1'),
     ...(input.cookieSourceHomeDir ? { cookieSourceHomeDir: input.cookieSourceHomeDir } : {}),
+    cookieSourcePlatform: cookiePlatform,
     ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
     cookieImport: {
       service: cookies,
-      readSource: async (sourceProfileId) => {
-        const home = (input.cookieSourceHomeDir ?? homedir)()
-        const source = detectCookieSources(home).find(
-          (candidate) => candidate.id === sourceProfileId
-        )
-        if (!source)
-          throw new DevCommandProviderError(
-            'invalid_state',
-            'no installed browser profile matches that cookie source'
-          )
-        const result = await readCookieSource(
-          source,
-          input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}
-        )
+      readSource: async (sourceProfileId, domains) => {
+        const source = installedCookieSource(sourceProfileId)
+        const result = await readCookieSource(source, sourceDeps, domains)
         // A typed refusal is the answer, never an empty list: the plan must
         // fail as `cookie_import_failed`, not stage zero rows.
         if (!result.ok) throw new Error(`${result.code}: ${result.message}`)
         return result.cookies
+      },
+      sourceDomains: (sourceProfileId) => {
+        const result = countCookieDomains(installedCookieSource(sourceProfileId))
+        if (!result.ok) throw new Error(`${result.code}: ${result.message}`)
+        return result.domains
       },
       targetStore: (lane) => {
         const kinds = input.cookieImport?.laneKinds ?? CHROMIUM_LANE_KINDS
@@ -310,10 +374,13 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
             `a ${lane.kind} lane is not backed by a Chromium cookie store`,
             true
           )
+        const profileDirectory = browserLaneProfileDirectory(lane, input.dataDir)
+        const cipher = laneCipher(profileDirectory)
         return createChromiumLaneCookieStore({
-          profileDirectory: browserLaneProfileDirectory(lane, input.dataDir),
+          profileDirectory,
           keychainService: input.cookieImport?.keychainService ?? CHROMIUM_LANE_KEYCHAIN_SERVICE,
           ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
+          ...(cipher ? { cipher } : {}),
         })
       },
       assertTargetIdle: (lane) => {
@@ -336,6 +403,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     createBunWebViewLaneEngine({
       ...(input.dataDir ? { dataDir: input.dataDir } : {}),
       ...(input.webViewBackendProbe ? { webViewBackendProbe: input.webViewBackendProbe } : {}),
+      ...(input.pickFiles ? { pickFiles: input.pickFiles } : {}),
       laneLookup: (laneId) => {
         try {
           return lanes.get(laneId)

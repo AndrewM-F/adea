@@ -4,10 +4,8 @@
 // worker: constructing the view there throws `ERR_INVALID_STATE` before Chrome starts, so every
 // browser lane failed. The child is this same Bun binary running the small host below on its main
 // thread; the engine talks to it over Bun's IPC channel through the same `BrowserWebView` surface.
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
-
 import type { BrowserWebView, BrowserWebViewFactory } from './engine'
+import { hostLogWriter } from './host-log'
 
 type FactoryOptions = Parameters<BrowserWebViewFactory>[0]
 
@@ -76,35 +74,6 @@ const CALLS = [
   'press',
   'scroll',
 ] as const
-
-/** Past this size the host log moves to `.1` (replacing the older one) before the next line. */
-const HOST_LOG_ROTATE_BYTES = 1024 * 1024
-const HOST_LOG_LINE_MAX = 2000
-
-/**
- * Appends the host's stderr to `path`, owner-only and rotated once. A packaged app discards its
- * children's stderr, so a Chrome that would not start or crashed left no trace at all.
- */
-export function hostLogWriter(path: string): (chunk: string) => void {
-  return (chunk) => {
-    try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-      try {
-        if (statSync(path).size > HOST_LOG_ROTATE_BYTES) renameSync(path, `${path}.1`)
-      } catch {
-        // No log yet.
-      }
-      const at = new Date().toISOString()
-      const lines = chunk
-        .split(/\r?\n/u)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => `${at} ${line.slice(0, HOST_LOG_LINE_MAX)}\n`)
-      if (lines.length > 0) appendFileSync(path, lines.join(''), { mode: 0o600 })
-    } catch {
-      // Best effort: a log that cannot be written must not take the lane down.
-    }
-  }
-}
 
 async function pipeToLog(stream: ReadableStream<Uint8Array>, write: (chunk: string) => void) {
   const decoder = new TextDecoder()
@@ -234,5 +203,29 @@ export function createSubprocessWebView(
       ])
     ),
   }
-  return view as unknown as BrowserWebView
+  return queueCdp(view as unknown as BrowserWebView)
+}
+
+/**
+ * Bun's WebView runs one `cdp()` at a time and refuses another while one is pending ("a cdp() is
+ * already pending"). A screencast acknowledgement refused that way left Chrome waiting for it, so
+ * the pane's frames stopped after the first click or scroll even though the page went on (measured
+ * on macOS). The engine sends input, acks and metrics without waiting on each reply, so a Bun view's
+ * CDP calls are queued here, in order. The other calls stay concurrent: a navigation must let the
+ * engine continue its paused request meanwhile. The pipe client (chrome-pipe.ts) has no such limit
+ * and is not queued.
+ */
+export function queueCdp(view: BrowserWebView): BrowserWebView {
+  const call = view.cdp.bind(view)
+  let last: Promise<unknown> = Promise.resolve()
+  // The view type is read-only; this is the one place that wraps its method.
+  ;(view as { cdp: BrowserWebView['cdp'] }).cdp = <T = unknown>(
+    method: string,
+    params?: Record<string, unknown>
+  ) => {
+    const next = last.then(() => call<T>(method, params))
+    last = next.catch(() => undefined)
+    return next
+  }
+  return view
 }

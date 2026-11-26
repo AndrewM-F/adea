@@ -4,8 +4,13 @@ import {
   decodeChatAttachmentMutationResult,
 } from './dev-runtime-attachments'
 export {
+  chatAttachmentExtensions,
+  chatAttachmentImageMediaTypes,
   chatAttachmentLimits,
+  chatAttachmentMediaTypeForName,
   chatAttachmentMediaTypes,
+  isChatAttachmentImageType,
+  sniffChatAttachmentImage,
   decodeChatAttachment,
   decodeChatAttachmentUpload,
   decodeChatAttachmentReference,
@@ -16,6 +21,8 @@ export type {
   ChatAttachmentReference,
   ChatAttachment,
   ChatAttachmentOpenResult,
+  ChatAttachmentMediaType,
+  ChatAttachmentImageMediaType,
 } from './dev-runtime-attachments'
 import {
   devOperationDefinitions,
@@ -333,7 +340,10 @@ export type DevReply<K extends DevOperation = DevOperation, T = unknown> =
 export type CapabilitySnapshot = Readonly<{
   scope: Scope
   granted: readonly DevCapability[]
-  unavailable: readonly Readonly<{ capability: DevCapability; reason: DevErrorCode }>[]
+  unavailable: readonly Readonly<{
+    capability: DevCapability
+    reason: DevErrorCode
+  }>[]
   channelGeneration: number
   observedAt: string
 }>
@@ -696,7 +706,13 @@ export type GitHubThreadComment = Readonly<{
 }>
 
 export type GitHubTimelineItem =
-  | Readonly<{ kind: 'comment'; id: string; author?: GitHubActor; body: string; createdAt: string }>
+  | Readonly<{
+      kind: 'comment'
+      id: string
+      author?: GitHubActor
+      body: string
+      createdAt: string
+    }>
   | Readonly<{
       kind: 'review'
       id: string
@@ -1710,7 +1726,11 @@ export type MachineFileWriteResult = Readonly<{ path: string; bytes: number }>
 
 export type MachineGitStatus = Readonly<{
   branch: string | null
-  entries: readonly Readonly<{ index: string; worktree: string; path: string }>[]
+  entries: readonly Readonly<{
+    index: string
+    worktree: string
+    path: string
+  }>[]
 }>
 
 export type MachineGitDiff = Readonly<{ diff: string; truncated: boolean }>
@@ -1861,6 +1881,50 @@ export type BrowserInspection = Readonly<{
   observedAt: string
 }>
 
+/** The element a capture was cropped to, read in an isolated world at capture time. */
+export type BrowserCapturedElement = Readonly<{
+  /** A selector the page resolves to exactly this element (test ids and ids first). */
+  selector: string
+  tag: string
+  role?: string
+  /** The accessible name Chrome computed. */
+  name?: string
+  /** Outer HTML with scripts, event handlers and secret-looking attribute values removed, 8 KiB. */
+  html: string
+  /** Visible text, 2 KiB. */
+  text: string
+  /** CSS pixels in viewport coordinates when the capture was taken. */
+  box: Readonly<{ x: number; y: number; width: number; height: number }>
+  /** A bounded set of computed styles, property to value. */
+  styles: Readonly<Record<string, string>>
+}>
+
+/**
+ * A screenshot fitted for a chat message: the host scales and re-encodes it until it fits the
+ * chat attachment byte limit, records it like any capture, and returns the bytes.
+ */
+export type BrowserCapture = Readonly<{
+  screenshot: ScreenshotRef
+  contentBase64: string
+  mode: 'viewport' | 'full_page' | 'element'
+  page: Readonly<{
+    url: string
+    title: string
+    /** Layout viewport and scroll offset in CSS pixels. */
+    width: number
+    height: number
+    scrollX: number
+    scrollY: number
+    deviceScaleFactor: number
+  }>
+  /** The captured area in CSS pixels, document coordinates. */
+  clip: Readonly<{ x: number; y: number; width: number; height: number }>
+  /** Image pixels per CSS pixel. */
+  scale: number
+  element?: BrowserCapturedElement
+  observedAt: string
+}>
+
 export type BrowserDiagnostic = Readonly<{
   id: string
   level: 'info' | 'warning' | 'error'
@@ -1876,7 +1940,11 @@ export type ScreenshotRef = Readonly<{
   laneKind: 'human_embedded' | 'task_owned' | 'user_context' | 'device'
   profileId?: string
   origin: string
-  viewport: Readonly<{ width: number; height: number; deviceScaleFactor: number }>
+  viewport: Readonly<{
+    width: number
+    height: number
+    deviceScaleFactor: number
+  }>
   redacted: boolean
   contentType: 'image/png' | 'image/jpeg' | 'image/webp'
   byteLength: string
@@ -2754,10 +2822,20 @@ function namedType(name: string, value: unknown, path: string): unknown {
     stringValue(item.label, `${path}.label`, 1, 128)
     literal(
       item.availability,
-      ['available', 'locked', 'unsupported_format', 'unreadable'],
+      ['available', 'locked', 'unsupported_format', 'unsupported', 'unreadable'],
       `${path}.availability`
     )
     if (item.detail !== undefined) stringValue(item.detail, `${path}.detail`, 1, 256)
+    return value
+  }
+  if (name === 'CookieSourceDomain') {
+    const item = record(value, path)
+    // A domain family and how many cookies the source holds under it: never a name or a value.
+    exactKeys(item, ['domain', 'cookies'], ['importable'], path)
+    stringValue(item.domain, `${path}.domain`, 1, 253)
+    integerValue(item.cookies, `${path}.cookies`, 0)
+    if (item.importable !== undefined && typeof item.importable !== 'boolean')
+      fail(`${path}.importable`, 'expected boolean')
     return value
   }
   if (name === 'DeviceSession') {
@@ -2971,6 +3049,78 @@ function namedType(name: string, value: unknown, path: string): unknown {
       stringValue(element.selector, `${path}.element.selector`, 1, 1024)
       stringValue(element.html, `${path}.element.html`, 0, 8192)
       stringValue(element.text, `${path}.element.text`, 0, 2048)
+    }
+    timestamp(item.observedAt, `${path}.observedAt`)
+    return value
+  }
+  if (name === 'BrowserCapture') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['screenshot', 'contentBase64', 'mode', 'page', 'clip', 'scale', 'observedAt'],
+      ['element'],
+      path
+    )
+    const screenshot = namedType('ScreenshotRef', item.screenshot, `${path}.screenshot`) as {
+      byteLength: string
+      contentType: string
+    }
+    const content = stringValue(item.contentBase64, `${path}.contentBase64`, 4, 174_764)
+    if (
+      content.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content)
+    )
+      fail(`${path}.contentBase64`, 'expected canonical base64')
+    const decodedLength = (content.length / 4) * 3 - (content.match(/=+$/)?.[0].length ?? 0)
+    if (decodedLength > 131_072 || String(decodedLength) !== screenshot.byteLength)
+      fail(`${path}.contentBase64`, 'capture bytes do not match the screenshot reference')
+    literal(item.mode, ['viewport', 'full_page', 'element'], `${path}.mode`)
+    const page = record(item.page, `${path}.page`)
+    exactKeys(
+      page,
+      ['url', 'title', 'width', 'height', 'scrollX', 'scrollY', 'deviceScaleFactor'],
+      [],
+      `${path}.page`
+    )
+    stringValue(page.url, `${path}.page.url`, 1, 2048)
+    stringValue(page.title, `${path}.page.title`, 0, 1024)
+    finiteNumber(page.width, `${path}.page.width`, 0)
+    finiteNumber(page.height, `${path}.page.height`, 0)
+    finiteNumber(page.scrollX, `${path}.page.scrollX`)
+    finiteNumber(page.scrollY, `${path}.page.scrollY`)
+    finiteNumber(page.deviceScaleFactor, `${path}.page.deviceScaleFactor`, 0.25, 8)
+    const clip = record(item.clip, `${path}.clip`)
+    exactKeys(clip, ['x', 'y', 'width', 'height'], [], `${path}.clip`)
+    for (const key of ['x', 'y'] as const) finiteNumber(clip[key], `${path}.clip.${key}`)
+    for (const key of ['width', 'height'] as const)
+      finiteNumber(clip[key], `${path}.clip.${key}`, 0)
+    finiteNumber(item.scale, `${path}.scale`, 0, 8)
+    if (item.element !== undefined) {
+      const element = record(item.element, `${path}.element`)
+      exactKeys(
+        element,
+        ['selector', 'tag', 'html', 'text', 'box', 'styles'],
+        ['role', 'name'],
+        `${path}.element`
+      )
+      stringValue(element.selector, `${path}.element.selector`, 1, 1024)
+      stringValue(element.tag, `${path}.element.tag`, 1, 64)
+      if (element.role !== undefined) stringValue(element.role, `${path}.element.role`, 1, 128)
+      if (element.name !== undefined) stringValue(element.name, `${path}.element.name`, 0, 2048)
+      stringValue(element.html, `${path}.element.html`, 0, 8192)
+      stringValue(element.text, `${path}.element.text`, 0, 2048)
+      const box = record(element.box, `${path}.element.box`)
+      exactKeys(box, ['x', 'y', 'width', 'height'], [], `${path}.element.box`)
+      for (const key of ['x', 'y', 'width', 'height'] as const)
+        finiteNumber(box[key], `${path}.element.box.${key}`)
+      const styles = record(element.styles, `${path}.element.styles`)
+      const entries = Object.entries(styles)
+      if (entries.length > 48) fail(`${path}.element.styles`, 'expected at most 48 styles')
+      for (const [property, styleValue] of entries) {
+        if (!/^[a-z-]{1,64}$/.test(property))
+          fail(`${path}.element.styles`, 'expected CSS property names')
+        stringValue(styleValue, `${path}.element.styles.${property}`, 0, 512)
+      }
     }
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
@@ -5429,6 +5579,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
       value,
       'reply.value'
     ),
+  'dev.browser.capture': (value) => namedType('BrowserCapture', value, 'reply.value'),
   'dev.browser.inspect': (value) => namedType('BrowserInspection', value, 'reply.value'),
   'dev.browser.input': (value) => decodeDevStreamGrant(value),
   'dev.browser.laneClose': (value) => namedType('BrowserLane', value, 'reply.value'),
@@ -5436,6 +5587,12 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.browser.lanes': (value) =>
     decodeDevRuntimePage(
       (item, path) => namedType('BrowserLane', item, path),
+      value,
+      'reply.value'
+    ),
+  'dev.browser.cookieSourceDomains': (value) =>
+    decodeDevRuntimePage(
+      (item, path) => namedType('CookieSourceDomain', item, path),
       value,
       'reply.value'
     ),
@@ -5872,6 +6029,28 @@ export type DeviceGesture =
   | Readonly<{ kind: 'key'; code: string; action: 'down' | 'up' }>
   | Readonly<{ kind: 'text'; text: string }>
 
+/**
+ * What a browser video frame shows of the page: its scroll offset and page scale when Chrome drew
+ * it (CSS pixels, from the screencast metadata), the document's scrollable size when known, and
+ * the newest pane input batch the lane had handled before the frame was drawn. The pane uses it to
+ * scroll ahead of the lane and to measure input-to-frame latency.
+ */
+export type BrowserVideoPage = Readonly<{
+  scrollX: number
+  scrollY: number
+  scale: number
+  contentWidth?: number
+  contentHeight?: number
+  inputSequence?: number
+  /**
+   * The CSS size of the area the frame's pixels show, when it is larger than the page: a window
+   * held at its minimum size around a narrow page. The page is its top-left `width` x `height`,
+   * and only that is drawn.
+   */
+  surfaceWidth?: number
+  surfaceHeight?: number
+}>
+
 export type DevStreamFrame =
   | Readonly<{
       type: 'opened'
@@ -5890,11 +6069,33 @@ export type DevStreamFrame =
       height: number
       keyframe: boolean
       bytes: Uint8Array
+      /** Browser frames: the page's scroll state when the frame was drawn (optional). */
+      page?: BrowserVideoPage
     }>
-  | Readonly<{ type: 'input'; sequence: string; generation: number; bytes: Uint8Array }>
-  | Readonly<{ type: 'gesture'; sequence: string; generation: number; gesture: DeviceGesture }>
-  | Readonly<{ type: 'resize'; sequence: string; generation: number; cols: number; rows: number }>
-  | Readonly<{ type: 'ack'; throughSequence: string; availableCreditBytes: number }>
+  | Readonly<{
+      type: 'input'
+      sequence: string
+      generation: number
+      bytes: Uint8Array
+    }>
+  | Readonly<{
+      type: 'gesture'
+      sequence: string
+      generation: number
+      gesture: DeviceGesture
+    }>
+  | Readonly<{
+      type: 'resize'
+      sequence: string
+      generation: number
+      cols: number
+      rows: number
+    }>
+  | Readonly<{
+      type: 'ack'
+      throughSequence: string
+      availableCreditBytes: number
+    }>
   | Readonly<{ type: 'heartbeat'; observedAt: string; throughSequence: string }>
   | Readonly<{
       type: 'resync'

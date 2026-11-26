@@ -21,19 +21,29 @@ const scope = {
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 } as const
-const otherScope = { ...scope, workspaceId: '00000000-0000-4000-8000-000000000099' } as const
+const otherScope = {
+  ...scope,
+  workspaceId: '00000000-0000-4000-8000-000000000099',
+} as const
 const sessionId = '00000000-0000-4000-8000-0000000000b1'
 
 function harness(
-  overrides: { cookieSourceHomeDir?: () => string; engine?: Record<string, unknown> } = {}
+  overrides: {
+    cookieSourceHomeDir?: () => string
+    cookieSourcePlatform?: NodeJS.Platform
+    engine?: Record<string, unknown>
+  } = {}
 ) {
   const lanes = createBrowserLaneRegistry()
   const diagnosticsMap = new Map()
-  const { providers, diagnosticsFor } = createBrowserProviders({
+  const { providers, diagnosticsFor, setEngine } = createBrowserProviders({
     lanes,
     diagnostics: diagnosticsMap,
     ...(overrides.cookieSourceHomeDir
-      ? { cookieSourceHomeDir: overrides.cookieSourceHomeDir }
+      ? {
+          cookieSourceHomeDir: overrides.cookieSourceHomeDir,
+          cookieSourcePlatform: overrides.cookieSourcePlatform ?? 'darwin',
+        }
       : {}),
     ...(overrides.engine ? { engine: overrides.engine } : {}),
     resolveDns: async (hostname) =>
@@ -56,12 +66,16 @@ function harness(
       },
     },
   })
-  return { lanes, providers, diagnosticsMap, diagnosticsFor }
+  return { lanes, providers, diagnosticsMap, diagnosticsFor, setEngine }
 }
 
 /** Minimal engine seam: `dev.browser.annotate` only reaches `screenshot`. */
 const screenshotOnlyEngine = {
-  screenshot: async () => ({ bytes: new Uint8Array([1, 2, 3, 4]), width: 1280, height: 720 }),
+  screenshot: async () => ({
+    bytes: new Uint8Array([1, 2, 3, 4]),
+    width: 1280,
+    height: 720,
+  }),
 }
 
 function command(
@@ -205,7 +219,10 @@ describe('browser providers', () => {
   test('engine-dependent operations are typed-unavailable without an engine', async () => {
     const { providers } = harness()
     const lane = (await providers['dev.browser.laneCreate']!(
-      command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+      command('dev.browser.laneCreate', {
+        runtimeSessionId: sessionId,
+        kind: 'task_owned',
+      })
     )) as { id: string; generation: number }
     for (const operation of ['dev.browser.attach', 'dev.browser.input'] as const) {
       await expect(
@@ -231,19 +248,31 @@ describe('browser annotate (#718)', () => {
   async function annotateLane(overrides: { engine?: Record<string, unknown> } = {}) {
     const harnessResult = harness(overrides)
     const lane = (await harnessResult.providers['dev.browser.laneCreate']!(
-      command('dev.browser.laneCreate', { runtimeSessionId: sessionId, kind: 'task_owned' })
+      command('dev.browser.laneCreate', {
+        runtimeSessionId: sessionId,
+        kind: 'task_owned',
+      })
     )) as { id: string; generation: number }
     return { ...harnessResult, lane }
   }
 
   test('a rect annotation echoes normalized geometry and binds the captured screenshot', async () => {
-    const { providers, lane } = await annotateLane({ engine: screenshotOnlyEngine })
+    const { providers, lane } = await annotateLane({
+      engine: screenshotOnlyEngine,
+    })
     const result = (await providers['dev.browser.annotate']!(
       command('dev.browser.annotate', {
         browserLaneId: lane.id,
         expectedGeneration: lane.generation,
         targetId: 'target-1',
-        annotation: { targetId: 'target-1', kind: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+        annotation: {
+          targetId: 'target-1',
+          kind: 'rect',
+          x: 0.1,
+          y: 0.2,
+          width: 0.3,
+          height: 0.4,
+        },
       })
     )) as {
       targetId: string
@@ -269,14 +298,72 @@ describe('browser annotate (#718)', () => {
     expect(result.createdAt).toBeTruthy()
   })
 
+  test('annotate, takeover and release reach the engine the registrar installs', async () => {
+    // Production builds the providers with no engine and installs it later through setEngine;
+    // every handler must use the installed one (no "no lane engine is attached").
+    const { providers, lane, setEngine } = await annotateLane()
+    const generations: number[] = []
+    let shots = 0
+    setEngine({
+      screenshot: async () => {
+        shots += 1
+        return {
+          bytes: new Uint8Array([1, 2, 3, 4]),
+          width: 1280,
+          height: 720,
+        }
+      },
+      generationChanged: (_laneId: string, generation: number) => generations.push(generation),
+    } as never)
+    const annotate = (generation: number) =>
+      providers['dev.browser.annotate']!(
+        command('dev.browser.annotate', {
+          browserLaneId: lane.id,
+          expectedGeneration: generation,
+          targetId: 'target-1',
+          annotation: { targetId: 'target-1', kind: 'point', x: 0.5, y: 0.5 },
+        })
+      )
+    // An agent-owned lane is annotated without a takeover.
+    await expect(annotate(lane.generation)).resolves.toMatchObject({
+      kind: 'point',
+    })
+    const taken = (await providers['dev.browser.takeover']!(
+      command('dev.browser.takeover', {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+      })
+    )) as { generation: number }
+    // Under takeover the engine stays attached and annotation still works.
+    await expect(annotate(taken.generation)).resolves.toMatchObject({
+      kind: 'point',
+    })
+    const released = (await providers['dev.browser.release']!(
+      command('dev.browser.release', {
+        browserLaneId: lane.id,
+        expectedGeneration: taken.generation,
+      })
+    )) as { generation: number }
+    expect(shots).toBe(2)
+    expect(generations).toEqual([taken.generation, released.generation])
+  })
+
   test('a text annotation carries bounded note text through the same binding', async () => {
-    const { providers, lane } = await annotateLane({ engine: screenshotOnlyEngine })
+    const { providers, lane } = await annotateLane({
+      engine: screenshotOnlyEngine,
+    })
     const result = (await providers['dev.browser.annotate']!(
       command('dev.browser.annotate', {
         browserLaneId: lane.id,
         expectedGeneration: lane.generation,
         targetId: 'target-1',
-        annotation: { targetId: 'target-1', kind: 'text', x: 0.25, y: 0.5, text: 'overlap here' },
+        annotation: {
+          targetId: 'target-1',
+          kind: 'text',
+          x: 0.25,
+          y: 0.5,
+          text: 'overlap here',
+        },
       })
     )) as { kind: string; text?: string; screenshotId: string }
     expect(result.kind).toBe('text')
@@ -285,7 +372,9 @@ describe('browser annotate (#718)', () => {
   })
 
   test('malformed annotations fail closed before any capture', async () => {
-    const { providers, lane } = await annotateLane({ engine: screenshotOnlyEngine })
+    const { providers, lane } = await annotateLane({
+      engine: screenshotOnlyEngine,
+    })
     const base = {
       browserLaneId: lane.id,
       expectedGeneration: lane.generation,
@@ -394,5 +483,170 @@ describe('cookie sources (#610)', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+
+  test('on Windows, Chrome and Edge are typed unsupported (app-bound encryption) and Firefox is listed', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const home = mkdtempSync(join(tmpdir(), 'adea-cookie-op-win-'))
+    try {
+      for (const root of ['Google/Chrome/User Data/Default', 'Microsoft/Edge/User Data/Default']) {
+        mkdirSync(join(home, 'AppData/Local', root, 'Network'), { recursive: true })
+        writeFileSync(join(home, 'AppData/Local', root, 'Network/Cookies'), 'sqlite-ish')
+      }
+      const firefox = join(home, 'AppData/Roaming/Mozilla/Firefox/Profiles/abc.default-release')
+      mkdirSync(firefox, { recursive: true })
+      writeFileSync(join(firefox, 'cookies.sqlite'), 'sqlite-ish')
+
+      const { providers } = harness({
+        cookieSourceHomeDir: () => home,
+        cookieSourcePlatform: 'win32',
+      })
+      const page = (await providers['dev.browser.cookieSources']!(
+        command('dev.browser.cookieSources', {})
+      )) as { items: Array<Record<string, unknown>>; observedAt: string }
+      expect(() =>
+        devOperationDecoders['dev.browser.cookieSources'].reply({
+          schemaVersion: 1,
+          operation: 'dev.browser.cookieSources',
+          requestId: '00000000-0000-4000-8000-000000000004',
+          ok: true,
+          value: page,
+          observedAt: new Date(0).toISOString(),
+        })
+      ).not.toThrow()
+      expect(page.items).toEqual([
+        {
+          id: 'chrome:Default',
+          kind: 'chrome',
+          label: 'Chrome',
+          availability: 'unsupported',
+          detail: 'app-bound encryption',
+        },
+        {
+          id: 'edge:Default',
+          kind: 'edge',
+          label: 'Edge',
+          availability: 'unsupported',
+          detail: 'app-bound encryption',
+        },
+        {
+          id: 'firefox:abc.default-release',
+          kind: 'firefox',
+          label: 'Firefox · abc.default-release',
+          availability: 'available',
+        },
+      ])
+      expect(JSON.stringify(page)).not.toContain(home)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+// Send to chat: a capture comes back as a recorded screenshot with its bytes inline, under the
+// chat attachment limit, carrying the address the gate admitted.
+describe('browser capture for chat', () => {
+  const png = Buffer.alloc(24)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png)
+  const asked: Record<string, unknown>[] = []
+  const captureEngine = {
+    capture: async (_lane: unknown, input: Record<string, unknown>) => {
+      asked.push(input)
+      return {
+        bytes: new Uint8Array(png),
+        format: 'png',
+        width: 200,
+        height: 100,
+        page: {
+          url: 'https://example.test/?token=from-page',
+          title: 'Example',
+          width: 1000,
+          height: 600,
+          scrollX: 0,
+          scrollY: 0,
+          deviceScaleFactor: 2,
+        },
+        clip: { x: 0, y: 0, width: 100, height: 50 },
+        scale: 2,
+        element: {
+          selector: '#save',
+          tag: 'button',
+          html: '<button id="save">Save</button>',
+          text: 'Save',
+          box: { x: 8, y: 8, width: 84, height: 34 },
+          styles: {},
+        },
+      }
+    },
+  }
+
+  test('the reply decodes, its bytes match the record, and the budget is capped', async () => {
+    const { providers } = harness({ engine: captureEngine })
+    const lane = (await providers['dev.browser.laneCreate']!(
+      command('dev.browser.laneCreate', {
+        runtimeSessionId: sessionId,
+        kind: 'task_owned',
+      })
+    )) as { id: string; generation: number }
+    const reply = await providers['dev.browser.capture']!(
+      command('dev.browser.capture', {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        targetId: 'target-1',
+        mode: 'element',
+        selector: '#save',
+        maxBytes: 131_072,
+      })
+    )
+    expect(() =>
+      devOperationDecoders['dev.browser.capture'].reply({
+        schemaVersion: 1,
+        operation: 'dev.browser.capture',
+        requestId: '00000000-0000-4000-8000-000000000004',
+        ok: true,
+        value: reply,
+        observedAt: new Date(0).toISOString(),
+      })
+    ).not.toThrow()
+    const decoded = reply as {
+      contentBase64: string
+      screenshot: { byteLength: string }
+      page: { url: string }
+      element?: { selector: string }
+    }
+    expect(Buffer.from(decoded.contentBase64, 'base64').equals(png)).toBe(true)
+    expect(decoded.screenshot.byteLength).toBe(String(png.byteLength))
+    // Nothing was navigated through the gate, so the page's own address stands; the pane
+    // redacts it before anything reaches a chat.
+    expect(decoded.page.url).toBe('https://example.test/?token=from-page')
+    expect(decoded.element?.selector).toBe('#save')
+    expect(asked.at(-1)).toMatchObject({
+      targetId: 'target-1',
+      mode: 'element',
+      selector: '#save',
+    })
+    expect(Number(asked.at(-1)?.maxBytes)).toBeLessThanOrEqual(128 * 1024)
+  })
+
+  test('without an engine that captures, the operation is unavailable', async () => {
+    const { providers } = harness({ engine: screenshotOnlyEngine })
+    const lane = (await providers['dev.browser.laneCreate']!(
+      command('dev.browser.laneCreate', {
+        runtimeSessionId: sessionId,
+        kind: 'task_owned',
+      })
+    )) as { id: string; generation: number }
+    await expect(
+      providers['dev.browser.capture']!(
+        command('dev.browser.capture', {
+          browserLaneId: lane.id,
+          expectedGeneration: lane.generation,
+          targetId: 'target-1',
+          mode: 'viewport',
+        })
+      )
+    ).rejects.toMatchObject({ code: 'capability_unavailable' })
   })
 })

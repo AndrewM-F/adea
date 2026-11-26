@@ -12,7 +12,10 @@ import {
 import {
   composeFollowUpPrompt,
   createFollowUpQueue,
+  followUpPromptImages,
+  type FollowUpAttachment,
   type FollowUpAttachmentReader,
+  type FollowUpPromptImage,
   type FollowUpLiveState,
 } from '../shell/src/dev-runtime/harness/follow-ups'
 
@@ -24,7 +27,7 @@ const scope = {
 const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
 
-function setup(files?: Map<string, { name: string; text: string }>) {
+function setup(files?: Map<string, FollowUpAttachment>, imageDelivery?: boolean) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-follow-up-attachments-'))
   let live: FollowUpLiveState = {
     generation: 1,
@@ -33,8 +36,10 @@ function setup(files?: Map<string, { name: string; text: string }>) {
     state: 'working',
     archived: false,
     deliverySupported: true,
+    ...(imageDelivery === undefined ? {} : { imageDelivery }),
   }
   const delivered: string[] = []
+  const deliveredImages: (readonly FollowUpPromptImage[] | undefined)[] = []
   const events: unknown[] = []
   const reads: string[][] = []
   const reader: FollowUpAttachmentReader | undefined = files
@@ -58,8 +63,9 @@ function setup(files?: Map<string, { name: string; text: string }>) {
       events.push(event)
     },
     isPublished: (event) => events.some((entry) => JSON.stringify(entry) === JSON.stringify(event)),
-    deliver: async ({ text }) => {
+    deliver: async ({ text, images }) => {
       delivered.push(text)
+      deliveredImages.push(images)
       return { ok: true }
     },
     deliveryTimeoutMs: 30,
@@ -90,8 +96,13 @@ function setup(files?: Map<string, { name: string; text: string }>) {
     deliver,
     read,
     delivered,
+    deliveredImages,
     events,
     reads,
+    setImageDelivery: (value: boolean | undefined) => {
+      const { imageDelivery: _previous, ...rest } = live
+      live = value === undefined ? rest : { ...rest, imageDelivery: value }
+    },
     cleanup: () => rmSync(dataDir, { recursive: true, force: true }),
   }
 }
@@ -165,6 +176,48 @@ describe('follow-up attachments (#1392)', () => {
       await s.enqueue('m2', 'plain text still works')
       await s.deliver()
       expect(s.delivered).toEqual(['plain text still works'])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('an image rides beside the text, named in the prompt, when the harness takes images', async () => {
+    const image = { mediaType: 'image/png', contentBase64: 'iVBORw0KGgo=', byteLength: 8 } as const
+    const s = setup(
+      new Map<string, FollowUpAttachment>([
+        [A, { name: 'shot.png', image }],
+        [B, { name: 'notes.md', text: 'n' }],
+      ]),
+      true
+    )
+    try {
+      await s.enqueue('m1', 'Look', [A, B])
+      await s.deliver()
+      expect(s.delivered).toEqual([
+        'Look\n\nAttached image: shot.png (image/png, 8 bytes)\n\n' +
+          'Attached file: notes.md (text/plain, 1 bytes)\n```text\nn\n```',
+      ])
+      expect(s.deliveredImages).toEqual([[{ name: 'shot.png', ...image }]])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('a harness that takes no images refuses them at enqueue, and at delivery before a claim', async () => {
+    const image = { mediaType: 'image/jpeg', contentBase64: '/9j/', byteLength: 3 } as const
+    const s = setup(new Map<string, FollowUpAttachment>([[A, { name: 'shot.jpg', image }]]), false)
+    try {
+      await expect(s.enqueue('m0', 'hi', [A])).rejects.toMatchObject({
+        code: 'capability_unavailable',
+      })
+      // Queued while the harness was unknown, then bound to one without images.
+      s.setImageDelivery(undefined)
+      await s.enqueue('m1', 'hi', [A])
+      s.setImageDelivery(false)
+      await expect(s.deliver()).rejects.toMatchObject({ code: 'capability_unavailable' })
+      expect(s.delivered).toEqual([])
+      const after = await s.read()
+      expect(after.items.map((item) => [item.id, item.state])).toEqual([['m1', 'queued']])
     } finally {
       s.cleanup()
     }
@@ -257,5 +310,16 @@ describe('composeFollowUpPrompt', () => {
   test('uses a fence longer than any backtick run in the file', () => {
     const prompt = composeFollowUpPrompt('t', [{ name: 'a.md', text: '`````' }])
     expect(prompt).toBe('t\n\nAttached file: a.md (text/plain, 5 bytes)\n``````text\n`````\n``````')
+  })
+  test('images are named in the text and handed beside it in order', () => {
+    const image = { mediaType: 'image/webp', contentBase64: 'UklG', byteLength: 3 } as const
+    const attachments: FollowUpAttachment[] = [
+      { name: 'b.webp', image },
+      { name: 'a.txt', text: 'x' },
+    ]
+    expect(composeFollowUpPrompt('t', attachments)).toStartWith(
+      't\n\nAttached image: b.webp (image/webp, 3 bytes)\n\nAttached file: a.txt'
+    )
+    expect(followUpPromptImages(attachments)).toEqual([{ name: 'b.webp', ...image }])
   })
 })

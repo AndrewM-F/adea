@@ -92,7 +92,10 @@ test('an 8 MiB frame is cut into relay chunks without building its base64 a char
     keyframe: true,
     bytes,
   }
-  video.encodeDevStreamVideoRelayChunks({ ...frame, bytes: bytes.subarray(0, 1024) })
+  video.encodeDevStreamVideoRelayChunks({
+    ...frame,
+    bytes: bytes.subarray(0, 1024),
+  })
   const stop = startCpuBound()
   const chunks = video.encodeDevStreamVideoRelayChunks(frame)
   const elapsed = stop()
@@ -102,11 +105,77 @@ test('an 8 MiB frame is cut into relay chunks without building its base64 a char
 })
 
 test('the relay envelope check returns the JSON it measured and counts UTF-8 bytes', () => {
-  const envelope = { streamId: 's', frame: { type: 'error', error: { message: 'é✓😀' } } }
+  const envelope = {
+    streamId: 's',
+    frame: { type: 'error', error: { message: 'é✓😀' } },
+  }
   expect(video.assertDevStreamRelayEnvelope(envelope)).toBe(JSON.stringify(envelope))
   // 43,690 three-byte characters fit by length but not by bytes.
-  const wide = { streamId: 's', frame: { type: 'close', reason: '✓'.repeat(43_690) } }
+  const wide = {
+    streamId: 's',
+    frame: { type: 'close', reason: '✓'.repeat(43_690) },
+  }
   expect(() => video.assertDevStreamRelayEnvelope(wide)).toThrow('exceeds 128 KiB')
-  const narrow = { streamId: 's', frame: { type: 'close', reason: 'a'.repeat(120_000) } }
+  const narrow = {
+    streamId: 's',
+    frame: { type: 'close', reason: 'a'.repeat(120_000) },
+  }
   expect(video.assertDevStreamRelayEnvelope(narrow)).toBe(JSON.stringify(narrow))
+})
+
+test('a browser frame carries its page state on the first relay chunk only, checked', () => {
+  const page = {
+    scrollX: 0,
+    scrollY: 240.5,
+    scale: 1,
+    contentWidth: 1280,
+    contentHeight: 9000,
+    inputSequence: 12,
+  }
+  const frame = {
+    type: 'video' as const,
+    sequence: '3',
+    timestampMs: 1,
+    generation: 0,
+    viewportSequence: 0,
+    width: 1280,
+    height: 720,
+    keyframe: true,
+    bytes: Uint8Array.from({ length: 70_000 }, (_, i) => i % 251),
+    page,
+  }
+  expect(video.decodeDevStreamVideoFrame(frame).page).toEqual(page)
+  const chunks = video.encodeDevStreamVideoRelayChunks(frame)
+  expect(chunks).toHaveLength(2)
+  expect(chunks[0]?.page).toEqual(page)
+  expect(chunks[1]).not.toHaveProperty('page')
+  expect(video.decodeDevStreamRelayVideoChunk(chunks[0]).page).toEqual(page)
+  expect(() => video.decodeDevStreamRelayVideoChunk({ ...chunks[1], page })).toThrow(
+    'only the first chunk'
+  )
+  expect(() => video.decodeDevStreamVideoFrame({ ...frame, page: { ...page, scale: 0 } })).toThrow()
+  expect(() =>
+    video.decodeDevStreamVideoFrame({
+      ...frame,
+      page: { ...page, inputSequence: 1.5 },
+    })
+  ).toThrow()
+  expect(() => video.decodeDevStreamVideoFrame({ ...frame, page: { ...page, extra: 1 } })).toThrow()
+  // A frame that shows a surface larger than the page names both of its sides, in range.
+  const surfaced = { ...page, surfaceWidth: 1500, surfaceHeight: 720 }
+  expect(video.decodeDevStreamVideoFrame({ ...frame, page: surfaced }).page).toEqual(surfaced)
+  expect(() =>
+    video.decodeDevStreamVideoFrame({
+      ...frame,
+      page: { ...page, surfaceWidth: 1500 },
+    })
+  ).toThrow('together')
+  expect(() =>
+    video.decodeDevStreamVideoFrame({
+      ...frame,
+      page: { ...page, surfaceWidth: 5000, surfaceHeight: 720 },
+    })
+  ).toThrow()
+  const { page: _page, ...plain } = frame
+  expect(video.decodeDevStreamVideoFrame(plain)).not.toHaveProperty('page')
 })

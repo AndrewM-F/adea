@@ -27,7 +27,10 @@ export type ImportedCookie = Readonly<{
   httpOnly: boolean
   sameSite: 'no_restriction' | 'lax' | 'strict' | 'unspecified'
   /** Partition key preserved through import and rollback. */
-  partitionKey?: Readonly<{ topLevelSite?: string; hasCrossSiteAncestor?: boolean }>
+  partitionKey?: Readonly<{
+    topLevelSite?: string
+    hasCrossSiteAncestor?: boolean
+  }>
   expiresAt?: string
 }>
 
@@ -49,7 +52,10 @@ export type CookieImportPolicyInput = Readonly<{
 
 export type CookieImportPolicyVerdict = Readonly<{
   accepted: readonly string[]
-  excluded: readonly Readonly<{ domain: string; reason: 'excluded_by_policy' | 'invalid' }>[]
+  excluded: readonly Readonly<{
+    domain: string
+    reason: 'excluded_by_policy' | 'invalid'
+  }>[]
   warned: readonly Readonly<{ domain: string; reason: 'excluded_by_policy' }>[]
 }>
 
@@ -144,6 +150,11 @@ function isUnder(domain: string, family: string): boolean {
   return domain === family || domain.endsWith(`.${family}`)
 }
 
+/** Whether cookies under this domain family may be imported at all (cookieSourceDomains). */
+export function cookieFamilyImportable(family: string): boolean {
+  return !isNonTransplantableCookieDomain(family)
+}
+
 function isNonTransplantableCookieDomain(domain: string): boolean {
   const normalized = normalizeCookieDomain(domain)
   if (!normalized) return false
@@ -154,7 +165,10 @@ function isNonTransplantableCookieDomain(domain: string): boolean {
 export function applyCookieImportPolicy(input: CookieImportPolicyInput): CookieImportPolicyVerdict {
   const seen = new Set<string>()
   const accepted: string[] = []
-  const excluded: { domain: string; reason: 'excluded_by_policy' | 'invalid' }[] = []
+  const excluded: {
+    domain: string
+    reason: 'excluded_by_policy' | 'invalid'
+  }[] = []
   const warned: { domain: string; reason: 'excluded_by_policy' }[] = []
   for (const raw of input.domains.slice(0, MAX_DOMAINS)) {
     const normalized = normalizeCookieDomain(raw)
@@ -217,7 +231,11 @@ export class CookieImportError extends Error {
 }
 
 export function createCookieImportService(
-  options: Readonly<{ now?: () => string; randomId?: () => string; planTtlMs?: number }> = {}
+  options: Readonly<{
+    now?: () => string
+    randomId?: () => string
+    planTtlMs?: number
+  }> = {}
 ) {
   const now = options.now ?? (() => new Date().toISOString())
   const randomId = options.randomId ?? (() => crypto.randomUUID())
@@ -301,7 +319,10 @@ export function createCookieImportService(
       const base = {
         browserLaneId: input.browserLaneId,
         laneGeneration: input.laneGeneration,
-        scope: { domains: [...verdict.accepted], sourceProfileId: input.sourceProfileId },
+        scope: {
+          domains: [...verdict.accepted],
+          sourceProfileId: input.sourceProfileId,
+        },
         stagedWrites,
         stagedRemovals,
         skipped,
