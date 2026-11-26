@@ -35,6 +35,6 @@
     "skills": "1.9.0"
   },
   "devDependencies": {
-    "@adea-ai/app-framework-release-tools": "0.6.0"
+    "@adea-ai/app-framework-release-tools": "0.9.0"
   }
 }
