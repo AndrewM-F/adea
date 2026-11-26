@@ -31,6 +31,10 @@ const ProvidersPane = lazy(() =>
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
+// SSH machines come from the Dev Runtime, not the hosted workspace, so they load from Dev view.
+const MachinesSettings = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
+)
 const UsageLimitsPane = lazy(() =>
   import('./usage-limits-pane').then((module) => ({ default: module.UsageLimitsPane }))
 )
@@ -159,6 +163,7 @@ export function WorkspaceSettingsSectionBody(props: {
       </Show>
       <Show when={props.open && props.section === 'machines'}>
         <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+          <MachinesSettings runtime={props.services?.devRuntime} />
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}

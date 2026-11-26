@@ -32,7 +32,7 @@ declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
-const HELP = 'Your machines registered to this workspace: desktops and servers running adea.'
+const HELP = 'Machines paired with this workspace: desktops and servers running adea serve.'
 
 export default function RuntimeNodesPane(props: {
   client?: AgentHqApiClient
@@ -61,7 +61,7 @@ export default function RuntimeNodesPane(props: {
         when={scope()}
         keyed
         fallback={
-          <SettingsSection title="Machines" help={HELP}>
+          <SettingsSection title="Paired" help={HELP}>
             <EmptyDescription role="status">
               Machines are unavailable in this view.
             </EmptyDescription>
@@ -106,7 +106,7 @@ function RuntimeNodesContent(props: {
   return (
     <>
       <SettingsSection
-        title="Machines"
+        title="Paired"
         help={HELP}
         action={
           <Button
