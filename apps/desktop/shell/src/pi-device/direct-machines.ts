@@ -57,6 +57,8 @@ type Stored = Readonly<{
 }>
 
 const FILE_VERSION = 1
+const GCM_IV_BYTES = 12
+const GCM_TAG_BYTES = 16
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 /** The pairing label rules (direct-pair.ts): letters, digits, space and `._'()-`. */
 const LABEL_CHARACTER = /[^\p{L}\p{N} ._'()-]/gu
@@ -72,8 +74,8 @@ export function directPairLabel(name: string = hostname()): string {
 }
 
 function seal(key: Buffer, value: unknown): string {
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const iv = randomBytes(GCM_IV_BYTES)
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES })
   const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()])
   return JSON.stringify({
     v: FILE_VERSION,
@@ -93,8 +95,13 @@ function open(key: Buffer, text: string): unknown {
       typeof file.data !== 'string'
     )
       throw new Error('shape')
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(file.iv, 'base64'))
-    decipher.setAuthTag(Buffer.from(file.tag, 'base64'))
+    const iv = Buffer.from(file.iv, 'base64')
+    const tag = Buffer.from(file.tag, 'base64')
+    if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_TAG_BYTES) throw new Error('shape')
+    if (iv.toString('base64') !== file.iv || tag.toString('base64') !== file.tag)
+      throw new Error('shape')
+    const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES })
+    decipher.setAuthTag(tag)
     const plain = Buffer.concat([
       decipher.update(Buffer.from(file.data, 'base64')),
       decipher.final(),
