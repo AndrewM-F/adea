@@ -27,6 +27,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readFile,
   readlink,
   realpath,
   rename,
@@ -137,8 +138,10 @@ type JournalLine =
   | { t: 'unlink'; path: string; target: string }
   | { t: 'delete'; path: string; backup: string }
   | { t: 'mkdir'; path: string }
-  | { t: 'manifest'; previous: readonly ManagedSkillRecord[] }
-  | { t: 'lock'; path: string; previous: string | null }
+  /** `next` is what this apply wrote; a rollback restores `previous` only over it. Journals from
+   *  earlier builds have no `next`. */
+  | { t: 'manifest'; previous: readonly ManagedSkillRecord[]; next?: readonly ManagedSkillRecord[] }
+  | { t: 'lock'; path: string; previous: string | null; next?: string }
   | { t: 'staging'; path: string }
   | { t: 'commit' }
 
@@ -1044,15 +1047,22 @@ export function createSkillLifecycle(
     })
   }
 
-  /** Undoes journal lines, newest first. Returns the paths it could not restore. */
+  /**
+   * Undoes journal lines, newest first. Returns the paths it could not restore. Each undo acts
+   * only on what this apply wrote: a folder, manifest or lock changed since (by the person, another
+   * tool, or a later apply before a left-over journal is recovered) is left as it is and reported.
+   */
   async function rollback(lines: readonly JournalLine[]): Promise<string[]> {
     const failed: string[] = []
+    const changed = () => new Error('changed since this apply; left as it is')
     for (const line of lines.toReversed()) {
       try {
         if (line.t === 'place') {
           await rm(line.tmp, { recursive: true, force: true })
           if (line.backup) {
             if (await exists(line.backup)) {
+              if ((await exists(line.path)) && (await folderDigest(line.path)) !== line.digest)
+                throw changed()
               await rm(line.path, { recursive: true, force: true })
               await rename(line.backup, line.path)
             }
@@ -1070,9 +1080,16 @@ export function createSkillLifecycle(
         } else if (line.t === 'mkdir') {
           await rmdir(line.path).catch(() => {})
         } else if (line.t === 'manifest') {
+          const current = JSON.stringify(loadRecords())
+          if (current === JSON.stringify(line.previous)) continue
+          if (line.next !== undefined && current !== JSON.stringify(line.next)) throw changed()
           saveRecords(line.previous)
         } else if (line.t === 'lock') {
-          await restoreLock({ path: line.path, kind: 'project', raw: line.previous ?? undefined })
+          const current = await readFile(line.path, 'utf8').catch(() => undefined)
+          const previous = line.previous ?? undefined
+          if (current === previous) continue
+          if (line.next !== undefined && current !== line.next) throw changed()
+          await restoreLock({ path: line.path, kind: 'project', raw: previous })
         } else if (line.t === 'staging') {
           await rm(line.path, { recursive: true, force: true })
         }
@@ -1181,8 +1198,9 @@ export function createSkillLifecycle(
       }
       await step('manifest')
       const previous = loadRecords()
-      log({ t: 'manifest', previous })
-      saveRecords(held.records(previous))
+      const next = held.records(previous)
+      log({ t: 'manifest', previous, next })
+      saveRecords(next)
       manifestWritten = true
       for (const change of held.locks) {
         await step('lock')
@@ -1197,18 +1215,16 @@ export function createSkillLifecycle(
             if (!recorded || (hash !== change.onlyIfDigest && String(hash).length === 64)) return
           }
           if (change.onlyIfDigest && snapshot.raw === undefined) return
-          log({ t: 'lock', path: change.path, previous: snapshot.raw ?? null })
-          await writeFileAtomic(
-            change.path,
-            lockTextWith({
-              kind: change.kind,
-              path: change.path,
-              raw: snapshot.raw,
-              name: change.name,
-              ...(change.entry ? { entry: change.entry } : {}),
-              now: new Date(now()).toISOString(),
-            })
-          )
+          const text = lockTextWith({
+            kind: change.kind,
+            path: change.path,
+            raw: snapshot.raw,
+            name: change.name,
+            ...(change.entry ? { entry: change.entry } : {}),
+            now: new Date(now()).toISOString(),
+          })
+          log({ t: 'lock', path: change.path, previous: snapshot.raw ?? null, next: text })
+          await writeFileAtomic(change.path, text)
           lockWritten = true
         }
         if (change.kind === 'project') await withLockMutex(change.path, write)
