@@ -231,6 +231,9 @@ function peopleForConversation(
   return people
 }
 
+/** How long voice mode waits for an Agent's reply before it stops waiting. */
+const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
+
 export function ConversationSurface(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
@@ -280,6 +283,11 @@ export function ConversationSurface(props: {
   threadDraft: string
   threadRootMessageId: string | null
   voice?: VoiceClient
+  /**
+   * The host's explicit grant that voice mode can run (ADEA Desktop only). Without it an Agent
+   * conversation shows voice mode disabled, even when the voice client could converse.
+   */
+  desktopVoiceMode?: boolean
   workspaceId: string
 }) {
   const active = useViewActive()
@@ -593,6 +601,87 @@ export function ConversationSurface(props: {
     props.channel?.agentId
       ? props.agents.find(({ id }) => id === props.channel?.agentId)
       : undefined
+  )
+  /**
+   * Voice mode in an Agent conversation: the first Agent reply that lands after the spoken message,
+   * read aloud by the composer. Undefined when none arrives in time or the turn is abandoned.
+   *
+   * Bound to one conversation: the client, viewer, workspace, channel and audience it was made
+   * for. Once any of them changes the wait ends with nothing, and it only ever reads messages of
+   * its own channel, so a turn spoken in one conversation never hears another's reply.
+   */
+  const voiceScope = () =>
+    [
+      props.client,
+      props.currentUserId,
+      props.workspaceId,
+      props.channel?.id,
+      audienceEpoch(),
+    ] as const
+  const sameVoiceScope = (
+    left: ReturnType<typeof voiceScope>,
+    right: ReturnType<typeof voiceScope>
+  ) => left.every((value, index) => value === right[index])
+  // Pending reply waits, checked by one effect owned by this surface whenever the transcript or the
+  // scope changes. A wait that settles removes itself, which a Set allows mid-iteration.
+  const voiceReplyWaits = new Set<() => void>()
+  createEffect(
+    () => [rootMessages(), voiceScope()] as const,
+    () => {
+      for (const check of voiceReplyWaits) check()
+    }
+  )
+  // Leaving the surface ends every wait with nothing.
+  let surfaceDisposed = false
+  onCleanup(() => {
+    surfaceDisposed = true
+    for (const check of voiceReplyWaits) check()
+  })
+  const awaitAgentReplyIn =
+    (scope: ReturnType<typeof voiceScope>) =>
+    (signal: AbortSignal): Promise<string | undefined> => {
+      const channelId = scope[3]
+      const inScope = () => !surfaceDisposed && sameVoiceScope(scope, untrack(voiceScope))
+      if (signal.aborted || !channelId || !inScope()) return Promise.resolve(undefined)
+      const after = untrack(latestRootSequence)
+      return new Promise<string | undefined>((resolve) => {
+        let settled = false
+        const settle = (text: string | undefined) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          signal.removeEventListener('abort', abandon)
+          voiceReplyWaits.delete(check)
+          resolve(text)
+        }
+        const abandon = () => settle(undefined)
+        const check = () => {
+          if (!inScope()) return settle(undefined)
+          const text = untrack(rootMessages).find(
+            (message) =>
+              message.channelId === channelId &&
+              message.sequence > after &&
+              message.sender.kind === 'agent' &&
+              !message.deleted &&
+              message.bodyText?.trim()
+          )?.bodyText
+          if (text) settle(text)
+        }
+        const timer = setTimeout(abandon, VOICE_REPLY_TIMEOUT_MS)
+        signal.addEventListener('abort', abandon, { once: true })
+        voiceReplyWaits.add(check)
+      })
+    }
+  const voiceEligible = createMemo(() =>
+    Boolean(
+      props.voice && (directAgent() || isWorkspaceLeadConversation(props.channel, directAgent()))
+    )
+  )
+  // A new reply source for every conversation scope, so the composer starts voice mode afresh. A
+  // refetched copy of the same channel is the same scope and keeps the turn.
+  const shownVoiceScope = createMemo(voiceScope, { equals: sameVoiceScope })
+  const voiceReply = createMemo(() =>
+    voiceEligible() ? awaitAgentReplyIn(shownVoiceScope()) : undefined
   )
   // What a send is keyed by: the group's recipients, or the lead's requested choices. An accessor
   // rather than a conditional prop: the composer reads it while sending, outside any root.
@@ -966,6 +1055,8 @@ export function ConversationSurface(props: {
                 onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
                 submissionContext={submissionContext()}
                 voice={props.voice}
+                voiceReply={voiceReply()}
+                desktopVoiceMode={props.desktopVoiceMode === true}
                 controls={
                   <Show
                     when={

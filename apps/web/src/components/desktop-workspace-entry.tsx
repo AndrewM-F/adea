@@ -946,6 +946,8 @@ function DesktopWorkspace(props: {
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
     voice,
+    // Voice mode in Agent conversations runs here only, over the shell's voice helpers.
+    desktopVoiceMode: true,
     relayApprovals: desktopRelayApprovals,
     // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
     selfRelaySession: desktopSelfRelaySession,

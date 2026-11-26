@@ -511,6 +511,12 @@ export type WorkspacePlatformServices = Readonly<{
   settings?: WorkspaceSettingsProvider
   /** Dictation and read aloud: the desktop shell's voice services, or the browser's. */
   voice?: VoiceClient
+  /**
+   * Desktop-only: voice mode in Agent conversations, over the shell's voice helpers. An explicit
+   * grant, not read from the voice client: the web build leaves it out, so voice mode there stays
+   * disabled with "Voice mode is available in ADEA Desktop" even where the browser could converse.
+   */
+  desktopVoiceMode?: boolean
   /** The desktop update channel; omitted on surfaces with no update service
    * (the web app updates by refresh, not by channel). */
   updates?: UpdatesService

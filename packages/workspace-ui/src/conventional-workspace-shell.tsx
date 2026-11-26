@@ -767,6 +767,7 @@ export function ConventionalWorkspaceShell(props: {
                     threadDraft={selectedThreadDraft()}
                     threadRootMessageId={threadRootMessageId()}
                     voice={services()?.voice}
+                    desktopVoiceMode={services()?.desktopVoiceMode === true}
                     workspaceId={controller.workspaceId!}
                   />
                 </Show>
