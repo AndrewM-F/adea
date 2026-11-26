@@ -41,7 +41,8 @@ ADEA_SKILLS_HARNESS_LIVE=1 ADEA_HARNESS_BIN_DIR=<folder with pi, codex, claude> 
 ```
 
 Result: 7 pass, 0 fail, 117 assertions, 32 harness runs, all exiting 0. A harness whose CLI is
-missing skips its cases and prints an evidence gap line.
+missing skips its cases and prints an evidence gap line. With the open-session cases below the
+file runs 10 tests: 10 pass, 0 fail, 175 assertions.
 
 ## Results
 
@@ -98,26 +99,59 @@ warns when another copy with the same name is visible.
 
 ## An already-open session
 
-Every check above starts a new process. A separate live case keeps the harness alive, installs the
-fixture through ADEA between two turns, and compares the open process with a fresh one. The
-prompts are plain greetings, so a skill name in a model request means the harness listed it.
+Every check above starts a new process. Three more cases keep one harness process open, install
+and remove skills through ADEA while it runs, and read what that same process sends to its model
+next:
 
-| Harness             | Open process after the install | Fresh process after the install |
-| ------------------- | ------------------------------ | ------------------------------- |
-| Pi 1.6.1            | Does not list the skill        | Lists it                        |
-| Claude Code 2.1.332 | Does not list the skill        | Lists it                        |
+- Pi in RPC mode (`pi --mode rpc`, JSONL on stdin and stdout);
+- Claude Code with stream-json input (`claude -p --input-format stream-json`, several user turns
+  in one process);
+- Codex through its app-server (`codex app-server`: `initialize`, `thread/start`, then
+  `turn/start` per turn). `codex exec` is one-shot, so it cannot show this.
 
-Run on the same Linux host at adea `71fc1f2e4` (2026-11-25): 9 pass, 0 fail, 125 assertions. This
-is what `reloadRequired` says: a harness that is already running needs a restart, and a new
-process sees the install. Codex is not covered by this case: `codex exec` is one-shot and its
-app-server protocol is not driven here.
+Each case installs one skill before the process starts, as the control that the session lists
+skills at all, then installs a second skill and removes the first while the process runs. The
+prompts are plain greetings except where the stub is asked to open a skill, so a fixture name in
+a request comes from the harness.
+
+| Harness             | Install while open                             | Removal while open                    | How to pick up a change          |
+| ------------------- | ---------------------------------------------- | ------------------------------------- | -------------------------------- |
+| Pi 1.6.1            | Not listed, even 5 s later                     | Still listed                          | `new_session` (RPC) or a restart |
+| Claude Code 2.1.332 | Listed after about 4 to 5 s, and opens         | `Unknown skill` within about 1 to 3 s | Nothing; it watches the folders  |
+| Codex 0.172.0       | `skills/changed`, then listed in the next turn | `skills/changed`, then left off       | Nothing; it watches the folders  |
+
+Details from the runs:
+
+- Pi builds its system prompt from the skills it loaded at session start. After the install and
+  removal the next request still listed only the first skill. The RPC `new_session` command, in
+  the same process, rebuilt the list: the next request listed only the new skill. Pi's docs name
+  `/reload` for the same in interactive mode; that was not driven here.
+- Claude Code adds a "The following skills are available" message to the conversation when its
+  skill watcher sees a new skill. Asked to open the new skill, its `Skill` tool returned the
+  skill's content. Asked to open the removed one, it answered `Unknown skill`. The case allows up
+  to 30 s for each and records how long it took. Right after an install, before the watcher has
+  run, the new skill is not yet known; the check first recorded in !522 sent its next turn with no
+  wait and read that as "needs a restart". `/reload-skills` forces the same reload.
+- Codex sends a `skills/changed` notification when its watched folders change. Each turn after
+  that carries a new `<skills_instructions>` list, which named the new skill after the install and
+  no longer named the removed one after the removal. The new skill opened through `exec_command`.
+
+Recorded run: 10 pass, 0 fail, 175 assertions on 2026-11-25, same Linux host and versions as
+above; the open-session cases also passed 3 of 3 repeat runs. Logs, including `open-session.json`
+with each case's lists and timings, are kept with the lane's run logs.
+
+What this means for ADEA: the plan's `reloadRequired` and the "Restart ... sessions to load the
+change" text are right for Pi and safe for the others. A running Claude Code session or Codex
+thread (on these versions) picks the change up by itself within seconds, so a restart is not
+needed for them.
 
 ## Not covered here
 
 - The installed, signed macOS app and its packaged `skills` runtime. That run is pending on the
   live certification of the installed app and is not claimed here.
-- Codex in an already-open process. `codex exec` is one-shot; its app-server protocol is not
-  driven. Pi and Claude Code are covered by the open-session case above.
+- Interactive sessions. The open-session cases drive Pi's RPC mode, Claude Code's stream-json
+  input and Codex's app-server, not the terminal UIs, and do not show that a terminal session
+  behaves the same.
 - A real model choosing to use a skill. The stub asks for it.
 - Harness versions other than the three above. The suite prints the versions it ran against.
 - The connector compatibility packet, split out to #293 (SSE-only negative fixture, a real
