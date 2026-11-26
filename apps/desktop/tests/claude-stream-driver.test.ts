@@ -383,23 +383,52 @@ describe("Claude's own settings (adea-ai/adea#262)", () => {
     expect(isolated).not.toContain('--settings')
     // The launch's own flags still follow.
     expect(isolated.slice(-2)).toEqual(['--model', 'opus'])
-    const optedIn = claudeStreamArgv('claude', { modelId: 'opus', nativeSettings: true })
-    expect(optedIn).not.toContain('--setting-sources')
-    expect(optedIn).not.toContain('--strict-mcp-config')
+    // Opted in, in a folder Claude trusts: Claude loads its settings and MCP servers as usual.
+    const trusted = claudeStreamArgv('claude', {
+      modelId: 'opus',
+      nativeSettings: true,
+      workspaceTrusted: true,
+    })
+    expect(trusted).not.toContain('--setting-sources')
+    expect(trusted).not.toContain('--strict-mcp-config')
+    // Opted in, in a folder Claude has no trust record for: print mode would skip Claude's trust
+    // dialog, so only the person's user settings load, not the project's `.mcp.json` or hooks
+    // (adea-ai/adea#293).
+    for (const workspaceTrusted of [false, undefined]) {
+      const untrusted = claudeStreamArgv('claude', {
+        modelId: 'opus',
+        nativeSettings: true,
+        ...(workspaceTrusted === undefined ? {} : { workspaceTrusted }),
+      })
+      const at = untrusted.indexOf('--setting-sources')
+      expect(untrusted[at + 1]).toBe('user')
+      expect(untrusted).not.toContain('--strict-mcp-config')
+    }
   })
 
-  test('the spawned process gets the isolation flags; an opted-in workspace spawns without them', async () => {
-    for (const nativeSettings of [undefined, true]) {
+  test('the spawned process gets the isolation flags; an opted-in workspace gets the project sources only where Claude trusts it', async () => {
+    const cases = [
+      { nativeSettings: undefined, trusted: false, sources: '' },
+      { nativeSettings: true, trusted: false, sources: 'user' },
+      { nativeSettings: true, trusted: true, sources: undefined },
+    ] as const
+    for (const { nativeSettings, trusted, sources } of cases) {
       const seen: string[][] = []
+      const asked: string[] = []
       const driver = createClaudeStreamDriver({
         argvFor: (executable, launch) => {
           const argv = claudeStreamArgv(executable, launch)
           seen.push(argv)
           return ['bash', '-c', 'read -r line']
         },
+        workspaceTrusted: (cwd) => {
+          asked.push(cwd)
+          return trusted
+        },
       })
+      const connectionId = `settings-${nativeSettings}-${trusted}`
       const spawned = await driver.spawn({
-        connectionId: `settings-${nativeSettings}`,
+        connectionId,
         runtimeSessionId: 's',
         installation,
         cwd: process.cwd(),
@@ -407,8 +436,11 @@ describe("Claude's own settings (adea-ai/adea#262)", () => {
       })
       expect(spawned.ok).toBe(true)
       expect(seen[0]!.includes('--strict-mcp-config')).toBe(nativeSettings !== true)
-      expect(seen[0]!.includes('--setting-sources')).toBe(nativeSettings !== true)
-      await driver.close({ connectionId: `settings-${nativeSettings}`, processIdentity: 'x' })
+      const at = seen[0]!.indexOf('--setting-sources')
+      expect(at < 0 ? undefined : seen[0]![at + 1]).toBe(sources)
+      // The trust record is read only for an opted-in workspace, for the session's own folder.
+      expect(asked).toEqual(nativeSettings ? [process.cwd()] : [])
+      await driver.close({ connectionId, processIdentity: 'x' })
     }
   })
 })
