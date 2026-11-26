@@ -27,17 +27,60 @@ test.beforeAll(async () => {
 let shell: HeadlessShell
 let port = 4800
 
+type HarnessInventoryObservation = Readonly<{
+  replied: boolean
+  hasHarness: boolean | null
+}>
+type HarnessPickerObservation = {
+  inventory?: HarnessInventoryObservation
+  inventoryRefresh?: HarnessInventoryObservation
+}
+const pickerObservations = new WeakMap<Page, HarnessPickerObservation>()
+
+/** Observe only the two synthetic loopback inventory operations; never retain payloads or paths. */
+function observeHarnessPicker(page: Page, origin: string): void {
+  const observation: HarnessPickerObservation = {}
+  pickerObservations.set(page, observation)
+  page.on('response', async (response) => {
+    if (response.url() !== `${origin}/__adea/invoke`) return
+    try {
+      const command = response.request().postDataJSON()
+      if (command?.cmd !== 'dev.runtime.execute.v1') return
+      const operation = command.args?.command?.operation
+      const field =
+        operation === 'dev.harness.inventoryRefresh'
+          ? 'inventoryRefresh'
+          : operation === 'dev.harness.inventory'
+            ? 'inventory'
+            : null
+      if (!field) return
+      const pending = { replied: false, hasHarness: null }
+      observation[field] = pending
+      const payload = await response.json()
+      if (observation[field] !== pending) return
+      const items = payload?.ok === true ? payload.value?.items : undefined
+      observation[field] = {
+        replied: true,
+        hasHarness: Array.isArray(items) ? items.length > 0 : null,
+      }
+    } catch {
+      // Observation must not alter the test's browser traffic or assertion.
+    }
+  })
+}
+
 /**
  * Each test in the calling block gets its own shell with the Worktrees switch set, so the flow under
  * test does not depend on whether this computer has GitButler (the app's Auto mode would turn
  * worktrees off where it does). The mode and the GitButler found are kept on the test's report.
  */
 function onShell(worktrees: HeadlessWorktrees, options: { gitButlerVersion?: string } = {}) {
-  test.beforeEach(async () => {
+  test.beforeEach(async ({ page }) => {
     const missing = headlessShellUnavailable()
     if (missing) throw new Error(`the real-runtime lane cannot start: ${missing}`)
     port += 1
     shell = await startHeadlessShell(port, { ...options, worktrees })
+    observeHarnessPicker(page, shell.origin)
     const found = shell.gitButler
     test.info().annotations.push({
       type: 'shell',
@@ -109,7 +152,34 @@ async function answerHarnessPicker(page: Page) {
     await expect(picker).toHaveCount(0)
     return
   }
-  await expect(picker).toBeVisible()
+  try {
+    await expect(picker).toBeVisible()
+  } catch (error) {
+    const dom = await page
+      .evaluate(() => {
+        const host = document.querySelector('.dev-onboarding')
+        return {
+          firstRunMounted: host !== null,
+          firstRunBusy: host?.getAttribute('aria-busy') === 'true',
+          desktopBridgePresent: Reflect.has(window, '__adeaDesktop'),
+        }
+      })
+      .catch(() => null)
+    const gitButlerOfferVisible = await page
+      .getByRole('alertdialog', { name: /Hate worktrees\?/ })
+      .isVisible()
+      .catch(() => null)
+    console.warn(
+      'real-runtime harness picker state:',
+      JSON.stringify({
+        fixtureScanHasHarness: shell.harnesses.length > 0,
+        ...pickerObservations.get(page),
+        dom,
+        gitButlerOfferVisible,
+      })
+    )
+    throw error
+  }
   await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
   await picker.getByRole('button', { name: 'Not now' }).click()
   await expect(picker).toBeHidden()
