@@ -1,7 +1,7 @@
 /*
  * Machines section of the Agents pane: the SSH machines this device can reach,
  * the folders a person approved on each, and the add flow. Adding is one host
- * field that suggests the person's `~/.ssh/config` hosts; a host their
+ * field that suggests the person's `~/.ssh/config` hosts and tailnet machines; a host their
  * known_hosts already trusts connects at once, any other shows its key's
  * fingerprint before it is trusted. Pure rendering: all authority lives behind
  * the controller's typed operations.
@@ -14,7 +14,7 @@ import type {
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
-import { Check, SquareTerminal } from '@lucide/solid'
+import { Check, Network, SquareTerminal } from '@lucide/solid'
 import {
   Collapsible,
   CollapsibleContent,
@@ -72,7 +72,12 @@ function openMachineSettings(): void {
 }
 
 const SETTINGS_HELP =
-  'Machines this Mac reaches over SSH. Hosts from your SSH config are suggested; Adea runs terminals and agents there in the folders you allow.'
+  'Machines this Mac reaches over SSH. Hosts from your SSH config and your Tailscale network are suggested; Adea runs terminals and agents there in the folders you allow.'
+
+/** The name a suggestion is shown and added under: a tailnet machine's short name, else the alias. */
+function hostTitle(host: SshConfigHost): string {
+  return host.label ?? host.alias
+}
 
 /** The config hosts a person would pick from: those matching what they typed, not yet added. */
 const SUGGESTION_LIMIT = 6
@@ -145,9 +150,10 @@ export function MachinesPane(props: {
     return (props.configHosts ?? [])
       .filter(
         (host) =>
-          !added.has(machineNameFor(host.alias)) &&
+          !added.has(machineNameFor(hostTitle(host))) &&
           (query === '' ||
             host.alias.toLowerCase().includes(query) ||
+            hostTitle(host).toLowerCase().includes(query) ||
             host.hostname.toLowerCase().includes(query))
       )
       .slice(0, SUGGESTION_LIMIT)
@@ -228,24 +234,40 @@ export function MachinesPane(props: {
             </Button>
           </span>
           <Show when={suggestions().length > 0}>
-            <ul aria-label="Hosts from your SSH config" class="dev-machines-suggestions">
+            <ul aria-label="Suggested hosts" class="dev-machines-suggestions">
               <For each={suggestions()}>
                 {(host) => (
                   <li>
                     <ListRowControl
                       as="button"
                       dense
-                      leading={<SquareTerminal aria-hidden="true" />}
+                      leading={
+                        host.source === 'tailscale' ? (
+                          <Network aria-label="On your tailnet" />
+                        ) : (
+                          <SquareTerminal aria-hidden="true" />
+                        )
+                      }
                       trailing={
                         <Show when={host.known}>
                           <Check aria-label="Already trusted" class="size-3.5 text-success" />
                         </Show>
                       }
                       disabled={props.busy}
-                      onClick={() => submit(parseMachineInput({ host: host.alias }, taken()))}
+                      onClick={() =>
+                        submit(
+                          parseMachineInput(
+                            {
+                              host: host.alias,
+                              ...(host.label ? { name: machineNameFor(host.label, taken()) } : {}),
+                            },
+                            taken()
+                          )
+                        )
+                      }
                     >
                       <span class="flex min-w-0 items-baseline gap-2">
-                        <span class="truncate">{host.alias}</span>
+                        <span class="truncate">{hostTitle(host)}</span>
                         <span class="truncate text-muted-foreground">{resolvedLabel(host)}</span>
                       </span>
                     </ListRowControl>

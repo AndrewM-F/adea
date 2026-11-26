@@ -169,6 +169,40 @@ describe('machines from the SSH config', () => {
     ])
   })
 
+  test('tailnet machines follow the config hosts, once, under their short name', async () => {
+    const tailnet = JSON.stringify({
+      BackendState: 'Running',
+      Peer: {
+        a: {
+          HostName: 'nas',
+          DNSName: 'nas.tail1234.ts.net.',
+          TailscaleIPs: ['100.64.0.5'],
+          Online: true,
+        },
+        // The config already names this one, so it is not listed twice.
+        b: { HostName: 'gpu', DNSName: 'gpu.internal.', Online: true },
+      },
+    })
+    resolves['nas.tail1234.ts.net'] = sshG({ hostname: 'nas.tail1234.ts.net' })
+    const list = createMachines({
+      core,
+      knownHostsPath,
+      ssh: { ...tools, aliases: () => ['devbox', 'gpu'], tailnet: async () => tailnet },
+      keyscan: async () => '',
+    })
+    const hosts = await list.configHosts()
+    expect(hosts.map((host) => host.alias)).toEqual(['devbox', 'gpu', 'nas.tail1234.ts.net'])
+    expect(hosts.at(-1)).toEqual({
+      alias: 'nas.tail1234.ts.net',
+      hostname: 'nas.tail1234.ts.net',
+      port: 22,
+      user: 'me',
+      known: false,
+      source: 'tailscale',
+      label: 'nas',
+    })
+  })
+
   test('a key the person trusts is copied to Adea under the name ssh checks, and nothing else is', async () => {
     const list = machines()
     expect(await list.isTrusted({ host: 'devbox' })).toBe(false)

@@ -37,6 +37,7 @@ import {
   type ResolvedSshHost,
 } from './ssh-config'
 import { ADEA_CORE_SESSION } from './transport'
+import { parseTailnetPeers, tailscaleCommand, type TailnetPeer } from './tailscale'
 
 export type SshTarget = Readonly<{
   /** What Adea and Core call the machine: `name/t7` addresses use it. */
@@ -51,14 +52,18 @@ export type SshTarget = Readonly<{
   identityFile?: string
 }>
 
-/** A machine the person's `~/.ssh/config` names, as ssh resolves it. */
+/** A machine the person's `~/.ssh/config` or tailnet names, as ssh resolves it. */
 type SshConfigHost = Readonly<{
+  /** What the person picks and ssh is given: the config alias, or the tailnet name. */
   alias: string
   hostname: string
   port: number
   user?: string
   /** Whether Adea or the person's own known_hosts already trusts its host key. */
   known: boolean
+  /** Set for a tailnet machine: where it came from, and its short name to show. */
+  source?: 'tailscale'
+  label?: string
 }>
 
 /** The programs that read the person's SSH setup; replaced in tests. */
@@ -71,6 +76,8 @@ export type SshTools = Readonly<{
   ): Promise<string | undefined>
   /** `ssh-keygen -F` output for a known_hosts lookup name across the person's own files. */
   findKnown(lookup: string): Promise<string>
+  /** `tailscale status --json`, or undefined without Tailscale. */
+  tailnet?(): Promise<string | undefined>
 }>
 
 export type HostKeyOffer = Readonly<{
@@ -249,16 +256,27 @@ function checkedTarget(target: SshTarget): SshTarget {
   }
 }
 
-async function runTool(argv: readonly string[]): Promise<{ code: number; stdout: string }> {
+async function runTool(
+  argv: readonly string[],
+  timeoutMs?: number
+): Promise<{ code: number; stdout: string }> {
   try {
     // Nothing reads stderr: a pipe left unread could stall the child once it fills.
     const child = Bun.spawn([...argv], { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' })
-    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
-    return { code, stdout }
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => child.kill(), timeoutMs)
+    try {
+      const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+      return { code, stdout }
+    } finally {
+      clearTimeout(timer)
+    }
   } catch {
     return { code: -1, stdout: '' }
   }
 }
+
+/** `tailscale status` answers from the local daemon; a daemon that hangs is read as no tailnet. */
+const TAILSCALE_STATUS_TIMEOUT_MS = 3_000
 
 /** The system ssh and ssh-keygen, reading the person's files and connecting nowhere. */
 function systemSshTools(home: string = homedir()): SshTools {
@@ -283,6 +301,12 @@ function systemSshTools(home: string = homedir()): SshTools {
         if (result.code === 0) output += result.stdout
       }
       return output
+    },
+    async tailnet() {
+      const command = tailscaleCommand()
+      if (!command) return undefined
+      const result = await runTool([command, 'status', '--json'], TAILSCALE_STATUS_TIMEOUT_MS)
+      return result.code === 0 ? result.stdout : undefined
     },
   }
 }
@@ -533,6 +557,26 @@ export function createMachines(input: {
       .filter((line) => line.trim() !== '')
   }
 
+  /** One suggested host as ssh resolves it, and whether its key is already trusted. */
+  async function describeHost(
+    alias: string,
+    tailnet?: TailnetPeer
+  ): Promise<SshConfigHost | undefined> {
+    if (!isPlainHost(alias)) return undefined
+    const host = await resolved({ host: alias })
+    const lookup = knownHostsLookup(host)
+    const known =
+      isPlainHost(lookup.host) && (trustedFor(lookup) || (await personalOffers(lookup)).length > 0)
+    return {
+      alias,
+      hostname: host.hostname,
+      port: host.port,
+      ...(host.user !== undefined ? { user: host.user } : {}),
+      known,
+      ...(tailnet ? { source: 'tailscale' as const, label: tailnet.label } : {}),
+    }
+  }
+
   function viaCommand(target: SshTarget): string {
     // Only what the person typed is passed: everything else comes from their config, for the alias
     // exactly as `ssh <alias>` would read it.
@@ -614,29 +658,26 @@ export function createMachines(input: {
     },
 
     async configHosts() {
-      const aliases = ssh.aliases()
       const hosts: SshConfigHost[] = []
-      // A handful at a time: each alias is one `ssh -G` and one or two `ssh-keygen -F`.
-      for (let start = 0; start < aliases.length; start += 8) {
-        const batch = await Promise.all(
-          aliases.slice(start, start + 8).map(async (alias): Promise<SshConfigHost | undefined> => {
-            if (!isPlainHost(alias)) return undefined
-            const host = await resolved({ host: alias })
-            const lookup = knownHostsLookup(host)
-            const known =
-              isPlainHost(lookup.host) &&
-              (trustedFor(lookup) || (await personalOffers(lookup)).length > 0)
-            return {
-              alias,
-              hostname: host.hostname,
-              port: host.port,
-              ...(host.user !== undefined ? { user: host.user } : {}),
-              known,
-            }
-          })
-        )
-        for (const host of batch) if (host) hosts.push(host)
+      // A handful at a time: each host is one `ssh -G` and one or two `ssh-keygen -F`.
+      const describeAll = async (items: readonly { alias: string; tailnet?: TailnetPeer }[]) => {
+        for (let start = 0; start < items.length; start += 8) {
+          const batch = await Promise.all(
+            items.slice(start, start + 8).map((item) => describeHost(item.alias, item.tailnet))
+          )
+          for (const host of batch) if (host) hosts.push(host)
+        }
       }
+      await describeAll(ssh.aliases().map((alias) => ({ alias })))
+      // Tailnet machines the config already names (by alias or by what it resolves to) are listed
+      // once, as the config has them.
+      const peers = parseTailnetPeers((await ssh.tailnet?.()) ?? '')
+      const named = new Set(hosts.flatMap((host) => [host.alias, host.hostname]))
+      await describeAll(
+        peers
+          .filter((peer) => !named.has(peer.host) && !named.has(peer.label))
+          .map((peer) => ({ alias: peer.host, tailnet: peer }))
+      )
       return hosts
     },
 
