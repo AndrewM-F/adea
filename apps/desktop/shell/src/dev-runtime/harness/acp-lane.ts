@@ -122,7 +122,10 @@ export type AcpLaneDriver = Readonly<{
     effort?: string
     /**
      * The person opted this workspace in to their own native harness settings (Claude Code: their
-     * hooks, MCP servers and permission rules). Off unless set: the harness then loads none.
+     * hooks, MCP servers and permission rules, and the project's only where Claude trusts the
+     * folder). Off unless set: Claude Code then loads none. Only the Claude lane reads this; Pi
+     * through `pi-acp` loads its own MCP config either way, since ADEA's `mcpServers: []` does not
+     * reach it (adea-ai/adea#293).
      */
     nativeSettings?: boolean
   }): Promise<AcpSpawnSuccess | AcpSpawnFailure>
@@ -192,7 +195,8 @@ type AcpLaneConnectInput = {
   effort?: string
   /**
    * The person opted this workspace in to their own native harness settings (Claude Code: their
-   * hooks, MCP servers and permission rules). Off unless set: the harness then loads none.
+   * hooks, MCP servers and permission rules). Off unless set: Claude Code then loads none. See the
+   * driver's `spawn` for what other harnesses load (adea-ai/adea#293).
    */
   nativeSettings?: boolean
 }

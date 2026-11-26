@@ -20,8 +20,12 @@
 // Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
 // the user, project or local settings files and `--strict-mcp-config` drops every MCP server Adea
 // did not pass, so a hook, MCP server or allow rule in the person's Claude settings has no effect.
-// A workspace opted in to its native settings drops both flags and Claude loads them as usual.
+// A workspace opted in to its native settings drops both flags where Claude itself trusts the
+// folder. Elsewhere it loads only the person's user settings (`--setting-sources user`): print mode
+// skips Claude's workspace trust dialog, so the project's `.mcp.json` servers and settings hooks
+// would otherwise start in a folder nobody trusted (adea-ai/adea#293).
 import { awaitHarnessExit, type AcpLaneDriver } from './acp-lane'
+import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessLaunchArgs } from './launch-options'
 
 type Json = Record<string, unknown>
@@ -46,23 +50,30 @@ const ARGV = [
   'default',
 ]
 
+type ClaudeLaunch = Readonly<{
+  modelId?: string
+  effort?: string
+  nativeSettings?: boolean
+  /** Claude has a trust record for the session's folder. Read only when native settings are on. */
+  workspaceTrusted?: boolean
+}>
+
 /**
  * The isolation flags for one spawn. Off by default: no settings file is read (`--setting-sources`
  * with an empty list) and only MCP servers from `--mcp-config` are used, and Adea passes none.
+ * With native settings: everything in a folder Claude trusts, the user's own settings elsewhere.
  */
-function claudeSettingsArgs(nativeSettings: boolean | undefined): string[] {
-  return nativeSettings === true ? [] : ['--setting-sources', '', '--strict-mcp-config']
+function claudeSettingsArgs(launch: ClaudeLaunch): string[] {
+  if (launch.nativeSettings !== true) return ['--setting-sources', '', '--strict-mcp-config']
+  return launch.workspaceTrusted === true ? [] : ['--setting-sources', 'user']
 }
 
 /** The argv for one Claude spawn: the stream flags, the settings isolation, then the launch's own. */
-export function claudeStreamArgv(
-  executable: string,
-  launch: Readonly<{ modelId?: string; effort?: string; nativeSettings?: boolean }>
-): string[] {
+export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): string[] {
   return [
     executable,
     ...ARGV,
-    ...claudeSettingsArgs(launch.nativeSettings),
+    ...claudeSettingsArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),
   ]
 }
@@ -168,15 +179,15 @@ export function claudeUpdates(message: unknown): unknown[] {
 export function createClaudeStreamDriver(
   options: Readonly<{
     /** The argv for one spawn; the launch's model and level become Claude's own flags. */
-    argvFor?: (
-      executable: string,
-      launch: Readonly<{ modelId?: string; effort?: string; nativeSettings?: boolean }>
-    ) => string[]
+    argvFor?: (executable: string, launch: ClaudeLaunch) => string[]
     environment?: () => Record<string, string | undefined>
+    /** Whether Claude trusts a folder; read from Claude's own config unless given (tests). */
+    workspaceTrusted?: (cwd: string, env: Record<string, string | undefined>) => boolean
   }> = {}
 ): AcpLaneDriver {
   const argvFor = options.argvFor ?? claudeStreamArgv
   const environment = options.environment ?? (() => process.env)
+  const workspaceTrusted = options.workspaceTrusted ?? claudeWorkspaceTrusted
   const connections = new Map<string, Connection>()
 
   const emit = (connection: Connection, update: unknown): void => {
@@ -236,17 +247,20 @@ export function createClaudeStreamDriver(
           code: 'invalid_state',
           message: 'the session has no worktree to run in',
         }
+      const env = environment()
       let child: ReturnType<typeof Bun.spawn>
       try {
         child = Bun.spawn(
           argvFor(input.installation.executableIdentity, {
             ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
             ...(input.effort !== undefined ? { effort: input.effort } : {}),
-            ...(input.nativeSettings === true ? { nativeSettings: true } : {}),
+            ...(input.nativeSettings === true
+              ? { nativeSettings: true, workspaceTrusted: workspaceTrusted(input.cwd, env) }
+              : {}),
           }),
           {
             cwd: input.cwd,
-            env: environment() as Record<string, string>,
+            env: env as Record<string, string>,
             stdin: 'pipe',
             stdout: 'pipe',
             stderr: 'ignore',
