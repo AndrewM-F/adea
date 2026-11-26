@@ -14,8 +14,18 @@
 // and is then dropped: it is never stored, logged or shown again.
 //
 // When the app is not running, the helper cannot reach it and exits with an
-// error, so ssh fails as it did in batch mode. Windows keeps batch mode: its
-// Core has no `env` to start ssh with.
+// error, so ssh fails as it did in batch mode.
+//
+// Windows has no `env` and no `sh`, and a `.cmd` helper would hand ssh's
+// question (server text) to cmd.exe to parse. So there Core's dial command
+// starts a small launcher script under the app's Bun, which starts ssh with
+// the variables set for it alone. `SSH_ASKPASS` is the app's Bun itself and
+// `BUN_OPTIONS` names the helper script: Bun runs that script with ssh's
+// question as its argument, and no shell is ever in between. Windows' ssh has
+// no shared login (nor does a Unix one whose socket path cannot fit), so then an
+// answer is remembered in memory for a minute and handed to the next ssh of the
+// same dial; the same ssh asking again (a wrong answer) always goes back to the
+// person.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -37,8 +47,9 @@ type AskpassPrompt = Readonly<{
 
 export type SshAskpass = {
   /**
-   * The words Core's dial command starts with, before `ssh`, for one machine; empty when prompts
-   * are not available here (Windows, or a helper path ssh could not be given).
+   * The words Core's dial command starts with, before `ssh`, for one machine: `env` with the
+   * helper's variables, or on Windows the launcher under the app's Bun. Empty when prompts are not
+   * available here (a helper or Bun path ssh could not be given).
    */
   launcher(machine: string): readonly string[]
   /**
@@ -66,6 +77,13 @@ const MACHINE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const SESSION = /^[a-z0-9][a-z0-9-]{0,63}$/
 /** ssh is handed the helper path through a whitespace-split command line. */
 const SSH_SAFE = /^[A-Za-z0-9/._~:+@-]+$/
+/**
+ * The same rule on Windows: a drive path, no spaces; Bun also splits BUN_OPTIONS on them, and reads
+ * a backslash there as an escape, so the launcher hands it forward slashes.
+ */
+const WINDOWS_SAFE = /^[A-Za-z]:[\\/][A-Za-z0-9\\/._~+@-]*$/
+/** Without a shared login, how long an answer is handed to the next ssh of the same dial. */
+const REUSE_MS = 60_000
 
 /** The kind of question from ssh's wording. */
 export function askpassKind(prompt: string): AskpassKind {
@@ -99,6 +117,8 @@ try {
     body: JSON.stringify({
       machine: process.env.ADEA_ASKPASS_MACHINE ?? '',
       prompt: process.argv[2] ?? '',
+      // The ssh asking: the same one asking again means its last answer was wrong.
+      ssh: process.ppid,
     }),
   })
   if (reply.status !== 200) process.exit(1)
@@ -106,6 +126,25 @@ try {
 } catch {
   process.exit(1)
 }
+`
+}
+
+/** Windows' dial command: starts the one ssh with the helper's variables, and nothing else. */
+function launcherScript(runtime: string, helper: string): string {
+  return `// Written by Adea for Herdr Core's ssh dial on Windows. Holds no secret.
+const [machine = '', ...command] = process.argv.slice(2)
+if (command.length === 0) process.exit(2)
+const child = Bun.spawn(command, {
+  stdio: ['inherit', 'inherit', 'inherit'],
+  env: {
+    ...process.env,
+    SSH_ASKPASS: ${JSON.stringify(runtime)},
+    SSH_ASKPASS_REQUIRE: 'force',
+    BUN_OPTIONS: ${JSON.stringify(helper.replaceAll('\\', '/'))},
+    ADEA_ASKPASS_MACHINE: machine,
+  },
+})
+process.exit(await child.exited)
 `
 }
 
@@ -172,16 +211,43 @@ export function createSshAskpass(input: {
     for (const listener of listeners) listener()
   }
   const token = Buffer.from(randomBytes(32).toString('base64url'))
+  const windows = platform === 'win32'
   const helper = join(input.dir, `askpass-${input.session}`)
-  const usable = platform !== 'win32' && SESSION.test(input.session) && SSH_SAFE.test(helper)
+  const launch = `${helper}-launch.mjs`
+  const usable =
+    SESSION.test(input.session) &&
+    (windows
+      ? WINDOWS_SAFE.test(helper) && WINDOWS_SAFE.test(input.runtime)
+      : SSH_SAFE.test(helper))
+  // Without a shared login (always on Windows): the last answer per machine and question, for the
+  // next ssh of the same dial.
+  let reuse = false
+  const recent = new Map<string, { secret: string; ssh: number; at: number }>()
+  const remember = (key: string, entry: { secret: string; ssh: number; at: number }) => {
+    recent.set(key, entry)
+    // Dropped a minute after it was last handed out, used or not.
+    const timer = setTimeout(() => {
+      if (recent.get(key) === entry) recent.delete(key)
+    }, REUSE_MS)
+    timer.unref?.()
+  }
 
-  function ask(machine: string, prompt: string): Promise<string | undefined> {
+  function ask(machine: string, prompt: string, ssh?: number): Promise<string | undefined> {
+    const key = `${machine}\u0000${prompt}`
+    const kept = recent.get(key)
+    recent.delete(key)
+    if (reuse && kept && ssh !== undefined && kept.ssh !== ssh && now() - kept.at <= REUSE_MS) {
+      remember(key, { ...kept, ssh, at: now() })
+      return Promise.resolve(kept.secret)
+    }
     return new Promise((resolve) => {
       const id = randomUUID()
       const timer = setTimeout(() => settle(undefined), timeoutMs)
       const settle = (secret: string | undefined) => {
         if (!waiting.delete(id)) return
         clearTimeout(timer)
+        if (reuse && secret !== undefined && ssh !== undefined)
+          remember(key, { secret, ssh, at: now() })
         resolve(secret)
         changed()
       }
@@ -214,7 +280,7 @@ export function createSshAskpass(input: {
       return new Response(null, { status: 403 })
     const text = await request.text()
     if (text.length > 4096) return new Response(null, { status: 413 })
-    let body: { machine?: unknown; prompt?: unknown }
+    let body: { machine?: unknown; prompt?: unknown; ssh?: unknown }
     try {
       body = JSON.parse(text) as typeof body
     } catch {
@@ -224,7 +290,11 @@ export function createSshAskpass(input: {
       return new Response(null, { status: 400 })
     if (typeof body.prompt !== 'string') return new Response(null, { status: 400 })
     if (waiting.size >= MAX_PENDING) return new Response(null, { status: 429 })
-    const secret = await ask(body.machine, body.prompt)
+    const ssh =
+      typeof body.ssh === 'number' && Number.isSafeInteger(body.ssh) && body.ssh > 0
+        ? body.ssh
+        : undefined
+    const secret = await ask(body.machine, body.prompt, ssh)
     if (secret === undefined) return new Response(null, { status: 410 })
     return new Response(secret, {
       status: 200,
@@ -246,11 +316,13 @@ export function createSshAskpass(input: {
       })
       mkdirSync(input.dir, { recursive: true, mode: 0o700 })
       writePrivate(`${helper}.mjs`, helperScript(server.port!, token.toString()), 0o600)
-      writePrivate(
-        helper,
-        `#!/bin/sh\nexec ${shellQuoted(input.runtime)} ${shellQuoted(`${helper}.mjs`)} "$@"\n`,
-        0o700
-      )
+      if (windows) writePrivate(launch, launcherScript(input.runtime, `${helper}.mjs`), 0o600)
+      else
+        writePrivate(
+          helper,
+          `#!/bin/sh\nexec ${shellQuoted(input.runtime)} ${shellQuoted(`${helper}.mjs`)} "$@"\n`,
+          0o700
+        )
       ready = true
     } catch {
       server?.stop(true)
@@ -260,11 +332,14 @@ export function createSshAskpass(input: {
 
   // Profiles can share the known_hosts parent (notably macOS's whitespace fallback), so the
   // socket name carries the session: one profile never reuses another's authenticated login.
-  const control = ready ? controlPath(input.dir, input.session, input.home ?? homedir()) : undefined
+  const control =
+    ready && !windows ? controlPath(input.dir, input.session, input.home ?? homedir()) : undefined
+  reuse = ready && control === undefined
 
   return {
     launcher(machine) {
       if (!ready || !MACHINE.test(machine)) return []
+      if (windows) return [input.runtime, launch, machine]
       return [
         '/usr/bin/env',
         `SSH_ASKPASS=${helper}`,
@@ -273,7 +348,8 @@ export function createSshAskpass(input: {
       ]
     },
     sshOptions() {
-      if (!ready) return []
+      // Windows' ssh has no shared login; the remembered answer stands in for it.
+      if (!ready || windows) return []
       if (!control) return ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
       return [
         '-o',
@@ -302,6 +378,7 @@ export function createSshAskpass(input: {
     close() {
       // Deleting the entry being visited is safe while iterating a Map.
       for (const entry of waiting.values()) entry.settle(undefined)
+      recent.clear()
       server?.stop(true)
       server = undefined
       ready = false

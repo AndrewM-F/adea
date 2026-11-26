@@ -55,6 +55,7 @@ async function waitingFor(askpass: SshAskpass) {
 }
 
 const unixOnly = process.platform === 'win32' ? test.skip : test
+const windowsOnly = process.platform === 'win32' ? test : test.skip
 
 describe('ssh askpass', () => {
   test('tells a password, a key passphrase and a one-time code apart', () => {
@@ -137,11 +138,122 @@ describe('ssh askpass', () => {
     expect(askpass.sshOptions()).toEqual(['-o', 'ControlMaster=no', '-o', 'ControlPath=none'])
   })
 
-  test('Windows keeps batch mode: no launcher and no shared login', () => {
+  unixOnly('Windows without a drive path free of spaces keeps batch mode', () => {
     const { askpass } = open({ platform: 'win32' })
     expect(askpass.launcher('studio')).toEqual([])
     expect(askpass.sshOptions()).toEqual([])
   })
+
+  unixOnly('without a shared login, the next ssh of the same dial gets the answer', async () => {
+    const { dir } = open()
+    const deep = join(dir, 'nested-profile-directory-for-a-long-but-safe-helper-path')
+    const askpass = createSshAskpass({
+      dir: deep,
+      session: 'adea-reuse',
+      runtime: process.execPath,
+      home: deep,
+    })
+    opened.push(askpass)
+    expect(askpass.sshOptions()).toEqual(['-o', 'ControlMaster=no', '-o', 'ControlPath=none'])
+    const script = readFileSync(join(deep, 'askpass-adea-reuse.mjs'), 'utf8')
+    const port = Number(/127\.0\.0\.1:(\d+)/.exec(script)![1])
+    const token = /Bearer ([A-Za-z0-9_-]+)/.exec(script)![1]!
+    const post = (ssh: number, prompt = "root@studio's password: ") =>
+      fetch(`http://127.0.0.1:${port}/askpass`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ machine: 'studio', prompt, ssh }),
+      }).then(async (reply) => ({ status: reply.status, text: await reply.text() }))
+    const first = post(101)
+    askpass.answer((await waitingFor(askpass)).id, 'hunter2')
+    expect(await first).toEqual({ status: 200, text: 'hunter2' })
+    // Another ssh of the same dial, the same question: answered without asking.
+    expect(await post(102)).toEqual({ status: 200, text: 'hunter2' })
+    expect(askpass.pending()).toEqual([])
+    // A different question is asked.
+    const other = post(103, 'Verification code: ')
+    expect((await waitingFor(askpass)).kind).toBe('code')
+    askpass.answer(askpass.pending()[0]!.id, undefined)
+    expect((await other).status).toBe(410)
+    // The same ssh asking again means the answer was wrong: the person is asked, and it is
+    // forgotten.
+    const retry = post(102)
+    const asked = await waitingFor(askpass)
+    askpass.answer(asked.id, undefined)
+    expect((await retry).status).toBe(410)
+    const after = post(104)
+    askpass.answer((await waitingFor(askpass)).id, undefined)
+    expect((await after).status).toBe(410)
+  })
+
+  unixOnly('with a shared login, every ssh that asks reaches the person', async () => {
+    const { askpass, helper } = open()
+    const first = ask(helper, 'Password: ')
+    askpass.answer((await waitingFor(askpass)).id, 'hunter2')
+    expect((await first).code).toBe(0)
+    const second = ask(helper, 'Password: ')
+    askpass.answer((await waitingFor(askpass)).id, undefined)
+    expect((await second).code).toBe(1)
+  })
+
+  windowsOnly('Windows starts ssh through the launcher under the app Bun', () => {
+    const { askpass, dir } = open()
+    expect(askpass.launcher('studio')).toEqual([
+      process.execPath,
+      join(dir, 'askpass-adea-unit-launch.mjs'),
+      'studio',
+    ])
+    expect(askpass.launcher('studio & calc')).toEqual([])
+    expect(askpass.sshOptions()).toEqual([])
+    const launch = readFileSync(join(dir, 'askpass-adea-unit-launch.mjs'), 'utf8')
+    expect(launch).toContain('BUN_OPTIONS')
+    // Bun reads a backslash in BUN_OPTIONS as an escape, so the helper path goes forward-slashed.
+    const options = /BUN_OPTIONS: (".*"),/.exec(launch)?.[1]
+    expect(options && JSON.parse(options)).not.toContain('\\')
+    expect(launch).not.toContain('cmd')
+  })
+
+  windowsOnly(
+    "Windows' ssh asks through Bun with no shell between, and the next dial reuses it",
+    async () => {
+      const { askpass, dir } = open()
+      const key = join(dir, 'locked')
+      const made = Bun.spawnSync([
+        'ssh-keygen',
+        '-q',
+        '-t',
+        'ed25519',
+        '-N',
+        'probe-pass',
+        '-f',
+        key,
+      ])
+      expect(made.exitCode).toBe(0)
+      const run = () => {
+        const child = Bun.spawn([...askpass.launcher('studio'), 'ssh-keygen', '-y', '-f', key], {
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        return (async () => ({
+          code: await child.exited,
+          stdout: await new Response(child.stdout).text(),
+        }))()
+      }
+      const first = run()
+      const question = await waitingFor(askpass)
+      expect(question).toMatchObject({ machine: 'studio', kind: 'passphrase' })
+      askpass.answer(question.id, 'probe-pass')
+      const done = await first
+      expect(done.code).toBe(0)
+      expect(done.stdout).toStartWith('ssh-ed25519 ')
+      // The install's next dial is another ssh: it is not asked again.
+      const second = await run()
+      expect(second.code).toBe(0)
+      expect(askpass.pending()).toEqual([])
+    },
+    60_000
+  )
 
   unixOnly('the question waits for the person, and the answer goes to that ssh only', async () => {
     const { askpass, helper } = open()

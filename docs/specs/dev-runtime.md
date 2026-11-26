@@ -4533,9 +4533,22 @@ trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
   answers ends after two minutes, and when the app is not running the helper
   cannot reach it: either way ssh fails as it did in batch mode. So that
   installing Core (several dials) asks once, those dials share one login
-  (`ControlMaster=auto`, a socket beside the helper, `ControlPersist=60`).
-  Windows keeps batch mode: its Core has no `env` to start ssh with. Machines
-  added before this keep the dial command they were added with.
+  (`ControlMaster=auto`, a private socket directory beside the helper or
+  `~/.adea/ssh`, named for the Core session, `ControlPersist=60`).
+  On Windows, which has no `env`, `sh` or shared login, Core's dial command
+  starts a launcher script under the app's Bun that starts ssh with
+  `SSH_ASKPASS` set to that Bun and `BUN_OPTIONS` naming the helper script, so
+  ssh's question reaches the helper as an argument with no `cmd.exe` in between;
+  paths with spaces keep batch mode. Where there is no shared login (Windows, or
+  a socket path that cannot fit), an answer is kept in memory for one minute and
+  handed to the next ssh of the same dial asking the same question; the same ssh
+  asking again (a wrong answer) goes back to the person and drops it.
+  When a question arrives and no Settings, Machines view has read the list in the
+  last six seconds, or the window is in the background, the shell sends one OS
+  notification with fixed text ("A machine needs your password. Answer it in
+  Settings, Machines."), honoring the "needs your input" notification setting
+  and its sound. Machines added before this keep the dial command they were
+  added with.
 
 #### Directly paired machines
 

@@ -18,7 +18,9 @@ SDK, a telemetry beacon or a credential read that this page does not list.
   turned on sends it to the provider or machine you chose.
 - No SSH password, key passphrase or one-time code you type for a machine is stored or logged. It
   goes over loopback to the one ssh that asked for it (`apps/desktop/shell/src/herdr-core/askpass.ts`)
-  and nowhere else.
+  and nowhere else. Where ssh cannot share one login across a dial (Windows), it is kept in memory
+  for at most a minute for that dial's next ssh, never on disk. The OS notification for a waiting
+  question has fixed text: no machine, host or ssh wording reaches the OS.
 - No other tool's sign-in is read before you ask. Usage limits reads Claude Code, Codex, Cursor or
   OpenCode sign-ins only after you click Connect on that row.
 

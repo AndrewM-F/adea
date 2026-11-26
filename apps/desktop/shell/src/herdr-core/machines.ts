@@ -197,11 +197,13 @@ function isPlainPath(path: string): boolean {
 }
 
 const SAFE_PATH = /^\/[A-Za-z0-9_./@+-]*$/
+/** The same on Windows: a drive path with no spaces (OpenSSH for Windows takes either slash). */
+const WINDOWS_SAFE_PATH = /^[A-Za-z]:[\\/][A-Za-z0-9_.\\/@+-]*$/
 const KEY_TYPES = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ssh-rsa']
 
 /** Whether a path can be handed to ssh through Core's whitespace-split `--via` command. */
 function isSshSafePath(path: string): boolean {
-  return SAFE_PATH.test(path)
+  return SAFE_PATH.test(path) || WINDOWS_SAFE_PATH.test(path)
 }
 
 /**
