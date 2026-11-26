@@ -25,7 +25,15 @@ import type {
   WorktreeStorageRecord,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { RefreshCw, SlidersHorizontal, Sparkles, TriangleAlert } from '@lucide/solid'
+import {
+  Cpu,
+  HardDrive,
+  Network,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  TriangleAlert,
+} from '@lucide/solid'
 import {
   Loading,
   lazy,
@@ -381,6 +389,13 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       ?.foreign?.filter((record) => record.listeningPorts.length > 0)
       .reduce((sum, record) => sum + record.listeningPorts.length, 0) ?? 0)
   const otherPortCount = () => Math.max(0, listenerCount() - adeaPortCount())
+  const diskUsedBytes = () => {
+    const total = Number(machine()?.diskTotalBytes)
+    const free = Number(machine()?.diskFreeBytes)
+    return Number.isFinite(total) && Number.isFinite(free) && total > 0
+      ? Math.max(0, total - free)
+      : undefined
+  }
   const adeaCpu = createMemo(() => {
     const values = rows()
       .filter((row) => row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal')
@@ -704,7 +719,10 @@ export function ResourcesPane(props: ResourcesPaneProps) {
 
                   <div class="dev-resources__tiles">
                     <div class="dev-resources__tile">
-                      <span class="dev-resources__row-detail">CPU (ADEA)</span>
+                      <span class="dev-resources__row-detail dev-resources__tile-label">
+                        <Cpu class="dev-resources__tile-icon" data-tone="cpu" aria-hidden="true" />
+                        CPU (ADEA)
+                      </span>
                       <span class="dev-resources__tile-line">
                         <span class="dev-resources__tile-value">{formatPercent(adeaCpu())}</span>
                         <Sparkline values={cpuHistory()} tone="cpu" />
@@ -714,17 +732,47 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       </span>
                     </div>
                     <div class="dev-resources__tile">
-                      <span class="dev-resources__row-detail">Ports</span>
+                      <span class="dev-resources__row-detail dev-resources__tile-label">
+                        <Network
+                          class="dev-resources__tile-icon"
+                          data-tone="ports"
+                          aria-hidden="true"
+                        />
+                        Ports
+                      </span>
                       <span class="dev-resources__tile-value">{listenerCount()}</span>
+                      <SegmentBar
+                        label={`Ports: ${adeaPortCount()} ADEA, ${otherPortCount()} other`}
+                        parts={[
+                          { value: adeaPortCount(), tone: 'adea' },
+                          { value: otherPortCount(), tone: 'elsewhere' },
+                        ]}
+                      />
                       <span class="dev-resources__row-detail">
                         {adeaPortCount()} ADEA · {otherPortCount()} other
                       </span>
                     </div>
                     <div class="dev-resources__tile">
-                      <span class="dev-resources__row-detail">Storage (ADEA)</span>
+                      <span class="dev-resources__row-detail dev-resources__tile-label">
+                        <HardDrive
+                          class="dev-resources__tile-icon"
+                          data-tone="storage"
+                          aria-hidden="true"
+                        />
+                        Storage (ADEA)
+                      </span>
                       <span class="dev-resources__tile-value">
                         {formatSize(totals().totalBytes)}
                       </span>
+                      <Show when={diskUsedBytes() !== undefined}>
+                        <SegmentBar
+                          label={`Disk: ${formatSize(diskUsedBytes())} used, ${formatSize(Number(machine()?.diskFreeBytes))} free`}
+                          parts={[
+                            { value: diskUsedBytes(), tone: 'build' },
+                            { value: Number(machine()?.diskFreeBytes), tone: 'free' },
+                          ]}
+                        />
+                      </Show>
                       <span class="dev-resources__row-detail">
                         <Show when={machine()?.diskFreeBytes} fallback="Open Storage to measure">
                           {formatSize(Number(machine()?.diskFreeBytes))} free on disk
@@ -733,13 +781,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </div>
                   </div>
 
-                  <Show
-                    when={
-                      attention().count > 0 ||
-                      attention().leaking.length > 0 ||
-                      attention().foreignCount > 0
-                    }
-                  >
+                  <Show when={attention().count > 0 || attention().leaking.length > 0}>
                     <div class="dev-resources__attention" role="status">
                       <TriangleAlert
                         class="dev-resources__icon dev-resources__icon--warning"
@@ -749,7 +791,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         <span class="dev-resources__row-title">
                           <Show
                             when={attention().count > 0}
-                            fallback={`${attention().leaking.length + attention().foreignCount} ${attention().leaking.length + attention().foreignCount === 1 ? 'thing needs' : 'things need'} a look`}
+                            fallback={`${attention().leaking.length} ${attention().leaking.length === 1 ? 'thing needs' : 'things need'} a look`}
                           >
                             {attention().count} {attention().count === 1 ? 'thing' : 'things'} can
                             be cleaned up

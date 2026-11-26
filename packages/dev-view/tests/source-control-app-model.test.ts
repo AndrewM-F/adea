@@ -30,6 +30,10 @@ import {
   decodePreferences,
   defaultPreferences,
 } from '../src/source-control-app/model/persistence'
+import {
+  filterOpenMembership,
+  isOpenMembershipRepository,
+} from '../src/source-control-app/model/open-membership'
 import { reviewCopy } from '../src/source-control-app/model/review'
 import {
   indexSessions,
@@ -39,7 +43,6 @@ import {
 import {
   buildTree,
   isRemoteRepoId,
-  isOpenMembershipRepository,
   monogram,
   namespaceOf,
   remoteRepoId,
@@ -453,12 +456,6 @@ describe('sidebar tree', () => {
           host: 'gitlab.com',
           nameWithOwner: 'adea-ai/ade/ci-templates',
         },
-        // Every Unreal Engine licensee is an EpicGames member: not a team of theirs.
-        {
-          provider: 'github',
-          host: 'github.com',
-          nameWithOwner: 'EpicGames/UnrealEngine',
-        },
       ]
     )
     expect(
@@ -482,6 +479,96 @@ describe('sidebar tree', () => {
     expect(isOpenMembershipRepository(at('github', 'epicgames/Signup'))).toBe(true)
     expect(isOpenMembershipRepository(at('gitlab', 'EpicGames/UnrealEngine'))).toBe(false)
     expect(isOpenMembershipRepository(at('github', 'adea-ai/adea'))).toBe(false)
+  })
+
+  test('hides EpicGames repositories by default, cloned or not, and reveals them on request', () => {
+    // Every Unreal Engine licensee is an EpicGames member: not a team of theirs.
+    const projects = [
+      { id: 'p1', name: 'Adea', repoIds: ['r1'], archived: false },
+      { id: 'p2', name: 'Unreal', repoIds: ['r2'], archived: false },
+    ]
+    const repos = [
+      {
+        id: 'r1',
+        provider: 'github' as const,
+        host: 'github.com',
+        ownerPath: 'adea-ai/adea',
+        displayUrl: 'https://github.com/adea-ai/adea',
+      },
+      {
+        id: 'r2',
+        provider: 'github' as const,
+        host: 'github.com',
+        ownerPath: 'EpicGames/UnrealEngine',
+        displayUrl: 'git@github.com:EpicGames/UnrealEngine.git',
+      },
+    ]
+    const remotes = [
+      { provider: 'github' as const, host: 'github.com', nameWithOwner: 'EpicGames/Signup' },
+      {
+        provider: 'github' as const,
+        host: 'github.com',
+        nameWithOwner: 'epicgames/PixelStreaming',
+      },
+      { provider: 'github' as const, host: 'github.com', nameWithOwner: 'adea-ai/brand' },
+    ]
+    const treeOf = (show: boolean) => {
+      const input = filterOpenMembership(projects, repos, remotes, show)
+      return {
+        input,
+        tree: buildTree(input.projects, input.repos, new Map(), { github: VIEWER }, input.remotes),
+      }
+    }
+    const hidden = treeOf(false)
+    expect(
+      hidden.tree.owners.map((owner) => [owner.owner, owner.projects.map((row) => row.name)])
+    ).toEqual([['adea-ai', ['adea', 'brand']]])
+    // The EpicGames-only project leaves with its repository, not as "unregistered".
+    expect(hidden.tree.unregistered).toBe(0)
+    expect(hidden.input.hiddenOrganizations).toEqual(['EpicGames'])
+    expect(hidden.input.shown).toBe(false)
+
+    const shown = treeOf(true)
+    expect(
+      shown.tree.owners.map((owner) => [owner.owner, owner.projects.map((row) => row.name)])
+    ).toEqual([
+      ['adea-ai', ['adea', 'brand']],
+      ['EpicGames', ['UnrealEngine', 'PixelStreaming', 'Signup']],
+    ])
+    expect(shown.input.hiddenOrganizations).toEqual([])
+    expect(shown.input.shown).toBe(true)
+
+    const none = filterOpenMembership(projects.slice(0, 1), repos.slice(0, 1), [], false)
+    expect(none.hiddenOrganizations).toEqual([])
+    expect(none.shown).toBe(false)
+  })
+
+  test('a checkout on disk whose origin is an EpicGames repository hides with it', () => {
+    const clones = [
+      {
+        path: '/work/UnrealEngine',
+        remotes: [
+          { provider: 'github' as const, host: 'github.com', ownerPath: 'EpicGames/UnrealEngine' },
+        ],
+      },
+      {
+        // A licensee's fork keeps EpicGames as upstream; its origin is theirs, so it stays.
+        path: '/work/MyEngine',
+        remotes: [
+          { provider: 'github' as const, host: 'github.com', ownerPath: 'someone/UnrealEngine' },
+          { provider: 'github' as const, host: 'github.com', ownerPath: 'EpicGames/UnrealEngine' },
+        ],
+      },
+    ]
+    const hidden = filterOpenMembership([], [], [], false, clones)
+    expect(hidden.clones.map((clone) => clone.path)).toEqual(['/work/MyEngine'])
+    expect(hidden.hiddenOrganizations).toEqual(['EpicGames'])
+    const shown = filterOpenMembership([], [], [], true, clones)
+    expect(shown.clones.map((clone) => clone.path)).toEqual([
+      '/work/UnrealEngine',
+      '/work/MyEngine',
+    ])
+    expect(shown.shown).toBe(true)
   })
 
   test('reads a repository path from https and SCP-like display URLs', () => {
@@ -894,7 +981,13 @@ describe('persistence', () => {
       deleteBranch: true,
       hiddenRepoIds: [],
       shownRepoIds: [],
+      showOpenMembership: false,
     })
+  })
+
+  test('showing EpicGames repositories is an explicit, persisted opt-in', () => {
+    expect(decodePreferences({ showOpenMembership: true }).showOpenMembership).toBe(true)
+    expect(decodePreferences({ showOpenMembership: 'yes' }).showOpenMembership).toBe(false)
   })
 
   test('repositories moved above a show-more line round-trip', () => {

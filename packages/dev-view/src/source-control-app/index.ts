@@ -3,3 +3,4 @@
  * `@adea-ai/dev-view/source-control-app`.
  */
 export { SourceControlApp, type SourceControlAppProps } from './app'
+export { requestSourceControlPullRequest } from './open-request'

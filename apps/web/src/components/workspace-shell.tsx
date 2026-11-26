@@ -54,6 +54,8 @@ export type WorkspaceShellProps = {
    * mounted but do no work until it shows again.
    */
   showing?: boolean
+  /** Starts sign-in, for the Agent Sim's signed-out notice. */
+  onSignIn?: () => void
 }
 
 export function WorkspaceShell(props: WorkspaceShellProps) {
@@ -115,6 +117,7 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
             character={props.initialCharacter}
             scene={sceneId()}
             workspaceScene={wireScene}
+            {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
           />
           <VirtualSceneMap
             client={apiClient()}

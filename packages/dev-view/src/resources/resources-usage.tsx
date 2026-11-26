@@ -1,7 +1,9 @@
 /*
- * Agents & usage tab: one card per provider, newest observation first. Every
- * card names its source; estimates say they are not billing truth, a failed
- * observation shows its typed code, and an unknown quantity stays unknown.
+ * Agents & usage tab: one row per provider, newest observation first. Every
+ * row names its source; estimates say they are not billing truth, a failed
+ * observation shows its typed code, and an unknown quantity stays unknown. A
+ * provider the host has no source for at all reads "Not tracked" in muted
+ * text with the reason in its tooltip: an expected state, not an error.
  */
 import { For, Show } from 'solid-js'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -25,30 +27,49 @@ export function UsageTab(props: { cards: readonly UsageCard[] }) {
         >
           <ul class="dev-resources__list">
             <For each={props.cards}>
-              {(card) => (
+              {(card, index) => (
                 <li
                   class={cn('dev-resources__row', {
-                    'dev-resources__row--alert': card.failure !== undefined,
+                    'dev-resources__row--alert': card.failure !== undefined && !card.notTracked,
                   })}
+                  data-usage-provider={card.provider}
                 >
-                  <span class="dev-resources__row-main">
-                    <span class="dev-resources__row-title">{card.provider}</span>
+                  <span
+                    class="dev-resources__usage-mark"
+                    data-tone={card.notTracked ? 'muted' : String((index() % 5) + 1)}
+                    aria-hidden="true"
+                  />
+                  <span class="dev-resources__row-main dev-resources__row-main--inline">
+                    <span class="dev-resources__row-title">{card.providerLabel}</span>
                     <span class="dev-resources__row-detail">
                       {card.sourceLabel}
                       <Show when={card.accountLabel}> · {card.accountLabel}</Show>
                     </span>
-                    <Show when={card.failure}>
+                    <Show when={!card.notTracked && card.failure}>
                       {(failure) => (
-                        <span class="dev-resources__row-detail dev-resources__row-detail--error">
-                          <span class="dev-resources__code">{failure().code}</span>{' '}
-                          {failure().message}
+                        <span
+                          class="dev-resources__row-detail dev-resources__row-detail--warning"
+                          title={failure().message}
+                        >
+                          <span class="dev-resources__code">{failure().code}</span>
                         </span>
                       )}
                     </Show>
                   </span>
                   <span class="dev-resources__usage-value">
-                    {card.quantityIsUnknown ? 'unknown' : `${card.quantity} ${card.unit}`}
-                    <Show when={card.stale}>
+                    <Show
+                      when={!card.notTracked}
+                      fallback={
+                        <StatusChip
+                          tone="unknown"
+                          label="Not tracked"
+                          detail={card.failure?.message ?? 'ADEA has no source for this usage yet'}
+                        />
+                      }
+                    >
+                      {card.quantityIsUnknown ? 'unknown' : `${card.quantity} ${card.unit}`}
+                    </Show>
+                    <Show when={card.stale && !card.notTracked}>
                       <StatusChip
                         tone="warning"
                         label="Stale"

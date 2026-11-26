@@ -314,11 +314,16 @@ test('Usage left draws one ring per subscription, switches to bars and remembers
   )
   meters[0]!.closest('button')!.click()
   expect(opened).toEqual(['providers'])
-  expect(button('Rings')!.getAttribute('aria-pressed')).toBe('true')
-  button('Bars')!.click()
+  // One toggle, like a theme switch: it names the view a click turns to.
+  expect(button('Show as rings')).toBeUndefined()
+  button('Show as bars')!.click()
   await settle()
   expect(document.querySelectorAll('[role="meter"]')).toHaveLength(0)
   expect(readHomeSettings(() => localStorage).usageView).toBe('bars')
+  button('Show as rings')!.click()
+  await settle()
+  expect(document.querySelectorAll('[role="meter"]')).toHaveLength(3)
+  expect(readHomeSettings(() => localStorage).usageView).toBe('gauges')
 })
 
 test('rows draw a state dot, a reference and a figure, and the header opens the widget’s view', async () => {
@@ -412,6 +417,35 @@ test('reminders are kept per workspace and Today’s focus per day', async () =>
     /^adea:home-focus:v1:\d{4}-\d{2}-\d{2}$/.test(key)
   )
   expect(day && localStorage.getItem(day)).toBe('Wire live widgets')
+})
+
+test('Enter sets Today’s focus as accent text with Edit and Clear', async () => {
+  dispose = render(() => <HomeView />, document.body)
+  await settle()
+  const focus = document.querySelector<HTMLInputElement>('#home-focus')!
+  focus.value = '  Ship Home  '
+  focus.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle()
+  // Still typing: the field stays until Enter.
+  expect(document.querySelector('#home-focus')).not.toBeNull()
+  focus.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  expect(document.querySelector('#home-focus')).toBeNull()
+  const set = document.querySelector('[data-home-focus]')!
+  expect(set.querySelector('.text-primary')?.textContent).toBe('Ship Home')
+  const day = Object.keys(localStorage).find((key) => key.startsWith('adea:home-focus:v1:'))
+  expect(day && localStorage.getItem(day)).toBe('Ship Home')
+  button('Edit focus')!.click()
+  await settle()
+  expect(document.querySelector<HTMLInputElement>('#home-focus')?.value).toBe('Ship Home')
+  document
+    .querySelector('#home-focus')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  button('Clear focus')!.click()
+  await settle()
+  expect(document.querySelector<HTMLInputElement>('#home-focus')?.value).toBe('')
+  expect(day && localStorage.getItem(day)).toBe('')
 })
 
 test('a reminder past its due time reads in the warning color', async () => {

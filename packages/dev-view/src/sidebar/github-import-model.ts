@@ -14,6 +14,7 @@
  * (transport, unbound project id, budgets) when the clone runs.
  */
 import type { GitHubRepositorySummary } from '@adea-ai/types/dev-runtime'
+import { isOpenMembershipRepository } from '../source-control-app/model/open-membership'
 
 /** A pickable import-source row: the decoded summary re-proven client-side. */
 export type GitHubImportRow = Readonly<
@@ -56,14 +57,34 @@ export function repositoryRows(items: readonly unknown[]): GitHubImportRow[] {
   )
 }
 
-/** Case-insensitive search over `owner/repository` and the plain repo name. */
+/** A row from an organization anyone can join (EpicGames), listed by its github.com URL. */
+function isOpenMembershipRow(row: GitHubImportRow): boolean {
+  let host = ''
+  try {
+    host = new URL(row.url).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  return (
+    host === 'github.com' &&
+    isOpenMembershipRepository({ provider: 'github', nameWithOwner: row.nameWithOwner })
+  )
+}
+
+/** Case-insensitive search over `owner/repository` and the plain repo name. Repositories of
+ *  open-membership organizations stay out unless the query names their organization. */
 export function filterRepositories(
   rows: readonly GitHubImportRow[],
   query: string
 ): GitHubImportRow[] {
   const needle = query.trim().toLowerCase()
-  if (needle === '') return [...rows]
-  return rows.filter((row) => {
+  const visible = rows.filter(
+    (row) =>
+      !isOpenMembershipRow(row) ||
+      (needle !== '' && row.nameWithOwner.toLowerCase().startsWith(needle.split('/')[0] ?? ''))
+  )
+  if (needle === '') return visible
+  return visible.filter((row) => {
     const nameWithOwner = row.nameWithOwner.toLowerCase()
     const separator = nameWithOwner.lastIndexOf('/')
     const plainName = separator >= 0 ? nameWithOwner.slice(separator + 1) : nameWithOwner

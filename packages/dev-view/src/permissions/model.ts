@@ -25,7 +25,7 @@ export type PermissionPresentation = Readonly<{
   hint: string
 }>
 
-export type PermissionActionKind = 'request' | 'open-settings'
+export type PermissionActionKind = 'request' | 'open-settings' | 'relaunch'
 
 export type PermissionAction = Readonly<{
   kind: PermissionActionKind
@@ -51,6 +51,8 @@ export type PermissionRowMeta = Readonly<{
 export const PROBE_SUPPORTED_PERMISSIONS: readonly MacPermissionId[] = Object.freeze([
   'accessibility',
   'automation_apple_events',
+  // Asked in-process through AVFoundation, so the prompt and the Settings row are ADEA's.
+  'microphone',
 ])
 
 /**
@@ -109,18 +111,35 @@ export function presentPermission(
 ): PermissionPresentation {
   switch (report.state) {
     case 'granted':
-      return { tone: 'ready', label: 'Granted', hint: '' }
+      return report.note === 'no_input_device'
+        ? { tone: 'attention', label: 'Granted', hint: 'No microphone is connected.' }
+        : { tone: 'ready', label: 'Granted', hint: '' }
     case 'denied':
+      if (report.note === 'relaunch_required')
+        return {
+          tone: 'attention',
+          label: 'Relaunch to apply',
+          hint: 'Allowed in System Settings. macOS applies it after ADEA relaunches.',
+        }
+      if (report.note === 'restricted')
+        return {
+          tone: 'blocked',
+          label: 'Restricted',
+          hint: 'Managed by your organization or Screen Time; it cannot be changed here.',
+        }
       return {
         tone: 'blocked',
         label: 'Denied',
-        hint: `${rowMeta(report.id).consequence} Re-check after changing it in System Settings.`,
+        hint:
+          report.id === 'screen_recording'
+            ? 'Turn on ADEA in System Settings, then relaunch ADEA.'
+            : `${rowMeta(report.id).consequence} Turn on ADEA in System Settings.`,
       }
     case 'not_determined':
       return {
         tone: 'attention',
         label: 'Not requested',
-        hint: 'Not asked yet.',
+        hint: report.note === 'no_input_device' ? 'No microphone is connected.' : 'Not asked yet.',
       }
     case 'unavailable':
       return {
@@ -150,10 +169,19 @@ export function actionsFor(
   // Request and Open System Settings both act on macOS; elsewhere (or with no shell
   // connected) they would do nothing, so the row offers no action.
   if (hostPlatform !== 'macos' || report.state === 'granted') return []
+  if (report.note === 'restricted') return []
+  if (report.note === 'relaunch_required') return [relaunchAction()]
   if (report.state === 'not_determined' && PROBE_SUPPORTED_PERMISSIONS.includes(report.id)) {
     return [{ kind: 'request', label: 'Request' }, openSettingsAction()]
   }
+  // macOS applies a new Screen Recording grant only to a relaunched app.
+  if (report.id === 'screen_recording' && report.state === 'denied')
+    return [openSettingsAction(), relaunchAction()]
   return [openSettingsAction()]
+}
+
+function relaunchAction(): PermissionAction {
+  return { kind: 'relaunch', label: 'Relaunch' }
 }
 
 function openSettingsAction(): PermissionAction {

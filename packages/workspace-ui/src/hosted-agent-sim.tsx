@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { LogIn, TriangleAlert } from '@lucide/solid'
 import {
   createOriginAllowlist,
   createSimSceneFeed,
@@ -67,9 +67,16 @@ export function HostedAgentSim(props: {
   scene?: () => Readonly<{ workspaceId: string; entities: readonly SimSceneEntity[] }> | undefined
   /** The engine's scene measurement (#27), as validated off the bridge. */
   onScenePerf?(perf: SimScenePerf): void
+  /** Starts sign-in; with it, the signed-out notice offers a Sign in action. */
+  onSignIn?(): void
   class?: string
 }) {
   const [snapshot, setSnapshot] = createSignal<HostedSimSnapshot | null>(null)
+  /** The launch ended because nobody is signed in: the notice offers Sign in. */
+  const signedOut = () => {
+    const state = snapshot()?.state
+    return state?.phase === 'unavailable' && state.reason === 'unauthenticated'
+  }
   let frameElement: HTMLIFrameElement | undefined
   let controller: HostedSimController | undefined
   let frameUrl: ((frame: HostedSimFrame) => string) | undefined
@@ -219,19 +226,28 @@ export function HostedAgentSim(props: {
           Starting Agent Sim…
         </p>
       </Show>
-      {/* While starting, the status line above is the whole story; the notice is for end states. */}
+      {/* While starting, the status line above is the whole story; the notice is for end states.
+          Without a frame the notice is the whole view, so it sits centered with room around it
+          rather than as a bar across the top. */}
       <Show when={snapshot()?.starting ? null : snapshot()?.notice}>
-        {(notice) => (
-          <Alert variant={notice().tone === 'error' ? 'destructive' : 'default'}>
-            <AlertTitle>{notice().title}</AlertTitle>
-            <AlertDescription>{notice().detail}</AlertDescription>
-            <Show when={notice().retryable}>
-              <Button size="sm" variant="outline" onClick={() => controller?.start()}>
-                Try again
-              </Button>
-            </Show>
-          </Alert>
-        )}
+        {(notice) => {
+          return (
+            <div class="flex size-full items-center justify-center p-6" data-agent-sim-notice="">
+              <EmptyState
+                class="max-w-md"
+                announceAs={notice().tone === 'error' && !signedOut() ? 'alert' : 'status'}
+                icon={signedOut() ? <LogIn /> : <TriangleAlert />}
+                title={notice().title}
+                detail={notice().detail}
+                {...(signedOut() && props.onSignIn
+                  ? { action: () => props.onSignIn?.(), actionLabel: 'Sign in' }
+                  : notice().retryable
+                    ? { action: () => controller?.start(), actionLabel: 'Try again' }
+                    : {})}
+              />
+            </div>
+          )
+        }}
       </Show>
     </div>
   )

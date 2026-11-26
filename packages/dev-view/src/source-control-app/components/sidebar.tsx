@@ -552,6 +552,28 @@ export function SourceControlSidebar(props: {
                     : `${props.state.tree().skipped} projects have no GitHub or GitLab repository.`}
                 </EmptyDescription>
               </Show>
+              <Show
+                when={
+                  props.state.hiddenOrganizations().length > 0 || props.state.openMembershipShown()
+                }
+              >
+                <span class="flex justify-center" data-scm-open-membership="">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="2xs"
+                    aria-pressed={props.state.openMembershipShown() ? 'true' : 'false'}
+                    title="Open-membership organizations: anyone with an Unreal license joins EpicGames"
+                    onClick={() =>
+                      props.state.setShowOpenMembership(!props.state.openMembershipShown())
+                    }
+                  >
+                    {props.state.openMembershipShown()
+                      ? 'Hide EpicGames repos'
+                      : `Show ${props.state.hiddenOrganizations().join(', ')} repos`}
+                  </Button>
+                </span>
+              </Show>
             </nav>
           </>
         )}

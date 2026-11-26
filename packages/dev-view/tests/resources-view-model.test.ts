@@ -282,6 +282,32 @@ describe('memory breakdown', () => {
     expect(memoryBreakdown([], undefined)).toEqual({})
   })
 
+  test("the host's ADEA process tree total wins over the listed rows", () => {
+    const groups = serverGroups({
+      snapshot: snapshot({
+        processes: [process('p-1')],
+        metrics: [metric('p-1', 0, 1 * MiB)],
+      }),
+      worktrees: [],
+      alerts,
+    })
+    const breakdown = memoryBreakdown(groups, {
+      memoryTotalBytes: String(32 * GiB),
+      memoryUsedBytes: String(12 * GiB),
+      adeaResidentBytes: String(700 * MiB),
+      observedAt: new Date(0).toISOString(),
+    })
+    expect(breakdown.adeaBytes).toBe(700 * MiB)
+    expect(breakdown.otherBytes).toBe(12 * GiB - 700 * MiB)
+  })
+
+  test('small sizes keep a decimal instead of reading as nothing', () => {
+    expect(formatSize(0)).toBe('0 B')
+    expect(formatSize(3.4 * MiB)).toBe('3.4 MB')
+    expect(formatSize(340 * MiB)).toBe('340 MB')
+    expect(formatSize(1.5 * GiB)).toBe('1.50 GB')
+  })
+
   test('bar segments are proportional and empty input draws nothing', () => {
     expect(barSegments([1, 3])).toEqual([25, 75])
     expect(barSegments([undefined, 0])).toEqual([0, 0])
@@ -362,6 +388,8 @@ describe('clean-up candidates', () => {
     expect(byId.has('f-quiet')).toBe(false)
 
     const summary = attentionSummary(candidates, groups)
+    // Holding a port is normal: it never raises the banner on its own.
+    expect(summary).not.toHaveProperty('foreignCount')
     expect(summary.count).toBe(2)
     expect(summary.leaking.map((row) => row.id)).toEqual(['p-leak'])
   })
@@ -499,9 +527,33 @@ describe('attention issues', () => {
       '1 server over your memory limit',
       '1 server whose worktree was deleted',
       '1 archived worktree',
-      '1 process not started by ADEA holding a port',
     ])
     expect(attentionIssues([], [])).toEqual([])
+  })
+
+  test('ordinary processes holding ports never raise the banner', () => {
+    const groups = serverGroups({
+      snapshot: snapshot({
+        foreign: [
+          foreign('f-claude', { listeningPorts: [52_100] }),
+          foreign('f-chrome', { listeningPorts: [9222, 9223] }),
+        ],
+      }),
+      worktrees: [],
+      alerts,
+    })
+    const candidates = cleanupCandidates({
+      groups,
+      worktrees: [],
+      storage: [],
+      preferences: FALLBACK_PREFERENCES,
+    })
+    // Still listed in clean-up, but nothing needs a look.
+    expect(candidates.map((candidate) => candidate.kind)).toEqual(['foreign', 'foreign'])
+    const summary = attentionSummary(candidates, groups)
+    expect(summary.count).toBe(0)
+    expect(summary.leaking).toEqual([])
+    expect(attentionIssues(candidates, groups)).toEqual([])
   })
 })
 

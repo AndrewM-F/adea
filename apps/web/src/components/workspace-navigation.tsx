@@ -475,6 +475,15 @@ const WorkspaceSettingsPanel = lazyComponent(
   { ssr: false, loading: () => <LoadingIndicator label="Loading settings" /> }
 )
 
+// The search field at the top of the Settings sidebar; its chunk loads when Settings opens.
+const SettingsNavigationSearch = lazyComponent(
+  () =>
+    import('@adea-ai/workspace-ui/settings-search-field').then(
+      ({ SettingsNavigationSearch: Search }) => Search
+    ),
+  { ssr: false }
+)
+
 // The name-only create dialog the top bar's workspace switcher and Settings
 // open. Lazy like the other dialogs: its chunk loads when it opens.
 const CreateWorkspaceDialog = lazyComponent(
@@ -1887,7 +1896,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const openHomeTarget = (target: HomeOpen | undefined) => {
     if (!target) return
     if (target.kind === 'session') openDevSession(target)
-    else if (target.kind === 'url') {
+    else if (target.kind === 'pull-request') {
+      // Source control opens the pull request; off the rail, its forge page opens instead.
+      if (resolveWorkspaceApp(railPreferences(), 'source-control')?.id === 'source-control') {
+        void import('@adea-ai/dev-view/source-control-app').then(
+          ({ requestSourceControlPullRequest }) =>
+            requestSourceControlPullRequest(target.pullRequestId)
+        )
+        changeApp('source-control')
+      } else if (target.url) {
+        if (openExternal) void openExternal(target.url)
+        else window.open(target.url, '_blank', 'noopener')
+      }
+    } else if (target.kind === 'url') {
       if (openExternal) void openExternal(target.url)
       else window.open(target.url, '_blank', 'noopener')
     } else if (target.kind === 'task')
@@ -2078,6 +2099,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       showing={virtualShowing()}
       workspaceHost={workspaceHost}
       workspaceView={view()}
+      onSignIn={props.account.onSignIn}
     />
   )
   const openSettings = (section: SettingsSection) => {
@@ -2126,7 +2148,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       openAppLibrary()
       return
     }
-    if (libraryOpen() || view() !== 'agent') changeView('agent')
+    // The palette belongs to the Agent shell, which only listens while it is the active app:
+    // from Home, Kanban, Usage or another view, open Agent first so the request is seen.
+    if (libraryOpen() || homeOpen() || activeAppId() !== 'agent') changeView('agent')
     workspaceStore.getState().setGlobalPanel('search')
   }
   createEffect(
@@ -2333,6 +2357,36 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       setSettingsSection(id)
     },
   }
+  // Search, Settings and the sidebar chords are the framework's. A person's own keys for one (Settings
+  // › Keyboard shortcuts) are passed on to it, and the labels that name them follow.
+  // The shortcut registry is Dev's module, loaded past the Dev boundary; until it arrives (and
+  // while no chord moved) the labels are the framework's defaults.
+  const [shortcuts, setShortcuts] = createSignal<typeof import('@adea-ai/dev-view/shortcuts')>()
+  const [appChordRevision, setAppChordRevision] = createSignal(0)
+  onSettled(() => {
+    let stop: (() => void) | undefined
+    let disposed = false
+    void import('@adea-ai/dev-view/shortcuts').then((module) => {
+      if (disposed) return
+      setShortcuts(() => module)
+      const stopForwarding = module.forwardMovedAppChords()
+      const stopListening = module.subscribeShortcuts(() =>
+        setAppChordRevision((count) => count + 1)
+      )
+      stop = () => {
+        stopForwarding()
+        stopListening()
+      }
+    })
+    return () => {
+      disposed = true
+      stop?.()
+    }
+  })
+  const appChordCaps = (id: string, fallback: readonly string[]) => {
+    appChordRevision()
+    return shortcuts()?.chordCaps(id, platformModifierKey()) ?? fallback
+  }
   // The framework's account menu and the application dialogs it opens: About,
   // the Help Center, Settings (with Adea's sections) and Updates.
   const applicationUtilities = (
@@ -2370,7 +2424,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         busy: props.account.busy,
         // The menu is the path to Settings: warm its panels when the user reaches for it.
         onIntent: () => preloadPanel('settings'),
-        settingsShortcut: settingsShortcutLabel(detectShortcutPlatform()),
+        settingsShortcut: shortcuts()
+          ? appChordCaps('app.settings', []).join(detectShortcutPlatform() === 'mac' ? '' : '+')
+          : settingsShortcutLabel(detectShortcutPlatform()),
         appearance: false,
         // Updates are desktop-only; the web menu leaves the item out.
         updates: props.platform === 'desktop' ? 'always' : 'updater',
@@ -2541,7 +2597,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       footer={railSlots.footer}
       onSearch={openSearch}
       searchLabel="Search workspace"
-      searchKeys={[platformModifierKey(), 'K']}
+      searchKeys={appChordCaps('app.search', [platformModifierKey(), 'K'])}
       draggable={props.platform === 'desktop'}
       macosInset={macosInset()}
       pane={framePane()}
@@ -2894,6 +2950,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 share={projectShare}
               />
             )}
+          </Show>
+          <Show when={settingsOpen()}>
+            <SettingsNavigationSearch
+              onPick={(entry) =>
+                entry.section === 'appearance'
+                  ? openAppearancePanel('global')
+                  : openSettings(entry.section)
+              }
+            />
           </Show>
           <Show when={creatingWorkspace()}>
             <CreateWorkspaceDialog

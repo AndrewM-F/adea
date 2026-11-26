@@ -2132,6 +2132,10 @@ export type ForeignProcessRecord = Readonly<{
 export type MachineResourceSummary = Readonly<{
   memoryTotalBytes?: string
   memoryUsedBytes?: string
+  /** Resident bytes of Adea's whole process tree (the app, its helpers and
+   * sidecars, its launches and what runs in its terminals); absent unless the
+   * machine-wide listing ran. */
+  adeaResidentBytes?: string
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string
@@ -3366,12 +3370,20 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['observedAt'],
-      ['memoryTotalBytes', 'memoryUsedBytes', 'cpuPercent', 'diskFreeBytes', 'diskTotalBytes'],
+      [
+        'memoryTotalBytes',
+        'memoryUsedBytes',
+        'adeaResidentBytes',
+        'cpuPercent',
+        'diskFreeBytes',
+        'diskTotalBytes',
+      ],
       path
     )
     for (const key of [
       'memoryTotalBytes',
       'memoryUsedBytes',
+      'adeaResidentBytes',
       'diskFreeBytes',
       'diskTotalBytes',
     ] as const)

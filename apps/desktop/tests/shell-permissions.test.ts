@@ -17,7 +17,16 @@ import {
   type HostCommandRunner,
 } from '../shell/src/desktop-permissions'
 import { createCommandSurface } from '../shell/src/commands'
-import { macPermissionIds } from '../../../packages/types/src/desktop-permissions'
+import {
+  createNativeMacPermissions,
+  microphoneAuthorizationFrom,
+  type MicrophoneAuthorization,
+  type NativeMacPermissions,
+} from '../shell/src/mac-permissions-native'
+import {
+  macPermissionIds,
+  type MacPermissionReport,
+} from '../../../packages/types/src/desktop-permissions'
 
 function outcome(patch: Partial<HostCommandOutcome>): HostCommandOutcome {
   return { exitCode: 0, stdout: '', stderr: '', timedOut: false, spawnFailed: false, ...patch }
@@ -406,6 +415,219 @@ describe('desktop shell permission commands', () => {
       await expect(
         invoke('desktop_permissions_open_settings', { permissionId: 'nope' })
       ).resolves.toEqual({ ok: false, error: 'unknown permission id' })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+})
+
+/** In-process TCC answers for the Adea process itself (mac-permissions-native.ts), scripted. */
+function fakeNative(patch: Partial<NativeMacPermissions> = {}): NativeMacPermissions & {
+  calls: string[]
+} {
+  const calls: string[] = []
+  return {
+    calls,
+    screenCaptureGranted: () => {
+      calls.push('screenCaptureGranted')
+      return undefined
+    },
+    requestScreenCapture: () => {
+      calls.push('requestScreenCapture')
+      return true
+    },
+    microphoneStatus: () => 'not_determined',
+    hasMicrophone: () => true,
+    requestMicrophone: async () => {
+      calls.push('requestMicrophone')
+      return true
+    },
+    ...patch,
+  }
+}
+
+describe('in-process permission answers (the Adea process asks for itself)', () => {
+  test('the microphone row reads AVFoundation for this process, never "Cannot check"', async () => {
+    const cases: [MicrophoneAuthorization, boolean, Partial<MacPermissionReport>][] = [
+      ['authorized', true, { state: 'granted' }],
+      ['authorized', false, { state: 'granted', note: 'no_input_device' }],
+      ['denied', true, { state: 'denied' }],
+      ['restricted', true, { state: 'denied', note: 'restricted' }],
+      ['not_determined', true, { state: 'not_determined' }],
+    ]
+    for (const [status, device, expected] of cases) {
+      const native = fakeNative({ microphoneStatus: () => status, hasMicrophone: () => device })
+      const service = createMacPermissionService({
+        run: scriptedRunner([]).run,
+        platform: 'darwin',
+        native,
+      })
+      const report = await stateFor(service, 'microphone')
+      expect(report).toMatchObject(expected)
+      if (!expected.note) expect(report.note).toBeUndefined()
+      expect(report.unavailableReason).toBeUndefined()
+    }
+  })
+
+  test('a microphone binding that cannot load keeps the typed unavailable row', async () => {
+    const service = createMacPermissionService({
+      run: scriptedRunner([]).run,
+      platform: 'darwin',
+      native: fakeNative({ microphoneStatus: () => undefined }),
+    })
+    expect(await stateFor(service, 'microphone')).toMatchObject({
+      state: 'unavailable',
+      unavailableReason: 'capability_unavailable',
+    })
+  })
+
+  test('screen recording: granted to this process is granted, even when the child probe disagrees', async () => {
+    const runner = scriptedRunner([outcome({}), outcome({ stdout: 'false' })])
+    const service = createMacPermissionService({
+      run: runner.run,
+      platform: 'darwin',
+      native: fakeNative({ screenCaptureGranted: () => true }),
+    })
+    expect((await stateFor(service, 'screen_recording')).state).toBe('granted')
+  })
+
+  test('screen recording granted in TCC but not to the running process says relaunch to apply', async () => {
+    const runner = scriptedRunner([outcome({}), outcome({ stdout: 'true' })])
+    const service = createMacPermissionService({
+      run: runner.run,
+      platform: 'darwin',
+      native: fakeNative({ screenCaptureGranted: () => false }),
+    })
+    const report = await stateFor(service, 'screen_recording')
+    // Still fail-closed for capture: the consent gate sees denied until the relaunch.
+    expect(report).toMatchObject({ state: 'denied', note: 'relaunch_required' })
+  })
+
+  test('screen recording not granted anywhere stays a plain denial', async () => {
+    const runner = scriptedRunner([outcome({}), outcome({ stdout: 'false' })])
+    const service = createMacPermissionService({
+      run: runner.run,
+      platform: 'darwin',
+      native: fakeNative({ screenCaptureGranted: () => false }),
+    })
+    const report = await stateFor(service, 'screen_recording')
+    expect(report.state).toBe('denied')
+    expect(report.note).toBeUndefined()
+  })
+
+  test('request(microphone) shows the macOS prompt from this process only when never answered', async () => {
+    let status: MicrophoneAuthorization = 'not_determined'
+    let prompts = 0
+    const native = fakeNative({
+      microphoneStatus: () => status,
+      requestMicrophone: async () => {
+        prompts += 1
+        status = 'authorized'
+        return true
+      },
+    })
+    const service = createMacPermissionService({
+      run: scriptedRunner([]).run,
+      platform: 'darwin',
+      native,
+      now: () => '2026-01-01T00:00:00.000Z',
+    })
+    expect(await service.request('microphone')).toEqual({
+      permissionId: 'microphone',
+      report: { id: 'microphone', state: 'granted', probedAt: '2026-01-01T00:00:00.000Z' },
+    })
+    expect(prompts).toBe(1)
+    // Answered once: macOS would not ask again, so neither does ADEA.
+    status = 'denied'
+    expect((await service.request('microphone')).report.state).toBe('denied')
+    expect(prompts).toBe(1)
+    await expect(service.request('nope')).rejects.toThrow('unknown permission id')
+  })
+
+  test('screen recording asks from this process; the JXA request is only the fallback', async () => {
+    const runner = scriptedRunner([outcome({})])
+    const native = fakeNative()
+    const service = createMacPermissionService({ run: runner.run, platform: 'darwin', native })
+    await service.openSettings('screen_recording')
+    expect(native.calls).toContain('requestScreenCapture')
+    expect(runner.argvCalls).toEqual([['/usr/bin/open', SETTINGS_PANES.screen_recording]])
+
+    const fallback = scriptedRunner([outcome({}), outcome({})])
+    const unloaded = createMacPermissionService({
+      run: fallback.run,
+      platform: 'darwin',
+      native: fakeNative({ requestScreenCapture: () => undefined }),
+    })
+    await unloaded.openSettings('screen_recording')
+    expect(fallback.argvCalls[0]).toEqual(SCREEN_RECORDING_REQUEST_ARGV)
+  })
+
+  test('maps AVAuthorizationStatus values by name and refuses unknown ones', () => {
+    expect([0, 1, 2, 3].map((value) => microphoneAuthorizationFrom(value))).toEqual([
+      'not_determined',
+      'restricted',
+      'denied',
+      'authorized',
+    ])
+    expect(microphoneAuthorizationFrom(7)).toBeUndefined()
+    expect(microphoneAuthorizationFrom(3n)).toBe('authorized')
+    // Off macOS there is nothing to bind.
+    expect(createNativeMacPermissions('linux')).toBeUndefined()
+  })
+})
+
+describe('desktop shell permission request and relaunch commands', () => {
+  test('desktop_permissions_request asks through the service', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-permissions-'))
+    try {
+      const requested: string[] = []
+      const invoke = createCommandSurface(dataDir, {
+        macPermissions: {
+          ...createMacPermissionService({ run: scriptedRunner([]).run, platform: 'linux' }),
+          request: async (permissionId) => {
+            requested.push(permissionId)
+            return {
+              permissionId: 'microphone',
+              report: { id: 'microphone', state: 'granted', probedAt: 'now' },
+            }
+          },
+        },
+      })
+      await expect(
+        invoke('desktop_permissions_request', { permissionId: 'microphone' })
+      ).resolves.toEqual({
+        ok: true,
+        value: {
+          permissionId: 'microphone',
+          report: { id: 'microphone', state: 'granted', probedAt: 'now' },
+        },
+      })
+      expect(requested).toEqual(['microphone'])
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('desktop_permissions_relaunch answers first, then relaunches; absent, it refuses', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-permissions-'))
+    try {
+      let relaunched = 0
+      const invoke = createCommandSurface(dataDir, {
+        relaunchApp: () => {
+          relaunched += 1
+        },
+      })
+      expect(await invoke('desktop_permissions_relaunch', {})).toEqual({
+        ok: true,
+        value: { relaunching: true },
+      })
+      expect(relaunched).toBe(0)
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      expect(relaunched).toBe(1)
+      expect(await createCommandSurface(dataDir)('desktop_permissions_relaunch', {})).toEqual({
+        ok: false,
+        error: 'relaunch_unavailable',
+      })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

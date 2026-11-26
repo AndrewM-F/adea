@@ -112,18 +112,26 @@ describe('rows', () => {
     ])
   })
 
-  test('rows open their session, pull request page or task', () => {
+  test('rows open their session, pull request in Source control or task', () => {
     expect(homeRowOpen('running', 's1', dev)).toEqual({
       kind: 'session',
       runtimeSessionId: 's1',
       projectId: 'p1',
     })
     expect(homeRowOpen('pull-requests', 'gl:a!1', dev)).toEqual({
-      kind: 'url',
+      kind: 'pull-request',
+      pullRequestId: 'gl:a!1',
       url: 'https://gitlab.com/a/-/merge_requests/1',
     })
     expect(homeRowOpen('tasks', 't1', dev)).toEqual({ kind: 'task', taskId: 't1' })
-    expect(homeRowOpen('pull-requests', 'unknown', dev)).toBeUndefined()
+    expect(homeRowOpen('pull-requests', 'unknown', dev)).toEqual({
+      kind: 'pull-request',
+      pullRequestId: 'unknown',
+    })
+    expect(homeRowOpen('recent', 'unknown', dev)).toEqual({
+      kind: 'session',
+      runtimeSessionId: 'unknown',
+    })
   })
 
   test('no forge connected shows Connect; missing sources keep empty states', () => {

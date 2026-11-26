@@ -36,6 +36,13 @@ function portLabels(row: ServerRow): string[] {
   return row.ports.map((port) => `:${port}`)
 }
 
+/** ADEA's rows (its launches and what runs in its terminals) or another app's. */
+function rowTone(row: ServerRow): 'adea' | 'elsewhere' {
+  return row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal'
+    ? 'adea'
+    : 'elsewhere'
+}
+
 function protectionText(row: ServerRow): string | undefined {
   if (row.kind !== 'foreign') return undefined
   switch (row.record.protection) {
@@ -63,6 +70,7 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
     >
       <span class="dev-resources__server-port" title={ports().join(', ') || undefined}>
         <Show when={ports().length > 0} fallback={<span class="dev-resources__row-detail">—</span>}>
+          <span class="dev-resources__port-dot" data-tone={rowTone(row())} aria-hidden="true" />
           <span class="dev-resources__code">{ports()[0]}</span>
           <Show when={ports().length > 1}>
             <span class="dev-resources__row-detail">+{ports().length - 1}</span>
@@ -94,7 +102,7 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
       </span>
       <Sparkline
         values={row().history.map((point) => point.bytes)}
-        tone={warning() ? 'warning' : 'neutral'}
+        tone={warning() ? 'warning' : rowTone(row())}
       />
       <span
         class={cn('dev-resources__server-memory', {

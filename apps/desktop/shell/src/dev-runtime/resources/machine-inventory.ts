@@ -554,6 +554,12 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       }
     }
     const adea = new Set<number>([...adeaTree].filter((pid) => !inAdeaTerminal.has(pid)))
+    // What ADEA uses: its whole tree, terminals included (the overview counts
+    // what runs in an ADEA terminal as ADEA's), never its launcher ancestors.
+    const adeaResidentBytes = [...adeaTree].reduce(
+      (total, pid) => total + (byPid.get(pid)?.residentBytes ?? 0),
+      0
+    )
     for (
       let pid = byPid.get(selfPid)?.ppid, hops = 0;
       pid !== undefined && pid > 0 && hops < 64;
@@ -730,7 +736,10 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       if (ports !== 0) return ports
       return Number(right.residentBytes ?? 0) - Number(left.residentBytes ?? 0)
     })
-    return { foreign: records, machine }
+    return {
+      foreign: records,
+      machine: { ...machine, adeaResidentBytes: String(Math.floor(adeaResidentBytes)) },
+    }
   }
 
   return Object.freeze({

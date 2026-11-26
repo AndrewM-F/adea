@@ -102,4 +102,19 @@ describe('github import model', () => {
     expect(managedCloneBodyFor(summary({ nameWithOwner: 'acme/' }), 'p-1')).toBeUndefined()
     expect(managedCloneBodyFor(summary({ nameWithOwner: '/widgets' }), 'p-1')).toBeUndefined()
   })
+
+  test('EpicGames repositories stay hidden unless the query names the organization', () => {
+    const rows = repositoryRows([
+      summary({ nameWithOwner: 'acme/widgets' }),
+      summary({
+        nameWithOwner: 'EpicGames/UnrealEngine',
+        url: 'https://github.com/EpicGames/UnrealEngine',
+      }),
+    ])
+    expect(filterRepositories(rows, '').map((row) => row.nameWithOwner)).toEqual(['acme/widgets'])
+    expect(filterRepositories(rows, 'unreal')).toEqual([])
+    expect(filterRepositories(rows, 'epicgames/').map((row) => row.nameWithOwner)).toEqual([
+      'EpicGames/UnrealEngine',
+    ])
+  })
 })

@@ -407,6 +407,9 @@ describe('machine inventory', () => {
       memoryUsedBytes: String(12 * 1024 ** 3),
       diskFreeBytes: String(200 * 1024 ** 3),
     })
+    // ADEA's own tree (the shell 100 and its sidecar 101, 1 MiB each), never
+    // its launcher (Terminal, 90): the overview's "used by ADEA".
+    expect(summary.adeaResidentBytes).toBe(String(2 * 1024 * 1024))
     expect(summary.cpuPercent).toBeUndefined()
   })
 

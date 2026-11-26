@@ -5,6 +5,7 @@
 // @adea-ai/dev-view/permissions, which renders honest `capability_unavailable`
 // states instead of fixture statuses.
 import type {
+  MacPermissionRequestResult,
   MacPermissionsSnapshot,
   MacPermissionSettingsOpenResult,
 } from '@adea-ai/types/desktop-permissions'
@@ -21,5 +22,11 @@ export const desktopMacPermissionsService = Object.freeze({
     return invoke<MacPermissionSettingsOpenResult>('desktop_permissions_open_settings', {
       permissionId,
     })
+  },
+  request(permissionId: string): Promise<MacPermissionRequestResult> {
+    return invoke<MacPermissionRequestResult>('desktop_permissions_request', { permissionId })
+  },
+  relaunch(): Promise<unknown> {
+    return invoke('desktop_permissions_relaunch', {})
   },
 })

@@ -21,6 +21,7 @@ import { classifyPullRequest, needsViewer } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
 import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
+import { filterOpenMembership } from './model/open-membership'
 import { buildTree, type RemoteRepoFact, type RepoStats, type TreeProject } from './model/tree'
 import { discoverLocalClones, discoveryRoots, type LocalClone } from './model/local-clones'
 import { managedCloneBodyFor } from '../sidebar/github-import-model'
@@ -222,22 +223,10 @@ export function createSourceControlState(options: {
   /** The viewer for a pull request, on its own provider. */
   const viewerFor = (pullRequestId: string) => viewer(providerOf(pullRequestId))
 
-  // Kept structurally: a sync re-reads every repository one at a time, and
-  // each read used to hand the keyed sidebar all-new rows to rebuild.
-  const tree = createMemo<ReturnType<typeof buildTree>>((previous) => {
-    const stats = new Map<string, RepoStats>()
-    for (const [repoId, entry] of pulls())
-      stats.set(repoId, {
-        openCount: entry.error ? undefined : entry.items.length,
-        openCountMore: entry.more,
-        ...(repoMeta().get(repoId)?.defaultBranchHead
-          ? { ci: repoMeta().get(repoId)!.defaultBranchHead!.checks }
-          : {}),
-      })
-    for (const [repoId, meta] of repoMeta())
-      if (!stats.has(repoId) && meta.defaultBranchHead)
-        stats.set(repoId, { ci: meta.defaultBranchHead.checks })
-    const built = buildTree(
+  /** The tree's inputs with open-membership (EpicGames) repositories left out
+   *  unless the viewer chose to show them. */
+  const openMembership = createMemo(() =>
+    filterOpenMembership(
       projects().map((project) => ({
         id: project.id,
         name: devProjectDisplayName(project.id, options.projectNames?.()),
@@ -259,13 +248,45 @@ export function createSourceControlState(options: {
             ]
           : []
       ),
+      [...remotes().values()].flatMap((listing) => listing.items),
+      preferences().showOpenMembership,
+      localClones()?.items ?? []
+    )
+  )
+  const hiddenOrganizations = createMemo(() => openMembership().hiddenOrganizations, {
+    equals: (left, right) =>
+      left.length === right.length && left.every((name, at) => name === right[at]),
+  })
+  const openMembershipShown = createMemo(() => openMembership().shown)
+  const setShowOpenMembership = (show: boolean) =>
+    setPreferences((current) => ({ ...current, showOpenMembership: show }))
+
+  // Kept structurally: a sync re-reads every repository one at a time, and
+  // each read used to hand the keyed sidebar all-new rows to rebuild.
+  const tree = createMemo<ReturnType<typeof buildTree>>((previous) => {
+    const stats = new Map<string, RepoStats>()
+    for (const [repoId, entry] of pulls())
+      stats.set(repoId, {
+        openCount: entry.error ? undefined : entry.items.length,
+        openCountMore: entry.more,
+        ...(repoMeta().get(repoId)?.defaultBranchHead
+          ? { ci: repoMeta().get(repoId)!.defaultBranchHead!.checks }
+          : {}),
+      })
+    for (const [repoId, meta] of repoMeta())
+      if (!stats.has(repoId) && meta.defaultBranchHead)
+        stats.set(repoId, { ci: meta.defaultBranchHead.checks })
+    const input = openMembership()
+    const built = buildTree(
+      input.projects,
+      input.repos,
       stats,
       {
         ...(viewer('github') ? { github: viewer('github')! } : {}),
         ...(viewer('gitlab') ? { gitlab: viewer('gitlab')! } : {}),
       },
-      [...remotes().values()].flatMap((listing) => listing.items),
-      localClones()?.items ?? []
+      input.remotes,
+      input.clones
     )
     return keepEqual(previous, built)
   })
@@ -703,6 +724,9 @@ export function createSourceControlState(options: {
     terms,
     disconnected,
     tree,
+    hiddenOrganizations,
+    openMembershipShown,
+    setShowOpenMembership,
     activeProjects,
     visibleProjects,
     isRepoHidden,

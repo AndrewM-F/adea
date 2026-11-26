@@ -52,6 +52,11 @@ import { createScmClient, errorText } from './client'
 import type { AppActions } from './components/actions'
 import { StateMessage } from './components/bits'
 import { NewPullRequestDialog, ProvidersDialog } from './components/dialogs'
+import {
+  pendingPullRequest,
+  resolvePullRequestRequest,
+  settlePullRequestRequest,
+} from './open-request'
 import { ProjectInbox, ShortcutInbox } from './components/inbox'
 import { PullRequestDetail } from './components/pr-detail'
 import { SourceControlSidebar } from './components/sidebar'
@@ -358,6 +363,25 @@ function ConnectedApp(
   onSettled(() => {
     void state.sync()
   })
+
+  // A pull request asked for from outside (Home's Pull requests widget) opens once its
+  // repository's pulls have synced; one never found after a full sync is dropped.
+  createEffect(
+    () => {
+      const request = pendingPullRequest()
+      return request
+        ? resolvePullRequestRequest(request, state.pulls(), {
+            syncing: state.syncing(),
+            syncedAt: state.syncedAt(),
+          })
+        : undefined
+    },
+    (found) => {
+      if (!found) return
+      settlePullRequestRequest()
+      if (found !== 'missing') state.setRoute({ view: 'pr', ...found, tab: 'conversation' })
+    }
+  )
 
   const disconnected = () => state.disconnected()
   /** The status bar's summary across the providers in use. */

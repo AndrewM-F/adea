@@ -1,5 +1,9 @@
 import type { ApplicationSettingsSection } from '@adea-ai/app-framework/app-settings'
-import { VoiceSettingsPanel, type VoiceClient } from '@adea-ai/app-framework/voice'
+import {
+  VoiceSettingsPanel,
+  type VoiceClient,
+  type VoicePermission,
+} from '@adea-ai/app-framework/voice'
 import {
   ArchiveRestore,
   AudioLines,
@@ -20,8 +24,9 @@ import {
   SquareTerminal,
   UserRound,
 } from '@lucide/solid'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { onSettled, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -33,6 +38,11 @@ import {
   type SettingsSection,
 } from './settings-section'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
+import {
+  microphoneNote,
+  microphoneSettingsOpener,
+  observePermission,
+} from './voice-microphone-note'
 
 const sectionIcons = {
   account: UserRound,
@@ -98,6 +108,11 @@ export function workspaceSectionDescription(
  */
 function VoiceSettings(props: { client: VoiceClient }) {
   let panel: HTMLDivElement | undefined
+  // Why the microphone is not simply allowed, from the shell's reason on the permission report.
+  const [permission, setPermission] = createSignal<VoicePermission>()
+  const client = observePermission(props.client, setPermission)
+  const openSettings = microphoneSettingsOpener(props.client)
+  const note = () => microphoneNote(permission())
   onSettled(() => {
     const root = panel
     if (!root) return
@@ -122,7 +137,29 @@ function VoiceSettings(props: { client: VoiceClient }) {
   })
   return (
     <div class="contents" ref={(element) => (panel = element)}>
-      <VoiceSettingsPanel client={props.client} />
+      <VoiceSettingsPanel client={client} />
+      <Show when={note()}>
+        {(current) => (
+          <div class="flex min-w-0 items-center gap-2" data-voice-microphone-note>
+            <span class="min-w-0 truncate">
+              <Text variant="caption" tone="muted">
+                {current().text}
+              </Text>
+            </span>
+            <Show when={current().openSettings && openSettings !== undefined}>
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="sm"
+                tooltip="Open Privacy & Security › Microphone"
+                onClick={() => void openSettings?.().catch(() => undefined)}
+              >
+                Open System Settings
+              </ActionButton>
+            </Show>
+          </div>
+        )}
+      </Show>
     </div>
   )
 }

@@ -13,7 +13,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
-import { Slider, type SliderProps } from '@adea-ai/ui/components/ui/slider'
+import { Slider } from '@adea-ai/ui/components/ui/slider'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ImageUp, RefreshCw, Trash2 } from '@lucide/solid'
@@ -314,22 +314,22 @@ export function HomeCustomizeSheet(props: {
             <Show when={props.settings.background !== 'color'}>
               <SettingsSection title="Look">
                 <SettingsRow label="Dim">
-                  <Slider
-                    class="w-40"
-                    aria-label="Dim"
-                    minValue={0}
-                    maxValue={80}
-                    step={5}
-                    valueLabel
-                    value={[props.settings.dim]}
-                    // SliderProps intersects the DOM `onChange` with its own value callback, so
-                    // the handler is cast to it (reported in ui-notes/adea-workspace.md).
-                    onChange={
-                      ((value: number[]) =>
-                        set({ dim: value[0] ?? props.settings.dim })) as SliderProps['onChange']
-                    }
-                    format={(value) => `${value}%`}
-                  />
+                  {/* The slider fills its parent's width, so a sized wrapper gives the track its
+                      length; the value reads beside it rather than floating over the thumb. */}
+                  <span class="flex w-56 max-w-full min-w-0 items-center gap-3">
+                    <Slider
+                      class="flex-1"
+                      aria-label="Dim"
+                      minValue={0}
+                      maxValue={80}
+                      step={5}
+                      value={[props.settings.dim]}
+                      onChange={(value: number[]) => set({ dim: value[0] ?? props.settings.dim })}
+                    />
+                    <span class="w-9 shrink-0 text-end text-sm text-muted-foreground tabular-nums">
+                      {props.settings.dim}%
+                    </span>
+                  </span>
                 </SettingsRow>
               </SettingsSection>
             </Show>

@@ -377,6 +377,11 @@ export function createCommandSurface(
      */
     voice?: VoiceHost
     /**
+     * Quits and reopens the app (app-relaunch.ts), which macOS needs before a new Screen
+     * Recording grant applies. Absent (tests, a shell run from source), relaunch is refused.
+     */
+    relaunchApp?: () => void
+    /**
      * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
      * Defaults to the apps found in `/Applications`; tests inject a list.
      */
@@ -867,7 +872,7 @@ export function createCommandSurface(
       if (!options?.loginItem) throw new Error('login_item_unavailable')
       return options.loginItem.set(args.enabled)
     },
-    voice: (args) => runVoiceCommand(options?.voice, args),
+    voice: (args) => runVoiceCommand(options?.voice, args, { microphone: macPermissions }),
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
       if (callback) clear('auth-callback.json')
@@ -1068,6 +1073,14 @@ export function createCommandSurface(
       macPermissions.snapshot({ force: args?.force === true }),
     desktop_permissions_open_settings: (args) =>
       macPermissions.openSettings(String(args?.permissionId ?? '')),
+    // The macOS prompt for one permission, asked from the shell process so it is ADEA's request.
+    desktop_permissions_request: (args) => macPermissions.request(String(args?.permissionId ?? '')),
+    desktop_permissions_relaunch: () => {
+      if (!options?.relaunchApp) throw new Error('relaunch_unavailable')
+      // Answer first: the quit that follows ends this command channel.
+      setTimeout(() => options.relaunchApp?.(), 100)
+      return { relaunching: true }
+    },
     // Ephemeral presentation only. The signed legacy invoke gate protects
     // this hint; the host validates the session against its current scoped
     // projection and never treats it as command or input authority.

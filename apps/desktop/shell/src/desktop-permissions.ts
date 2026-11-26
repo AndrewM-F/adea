@@ -22,12 +22,15 @@ import {
   isMacPermissionId,
   macPermissionIds,
   type MacPermissionId,
+  type MacPermissionNote,
   type MacPermissionReport,
+  type MacPermissionRequestResult,
   type MacPermissionsSnapshot,
   type MacPermissionSettingsOpenResult,
   type MacPermissionState,
   type MacPermissionUnavailableReason,
 } from '../../../../packages/types/src/desktop-permissions'
+import { createNativeMacPermissions, type NativeMacPermissions } from './mac-permissions-native'
 
 /** A fixed-argv host command runner. Production uses Bun.spawn; tests script it. */
 export type HostCommandRunner = (argv: readonly string[]) => Promise<HostCommandOutcome>
@@ -76,6 +79,7 @@ export const SETTINGS_PANES: Readonly<Record<MacPermissionId, string>> = Object.
 type ProbeResult = Readonly<{
   state: MacPermissionState
   unavailableReason?: MacPermissionUnavailableReason
+  note?: MacPermissionNote
   detail?: string
 }>
 
@@ -144,8 +148,10 @@ const SCREEN_RECORDING_REQUEST_ARGV = [
  *   `false` answer reports the fail-closed `denied` state and never claims
  *   to know whether a prompt was answered; the Settings pane is the repair
  *   path for a refusal and for a never-asked prompt alike.
- * Permissions without a command-line probe in this lane (notifications,
- * microphone need the app's own API surface) report typed unavailability.
+ * Notifications have no probe in this lane and report typed unavailability.
+ * The microphone is read in-process through AVFoundation (classifyMicrophone);
+ * the entry below only answers when that cannot load. Screen Recording also
+ * reads the in-process preflight, which is what says "relaunch to apply".
  */
 const PROBES: Readonly<Record<MacPermissionId, PermissionProbe>> = Object.freeze({
   accessibility: {
@@ -221,9 +227,11 @@ const PROBES: Readonly<Record<MacPermissionId, PermissionProbe>> = Object.freeze
     },
   },
   microphone: {
+    // Read in-process through AVFoundation (mac-permissions-native.ts) when the shell can load it;
+    // this entry only answers when it cannot.
     noProbeReason:
-      'the microphone authorization is readable only through the app bundle’s own ' +
-      'AVCaptureDevice APIs, which this lane does not host yet',
+      'the microphone authorization is readable only through the app’s own AVCaptureDevice ' +
+      'APIs, which could not be loaded in this process',
     classify: (): ProbeResult => ({
       state: 'unavailable',
       unavailableReason: 'capability_unavailable',
@@ -234,6 +242,40 @@ const PROBES: Readonly<Record<MacPermissionId, PermissionProbe>> = Object.freeze
 function firstLine(text: string): string {
   const line = text.trim().split('\n', 1)[0] ?? ''
   return line.slice(0, 160)
+}
+
+/**
+ * The microphone row from AVFoundation's answer for THIS process (the Adea app itself). A
+ * restriction is reported as denied (nobody on this Mac can turn it on), with its note.
+ */
+function classifyMicrophone(native: NativeMacPermissions): ProbeResult | undefined {
+  const status = native.microphoneStatus()
+  if (status === undefined) return undefined
+  const noDevice = native.hasMicrophone() === false
+  switch (status) {
+    case 'authorized':
+      return { state: 'granted', ...(noDevice ? { note: 'no_input_device' as const } : {}) }
+    case 'denied':
+      return { state: 'denied' }
+    case 'restricted':
+      return { state: 'denied', note: 'restricted' }
+    case 'not_determined':
+      return { state: 'not_determined', ...(noDevice ? { note: 'no_input_device' as const } : {}) }
+  }
+}
+
+/**
+ * Screen Recording from both sides: the in-process preflight answers for this running Adea
+ * process, which macOS only refreshes on relaunch; the fresh child preflight answers what TCC
+ * holds right now. Granted in-process is granted. Granted only in the fresh child means the
+ * person turned ADEA on after this process first asked, so it applies after a relaunch.
+ */
+function classifyScreenRecording(inProcess: boolean | undefined, child: ProbeResult): ProbeResult {
+  if (inProcess === true) return { state: 'granted' }
+  if (inProcess === false && child.state === 'granted') {
+    return { state: 'denied', note: 'relaunch_required' }
+  }
+  return child
 }
 
 /** Production runner: fixed argv, piped output, probe-deadline kill. */
@@ -283,6 +325,13 @@ export type MacPermissionService = Readonly<{
   openSettings(permissionId: string): Promise<MacPermissionSettingsOpenResult>
   /** The fixed deep link the shell would open — exposed for tests and the page copy. */
   settingsUrl(permissionId: string): string
+  /**
+   * Asks macOS for a permission from the Adea process itself, so the prompt (and the System
+   * Settings row it creates) belongs to ADEA, then answers the freshly measured state.
+   */
+  request(permissionId: string): Promise<MacPermissionRequestResult>
+  /** Measures one permission now, without prompting. */
+  probe(permissionId: string): Promise<MacPermissionReport>
 }>
 
 /**
@@ -300,6 +349,12 @@ export function createMacPermissionService(input: {
   panes?: Readonly<Record<MacPermissionId, string>>
   /** Deadline override for the production runner (tests script their own). */
   timeoutMs?: number
+  /**
+   * In-process TCC calls (mac-permissions-native.ts). Defaults to the real ones on macOS; a test
+   * that scripts `run` gets none unless it passes its own, so the host is never asked in tests.
+   * `null` turns them off.
+   */
+  native?: NativeMacPermissions | null
 }): MacPermissionService {
   const run =
     input.run ??
@@ -310,6 +365,12 @@ export function createMacPermissionService(input: {
   const now = input.now ?? (() => new Date().toISOString())
   const panes = input.panes ?? SETTINGS_PANES
   const isMac = platform === 'darwin'
+  const native =
+    input.native === undefined
+      ? input.run
+        ? undefined
+        : createNativeMacPermissions(platform)
+      : (input.native ?? undefined)
 
   let inFlight: Promise<MacPermissionsSnapshot> | undefined
 
@@ -318,6 +379,10 @@ export function createMacPermissionService(input: {
     const probe = PROBES[id]
     if (!isMac) {
       return { id, state: 'unavailable', unavailableReason: 'unsupported_platform', probedAt }
+    }
+    if (id === 'microphone' && native) {
+      const microphone = classifyMicrophone(native)
+      if (microphone) return toReport(id, microphone, probedAt)
     }
     if (!probe.argv) {
       return {
@@ -329,12 +394,20 @@ export function createMacPermissionService(input: {
     }
     const outcome = await run(probe.argv)
     const classified = probe.classify(outcome)
-    return {
-      id,
-      state: classified.state,
-      ...(classified.unavailableReason ? { unavailableReason: classified.unavailableReason } : {}),
-      probedAt,
+    if (id === 'screen_recording' && native) {
+      return toReport(
+        id,
+        classifyScreenRecording(native.screenCaptureGranted(), classified),
+        probedAt
+      )
     }
+    return toReport(id, classified, probedAt)
+  }
+
+  /** Screen Recording asks from this process when it can; the JXA request is the fallback. */
+  async function requestScreenCapture(): Promise<void> {
+    if (native?.requestScreenCapture() !== undefined) return
+    await run(SCREEN_RECORDING_REQUEST_ARGV)
   }
 
   return Object.freeze({
@@ -369,7 +442,7 @@ export function createMacPermissionService(input: {
       // is bounded by the same injected runner discipline as every probe and
       // its outcome is ignored — dispatching it is the point, not its answer.
       if (permissionId === 'screen_recording' && isMac) {
-        await run(SCREEN_RECORDING_REQUEST_ARGV)
+        await requestScreenCapture()
       }
       const outcome = await run(['/usr/bin/open', settingsUrl])
       if (outcome.spawnFailed || (outcome.exitCode !== null && outcome.exitCode !== 0)) {
@@ -385,5 +458,33 @@ export function createMacPermissionService(input: {
       if (!settingsUrl) throw new Error('no settings pane is registered for this permission')
       return settingsUrl
     },
+    async request(permissionId) {
+      if (!isMacPermissionId(permissionId)) throw new Error('unknown permission id')
+      if (isMac) {
+        // Accessibility and Apple Events prompt from their probe; the two below need the asking
+        // API, called from this process so the request is ADEA's.
+        if (permissionId === 'microphone' && native?.microphoneStatus() === 'not_determined') {
+          await native.requestMicrophone()
+        } else if (permissionId === 'screen_recording') {
+          await requestScreenCapture()
+        }
+      }
+      return { permissionId, report: await probePermission(permissionId) }
+    },
+    probe(permissionId) {
+      if (!isMacPermissionId(permissionId))
+        return Promise.reject(new Error('unknown permission id'))
+      return probePermission(permissionId)
+    },
   })
+}
+
+function toReport(id: MacPermissionId, result: ProbeResult, probedAt: string): MacPermissionReport {
+  return {
+    id,
+    state: result.state,
+    ...(result.unavailableReason ? { unavailableReason: result.unavailableReason } : {}),
+    ...(result.note ? { note: result.note } : {}),
+    probedAt,
+  }
 }

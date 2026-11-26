@@ -51,7 +51,6 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       ['terminal', 'iterm', 'ghostty', 'warp', 'shell', 'console', 'open in terminal'],
     ],
     ['App icon', ['dock', 'logo', 'icon']],
-    ['Virtual preview', ['3d', 'virtual view', 'world']],
     ['File openers', ['open files', 'extension', 'external app', 'open with', 'file type']],
     ['Add a file type', ['extension', 'open with', 'file opener']],
   ],
@@ -342,6 +341,29 @@ export function searchSettings(query: string, limit = 6): readonly SettingsSearc
   return settingsSearchEntries
     .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
     .filter(({ score }) => score > 0)
+    .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
+    .slice(0, limit)
+    .map(({ entry }) => entry)
+}
+
+/** The lowest score a label, title or keyword earns by containing the query (a synonym's 70 − 1). */
+const TEXT_MATCH = 69
+
+/** 0 for a label, title or keyword match, 1 for a section name match, 2 for letters in order. */
+const tier = (score: number) => (score >= TEXT_MATCH ? 0 : score === 20 ? 1 : 2)
+
+/**
+ * The Settings sidebar's results: only the closest kind of match there is. Entries whose label,
+ * title or a keyword contains the query (or a word starting with it) win; failing those, entries
+ * of a section whose name contains it; failing those, labels with the query's letters in order.
+ */
+export function searchSettingsStrict(query: string, limit = 12): readonly SettingsSearchEntry[] {
+  const scored = settingsSearchEntries
+    .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
+    .filter(({ score }) => score > 0)
+  const best = Math.min(...scored.map(({ score }) => tier(score)))
+  return scored
+    .filter(({ score }) => tier(score) === best)
     .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
     .slice(0, limit)
     .map(({ entry }) => entry)

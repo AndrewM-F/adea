@@ -103,6 +103,7 @@ import {
 import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
 import { createNativeDockIcon } from '../dock-icon-native'
 import { createShellVoice } from '../voice'
+import { createAppRelaunch } from '../app-relaunch'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import {
@@ -692,6 +693,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // without them (a development build that could not stage, a non-macOS host) reports voice as
   // unavailable with its reason; nothing falls back to other speech code.
   voice: shellVoice,
+  // Permissions › Screen Recording › Relaunch: macOS applies a new capture grant on next launch.
+  relaunchApp: createAppRelaunch({ quit: () => Utils.quit() }),
   pickFolder,
   pickFiles,
   deviceSync: deviceSyncSettings,

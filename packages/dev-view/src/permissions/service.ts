@@ -15,6 +15,10 @@ import { macPermissionIds } from '@adea-ai/types/desktop-permissions'
 export type MacPermissionsPageService = Readonly<{
   snapshot(options?: Readonly<{ force?: boolean }>): Promise<MacPermissionsSnapshot>
   openSettings(permissionId: string): Promise<MacPermissionSettingsOpenResult>
+  /** Shows the macOS prompt for one permission, asked by the app itself. */
+  request?(permissionId: string): Promise<unknown>
+  /** Quits and reopens the app, which a new Screen Recording grant needs. */
+  relaunch?(): Promise<unknown>
 }>
 
 /**
