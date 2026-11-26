@@ -277,27 +277,31 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
               <div class="dev-browser__cookies-domain-list" aria-label="Domains">
                 <For each={extra()}>
                   {(domain) => (
-                    <Checkbox
-                      checked={selected().has(domain)}
-                      onChange={(on) => toggle(domain, on)}
-                      label={domain}
-                      description="Typed"
-                    />
+                    <div class="dev-browser__cookies-domain-option">
+                      <Checkbox
+                        checked={selected().has(domain)}
+                        onChange={(on) => toggle(domain, on)}
+                        label={domain}
+                        description="Typed"
+                      />
+                    </div>
                   )}
                 </For>
                 <For each={shown()}>
                   {(entry) => (
-                    <Checkbox
-                      checked={selected().has(entry.domain)}
-                      disabled={entry.importable === false}
-                      onChange={(on) => toggle(entry.domain, on)}
-                      label={entry.domain}
-                      description={
-                        entry.importable === false
-                          ? `${cookieCountLabel(entry.cookies)}, not importable`
-                          : cookieCountLabel(entry.cookies)
-                      }
-                    />
+                    <div class="dev-browser__cookies-domain-option">
+                      <Checkbox
+                        checked={selected().has(entry.domain)}
+                        disabled={entry.importable === false}
+                        onChange={(on) => toggle(entry.domain, on)}
+                        label={entry.domain}
+                        description={
+                          entry.importable === false
+                            ? `${cookieCountLabel(entry.cookies)}, not importable`
+                            : cookieCountLabel(entry.cookies)
+                        }
+                      />
+                    </div>
                   )}
                 </For>
                 <Show
@@ -369,15 +373,26 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                   <Show when={state().note}>
                     {(note) => <span class="dev-browser__row-meta">{note()}</span>}
                   </Show>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!state().selectable || busy()}
-                    onClick={() => choose(source)}
-                  >
-                    Choose domains
-                  </Button>
+                  <div class="dev-browser__actions">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!state().selectable || busy()}
+                      onClick={() => void planFor(source, [])}
+                    >
+                      Preview import
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!state().selectable || busy()}
+                      onClick={() => choose(source)}
+                    >
+                      Choose domains
+                    </Button>
+                  </div>
                 </div>
               )
             }}

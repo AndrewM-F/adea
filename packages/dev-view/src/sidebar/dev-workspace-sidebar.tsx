@@ -1558,7 +1558,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   // ─── Horizontal layout: projects in the sidebar, sessions as tabs ─────────
-  const horizontal = () => devSessionTabsOn() && !props.fixture
+  const horizontal = () => devSessionTabsOn() && !props.fixture && Boolean(props.sessionTabsMount)
   const allProjects = () =>
     source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
   const selectedNavProject = createMemo(() =>

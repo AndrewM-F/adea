@@ -19,3 +19,10 @@ export const CREATABLE_LANE_KINDS = [
   'task_owned',
   'user_context',
 ] as const satisfies readonly BrowserLane['kind'][]
+
+/** Every lane kind the pane can name, in the order the lanes panel offers them. */
+export const LANE_KINDS = [
+  'task_owned',
+  'user_context',
+  'human_embedded',
+] as const satisfies readonly BrowserLane['kind'][]

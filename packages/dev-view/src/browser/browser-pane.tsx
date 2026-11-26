@@ -99,7 +99,7 @@ import {
   DIAGNOSTICS_POLL_MS,
   readDiagnosticsTail,
 } from './diagnostics-tail'
-import { CREATABLE_LANE_KINDS, LANE_KIND_LABEL } from './lane-kind-label'
+import { LANE_KIND_LABEL, LANE_KINDS } from './lane-kind-label'
 import {
   EMPTY_BROWSER_HISTORY,
   canGoBack,
@@ -125,7 +125,6 @@ import {
   BrowserCaptureMenu,
   SendTargetPicker,
   chordTooltip,
-  chordText,
   createSendToChat,
   type CaptureMode,
 } from './send-to-chat'
@@ -1636,7 +1635,6 @@ export function BrowserPane(props: BrowserPaneProps) {
               <DropdownMenuItem
                 disabled={Boolean(annotateReason())}
                 title={annotateReason()}
-                shortcut={chordText('dev.browser-annotate')}
                 onSelect={toggleAnnotateMode}
               >
                 <SquarePen aria-hidden="true" />
@@ -1993,7 +1991,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 </Show>
               </div>
               <div class="dev-browser__actions">
-                <For each={CREATABLE_LANE_KINDS}>
+                <For each={LANE_KINDS}>
                   {(kind) => (
                     <Button
                       type="button"

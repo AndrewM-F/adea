@@ -437,7 +437,10 @@ export function ProjectPicker(props: ProjectPickerProps) {
       return
     }
     props.announce(typeof done === 'string' ? done : done(reply.value))
-    props.onImported(boundId)
+    // A host that cannot create a workspace project still gets the client-minted id to open the
+    // local binding. Without a workspace service at all, the binding stays local and there is no
+    // project id to report.
+    props.onImported(props.onCreateProject ? boundId : projectId)
     props.onClose()
   }
 
