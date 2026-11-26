@@ -115,7 +115,8 @@ import { reconcileSupervisionAtBoot } from './boot-supervision'
 import {
   ACTIVE_DESKTOP_PROFILE,
   assertProfileDataDir,
-  credentialServiceName,
+  isolatedCredentialServiceName,
+  isolatedDesktopProfile,
 } from '../desktop-profile'
 import { createUsageLimitsHost } from '../usage-limits'
 import { createAppCoreHost } from '../herdr-core'
@@ -136,7 +137,7 @@ import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
-import { nonessentialTrafficDisabled } from '../network-policy'
+import { idleUpdateCheckAllowed } from '../network-policy'
 
 // Opt-in boot timing (ADEA_STARTUP_TRACE=1): one stderr line per boot phase, in milliseconds
 // since the process started, so a slow cold start can be attributed on the machine that has it.
@@ -551,9 +552,9 @@ const updates = await createDesktopUpdater({
   changelog: installedChangelog(import.meta.dir),
   // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
   helperScript: 'update-helper.js',
-  // No idle release check when non-essential traffic is off (../network-policy.ts); Settings ›
-  // Updates still checks when asked.
-  checkWhenIdle: !nonessentialTrafficDisabled(),
+  // Startup asks the release feed nothing: the idle check is opt-in (../network-policy.ts), and the
+  // version dialog still checks when it is opened.
+  checkWhenIdle: idleUpdateCheckAllowed(),
   quit: () => Utils.quit(),
   log: (line) => console.error(`desktop shell: ${line}`),
 }).catch((error: unknown) => {
@@ -645,12 +646,17 @@ const localAgent = createDeviceLocalAgent({
   ),
 })
 // Home's Usage left: each subscription's plan usage, read from the sign-ins already on this Mac.
-// Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file.
+// Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
+// isolated run (a named profile or its own data directory) keeps them under its own service, so it
+// never reads, replaces or deletes a key the default install saved.
 const usageLimitKeys = createSystemKeychainPort({
-  service: credentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
+  service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
 })
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),
+  // An isolated profile (a named profile or its own data directory) never reads the real install's
+  // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it.
+  hostSignIns: !isolatedDesktopProfile(ACTIVE_DESKTOP_PROFILE),
   keys: {
     get: (provider) => usageLimitKeys.get(provider),
     set: (provider, value) => usageLimitKeys.set(provider, value),

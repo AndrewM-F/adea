@@ -17,7 +17,9 @@
 // (an isolated test or certification run, or the Adea (Dev) developer app)
 // still gets its own Herdr Core session, `adea-d<hash of the data directory>`,
 // so its terminals never land in the default install's session. Its credential
-// services stay the default install's: only a profile moves them.
+// services stay the default install's (only a profile moves them), except the
+// usage-limits keys: an isolated run never shares those with the default
+// install, so they move to `<service>.d<hash of the data directory>`.
 //
 // Every such name is built here and nowhere else.
 import { createHash } from 'node:crypto'
@@ -105,10 +107,27 @@ export function isolatedDesktopDataDir(
   return resolved === resolve(defaultDesktopDataDir(env.HOME ?? '.')) ? null : resolved
 }
 
+/**
+ * Whether this process is an isolated run beside the real install: a named profile, or a data
+ * directory other than the default install's. Such a run must never read the real install's
+ * sign-ins to other tools (usage-limits.ts).
+ */
+export function isolatedDesktopProfile(
+  profile: string | null,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return profile !== null || isolatedDesktopDataDir(env) !== null
+}
+
+/** `d<hex>`: the suffix an isolated data directory adds to the names it owns. */
+function dataDirSuffix(dataDir: string): string {
+  const digest = createHash('sha256').update(resolve(dataDir)).digest('hex')
+  return `d${digest.slice(0, DATA_DIR_SESSION_DIGITS)}`
+}
+
 /** The Herdr Core session an isolated data directory owns: stable for the same directory. */
 export function dataDirCoreSessionName(dataDir: string): string {
-  const digest = createHash('sha256').update(resolve(dataDir)).digest('hex')
-  return `${DEFAULT_CORE_SESSION}-d${digest.slice(0, DATA_DIR_SESSION_DIGITS)}`
+  return `${DEFAULT_CORE_SESSION}-${dataDirSuffix(dataDir)}`
 }
 
 /**
@@ -127,6 +146,22 @@ export function activeCoreSessionName(
 /** The OS credential-store service a profile uses for a default service name. */
 export function credentialServiceName(base: string, profile: string | null): string {
   return profile === null ? base : `${base}.${profile}`
+}
+
+/**
+ * The OS credential-store service for a store that must follow the same isolation as
+ * `isolatedDesktopProfile`: the profile's when one is named, otherwise the isolated data
+ * directory's `<base>.d<hash>` (a suffix no profile may take), otherwise the default install's
+ * `base`, unchanged.
+ */
+export function isolatedCredentialServiceName(
+  base: string,
+  profile: string | null,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  if (profile !== null) return credentialServiceName(base, profile)
+  const isolated = isolatedDesktopDataDir(env)
+  return isolated === null ? base : `${base}.${dataDirSuffix(isolated)}`
 }
 
 /**
