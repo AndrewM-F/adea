@@ -96,6 +96,8 @@ function createFakeClient(state: PaneState): AgentHqApiClient {
     })
   }
   const api = {
+    // This fixture is a browser with fake model replies, not a locally serving agent.
+    localAgentPort: (() => undefined) satisfies AgentHqApiClient['localAgentPort'],
     async listModelConnections(workspaceId: string) {
       record('listModelConnections', { workspaceId })
       await readGate()

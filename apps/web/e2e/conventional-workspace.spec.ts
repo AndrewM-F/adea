@@ -4500,13 +4500,19 @@ test('desktop workspace selector fits its navigation track before focus', async 
   const title = toolbar.locator('[data-topbar-title]')
   await expect(sidebar).toHaveCount(1)
 
-  for (const rememberedWidth of [null, 240, 272, 448]) {
+  // A pre-243px saved width is clamped; in-range values still restore exactly.
+  for (const [rememberedWidth, appliedWidth] of [
+    [null, null],
+    [240, 243],
+    [272, 272],
+    [448, 448],
+  ] as const) {
     await page.evaluate((width) => {
       if (width === null) localStorage.removeItem('adea:workspace-sidebar-width')
       else localStorage.setItem('adea:workspace-sidebar-width', String(width))
     }, rememberedWidth)
     await page.reload()
-    if (rememberedWidth !== null) {
+    if (appliedWidth !== null) {
       await expect
         .poll(() =>
           page
@@ -4515,7 +4521,7 @@ test('desktop workspace selector fits its navigation track before focus', async 
               getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
             )
         )
-        .toBe(`${rememberedWidth}px`)
+        .toBe(`${appliedWidth}px`)
     }
     for (const fontSize of ['100%', '200%']) {
       await page.evaluate((size) => {

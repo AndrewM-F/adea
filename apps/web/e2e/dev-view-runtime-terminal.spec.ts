@@ -77,8 +77,11 @@ test('production entry binds the selected session terminal and retires a stale l
   await openHarness(page, 'race')
   await expect.poll(async () => (await report(page)).primaryListHeld).toBe(true)
 
-  // No worktree list in this harness: each session keeps a session-derived leaf.
-  await page.getByRole('treeitem', { name: /Other session$/ }).click()
+  // The default horizontal layout represents session-derived leaves as tabs.
+  await page
+    .locator('[data-dev-session-tabs]')
+    .getByRole('tab', { name: /Other session$/ })
+    .click()
   const pane = page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane')
   await expect(pane).toHaveAttribute('data-attach-from', '0', { timeout: 30_000 })
   await expect(pane.locator('.dev-terminal-pane-status')).toHaveAttribute('data-state', 'open')
@@ -384,11 +387,13 @@ test('a workspace with no selected project asks for one instead of reporting a r
   await expect(page.getByRole('dialog', { name: 'Add project' })).toBeVisible()
 })
 
-test('in the vertical layout (the default) there are no session tabs', async ({ page }) => {
+test('in the selected vertical layout there are no session tabs', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('adea.dev-sessions.layout.v1', 'vertical'))
   await openHarness(page, 'primary')
   await expect(
     page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   await expect(page.getByRole('tab')).toHaveCount(0)
   await expect(page.locator('[data-dev-session-tabs]')).toHaveCount(0)
+  await expect(page.getByRole('treeitem', { name: /Other session$/ })).toBeVisible()
 })
