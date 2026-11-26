@@ -1,6 +1,7 @@
 # Skills manager threat model
 
-- Status: describes the code on `main` after !412 and !435. Every control below names the file that
+- Status: describes the code on `main` after !412 and !435, with the fixes from the independent
+  review in #279 (!528, !530, !533, !546 and !547). Every control below names the file that
   enforces it. Gaps are listed at the end and are not claimed as controls.
 - Scope: `apps/desktop/shell/src/dev-runtime/skills/**`, the `dev.skills.*` operations in
   [the Dev Runtime spec](../specs/dev-runtime.md), and Plugins › Skills
@@ -28,9 +29,16 @@
   to plain text without control, bidi or markup characters; the only URL a search hit carries is
   built on skills.sh. The Skills views render labels as text and use no `innerHTML`. (`search.ts`,
   the decoders in `packages/types/src/dev-runtime-skills.ts`)
-- **Hostile Git URL or source (file URLs, embedded credentials, `..`, option injection).** Only
-  https GitHub or GitLab URLs, `owner/repo[/path]` and absolute paths are accepted. Git runs with
-  prompts off. A Git source is pinned to a commit before any copy. (`preview.ts`)
+- **Hostile Git URL or source (file URLs, embedded credentials, `..`, option injection,
+  submodules).** Only https GitHub or GitLab URLs, `owner/repo[/path]` and absolute paths are
+  accepted, and a ref must be a plain branch, tag or commit name. ADEA fetches a Git source itself:
+  one commit, no submodules (`--no-recurse-submodules`, `submodule.recurse=false`), no tags and no
+  LFS objects. Every git call ADEA makes carries `-c protocol.file.allow=never` and
+  `-c protocol.ext.allow=never`, and `GIT_ALLOW_PROTOCOL` is removed from git's environment, so a
+  hostile `.gitmodules`, alias or redirect cannot reach a local repository or run a command. The
+  pinned upstream then reads the checkout as a local folder; its own clone, which initialises
+  submodules with `file` and `ssh` allowed, never runs. Git runs with prompts off. A Git source is
+  pinned to a commit before any copy. (`preview.ts`)
 - **Archives, symlinks, special files, zip-slip style names.** Staged files are re-read: links,
   special files, unsafe names, more than 512 files or 8 MiB, and a missing or mismatched `SKILL.md`
   refuse the plan (`unsafe-path`). The upstream installer runs in strict mode (copy, duplicate
@@ -80,5 +88,12 @@
 - Git fetches use the machine's `git`, so a private repository works with the user's credential
   helper, and ADEA cannot prevent a hostile remote from serving large objects before the
   file-count and size limits apply to the copy.
-- Real runs that load an installed skill in Pi, Codex and Claude Code are not retained yet. See
+- Submodules are not fetched. A skill whose files are in a submodule previews without them, and the
+  preview says "This skill uses git submodules, which ADEA does not fetch." This is how ADEA
+  mitigates upstream's submodule handling (`file` and `ssh` allowed), found in the independent
+  review of `ac73452e`; upstream itself is unchanged, so handing it a Git source again would bring
+  the risk back.
+- Real runs that load an installed skill are retained for new Pi, Codex and Claude Code processes
+  on Linux ([skills-harness-interop.md](../evidence/skills-harness-interop.md)). The installed
+  macOS app is not covered yet. See
   [the release evidence](../evidence/skills-manager-release-evidence.md).
