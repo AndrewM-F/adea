@@ -109,17 +109,8 @@ export function createMachineConnection(options: {
   // content key, turns, events and model connections are the machine's own, registered once.
   createEffect(options.workspaceId, (workspaceId) => {
     if (!workspaceId) return
-    const port = options.client.localAgentPort(workspaceId)
-    if (!port) return
-    void import('@adea-ai/api-client/local-agent').then(({ localAgentDrivers }) => {
-      if (options.client.localAgentPort(workspaceId) !== port) return
-      const drivers = localAgentDrivers(port)
-      options.client.useMachineContent(workspaceId, drivers.content)
-      options.client.useMachineLeadTurns(workspaceId, drivers.turns)
-      options.client.useMachineLeadEvents(workspaceId, drivers.events)
-      options.client.useMachineModelConnections(workspaceId, drivers.models)
-      publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
-      publishSyncedLibrary(workspaceId, null)
+    void connectLocalMachine(options.client, workspaceId).then((connected) => {
+      if (!connected) return
       void refetchSealedMessages(workspaceId)
       void refetchModels(workspaceId)
     })
@@ -224,4 +215,29 @@ export function createMachineConnection(options: {
       }
     }
   )
+}
+
+/**
+ * Registers this machine's own drivers for a workspace it serves (content key, lead turns and
+ * events, model connections); resolves true once they are in place. Idempotent, and a no-op
+ * (false) for a workspace without a local agent port. Surfaces that read the machine without
+ * mounting {@link createMachineConnection} call it themselves: Settings opens from Dev view,
+ * Usage and Home, which never mount the Agent view that connects the machine.
+ */
+export async function connectLocalMachine(
+  client: AgentHqApiClient,
+  workspaceId: string
+): Promise<boolean> {
+  const port = client.localAgentPort(workspaceId)
+  if (!port) return false
+  const { localAgentDrivers } = await import('@adea-ai/api-client/local-agent')
+  if (client.localAgentPort(workspaceId) !== port) return false
+  const drivers = localAgentDrivers(port)
+  client.useMachineContent(workspaceId, drivers.content)
+  client.useMachineLeadTurns(workspaceId, drivers.turns)
+  client.useMachineLeadEvents(workspaceId, drivers.events)
+  client.useMachineModelConnections(workspaceId, drivers.models)
+  publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
+  publishSyncedLibrary(workspaceId, null)
+  return true
 }
