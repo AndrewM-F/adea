@@ -44,6 +44,8 @@ export function MachinesSection(props: MachinesSectionProps) {
         onPair={(invite, name) => void machines.pairDirect(invite, name)}
         onCheckDirect={(id) => void machines.checkDirect(id)}
         onRemoveDirect={(id) => void machines.removeDirect(id)}
+        prompts={machines.prompts()}
+        onAnswerPrompt={(id, secret) => void machines.answerPrompt(id, secret)}
       />
     </Show>
   )

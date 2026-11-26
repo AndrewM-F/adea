@@ -16,6 +16,9 @@ SDK, a telemetry beacon or a credential read that this page does not list.
   repository.
 - No prompt, file, transcript, model name or usage figure leaves the machine unless a feature you
   turned on sends it to the provider or machine you chose.
+- No SSH password, key passphrase or one-time code you type for a machine is stored or logged. It
+  goes over loopback to the one ssh that asked for it (`apps/desktop/shell/src/herdr-core/askpass.ts`)
+  and nowhere else.
 - No other tool's sign-in is read before you ask. Usage limits reads Claude Code, Codex, Cursor or
   OpenCode sign-ins only after you click Connect on that row.
 

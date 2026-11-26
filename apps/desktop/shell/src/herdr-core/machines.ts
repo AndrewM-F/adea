@@ -2,8 +2,9 @@
 //
 // Core owns the remote half: it dials a machine over ssh, finds its own hc
 // there, and then runs terminals, programs and file edits on it. What Core will
-// not do is ask anything (it runs ssh in batch mode), so the questions that
-// decide who is trusted are Adea's:
+// not do is ask anything (it has no terminal for ssh), so the questions that
+// decide who is trusted are Adea's, and a password or passphrase ssh needs is
+// asked in Adea through an askpass helper (askpass.ts), never on a terminal:
 //
 //   - which host a machine is: structured fields, validated here, never a
 //     free-form command line that a renderer or a repository could shape. The
@@ -26,6 +27,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import type { SshAskpass } from './askpass'
 import { CoreError } from './connection'
 import type { CoreHost } from './host'
 import {
@@ -493,6 +495,11 @@ export function createMachines(input: {
   /** How the person's SSH config and known_hosts are read; the system's ssh by default. */
   ssh?: SshTools
   /** The Core binary and environment of this host, for the one step the API lacks: installing Core there. */
+  /**
+   * Password, passphrase and one-time code prompts for a dial (askpass.ts). Without it, or where it
+   * offers no launcher, ssh runs in batch mode and a login that needs typing fails.
+   */
+  askpass?: Pick<SshAskpass, 'launcher' | 'sshOptions'>
 }): Machines {
   const { core } = input
   if (!SAFE_PATH.test(input.knownHostsPath))
@@ -579,8 +586,11 @@ export function createMachines(input: {
 
   function viaCommand(target: SshTarget): string {
     // Only what the person typed is passed: everything else comes from their config, for the alias
-    // exactly as `ssh <alias>` would read it.
+    // exactly as `ssh <alias>` would read it. With askpass, ssh starts under `env` with the helper
+    // that asks this app; without it, batch mode, so nothing waits on a terminal Core lacks.
+    const launcher = input.askpass?.launcher(target.name) ?? []
     return [
+      ...launcher,
       'ssh',
       ...(target.port !== undefined ? ['-p', String(target.port)] : []),
       ...(target.identityFile ? ['-i', target.identityFile, '-o', 'IdentitiesOnly=yes'] : []),
@@ -588,8 +598,7 @@ export function createMachines(input: {
       `UserKnownHostsFile=${input.knownHostsPath}`,
       '-o',
       'StrictHostKeyChecking=yes',
-      '-o',
-      'BatchMode=yes',
+      ...(launcher.length > 0 ? (input.askpass?.sshOptions() ?? []) : ['-o', 'BatchMode=yes']),
       '-o',
       'ConnectTimeout=10',
       '-o',

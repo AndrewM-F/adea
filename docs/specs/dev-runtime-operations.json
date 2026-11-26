@@ -1113,6 +1113,18 @@
       "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user?: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
       "reply": "Machine"
     },
+    "dev.machine.askpassAnswer": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ id: string(1..64); secret?: string(0..1024) }",
+      "reply": "AskpassPrompt"
+    },
+    "dev.machine.askpassList": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<AskpassPrompt>"
+    },
     "dev.machine.directCheck": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

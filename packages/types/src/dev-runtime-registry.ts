@@ -1254,6 +1254,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.machine.askpassAnswer': {
+    body: '{ id: string(1..64); secret?: string(0..1024) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'AskpassPrompt',
+    resource: null,
+    stream: null,
+  },
+  'dev.machine.askpassList': {
+    body: '{}',
+    capabilities: ['dev.machine.read'],
+    reply: 'Page<AskpassPrompt>',
+    resource: null,
+    stream: null,
+  },
   'dev.machine.directCheck': {
     body: '{ id: string(1..64) }',
     capabilities: ['dev.machine.read'],

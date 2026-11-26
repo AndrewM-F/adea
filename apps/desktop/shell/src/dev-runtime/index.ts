@@ -12,7 +12,7 @@ import { registerChatAttachmentRuntime } from './attachments/register'
 // worktree internals (#397), and supervision (#185) are other slices' code —
 // this file only composes their existing registration seams.
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   devOperationDefinitions,
@@ -62,7 +62,9 @@ import type { HarnessInstallRunner } from './harness/install'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
 import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineRoots } from '../herdr-core/machine-roots'
+import { createSshAskpass } from '../herdr-core/askpass'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
+import { ADEA_CORE_SESSION } from '../herdr-core/transport'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
 import { createDirectMachines } from '../pi-device/direct-machines'
@@ -644,8 +646,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       ? (() => {
           const knownHostsPath = chooseKnownHostsPath(input.dataDir, homedir())
           if (!knownHostsPath) return undefined
-          const machines = createMachines({ core: input.core, knownHostsPath })
+          // Password and passphrase prompts: the helper lives beside known_hosts, under the
+          // same whitespace rule, and asks this process while it runs.
+          const askpass = createSshAskpass({
+            dir: dirname(knownHostsPath),
+            session: ADEA_CORE_SESSION,
+            runtime: process.execPath,
+          })
+          const machines = createMachines({ core: input.core, knownHostsPath, askpass })
           return {
+            askpass,
             machines,
             roots: createMachineRoots({
               machines,
@@ -660,6 +670,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       machines: machineRoots.machines,
       roots: machineRoots.roots,
+      askpass: machineRoots.askpass,
     })
 
   // Machines paired directly with `adea serve --listen`: their session keys are sealed under a key
@@ -1290,6 +1301,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       stopRevokingOnRebind()
       git?.statusWatchers.stopAll()
       terminal?.dispose()
+      machineRoots?.askpass.close()
     },
   }
 }

@@ -141,7 +141,8 @@ describe('Dev Runtime operation registry', () => {
     // Send to chat adds dev.browser.capture: a fitted screenshot with its bytes.
     // Cookie import adds dev.browser.cookieSourceDomains: a source's domains, counts only.
     // Direct pairing adds dev.machine.directList, directPair, directCheck and directRemove.
-    expect(devOperations).toHaveLength(294)
+    // SSH password and passphrase prompts add dev.machine.askpassList and askpassAnswer.
+    expect(devOperations).toHaveLength(296)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -803,6 +804,54 @@ describe('SshConfigHost tailnet machines', () => {
       'expected tailscale'
     )
     expect(() => decode(sshHostsReply({ ...nas, label: '' }))).toThrow()
+  })
+})
+
+function askpassReply(operation: string, value: unknown) {
+  return {
+    schemaVersion: 1,
+    operation,
+    requestId: '00000000-0000-4000-8000-000000000006',
+    ok: true,
+    value,
+    observedAt: '2026-11-26T00:00:00.000Z',
+  }
+}
+
+describe('AskpassPrompt', () => {
+  const prompt = {
+    id: '6f1c2f7e-0f54-4d1e-9a3b-1d2a3c4b5e6f',
+    machine: 'studio',
+    kind: 'passphrase',
+    prompt: "Enter passphrase for key '/Users/me/.ssh/id_ed25519':",
+    askedAt: '2026-11-26T00:00:00.000Z',
+  }
+
+  test('a question decodes in a list and as the answered one, never with an answer in it', () => {
+    const list = askpassReply('dev.machine.askpassList', {
+      items: [prompt],
+      observedAt: '2026-11-26T00:00:00.000Z',
+    })
+    expect(devOperationDecoders['dev.machine.askpassList'].reply(list)).toEqual(list)
+    const answered = askpassReply('dev.machine.askpassAnswer', prompt)
+    expect(devOperationDecoders['dev.machine.askpassAnswer'].reply(answered)).toEqual(answered)
+    expect(() =>
+      devOperationDecoders['dev.machine.askpassAnswer'].reply(
+        askpassReply('dev.machine.askpassAnswer', { ...prompt, secret: 'hunter2' })
+      )
+    ).toThrow()
+    expect(() =>
+      devOperationDecoders['dev.machine.askpassAnswer'].reply(
+        askpassReply('dev.machine.askpassAnswer', { ...prompt, kind: 'otp' })
+      )
+    ).toThrow('expected password, passphrase or code')
+  })
+
+  test('an answer is optional (a cancel) and bounded', () => {
+    const decode = devOperationDecoders['dev.machine.askpassAnswer'].request
+    expect(decode({ id: prompt.id })).toEqual({ id: prompt.id })
+    expect(decode({ id: prompt.id, secret: 'pw' })).toEqual({ id: prompt.id, secret: 'pw' })
+    expect(() => decode({ id: prompt.id, secret: 'x'.repeat(1025) })).toThrow()
   })
 })
 

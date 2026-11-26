@@ -22,6 +22,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createSshAskpass, type SshAskpass } from '../shell/src/herdr-core/askpass'
 import {
   createMachineRoots,
   RootError,
@@ -307,6 +308,7 @@ suite('dev.machine.* operations', () => {
   let work: string
   let machines: Machines
   let roots: MachineRoots
+  let askpass: SshAskpass
   const providers = new Map<string, (command: DevCommand) => unknown>()
   let clock = 1_000_000
 
@@ -321,6 +323,7 @@ suite('dev.machine.* operations', () => {
     mkdirSync(join(work, 'runtime'), { recursive: true, mode: 0o700 })
     machines = createMachines({ core: core.host, knownHostsPath: join(work, 'known_hosts') })
     roots = createMachineRoots({ machines, storePath: join(work, 'roots.json') })
+    askpass = createSshAskpass({ dir: work, session: 'adea-ops', runtime: process.execPath })
     registerMachinesRuntime({
       authority: {
         registerCommandProvider: (operation, handler) => {
@@ -330,6 +333,7 @@ suite('dev.machine.* operations', () => {
       scope,
       machines,
       roots,
+      askpass,
       now: () => clock,
     })
     registerTerminalRuntime({
@@ -354,6 +358,7 @@ suite('dev.machine.* operations', () => {
   })
 
   afterEach(async () => {
+    askpass.close()
     await core.stop()
     await sshd.stop()
     rmSync(work, { recursive: true, force: true })
@@ -394,9 +399,39 @@ suite('dev.machine.* operations', () => {
     ).toMatchObject({ ok: true })
   }
 
+  test('a question ssh asked is listed without its answer and answered once', async () => {
+    const helper = Bun.spawn([join(work, 'askpass-adea-ops'), "me@box's password: "], {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ADEA_ASKPASS_MACHINE: 'box' },
+      stdout: 'pipe',
+      stdin: 'ignore',
+    })
+    let listed: any
+    for (let attempt = 0; attempt < 200 && !listed?.value.items.length; attempt += 1) {
+      await Bun.sleep(25)
+      listed = await call('dev.machine.askpassList', {})
+    }
+    const [question] = listed.value.items
+    expect(question).toMatchObject({ machine: 'box', kind: 'password' })
+    expect(
+      await call('dev.machine.askpassAnswer', { id: question.id, secret: 'a\nb' })
+    ).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    expect(await call('dev.machine.askpassAnswer', { id: question.id, secret: 'pw' })).toEqual({
+      ok: true,
+      value: question,
+    })
+    expect(await new Response(helper.stdout).text()).toBe('pw\n')
+    expect(await call('dev.machine.askpassAnswer', { id: question.id })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+    expect(await call('dev.machine.askpassList', {})).toMatchObject({ value: { items: [] } })
+  })
+
   test('every machine operation is served', () => {
     expect([...providers.keys()].filter((op) => op.startsWith('dev.machine.')).toSorted()).toEqual([
       'dev.machine.add',
+      'dev.machine.askpassAnswer',
+      'dev.machine.askpassList',
       'dev.machine.fileList',
       'dev.machine.fileRead',
       'dev.machine.fileWrite',
@@ -860,6 +895,130 @@ suite('approved roots on a machine', () => {
       'toplevel above the root'
     )
   })
+})
+
+suite('password and passphrase prompts through Herdr Core', () => {
+  const PASSPHRASE = 'correct horse battery'
+  let sshd: TestSshd
+  let core: TestCore
+  let work: string
+  let knownHosts: string
+  let locked: string
+  let askpass: SshAskpass
+  let machines: Machines
+
+  const target = (name: string): SshTarget => ({
+    name,
+    host: '127.0.0.1',
+    port: sshd.port,
+    user: sshd.user,
+    identityFile: locked,
+  })
+
+  async function question() {
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      const waiting = askpass.pending()[0]
+      if (waiting) return waiting
+      await Bun.sleep(50)
+    }
+    throw new Error('ssh never asked')
+  }
+
+  beforeAll(async () => {
+    sshd = await startTestSshd()
+    core = await startTestCore()
+    work = mkdtempSync(join(tmpdir(), 'adea-askpass-'))
+    knownHosts = join(work, 'ssh', 'known_hosts')
+    // A key ssh cannot use without its passphrase, the one way into this sshd for these tests.
+    locked = join(work, 'locked')
+    const keygen = ['ssh-keygen', '-q', '-t', 'ed25519', '-N', PASSPHRASE, '-f', locked]
+    const made = spawnSync(keygen[0]!, keygen.slice(1))
+    expect(made.status).toBe(0)
+    writeFileSync(join(sshd.root, 'authorized_keys'), readFileSync(`${locked}.pub`))
+    askpass = createSshAskpass({
+      dir: join(work, 'ssh'),
+      session: 'adea-askpass-test',
+      runtime: process.execPath,
+    })
+    machines = createMachines({ core: core.host, knownHostsPath: knownHosts, askpass })
+    const offers = await machines.scanHostKeys({ host: '127.0.0.1', port: sshd.port })
+    machines.trustHostKey(offers.find((entry) => entry.keyType === 'ssh-ed25519')!)
+  })
+
+  afterAll(async () => {
+    askpass.close()
+    await core.stop()
+    await sshd.stop()
+    rmSync(work, { recursive: true, force: true })
+  })
+
+  test('without askpass, a key that needs its passphrase cannot connect: batch mode', async () => {
+    const batch = createMachines({ core: core.host, knownHostsPath: knownHosts })
+    const outcome = await batch.add(target('batch'), { install: true }).then(
+      (machine) => machine.state,
+      (error: unknown) => (error as MachineError).code
+    )
+    expect(outcome).toBe('unreachable')
+    expect(askpass.pending()).toEqual([])
+  }, 60_000)
+
+  test('the passphrase is asked in Adea, answered once, and the machine connects', async () => {
+    const adding = machines.add(target('locked'), { install: true })
+    const asked = await question()
+    expect(asked).toMatchObject({ machine: 'locked', kind: 'passphrase' })
+    expect(asked.prompt).toContain(`Enter passphrase for key '${locked}'`)
+    expect(askpass.answer(asked.id, PASSPHRASE)).toBe(true)
+    const progress = { done: false }
+    void adding.finally(() => (progress.done = true)).catch(() => undefined)
+    const seen: string[] = []
+    while (!progress.done) {
+      const next = askpass.pending()[0]
+      if (next) {
+        seen.push(next.prompt)
+        askpass.answer(next.id, PASSPHRASE)
+      }
+      await Bun.sleep(50)
+    }
+    expect(await adding).toMatchObject({ name: 'locked', state: 'connected' })
+    // Installing dials several times; the shared login means the person is asked once.
+    expect(seen).toEqual([])
+    // Answered is gone: the same question cannot be answered twice.
+    expect(askpass.pending()).toEqual([])
+    expect(askpass.answer(asked.id, PASSPHRASE)).toBe(false)
+    // The helper holds no secret, and only this user can read or run it.
+    const helper = join(work, 'ssh', 'askpass-adea-askpass-test')
+    expect(statSync(helper).mode & 0o777).toBe(0o700)
+    expect(statSync(`${helper}.mjs`).mode & 0o777).toBe(0o600)
+    expect(readFileSync(`${helper}.mjs`, 'utf8')).not.toContain(PASSPHRASE)
+  }, 60_000)
+
+  test('a cancelled question fails the dial as batch mode did, and asks again next time', async () => {
+    // Core holds one machine per host; drop it and the shared login so the next dial asks.
+    await machines.remove('locked')
+    const controlPath = askpass.sshOptions().find((option) => option.startsWith('ControlPath='))
+    expect(controlPath).toBeDefined()
+    spawnSync('ssh', [
+      '-o',
+      controlPath!,
+      '-O',
+      'exit',
+      '-p',
+      String(sshd.port),
+      `${sshd.user}@127.0.0.1`,
+    ])
+    const adding = machines.add(target('second'))
+    const first = await question()
+    askpass.answer(first.id, undefined)
+    const outcome = await adding.then(
+      (machine) => machine.state,
+      (error: unknown) => (error as MachineError).code
+    )
+    expect(outcome).not.toBe('connected')
+    await machines.remove('second').catch(() => undefined)
+    const again = machines.add(target('second'))
+    askpass.answer((await question()).id, PASSPHRASE)
+    expect(await again).toMatchObject({ name: 'second', state: 'connected' })
+  }, 60_000)
 })
 
 describe('known hosts location', () => {

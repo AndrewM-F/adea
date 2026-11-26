@@ -151,3 +151,61 @@ test('a pairing line pairs instead of connecting, and directly paired machines l
   dispose()
   container.remove()
 })
+
+test('a question ssh asks is answered in a password field that is cleared once sent', async () => {
+  const answers: Array<[string, string | undefined]> = []
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <MachinesPane
+        machines={[]}
+        roots={[]}
+        busy={true}
+        add={{ step: 'adding', draft: { name: 'lab', host: 'lab' } }}
+        gitStatus={() => undefined}
+        onStartAdd={noop}
+        onApproveHostKey={noop}
+        onInstall={noop}
+        onCancelAdd={noop}
+        onReconnect={noop}
+        onRemove={noop}
+        onAddRoot={noop}
+        onRemoveRoot={noop}
+        onCheckGit={noop}
+        prompts={[
+          {
+            id: 'q1',
+            machine: 'lab',
+            kind: 'passphrase',
+            prompt: "Enter passphrase for key '/k':",
+            askedAt: '2026-11-01T00:00:00Z',
+          },
+        ]}
+        onAnswerPrompt={(id, secret) => answers.push([id, secret])}
+      />
+    ),
+    container
+  )
+  await settle()
+  const form = container.querySelector<HTMLFormElement>(
+    'form[aria-label="Key passphrase for lab"]'
+  )!
+  expect(form).not.toBeNull()
+  expect(form.textContent).toContain("Enter passphrase for key '/k':")
+  const field = form.querySelector<HTMLInputElement>('input[name="secret"]')!
+  expect(field.type).toBe('password')
+  field.value = 'open sesame'
+  form.requestSubmit()
+  await settle()
+  expect(answers).toEqual([['q1', 'open sesame']])
+  expect(field.value).toBe('')
+  // A busy add does not lock the question it is waiting on.
+  ;[...form.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')!.click()
+  expect(answers).toEqual([
+    ['q1', 'open sesame'],
+    ['q1', undefined],
+  ])
+  dispose()
+  container.remove()
+})
