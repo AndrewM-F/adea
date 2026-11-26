@@ -987,6 +987,11 @@
   .workspace-frame [data-slot='shell-top-bar-workspace'] [data-slot='workspace-switcher'] {
     flex: 1 1 auto;
     justify-content: flex-start;
+    /* The leading half's own 0.5rem end padding already spaces the chevron from the divider, so
+       the button's end padding matches it. The 2px this frees is what "Home" (34px in the system
+       UI face) was short of at the default sidebar width, where it ellipsized to "Ho…" on views
+       without a sidebar; the divider and the switcher's start stay where they were. */
+    padding-inline-end: 0.5rem;
   }
   .workspace-frame
     [data-slot='shell-top-bar-workspace']

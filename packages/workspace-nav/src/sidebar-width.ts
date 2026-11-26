@@ -20,8 +20,8 @@ export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
  *    8  the leading half's gap
  *   28  the sidebar toggle
  *    8  the leading half's gap
- *   99  the switcher showing "Home": 10px padding, the 20px mark, 6px gap, the 32.5px name
- *       (Space Grotesk at 12px), 6px gap, the 14px chevron, 10px padding, rounded up
+ *   99  the switcher showing "Home": 10px padding, the 20px mark, 6px gap, the 34px name
+ *       (the system UI face at 12px), 6px gap, the 14px chevron, 8px end padding, rounded up
  *    8  the leading half's end padding before the divider
  *
  * = 243px. Everywhere else (web, Windows) the inset is smaller, so the name has more room. The

@@ -1500,9 +1500,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    */
   const startFirstSessionIfEmpty = (project: NavProject) => {
     if (!production() || firstSessionsStarting.has(project.id)) return
-    if (sessionLeavesOf(project).length > 0 || liveSessionsOf(project.id).length > 0) return
+    // What the person sees decides: a session whose worktree is gone is still in the binding
+    // but shows no tab or row, so the project reads "no session yet" and gets its first one.
+    if (sessionLeavesOf(project).length > 0) return
     const next = newWorktreeFor(project)
-    if (!next || 'error' in next) return
+    if (!next) return
+    if ('error' in next) {
+      toast.error(next.error)
+      return
+    }
     firstSessionsStarting.add(project.id)
     // The new session lists within a projection read; until then a repeat open is ignored.
     setTimeout(() => firstSessionsStarting.delete(project.id), FIRST_SESSION_GUARD_MS)

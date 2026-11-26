@@ -1,8 +1,9 @@
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { MachineNotConnectedError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import {
+  modelConnectionsQueryKeys,
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
   useSetWorkspaceModelDefaultsMutation,
@@ -20,8 +21,10 @@ import {
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from '@lucide/solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { useQueryClient } from '@tanstack/solid-query'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { connectLocalMachine } from './machine-connection'
 import { createClientRequestId } from './request-id'
 import { providerModelNotice } from './lead-model-notices'
 import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
@@ -117,6 +120,23 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   // A load that failed because the Pi host is down (or no provider key is held) says so, with
   // Start or Add provider key, instead of a bare "Couldn't load model settings".
   const setup = useModelSetup(props.client, () => props.workspaceId)
+  // The models are read on the workspace's machine. Settings also opens from Dev view, Usage and
+  // Home, which never mount the Agent view that connects it, so a machine this app serves is
+  // connected here too; without it every read failed with "machine not connected" before any
+  // request, and Retry could only fail the same way.
+  const queryClient = useQueryClient()
+  const connectMachine = () =>
+    connectLocalMachine(props.client, props.workspaceId).then((connected) => {
+      // Reads that failed before the drivers were registered are never retried on their own.
+      if (connected)
+        void queryClient.invalidateQueries({
+          queryKey: modelConnectionsQueryKeys.all(props.workspaceId),
+        })
+    })
+  createEffect(
+    () => props.workspaceId,
+    () => void connectMachine()
+  )
   const [saved, setSaved] = createSignal<string>()
   const [failed, setFailed] = createSignal<{
     role: ApiModelRole
@@ -143,6 +163,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const refresh = () => {
     setSaved(undefined)
     setFailed(undefined)
+    void connectMachine()
     markWorkspaceLeadChanged(props.workspaceId)
     void connections.refetch()
     void defaults.refetch()
@@ -348,7 +369,11 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     if (loadFailed())
       return {
         tone: 'warn',
-        text: 'Couldn’t load model settings.',
+        text:
+          connections.error instanceof MachineNotConnectedError ||
+          defaults.error instanceof MachineNotConnectedError
+            ? 'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.'
+            : 'Couldn’t load model settings.',
         action: { label: 'Retry', onClick: refresh },
       }
     const lost = failed()
