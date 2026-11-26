@@ -17,6 +17,7 @@ import {
   Plus,
   Send,
   Square,
+  type LucideIcon,
 } from '@lucide/solid'
 import {
   createEffect,
@@ -201,7 +202,7 @@ function PickerField(
 const iconOption = (
   value: string,
   label: string,
-  Icon: (props: { 'aria-hidden'?: 'true' }) => JSX.Element,
+  Icon: LucideIcon,
   swatch?: MenuSwatchTone
 ): PickerOption => ({ value, label, Icon: () => <Icon aria-hidden="true" />, swatch })
 
