@@ -4565,6 +4565,13 @@ or SSH:
 - `dev.machine.directRemove` forgets the machine and its keys here. The machine
   keeps listing the session until its owner revokes it, and nobody holds the
   keys it would accept.
+- `dev.machine.directUse` with an `id` runs this app's agent turns on that
+  machine instead of its own Pi host (`local-agent/direct-host.ts`); with no
+  `id` they run here again. One machine at most is chosen, a revoked one never
+  is, and the summary marks it `runsAgents`. The conversation stays in this
+  machine's store: each prompt is opened here and sealed again under that
+  machine's content key, from the wraps its listener hands this session, and
+  each answer is opened from that key and kept under this machine's own.
 
 #### Approved roots
 

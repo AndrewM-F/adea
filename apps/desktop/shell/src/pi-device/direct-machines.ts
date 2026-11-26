@@ -9,13 +9,16 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { hostname } from 'node:os'
+import { join } from 'node:path'
 
 import type {
   DirectMachine,
   DirectMachineState,
 } from '../../../../../packages/types/src/dev-runtime'
 import { parseDirectPairInvite } from '../../../../../packages/types/src/direct-pair'
+import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
+import { deriveDirectMachinesKey, loadPiDeviceSeed } from './identity'
 import {
   DirectPairError,
   DirectPairSessionRevokedError,
@@ -23,6 +26,15 @@ import {
   pairDirectMachine,
   type DirectMachineRecord,
 } from './direct-client'
+
+/**
+ * Where new turns run: this machine's own host only when the person chose it (or never chose a
+ * machine); a chosen machine that is revoked, or a store that cannot be read, is unavailable.
+ */
+export type DirectChoice =
+  | Readonly<{ kind: 'local' }>
+  | Readonly<{ kind: 'direct'; id: string }>
+  | Readonly<{ kind: 'unavailable' }>
 
 export type DirectMachineErrorCode =
   | 'invite_invalid'
@@ -53,6 +65,8 @@ type Stored = Readonly<{
   sessionCode: string
   state: DirectMachineState
   checkedAt?: string
+  /** This app runs its agent turns on this machine instead of its own Pi host. */
+  runsAgents?: boolean
   record: DirectMachineRecord
 }>
 
@@ -122,6 +136,7 @@ function summary(stored: Stored): DirectMachine {
     pairedAt: stored.pairedAt,
     state: stored.state,
     ...(stored.checkedAt ? { checkedAt: stored.checkedAt } : {}),
+    ...(stored.runsAgents ? { runsAgents: true } : {}),
   }
 }
 
@@ -187,22 +202,27 @@ export function createDirectMachines(options: {
     return next
   }
 
+  // The file changes only here, so what was read or written last is what is on disk.
+  let cache: Stored[] | undefined
   const read = (): Stored[] => {
-    if (!existsSync(options.path)) return []
+    if (cache) return cache
+    if (!existsSync(options.path)) return (cache = [])
     const value = open(options.key(), readFileSync(options.path, 'utf8'))
     if (!Array.isArray(value))
       throw new DirectMachineError('store_corrupt', 'the paired machines file cannot be read')
-    return value as Stored[]
+    return (cache = value as Stored[])
   }
   const write = (machines: readonly Stored[]) => {
+    cache = undefined
     if (machines.length === 0) {
       rmSync(options.path, { force: true })
-      return
+    } else {
+      writeFileDurably(options.path, seal(options.key(), machines), {
+        mode: 0o600,
+        directoryMode: 0o700,
+      })
     }
-    writeFileDurably(options.path, seal(options.key(), machines), {
-      mode: 0o600,
-      directoryMode: 0o700,
-    })
+    cache = [...machines]
   }
 
   return {
@@ -294,6 +314,71 @@ export function createDirectMachines(options: {
       })
     },
 
+    /**
+     * Where this app runs new agent turns. A machine the person chose that has since revoked this
+     * session, or a store that cannot be read, is unavailable: never a silent switch to this
+     * machine's own host, which only an explicit choice (or never choosing) selects.
+     */
+    chosen(): DirectChoice {
+      let machines: Stored[]
+      try {
+        machines = read()
+      } catch {
+        return { kind: 'unavailable' }
+      }
+      const picked = machines.find((machine) => machine.runsAgents)
+      if (!picked) return { kind: 'local' }
+      return picked.state === 'revoked'
+        ? { kind: 'unavailable' }
+        : { kind: 'direct', id: picked.id }
+    },
+
+    /** Whether turns may still run on this machine: it is listed and has not revoked us. */
+    usable(id: string): boolean {
+      try {
+        const machine = read().find((entry) => entry.id === id)
+        return machine !== undefined && machine.state !== 'revoked'
+      } catch {
+        return false
+      }
+    },
+
+    /** Runs agent turns on this machine (`undefined`: on this app's own Pi host again). */
+    use(id: string | undefined): Promise<DirectMachine[]> {
+      return serial(async () => {
+        const machines = read()
+        if (id !== undefined) {
+          const target = find(machines, id)
+          if (target.state === 'revoked')
+            throw new DirectMachineError('refused', 'that machine revoked this session')
+        }
+        const next = machines.map((machine): Stored => {
+          const { runsAgents: _runsAgents, ...rest } = machine
+          return machine.id === id ? { ...rest, runsAgents: true } : rest
+        })
+        write(next)
+        return next.map(summary)
+      })
+    },
+
+    /**
+     * The sealed session to a paired machine, for running turns there. A newer keyring revision it
+     * sees is kept, so an older one is never trusted again.
+     */
+    async session(id: string) {
+      const current = find(read(), id)
+      return openSession(current.record, {
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        onRevision: (revision) =>
+          void serial(async () => {
+            const machines = read()
+            const latest = machines.find((machine) => machine.id === id)
+            if (!latest || latest.record.revision >= revision) return
+            write(replace(machines, { ...latest, record: { ...latest.record, revision } }))
+          }).catch(() => undefined),
+      })
+    },
+
     /** Forgets the machine and its session keys. */
     remove(id: string): Promise<DirectMachine> {
       return serial(async () => {
@@ -304,4 +389,12 @@ export function createDirectMachines(options: {
       })
     },
   }
+}
+
+/** This app's paired machines: sealed under the device seed in the OS credential store. */
+export function createDeviceDirectMachines(dataDir: string, credentialStore: VaultKeyStore) {
+  return createDirectMachines({
+    path: join(dataDir, 'pi-device', 'direct-machines.json'),
+    key: () => deriveDirectMachinesKey(loadPiDeviceSeed(credentialStore)),
+  })
 }

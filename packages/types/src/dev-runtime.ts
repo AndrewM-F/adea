@@ -1788,6 +1788,8 @@ export type DirectMachine = Readonly<{
   pairedAt: string
   state: DirectMachineState
   checkedAt?: string
+  /** This app runs its agent turns on this machine instead of its own Pi host. */
+  runsAgents?: boolean
 }>
 
 export type DevRuntimePage<T> = Readonly<{
@@ -4812,7 +4814,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'name', 'addresses', 'machineCode', 'sessionCode', 'pairedAt', 'state'],
-      ['checkedAt'],
+      ['checkedAt', 'runsAgents'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 64)
@@ -4828,6 +4830,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (!['paired', 'reachable', 'unreachable', 'revoked'].includes(item.state as string))
       fail(`${path}.state`, 'expected a direct machine state')
     if (item.checkedAt !== undefined) stringValue(item.checkedAt, `${path}.checkedAt`, 1, 64)
+    if (item.runsAgents !== undefined && item.runsAgents !== true)
+      fail(`${path}.runsAgents`, 'expected true when present')
     return value
   }
   if (name === 'HostKeyOffer') {
@@ -5636,6 +5640,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.directPair': (value) => decodeDirectMachine(value),
   'dev.machine.directCheck': (value) => decodeDirectMachine(value),
   'dev.machine.directRemove': (value) => decodeDirectMachine(value),
+  'dev.machine.directUse': (value) => decodeDevRuntimePage(decodeDirectMachine, value),
   'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),

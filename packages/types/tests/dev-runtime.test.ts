@@ -141,8 +141,9 @@ describe('Dev Runtime operation registry', () => {
     // Send to chat adds dev.browser.capture: a fitted screenshot with its bytes.
     // Cookie import adds dev.browser.cookieSourceDomains: a source's domains, counts only.
     // Direct pairing adds dev.machine.directList, directPair, directCheck and directRemove.
+    // Running turns on a directly paired machine adds dev.machine.directUse.
     // SSH password and passphrase prompts add dev.machine.askpassList and askpassAnswer.
-    expect(devOperations).toHaveLength(296)
+    expect(devOperations).toHaveLength(297)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

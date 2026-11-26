@@ -1296,6 +1296,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.machine.directUse': {
+    body: '{ id?: string(1..64) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'Page<DirectMachine>',
+    resource: null,
+    stream: null,
+  },
   'dev.machine.fileList': {
     body: '{ rootId: string; path?: string(0..4096) }',
     capabilities: ['dev.machine.read'],

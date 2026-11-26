@@ -125,6 +125,7 @@ import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { installShellExit, stopDesktopOwnedProcesses } from '../shell-exit'
 import { createDeviceLocalAgent } from '../local-agent'
+import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
@@ -630,11 +631,15 @@ const piHostControl = {
 }
 /** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
 const PI_HOST_BOOT_FALLBACK_MS = 15_000
+// Machines paired directly (`adea serve --listen`): one store, shared by Settings › Machines and
+// the local agent, which runs turns on the one the person chose.
+const directMachines = createDeviceDirectMachines(DATA_DIR, credentialStore)
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
   host: () => piDevice.localHost(),
   hostControl: piHostControl,
+  direct: directMachines,
   boundProjects: () => {
     const projects = host?.projectSession?.workspaceDeletionProjects() ?? []
     for (const project of projects) identity.assertCommandScope(project.scope)
@@ -932,6 +937,7 @@ function composeHost(scope = identity.currentScope()): {
         gateway: registered.gateway,
         dataDir: DATA_DIR,
         credentialStore,
+        directMachines,
         scope,
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),

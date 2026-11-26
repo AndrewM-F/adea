@@ -85,6 +85,7 @@ test('tailnet machines are suggested by short name and added under it', async ()
 test('a pairing line pairs instead of connecting, and directly paired machines list with a mark', async () => {
   const paired: Array<[string, string]> = []
   const checked: string[] = []
+  const used: Array<string | undefined> = []
   const container = document.createElement('div')
   document.body.append(container)
   const dispose = render(
@@ -119,6 +120,7 @@ test('a pairing line pairs instead of connecting, and directly paired machines l
         onPair={(invite, name) => paired.push([invite, name])}
         onCheckDirect={(id) => checked.push(id)}
         onRemoveDirect={noop}
+        onUseDirect={(id) => used.push(id)}
       />
     ),
     container
@@ -132,6 +134,10 @@ test('a pairing line pairs instead of connecting, and directly paired machines l
     .find((button) => button.textContent === 'Check')!
     .click()
   expect(checked).toEqual(['direct-1'])
+  buttons()
+    .find((button) => button.textContent === 'Run agents here')!
+    .click()
+  expect(used).toEqual(['direct-1'])
 
   buttons()
     .find((button) => button.textContent === 'Add machine')!

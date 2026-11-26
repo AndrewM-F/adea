@@ -179,8 +179,11 @@ machines").
   again, when they work again.
 - Routes (`pi-device/direct-listener.ts`): `POST /v1/pair/hello`, `/v1/pair/share` and
   `/v1/pair/confirm` while a code is live; `GET /v1/relay/keyring`, the signed keyring (public keys
-  only); and `POST /v1/relay/envelopes`, forwarded unchanged to the loopback Pi host, with the relay
-  client's size and time limits. Anything else is 404, a request carrying an `Origin` header (a
+  only); `GET /v1/relay/content-keys/<session key id>`, that session's workspace content key wraps
+  (`pi-device/direct-content-keys.ts`: sealed to the session and signed by the machine's primary key,
+  an empty list for a key the keyring does not list as approved, and a new version after each
+  revocation that the revoked key never receives); and `POST /v1/relay/envelopes`, forwarded
+  unchanged to the loopback Pi host, with the relay client's size and time limits. Anything else is 404, a request carrying an `Origin` header (a
   web page) is 403, and a `Host` other than an advertised address is 421, so DNS rebinding cannot
   reach the routes. Pairing bodies are capped at 4 KiB and envelopes at the relay limit; every body
   must finish within 10 seconds with no gap over 2 seconds. An envelope body must also keep up

@@ -210,6 +210,8 @@ export function MachinesPane(props: {
   onPair?: (invite: string, name: string) => void
   onCheckDirect?: (id: string) => void
   onRemoveDirect?: (id: string) => void
+  /** Runs agent turns on this paired machine; `undefined` runs them on this Mac again. */
+  onUseDirect?: (id: string | undefined) => void
   /** Questions ssh is waiting on while it dials a machine. */
   prompts?: readonly AskpassPrompt[]
   /** Answers one, or cancels it with `undefined`. */
@@ -632,6 +634,20 @@ export function MachinesPane(props: {
                   description={machine.addresses[0]}
                   trailing={
                     <span class="flex items-center gap-1">
+                      <Show when={props.onUseDirect && machine.state !== 'revoked'}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={props.busy}
+                          aria-pressed={machine.runsAgents ? 'true' : 'false'}
+                          onClick={() =>
+                            props.onUseDirect?.(machine.runsAgents ? undefined : machine.id)
+                          }
+                        >
+                          {machine.runsAgents ? 'Run locally' : 'Run agents here'}
+                        </Button>
+                      </Show>
                       <Show when={machine.state !== 'revoked'}>
                         <Button
                           type="button"
@@ -661,6 +677,9 @@ export function MachinesPane(props: {
                       label={DIRECT_LABEL[machine.state]}
                       tone={DIRECT_TONE[machine.state]}
                     />
+                    <Show when={machine.runsAgents && machine.state !== 'revoked'}>
+                      <StatusChip label="Runs agents" tone="info" />
+                    </Show>
                   </span>
                 </ListRowControl>
               </li>

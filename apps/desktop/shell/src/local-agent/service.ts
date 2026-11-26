@@ -26,6 +26,7 @@ import type {
   SealedMessageBody,
   WorkspaceSearchResult,
 } from '../../../../../packages/types/src/index'
+import type { DirectChoice } from '../pi-device/direct-machines'
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import {
   handlePiDeviceCredentialRequest,
@@ -56,6 +57,7 @@ import {
   LocalStoreConflict,
   type LocalAgentStore,
   type StoredChannel,
+  type StoredLeadTurn,
   type StoredMessage,
 } from './store'
 
@@ -92,11 +94,24 @@ export type LocalAgentOptions = Readonly<{
   keyHost?: () => PiDeviceLocalHost | undefined
   /** The host's manager: why the host is not serving, and Settings › Providers' Start. */
   keyHostControl?: PiHostControl
+  /**
+   * A machine paired directly (`adea serve --listen`) chosen to run this machine's turns instead
+   * of its own host. Its prompts and answers are sealed under that machine's content key.
+   */
+  direct?: DirectLeadHost
   boundProjects?: () => readonly Project[]
   authorizeProjects?: LocalProjectAuthorization
   authorizeProjectConversations?: ProjectConversationAuthorization
   now?: () => Date
   fetchImpl?: typeof fetch
+}>
+
+/** The directly paired machine that runs turns, when one is chosen (local-agent/direct-host.ts). */
+export type DirectLeadHost = Readonly<{
+  /** The person's choice for new turns. */
+  chosen: () => DirectChoice
+  /** Opens that machine's session; it carries the machine's content. A revoked one is refused. */
+  open: (id: string) => Promise<LocalHostSession>
 }>
 
 // The methods the webview may call by name (packages/api-client local-agent.ts). Anything else,
@@ -315,8 +330,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     },
   }
 
-  /** The host's own content, bound to the workspace it serves (the same as ours until paired). */
-  const hostContent = (workspaceId: string) => ({
+  /** The content a host session seals and opens under: a direct machine's own, else derived. */
+  const contentOf = (host: Pick<LocalHostSession, 'workspaceId' | 'content'>) =>
+    // A directly paired machine's content key is its own; only its wraps open it here.
+    host.content ?? derivedHostContent(host.workspaceId)
+  const derivedHostContent = (workspaceId: string) => ({
     async sealField(messageId: string, field: string, plaintext: string): Promise<ContentSeal> {
       return sealContent(
         await contentKey(workspaceId, CKV),
@@ -334,28 +352,70 @@ export function createLocalAgent(options: LocalAgentOptions) {
   })
 
   // ---- the host -------------------------------------------------------------------------------
-  let opened: { key: string; session: Promise<LocalHostSession> } | undefined
-  async function session(): Promise<LocalHostSession> {
-    const host = options.host()
-    if (!host || !host.ready()) throw new Refusal(503, 'local_agent_unavailable')
-    const key = `${host.hostOrigin}\u0000${host.pairing.controlPlaneWorkspaceId}`
-    if (!opened || opened.key !== key) {
-      const next = openLocalHostSession(host, {
-        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-        ...(options.now ? { now: options.now } : {}),
-        content: hostContent(host.pairing.controlPlaneWorkspaceId),
-      })
-      opened = { key, session: next }
-      next.catch(() => {
-        if (opened?.session === next) opened = undefined
+  // A turn runs on the host it was admitted to (`StoredLeadTurn.host`): changing the choice moves
+  // only new turns, and a turn whose machine is gone fails instead of moving to another one.
+  const sessions = new Map<string, Promise<LocalHostSession>>()
+
+  /** The machine new turns go to: its id, null for this machine's own host. */
+  function destination(): string | null {
+    const choice: DirectChoice = options.direct?.chosen() ?? { kind: 'local' }
+    if (choice.kind === 'unavailable') throw new Refusal(503, 'local_agent_unavailable')
+    return choice.kind === 'direct' ? choice.id : null
+  }
+
+  /** The session to one host: a directly paired machine by id, or (null) this machine's own. */
+  async function sessionAt(direct: string | null): Promise<LocalHostSession> {
+    const host = direct === null ? options.host() : undefined
+    if (direct === null && (!host || !host.ready()))
+      throw new Refusal(503, 'local_agent_unavailable')
+    if (direct !== null && !options.direct) throw new Refusal(503, 'local_agent_unavailable')
+    const key =
+      direct !== null
+        ? `direct\u0000${direct}`
+        : `local\u0000${host!.hostOrigin}\u0000${host!.pairing.controlPlaneWorkspaceId}`
+    let next = sessions.get(key)
+    if (!next) {
+      // This machine's host that moved (a restart on another port, a new pairing) is a new session.
+      if (direct === null)
+        for (const stale of sessions.keys())
+          if (stale.startsWith('local\u0000')) sessions.delete(stale)
+      const workspaceId = host?.pairing.controlPlaneWorkspaceId
+      next =
+        direct !== null
+          ? options.direct!.open(direct)
+          : openLocalHostSession(host!, {
+              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+              ...(options.now ? { now: options.now } : {}),
+              content: derivedHostContent(workspaceId!),
+            })
+      sessions.set(key, next)
+      const opening = next
+      opening.catch(() => {
+        if (sessions.get(key) === opening) sessions.delete(key)
       })
     }
     try {
-      return await opened.session
+      return await next
     } catch {
-      opened = undefined
       throw new Refusal(503, 'local_agent_unavailable')
     }
+  }
+
+  /** The host new work goes to, as the person chose it. */
+  const session = () => sessionAt(destination())
+
+  /** The host one turn was admitted to. */
+  const sessionOf = (turn: Pick<StoredLeadTurn, 'host'>) => sessionAt(turn.host ?? null)
+
+  /**
+   * Where a turn's sealed answers come from: the workspace they are bound to and the content that
+   * opens them. This machine's own host needs no session for that; a direct machine does.
+   */
+  async function answersOf(
+    turn: StoredLeadTurn
+  ): Promise<Pick<LocalHostSession, 'workspaceId' | 'content'> | undefined> {
+    if (turn.host) return sessionOf(turn).catch(() => undefined)
+    return { workspaceId: options.host()?.pairing.controlPlaneWorkspaceId ?? localWorkspace() }
   }
 
   // ---- projections ----------------------------------------------------------------------------
@@ -437,7 +497,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const message = store.message(turn.messageId)
     const channel = store.channel(turn.channelId)
     if (!message?.bodySealed || !channel) return refuse(404, 'not_found')
-    const host = await session()
+    const host = await sessionOf(turn)
     const admitted = Date.parse(turn.admittedAt)
     const expiresAt = new Date(admitted + INTENT_LIFETIME_MS)
     if (expiresAt.getTime() <= now().getTime()) return refuse(410, 'intent_expired')
@@ -447,7 +507,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const sealedPrompt =
       host.workspaceId === localWorkspace()
         ? { ckv, nonce, ciphertext }
-        : await hostContent(host.workspaceId).sealField(
+        : await contentOf(host).sealField(
             message.id,
             'prompt',
             await content.open(message.bodySealed)
@@ -489,17 +549,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
     field: SealedMessageBody['field'],
     seal: Readonly<{ ckv: number; nonce: string; ciphertext: string }>,
-    hostWorkspaceId: string,
+    source: Pick<LocalHostSession, 'workspaceId' | 'content'> | undefined,
     idempotencyKey: string
   ): Promise<string> {
     const existing = store.messageByKey(turn.channelId, idempotencyKey)
     if (existing) return existing.id
+    // The turn's own host is gone: its answer is withheld, never opened under another host's key.
+    if (!source) throw new Refusal(503, 'local_agent_unavailable')
     const promptId = turn.messageId
     let bodySealed: SealedMessageBody
-    if (hostWorkspaceId === localWorkspace())
-      bodySealed = { workspaceId: hostWorkspaceId, messageId: promptId, field, ...seal }
+    if (source.workspaceId === localWorkspace())
+      bodySealed = { workspaceId: source.workspaceId, messageId: promptId, field, ...seal }
     else {
-      const text = await hostContent(hostWorkspaceId).openField(promptId, field, seal)
+      const text = await contentOf(source).openField(promptId, field, seal)
       const sealed = await sealContent(
         await contentKey(localWorkspace(), CKV),
         { workspaceId: localWorkspace(), messageId: promptId, field },
@@ -534,7 +596,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   async function publishChildren(
     turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
     answers: readonly RelayLeadAnswer[],
-    hostWorkspaceId: string
+    source: Pick<LocalHostSession, 'workspaceId' | 'content'> | undefined
   ): Promise<number> {
     let published = 0
     for (const child of childPublicationsOf(answers)) {
@@ -544,13 +606,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         continue
       }
       if (child.seal)
-        await publishSealed(
-          turn,
-          `conclusion:${child.delegationId}`,
-          child.seal,
-          hostWorkspaceId,
-          key
-        )
+        await publishSealed(turn, `conclusion:${child.delegationId}`, child.seal, source, key)
       else
         appendAgentMessage(
           turn,
@@ -587,7 +643,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!undelivered) return
     try {
       await (
-        await turns()
+        await turnsOf(turn)
       ).publishChildren(
         turn.intentId,
         status as Parameters<ReturnType<typeof createRelayLeadTurn>['publishChildren']>[1]
@@ -604,7 +660,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const answers = (
       isRecord(body) && Array.isArray(body.answers) ? body.answers : []
     ) as RelayLeadAnswer[]
-    const host = options.host()
+    // A direct machine's answers are sealed under its own key: they open with its session only.
+    const source = await answersOf(turn)
     // A finished answer is published once; the sealed text is stored before the state says so.
     let publishing: Promise<string> | undefined
     const next = recordLeadStep(
@@ -619,13 +676,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         publish: (seal) => {
           const existing = store.messageByKey(turn.channelId, `answer:${intentId}`)
           if (existing) return existing.id
-          publishing = publishSealed(
-            turn,
-            'answer',
-            seal,
-            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace(),
-            `answer:${intentId}`
-          )
+          publishing = publishSealed(turn, 'answer', seal, source, `answer:${intentId}`)
           return `pending:${intentId}`
         },
       }
@@ -672,42 +723,40 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
       case 'child-publication':
         return {
-          published: await publishChildren(
-            turn,
-            answers,
-            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace()
-          ),
+          published: await publishChildren(turn, answers, source),
         }
       default:
         return { leadTurn: status }
     }
   }
 
-  /** The turn driver the client calls, run against this store and this machine's host. */
-  let turnDriver:
-    | { lead: LocalHostSession['lead']; turns: ReturnType<typeof createRelayLeadTurn> }
-    | undefined
-  async function turns() {
-    const host = await session()
-    if (turnDriver?.lead !== host.lead)
-      turnDriver = {
+  /** The turn driver the client calls for one host, run against this store. */
+  const turnDrivers = new WeakMap<
+    LocalHostSession['lead'],
+    ReturnType<typeof createRelayLeadTurn>
+  >()
+  /** The driver for the host a turn was admitted to; an unknown turn is the store's to refuse. */
+  async function turnsOf(turn: Pick<StoredLeadTurn, 'host'> | undefined) {
+    const host = await (turn ? sessionOf(turn) : session())
+    let driver = turnDrivers.get(host.lead)
+    if (!driver) {
+      driver = createRelayLeadTurn({
+        workspaceId: LOCAL_WORKSPACE,
         lead: host.lead,
-        turns: createRelayLeadTurn({
-          workspaceId: LOCAL_WORKSPACE,
-          lead: host.lead,
-          now,
-          request: async <T>(path: string, init: RequestInit): Promise<T> => {
-            const answer = await route({
-              method: init.method ?? 'GET',
-              path,
-              ...(typeof init.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {}),
-            })
-            if (!answer.handled || answer.status >= 400) throw new Error('LOCAL_TURN_RECORD_FAILED')
-            return answer.body as T
-          },
-        }),
-      }
-    return turnDriver.turns
+        now,
+        request: async <T>(path: string, init: RequestInit): Promise<T> => {
+          const answer = await route({
+            method: init.method ?? 'GET',
+            path,
+            ...(typeof init.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {}),
+          })
+          if (!answer.handled || answer.status >= 400) throw new Error('LOCAL_TURN_RECORD_FAILED')
+          return answer.body as T
+        },
+      })
+      turnDrivers.set(host.lead, driver)
+    }
+    return driver
   }
 
   // ---- routes ---------------------------------------------------------------------------------
@@ -1283,6 +1332,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
       return [400, { code: 'body_must_be_sealed' }]
     if (leadTurn && channel.kind !== 'direct_agent') return [400, { code: 'invalid_request' }]
+    // The turn is bound to the host chosen now; a machine chosen but unavailable takes no turn.
+    const choice: DirectChoice = (leadTurn ? options.direct?.chosen() : undefined) ?? {
+      kind: 'local',
+    }
+    if (choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
     const stamp = iso()
     const message = store.appendMessage({
       id: messageId,
@@ -1311,6 +1365,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         intentId: message.id,
         channelId: channel.id,
         messageId: message.id,
+        host: choice.kind === 'direct' ? choice.id : null,
         status,
         requested:
           isRecord(input.requestedModelSelections) || requestedFundingSource
@@ -1354,17 +1409,36 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return client
   }
 
+  /**
+   * The host an event call belongs to: the one its turn was admitted to, found by the turn's prompt
+   * message or, for an approval, by its dispatch. Undefined when no turn here names it.
+   */
+  function turnOfEvent(request: unknown): Promise<LocalHostSession> | undefined {
+    if (!isRecord(request)) return undefined
+    const turn =
+      typeof request.messageId === 'string'
+        ? store.leadTurnForMessage(request.messageId)
+        : typeof request.dispatchId === 'string'
+          ? store.leadTurnForDispatch(request.dispatchId)
+          : undefined
+    return turn ? sessionOf(turn) : undefined
+  }
+
   /** Calls one method of a machine driver by name, for the bridge. */
   async function invoke(area: 'turns' | 'events' | 'models', method: string, args: unknown[]) {
     if (area === 'turns') {
       // Nothing queues on this machine: a turn runs now or says why it cannot.
       if (method === 'queued') return false
       if (!TURN_METHODS.has(method)) throw new Refusal(400, 'invalid_request')
-      const driver = (await turns()) as unknown as Record<string, (...input: unknown[]) => unknown>
+      const [intentId, current] = args
+      const turn = typeof intentId === 'string' ? store.leadTurn(intentId) : undefined
+      const driver = (await turnsOf(turn)) as unknown as Record<
+        string,
+        (...input: unknown[]) => unknown
+      >
       if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
       // A child that finished joins the conversation before the lead's own answer where it can (the
       // answer is what makes the Agent view reload the timeline), and otherwise right after it.
-      const [intentId, current] = args
       const deliver = () =>
         typeof intentId === 'string' && isRecord(current)
           ? Promise.resolve(driver['publishChildren']!(intentId, current)).catch(() => undefined)
@@ -1381,7 +1455,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return result
     }
     if (area === 'events') {
-      const host = await session()
+      const host = await (turnOfEvent(args[0]) ?? session())
       if (
         ![
           'leadTurnEvents',
@@ -1414,8 +1488,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: route,
     content,
     invoke,
-    /** Whether this machine's agent can take a turn now: its host is up. */
-    available: () => Boolean(options.host()?.ready()),
+    /** Whether this machine's agent can take a turn now: its host is up, or a machine is chosen. */
+    available: () => {
+      const choice: DirectChoice = options.direct?.chosen() ?? { kind: 'local' }
+      if (choice.kind === 'local') return Boolean(options.host()?.ready())
+      return choice.kind === 'direct'
+    },
     localWorkspaceId: localWorkspace,
   }
 }

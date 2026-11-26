@@ -26,7 +26,7 @@ export const CONTENT_KEY_ROTATION_MS = 30 * 24 * 60 * 60_000
 /** Versions the relay keeps for each recipient, so a new session can read recent history. */
 const KEPT_VERSIONS = 8
 
-type ContentKeyState = Readonly<{
+export type ContentKeyState = Readonly<{
   ckv: number
   rotatedAt: string
   /** Revoked keys the current version already excludes. */
@@ -61,34 +61,23 @@ export function primaryContentKey(
 }
 
 /**
- * Wraps every content key version a recipient has not received yet, rotating first when a key was
- * revoked or the current version is 30 days old, and publishes the new wraps through Adea. The
- * state is saved only after Adea kept them, so a failed publication is retried in full, and
- * `onRotated` hears of a new version only then.
+ * The content key state for this keyring: a new version when a key was newly revoked or the
+ * current version is 30 days old, else the stored one. Nothing is written here.
  *
  * Versions are derived from the seed, so restarting the counter would hand out again a version a
  * revoked key already holds. When the state file is missing or damaged and the keyring already
- * revoked a key, this device therefore refuses to publish (`refused`) instead of starting over at
- * version 1. With no revocation every holder of an earlier version is still approved, so starting
- * over leaks nothing.
+ * revoked a key, the answer is `refused` instead of starting over at version 1. With no revocation
+ * every holder of an earlier version is still approved, so starting over leaks nothing.
  */
-export async function publishContentKeyWraps(
-  input: Readonly<{
-    cloudOrigin: string
-    workspaceId: string
-    headers: Record<string, string>
-    identity: Pick<PiDeviceIdentity, 'contentKeySeed'>
-    keyring: AuthorizedSenderKeyring
-    primary: RelaySigningKeyPair
-    statePath: string
-    now?: () => Date
-    fetchImpl?: typeof fetch
-    onRotated?: (rotation: ContentKeyRotation) => void | Promise<void>
-  }>
-): Promise<ContentKeyPublication> {
-  const now = input.now?.() ?? new Date()
-  const read = readState(input.statePath)
-  const revoked = input.keyring.entries
+export function advanceContentKeyState(
+  statePath: string,
+  keyring: AuthorizedSenderKeyring,
+  now: Date
+):
+  | Readonly<{ state: ContentKeyState; stored: ContentKeyState | undefined; rotate: boolean }>
+  | 'refused' {
+  const read = readState(statePath)
+  const revoked = keyring.entries
     .filter((entry) => entry.revokedAt !== undefined)
     .map((entry) => entry.senderKeyId)
   if (typeof read === 'string' && revoked.length > 0) {
@@ -108,9 +97,48 @@ export async function publishContentKeyWraps(
         wrapped: stored?.wrapped ?? {},
       }
     : stored
+  return { state, stored, rotate }
+}
+
+/** The versions a recipient is given: the newest, and the ones before it that are still kept. */
+export function keptContentKeyVersions(ckv: number): number[] {
   const versions: number[] = []
-  for (let ckv = Math.max(1, state.ckv - KEPT_VERSIONS + 1); ckv <= state.ckv; ckv += 1)
-    versions.push(ckv)
+  for (let version = Math.max(1, ckv - KEPT_VERSIONS + 1); version <= ckv; version += 1)
+    versions.push(version)
+  return versions
+}
+
+/** Saves the content key state; it holds versions and key ids, no secret. */
+export function saveContentKeyState(path: string, state: ContentKeyState): void {
+  writeState(path, state)
+}
+
+/**
+ * Wraps every content key version a recipient has not received yet, rotating first when a key was
+ * revoked or the current version is 30 days old, and publishes the new wraps through Adea. The
+ * state is saved only after Adea kept them, so a failed publication is retried in full, and
+ * `onRotated` hears of a new version only then. A lost state after a revocation is `refused`
+ * (`advanceContentKeyState`).
+ */
+export async function publishContentKeyWraps(
+  input: Readonly<{
+    cloudOrigin: string
+    workspaceId: string
+    headers: Record<string, string>
+    identity: Pick<PiDeviceIdentity, 'contentKeySeed'>
+    keyring: AuthorizedSenderKeyring
+    primary: RelaySigningKeyPair
+    statePath: string
+    now?: () => Date
+    fetchImpl?: typeof fetch
+    onRotated?: (rotation: ContentKeyRotation) => void | Promise<void>
+  }>
+): Promise<ContentKeyPublication> {
+  const now = input.now?.() ?? new Date()
+  const advanced = advanceContentKeyState(input.statePath, input.keyring, now)
+  if (advanced === 'refused') return 'refused'
+  const { state, stored, rotate } = advanced
+  const versions = keptContentKeyVersions(state.ckv)
   const wraps = []
   const wrapped: Record<string, readonly number[]> = {}
   for (const recipient of contentKeyRecipients(input.keyring)) {
