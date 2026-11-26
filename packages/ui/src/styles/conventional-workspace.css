@@ -145,13 +145,17 @@
 }
 
 /* A view or pane kept mounted behind the one showing. `content-visibility: hidden`
- * skips it as `display: none` would (nothing in it is painted, hit, focused or
- * exposed), but keeps its computed styles and layout, so showing it again restyles
- * a few elements instead of every row in it. The clip hides the box itself. Each
- * kept element below is taken out of flow at the size it shows at, so showing it
- * again needs no new layout either. */
+ * skips it as `display: none` would (nothing in it is painted, hit or focused), but
+ * keeps its computed styles and layout, so showing it again restyles a few elements
+ * instead of every row in it. The clip hides the box itself. `visibility: hidden`
+ * takes it out of the accessibility tree: WebKit can still expose, and report visible,
+ * a control under a `content-visibility: auto` transcript message inside the skipped
+ * pane, so a kept chat pane's task chip stayed in the tree beside the board. Each kept
+ * element below is taken out of flow at the size it shows at, so showing it again
+ * needs no new layout either. */
 [data-kept-hidden] {
   content-visibility: hidden;
+  visibility: hidden;
   clip-path: inset(50%);
 }
 
