@@ -352,6 +352,61 @@ A32. These need a packaged build (true OS keychain, a11y in rendered Agent view,
 faults in the device pi-host, a pi-host upgrade, multi-client reconnect) or a deployed candidate
 (migration report over real data, workflows after the removals).
 
+## Packaged-candidate run, 2026-11-25
+
+The first in-app run against a packaged build, on the owner's Mac
+([adea#11](https://gitlab.com/adea-ai/ade/adea/-/work_items/11)). It certifies nothing and changes
+no disposition: the build was an unsigned scratch bundle, not a signed daily, so every step below
+still has to pass on the newest daily. It records what the packaged app does today and which defect
+each failing id now waits on. The manifest is unchanged: a scratch build is not candidate
+evidence, so no receipt, status or disposition moves.
+
+- **Build:** adea `main` at `ac73452e9a19d42f6d12a0256890da53867ccec3`, Adea 0.143.0,
+  `Adea-dev.app` with the scratch identifier `dev.adea.desktop.livecert` (not installed). pi-host
+  `workspace-v9.6.1`, digest matching `pi-host-pin.json`.
+- **Isolation:** `ADEA_PROFILE=livecert`, its own `ADEA_DATA_DIR`, `ADEA_SHELL_PORT=4791`, a
+  dedicated Postgres, and `CONTROL_PLANE_ORIGIN` on a dead loopback port. Provider OpenCode Go
+  (`mimo-v2.6-flash`) on the owner's own key; total spend $0.005171.
+- **Driver:** headless Chrome against the app's own loopback origin with the injected bridge (the
+  installed-app acceptance lane). The native window rendered black for the whole run
+  ([adea#14](https://gitlab.com/adea-ai/ade/adea/-/work_items/14)), so nothing below was seen in
+  the native webview.
+- **Evidence:** the run's `results.md`, `logs/` and `evidence/` on the owner's Mac
+  (`/private/tmp/adea-live-cert-2026-11-25/`). None of it is committed here.
+
+### Live-run steps
+
+| Step             | Result                 | What the run showed                                                                                                                                                                                                                                                  |
+| ---------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lead-turn`      | passed (scratch build) | Blocked before a key (`funding_blocked`, no provider contact); after the key, a lead turn completed once on the resolved model and funding, and a double Start made one execution. After revoke the next turn read "Setup blocked · Nothing ran" with no substitute. |
+| `child-session`  | passed (scratch build) | One lead ran one real child (researcher); its result was published once (one terminal receipt, one `delegation.completed`), and budgets settled. Only one child ran, not two.                                                                                        |
+| `child-cancel`   | failed                 | There is no cancel control while a child runs. Lead "Request cancellation" stayed at "Cancelling" two of two times; the execution stayed `running` past its deadline with its $5 reservation open (adea#4, control-plane#16).                                        |
+| `cap-and-alert`  | failed                 | With a $0.0055 cap and $0.005 alert, prepare failed closed (`RUNTIME_UNAVAILABLE`, nothing ran, $0 spent), but the UI stayed on "Preparing" with no cap copy, and no alert was ever raised (adea#10).                                                                |
+| `relay-approval` | not run                | No second device.                                                                                                                                                                                                                                                    |
+
+By id: REQ-133, A39 and the refusal half of A40 behaved as specified on the scratch build. A08, A15
+and A26 saw one child only; A33's management call was not exercised. REQ-132, A17 and A18 wait on a
+child and lead cancel that terminates; REQ-118, REQ-119, REQ-150, REQ-151, A26 and A40 wait on the
+cap and alert reaching the UI.
+
+### Packaged ids
+
+| Id                          | Result                 | What the run showed                                                                                                                                                                                      |
+| --------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REQ-059`                   | passed (scratch build) | The key went only to the app's loopback route, no response echoed it, and revoking it failed closed. The profile's keychain services are `com.adea.desktop*.livecert`. A signed build is still needed.   |
+| `A12`                       | failed                 | "Open in Dev" on a completed turn shows "This session could not be read right now." (adea#5).                                                                                                            |
+| `A16`                       | partial                | A pi-host SIGKILL mid-turn restarted it in 1.7 s and typed the turn "Unknown" with nothing resent, but the execution stayed `running` with an open $5 reservation (adea#30, control-plane#14).           |
+| `REQ-135`, `REQ-136`, `A25` | partial                | axe-core (WCAG 2.0/2.1 A and AA, 2.2 AA) found 0 violations on six surfaces through the loopback origin. Keyboard, screen reader, zoom and reduced motion were not run, and the native window was black. |
+| `A32`                       | partial                | Direct lead, BYO revoke, crash recovery, duplicate submit and the Plugins › Skills lifecycle worked; lead cancel and Open in Dev did not.                                                                |
+
+Not run: REQ-134, REQ-153, REQ-174, A03, A19, A20, A22, A24, A29 (they need a second client, a
+restart with a pending approval, a signed-in native subscription, a deployment or a pi-host
+upgrade).
+
+The run also found that a fresh clone fails `shell:build` on `packages/workspace-nav` (TS2322 in
+`nav-row-menu.tsx`), and that the isolated profile read the real install's harness sign-ins and the
+shell contacted hosts at startup ([adea#30](https://gitlab.com/adea-ai/ade/adea/-/work_items/30)).
+
 ## Superseded (3)
 
 | Id        | Replaced by                                                                                                                                                                                                                                                  | Why                                                                                                    |
