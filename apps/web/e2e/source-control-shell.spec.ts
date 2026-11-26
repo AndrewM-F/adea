@@ -204,7 +204,12 @@ test('source control sidebar resizes from its edge like every other view', async
 })
 
 for (const hostPlatform of ['web', 'desktop'] as const) {
-  for (const rememberedWidth of [240, 272, 448]) {
+  // Legacy 240px preferences clamp to the shared 243px floor; in-range widths are restored.
+  for (const [rememberedWidth, appliedWidth] of [
+    [240, 243],
+    [272, 272],
+    [448, 448],
+  ] as const) {
     test(`source control selector and search stay reachable on ${hostPlatform} at remembered ${rememberedWidth}px`, async ({
       page,
     }) => {
@@ -238,7 +243,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
               getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
             )
         )
-        .toBe(`${rememberedWidth}px`)
+        .toBe(`${appliedWidth}px`)
       const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
       await rail.getByRole('button', { name: 'App Library', exact: true }).click()
       await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
@@ -262,7 +267,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
               getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
             )
         )
-        .toBe(`${rememberedWidth}px`)
+        .toBe(`${appliedWidth}px`)
       for (const fontSize of ['100%', '200%']) {
         await page.evaluate((size) => {
           document.documentElement.style.fontSize = size
@@ -274,7 +279,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
             await expect(sidebar).toHaveClass(/dev-sidebar--open/)
             await expect
               .poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width))
-              .toBe(rememberedWidth)
+              .toBe(appliedWidth)
           } else await expect(sidebar).not.toHaveClass(/dev-sidebar--open/)
           await page.evaluate(() => {
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -318,7 +323,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
                   )
                 }),
               {
-                message: `Resting SCM selector, ${rememberedWidth}px, ${fontSize}, sidebar ${open}`,
+                message: `Resting SCM selector, ${rememberedWidth}px stored / ${appliedWidth}px applied, ${fontSize}, sidebar ${open}`,
               }
             )
             .toBe(true)

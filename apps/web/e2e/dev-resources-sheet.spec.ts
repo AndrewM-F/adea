@@ -231,7 +231,7 @@ test.describe('machine-wide janitor', () => {
     await expect(modules).toContainText(/last used .* ago/)
     await expect(modules).toContainText('2.00 GB')
     await expect(stale.locator('.dev-resources__check-row', { hasText: 'dist' })).toContainText(
-      '5 MB'
+      '5.0 MB'
     )
     await expect(region.getByText('Select items to move to the Trash.')).toBeVisible()
   })
