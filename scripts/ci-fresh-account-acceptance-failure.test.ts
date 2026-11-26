@@ -208,6 +208,8 @@ process.on('exit', () => writeFileSync(resolve(root, 'fixture-finished.txt'), 'f
         ? `const line = 'the fixture failed with the secret ${password}\\n'
 writeFileSync(resolve(root, 'fixture-output.txt'), line)
 process.stderr.write(line)
+process.stderr.write('FRESH_SCHEMA_FAILURE_PHASE verify-migrations\\n')
+process.stderr.write('FRESH_SCHEMA_FAILURE_PHASE unexpected-${password}\\n')
 process.exit(1)`
         : `console.log(
   'FRESH_SCHEMA_ACCEPTANCE ' +
@@ -455,6 +457,9 @@ describe('the acceptance lane fails closed', () => {
       expect(printedReceipt(run)).toBeNull()
       expect(run.stdout).not.toContain('"status":"passed"')
       expect(run.stderr).toContain('fresh-schema fixture failed')
+      expect(run.stderr).toContain('fresh-schema fixture phase: verify-migrations')
+      expect(run.stderr).not.toContain('unexpected-')
+      expect(run.stderr).not.toContain(password)
       expectOwnedInstanceRemoved(fake)
     })
   }, 30_000)
