@@ -1,0 +1,98 @@
+// dev.machine.direct*: machines paired directly with `adea serve --listen` and a one-time code.
+//
+// The shell holds each session's keys (pi-device/direct-machines.ts); the window sends the invite
+// line the person pasted and gets back summaries, never a key or a code.
+import type {
+  DevCommand,
+  DevError,
+  DevOperation,
+  Scope,
+} from '../../../../../../packages/types/src/dev-runtime'
+import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  DirectMachineError,
+  type DirectMachineErrorCode,
+  type DirectMachines,
+} from '../../pi-device/direct-machines'
+import type { ChannelAuthority } from '../channel/authority'
+
+const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
+  invite_invalid: 'invalid_state',
+  name_invalid: 'invalid_state',
+  name_taken: 'name_collision',
+  unknown_machine: 'not_found',
+  unreachable: 'remote_unavailable',
+  wrong_code: 'permission_denied',
+  refused: 'permission_denied',
+  store_corrupt: 'corrupt_state',
+}
+
+function devError(code: DevError['code'], message: string, retryable = false): DevError {
+  return { code, retryable, message }
+}
+
+function toDevError(error: unknown): unknown {
+  if (error instanceof DirectMachineError)
+    return devError(ERROR_CODE[error.code], error.message, error.code === 'unreachable')
+  return error
+}
+
+function sameScope(left: Scope, right: Scope): boolean {
+  return (
+    left.accountId === right.accountId &&
+    left.workspaceId === right.workspaceId &&
+    left.runtimeNodeId === right.runtimeNodeId
+  )
+}
+
+export function registerDirectMachinesRuntime(input: {
+  authority: Pick<ChannelAuthority, 'registerCommandProvider'>
+  scope: Scope
+  direct: DirectMachines
+  now?: () => number
+}): readonly DevOperation[] {
+  const now = input.now ?? Date.now
+  const requireScope = (command: DevCommand) => {
+    if (!sameScope(command.scope, input.scope))
+      throw devError('channel_unauthorized', 'machines are not authorized for this scope')
+  }
+  const guarded = async <T>(run: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error) {
+      throw toDevError(error)
+    }
+  }
+
+  const handlers: Partial<Record<DevOperation, (command: DevCommand) => Promise<unknown>>> = {
+    'dev.machine.directList': async (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.machine.directList'].request(command.body)
+      return guarded(() => ({
+        items: input.direct.list(),
+        observedAt: new Date(now()).toISOString(),
+      }))
+    },
+    'dev.machine.directPair': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.directPair'].request(command.body)
+      return guarded(() =>
+        input.direct.pair({ invite: body.invite as string, name: body.name as string })
+      )
+    },
+    'dev.machine.directCheck': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.directCheck'].request(command.body)
+      return guarded(() => input.direct.check(body.id as string))
+    },
+    'dev.machine.directRemove': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.directRemove'].request(command.body)
+      return guarded(() => input.direct.remove(body.id as string))
+    },
+  }
+
+  for (const [operation, handler] of Object.entries(handlers))
+    input.authority.registerCommandProvider(operation as DevOperation, handler)
+  return Object.keys(handlers) as DevOperation[]
+}

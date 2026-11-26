@@ -1758,6 +1758,27 @@ export type SshConfigHost = Readonly<{
   label?: string
 }>
 
+/** Where a directly paired machine stands, as Adea last saw it. */
+export type DirectMachineState = 'paired' | 'reachable' | 'unreachable' | 'revoked'
+
+/**
+ * A machine paired directly with `adea serve --listen` and a one-time code, without an account.
+ * Its session keys stay in the shell; this is everything the window sees.
+ */
+export type DirectMachine = Readonly<{
+  id: string
+  name: string
+  /** `ip:port` routes, tried in order. */
+  addresses: readonly string[]
+  /** The machine's code, as `adea status` prints it there. */
+  machineCode: string
+  /** This app's session code, as `adea sessions` lists it on the machine. */
+  sessionCode: string
+  pairedAt: string
+  state: DirectMachineState
+  checkedAt?: string
+}>
+
 export type DevRuntimePage<T> = Readonly<{
   items: readonly T[]
   nextCursor?: string
@@ -4764,6 +4785,29 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 253)
     return value
   }
+  if (name === 'DirectMachine') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['id', 'name', 'addresses', 'machineCode', 'sessionCode', 'pairedAt', 'state'],
+      ['checkedAt'],
+      path
+    )
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.name, `${path}.name`, 1, 32)
+    if (!Array.isArray(item.addresses) || item.addresses.length < 1 || item.addresses.length > 8)
+      fail(`${path}.addresses`, 'expected 1 to 8 addresses')
+    item.addresses.forEach((address, index) =>
+      stringValue(address, `${path}.addresses[${index}]`, 1, 64)
+    )
+    stringValue(item.machineCode, `${path}.machineCode`, 1, 64)
+    stringValue(item.sessionCode, `${path}.sessionCode`, 1, 64)
+    stringValue(item.pairedAt, `${path}.pairedAt`, 1, 64)
+    if (!['paired', 'reachable', 'unreachable', 'revoked'].includes(item.state as string))
+      fail(`${path}.state`, 'expected a direct machine state')
+    if (item.checkedAt !== undefined) stringValue(item.checkedAt, `${path}.checkedAt`, 1, 64)
+    return value
+  }
   if (name === 'HostKeyOffer') {
     const item = record(value, path)
     exactKeys(item, ['host', 'port', 'keyType', 'fingerprint'], [], path)
@@ -5001,6 +5045,11 @@ const machineDecoder =
     namedType(name, value, name)
     return value as T
   }
+
+export function decodeDirectMachine(value: unknown): DirectMachine {
+  namedType('DirectMachine', value, 'directMachine')
+  return value as DirectMachine
+}
 
 export function decodeSshConfigHost(value: unknown): SshConfigHost {
   namedType('SshConfigHost', value, 'sshConfigHost')
@@ -5554,6 +5603,10 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.scanHostKeys': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.machine.trustHostKey': (value) => decodeHostKeyOffer(value),
   'dev.machine.sshHosts': (value) => decodeDevRuntimePage(decodeSshConfigHost, value),
+  'dev.machine.directList': (value) => decodeDevRuntimePage(decodeDirectMachine, value),
+  'dev.machine.directPair': (value) => decodeDirectMachine(value),
+  'dev.machine.directCheck': (value) => decodeDirectMachine(value),
+  'dev.machine.directRemove': (value) => decodeDirectMachine(value),
   'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),

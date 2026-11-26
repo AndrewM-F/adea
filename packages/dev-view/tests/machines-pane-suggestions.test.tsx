@@ -81,3 +81,73 @@ test('tailnet machines are suggested by short name and added under it', async ()
   dispose()
   container.remove()
 })
+
+test('a pairing line pairs instead of connecting, and directly paired machines list with a mark', async () => {
+  const paired: Array<[string, string]> = []
+  const checked: string[] = []
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <MachinesPane
+        machines={[]}
+        direct={[
+          {
+            id: 'direct-1',
+            name: 'studio',
+            addresses: ['100.88.1.2:3290'],
+            machineCode: 'ABCD-EFGH',
+            sessionCode: 'IJKL-MNOP',
+            pairedAt: '2026-11-26T00:00:00Z',
+            state: 'reachable',
+          },
+        ]}
+        roots={[]}
+        busy={false}
+        add={{ step: 'idle' }}
+        configHosts={HOSTS}
+        gitStatus={() => undefined}
+        onStartAdd={noop}
+        onApproveHostKey={noop}
+        onInstall={noop}
+        onCancelAdd={noop}
+        onReconnect={noop}
+        onRemove={noop}
+        onAddRoot={noop}
+        onRemoveRoot={noop}
+        onCheckGit={noop}
+        onPair={(invite, name) => paired.push([invite, name])}
+        onCheckDirect={(id) => checked.push(id)}
+        onRemoveDirect={noop}
+      />
+    ),
+    container
+  )
+  const buttons = () => [...container.querySelectorAll('button')]
+  const row = container.querySelector('[aria-label="Paired directly"] li')!
+  expect(row.textContent).toContain('studio')
+  expect(row.textContent).toContain('Reachable')
+  expect(row.textContent).toContain('100.88.1.2:3290')
+  buttons()
+    .find((button) => button.textContent === 'Check')!
+    .click()
+  expect(checked).toEqual(['direct-1'])
+
+  buttons()
+    .find((button) => button.textContent === 'Add machine')!
+    .click()
+  await settle()
+  const field = container.querySelector<HTMLInputElement>('input[name="host"]')!
+  field.value = 'adea-pair:ABCDE-FGHJK@100.70.3.4:3290'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  // A pairing line has no SSH suggestions, and the button says what it will do.
+  expect(container.querySelector('[aria-label="Suggested hosts"]')).toBeNull()
+  const submit = buttons().find((button) => button.type === 'submit')!
+  expect(submit.textContent).toBe('Pair')
+  submit.click()
+  await settle()
+  expect(paired).toEqual([['adea-pair:ABCDE-FGHJK@100.70.3.4:3290', '100-70-3-4']])
+  dispose()
+  container.remove()
+})

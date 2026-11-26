@@ -11,6 +11,7 @@
  */
 import type {
   DevError,
+  DirectMachine,
   HostKeyOffer,
   Machine,
   MachineGitStatus,
@@ -109,6 +110,18 @@ export function parseMachineInput(
   }
 }
 
+/** Whether the add field holds the pairing line `adea pair` prints, rather than a host. */
+export function isPairInvite(text: string): boolean {
+  return /^adea-pair:/i.test(text.trim())
+}
+
+/** The name a paired machine gets unless one is typed: its first address, as a host's would be. */
+export function pairNameFor(invite: string, taken: readonly string[] = []): string {
+  const first = /@([^,\s]+)/.exec(invite.trim())?.[1] ?? ''
+  const host = first.replace(/^\[|\](?=:)|:\d+$/g, '').replace(/\]$/, '')
+  return machineNameFor(host || 'machine', taken)
+}
+
 /** Where the add flow is; the pane renders exactly one step. */
 export type AddStep =
   | Readonly<{ step: 'idle' }>
@@ -116,6 +129,7 @@ export type AddStep =
   | Readonly<{ step: 'confirm'; draft: MachineDraft; offers: readonly HostKeyOffer[] }>
   | Readonly<{ step: 'adding'; draft: MachineDraft }>
   | Readonly<{ step: 'install'; draft: MachineDraft; why: string }>
+  | Readonly<{ step: 'pairing'; name: string }>
 
 const IDLE: AddStep = { step: 'idle' }
 
@@ -209,6 +223,28 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     sameKey
   )
 
+  const [direct] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly DirectMachine[] }
+      try {
+        const page = await readDevUtilityCommand<{ items: readonly DirectMachine[] }>(
+          fence,
+          'dev.machine.directList',
+          {}
+        )
+        return { contextKey: key, items: page?.items ?? [] }
+      } catch {
+        // A host without direct pairing lists none; SSH machines still show.
+        return { contextKey: key, items: [] as readonly DirectMachine[] }
+      }
+    },
+    sameKey
+  )
+
+  const currentDirect = (): readonly DirectMachine[] =>
+    direct()?.contextKey === contextKey() ? (direct()?.items ?? []) : []
   const currentMachines = (): readonly Machine[] =>
     machines()?.contextKey === contextKey() ? (machines()?.items ?? []) : []
   const currentRoots = (): readonly MachineRoot[] =>
@@ -373,6 +409,29 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       "Couldn't remove that folder."
     )
 
+  /** Pairs from the line `adea pair` printed on the machine; the shell keeps the keys. */
+  const pairDirect = async (invite: string, name: string) => {
+    setAdd({ step: 'pairing', name })
+    const paired = await perform(
+      (fence) => send<DirectMachine>(fence, 'dev.machine.directPair', { invite, name }),
+      "Couldn't pair with that machine."
+    )
+    setAdd(IDLE)
+    return paired
+  }
+
+  const checkDirect = (id: string) =>
+    perform(
+      (fence) => send<DirectMachine>(fence, 'dev.machine.directCheck', { id }),
+      "Couldn't reach that machine."
+    )
+
+  const removeDirect = (id: string) =>
+    perform(
+      (fence) => send<DirectMachine>(fence, 'dev.machine.directRemove', { id }),
+      "Couldn't remove that machine."
+    )
+
   /** A read-only look at a root's git state, proven on the machine. */
   const checkGit = async (rootId: string) => {
     const fence = fences.capture('scope')
@@ -391,6 +450,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   return {
     machines: currentMachines,
+    direct: currentDirect,
     roots: currentRoots,
     readError,
     busy,
@@ -408,5 +468,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     addRoot,
     removeRoot,
     checkGit,
+    pairDirect,
+    checkDirect,
+    removeDirect,
   }
 }

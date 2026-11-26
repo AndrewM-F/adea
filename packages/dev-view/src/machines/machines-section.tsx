@@ -23,6 +23,7 @@ export function MachinesSection(props: MachinesSectionProps) {
       <MachinesPane
         variant={props.variant ?? 'pane'}
         machines={machines.machines()}
+        direct={machines.direct()}
         roots={machines.roots()}
         readError={machines.readError()}
         actionError={machines.actionError()}
@@ -40,6 +41,9 @@ export function MachinesSection(props: MachinesSectionProps) {
         onAddRoot={(machine, path) => void machines.addRoot(machine, path)}
         onRemoveRoot={(rootId) => void machines.removeRoot(rootId)}
         onCheckGit={(rootId) => void machines.checkGit(rootId)}
+        onPair={(invite, name) => void machines.pairDirect(invite, name)}
+        onCheckDirect={(id) => void machines.checkDirect(id)}
+        onRemoveDirect={(id) => void machines.removeDirect(id)}
       />
     </Show>
   )

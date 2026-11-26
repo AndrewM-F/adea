@@ -4,12 +4,21 @@
 import { describe, expect, test } from 'bun:test'
 import { createRoot, flush } from 'solid-js'
 
-import type { DevCommand, DevReply, Machine, MachineRoot, Scope } from '@adea-ai/types/dev-runtime'
+import type {
+  DevCommand,
+  DevReply,
+  DirectMachine,
+  Machine,
+  MachineRoot,
+  Scope,
+} from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
 import type { DevUtilityContext } from '../src/utility-context'
 import {
   createMachinesController,
+  isPairInvite,
   machineNameFor,
+  pairNameFor,
   parseMachineInput,
 } from '../src/machines/machines-controller'
 
@@ -30,6 +39,8 @@ type World = {
   /** Hosts the person's own known_hosts already trusts. */
   knownToYou: string[]
   failing: Set<string>
+  /** Machines paired directly; the code that pairs is `RIGHT-CODE`. */
+  direct?: DirectMachine[]
 }
 
 function fakeRuntime(world: World) {
@@ -125,6 +136,37 @@ function fakeRuntime(world: World) {
           const gone = world.machines.find((machine) => machine.name === body.name)
           world.machines = world.machines.filter((machine) => machine.name !== body.name)
           return ok(gone)
+        }
+        case 'dev.machine.directList':
+          return ok({ items: world.direct ?? [], observedAt: '2026-11-01T00:00:00Z' })
+        case 'dev.machine.directPair': {
+          if (!String(body.invite).startsWith('adea-pair:RIGHT-CODE@'))
+            return refuse('permission_denied', 'the code is wrong or has expired')
+          const machine: DirectMachine = {
+            id: `direct-${(world.direct ?? []).length + 1}`,
+            name: String(body.name),
+            addresses: [String(body.invite).split('@')[1]!],
+            machineCode: 'ABCD-EFGH',
+            sessionCode: 'IJKL-MNOP',
+            pairedAt: '2026-11-01T00:00:00Z',
+            state: 'reachable',
+          }
+          world.direct = [...(world.direct ?? []), machine]
+          return ok(machine)
+        }
+        case 'dev.machine.directCheck': {
+          const found = (world.direct ?? []).find((machine) => machine.id === body.id)
+          if (!found) return refuse('not_found', 'no paired machine has that id')
+          const checked = { ...found, state: 'revoked' as const }
+          world.direct = (world.direct ?? []).map((machine) =>
+            machine.id === found.id ? checked : machine
+          )
+          return ok(checked)
+        }
+        case 'dev.machine.directRemove': {
+          const found = (world.direct ?? []).find((machine) => machine.id === body.id)
+          world.direct = (world.direct ?? []).filter((machine) => machine.id !== body.id)
+          return found ? ok(found) : refuse('not_found', 'no paired machine has that id')
         }
         default:
           throw new Error(`unexpected operation ${command.operation}`)
@@ -346,6 +388,45 @@ describe('approved folders', () => {
     await withController(state, async (controller) => {
       expect(controller.readError()).toBe('it is down')
       expect(controller.machines()).toEqual([])
+    })
+  })
+})
+
+describe('pairing a machine directly', () => {
+  test('the add field takes the line adea pair prints, named after its first address', () => {
+    expect(isPairInvite('  adea-pair:ABCDE-FGHJK@100.88.1.2:3290')).toBe(true)
+    expect(isPairInvite('devbox')).toBe(false)
+    expect(pairNameFor('adea-pair:ABCDE-FGHJK@100.88.1.2:3290,192.168.1.4:3290')).toBe('100-88-1-2')
+    expect(pairNameFor('adea-pair:ABCDE-FGHJK@[fd7a:115c::2]:3290')).toBe('fd7a-115c-2')
+    expect(pairNameFor('adea-pair:ABCDE-FGHJK@100.88.1.2:3290', ['100-88-1-2'])).toBe(
+      '100-88-1-2-2'
+    )
+  })
+
+  test('pairs, lists, checks and removes; a wrong code is a local message', async () => {
+    const state = world()
+    await withController(state, async (controller, commands) => {
+      await controller.pairDirect('adea-pair:WRONG-CODE@100.88.1.2:3290', 'nas')
+      await settle()
+      expect(controller.actionError()).toBe('the code is wrong or has expired')
+      expect(controller.add().step).toBe('idle')
+      expect(controller.direct()).toEqual([])
+
+      await controller.pairDirect('adea-pair:RIGHT-CODE@100.88.1.2:3290', 'nas')
+      await settle()
+      expect(controller.direct().map((machine) => machine.name)).toEqual(['nas'])
+      const pair = commands
+        .filter((command) => command.operation === 'dev.machine.directPair')
+        .at(-1)
+      expect(pair?.body).toEqual({ invite: 'adea-pair:RIGHT-CODE@100.88.1.2:3290', name: 'nas' })
+
+      await controller.checkDirect('direct-1')
+      await settle()
+      expect(controller.direct()[0]?.state).toBe('revoked')
+
+      await controller.removeDirect('direct-1')
+      await settle()
+      expect(controller.direct()).toEqual([])
     })
   })
 })

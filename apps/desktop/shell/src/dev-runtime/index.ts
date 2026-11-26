@@ -64,6 +64,9 @@ import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineRoots } from '../herdr-core/machine-roots'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
+import { registerDirectMachinesRuntime } from './machines/direct-register'
+import { createDirectMachines } from '../pi-device/direct-machines'
+import { deriveDirectMachinesKey, loadPiDeviceSeed } from '../pi-device/identity'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
@@ -657,6 +660,19 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       machines: machineRoots.machines,
       roots: machineRoots.roots,
+    })
+
+  // Machines paired directly with `adea serve --listen`: their session keys are sealed under a key
+  // derived from the device seed, so they need the OS credential store, not Core.
+  const credentialStore = input.credentialStore
+  if (credentialStore && input.scope)
+    registerDirectMachinesRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      direct: createDirectMachines({
+        path: join(input.dataDir, 'pi-device', 'direct-machines.json'),
+        key: () => deriveDirectMachinesKey(loadPiDeviceSeed(credentialStore)),
+      }),
     })
 
   // #400 residue: the terminal runtime composes before the harness runtime so
