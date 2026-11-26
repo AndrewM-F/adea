@@ -62,6 +62,11 @@ export type StoredLeadTurn = Readonly<{
   status: Record<string, unknown>
   /** The requested model picks and Mode the turn was composed with, if any. */
   requested: Record<string, unknown> | null
+  /**
+   * The directly paired machine the turn runs on, or null for this machine's own host. Fixed at
+   * admission: the turn continues and publishes there even after the person picks another host.
+   */
+  host?: string | null
   admittedAt: string
 }>
 
@@ -209,6 +214,7 @@ const turnOf = (row: Row): StoredLeadTurn => ({
   requested: row.requested
     ? (JSON.parse(row.requested as string) as Record<string, unknown>)
     : null,
+  host: (row.host as string | null | undefined) ?? null,
   admittedAt: row.admitted_at as string,
 })
 
@@ -231,6 +237,10 @@ export function openLocalAgentStore(path: string) {
   db.exec('PRAGMA synchronous = NORMAL')
   db.exec('PRAGMA foreign_keys = ON')
   db.exec(SCHEMA)
+  // Stores from before turns could run on a directly paired machine: their turns ran here.
+  const columns = db.query('PRAGMA table_info(lead_turns)').all() as Row[]
+  if (!columns.some((column) => column.name === 'host'))
+    db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -585,6 +595,14 @@ export function openLocalAgentStore(path: string) {
       const row = one('SELECT * FROM lead_turns WHERE message_id = ?', messageId)
       return row ? turnOf(row) : undefined
     },
+    /** The turn a host dispatched as `dispatchId`, as its status recorded it. */
+    leadTurnForDispatch(dispatchId: string): StoredLeadTurn | undefined {
+      const row = one(
+        "SELECT * FROM lead_turns WHERE json_extract(status, '$.dispatchId') = ?",
+        dispatchId
+      )
+      return row ? turnOf(row) : undefined
+    },
     /** The channel's turns, newest first. */
     channelLeadTurns(channelId: string, limit: number): StoredLeadTurn[] {
       return all(
@@ -597,7 +615,7 @@ export function openLocalAgentStore(path: string) {
       const next = (one('SELECT MAX(created_seq) AS s FROM lead_turns')?.s as number | null) ?? 0
       db.query(
         `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, requested, admitted_at,
-           created_seq) VALUES (?, ?, ?, ?, ?, ?, ?)`
+           created_seq, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         turn.intentId,
         turn.channelId,
@@ -605,7 +623,8 @@ export function openLocalAgentStore(path: string) {
         JSON.stringify(turn.status),
         turn.requested ? JSON.stringify(turn.requested) : null,
         turn.admittedAt,
-        next + 1
+        next + 1,
+        turn.host ?? null
       )
       return turn
     },

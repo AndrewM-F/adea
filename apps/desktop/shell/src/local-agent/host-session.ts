@@ -67,6 +67,11 @@ export type LocalHostSession = Readonly<{
   lead: ReturnType<typeof createRelayLeadClient>
   /** The lead client that decides approvals, signing as the owner's session key. */
   approvals: ReturnType<typeof createRelayLeadClient>
+  /**
+   * The host's own content, when this machine cannot derive it: a directly paired machine's
+   * content key, opened from the wraps it made for this session.
+   */
+  content?: NonNullable<Parameters<typeof createRelayLeadClient>[0]['content']>
 }>
 
 function memoryStore(record: RelaySessionRecord): RelaySessionStore {

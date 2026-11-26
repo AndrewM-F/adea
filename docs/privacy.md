@@ -94,7 +94,8 @@ install talk to their own services under their own terms. Adea does not add tele
 Adea listens on the network in one case only: `adea serve --listen`, which you start on a machine
 with no account so the desktop app can pair with it directly. It binds that machine's Tailscale
 address unless you name `lan` or `all`, accepts pairing only with a one-time code you print, and
-carries only end-to-end sealed envelopes to the machine's own agent. The desktop app then talks to
+carries only end-to-end sealed envelopes to the machine's own agent, plus the content key wraps
+each paired session needs, which are sealed to that session. The desktop app then talks to
 the address you paired with and to no other host. See `docs/specs/adea-cli.md`, "Direct pairing".
 
 ## Other tools' files Adea reads

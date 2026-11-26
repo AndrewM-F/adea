@@ -6,6 +6,8 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
+import type { DirectMachines } from '../pi-device/direct-machines'
+import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
 import type { LocalProjectAuthorization } from './projects'
@@ -28,6 +30,8 @@ export function createDeviceLocalAgent(
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
     hostControl?: PiHostControl
+    /** Machines paired directly; one the person chose runs the turns instead of this host. */
+    direct?: DirectMachines
     boundProjects?: () => readonly Project[]
     authorizeProjects?: LocalProjectAuthorization
     authorizeProjectConversations?: ProjectConversationAuthorization
@@ -55,6 +59,7 @@ export function createDeviceLocalAgent(
     },
     host: options.host,
     keyHost: options.host,
+    ...(options.direct ? { direct: directLeadHost(options.direct) } : {}),
     ...(options.hostControl ? { keyHostControl: options.hostControl } : {}),
     boundProjects: options.boundProjects,
     authorizeProjects: options.authorizeProjects,

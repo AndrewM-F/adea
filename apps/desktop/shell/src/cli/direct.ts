@@ -11,6 +11,7 @@ import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/
 
 import { DIRECT_PAIR_CODE_TTL_MS } from '../../../../../packages/types/src/direct-pair'
 
+import { directContentKeyStatePath, directContentKeyWraps } from '../pi-device/direct-content-keys'
 import {
   approveDirectSession,
   directKeyringPath,
@@ -128,6 +129,17 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     pairing,
     host: localHost,
     keyring: currentKeyring,
+    // Rotating a version writes its state, so a read runs in the keyring queue, after any revocation.
+    contentKeyWraps: (recipientKeyId) =>
+      queue(async () => {
+        const input = required()
+        return directContentKeyWraps({
+          identity: input.identity,
+          keyring: await readDirectKeyring(input),
+          statePath: directContentKeyStatePath(input.statePath),
+          recipientKeyId,
+        })
+      }),
     barrier: () => chain,
     onKeyringRefused: (revision) => {
       if (refusedRevision === revision) return

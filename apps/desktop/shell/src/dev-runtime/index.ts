@@ -67,8 +67,7 @@ import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { ADEA_CORE_SESSION } from '../herdr-core/transport'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
-import { createDirectMachines } from '../pi-device/direct-machines'
-import { deriveDirectMachinesKey, loadPiDeviceSeed } from '../pi-device/identity'
+import { createDeviceDirectMachines, type DirectMachines } from '../pi-device/direct-machines'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
@@ -222,6 +221,8 @@ export type CreateDevRuntimeHostInput = {
   /** Deterministic environments inject the vault's key store; production
    *  omits it and the vault uses the OS credential store. */
   credentialStore?: import('./vault').VaultKeyStore
+  /** The machines paired directly, shared with the local agent that runs turns on one of them. */
+  directMachines?: DirectMachines
   /** Owner-only runtime root (harness credential launch pipes live beneath it). */
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
@@ -676,14 +677,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // Machines paired directly with `adea serve --listen`: their session keys are sealed under a key
   // derived from the device seed, so they need the OS credential store, not Core.
   const credentialStore = input.credentialStore
-  if (credentialStore && input.scope)
+  const directMachines =
+    input.directMachines ??
+    (credentialStore ? createDeviceDirectMachines(input.dataDir, credentialStore) : undefined)
+  if (directMachines && input.scope)
     registerDirectMachinesRuntime({
       authority: input.authority,
       scope: input.scope,
-      direct: createDirectMachines({
-        path: join(input.dataDir, 'pi-device', 'direct-machines.json'),
-        key: () => deriveDirectMachinesKey(loadPiDeviceSeed(credentialStore)),
-      }),
+      direct: directMachines,
     })
 
   // #400 residue: the terminal runtime composes before the harness runtime so

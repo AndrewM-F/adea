@@ -4,8 +4,9 @@
 // It never opens an envelope or judges a sender; the host verifies every envelope against the
 // keyring this machine signed.
 //
-// It accepts five routes and nothing else: the three pairing steps (only while a code is live), a
-// read of the signed keyring, and the envelope route. No keyring upload (the keyring is made
+// It accepts six routes and nothing else: the three pairing steps (only while a code is live), a
+// read of the signed keyring, a paired session's read of its content key wraps (each sealed to that
+// session and signed here, direct-content-keys.ts), and the envelope route. No keyring upload (the keyring is made
 // here), no Dev Runtime ops, no files, no shell. Every body is capped before it is read, each
 // address is rate limited, and no body is ever logged.
 //
@@ -20,7 +21,9 @@ import { networkInterfaces } from 'node:os'
 import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
+  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
+  DIRECT_SESSION_KEY_ID,
   DIRECT_PAIR_CONFIRM_PATH,
   DIRECT_PAIR_HELLO_PATH,
   DIRECT_PAIR_MAX_BODY,
@@ -218,6 +221,11 @@ export type DirectListenerOptions = Readonly<{
   host: () => DirectListenerHost | undefined
   /** The newest signed direct keyring. */
   keyring: () => Promise<AuthorizedSenderKeyring>
+  /**
+   * One paired session's content key wraps (direct-content-keys.ts), or undefined when the keyring
+   * does not list it as approved. Absent: content keys are not served.
+   */
+  contentKeyWraps?: (recipientKeyId: string) => Promise<readonly unknown[] | undefined>
   /** Serializes keyring changes with forwards: a forward waits for any change already queued. */
   barrier: () => Promise<unknown>
   /** The host refused the direct keyring at this revision: it holds a newer one. */
@@ -462,8 +470,12 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
       pathname === DIRECT_PAIR_HELLO_PATH ||
       pathname === DIRECT_PAIR_SHARE_PATH ||
       pathname === DIRECT_PAIR_CONFIRM_PATH
+    const contentKeys =
+      options.contentKeyWraps !== undefined && pathname.startsWith(DIRECT_CONTENT_KEYS_PATH)
     const relay =
-      pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH || pathname === DIRECT_KEYRING_PATH
+      pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH ||
+      pathname === DIRECT_KEYRING_PATH ||
+      contentKeys
     if (!pairing && !relay) return refused(404, 'NOT_FOUND')
     // Adea's own clients never send an Origin; a web page always does (DNS rebinding included).
     if (request.headers.has('origin')) return refused(403, 'ORIGIN_REFUSED')
@@ -481,6 +493,21 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
         return json(200, { keyring: await options.keyring() })
       } catch {
         return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+      }
+    }
+    if (contentKeys) {
+      if (request.method !== 'GET') return refused(405, 'METHOD_NOT_ALLOWED')
+      const keyId = pathname.slice(DIRECT_CONTENT_KEYS_PATH.length)
+      if (!DIRECT_SESSION_KEY_ID.test(keyId)) return refused(404, 'NOT_FOUND')
+      if (!options.host()) return refused(503, 'RELAY_DEVICE_OFFLINE')
+      try {
+        // A read that follows a revocation is answered from the revoking keyring.
+        await options.barrier()
+        const wraps = await options.contentKeyWraps!(keyId)
+        // An unknown or revoked key reads as an empty list, like Adea's own route.
+        return json(200, { wraps: wraps ?? [] })
+      } catch {
+        return refused(503, 'RELAY_CONTENT_KEYS_UNAVAILABLE')
       }
     }
     if (request.method !== 'POST') return refused(405, 'METHOD_NOT_ALLOWED')

@@ -482,6 +482,18 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       "Couldn't remove that machine."
     )
 
+  /** Runs agent turns on this paired machine; `undefined` runs them on this Mac again. */
+  const useDirect = (id: string | undefined) =>
+    perform(
+      (fence) =>
+        send<{ items: readonly DirectMachine[] }>(
+          fence,
+          'dev.machine.directUse',
+          id === undefined ? {} : { id }
+        ),
+      "Couldn't change where agents run."
+    )
+
   /** A read-only look at a root's git state, proven on the machine. */
   const checkGit = async (rootId: string) => {
     const fence = fences.capture('scope')
@@ -524,5 +536,6 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     pairDirect,
     checkDirect,
     removeDirect,
+    useDirect,
   }
 }

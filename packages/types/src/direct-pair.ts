@@ -30,6 +30,13 @@ export const DIRECT_PAIR_SHARE_PATH = '/v1/pair/share'
 export const DIRECT_PAIR_CONFIRM_PATH = '/v1/pair/confirm'
 /** The listener's read of the newest signed keyring. It is public: the primary key signs it. */
 export const DIRECT_KEYRING_PATH = '/v1/relay/keyring'
+/**
+ * The listener's read of one paired session's content key wraps, by its sender key id after the
+ * prefix. Public like the keyring: each wrap is sealed to that session and signed by the primary.
+ */
+export const DIRECT_CONTENT_KEYS_PATH = '/v1/relay/content-keys/'
+/** A session sender key id as the relay protocol makes them (`spk_` and 32 hex digits). */
+export const DIRECT_SESSION_KEY_ID = /^spk_[0-9a-f]{32}$/
 
 /** How long a pairing code stays valid. */
 export const DIRECT_PAIR_CODE_TTL_MS = 10 * 60_000

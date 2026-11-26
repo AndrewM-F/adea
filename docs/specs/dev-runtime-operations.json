@@ -1149,6 +1149,12 @@
       "body": "{ id: string(1..64) }",
       "reply": "DirectMachine"
     },
+    "dev.machine.directUse": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ id?: string(1..64) }",
+      "reply": "Page<DirectMachine>"
+    },
     "dev.machine.fileList": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

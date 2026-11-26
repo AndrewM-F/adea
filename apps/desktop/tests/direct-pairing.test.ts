@@ -22,6 +22,7 @@ import {
 import {
   DIRECT_PAIR_CODE_ATTEMPTS,
   DIRECT_PAIR_CODE_TTL_MS,
+  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
   DIRECT_PAIR_HELLO_PATH,
   canonicalDirectPairCode,
@@ -31,6 +32,11 @@ import {
   parseDirectPairInvite,
 } from '../../../packages/types/src/direct-pair'
 import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
+import { deriveContentKey, openContent } from '@adea-ai/runtime-gateway-protocol/content-key'
+import {
+  directContentKeyStatePath,
+  directContentKeyWraps,
+} from '../shell/src/pi-device/direct-content-keys'
 import {
   DirectPairError,
   DirectPairSessionRevokedError,
@@ -63,6 +69,7 @@ import {
   takeDirectPairCode,
 } from '../shell/src/cli/state'
 import { registerDirectMachinesRuntime } from '../shell/src/dev-runtime/machines/direct-register'
+import { directLeadHost, openDirectHostSession } from '../shell/src/local-agent/direct-host'
 import { createDirectMachines, directPairLabel } from '../shell/src/pi-device/direct-machines'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { decodeDirectMachine, type DevCommand } from '../../../packages/types/src/dev-runtime'
@@ -189,6 +196,15 @@ async function machine(options: { now?: () => number } = {}) {
     pairing: state,
     host: () => ({ hostOrigin: host.origin, ready: () => true, recheck: () => undefined }),
     keyring: () => readDirectKeyring(keyringInput),
+    contentKeyWraps: (recipientKeyId) =>
+      queue(async () =>
+        directContentKeyWraps({
+          identity,
+          keyring: await readDirectKeyring(keyringInput),
+          statePath: directContentKeyStatePath(keyringInput.statePath),
+          recipientKeyId,
+        })
+      ),
     barrier: () => chain,
   })
   const server = Bun.serve({
@@ -204,6 +220,7 @@ async function machine(options: { now?: () => number } = {}) {
     state,
     log,
     queue,
+    identity,
     address: `127.0.0.1:${server.port}`,
   }
 }
@@ -475,7 +492,51 @@ describe('direct pairing on loopback', () => {
     )
   })
 
-  test('only the five routes answer, bodies are capped, and pairing is closed without a code', async () => {
+  test('a paired session seals under the machine content key, and a revocation starts a new version', async () => {
+    const m = await machine()
+    const pair = async (label: string) =>
+      pairDirectMachine({
+        dialable: loopback,
+        addresses: [m.address],
+        code: m.state.issueCode().code,
+        label,
+      })
+    const first = await pair('Laptop')
+    const session = await openDirectMachineSession(first.record)
+    // The machine opens what the session sealed with the key it derives from its own root.
+    const sealed = await session.content.sealField('message-1', 'prompt', 'hello machine')
+    const workspaceId = m.pairing.controlPlaneWorkspaceId
+    const machineKey = await deriveContentKey(
+      Buffer.from(m.identity.contentKeySeed, 'base64url'),
+      workspaceId,
+      sealed.ckv
+    )
+    expect(
+      await openContent(
+        machineKey,
+        { workspaceId, messageId: 'message-1', field: 'prompt' },
+        sealed
+      )
+    ).toBe('hello machine')
+    expect(sealed.ckv).toBe(1)
+
+    const second = await pair('Phone')
+    await m.queue(() => revokeDirectSessions(m.keyringInput, new Set([first.sessionFingerprint])))
+    // A revoked or unknown key reads no wraps; a well-formed id is needed to ask at all.
+    const at = (keyId: string) => fetch(`http://${m.address}${DIRECT_CONTENT_KEYS_PATH}${keyId}`)
+    const revoked = await openDirectMachineSession(first.record)
+    await expect(revoked.content.sealField('message-3', 'prompt', 'late')).rejects.toThrow(
+      'RELAY_CONTENT_KEY_UNAVAILABLE'
+    )
+    expect((await at('spk_' + '0'.repeat(32))).status).toBe(200)
+    expect(await (await at('spk_' + '0'.repeat(32))).json()).toEqual({ wraps: [] })
+    expect((await at('dpk_nope')).status).toBe(404)
+    // The session still approved gets the version the revoked one never received.
+    const kept = await openDirectMachineSession(second.record)
+    expect((await kept.content.sealField('message-2', 'prompt', 'after')).ckv).toBe(2)
+  })
+
+  test('only the six routes answer, bodies are capped, and pairing is closed without a code', async () => {
     const m = await machine()
     const at = (path: string, init?: RequestInit) => fetch(`http://${m.address}${path}`, init)
     expect((await at('/v1/dev/ops', { method: 'POST', body: '{}' })).status).toBe(404)
@@ -852,6 +913,7 @@ describe('machines this app paired directly', () => {
       'dev.machine.directList',
       'dev.machine.directPair',
       'dev.machine.directRemove',
+      'dev.machine.directUse',
     ])
     const { code } = m.state.issueCode()
     const paired = await a.call('dev.machine.directPair', {
@@ -880,6 +942,8 @@ describe('machines this app paired directly', () => {
       key: () => Buffer.alloc(32, 8),
     })
     expect(() => wrongKey.list()).toThrow(/cannot be read/)
+    // A store that cannot be read never reads as "run locally".
+    expect(wrongKey.chosen()).toEqual({ kind: 'unavailable' })
 
     expect(await a.call('dev.machine.directCheck', { id: machineSummary.id })).toMatchObject({
       ok: true,
@@ -931,6 +995,63 @@ describe('machines this app paired directly', () => {
       ok: false,
       error: { code: 'not_found' },
     })
+  })
+
+  test('runs turns on the machine the person chose, sealed under its content key, until it revokes', async () => {
+    const m = await machine()
+    const a = await app(m)
+    const paired = await a.call('dev.machine.directPair', {
+      invite: a.invite(m.state.issueCode().code),
+      name: 'studio',
+    })
+    const id = paired.ok ? (paired.value.id as string) : ''
+    expect(a.direct.chosen()).toEqual({ kind: 'local' })
+    const used = await a.call('dev.machine.directUse', { id })
+    expect(used).toMatchObject({ ok: true, value: { items: [{ id, runsAgents: true }] } })
+    expect(a.direct.chosen()).toEqual({ kind: 'direct', id })
+
+    const host = await openDirectHostSession(a.direct, id)
+    expect(host.workspaceId).toBe(m.pairing.controlPlaneWorkspaceId)
+    expect(host.principalId).toBe(m.pairing.relay.principalId)
+    expect(host.deviceId).toBe(m.pairing.relay.primaryDeviceId)
+    expect((await host.call({ method: 'GET', path: '/v1/turn' })).status).toBe(200)
+    expect(m.host.runs).toContain('GET /v1/turn')
+    const sealed = await host.content!.sealField('message-1', 'prompt', 'run this there')
+    const machineKey = await deriveContentKey(
+      Buffer.from(m.identity.contentKeySeed, 'base64url'),
+      host.workspaceId,
+      sealed.ckv
+    )
+    expect(
+      await openContent(
+        machineKey,
+        { workspaceId: host.workspaceId, messageId: 'message-1', field: 'prompt' },
+        sealed
+      )
+    ).toBe('run this there')
+
+    // Back on this machine's own host, then the machine revokes the session: turns stop there and
+    // never fall back to this machine's own host until the person picks it.
+    expect(await a.call('dev.machine.directUse', {})).toMatchObject({ ok: true })
+    expect(a.direct.chosen()).toEqual({ kind: 'local' })
+    await a.call('dev.machine.directUse', { id })
+    const summary = decodeDirectMachine(paired.ok ? paired.value : undefined)
+    await m.queue(() => revokeDirectSessions(m.keyringInput, new Set([summary.sessionCode])))
+    await expect(openDirectHostSession(a.direct, id)).rejects.toMatchObject({
+      code: 'DIRECT_PAIR_KEYRING_INVALID',
+    })
+    await a.call('dev.machine.directCheck', { id })
+    expect(a.direct.chosen()).toEqual({ kind: 'unavailable' })
+    expect(a.direct.usable(id)).toBe(false)
+    await expect(directLeadHost(a.direct).open(id)).rejects.toMatchObject({
+      code: 'DIRECT_HOST_UNAVAILABLE',
+    })
+    expect(await a.call('dev.machine.directUse', { id })).toMatchObject({
+      ok: false,
+      error: { code: 'permission_denied' },
+    })
+    expect(await a.call('dev.machine.directUse', {})).toMatchObject({ ok: true })
+    expect(a.direct.chosen()).toEqual({ kind: 'local' })
   })
 
   test('names this app on the machine by the computer name, in the characters a label allows', () => {

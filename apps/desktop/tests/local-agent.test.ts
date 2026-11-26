@@ -3,10 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  deriveContentKey,
+  openContent,
+  sealContent,
+  type ContentSeal,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { createLocalAgent } from '../shell/src/local-agent/service'
+import type { DirectChoice } from '../shell/src/pi-device/direct-machines'
 import { openLocalAgentStore, LocalStoreConflict } from '../shell/src/local-agent/store'
 import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import {
@@ -777,6 +785,255 @@ describe('child agents on this machine', () => {
     )
     expect(agentMessages).toHaveLength(1)
     expect(await local.content.open(agentMessages[0].bodySealed)).toBe('found it')
+  })
+})
+
+describe('turns on a directly paired machine', () => {
+  test('run there once chosen, and its sealed answers are kept under this machine key', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    // The other machine's content key: this machine cannot derive it, only open its wraps.
+    const remoteWorkspace = 'remote-workspace'
+    const remoteKey = await deriveContentKey(new Uint8Array(32).fill(9), remoteWorkspace, 1)
+    const remoteContent = {
+      sealField: (messageId: string, field: string, plaintext: string) =>
+        sealContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, plaintext),
+      openField: (messageId: string, field: string, seal: ContentSeal) =>
+        openContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, seal),
+    }
+    let chosen: DirectChoice = { kind: 'local' }
+    const opened: string[] = []
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'd.sqlite')),
+      scope: () => ({ identity, pairing }),
+      host: () => undefined,
+      direct: {
+        chosen: () => chosen,
+        open: async (id) => {
+          opened.push(id)
+          return {
+            workspaceId: remoteWorkspace,
+            principalId: pairing.relay.principalId,
+            deviceId: 'remote-device',
+            content: remoteContent,
+          } as never
+        },
+      },
+    })
+    expect(local.available()).toBe(false)
+    chosen = { kind: 'direct', id: 'studio' }
+    expect(local.available()).toBe(true)
+
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+      leadTurn: true,
+    })
+    const conclusion = await remoteContent.sealField('turn-1', `conclusion:${DLG}`, 'done there')
+    const answers = [
+      answerOf('pi-durable.child.publication.current', 200, {
+        data: {
+          publication: {
+            schemaVersion: 'pi-child-publication/v1',
+            delegationId: DLG,
+            role: 'researcher',
+            state: 'completed',
+            sealedConclusion: conclusion,
+          },
+        },
+      }),
+    ]
+    expect(
+      (await call(local, 'POST', '/lead-turns/turn-1/relay/child-publication', { answers })).body
+    ).toEqual({ published: 1 })
+    expect(opened).toEqual(['studio'])
+    const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
+    const kept = listed.body.messages.find((message: any) => message.sender.kind === 'agent')
+    // Stored under this machine's own key, so it opens here with no session to the other machine.
+    expect(kept.bodySealed.workspaceId).toBe(pairing.controlPlaneWorkspaceId)
+    expect(await local.content.open(kept.bodySealed)).toBe('done there')
+  })
+
+  test('a chosen machine that is unavailable never runs anything on this machine', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    // A revoked choice and an unreadable pairing store read the same: unavailable, not local.
+    let hostAsked = 0
+    let opened = 0
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'u.sqlite')),
+      scope: () => ({ identity, pairing }),
+      host: () => {
+        hostAsked++
+        return { hostOrigin: 'http://127.0.0.1:1', pairing, identity, ready: () => true }
+      },
+      direct: {
+        chosen: () => ({ kind: 'unavailable' }),
+        open: async () => {
+          opened++
+          throw new Error('not reached')
+        },
+      },
+    })
+    expect(local.available()).toBe(false)
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const admitted = await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+      leadTurn: true,
+    })
+    expect(admitted).toMatchObject({ status: 503, body: { code: 'local_agent_unavailable' } })
+    await expect(local.invoke('turns', 'prepare', ['turn-1'])).rejects.toMatchObject({
+      status: 503,
+    })
+    await expect(local.invoke('models', 'listModelConnections', [WORKSPACE])).rejects.toMatchObject(
+      { status: 503 }
+    )
+    expect(hostAsked).toBe(0)
+    expect(opened).toBe(0)
+  })
+
+  test('each turn stays on the host it was admitted to, across a change and a restart', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    const machines = await Promise.all(
+      ['a', 'b'].map(async (id, index) => {
+        const workspaceId = `workspace-${id}`
+        const key = await deriveContentKey(new Uint8Array(32).fill(20 + index), workspaceId, 1)
+        return {
+          id,
+          workspaceId,
+          content: {
+            sealField: (messageId: string, field: string, plaintext: string) =>
+              sealContent(key, { workspaceId, messageId, field }, plaintext),
+            openField: (messageId: string, field: string, seal: ContentSeal) =>
+              openContent(key, { workspaceId, messageId, field }, seal),
+          },
+        }
+      })
+    )
+    const storePath = join(tempDir(), 'two.sqlite')
+    let chosen: DirectChoice = { kind: 'direct', id: 'a' }
+    const gone = new Set<string>()
+    const opened: string[] = []
+    const open = () =>
+      createLocalAgent({
+        store: openLocalAgentStore(storePath),
+        scope: () => ({ identity, pairing }),
+        host: () => undefined,
+        direct: {
+          chosen: () => chosen,
+          open: async (id) => {
+            opened.push(id)
+            if (gone.has(id)) throw new Error('DIRECT_HOST_UNAVAILABLE')
+            const machine = machines.find((entry) => entry.id === id)!
+            return {
+              workspaceId: machine.workspaceId,
+              principalId: pairing.relay.principalId,
+              deviceId: `device-${id}`,
+              content: machine.content,
+              lead: { leadTurnEvents: async () => ({ ranOn: id }) },
+              approvals: { answerApproval: async () => ({ ranOn: id }) },
+            } as never
+          },
+        },
+      })
+    let local = open()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const admit = async (messageId: string) =>
+      call(local, 'POST', `/channels/${channel.id}/messages`, {
+        messageId,
+        bodySealed: await local.content.seal(messageId, 'prompt', `go ${messageId}`),
+        leadTurn: true,
+      })
+    const intentWorkspace = async (intentId: string) => {
+      const answer = await call(local, 'GET', `/lead-turns/${intentId}/relay-intent`)
+      return answer.status === 200 ? answer.body.intent.workspaceId : answer.body.code
+    }
+    expect((await admit('turn-1')).status).toBe(201)
+    // The person switches machines: only the next turn moves.
+    chosen = { kind: 'direct', id: 'b' }
+    expect((await admit('turn-2')).status).toBe(201)
+    expect(await intentWorkspace('turn-1')).toBe('workspace-a')
+    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
+
+    // A child's answer from turn 1 opens under machine a's key, even with b chosen.
+    const conclusion = await machines[0]!.content.sealField(
+      'turn-1',
+      `conclusion:${DLG}`,
+      'done on a'
+    )
+    const publication = (sealedConclusion: unknown, delegationId = DLG) => [
+      answerOf('pi-durable.child.publication.current', 200, {
+        data: {
+          publication: {
+            schemaVersion: 'pi-child-publication/v1',
+            delegationId,
+            role: 'researcher',
+            state: 'completed',
+            sealedConclusion,
+          },
+        },
+      }),
+    ]
+    expect(
+      (
+        await call(local, 'POST', '/lead-turns/turn-1/relay/child-publication', {
+          answers: publication(conclusion),
+        })
+      ).body
+    ).toEqual({ published: 1 })
+
+    // Event reads and approvals go to the turn's host too, found by its prompt or its dispatch.
+    expect(
+      await local.invoke('events', 'leadTurnEvents', [
+        { dispatchId: 'dispatch-1', messageId: 'turn-1', afterSeq: 0, waitMs: 0 },
+      ])
+    ).toEqual({ ranOn: 'a' })
+    const records = openLocalAgentStore(storePath)
+    records.saveLeadTurnStatus('turn-1', {
+      ...records.leadTurn('turn-1')!.status,
+      dispatchId: 'dispatch-1',
+    })
+    records.close()
+    expect(
+      await local.invoke('events', 'answerApproval', [
+        { dispatchId: 'dispatch-1', approvalId: 'ap-1', effectDigest: 'x', decision: 'deny' },
+      ])
+    ).toEqual({ ranOn: 'a' })
+
+    // After a restart the turns still know their hosts.
+    local = open()
+    expect(await intentWorkspace('turn-1')).toBe('workspace-a')
+    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
+
+    // Machine a goes away: turn 1 fails there and is never sent to b.
+    gone.add('a')
+    local = open()
+    opened.length = 0
+    expect(await intentWorkspace('turn-1')).toBe('local_agent_unavailable')
+    const second = `dlg_${'2'.repeat(26)}`
+    const later = await machines[0]!.content.sealField('turn-1', `conclusion:${second}`, 'late')
+    const step = await call(local, 'POST', '/lead-turns/turn-1/relay/child-publication', {
+      answers: publication(later, second),
+    })
+    expect(step).toMatchObject({ status: 503, body: { code: 'local_agent_unavailable' } })
+    expect(opened.length).toBeGreaterThan(0)
+    expect(opened.every((id) => id === 'a')).toBe(true)
+    const kept = (await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)).body
+      .messages
+    expect(kept.filter((message: any) => message.sender.kind === 'agent')).toHaveLength(1)
+    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
   })
 })
 

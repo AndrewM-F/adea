@@ -523,6 +523,7 @@ export const devOperationMetadata = {
   'dev.machine.directList': { capabilities: capabilities24, resource: null },
   'dev.machine.directPair': { capabilities: capabilities23, resource: null },
   'dev.machine.directRemove': { capabilities: capabilities23, resource: null },
+  'dev.machine.directUse': { capabilities: capabilities23, resource: null },
   'dev.machine.fileList': { capabilities: capabilities24, resource: null },
   'dev.machine.fileRead': { capabilities: capabilities24, resource: null },
   'dev.machine.fileWrite': { capabilities: capabilities25, resource: null },

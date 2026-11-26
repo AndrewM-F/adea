@@ -12,6 +12,7 @@
 // trying the machine's addresses in order until one answers.
 import { randomBytes } from 'node:crypto'
 
+import { createRelayContent } from '@adea-ai/api-client/relay-content'
 import { createRelayDeviceCall } from '@adea-ai/api-client/relay-device-fetch'
 import { createRelayLeadClient } from '@adea-ai/api-client/relay-lead'
 import {
@@ -31,6 +32,7 @@ import {
 import { CpaceAbort, startCpace } from '../../../../../packages/types/src/cpace'
 import {
   canonicalDirectPairCode,
+  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
   DIRECT_PAIR_CONFIRM_PATH,
   DIRECT_PAIR_HELLO_PATH,
@@ -347,8 +349,29 @@ export async function openDirectMachineSession(
     }
   }
 
+  // The session asks the relay for one thing over a direct pairing: its content key wraps, which
+  // the listener serves (direct-content-keys.ts). Approval needs no route: pairing approved it.
+  const contentKeysPrefix = `/v1/workspaces/${encodeURIComponent(record.workspaceId)}/relay/content-keys/`
+  const request = async <T>(path: string, init: RequestInit): Promise<T> => {
+    if ((init.method ?? 'GET') !== 'GET' || !path.startsWith(contentKeysPrefix))
+      throw new Error('DIRECT_SESSION_HAS_NO_APPROVAL_ROUTE')
+    const keyId = decodeURIComponent(path.slice(contentKeysPrefix.length))
+    const response = await tryRoutes((address) =>
+      fetchImpl(directUrl(address, `${DIRECT_CONTENT_KEYS_PATH}${encodeURIComponent(keyId)}`), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
+      })
+    )
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new DirectPairError('DIRECT_PAIR_UNREACHABLE')
+    }
+    return (await response.json()) as T
+  }
+
   const session = createRelaySession({
-    request: () => Promise.reject(new Error('DIRECT_SESSION_HAS_NO_APPROVAL_ROUTE')),
+    request,
     workspaceId: record.workspaceId,
     ...(options.now ? { now: options.now } : {}),
     store: memoryStore({
@@ -382,14 +405,23 @@ export async function openDirectMachineSession(
     deviceId: record.primaryDeviceId,
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
+  // Prompts and answers are sealed under the machine's content key, from the wraps it made for
+  // this session; the session opens each wrap only when the machine's pinned primary signed it.
+  const content = createRelayContent({ session, workspaceId: record.workspaceId })
   return {
     call,
+    content,
     lead: createRelayLeadClient({
       call,
       workspaceId: record.workspaceId,
+      content,
       ...(options.now ? { now: () => options.now!().getTime() } : {}),
     }),
     keyring,
     routes: () => [...routes],
+    /** This session's key, as the machine's keyring lists it. */
+    senderKeyId: signing.keyId,
+    /** The machine's own device id: it is its own runtime node and primary device. */
+    deviceId: record.primaryDeviceId,
   }
 }

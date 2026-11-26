@@ -176,6 +176,13 @@ function fakeRuntime(world: World) {
           )
           return ok(checked)
         }
+        case 'dev.machine.directUse': {
+          world.direct = (world.direct ?? []).map((machine) => {
+            const { runsAgents: _runsAgents, ...rest } = machine
+            return machine.id === body.id ? { ...rest, runsAgents: true } : rest
+          })
+          return ok({ items: world.direct, observedAt: '2026-11-01T00:00:00Z' })
+        }
         case 'dev.machine.directRemove': {
           const found = (world.direct ?? []).find((machine) => machine.id === body.id)
           world.direct = (world.direct ?? []).filter((machine) => machine.id !== body.id)
@@ -475,6 +482,18 @@ describe('pairing a machine directly', () => {
         .filter((command) => command.operation === 'dev.machine.directPair')
         .at(-1)
       expect(pair?.body).toEqual({ invite: 'adea-pair:RIGHT-CODE@100.88.1.2:3290', name: 'nas' })
+
+      await controller.useDirect('direct-1')
+      await settle()
+      expect(controller.direct()[0]?.runsAgents).toBe(true)
+      await controller.useDirect(undefined)
+      await settle()
+      expect(controller.direct()[0]?.runsAgents).toBeUndefined()
+      expect(
+        commands
+          .filter((command) => command.operation === 'dev.machine.directUse')
+          .map((c) => c.body)
+      ).toEqual([{ id: 'direct-1' }, {}])
 
       await controller.checkDirect('direct-1')
       await settle()
