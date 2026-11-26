@@ -24,6 +24,7 @@ import { highlightSetting } from './settings-highlight'
 import { settingForResultId } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
+import { createTaskAgentRunner } from './task-agent-runner'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -127,6 +128,15 @@ export function ConventionalWorkspaceShell(props: {
   // False while the host keeps this view mounted behind another one.
   const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
+  // On the desktop, this machine's lead takes the board's queued tasks (task-agent-runner.ts).
+  const taskRunner = createTaskAgentRunner({
+    client: services()?.client ?? createApiClient(),
+    enabled: () => services()?.app?.platform === 'desktop' && Boolean(services()?.client),
+    workspaceId: () => controller.workspaceId,
+    tasks: () => controller.tasks,
+    lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
+    refresh: controller.refreshTasks,
+  })
   const prefetchChannelMessages = usePrefetchChannelMessages(
     services()?.client ?? createApiClient(),
     () => controller.workspaceId
@@ -533,6 +543,7 @@ export function ConventionalWorkspaceShell(props: {
       onStart={controller.taskActions.start}
       privateContent={services()?.privateContent}
       projects={controller.projects}
+      runNote={taskRunner.note}
       selectedTaskId={selectedTaskId()}
       tasks={controller.tasks}
     />

@@ -15,6 +15,7 @@ import type {
   MessageSenderRef,
   ProjectSummary,
   SealedMessageBody,
+  TaskSummary,
 } from '../../../../../packages/types/src/index'
 
 export type ProjectChannelBinding = Readonly<{ scope: Scope; projectId: string; primary: boolean }>
@@ -79,6 +80,26 @@ CREATE TABLE IF NOT EXISTS projects (
   summary TEXT NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (workspace_id, id)
+);
+-- The local Home's task board. A task is kept whole as its product summary, like a project; the
+-- creating request's key makes a repeated create converge on one task.
+CREATE TABLE IF NOT EXISTS tasks (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  idempotency_key TEXT,
+  PRIMARY KEY (workspace_id, id),
+  UNIQUE (workspace_id, idempotency_key)
+);
+-- What each keyed task write did, recorded with the write itself, so a retried command (its
+-- response lost) gets the same answer instead of a version conflict, as on Adea.
+CREATE TABLE IF NOT EXISTS task_mutations (
+  workspace_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  command TEXT NOT NULL,
+  result TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY,
@@ -256,6 +277,78 @@ export function openLocalAgentStore(path: string) {
       db.query(
         'UPDATE projects SET summary = ?, deleted = ? WHERE workspace_id = ? AND id = ?'
       ).run(JSON.stringify(project), Number(deleted), project.workspaceId, project.id)
+    },
+
+    // ---- tasks ----------------------------------------------------------------------------
+    listTasks(workspaceId: string): TaskSummary[] {
+      return all('SELECT summary FROM tasks WHERE workspace_id = ?', workspaceId)
+        .map((row) => JSON.parse(row.summary as string) as TaskSummary)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    },
+    task(workspaceId: string, id: string): TaskSummary | undefined {
+      const row = one(
+        'SELECT summary FROM tasks WHERE workspace_id = ? AND id = ?',
+        workspaceId,
+        id
+      )
+      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+    },
+    taskByKey(workspaceId: string, key: string): TaskSummary | undefined {
+      const row = one(
+        'SELECT summary FROM tasks WHERE workspace_id = ? AND idempotency_key = ?',
+        workspaceId,
+        key
+      )
+      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+    },
+    insertTask(task: TaskSummary, idempotencyKey: string | null): TaskSummary {
+      db.query(
+        'INSERT INTO tasks (workspace_id, id, summary, idempotency_key) VALUES (?, ?, ?, ?)'
+      ).run(task.workspaceId, task.id, JSON.stringify(task), idempotencyKey)
+      return task
+    },
+    /** What the keyed task write `key` did, if it ran. */
+    taskMutation(
+      workspaceId: string,
+      key: string
+    ): { taskId: string; command: string; result: TaskSummary } | undefined {
+      const row = one(
+        'SELECT task_id, command, result FROM task_mutations WHERE workspace_id = ? AND idempotency_key = ?',
+        workspaceId,
+        key
+      )
+      return row
+        ? {
+            taskId: row.task_id as string,
+            command: row.command as string,
+            result: JSON.parse(row.result as string) as TaskSummary,
+          }
+        : undefined
+    },
+    /**
+     * Replaces a task whose stored version is still `expectedVersion`, and records the write's
+     * `receipt` in the same transaction.
+     */
+    saveTask(
+      task: TaskSummary,
+      expectedVersion: number,
+      receipt?: Readonly<{ key: string; command: string }>
+    ): TaskSummary {
+      return db.transaction(() => {
+        const current = this.task(task.workspaceId, task.id)
+        if (!current) throw new LocalStoreConflict('NOT_FOUND')
+        if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
+        db.query('UPDATE tasks SET summary = ? WHERE workspace_id = ? AND id = ?').run(
+          JSON.stringify(task),
+          task.workspaceId,
+          task.id
+        )
+        if (receipt)
+          db.query(
+            'INSERT INTO task_mutations (workspace_id, idempotency_key, task_id, command, result) VALUES (?, ?, ?, ?, ?)'
+          ).run(task.workspaceId, receipt.key, task.id, receipt.command, JSON.stringify(task))
+        return task
+      })()
     },
 
     projectChannelBinding(channelId: string): ProjectChannelBinding | undefined {

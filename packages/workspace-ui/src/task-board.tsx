@@ -1,5 +1,5 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
-import { Play, Plus, Search, X } from '@lucide/solid'
+import { LoaderCircle, Play, Plus, Search, X } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 
@@ -25,6 +25,7 @@ import { TaskObjective } from './private-task-objective'
 import { ProjectIcon } from './project-icon'
 import { cancelTaskBackgroundLease } from './task-background-lease'
 import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
+import type { TaskRunNote } from './task-agent-runner'
 import type { TaskPanel } from './task-detail'
 import {
   kindOption,
@@ -68,6 +69,8 @@ type Props = Readonly<{
   ) => Promise<void>
   privateContent?: PrivateContentResolver
   projects: readonly ProjectSummary[]
+  /** What the lead is doing with a task, when the board runs beside it. */
+  runNote?: (taskId: string) => TaskRunNote | undefined
   selectedTaskId: string | null
   tasks: readonly TaskSummary[]
 }>
@@ -365,6 +368,16 @@ export function TaskBoard(props: Props) {
                   )}
                 </Show>
               </div>
+              <Show when={props.runNote?.(task().id)}>
+                {(run) => (
+                  <p class="conventional-kanban-card__run" data-tone={run().tone} role="status">
+                    <Show when={run().tone === 'progress'}>
+                      <LoaderCircle class="size-3 animate-spin" aria-hidden="true" />
+                    </Show>
+                    {run().text}
+                  </p>
+                )}
+              </Show>
               <footer class="conventional-kanban-card__footer">
                 <span class="conventional-kanban-card__assignee">
                   <Show when={agentName()} fallback={<span>Unassigned</span>}>

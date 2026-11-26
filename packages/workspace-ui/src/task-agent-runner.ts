@@ -1,0 +1,391 @@
+import {
+  ApiClientError,
+  MachineNotConnectedError,
+  type AgentHqApiClient,
+} from '@adea-ai/api-client'
+import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { AgentSummary, TaskSummary } from '@adea-ai/types'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
+
+import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
+import { createClientRequestId } from './request-id'
+
+/**
+ * The board and Octy, in step (#kanban-agents): a queued task the lead may take is picked up by this
+ * machine's lead (Pi host), moved to In progress, run as a lead turn in its own conversation, and
+ * moved to In review when the lead finishes. One task runs at a time per workspace, in priority
+ * order. Everything goes through the routes the board and the Agent view already use, so it works
+ * the same with no account (the machine's own store) and signed in (Adea, relayed to the machine).
+ *
+ * Queueing a task is the person's go-ahead for the lead to start it: the runner starts the turn
+ * only when the prepared model's funding is ready, and otherwise leaves the task queued with the
+ * reason on its card.
+ */
+
+/** What the runner is doing with a task, as its card says it. */
+export type TaskRunNote = Readonly<{ tone: 'progress' | 'blocked'; text: string }>
+
+const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
+  urgent: 0,
+  high: 1,
+  normal: 2,
+  low: 3,
+}
+const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+const POLL_MS = 3_000
+const RETRY_MS = 30_000
+/** The runs this machine started, so a reload resumes them and never adopts a person's task. */
+const RUNS_KEY = 'adea.task-runs.v1'
+
+type TaskCommand = ReturnType<typeof command>
+type Run = Readonly<{
+  taskId: string
+  channelId: string
+  intentId: string
+  /**
+   * The exact start this runner sent, kept before it is sent. Replaying it is the receipt that the
+   * runner's start landed: a task a person started answers it with a conflict, and is never run.
+   */
+  start?: TaskCommand
+}>
+
+function storedRuns(workspaceId: string): Run[] {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(RUNS_KEY) ?? '{}') as Record<
+      string,
+      Run[]
+    >
+    return Array.isArray(all[workspaceId]) ? all[workspaceId]! : []
+  } catch {
+    return []
+  }
+}
+
+function saveRuns(workspaceId: string, runs: readonly Run[]) {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(RUNS_KEY) ?? '{}') as Record<
+      string,
+      readonly Run[]
+    >
+    all[workspaceId] = runs
+    globalThis.localStorage?.setItem(RUNS_KEY, JSON.stringify(all))
+  } catch {
+    // Without storage a reload starts over; idempotency keys keep the rerun on the same turn.
+  }
+}
+
+/** Drops a task's run once it has nothing left to resume. */
+const forget = (workspaceId: string, taskId: string) =>
+  saveRuns(
+    workspaceId,
+    storedRuns(workspaceId).filter((stored) => stored.taskId !== taskId)
+  )
+
+/** The next task the lead should take: queued, its own or nobody's, every dependency done. */
+export function nextRunnableTask(
+  tasks: readonly TaskSummary[],
+  leadId: string,
+  skip: ReadonlySet<string> = new Set()
+): TaskSummary | undefined {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  return tasks
+    .filter(
+      (task) =>
+        task.lifecycleState === 'queued' &&
+        !skip.has(task.id) &&
+        (!task.agentId || task.agentId === leadId) &&
+        task.dependencyIds.every((id) => byId.get(id)?.lifecycleState === 'completed')
+    )
+    .toSorted(
+      (a, b) =>
+        PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] ||
+        a.createdAt.localeCompare(b.createdAt)
+    )[0]
+}
+
+/** The lead's prompt for a task: what to do, and how the person will know it is done. */
+export function taskPrompt(task: TaskSummary): string {
+  const objective = task.objective?.trim()
+  return [
+    `Task: ${task.title}`,
+    ...(objective && objective !== task.title ? ['', objective] : []),
+    '',
+    'Work on this task. When you are done, say what you changed and how to check it.',
+  ].join('\n')
+}
+
+/** Why the lead could not take a task, in words for its card. */
+export function taskRunBlockedCopy(error: unknown): string {
+  if (error instanceof MachineNotConnectedError) return 'Waiting for your machine to connect.'
+  if (error instanceof ApiClientError) {
+    if (error.status === 503 || error.code === 'local_agent_unavailable')
+      return 'Waiting for the Pi host to start.'
+    if (error.status === 401 || error.status === 403) return 'Sign in again so Octy can start.'
+  }
+  if (leadTurnRefusalState(error)) return 'Octy can’t start this here. Open its conversation.'
+  return 'Octy couldn’t start. Retrying shortly.'
+}
+
+const command = (prefix: string, expectedVersion?: number) => {
+  const id = createClientRequestId()
+  return {
+    correlationId: `runner:${prefix}:${id}`,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    idempotencyKey: `${prefix}:${id}`,
+    requestId: id,
+  }
+}
+
+export function createTaskAgentRunner(options: {
+  client: AgentHqApiClient
+  enabled: () => boolean
+  workspaceId: () => string | undefined
+  tasks: () => readonly TaskSummary[] | undefined
+  lead: () => AgentSummary | undefined
+  /** Re-reads the board after the runner moved a task. */
+  refresh: () => void
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}) {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
+  const now = options.now ?? (() => Date.now())
+  const [notes, setNotes] = createSignal<ReadonlyMap<string, TaskRunNote>>(new Map())
+  const note = (taskId: string, value: TaskRunNote | undefined) =>
+    setNotes((current) => {
+      const next = new Map(current)
+      if (value) next.set(taskId, value)
+      else next.delete(taskId)
+      return next
+    })
+  let busy = false
+  let disposed = false
+  let generation = 0
+  // A task that could not start waits before the next attempt, so a stopped host is not hammered.
+  const retryAt = new Map<string, number>()
+  onCleanup(() => {
+    disposed = true
+    generation += 1
+  })
+
+  const live = (run: number) => !disposed && run === generation && options.enabled()
+
+  /** Replays the runner's recorded start: answered only if that very start was applied. */
+  async function startLanded(workspaceId: string, run: Run): Promise<boolean> {
+    if (!run.start) return false
+    try {
+      await options.client.startTask(workspaceId, run.taskId, run.start)
+      return true
+    } catch (error) {
+      // A refused replay (another start, a newer version) is not this runner's; anything else is
+      // retried on the next pass, with the run kept.
+      if (error instanceof ApiClientError && error.status === 409) return false
+      throw error
+    }
+  }
+
+  async function latest(workspaceId: string, taskId: string) {
+    return (await options.client.getTask(workspaceId, taskId)).task
+  }
+
+  /** Follows a dispatched turn to its end, then moves the task to review. */
+  async function follow(workspaceId: string, run: Run, epoch: number) {
+    let turn: ApiLeadTurnStatus | undefined
+    while (live(epoch)) {
+      turn = (await options.client.getLeadTurnStatus(workspaceId, run.intentId)).leadTurn
+      if (TERMINAL.has(turn.state)) break
+      // Claimed, but the dispatch did not land (a reload or a failed call): start it now, only if
+      // the runner's own start landed and the task is still the lead's and In progress.
+      if (!turn.dispatchId && turn.state === 'prepared') {
+        if (!(await startLanded(workspaceId, run))) {
+          forget(workspaceId, run.taskId)
+          note(run.taskId, undefined)
+          return
+        }
+        const owned = await latest(workspaceId, run.taskId)
+        if (owned.lifecycleState !== 'in_progress' || owned.agentId !== options.lead()?.id) {
+          // Not the lead's to run any more: the turn stays undispatched and the run is dropped.
+          forget(workspaceId, run.taskId)
+          note(run.taskId, undefined)
+          return
+        }
+        turn = (await options.client.dispatchLeadTurn(workspaceId, run.intentId)).leadTurn
+        continue
+      }
+      note(run.taskId, {
+        tone: 'progress',
+        text: turn.state === 'awaiting_input' ? 'Octy needs your answer.' : 'Octy is working.',
+      })
+      await sleep(POLL_MS)
+    }
+    if (!live(epoch) || !turn) return
+    const task = await latest(workspaceId, run.taskId)
+    if (!live(epoch)) return
+    const lead = options.lead()
+    // Missing lead data can be temporary during a refresh. Keep the marker until
+    // we can confirm ownership or the task has left In progress.
+    if (turn.state === 'completed' && task.lifecycleState === 'in_progress' && !lead) return
+    if (
+      turn.state === 'completed' &&
+      task.lifecycleState === 'in_progress' &&
+      task.agentId === lead?.id
+    ) {
+      await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
+      if (!live(epoch)) return
+      note(run.taskId, undefined)
+    } else if (turn.state !== 'completed')
+      note(run.taskId, { tone: 'blocked', text: 'Octy stopped. Open its conversation.' })
+    else note(run.taskId, undefined)
+    // A failed review write must leave this run available after reload or retry.
+    forget(workspaceId, run.taskId)
+    options.refresh()
+  }
+
+  /** Picks up one queued task: its conversation, the lead's turn, then In progress. */
+  async function take(workspaceId: string, task: TaskSummary, lead: AgentSummary, epoch: number) {
+    note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
+    let channelId = task.conversation.channelId
+    let current = task
+    if (!channelId) {
+      channelId = (
+        await options.client.createDirectAgentTopic(workspaceId, {
+          agentId: lead.id,
+          idempotencyKey: `task-run:${task.id}`,
+          // Outside any project: the machine's own Home keeps topics there, and so does Adea.
+          title: task.title,
+        })
+      ).channel.id
+      current = (
+        await options.client.setTaskConversationReferences(
+          workspaceId,
+          task.id,
+          { channelId },
+          command('conversation', current.version)
+        )
+      ).task
+    }
+    if (!live(epoch)) return
+    const sent = await options.client.createMessage(workspaceId, channelId, {
+      bodyText: taskPrompt(current),
+      idempotencyKey: `task-run:${task.id}`,
+      leadTurn: true,
+      mentions: [],
+    })
+    const intentId = sent.leadTurn?.intentId ?? sent.message.id
+    let turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    if (!turn.dispatchId && !TERMINAL.has(turn.state)) {
+      if (turn.state !== 'prepared')
+        turn = (await options.client.prepareLeadTurn(workspaceId, intentId)).leadTurn
+      const binding = leadFundingBinding(turn)
+      if (turn.state !== 'prepared' || !binding) {
+        note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
+        retryAt.set(task.id, now() + RETRY_MS)
+        return
+      }
+      const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
+      if (funding.state !== 'ready') {
+        note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
+        retryAt.set(task.id, now() + RETRY_MS)
+        return
+      }
+    }
+    if (!live(epoch)) return
+    // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
+    // each write names the version it read, so a task cancelled, reassigned or edited meanwhile is
+    // never run. A refused claim leaves the turn undispatched.
+    current = await latest(workspaceId, task.id)
+    if (current.lifecycleState !== 'queued' || (current.agentId && current.agentId !== lead.id)) {
+      forget(workspaceId, task.id)
+      note(task.id, undefined)
+      return
+    }
+    if (!current.agentId)
+      current = (
+        await options.client.assignTask(
+          workspaceId,
+          current.id,
+          lead.id,
+          command('assign', current.version)
+        )
+      ).task
+    // The start is recorded before it is sent, so one whose response is lost (the write landed,
+    // the caller never saw it) is resumed on the same turn once its replay confirms it.
+    const claimed: Run = {
+      taskId: task.id,
+      channelId,
+      intentId,
+      start: command('start', current.version),
+    }
+    saveRuns(workspaceId, [
+      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
+      claimed,
+    ])
+    current = (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
+    if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
+      await options.client.dispatchLeadTurn(workspaceId, intentId)
+    options.refresh()
+    await follow(workspaceId, claimed, epoch)
+  }
+
+  async function step(epoch: number) {
+    const workspaceId = options.workspaceId()
+    const tasks = options.tasks()
+    const lead = options.lead()
+    if (busy || !workspaceId || !tasks || !lead || !live(epoch)) return
+    busy = true
+    let target: TaskSummary | undefined
+    try {
+      // A run this machine started and has not seen finish comes first, after a reload too.
+      const byId = new Map(tasks.map((task) => [task.id, task]))
+      // A run whose task has moved on (reviewed, cancelled, done) is finished; a queued one is
+      // a claim that never landed and is taken again below, on the same turn.
+      const runs = storedRuns(workspaceId)
+      const open = runs.filter((run) => {
+        const state = byId.get(run.taskId)?.lifecycleState
+        return !state || state === 'queued' || state === 'in_progress'
+      })
+      if (open.length !== runs.length) saveRuns(workspaceId, open)
+      const resumed = open.find((run) => byId.get(run.taskId)?.lifecycleState === 'in_progress')
+      if (resumed) {
+        target = byId.get(resumed.taskId)
+        await follow(workspaceId, resumed, epoch)
+        return
+      }
+      const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
+      target = nextRunnableTask(tasks, lead.id, waiting)
+      if (target) await take(workspaceId, target, lead, epoch)
+    } catch (error) {
+      if (target) {
+        note(target.id, { tone: 'blocked', text: taskRunBlockedCopy(error) })
+        retryAt.set(target.id, now() + RETRY_MS)
+      }
+    } finally {
+      busy = false
+    }
+  }
+
+  let runningFor: string | undefined
+  createEffect(
+    () => [options.enabled(), options.workspaceId(), options.tasks(), options.lead()] as const,
+    ([enabled, workspaceId]) => {
+      // Another workspace, or the runner switched off: whatever was in flight stops at its next step.
+      if (!enabled || workspaceId !== runningFor) {
+        generation += 1
+        busy = false
+        setNotes(new Map())
+        runningFor = enabled ? workspaceId : undefined
+      }
+      if (!enabled || !workspaceId) return
+      void step(generation)
+    }
+  )
+  // A blocked task is tried again once its wait is over, even if nothing else changed.
+  const timer = setInterval(() => {
+    if (options.enabled()) void step(generation)
+  }, RETRY_MS)
+  onCleanup(() => clearInterval(timer))
+
+  return {
+    /** The runner's note for a task's card, if it is doing anything with it. */
+    note: (taskId: string) => notes().get(taskId),
+  }
+}

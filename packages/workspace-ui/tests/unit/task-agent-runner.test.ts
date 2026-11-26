@@ -1,0 +1,463 @@
+import { describe, expect, test } from 'bun:test'
+import { ApiClientError, MachineNotConnectedError } from '@adea-ai/api-client'
+import type { AgentSummary, TaskSummary } from '@adea-ai/types'
+import { createRoot, createSignal, flush } from 'solid-js'
+
+import {
+  createTaskAgentRunner,
+  nextRunnableTask,
+  taskPrompt,
+  taskRunBlockedCopy,
+} from '../../src/task-agent-runner'
+import { taskWriteFailureCopy } from '../../src/task-presentation'
+
+const LEAD = 'lead-1'
+const task = (overrides: Partial<TaskSummary> & Pick<TaskSummary, 'id'>): TaskSummary => ({
+  artifactRefs: [],
+  conversation: {},
+  createdAt: '2026-11-25T00:00:00.000Z',
+  creator: { kind: 'user', userId: 'u' },
+  dependencyIds: [],
+  kind: 'feature',
+  lifecycleState: 'queued',
+  objective: 'Do it',
+  priority: 'normal',
+  title: overrides.id,
+  updatedAt: '2026-11-25T00:00:00.000Z',
+  version: 1,
+  workspaceId: 'w',
+  ...overrides,
+})
+
+describe('which task the lead takes next', () => {
+  test('the most urgent queued task that is the lead’s or nobody’s, with its dependencies done', () => {
+    const tasks = [
+      task({ id: 'planned', lifecycleState: 'created', priority: 'urgent' }),
+      task({ id: 'other-agent', agentId: 'someone-else', priority: 'urgent' }),
+      task({ id: 'blocked', priority: 'urgent', dependencyIds: ['open'] }),
+      task({ id: 'open', lifecycleState: 'in_progress' }),
+      task({ id: 'normal-old', createdAt: '2026-11-24T00:00:00.000Z' }),
+      task({ id: 'high', priority: 'high', agentId: LEAD }),
+    ]
+    expect(nextRunnableTask(tasks, LEAD)?.id).toBe('high')
+    expect(nextRunnableTask(tasks, LEAD, new Set(['high']))?.id).toBe('normal-old')
+    expect(nextRunnableTask([task({ id: 'done', lifecycleState: 'completed' })], LEAD)).toBe(
+      undefined
+    )
+  })
+
+  test('the prompt says what to do once, and asks how to check it', () => {
+    expect(taskPrompt(task({ id: 'Fix login', objective: 'Fix login' }))).toBe(
+      'Task: Fix login\n\nWork on this task. When you are done, say what you changed and how to check it.'
+    )
+    expect(taskPrompt(task({ id: 'Fix login', objective: 'Sign-in works again.' }))).toContain(
+      'Task: Fix login\n\nSign-in works again.\n\n'
+    )
+  })
+
+  test('a blocked start says what it waits for', () => {
+    expect(taskRunBlockedCopy(new MachineNotConnectedError())).toBe(
+      'Waiting for your machine to connect.'
+    )
+    expect(taskRunBlockedCopy(new ApiClientError('x', 503, 'local_agent_unavailable'))).toBe(
+      'Waiting for the Pi host to start.'
+    )
+    expect(taskRunBlockedCopy(new ApiClientError('x', 401))).toBe(
+      'Sign in again so Octy can start.'
+    )
+  })
+
+  test('a failed task write names its cause, never the fields for a sign-in', () => {
+    expect(taskWriteFailureCopy(new ApiClientError('x', 401), 'create')).toBe(
+      'Your session ended. Sign in again, then retry.'
+    )
+    expect(taskWriteFailureCopy(new Error('x'), 'create')).toBe(
+      'Couldn’t create the task. Try again.'
+    )
+  })
+})
+
+describe('the task runner', () => {
+  test('resumes a completed run after missing lead data and a failed review write', async () => {
+    const calls: string[] = []
+    let current = task({ id: 't1' })
+    let turnState = 'blocked'
+    let loseLead = true
+    const [lead, setLead] = createSignal<AgentSummary | undefined>({
+      id: LEAD,
+      isWorkspaceLead: true,
+    } as AgentSummary)
+    const leadMissing = Promise.withResolvers<void>()
+    const reviewFailed = Promise.withResolvers<void>()
+    const stored = new Map<string, string>()
+    const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+      },
+    })
+    let intentDuringReview: string | undefined
+    let attempts = 0
+    const storedIntent = () => JSON.parse(stored.get('adea.task-runs.v1') ?? '{}').w?.[0]?.intentId
+    const save = (next: Partial<TaskSummary>) => {
+      current = { ...current, ...next, version: current.version + 1 }
+      return { task: current }
+    }
+    const client = {
+      getTask: async () => {
+        if (loseLead && turnState === 'completed') {
+          loseLead = false
+          setLead(undefined)
+          leadMissing.resolve()
+        }
+        return { task: current }
+      },
+      createDirectAgentTopic: async (_w: string, input: { idempotencyKey: string }) => {
+        calls.push(`topic:${input.idempotencyKey}`)
+        return { channel: { id: 'c1' } }
+      },
+      setTaskConversationReferences: async (_w: string, _t: string, ref: { channelId: string }) => {
+        calls.push(`conversation:${ref.channelId}`)
+        return save({ conversation: ref })
+      },
+      createMessage: async (_w: string, channelId: string, input: { leadTurn?: true }) => {
+        calls.push(`message:${channelId}:${input.leadTurn}`)
+        return { message: { id: 'm1' }, leadTurn: { intentId: 'i1' } }
+      },
+      getLeadTurnStatus: async () => ({ leadTurn: { state: turnState } }),
+      prepareLeadTurn: async () => {
+        calls.push('prepare')
+        turnState = 'prepared'
+        return {
+          leadTurn: {
+            state: 'prepared',
+            executionId: 'e',
+            attemptId: 'a',
+            selectionRef: 's',
+            selectionRevision: 1,
+          },
+        }
+      },
+      getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+      dispatchLeadTurn: async () => {
+        calls.push('dispatch')
+        turnState = 'running'
+        return { leadTurn: { state: 'running', dispatchId: 'd' } }
+      },
+      startTask: async () => {
+        calls.push('start')
+        return save({ lifecycleState: 'in_progress' })
+      },
+      assignTask: async (_w: string, _t: string, agentId: string) => {
+        calls.push(`assign:${agentId}`)
+        return save({ agentId })
+      },
+      reviewTask: async () => {
+        calls.push('review')
+        intentDuringReview = storedIntent()
+        if (++attempts === 1) {
+          reviewFailed.resolve()
+          throw new Error('temporary review write failure')
+        }
+        return save({ lifecycleState: 'in_review' })
+      },
+    }
+    let polls = 0
+    const settled = Promise.withResolvers<void>()
+    const mount = () =>
+      createRoot((stop) => {
+        const [tasks] = createSignal<readonly TaskSummary[]>([current])
+        createTaskAgentRunner({
+          client: client as never,
+          enabled: () => true,
+          workspaceId: () => 'w',
+          tasks,
+          lead,
+          refresh: () => {
+            if (current.lifecycleState === 'in_review') settled.resolve()
+          },
+          // Each poll lets the turn run a little; the third finishes it.
+          sleep: async () => {
+            polls += 1
+            if (polls === 2) turnState = 'completed'
+          },
+        })
+        return stop
+      })
+    let dispose = mount()
+    flush()
+    try {
+      await leadMissing.promise
+      await Bun.sleep(0)
+      expect(storedIntent()).toBe('i1')
+      expect(attempts).toBe(0)
+      dispose()
+      setLead({ id: LEAD, isWorkspaceLead: true } as AgentSummary)
+      dispose = mount()
+      flush()
+      await reviewFailed.promise
+      await Bun.sleep(0)
+      expect(storedIntent()).toBe('i1')
+      expect(current.lifecycleState).toBe('in_progress')
+      dispose()
+      dispose = mount()
+      flush()
+      await settled.promise
+    } finally {
+      dispose()
+      if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
+      else Reflect.deleteProperty(globalThis, 'localStorage')
+    }
+    expect(intentDuringReview).toBe('i1')
+    expect(JSON.parse(stored.get('adea.task-runs.v1') ?? '{}').w).toEqual([])
+    expect(calls).toEqual([
+      'topic:task-run:t1',
+      'conversation:c1',
+      'message:c1:true',
+      'prepare',
+      `assign:${LEAD}`,
+      'start',
+      'dispatch',
+      'review',
+      'review',
+    ])
+    expect(current.lifecycleState).toBe('in_review')
+  })
+
+  for (const [label, change] of [
+    ['cancelled', { lifecycleState: 'cancelled' }],
+    ['reassigned', { agentId: 'someone-else' }],
+  ] as const) {
+    test(`never dispatches a task ${label} while its turn was being prepared`, async () => {
+      let current = task({ id: `t-${label}`, conversation: { channelId: 'c3' } })
+      const calls: string[] = []
+      const checked = Promise.withResolvers<void>()
+      let reads = 0
+      const client = {
+        // The first read is the claim, after prepare and funding: the person changed it by then.
+        getTask: async () => {
+          reads += 1
+          queueMicrotask(() => checked.resolve())
+          return { task: current }
+        },
+        createMessage: async () => ({ message: { id: 'm3' }, leadTurn: { intentId: 'i3' } }),
+        getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
+        prepareLeadTurn: async () => {
+          calls.push('prepare')
+          current = { ...current, ...change, version: current.version + 1 }
+          return {
+            leadTurn: {
+              state: 'prepared',
+              executionId: 'e',
+              attemptId: 'a',
+              selectionRef: 's',
+              selectionRevision: 1,
+            },
+          }
+        },
+        getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+        dispatchLeadTurn: async () => {
+          calls.push('dispatch')
+          return { leadTurn: { state: 'running', dispatchId: 'd' } }
+        },
+        startTask: async () => {
+          calls.push('start')
+          return { task: current }
+        },
+        assignTask: async () => {
+          calls.push('assign')
+          return { task: current }
+        },
+      }
+      const dispose = createRoot((stop) => {
+        createTaskAgentRunner({
+          client: client as never,
+          enabled: () => true,
+          workspaceId: () => 'w',
+          tasks: () => [task({ id: `t-${label}`, conversation: { channelId: 'c3' } })],
+          lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+          refresh: () => {},
+        })
+        return stop
+      })
+      flush()
+      await checked.promise
+      await Bun.sleep(0)
+      dispose()
+      expect(reads).toBe(1)
+      expect(calls).toEqual(['prepare'])
+    })
+  }
+
+  // The start's request reaches the store, the transition lands, and the response is lost; or it
+  // never lands and a person starts the task by hand. Only the first is the runner's to run.
+  for (const [label, lost] of [
+    ['resumes the same turn when the start lands but its response is lost', 'landed'],
+    ['never runs a task a person started after the runner’s start was lost', 'manual'],
+  ] as const) {
+    test(label, async () => {
+      const calls: string[] = []
+      let current = task({ id: `t4-${lost}`, conversation: { channelId: 'c4' } })
+      let turn: { state: string; dispatchId?: string } = { state: 'blocked' }
+      const stored = new Map<string, string>()
+      const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+        },
+      })
+      const runs = () => JSON.parse(stored.get('adea.task-runs.v1') ?? '{}').w ?? []
+      const save = (next: Partial<TaskSummary>) => {
+        current = { ...current, ...next, version: current.version + 1 }
+        return { task: current }
+      }
+      // The store's receipts: a replayed key answers as it did; any other stale start conflicts.
+      const receipts = new Map<string, TaskSummary>()
+      const startLost = Promise.withResolvers<void>()
+      const resumed = Promise.withResolvers<void>()
+      const client = {
+        getTask: async () => ({ task: current }),
+        createMessage: async () => ({ message: { id: 'm4' }, leadTurn: { intentId: 'i4' } }),
+        getLeadTurnStatus: async () => ({ leadTurn: turn }),
+        prepareLeadTurn: async () => {
+          calls.push('prepare')
+          turn = { state: 'prepared' }
+          return {
+            leadTurn: {
+              state: 'prepared',
+              executionId: 'e',
+              attemptId: 'a',
+              selectionRef: 's',
+              selectionRevision: 1,
+            },
+          }
+        },
+        getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+        assignTask: async (_w: string, _t: string, agentId: string) => {
+          calls.push('assign')
+          return save({ agentId })
+        },
+        startTask: async (
+          _w: string,
+          _t: string,
+          cmd: { idempotencyKey: string; expectedVersion: number }
+        ) => {
+          calls.push('start')
+          const replay = receipts.get(cmd.idempotencyKey)
+          if (replay) {
+            queueMicrotask(() => resumed.resolve())
+            return { task: replay }
+          }
+          if (cmd.expectedVersion !== current.version) {
+            queueMicrotask(() => resumed.resolve())
+            throw new ApiClientError('x', 409, 'version_conflict')
+          }
+          if (lost === 'landed')
+            receipts.set(cmd.idempotencyKey, save({ lifecycleState: 'in_progress' }).task)
+          queueMicrotask(() => startLost.resolve())
+          throw new Error('connection reset')
+        },
+        dispatchLeadTurn: async () => {
+          calls.push('dispatch')
+          turn = { state: 'completed', dispatchId: 'd' }
+          return { leadTurn: { state: 'running', dispatchId: 'd' } }
+        },
+        reviewTask: async () => {
+          calls.push('review')
+          return save({ lifecycleState: 'in_review' })
+        },
+      }
+      const mount = () =>
+        createRoot((stop) => {
+          const [tasks] = createSignal<readonly TaskSummary[]>([current])
+          createTaskAgentRunner({
+            client: client as never,
+            enabled: () => true,
+            workspaceId: () => 'w',
+            tasks,
+            lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+            refresh: () => {},
+            sleep: async () => {},
+          })
+          return stop
+        })
+      let dispose = mount()
+      flush()
+      try {
+        await startLost.promise
+        await Bun.sleep(0)
+        expect(runs()[0]?.start?.idempotencyKey).toStartWith('start:')
+        dispose()
+        // A person starts the task by hand: the same state a landed start would leave.
+        if (lost === 'manual') save({ lifecycleState: 'in_progress' })
+        expect(current).toMatchObject({ lifecycleState: 'in_progress', agentId: LEAD })
+        dispose = mount()
+        flush()
+        await resumed.promise
+        for (let i = 0; i < 5; i += 1) await Bun.sleep(0)
+      } finally {
+        dispose()
+        if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
+        else Reflect.deleteProperty(globalThis, 'localStorage')
+      }
+      expect(runs()).toEqual([])
+      if (lost === 'landed') {
+        expect(calls).toEqual(['prepare', 'assign', 'start', 'start', 'dispatch', 'review'])
+        expect(current.lifecycleState).toBe('in_review')
+      } else {
+        expect(calls).toEqual(['prepare', 'assign', 'start', 'start'])
+        expect(current.lifecycleState).toBe('in_progress')
+      }
+    })
+  }
+
+  test('leaves a task queued, with the reason on its card, when no model is ready', async () => {
+    const current = task({ id: 't2', conversation: { channelId: 'c2' } })
+    const blocked = Promise.withResolvers<void>()
+    let runner!: ReturnType<typeof createTaskAgentRunner>
+    const client = {
+      getTask: async () => ({ task: current }),
+      createMessage: async () => ({ message: { id: 'm2' }, leadTurn: { intentId: 'i2' } }),
+      getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
+      prepareLeadTurn: async () => ({
+        leadTurn: {
+          state: 'prepared',
+          executionId: 'e',
+          attemptId: 'a',
+          selectionRef: 's',
+          selectionRevision: 1,
+        },
+      }),
+      getModelSelectionFunding: async () => {
+        queueMicrotask(() => blocked.resolve())
+        return { funding: { state: 'blocked', reasonCode: 'NO_KEY' } }
+      },
+      startTask: async () => {
+        throw new Error('must not start')
+      },
+    }
+    const dispose = createRoot((stop) => {
+      runner = createTaskAgentRunner({
+        client: client as never,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [current],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+      })
+      return stop
+    })
+    flush()
+    await blocked.promise
+    await Promise.resolve()
+    expect(runner.note('t2')).toEqual({
+      tone: 'blocked',
+      text: 'Set up a model for Octy in Settings › Providers.',
+    })
+    dispose()
+  })
+})

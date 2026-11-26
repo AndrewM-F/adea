@@ -42,6 +42,7 @@ import {
   type ProjectConversationAuthorization,
   type ProjectConversationAccess,
 } from './project-conversations'
+import { localTaskRequest } from './tasks'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -831,12 +832,36 @@ export function createLocalAgent(options: LocalAgentOptions) {
             version: 1,
           },
           agents: [leadAgent(workspaceId)],
-          tasks: [],
+          tasks: store.listTasks(workspaceId).filter((task) => task.lifecycleState !== 'archived'),
         })
-      // The machine's own workspace has no hosted tasks or artifacts, and a signed-out request to
-      // Adea would answer 401, which the Agent view shows as a session error: list them empty.
-      if ((head === 'tasks' || head === 'artifacts') && segments.length === 1 && method === 'GET')
-        return ok(200, [])
+      // The machine's own workspace keeps its task board here (tasks.ts): a signed-out write to
+      // Adea would answer 401 and the board could never add a task. It has no hosted artifacts,
+      // and a signed-out read would be refused, which the Agent view shows as a session error.
+      if (head === 'tasks')
+        return localTaskRequest(
+          {
+            store,
+            workspaceId,
+            userId: userId(),
+            agentIds: () => [leadAgentId()],
+            projectIds: () =>
+              store
+                .listProjects(workspaceId)
+                .filter((project) => project.lifecycleState === 'active')
+                .map((project) => project.id),
+            channelExists: (channelId) => {
+              const channel = store.channel(channelId)
+              return Boolean(channel && visible(channel))
+            },
+            now: iso,
+          },
+          segments.slice(1),
+          method,
+          body,
+          request.headers,
+          url.searchParams.get('includeArchived') === 'true'
+        )
+      if (head === 'artifacts' && segments.length === 1 && method === 'GET') return ok(200, [])
       if (head === 'projects')
         return localProjectRequest({
           store,

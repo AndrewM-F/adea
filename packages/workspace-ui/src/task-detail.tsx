@@ -72,7 +72,13 @@ import {
   hasTaskBackgroundLease,
   holdTaskBackgroundLease,
 } from './task-background-lease'
-import { kindOptions, laneFor, priorityOptions, swatchTone } from './task-presentation'
+import {
+  kindOptions,
+  laneFor,
+  priorityOptions,
+  swatchTone,
+  taskWriteFailureCopy,
+} from './task-presentation'
 
 type TaskUpdate = Readonly<{
   kind?: TaskSummary['kind']
@@ -468,7 +474,8 @@ export function TaskPanel(props: CreateProps | EditProps) {
       title?: string
     } = {}
     if (titleChanged()) update.title = trimmedTitle()
-    if (objectiveChanged() && trimmedObjective().length <= OBJECTIVE_LIMIT)
+    // A task always has an objective, so a cleared description keeps the one it had.
+    if (objectiveChanged() && trimmedObjective() && trimmedObjective().length <= OBJECTIVE_LIMIT)
       update.objective = trimmedObjective()
     if (kindChanged()) update.kind = kind()
     if (priorityChanged()) update.priority = priority()
@@ -491,13 +498,14 @@ export function TaskPanel(props: CreateProps | EditProps) {
       try {
         await props.onCreate({
           kind: kind(),
-          objective: trimmedObjective(),
+          // The description is optional; the title is what needs doing when it is left blank.
+          objective: trimmedObjective() || trimmedTitle(),
           priority: priority(),
           title: trimmedTitle(),
         })
         created = true
-      } catch {
-        setStatus('Couldn’t create the task. Check the fields.')
+      } catch (error) {
+        setStatus(taskWriteFailureCopy(error, 'create'))
       } finally {
         setSaving(false)
       }
@@ -534,8 +542,8 @@ export function TaskPanel(props: CreateProps | EditProps) {
       await action({ ...edit.task, version })
       version += 1
       return true
-    } catch {
-      setStatus('Something changed. Try again.')
+    } catch (error) {
+      setStatus(taskWriteFailureCopy(error, 'save'))
       return false
     }
   }
