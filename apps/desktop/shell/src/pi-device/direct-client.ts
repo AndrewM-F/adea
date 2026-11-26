@@ -84,13 +84,24 @@ export class DirectPairError extends Error {
   }
 }
 
+/**
+ * The one URL this module dials: a path on a machine the person paired with directly, at one of the
+ * `host:port` routes `adea pair` printed (a Tailscale or LAN address, checked by
+ * `isDirectPairAddress` before pairing). Plain HTTP is deliberate: the pairing is CPace and
+ * everything after it is a sealed relay envelope, so the transport carries nothing a listener can
+ * use. docs/privacy.md, "Adea listens on the network in one case only".
+ */
+function directUrl(address: string, path: string): string {
+  return `http://${address}${path}`
+}
+
 async function postJson(
   fetchImpl: typeof fetch,
   address: string,
   path: string,
   body: unknown
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetchImpl(`http://${address}${path}`, {
+  const response = await fetchImpl(directUrl(address, path), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -302,7 +313,7 @@ export async function openDirectMachineSession(
     if (cached && Date.now() - cached.at < KEYRING_REFRESH_MS) return cached.keyring
     try {
       const response = await tryRoutes((address) =>
-        fetchImpl(`http://${address}${DIRECT_KEYRING_PATH}`, {
+        fetchImpl(directUrl(address, DIRECT_KEYRING_PATH), {
           method: 'GET',
           redirect: 'manual',
           signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
@@ -349,7 +360,7 @@ export async function openDirectMachineSession(
     keyring,
     post: (_path, envelope) =>
       tryRoutes((address) =>
-        fetchImpl(`http://${address}${PI_DEVICE_RELAY_HOST_ENVELOPES_PATH}`, {
+        fetchImpl(directUrl(address, PI_DEVICE_RELAY_HOST_ENVELOPES_PATH), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(envelope),

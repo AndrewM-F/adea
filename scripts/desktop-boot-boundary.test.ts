@@ -7,6 +7,12 @@ import { fileURLToPath } from 'node:url'
 import { BASELINED_ORIGINS } from './check-desktop-origins.mjs'
 
 const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
+// Direct pairing dials the machine the person paired with (`adea serve --listen`), at the
+// Tailscale or LAN address `adea pair` printed: a route the person chose, not a fixed origin, and
+// only from the shell process. Every such request is built by this one helper, and nothing else in
+// the file may name a remote URL (docs/privacy.md, "Adea listens on the network in one case only").
+const DIRECT_PAIR_CLIENT = 'apps/desktop/shell/src/pi-device/direct-client.ts'
+const DIRECT_PAIR_URL = 'http://${address}${path}'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const shellRoot = join(root, 'apps/desktop/shell')
@@ -75,6 +81,7 @@ describe('desktop shell boot', () => {
     // polls) are shell-process endpoints, documented in
     // `check-desktop-origins.mjs`; nothing here serves them to the webview.
     const violations: string[] = []
+    const directPairUrls: string[] = []
     for (const { path, source } of await shellSources()) {
       const baselined = new Set(
         BASELINED_ORIGINS.filter((origin) => !origin.files || origin.files.includes(path)).map(
@@ -91,11 +98,17 @@ describe('desktop shell boot', () => {
           // A forge's host-relative avatar path resolves against the forge host the user connected;
           // it names no fixed origin (dev-runtime/github/untrusted.ts avatarUrl).
           if (path === AVATAR_RESOLVER && host === '${host}${value}') continue
+          if (path === DIRECT_PAIR_CLIENT && literal === DIRECT_PAIR_URL) {
+            directPairUrls.push(`${path}:${index + 1}`)
+            continue
+          }
           violations.push(`${path}:${index + 1} ${literal}`)
         }
       }
     }
     expect(violations).toEqual([])
+    // The direct-pairing exception covers its one URL helper, not a pattern that may spread.
+    expect(directPairUrls).toHaveLength(1)
   })
 
   test('exposes the desktop command endpoint and the bridge', async () => {
