@@ -6,6 +6,7 @@ import { SkillError, redactSecrets, toChannelError } from '../shell/src/dev-runt
 import {
   classifyPreviewSource,
   detectLicense,
+  gitFailure,
   hasScripts,
   resolveDefaultCommit,
 } from '../shell/src/dev-runtime/skills/preview'
@@ -52,6 +53,27 @@ describe('skill preview rules', () => {
     ).toBe(sha)
     expect(calls).toEqual([['ls-remote', '--', 'https://github.com/a/b.git', 'HEAD']])
     await expect(resolveDefaultCommit('x', async () => '')).rejects.toThrow(SkillError)
+  })
+
+  test('a failed ls-remote is offline only when the network failed', () => {
+    const gitError = (stderr: string, extra: Record<string, unknown> = {}) =>
+      Object.assign(new Error(`Command failed: git ls-remote\n${stderr}`), extra)
+    for (const stderr of [
+      "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com",
+      "fatal: unable to access 'https://github.com/a/b.git/': Failed to connect to github.com port 443",
+      'getaddrinfo ENOTFOUND github.com',
+      "fatal: unable to access 'https://github.com/a/b.git/': CONNECT tunnel failed, response 502",
+    ])
+      expect(gitFailure(gitError(stderr)).code).toBe('offline')
+    expect(gitFailure(gitError('', { killed: true, signal: 'SIGTERM' })).code).toBe('offline')
+    for (const stderr of [
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found",
+    ])
+      expect(gitFailure(gitError(stderr)).code).toBe('upstream')
+    expect(
+      gitFailure(Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }))
+    ).toMatchObject({ code: 'upstream', message: 'git is not installed' })
   })
 
   test('reads licenses from frontmatter or a license file and flags restrictive terms', () => {

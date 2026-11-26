@@ -190,7 +190,7 @@ test('receipts and errors have fixed copy', () => {
       failures: [{ path: '/x', code: 'cancelled', message: 'cancelled' }],
     })
   ).toBe('Cancelled. Nothing changed.')
-  expect(skillsErrorCopy('offline')).toBe('Offline. Preview a source instead.')
+  expect(skillsErrorCopy('offline')).toBe('Offline. You can still preview a local folder.')
   expect(skillsErrorCopy('rate-limited', 1200)).toBe('Too many searches. Try again in 2 s.')
   expect(skillsErrorCopy('stale-plan')).toBe('Something changed. Review again.')
   expect(skillsErrorCopy('nope')).toBe('Something went wrong.')
