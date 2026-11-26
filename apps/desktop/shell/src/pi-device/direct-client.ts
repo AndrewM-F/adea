@@ -84,6 +84,14 @@ export class DirectPairError extends Error {
   }
 }
 
+/** A successfully verified keyring explicitly no longer authorizes this session. */
+export class DirectPairSessionRevokedError extends DirectPairError {
+  constructor() {
+    super('DIRECT_PAIR_KEYRING_INVALID', 'this session is not listed')
+    this.name = 'DirectPairSessionRevokedError'
+  }
+}
+
 /**
  * The one URL this module dials: a path on a machine the person paired with directly, at one of the
  * `host:port` routes `adea pair` printed (a Tailscale or LAN address, checked by
@@ -147,7 +155,7 @@ async function trustedKeyring(
       (entry) => entry.signingPublicKey === signingPublicKey && entry.revokedAt === undefined
     )
   )
-    throw new DirectPairError('DIRECT_PAIR_KEYRING_INVALID', 'this session is not listed')
+    throw new DirectPairSessionRevokedError()
   return verified
 }
 
@@ -328,8 +336,8 @@ export async function openDirectMachineSession(
       cached = { keyring: verified, at: Date.now() }
       return verified
     } catch (error) {
-      // A revoked session, or a keyring older than one seen, is final; an unreachable listener
-      // falls back to the last keyring that verified.
+      // A verified revocation or failed keyring verification must fail closed, without cached keys.
+      // Only an unreachable listener falls back to the last keyring that verified.
       if (error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID') {
         cached = undefined
         throw error

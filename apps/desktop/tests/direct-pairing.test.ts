@@ -2,7 +2,7 @@
 // Pi host that verifies every envelope against the keyring it was handed, exactly as the packaged
 // host does, and Adea's client pairing with the code and then sending sealed commands.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -33,6 +33,7 @@ import {
 import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
 import {
   DirectPairError,
+  DirectPairSessionRevokedError,
   openDirectMachineSession,
   pairDirectMachine,
 } from '../shell/src/pi-device/direct-client'
@@ -61,7 +62,10 @@ import {
   requestRelayRevocation,
   takeDirectPairCode,
 } from '../shell/src/cli/state'
+import { registerDirectMachinesRuntime } from '../shell/src/dev-runtime/machines/direct-register'
+import { createDirectMachines, directPairLabel } from '../shell/src/pi-device/direct-machines'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { decodeDirectMachine, type DevCommand } from '../../../packages/types/src/dev-runtime'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
 const cleanups: Array<() => void> = []
@@ -794,4 +798,197 @@ describe('hardening', () => {
     expect(readDirectPairRequest(dir, 15_000, () => 2_000)).toBe(id)
     expect(readDirectPairRequest(dir, 15_000, () => 20_000)).toBeUndefined()
   })
+})
+
+describe('machines this app paired directly', () => {
+  const scope = {
+    accountId: 'local',
+    workspaceId: 'local',
+    runtimeNodeId: 'node-1',
+  } as unknown as DevCommand['scope']
+
+  /** The store and its operations, dialling the loopback machine an invite names as a LAN one. */
+  async function app(m: Awaited<ReturnType<typeof machine>>) {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-direct-app-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const key = Buffer.alloc(32, 7)
+    const lan = (address: string) => address.replace(/^192\.168\.1\.4:/, '127.0.0.1:')
+    const direct = createDirectMachines({
+      path: join(dir, 'pi-device', 'direct-machines.json'),
+      key: () => key,
+      label: () => 'Studio',
+      pair: (input) =>
+        pairDirectMachine({ ...input, addresses: input.addresses.map(lan), dialable: loopback }),
+    })
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    registerDirectMachinesRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) => {
+          providers.set(operation, handler as (command: DevCommand) => Promise<unknown>)
+        },
+      },
+      scope,
+      direct,
+    })
+    const call = async (operation: string, body: Record<string, unknown>) => {
+      try {
+        return {
+          ok: true as const,
+          value: (await providers.get(operation)!({ scope, body } as DevCommand)) as any,
+        }
+      } catch (error) {
+        return { ok: false as const, error: error as { code: string; message: string } }
+      }
+    }
+    const invite = (code: string) => `adea-pair:${code}@192.168.1.4:${m.address.split(':')[1]}`
+    return { dir, key, direct, providers, call, invite }
+  }
+
+  test('pairs from the invite line, lists, checks, notices a revocation and removes', async () => {
+    const m = await machine()
+    const a = await app(m)
+    expect([...a.providers.keys()].toSorted()).toEqual([
+      'dev.machine.directCheck',
+      'dev.machine.directList',
+      'dev.machine.directPair',
+      'dev.machine.directRemove',
+    ])
+    const { code } = m.state.issueCode()
+    const paired = await a.call('dev.machine.directPair', {
+      invite: a.invite(code),
+      name: 'studio',
+    })
+    expect(paired.ok).toBe(true)
+    const machineSummary = decodeDirectMachine(paired.ok ? paired.value : undefined)
+    expect(machineSummary).toMatchObject({ name: 'studio', state: 'reachable' })
+    expect(machineSummary.machineCode).toBe(
+      await piRelayKeyFingerprint(m.pairing.relay.primarySigningPublicKey)
+    )
+    // The machine's log names this app by its computer name.
+    expect(m.log.some((line) => line.includes('paired "Studio" directly'))).toBe(true)
+
+    // The file on disk holds no key in the clear, and opens only with the device's key.
+    const file = readFileSync(join(a.dir, 'pi-device', 'direct-machines.json'), 'utf8')
+    expect(file).not.toContain('signingSeed')
+    expect(file).not.toContain(m.pairing.relay.primarySigningPublicKey)
+    const listed = await a.call('dev.machine.directList', {})
+    expect(listed.ok && listed.value.items.map((item: { id: string }) => item.id)).toEqual([
+      machineSummary.id,
+    ])
+    const wrongKey = createDirectMachines({
+      path: join(a.dir, 'pi-device', 'direct-machines.json'),
+      key: () => Buffer.alloc(32, 8),
+    })
+    expect(() => wrongKey.list()).toThrow(/cannot be read/)
+
+    expect(await a.call('dev.machine.directCheck', { id: machineSummary.id })).toMatchObject({
+      ok: true,
+      value: { state: 'reachable' },
+    })
+    await m.queue(() => revokeDirectSessions(m.keyringInput, new Set([machineSummary.sessionCode])))
+    expect(await a.call('dev.machine.directCheck', { id: machineSummary.id })).toMatchObject({
+      ok: true,
+      value: { state: 'revoked' },
+    })
+
+    expect(await a.call('dev.machine.directRemove', { id: machineSummary.id })).toMatchObject({
+      ok: true,
+    })
+    expect(await a.call('dev.machine.directList', {})).toMatchObject({
+      ok: true,
+      value: { items: [] },
+    })
+    expect(existsSync(join(a.dir, 'pi-device', 'direct-machines.json'))).toBe(false)
+  })
+
+  test('refuses a bad invite, a taken name and a wrong code with messages the window can show', async () => {
+    const m = await machine()
+    const a = await app(m)
+    expect(
+      await a.call('dev.machine.directPair', { invite: 'ABCDE-FGHJK', name: 'nas' })
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_state', message: expect.stringContaining('adea-pair:') },
+    })
+    const { code } = m.state.issueCode()
+    const wrong = code.startsWith('A') ? 'BBBBB-BBBBB' : 'AAAAA-AAAAA'
+    expect(
+      await a.call('dev.machine.directPair', { invite: a.invite(wrong), name: 'nas' })
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'permission_denied', message: 'the code is wrong or has expired' },
+    })
+    expect(
+      await a.call('dev.machine.directPair', { invite: a.invite(code), name: 'nas' })
+    ).toMatchObject({
+      ok: true,
+    })
+    const again = m.state.issueCode()
+    expect(
+      await a.call('dev.machine.directPair', { invite: a.invite(again.code), name: 'NAS' })
+    ).toMatchObject({ ok: false, error: { code: 'name_collision' } })
+    expect(await a.call('dev.machine.directCheck', { id: 'nope' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+  })
+
+  test('names this app on the machine by the computer name, in the characters a label allows', () => {
+    expect(directPairLabel('Andrews-MacBook-Pro.local')).toBe('Andrews-MacBook-Pro')
+    expect(directPairLabel('box/1:2')).toBe('box-1-2')
+    expect(directPairLabel('')).toBe('Adea')
+  })
+})
+
+test('only a verified revocation makes direct machine status permanent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-direct-status-'))
+  const valid = {} as AuthorizedSenderKeyring
+  let result: AuthorizedSenderKeyring | Error = new DirectPairError('DIRECT_PAIR_KEYRING_INVALID')
+  try {
+    const direct = createDirectMachines({
+      path: join(dir, 'paired.json'),
+      key: () => Buffer.alloc(32, 7),
+      pair: async ({ addresses }) => ({
+        record: {
+          addresses,
+          workspaceId: 'fixture',
+          primaryDeviceId: 'fixture-device',
+          primarySigningPublicKey: 'fixture',
+          revision: 1,
+          signingSeed: 'fixture',
+          encryptionPrivateKey: 'fixture',
+        },
+        keyring: valid,
+        machineFingerprint: 'fixture-machine',
+        sessionFingerprint: 'fixture-session',
+      }),
+      openSession: async (record) => ({
+        keyring: async () => {
+          if (result instanceof Error) throw result
+          return result
+        },
+        routes: () => [...record.addresses],
+        call: (() => {
+          throw new Error('No fixture command must be called')
+        }) as Awaited<ReturnType<typeof openDirectMachineSession>>['call'],
+        lead: {} as Awaited<ReturnType<typeof openDirectMachineSession>>['lead'],
+      }),
+    })
+    const paired = await direct.pair({
+      invite: formatDirectPairInvite({
+        code: generateDirectPairCode((length) => new Uint8Array(length)),
+        addresses: ['192.168.1.4:8080'],
+      }),
+      name: 'fixture',
+    })
+    expect((await direct.check(paired.id)).state).toBe('unreachable')
+    result = valid
+    expect((await direct.check(paired.id)).state).toBe('reachable')
+    result = new DirectPairSessionRevokedError()
+    expect((await direct.check(paired.id)).state).toBe('revoked')
+    result = valid
+    expect((await direct.check(paired.id)).state).toBe('revoked')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

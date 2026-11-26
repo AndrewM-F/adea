@@ -105,7 +105,21 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Agent models', ['lead model', 'default model', 'model', 'llm']],
   ],
   'workspace-machines': [
-    ['SSH', ['ssh', 'ssh config', 'remote', 'server', 'host', 'add machine', 'known hosts']],
+    [
+      'SSH and direct',
+      [
+        'ssh',
+        'ssh config',
+        'remote',
+        'server',
+        'host',
+        'add machine',
+        'known hosts',
+        'adea pair',
+        'pairing code',
+        'direct',
+      ],
+    ],
     ['Paired', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device', 'pair']],
     ['This app', ['relay', 'approve', 'remote access', 'browser']],
   ],

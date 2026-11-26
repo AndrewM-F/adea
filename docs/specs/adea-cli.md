@@ -157,7 +157,10 @@ unit uses the same store.
 
 For a machine with no account, `adea serve --listen` lets the desktop app pair with it over the
 network, without Adea. Nothing changes without the flag, and the desktop app never starts a
-listener on its own.
+listener on its own. In the desktop app, paste the `adea-pair:` line that `adea pair` prints into
+Add machine (Settings › Machines, or the Agents pane): the button turns to Pair, and the machine is
+listed with a link mark under SSH and direct (docs/specs/dev-runtime.md, "Directly paired
+machines").
 
 - Scope: `--listen` binds the 100.64.0.0/10 address that `tailscale ip -4` reports, or, when that
   command is missing, the one on Tailscale's own interface (`tailscale0` or `Tailscale`). The same

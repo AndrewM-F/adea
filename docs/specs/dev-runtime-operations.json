@@ -1113,6 +1113,30 @@
       "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user?: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
       "reply": "Machine"
     },
+    "dev.machine.directCheck": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ id: string(1..64) }",
+      "reply": "DirectMachine"
+    },
+    "dev.machine.directList": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<DirectMachine>"
+    },
+    "dev.machine.directPair": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ invite: string(1..1024); name: string(1..32) }",
+      "reply": "DirectMachine"
+    },
+    "dev.machine.directRemove": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ id: string(1..64) }",
+      "reply": "DirectMachine"
+    },
     "dev.machine.fileList": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

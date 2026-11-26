@@ -4516,6 +4516,35 @@ trust are Adea's:
 - A machine's state is Core's: `connecting`, `connected`, `needs_login` or
   `unreachable`, with Core's reason. `dev.machine.reconnect` dials now.
 
+#### Directly paired machines
+
+A machine that runs `adea serve --listen` (docs/specs/adea-cli.md, "Direct
+pairing") is paired from the line its `adea pair` prints, without an account
+or SSH:
+
+- `dev.machine.directPair` takes that `adea-pair:CODE@ip:port,...` line and a
+  `name` (1 to 32 letters, digits, `.`, `_` or `-`, unique among paired
+  machines). The shell runs CPace with the code (`pi-device/direct-client.ts`)
+  and keeps the session's signing and encryption keys. A malformed line or name
+  is `invalid_state`, an address that does not answer `remote_unavailable`
+  (retryable), and a wrong, expired or exhausted code `permission_denied`, with
+  a message the window shows as it is.
+- The records live in `<data dir>/pi-device/direct-machines.json`, sealed with
+  AES-256-GCM under a key derived from the device seed in the OS credential
+  store (`deriveDirectMachinesKey`), so the data directory alone opens nothing.
+  A file that does not open is `corrupt_state`.
+- `dev.machine.directList` returns `DirectMachine` summaries: id, name,
+  addresses, the machine's code and this app's session code (as `adea sessions`
+  lists it there), when it was paired, and its `state`. No key or code is in a
+  reply.
+- `dev.machine.directCheck` reads the machine's signed keyring. `reachable`
+  means it verified and still lists this session; `unreachable` means no
+  address answered; `revoked` means the keyring no longer lists the session
+  (its owner ran `adea sessions revoke`), and is final.
+- `dev.machine.directRemove` forgets the machine and its keys here. The machine
+  keeps listing the session until its owner revokes it, and nobody holds the
+  keys it would accept.
+
 #### Approved roots
 
 A remote directory is reachable only through a **root** a person approved on

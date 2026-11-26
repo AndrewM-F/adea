@@ -73,6 +73,15 @@ function derive(seed: Buffer, label: string): Buffer {
   return Buffer.from(hkdfSync('sha256', seed, Buffer.alloc(0), `adea-pi-device:${label}`, 32))
 }
 
+/**
+ * The AES-256-GCM key that seals the machines this app paired directly
+ * (direct-machines.ts). It comes from the device seed, which lives in the OS credential store, so
+ * a copied data directory opens nothing on its own.
+ */
+export function deriveDirectMachinesKey(seed: Buffer): Buffer {
+  return derive(seed, 'direct-machines-v1')
+}
+
 function rawPublic(key: KeyObject): string {
   const x = key.export({ format: 'jwk' }).x
   if (!x) throw new Error('PI_DEVICE_KEY_INVALID')

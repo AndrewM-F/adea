@@ -18,8 +18,10 @@ function settingsContext(runtime: DevRuntimeService): DevUtilityContext {
 
 export function MachinesSettings(props: { runtime?: DevRuntimeService | undefined }) {
   const unavailable = (
-    <SettingsSection title="SSH" bodyLayout="content">
-      <EmptyDescription role="status">SSH machines need the local runtime.</EmptyDescription>
+    <SettingsSection title="SSH and direct" bodyLayout="content">
+      <EmptyDescription role="status">
+        SSH and direct machines need the local runtime.
+      </EmptyDescription>
     </SettingsSection>
   )
   return (

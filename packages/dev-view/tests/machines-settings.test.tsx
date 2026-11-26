@@ -74,7 +74,7 @@ test('lists the runtime’s machines under its preference scope, with Add machin
   } as unknown as DevRuntimeService
   const { container, dispose } = mount(runtime)
   await settle()
-  const section = container.querySelector('[aria-label="SSH machines"]')
+  const section = container.querySelector('[aria-label="SSH and direct machines"]')
   expect(section).not.toBeNull()
   expect(section!.textContent).toContain('devbox')
   expect(
@@ -90,6 +90,6 @@ test('lists the runtime’s machines under its preference scope, with Add machin
 test('without the local runtime it says so instead of an empty list', async () => {
   const { container, dispose } = mount(undefined)
   await settle()
-  expect(container.textContent).toContain('SSH machines need the local runtime.')
+  expect(container.textContent).toContain('SSH and direct machines need the local runtime.')
   dispose()
 })
