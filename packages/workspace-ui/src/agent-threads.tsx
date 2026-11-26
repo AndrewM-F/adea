@@ -99,6 +99,24 @@ function threadTone(state: string): StatusTone {
   return 'neutral'
 }
 
+const DISPATCH_ID = /^dispatch_[a-f0-9]{32}$/
+const PROJECT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * The session Dev opens for a lead turn. A turn this machine's Pi host runs reports its engine
+ * session (`ses_…`) as its `runtimeSessionId`, but the host lists the turn as `pi-lead:<dispatchId>`
+ * and never lists that engine session on its own, so Dev could not read it. A lead turn that runs
+ * in a project's own session (a UUID) opens that session.
+ */
+function leadDevSessionId(
+  turn: Readonly<{ dispatchId?: string | null; runtimeSessionId?: string | null }>
+): string | undefined {
+  const session = turn.runtimeSessionId ?? undefined
+  if (session && PROJECT_SESSION_ID.test(session)) return session
+  if (turn.dispatchId && DISPATCH_ID.test(turn.dispatchId)) return `pi-lead:${turn.dispatchId}`
+  return session
+}
+
 /**
  * Agent view's right sidebar: every agent the durable lead runs for the open conversation, each
  * as its own chat thread. The newest lead turn's tabs are Octy (the lead) and one per child job
@@ -436,7 +454,7 @@ export function AgentThreads(props: {
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="text-sm font-medium">Octy</span>
                         <Badge variant="outline">{turnStateLabel(current())}</Badge>
-                        <Show when={props.onOpenSession && current().runtimeSessionId}>
+                        <Show when={props.onOpenSession && leadDevSessionId(current())}>
                           {(sessionId) => openInDev(sessionId)}
                         </Show>
                       </div>
@@ -553,7 +571,7 @@ export function AgentThreads(props: {
                           <li class="flex flex-wrap items-center gap-2">
                             <span class="text-sm">Turn {turns().length - 1 - index()}</span>
                             <Badge variant="outline">{turnStateLabel(earlier)}</Badge>
-                            <Show when={props.onOpenSession && earlier.runtimeSessionId}>
+                            <Show when={props.onOpenSession && leadDevSessionId(earlier)}>
                               {(sessionId) => openInDev(sessionId)}
                             </Show>
                           </li>

@@ -41,6 +41,8 @@ export type LeadTurnReasonCode =
   | 'REQUESTED_MODEL_MISMATCH'
   | 'REQUESTED_PAYER_MISMATCH'
   | 'MODEL_NOT_READY'
+  /** This computer's Pi host refused the turn: its ceiling would pass the spend cap. Nothing ran. */
+  | 'SPEND_CAP_REACHED'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =
   | Readonly<{

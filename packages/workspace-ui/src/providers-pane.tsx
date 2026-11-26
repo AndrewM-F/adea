@@ -117,6 +117,9 @@ function replacedNotice(name: string, result: ReadyResult): string {
   return parts.join(' ')
 }
 
+/** Said after a setup that left the workspace with no lead model to choose from several. */
+const CHOOSE_LEAD = 'Choose a model for the lead in Agent models.'
+
 /** How far a failed setup got, and how to finish it. */
 function modelSetupNotice(name: string, error: unknown): string {
   const retry = 'Use Set up models on its row to try again.'
@@ -260,7 +263,8 @@ function ProvidersContent(props: {
       markUnset(key.credentialId, false)
       setNotice({
         tone: 'status',
-        text: done(result),
+        // Setup leaves the lead unset rather than guess among several models.
+        text: result.chooseLead ? `${done(result)} ${CHOOSE_LEAD}` : done(result),
         ...(result.leadModel ? { leadModel: result.leadModel } : {}),
       })
       return true

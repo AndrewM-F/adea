@@ -141,7 +141,8 @@ export function signInStatusText(row: SignInRow): string {
 
 /**
  * The model the lead starts on after a provider is added: the catalog's recommendation when the
- * provider reports it ready, else the provider's first ready model. Undefined when none is ready.
+ * provider reports it ready, else the provider's one ready model. Undefined when none is ready, or
+ * when several are and none is recommended: the person chooses then.
  */
 export function startingModel(
   provider: string,
@@ -159,7 +160,11 @@ export function startingModel(
       }))
   )
   const recommended = apiKeyProvider(provider)?.recommendedModel
-  return ready.find((choice) => choice.providerModel === recommended) ?? ready[0]
+  // Among several models with none recommended, any pick is a guess: the person chooses instead.
+  return (
+    ready.find((choice) => choice.providerModel === recommended) ??
+    (ready.length === 1 ? ready[0] : undefined)
+  )
 }
 
 /** True when the workspace has no lead model yet, so the new provider should become it. */
