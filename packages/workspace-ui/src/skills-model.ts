@@ -182,7 +182,7 @@ export function skillsErrorCopy(code: string | undefined, retryAfterMs?: number)
     case 'unavailable':
       return 'Open ADEA on your computer to manage skills.'
     case 'offline':
-      return 'Offline. Preview a source instead.'
+      return 'Offline. You can still preview a local folder.'
     case 'rate-limited':
       return retryAfterMs
         ? `Too many searches. Try again in ${Math.ceil(retryAfterMs / 1000)} s.`

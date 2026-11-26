@@ -102,6 +102,27 @@ const runGit: RunGit = (args, signal) =>
     )
   })
 
+// What git and Node print when the network is the problem, not the source.
+const NETWORK_FAILURE =
+  /could not resolve (?:host|proxy)|failed to connect|connect tunnel failed|ssl_connect|ssl_error_syscall|connection (?:refused|reset|timed out)|network is unreachable|no route to host|operation timed out|temporary failure in name resolution|\b(?:ENOTFOUND|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN)\b/i
+
+/**
+ * A failed `git ls-remote` as a skills error: `offline` only when the network failed or git timed
+ * out. A missing, private or misspelt repository is `upstream`, so the person is not told to wait
+ * for a connection that is already there.
+ */
+export function gitFailure(error: unknown): SkillError {
+  const failure = (typeof error === 'object' && error !== null ? error : {}) as {
+    code?: unknown
+    killed?: unknown
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  if (failure.code === 'ENOENT') return new SkillError('upstream', 'git is not installed')
+  if (failure.killed === true || NETWORK_FAILURE.test(message))
+    return new SkillError('offline', message)
+  return new SkillError('upstream', message)
+}
+
 /** The commit the remote's default branch points at. */
 export async function resolveDefaultCommit(
   remote: string,
@@ -239,9 +260,7 @@ export function createSkillPreviewService(
         if (!pin && remote) pin = await resolveDefaultCommit(remote, input.git, signal)
       } catch (error) {
         if (signal?.aborted) throw new SkillError('cancelled', 'preview was cancelled')
-        throw error instanceof SkillError
-          ? error
-          : new SkillError('offline', error instanceof Error ? error.message : String(error))
+        throw error instanceof SkillError ? error : gitFailure(error)
       }
       const staging = await mkdtemp(join(input.stagingRoot ?? tmpdir(), 'adea-skills-preview-'))
       const warnings: string[] = []
