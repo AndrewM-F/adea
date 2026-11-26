@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
-    "@adea-ai/app-framework": "0.60.6",
+    "@adea-ai/app-framework": "0.60.8",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.18.2",
