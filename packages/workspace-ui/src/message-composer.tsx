@@ -4,7 +4,14 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
-import { createDictation, DictationButton, type VoiceClient } from '@adea-ai/app-framework/voice'
+import {
+  createDictation,
+  createVoiceConversation,
+  DictationButton,
+  VoiceConversationButton,
+  VoiceConversationStatus,
+  type VoiceClient,
+} from '@adea-ai/app-framework/voice'
 
 import {
   ComposerAttachmentButton,
@@ -17,6 +24,7 @@ import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
+import { createVoiceModeFence } from './voice-mode-fence'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { parseAgentMentions } from './workspace-text-match'
 
@@ -72,6 +80,19 @@ export function MessageComposer(props: {
   retainedFailure?: string
   /** Dictation; without a client the microphone button stays disabled and says why. */
   voice?: VoiceClient
+  /**
+   * Voice mode: resolves with the next Agent reply after a spoken message is sent, to be read
+   * aloud (undefined when none comes or `signal` aborts). Without it the composer has no voice mode.
+   * It must belong to this composer's conversation: a new one (the conversation, workspace or
+   * audience changed) ends the voice turn in progress and starts voice mode afresh.
+   */
+  voiceReply?: (signal: AbortSignal) => Promise<string | undefined>
+  /**
+   * The host's explicit grant that voice mode can run here (ADEA Desktop, over the shell's voice
+   * helpers). Without it the button stays disabled with "Voice mode is available in ADEA Desktop",
+   * whatever the voice client can do.
+   */
+  desktopVoiceMode?: boolean
 }) {
   // Seeded from a retained submission present at mount; one that arrives later is taken below.
   const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
@@ -139,16 +160,34 @@ export function MessageComposer(props: {
   })
 
   const submit = async () => {
-    const bodyText = props.draft.trim()
+    await send()
+  }
+
+  /**
+   * Sends the draft, or `spoken` (a voice mode transcript) on its own: a spoken message takes no
+   * attachments, leaves the draft as it is and gets a fresh idempotency key, so saying the same
+   * words twice sends two messages. Resolves whether the message was sent.
+   */
+  const send = async (spoken?: string, spokenIn?: string): Promise<boolean> => {
+    const bodyText = (spoken ?? props.draft).trim()
     const channelId = props.channelId
-    if (!bodyText || props.disabled || sending()) return
+    // A spoken message goes only to the conversation it was spoken in.
+    if (spoken !== undefined && (disposed || spokenIn !== channelId)) return false
+    if (!bodyText || props.disabled || sending()) return false
     setSending(true)
     setSubmissionError(undefined)
     try {
       const content = {
-        artifactIds: attachmentIds(),
+        artifactIds: spoken === undefined ? attachmentIds() : [],
         bodyText,
         mentions: parseAgentMentions(bodyText, props.agents),
+      }
+      if (spoken !== undefined) {
+        const outcome = await props.onSubmit({
+          ...content,
+          idempotencyKey: createClientRequestId(),
+        })
+        return outcome?.clearDraft !== false
       }
       const retained = props.retained
       const retry =
@@ -179,9 +218,11 @@ export function MessageComposer(props: {
         setAttachmentIds([])
         submissionIdentity.reset()
       }
+      return outcome?.clearDraft !== false
     } catch (caught) {
       if (!disposed && props.channelId === channelId)
         setSubmissionError(composerFailureMessage(caught))
+      return false
     } finally {
       if (!disposed) setSending(false)
     }
@@ -241,15 +282,70 @@ export function MessageComposer(props: {
     })
   }
 
+  // Voice mode: the final transcript goes as the message, and the Agent's reply is read aloud.
+  // Talking over the reply stops it; the reply watch ends with the turn's signal. One conversation
+  // belongs to one reply source and one channel: when either changes, the old one is disposed (its
+  // microphone, speech and pending answer end) and its turn can neither send nor read a reply here.
+  // The fence makes a Stop or Escape final even while the permission prompt or the registration
+  // is still pending: nothing that completes for an ended opening starts listening.
+  const voiceFence = createVoiceModeFence()
+  onCleanup(voiceFence.end)
+  const voiceClient = createMemo(() =>
+    voiceFence.client(
+      props.desktopVoiceMode && props.voice?.platform === 'desktop' ? props.voice : undefined
+    )
+  )
+  const conversation = createMemo(() => {
+    const reply = props.voiceReply
+    if (!reply) return undefined
+    const channelId = props.channelId
+    let ended = false
+    onCleanup(() => {
+      ended = true
+      voiceFence.end()
+    })
+    return voiceFence.conversation(
+      createVoiceConversation(voiceClient(), {
+        respond: async (transcript, signal) => {
+          if (ended || signal.aborted) return undefined
+          const watch = new AbortController()
+          const stopWatching = () => watch.abort()
+          signal.addEventListener('abort', stopWatching, { once: true })
+          // Watch before sending, so a fast reply is not missed.
+          const replied = reply(watch.signal)
+          try {
+            if (!(await send(transcript, channelId)) || ended || signal.aborted) return undefined
+            const text = await replied
+            return ended || signal.aborted ? undefined : text
+          } finally {
+            signal.removeEventListener('abort', stopWatching)
+            watch.abort()
+          }
+        },
+      })
+    )
+  })
+  const conversing = () => (conversation()?.state() ?? 'off') !== 'off'
+
   const dictationStatus = (
-    <>
-      <Show when={dictation().error()}>
-        {(message) => <p class="text-destructive px-2 text-xs">{message()}</p>}
-      </Show>
-      <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
-        <p class="text-muted-foreground px-2 text-xs">Listening…</p>
-      </Show>
-    </>
+    <Show
+      when={
+        conversation() && (conversing() || conversation()?.error()) ? conversation() : undefined
+      }
+      keyed
+      fallback={
+        <>
+          <Show when={dictation().error()}>
+            {(message) => <p class="text-destructive px-2 text-xs">{message()}</p>}
+          </Show>
+          <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
+            <p class="text-muted-foreground px-2 text-xs">Listening…</p>
+          </Show>
+        </>
+      }
+    >
+      {(current) => <VoiceConversationStatus conversation={current} />}
+    </Show>
   )
 
   const [sendKey, setSendKey] = createSignal(composerSendKey())
@@ -367,17 +463,27 @@ export function MessageComposer(props: {
           </>
         }
         trailing={
-          <Show when={dictation()} keyed>
-            {(current) => (
-              <DictationButton
-                {...(props.voice ? { client: props.voice } : {})}
-                dictation={current}
-                disabled={props.disabled || sending()}
-                onText={onDictationText}
-                onFinal={onDictationFinal}
-              />
-            )}
-          </Show>
+          <>
+            <Show when={dictation()} keyed>
+              {(current) => (
+                <DictationButton
+                  {...(props.voice ? { client: props.voice } : {})}
+                  dictation={current}
+                  disabled={props.disabled || sending() || conversing()}
+                  onText={onDictationText}
+                  onFinal={onDictationFinal}
+                />
+              )}
+            </Show>
+            <Show when={conversation()} keyed>
+              {(current) => (
+                <VoiceConversationButton
+                  conversation={current}
+                  disabled={props.disabled || dictation().state() !== 'idle'}
+                />
+              )}
+            </Show>
+          </>
         }
       />
       {props.footer}
