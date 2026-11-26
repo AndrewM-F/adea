@@ -456,9 +456,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               />
             )}
           </Show>
-          <SettingsRow label="Virtual preview" help="3D preview only.">
-            <a href="/?view=virtual">Open preview</a>
-          </SettingsRow>
         </Section>
         <Show when={props.services?.defaultEditor}>
           {(defaultEditor) => <FileOpenersSetting service={defaultEditor()} />}

@@ -8,7 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { resetShortcuts } = await import('@adea-ai/dev-view/shortcuts')
+const { matchShortcut, resetShortcuts } = await import('@adea-ai/dev-view/shortcuts')
 const { KeyboardShortcutsSettings } = await import('../../src/keyboard-shortcuts-settings')
 
 const disposers: Array<() => void> = []
@@ -46,14 +46,42 @@ const CHANGE_UNREAD = 'Change the shortcut for Mark the channel unread'
 const RESET_UNREAD = 'Reset the shortcut for Mark the channel unread'
 
 describe('Keyboard shortcuts page', () => {
-  test('lists every chord; only the Agent and Dev ones can be changed', () => {
+  test('lists every chord, and every row can be changed', () => {
     const { container, button } = mount()
     expect(container.textContent).toContain('Search the workspace')
     expect(container.textContent).toContain('Move the focused pane')
-    expect(button('Change the shortcut for Search the workspace')).toBeNull()
-    expect(button('Change the shortcut for Move the focused pane')).toBeNull()
+    const rows = container.querySelectorAll('[data-slot="settings-row"]')
+    const changes = container.querySelectorAll('button[aria-label^="Change the shortcut for"]')
+    expect(rows.length).toBeGreaterThan(20)
+    expect(changes.length).toBe(rows.length)
+    expect(button('Change the shortcut for Search the workspace')).not.toBeNull()
     expect(button(CHANGE_UNREAD)).not.toBeNull()
-    expect(button('Change the shortcut for Toggle focus mode')).not.toBeNull()
+  })
+
+  test('a group row takes the new modifiers for all of its chords', async () => {
+    const { container, button } = mount()
+    button('Change the shortcut for Go to tab')!.click()
+    await waitFor(() => container.textContent!.includes('Press the new modifiers'), 'the prompt')
+    press({ key: '1', code: 'Digit1', ctrlKey: true, altKey: true })
+    await waitFor(() => button('Reset the shortcut for Go to tab') !== null, 'the Reset button')
+    expect(
+      matchShortcut({ key: '7', code: 'Digit7', ctrlKey: true, altKey: true }, 'dev.tab-7')
+    ).toBe(true)
+    button('Reset the shortcut for Go to tab')!.click()
+    await waitFor(() => button('Reset the shortcut for Go to tab') === null, 'the reset')
+    expect(matchShortcut({ key: '7', ctrlKey: true }, 'dev.tab-7')).toBe(true)
+  })
+
+  test('an app-wide chord moves too', async () => {
+    const { container, button } = mount()
+    button('Change the shortcut for Search the workspace')!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
+    press({ key: 'j', ctrlKey: true, shiftKey: true })
+    await waitFor(
+      () => button('Reset the shortcut for Search the workspace') !== null,
+      'the Reset button'
+    )
+    expect(matchShortcut({ key: 'j', ctrlKey: true, shiftKey: true }, 'app.search')).toBe(true)
   })
 
   test('Change listens, applies the next chord, and Reset puts it back', async () => {

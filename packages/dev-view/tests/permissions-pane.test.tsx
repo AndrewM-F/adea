@@ -57,4 +57,52 @@ describe('Permissions pane', () => {
     expect(document.activeElement).toBe(button!)
     dispose()
   })
+
+  test('Request asks the service for the macOS prompt, then re-checks; Relaunch relaunches', async () => {
+    const asked: string[] = []
+    let relaunched = 0
+    let microphone: 'not_determined' | 'granted' = 'not_determined'
+    const asking: Service = {
+      snapshot: async () => ({
+        hostPlatform: 'macos',
+        permissions: macPermissionIds.map((id) => ({
+          id,
+          ...(id === 'microphone'
+            ? { state: microphone }
+            : id === 'screen_recording'
+              ? { state: 'denied' as const, note: 'relaunch_required' as const }
+              : { state: 'granted' as const }),
+          probedAt: new Date().toISOString(),
+        })),
+        probedAt: new Date().toISOString(),
+      }),
+      openSettings: async () => ({ opened: true }) as never,
+      request: async (id) => {
+        asked.push(id)
+        microphone = 'granted'
+      },
+      relaunch: async () => {
+        relaunched += 1
+      },
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(() => <PermissionsPane service={asking} />, container)
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    const buttonIn = (id: string, label: string) =>
+      [
+        ...(container.querySelector(`[data-permission="${id}"]`)?.querySelectorAll('button') ?? []),
+      ].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined
+    buttonIn('microphone', 'Request')!.click()
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    expect(asked).toEqual(['microphone'])
+    expect(buttonIn('microphone', 'Request')).toBeUndefined()
+    expect(container.querySelector('[data-permission="screen_recording"]')?.textContent).toContain(
+      'Relaunch to apply'
+    )
+    buttonIn('screen_recording', 'Relaunch')!.click()
+    await settle()
+    expect(relaunched).toBe(1)
+    dispose()
+  })
 })

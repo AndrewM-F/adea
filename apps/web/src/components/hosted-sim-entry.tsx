@@ -10,8 +10,8 @@ import {
   type SimSceneEntity,
   type SimSurface,
 } from '@adea-ai/spatial/sim-bridge'
-import { Alert, AlertTitle, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { TriangleAlert } from '@lucide/solid'
 import { HostedAgentSim, type HostedSimFrame } from '@adea-ai/workspace-ui/hosted-agent-sim'
 import { useViewActive } from '@adea-ai/workspace-ui/view-active'
 import { commitSimCharacter, navigateSimDesigner } from '../lib/sim-route'
@@ -60,6 +60,8 @@ export function HostedSimEntry(props: {
   workspaceScene?: () =>
     | Readonly<{ workspaceId: string; entities: readonly SimSceneEntity[] }>
     | undefined
+  /** Starts sign-in; with it, the signed-out notice offers a Sign in action. */
+  onSignIn?: () => void
 }) {
   const [frameGeneration, setFrameGeneration] = createSignal(1)
   const [frameReloadFailed, setFrameReloadFailed] = createSignal(false)
@@ -196,23 +198,27 @@ export function HostedSimEntry(props: {
       <Show
         when={!notice()}
         fallback={
-          <Alert variant="destructive">
-            <AlertTitle>{notice()?.title}</AlertTitle>
-            <AlertDescription>{notice()?.detail}</AlertDescription>
-            <Show when={isOnline()}>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setFrameGeneration(1)
-                  setFrameReloadFailed(false)
-                  if (configuration.latest?.failed) void refetch()
-                }}
-              >
-                Try again
-              </Button>
-            </Show>
-          </Alert>
+          // Nothing else shows without the sim, so the notice is centered with room around it
+          // instead of a bar across the top of the view.
+          <div class="flex size-full items-center justify-center p-6" data-agent-sim-notice="">
+            <EmptyState
+              class="max-w-md"
+              announceAs="alert"
+              icon={<TriangleAlert />}
+              title={notice()?.title ?? ''}
+              detail={notice()?.detail ?? ''}
+              {...(isOnline()
+                ? {
+                    action: () => {
+                      setFrameGeneration(1)
+                      setFrameReloadFailed(false)
+                      if (configuration.latest?.failed) void refetch()
+                    },
+                    actionLabel: 'Try again',
+                  }
+                : {})}
+            />
+          </div>
         }
       >
         <Show when={configuration.loading}>
@@ -233,6 +239,7 @@ export function HostedSimEntry(props: {
                     }
                     character={props.character}
                     scene={props.workspaceScene}
+                    {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
                     requestGrant={(request, signal) => client().requestSimLaunch(request, signal)}
                     onNavigate={({ target }) => navigateSimDesigner(window, target)}
                     onCharacterSave={(character, request) =>

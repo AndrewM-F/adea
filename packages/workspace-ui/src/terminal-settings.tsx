@@ -130,9 +130,11 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
         />
       </AppearanceSettingsRow>
       <AppearanceSettingsRow title="Cursor" icon={<TextCursor />}>
-        <div class="flex flex-wrap items-center gap-3">
+        {/* One line: the style buttons and Blink stay together, compact, at any panel width. */}
+        <div class="flex flex-nowrap items-center gap-2">
           <ChoiceGroup
             aria-label="Cursor style"
+            size="xs"
             value={appearance().cursorStyle}
             options={CURSOR_OPTIONS}
             onChange={(cursorStyle) =>

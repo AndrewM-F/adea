@@ -96,9 +96,28 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
   const request = (meta: { id: MacPermissionId; title: string }) => {
     setPending(meta.id)
     setAnnouncement(`Requesting ${meta.title}; macOS may show a consent prompt.`)
-    void refresh({ force: true }).finally(() => {
+    // A service that can ask (the desktop shell) shows the prompt from the app itself; otherwise
+    // the probe in the re-check is what surfaces it.
+    const asked =
+      service()
+        .request?.(meta.id)
+        .catch(() => undefined) ?? Promise.resolve()
+    void asked
+      .then(() => refresh({ force: true }))
+      .finally(() => {
+        if (pending() === meta.id) setPending(undefined)
+      })
+  }
+
+  const relaunch = async (meta: { id: MacPermissionId; title: string }) => {
+    setPending(meta.id)
+    try {
+      await service().relaunch?.()
+      setAnnouncement('Relaunching ADEA.')
+    } catch {
+      setAnnouncement('Could not relaunch ADEA. Quit and reopen it.')
       if (pending() === meta.id) setPending(undefined)
-    })
+    }
   }
 
   const openSettings = async (meta: { id: MacPermissionId; title: string }) => {
@@ -119,8 +138,16 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
   onSettled(() => {
     void refresh()
     const onFocus = () => void refresh()
+    // Coming back from System Settings may only make the page visible again, without a focus.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
     window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   })
 
   // Rows are keyed by permission id, not by report object: a re-check (every window focus) brings
@@ -182,7 +209,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                     const presentation = () => presentPermission(report(), hostPlatform())
                     const degraded = () =>
                       report().state === 'denied' || report().state === 'not_determined'
-                    const actions = createMemo(() => actionsFor(report(), hostPlatform()))
+                    const actions = createMemo(() =>
+                      actionsFor(report(), hostPlatform()).filter(
+                        (action) => action.kind !== 'relaunch' || !!service().relaunch
+                      )
+                    )
                     return (
                       <SettingsRow
                         label={meta.title}
@@ -200,12 +231,13 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                             {(kind) => (
                               <Button
                                 type="button"
-                                variant={kind === 'request' ? 'default' : 'outline'}
+                                variant={kind === 'open-settings' ? 'outline' : 'default'}
                                 size="sm"
                                 aria-disabled={pending() !== undefined ? 'true' : 'false'}
                                 onClick={() => {
                                   if (pending() !== undefined) return
                                   if (kind === 'request') request(meta)
+                                  else if (kind === 'relaunch') void relaunch(meta)
                                   else void openSettings(meta)
                                 }}
                               >

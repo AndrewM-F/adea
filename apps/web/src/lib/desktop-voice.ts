@@ -24,7 +24,7 @@ class DesktopVoiceError extends Error {
 }
 
 export function createDesktopVoice(invoke: Invoke = bridgeInvoke): VoiceClient {
-  return createDesktopVoiceClient({
+  const client = createDesktopVoiceClient({
     transport: {
       async invoke(service: VoiceServiceName, input: unknown) {
         const reply = await invoke<Reply>('voice', { service, input })
@@ -35,4 +35,10 @@ export function createDesktopVoice(invoke: Invoke = bridgeInvoke): VoiceClient {
     },
     pickFolder: async () => (await pickDesktopFolder()) ?? undefined,
   })
+  // Settings › Voice › Microphone offers this when access is off: the shell opens its fixed
+  // Privacy & Security › Microphone pane (desktop-permissions.ts), never a client URL.
+  const openMicrophoneSettings = async () => {
+    await invoke('desktop_permissions_open_settings', { permissionId: 'microphone' })
+  }
+  return Object.isExtensible(client) ? Object.assign(client, { openMicrophoneSettings }) : client
 }

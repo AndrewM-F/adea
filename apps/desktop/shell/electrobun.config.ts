@@ -87,6 +87,14 @@ export default {
       // was explicitly configured; ordinary builds without an identity stay
       // unsigned.
       codesign: signsMacosBuild(process.env),
+      // The hardened runtime refuses microphone access to an app without this entitlement: no
+      // prompt and no row under Privacy & Security › Microphone. ADEA asks from its own process
+      // (src/mac-permissions-native.ts); the usage descriptions TCC also needs are added to
+      // Info.plist by the postBuild hook (scripts/privacy-usage-descriptions.ts).
+      entitlements: {
+        'com.apple.security.device.audio-input': true,
+        'com.apple.security.automation.apple-events': true,
+      },
       // The release build (apps/desktop/scripts/build-release.ts) creates the
       // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',

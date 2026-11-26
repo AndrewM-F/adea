@@ -1235,6 +1235,7 @@ type ForeignProcessRecord = {
 type MachineResourceSummary = {
   memoryTotalBytes?: string
   memoryUsedBytes?: string
+  adeaResidentBytes?: string // Adea's whole process tree, machine coverage only
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string
@@ -7680,7 +7681,10 @@ Inventory (one bounded pull per snapshot read):
   display-only and never become event payloads or telemetry.
 - `MachineResourceSummary` reads total and free memory, cumulative CPU times
   (the percentage is a delta between pulls), and the free and total bytes of
-  the volume holding the home directory.
+  the volume holding the home directory. Under machine coverage it also sums
+  the resident bytes of Adea's whole process tree (the shell process, its
+  helpers and sidecars, proven launches, and everything below them) as
+  `adeaResidentBytes`.
 
 Protection, evaluated by the host on every observation and again before
 every signal:
@@ -8054,16 +8058,18 @@ management and all resource settings live in this one sheet
   carry their own action rows; the band yields to them.
 - **Scrolling body:** the published `SheetBody` part scrolls the overview,
   attention banner, tabs, and drill-in views between the bands.
-- **Overview:** the memory used by Adea (proven launches plus processes in
-  Adea terminals) over a machine memory bar split into Adea, other listed
+- **Overview:** the memory used by Adea (its whole process tree when the
+  machine-wide listing ran, otherwise proven launches plus processes in Adea
+  terminals; under 1 GB in MB, under 10 MB with one decimal) over a machine memory bar split into Adea, other listed
   processes, other apps, and free; then CPU, ports (`N Adea · M other`), and
   storage tiles.
 - **Attention banner:** the pre-selected clean-up count and the disk it
   would free (or how many things need a look), with one line naming every
   kind of issue present — servers leaking memory, servers over the memory
-  limit, servers whose worktree was deleted, idle servers, archived
-  worktrees, and processes Adea did not start that hold ports — and a Review
-  action.
+  limit, servers whose worktree was deleted, idle servers, and archived
+  worktrees — and a Review action. A process Adea did not start that only
+  holds a port is normal (an agent CLI, a browser): it stays listed in the
+  clean-up review but never raises the banner.
 - **Servers & apps tab:** rows grouped by worktree (proven launches and
   foreign rows whose working directory is in a registered worktree), then
   deleted worktrees for launches whose worktree is gone, then "Adea", then

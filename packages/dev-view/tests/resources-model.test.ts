@@ -128,6 +128,28 @@ describe('usage cards', () => {
     )
     expect(card?.sourceLabel).toBe('Local estimate (not billing truth)')
   })
+
+  test('a provider with no source reads as not tracked, not as an error', () => {
+    const [untracked, failed] = usageCards(
+      [
+        {
+          ...base,
+          quantity: 'unknown',
+          failure: { code: 'capability_unavailable', message: 'no reviewed claude usage endpoint' },
+        },
+        {
+          ...base,
+          id: 'u3',
+          provider: 'codex',
+          quantity: 'unknown',
+          failure: { code: 'timeout', message: 'took too long' },
+        },
+      ],
+      0
+    )
+    expect(untracked).toMatchObject({ providerLabel: 'Claude Code', notTracked: true })
+    expect(failed).toMatchObject({ providerLabel: 'Codex', notTracked: false })
+  })
 })
 
 describe('retained data and metrics', () => {

@@ -26,6 +26,7 @@ import {
   History,
   Inbox,
   ListTodo,
+  Pencil,
   SlidersHorizontal,
   X,
 } from '@lucide/solid'
@@ -648,6 +649,25 @@ export function HomeView(props: HomeViewProps) {
   const today = createMemo(() => focusKey(now()))
   // A new day clears the field: each day's focus is stored under that day.
   const [focusText, setFocusText] = createSignal(() => storage()?.getItem(today()) ?? '')
+  // A set focus reads as text in the accent color; the field returns to change or clear it.
+  const [editingFocus, setEditingFocus] = createSignal(false)
+  const focusSet = () => !editingFocus() && Boolean(focusText().trim())
+  let focusInput: HTMLInputElement | undefined
+  const commitFocus = () => {
+    const text = focusText().trim()
+    setFocusText(text)
+    save(today(), text)
+    setEditingFocus(false)
+  }
+  const editFocus = () => {
+    setEditingFocus(true)
+    requestAnimationFrame(() => focusInput?.focus())
+  }
+  const clearFocus = () => {
+    setFocusText('')
+    save(today(), '')
+    editFocus()
+  }
 
   const loadUpload = async () => {
     const blob = await readHomeUpload()
@@ -1028,26 +1048,28 @@ export function HomeView(props: HomeViewProps) {
             drag={drag}
             action={
               <Show when={props.data?.usage?.length}>
-                <span class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
+                {/* One toggle, like a theme switch: the icon is the view a click turns to. */}
+                <span class="flex items-center opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
                   <ActionButton
                     variant="ghost"
                     size="icon-2xs"
-                    aria-label="Bars"
-                    aria-pressed={settings().usageView === 'bars' ? 'true' : 'false'}
-                    tooltip="Bars"
-                    onClick={() => update({ ...settings(), usageView: 'bars' })}
+                    aria-label={
+                      settings().usageView === 'gauges' ? 'Show as bars' : 'Show as rings'
+                    }
+                    tooltip={settings().usageView === 'gauges' ? 'Show as bars' : 'Show as rings'}
+                    onClick={() =>
+                      update({
+                        ...settings(),
+                        usageView: settings().usageView === 'gauges' ? 'bars' : 'gauges',
+                      })
+                    }
                   >
-                    <ChartBar aria-hidden="true" />
-                  </ActionButton>
-                  <ActionButton
-                    variant="ghost"
-                    size="icon-2xs"
-                    aria-label="Rings"
-                    aria-pressed={settings().usageView === 'gauges' ? 'true' : 'false'}
-                    tooltip="Rings"
-                    onClick={() => update({ ...settings(), usageView: 'gauges' })}
-                  >
-                    <Gauge aria-hidden="true" />
+                    <Show
+                      when={settings().usageView === 'gauges'}
+                      fallback={<Gauge aria-hidden="true" />}
+                    >
+                      <ChartBar aria-hidden="true" />
+                    </Show>
                   </ActionButton>
                 </span>
               </Show>
@@ -1131,7 +1153,7 @@ export function HomeView(props: HomeViewProps) {
             <Show when={reminders().length}>
               <RowList items={reminders().toReversed()} visible={visible(id)} gap="tight">
                 {(reminder) => (
-                  <div class="group/reminder flex min-w-0 items-center gap-2 px-2">
+                  <div class="group/reminder flex h-7 min-w-0 items-center gap-2.5 px-2">
                     <Checkbox
                       class="min-w-0 flex-1 items-center [&>div]:min-w-0"
                       label={<span class="block truncate">{reminder.text}</span>}
@@ -1174,7 +1196,7 @@ export function HomeView(props: HomeViewProps) {
               </RowList>
             </Show>
             <form
-              class="flex min-w-0 items-center gap-1 px-1"
+              class="mt-1 flex min-w-0 items-center gap-1 px-1"
               onSubmit={(event) => {
                 event.preventDefault()
                 addReminder()
@@ -1355,20 +1377,71 @@ export function HomeView(props: HomeViewProps) {
               </h1>
             </Show>
             <Show when={settings().focus}>
-              <div class="flex min-w-0 items-center gap-3">
-                <Label for="home-focus" class="shrink-0">
+              <div class="flex h-9 min-w-0 items-center gap-3">
+                <Label for={focusSet() ? undefined : 'home-focus'} class="shrink-0">
                   Today’s focus
                 </Label>
-                <Input
-                  id="home-focus"
-                  class="min-w-0 flex-1"
-                  placeholder="One thing for today"
-                  value={focusText()}
-                  onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) => {
-                    setFocusText(event.currentTarget.value)
-                    save(today(), event.currentTarget.value)
-                  }}
-                />
+                <Show
+                  when={focusSet()}
+                  fallback={
+                    <Input
+                      ref={(element: HTMLInputElement) => {
+                        focusInput = element
+                      }}
+                      id="home-focus"
+                      class="min-w-0 flex-1"
+                      placeholder="One thing for today"
+                      enterkeyhint="done"
+                      value={focusText()}
+                      onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) => {
+                        setEditingFocus(true)
+                        setFocusText(event.currentTarget.value)
+                        save(today(), event.currentTarget.value)
+                      }}
+                      onKeyDown={(event: KeyboardEvent) => {
+                        if (event.key === 'Enter' && !event.isComposing) {
+                          event.preventDefault()
+                          commitFocus()
+                        }
+                      }}
+                      onBlur={() => {
+                        if (focusText().trim()) commitFocus()
+                      }}
+                    />
+                  }
+                >
+                  <span
+                    data-home-focus
+                    class="group/focus flex min-w-0 flex-1 items-center gap-1 transition-all duration-300 ease-out motion-reduce:transition-none starting:scale-95 starting:opacity-0"
+                  >
+                    <span
+                      class="min-w-0 truncate text-lg font-semibold text-primary"
+                      title={focusText()}
+                    >
+                      {focusText()}
+                    </span>
+                    <span class="flex shrink-0 items-center opacity-60 transition-opacity group-hover/focus:opacity-100 focus-within:opacity-100">
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Edit focus"
+                        tooltip="Edit"
+                        onClick={editFocus}
+                      >
+                        <Pencil aria-hidden="true" />
+                      </ActionButton>
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Clear focus"
+                        tooltip="Clear"
+                        onClick={clearFocus}
+                      >
+                        <X aria-hidden="true" />
+                      </ActionButton>
+                    </span>
+                  </span>
+                </Show>
               </div>
             </Show>
           </div>

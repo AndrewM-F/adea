@@ -29,7 +29,7 @@ function groupsWith(residentBytes: number): Group[] {
         {
           kind: 'foreign',
           id: 'pid:1',
-          record: { protection: 'none' },
+          record: { protection: 'none', attribution: { kind: 'unknown' } },
           title: 'node server',
           detail: 'node',
           ports: [3000],

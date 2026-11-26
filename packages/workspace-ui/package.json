@@ -137,6 +137,13 @@
       "import": "./dist/workspace-settings.js",
       "default": "./dist/workspace-settings.js"
     },
+    "./settings-search-field": {
+      "types": "./dist/settings-search-field.d.ts",
+      "solid": "./src/settings-search-field.tsx",
+      "development": "./src/settings-search-field.tsx",
+      "import": "./dist/settings-search-field.js",
+      "default": "./dist/settings-search-field.js"
+    },
     "./harness-order": {
       "types": "./dist/harness-order.d.ts",
       "solid": "./src/harness-order.ts",

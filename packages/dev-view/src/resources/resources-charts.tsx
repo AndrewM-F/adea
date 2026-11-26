@@ -15,7 +15,8 @@ import {
 
 export function Sparkline(props: {
   values: readonly number[]
-  tone?: 'neutral' | 'warning' | 'cpu'
+  /** `adea` and `elsewhere` match the memory bar's parts; `cpu` the CPU tile. */
+  tone?: 'neutral' | 'warning' | 'cpu' | 'adea' | 'elsewhere'
   label?: string
   width?: number
   height?: number
@@ -39,6 +40,8 @@ export function Sparkline(props: {
         class={cn('dev-resources__spark', {
           'dev-resources__spark--warning': props.tone === 'warning',
           'dev-resources__spark--cpu': props.tone === 'cpu',
+          'dev-resources__spark--adea': props.tone === 'adea',
+          'dev-resources__spark--elsewhere': props.tone === 'elsewhere',
         })}
         viewBox={`0 0 ${width()} ${height()}`}
         preserveAspectRatio="none"
@@ -46,10 +49,23 @@ export function Sparkline(props: {
         aria-label={props.label}
         aria-hidden={props.label ? undefined : 'true'}
       >
+        <polygon
+          class="dev-resources__spark-area"
+          points={sparklineArea(
+            sparklinePoints(props.values, width(), height()),
+            width(),
+            height()
+          )}
+        />
         <polyline points={sparklinePoints(props.values, width(), height())} />
       </svg>
     </Show>
   )
+}
+
+/** The area under a sparkline: its points closed along the bottom edge. */
+function sparklineArea(points: string, width: number, height: number): string {
+  return points === '' ? '' : `0,${height} ${points} ${width},${height}`
 }
 
 /** A detail-view history chart: the trend, a dashed threshold line when one

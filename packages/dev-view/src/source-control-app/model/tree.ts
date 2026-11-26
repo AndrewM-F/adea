@@ -137,21 +137,6 @@ export const isRemoteRepoId = (repoId: string): boolean => repoId.startsWith('re
 const groupKey = (provider: ScmProvider, host: string, namespace: string) =>
   `${provider}:${host}/${namespace}`.toLowerCase()
 
-/**
- * Organizations whose membership is open to anyone who signs up for something, not a team: every
- * Unreal Engine licensee who links GitHub joins EpicGames, so its private repositories list for
- * them through organization membership. Their repositories never show, cloned or not, for anyone.
- */
-const OPEN_MEMBERSHIP_ORGANIZATIONS: ReadonlySet<string> = new Set(['github:epicgames'])
-
-/** Whether a repository comes from an open-membership organization. */
-export function isOpenMembershipRepository(
-  remote: Pick<RemoteRepoFact, 'provider' | 'nameWithOwner'>
-): boolean {
-  const organization = remote.nameWithOwner.replace(/^\/+/, '').split('/')[0] ?? ''
-  return OPEN_MEMBERSHIP_ORGANIZATIONS.has(`${remote.provider}:${organization}`.toLowerCase())
-}
-
 export function buildTree(
   projects: readonly ProjectFact[],
   repos: readonly RepoFact[],
@@ -218,13 +203,6 @@ export function buildTree(
       continue
     }
     for (const repo of hosted) {
-      if (
-        isOpenMembershipRepository({
-          provider: repo.provider,
-          nameWithOwner: repoPathOf(repo.displayUrl),
-        })
-      )
-        continue
       const name = repositoryName(repo.displayUrl)
       const stat = stats.get(repo.id)
       const row: TreeProject = {
@@ -312,7 +290,6 @@ export function buildTree(
     if (first) standsFor.set(clone, first)
   }
   for (const remote of remotes) {
-    if (isOpenMembershipRepository(remote)) continue
     const key = remoteKey(remote.host, remote.nameWithOwner)
     if (cloned.has(key)) continue
     const clone = cloneByKey.get(key)
@@ -338,7 +315,6 @@ export function buildTree(
       host: remote.host.toLowerCase().replace(/:\d+$/, ''),
       nameWithOwner: remote.ownerPath,
     }
-    if (isOpenMembershipRepository(fact)) continue
     addRemoteRow(fact, clone)
   }
   const isViewer = (owner: string, provider: ScmProvider) => {

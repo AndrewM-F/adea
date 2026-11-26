@@ -1,0 +1,114 @@
+// The Settings sidebar's search field: typing ranks the settings table in place, the arrow keys
+// move through the results, Enter or a click picks one, and Escape clears the field before it
+// would close the dialog.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
+const { SettingsSearchField, stepResult } = await import('../../src/settings-search-field')
+const { searchSettingsStrict } = await import('../../src/settings-search')
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+function mount() {
+  const picked: string[] = []
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  disposers.push(
+    render(() => <SettingsSearchField onPick={(entry) => picked.push(entry.id)} />, container)
+  )
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!
+  const type = (value: string) => {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flush()
+  }
+  const key = (name: string) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })
+    input.dispatchEvent(event)
+    flush()
+    return event
+  }
+  const rows = () => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="list-row"]')]
+  return { container, input, type, key, rows, picked }
+}
+
+describe('stepResult', () => {
+  test('wraps at either end and stays at 0 with no results', () => {
+    expect(stepResult(0, 1, 3)).toBe(1)
+    expect(stepResult(2, 1, 3)).toBe(0)
+    expect(stepResult(0, -1, 3)).toBe(2)
+    expect(stepResult(0, 1, 0)).toBe(0)
+  })
+})
+
+describe('Settings search field', () => {
+  test('shows nothing until typed, then ranked matches with their section', () => {
+    const { container, type, rows } = mount()
+    expect(rows()).toHaveLength(0)
+    type('open at login')
+    expect(rows()[0]?.textContent).toContain('Open at login')
+    expect(rows()[0]?.getAttribute('aria-description')).toBe('Account & app')
+    type('zzzqqq')
+    expect(container.textContent).toContain('No matches')
+  })
+
+  test('only the closest kind of match is listed', () => {
+    const { type, rows } = mount()
+    type('notif')
+    const titles = rows().map((row) => row.textContent ?? '')
+    expect(titles.length).toBeGreaterThan(0)
+    for (const title of titles) expect(title.toLowerCase()).toMatch(/notif|sound|errors/)
+    expect(titles.join(' ')).not.toContain('Composer')
+    expect(titles.join(' ')).not.toContain('Name conversations from')
+    // With no word match, a section name still finds its rows.
+    expect(
+      searchSettingsStrict('device sync').every((entry) => entry.section === 'device-sync')
+    ).toBe(true)
+  })
+
+  test('letters in order find a label (typo tolerance)', () => {
+    const { type, rows } = mount()
+    type('opn login')
+    expect(rows()[0]?.textContent).toContain('Open at login')
+  })
+
+  test('Enter picks the highlighted result; arrows move the highlight', () => {
+    const { type, key, rows, picked, input } = mount()
+    type('notify')
+    expect(rows().length).toBeGreaterThan(1)
+    key('ArrowDown')
+    expect(rows()[1]!.getAttribute('aria-current')).toBe('true')
+    key('Enter')
+    expect(picked).toEqual([searchSettingsStrict('notify', 12)[1]!.id])
+    expect(input.value).toBe('')
+  })
+
+  test('a click picks a result', () => {
+    const { type, rows, picked } = mount()
+    type('vscode')
+    rows()[0]!.click()
+    flush()
+    expect(picked).toEqual(['account.default-editor'])
+  })
+
+  test('Escape clears a query and stops there; on an empty field it passes through', () => {
+    const { type, key, input, rows } = mount()
+    type('sound')
+    const first = key('Escape')
+    expect(first.defaultPrevented).toBe(true)
+    expect(input.value).toBe('')
+    expect(rows()).toHaveLength(0)
+    expect(key('Escape').defaultPrevented).toBe(false)
+  })
+})

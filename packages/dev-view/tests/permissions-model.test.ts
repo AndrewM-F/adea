@@ -95,7 +95,50 @@ describe('permissions page model', () => {
   test('the probe-support matrix matches the shell lane exactly', () => {
     // The page may only offer Request where the shell's fixed-argv registry
     // really probes; both sides pin this set (see shell-permissions.test.ts).
-    expect(PROBE_SUPPORTED_PERMISSIONS).toEqual(['accessibility', 'automation_apple_events'])
+    // The microphone is asked in-process (AVFoundation), so its Request is real too.
+    expect(PROBE_SUPPORTED_PERMISSIONS).toEqual([
+      'accessibility',
+      'automation_apple_events',
+      'microphone',
+    ])
+  })
+
+  test('says why a note-carrying row is not simply granted, with the matching repair', () => {
+    const noted = (
+      id: MacPermissionId,
+      state: MacPermissionReport['state'],
+      note: NonNullable<MacPermissionReport['note']>
+    ): MacPermissionReport => ({ ...report(id, state), note })
+
+    // Granted in System Settings, but the running app still has the old answer.
+    const relaunch = noted('screen_recording', 'denied', 'relaunch_required')
+    expect(presentPermission(relaunch)).toMatchObject({
+      tone: 'attention',
+      label: 'Relaunch to apply',
+    })
+    expect(actionsFor(relaunch, 'macos')).toEqual([{ kind: 'relaunch', label: 'Relaunch' }])
+
+    // A plain screen-recording denial still offers the relaunch macOS needs after a grant.
+    expect(actionsFor(report('screen_recording', 'denied'), 'macos')).toEqual([
+      { kind: 'open-settings', label: 'Open System Settings' },
+      { kind: 'relaunch', label: 'Relaunch' },
+    ])
+    expect(presentPermission(report('screen_recording', 'denied')).hint).toContain('relaunch')
+
+    // A managed restriction cannot be changed by the person: no action at all.
+    const restricted = noted('microphone', 'denied', 'restricted')
+    expect(presentPermission(restricted).label).toBe('Restricted')
+    expect(actionsFor(restricted, 'macos')).toEqual([])
+
+    // Never asked: Request shows the macOS prompt from the app itself.
+    expect(actionsFor(report('microphone', 'not_determined'), 'macos')).toEqual([
+      { kind: 'request', label: 'Request' },
+      { kind: 'open-settings', label: 'Open System Settings' },
+    ])
+    expect(presentPermission(noted('microphone', 'granted', 'no_input_device')).hint).toBe(
+      'No microphone is connected.'
+    )
+    expect(presentPermission(report('microphone', 'denied')).hint).toContain('System Settings')
   })
 
   test('offers Request only for unanswered probe-supported permissions; denial repairs via Settings', () => {

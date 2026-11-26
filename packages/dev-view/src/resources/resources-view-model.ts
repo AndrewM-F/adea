@@ -106,6 +106,8 @@ export function formatSize(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value) || value < 0) return '—'
   if (value < 1024) return `${value} B`
   if (value < MiB) return `${Math.round(value / 1024)} KB`
+  // Small amounts keep a decimal so a few megabytes never read as nothing.
+  if (value < 10 * MiB) return `${(value / MiB).toFixed(1)} MB`
   if (value < GiB) return `${Math.round(value / MiB)} MB`
   return `${(value / GiB).toFixed(value >= 100 * GiB ? 0 : value >= 10 * GiB ? 1 : 2)} GB`
 }
@@ -681,7 +683,11 @@ export function memoryBreakdown(
   machine: MachineResourceSummary | undefined
 ): MemoryBreakdown {
   const rows = groups.flatMap((group) => group.rows)
-  const adeaBytes = sum(rows.filter(isAdeaRow).map((row) => row.residentBytes))
+  // The host's sum over ADEA's whole process tree (the app, its helpers and
+  // sidecars, launches, terminals) when it has one; the listed rows alone miss
+  // the app itself and read near zero when nothing is running.
+  const adeaBytes =
+    bytes(machine?.adeaResidentBytes) ?? sum(rows.filter(isAdeaRow).map((row) => row.residentBytes))
   const elsewhereBytes = sum(rows.filter((row) => !isAdeaRow(row)).map((row) => row.residentBytes))
   const totalBytes = bytes(machine?.memoryTotalBytes)
   const usedBytes = bytes(machine?.memoryUsedBytes)
@@ -889,7 +895,12 @@ export function cleanupCandidates(input: {
   return candidates
 }
 
-/** The banner: how many things clean-up would act on by default. */
+/**
+ * The banner: how many things clean-up would act on by default, and the rows
+ * that are a real concern (leaking or over the memory limit). An ordinary
+ * process holding a port (an agent CLI, a browser) is normal and never raises
+ * the banner; it stays listed in clean-up for anyone who wants to stop it.
+ */
 export function attentionSummary(
   candidates: readonly CleanupCandidate[],
   groups: readonly ServerGroup[]
@@ -905,7 +916,6 @@ export function attentionSummary(
     count: preselected.length,
     ...(diskBytes !== undefined ? { diskBytes } : {}),
     leaking,
-    foreignCount: candidates.filter((candidate) => candidate.kind === 'foreign').length,
   }
 }
 
@@ -916,7 +926,7 @@ function plural(count: number, one: string, many: string): string {
 /** Every kind of issue the banner names, most urgent first: leaking and
  * over-limit rows (Adea's or not), then the clean-up candidates by reason. A
  * foreign row that is a candidate because of its memory is already counted
- * as leaking or over the limit. */
+ * as leaking or over the limit; one that only holds a port is not an issue. */
 export function attentionIssues(
   candidates: readonly CleanupCandidate[],
   groups: readonly ServerGroup[]
@@ -930,9 +940,6 @@ export function attentionIssues(
   )
   const idle = count((candidate) => candidate.kind === 'server' && candidate.reason === 'Idle')
   const archived = count((candidate) => candidate.kind === 'worktree')
-  const holdingPorts = count(
-    (candidate) => candidate.kind === 'foreign' && candidate.reason === 'Holding a port'
-  )
   const issues: string[] = []
   if (growing > 0) issues.push(`${plural(growing, 'server', 'servers')} leaking memory`)
   if (overLimit > 0) issues.push(`${plural(overLimit, 'server', 'servers')} over your memory limit`)
@@ -940,9 +947,5 @@ export function attentionIssues(
     issues.push(`${plural(orphaned, 'server', 'servers')} whose worktree was deleted`)
   if (idle > 0) issues.push(plural(idle, 'idle server', 'idle servers'))
   if (archived > 0) issues.push(plural(archived, 'archived worktree', 'archived worktrees'))
-  if (holdingPorts > 0)
-    issues.push(
-      `${plural(holdingPorts, 'process', 'processes')} not started by ADEA holding ${holdingPorts === 1 ? 'a port' : 'ports'}`
-    )
   return issues
 }

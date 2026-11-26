@@ -57,8 +57,21 @@ const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
   local_transcript_estimate: 'Local estimate (not billing truth)',
 }
 
+/** Display names for the usage providers the host lists; others show as listed. */
+const USAGE_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  'device:file-stream': 'File streams',
+}
+
+export function usageProviderLabel(provider: string): string {
+  return USAGE_PROVIDER_LABELS[provider] ?? provider
+}
+
 export type UsageCard = Readonly<{
   provider: string
+  /** The provider's display name. */
+  providerLabel: string
   source: UsageSource
   sourceLabel: string
   confidence: 'authoritative' | 'measured' | 'estimated'
@@ -68,6 +81,12 @@ export type UsageCard = Readonly<{
   accountLabel?: string
   remaining?: string
   failure?: Readonly<{ code: DevError['code']; message: string }>
+  /**
+   * The host has no source for this provider at all (`capability_unavailable`):
+   * an expected state, not an error. The card reads "Not tracked" in muted
+   * text with the host's reason in a tooltip.
+   */
+  notTracked: boolean
   /** Declared freshness has passed: rendered as stale, never refreshed away. */
   stale: boolean
   observedAt: string
@@ -87,6 +106,7 @@ export function usageCards(records: readonly UsageRecord[], now: number): readon
     .toSorted((left, right) => left.provider.localeCompare(right.provider))
     .map((record) => ({
       provider: record.provider,
+      providerLabel: usageProviderLabel(record.provider),
       source: record.source,
       sourceLabel: USAGE_SOURCE_LABELS[record.source],
       confidence: record.confidence,
@@ -103,6 +123,7 @@ export function usageCards(records: readonly UsageRecord[], now: number): readon
             },
           }
         : {}),
+      notTracked: record.failure?.code === 'capability_unavailable',
       stale:
         record.expiresAt !== undefined &&
         Number.isFinite(Date.parse(record.expiresAt)) &&

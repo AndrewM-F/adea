@@ -4,9 +4,9 @@
  * entries, so a chord that is listed is a chord that is handled.
  *
  * `scope` says where the chord works: `app` everywhere, `agent` in the Agent view, `dev` in the
- * Dev view. The framework owns the `app` chords (search, settings, sidebar) and keeps their
- * binding; they are listed here so the page shows the whole keyboard. `nativeMenu` is reserved for
- * the desktop menu routing and is not read yet.
+ * Dev view. The framework handles the `app` chords (search, settings, sidebar) at their default
+ * keys; a person's own keys for one reach it through `forwardMovedAppChords`. `nativeMenu` is
+ * reserved for the desktop menu routing and is not read yet.
  */
 export type ShortcutScope = 'app' | 'agent' | 'dev'
 
@@ -229,9 +229,9 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
 ]
 
 // ── Rebinding ───────────────────────────────────────────────────────────────────────────────────
-// A person can move a chord of the Agent or Dev view to other keys. The choice is a device
-// preference kept in `localStorage`; the defaults above never change. The `app` chords belong to
-// the framework and the arrow-key groups read as one row, so those stay as they are.
+// A person can move any chord to other keys. The choice is a device preference kept in
+// `localStorage`; the defaults above never change. A group that reads as one row (the four
+// pane-move arrows, Go to tab 1–9) moves as one: its modifiers change and each chord keeps its key.
 
 const OVERRIDES_KEY = 'adea:shortcut-overrides:v1'
 
@@ -262,10 +262,17 @@ function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefi
   }
 }
 
-/** Whether a person may move this chord. */
-export function isRebindable(entry: ShortcutEntry): boolean {
-  return entry.scope !== 'app' && entry.group === undefined
+/** The chords one row of the Keyboard page stands for: one chord, or every chord of a group. */
+function membersOf(id: string): readonly ShortcutEntry[] {
+  return shortcutRegistry.filter((entry) => entry.id === id || entry.group?.id === id)
 }
+
+// With Shift held the bracket keys report their braces, so a group member that gains or loses
+// Shift is matched by the key the keyboard then reports.
+const shiftedKeys: Readonly<Record<string, string>> = { '[': '{', ']': '}' }
+const unshiftedKeys: Readonly<Record<string, string>> = { '{': '[', '}': ']' }
+const keyWithShift = (key: string, shift: boolean) =>
+  (shift ? shiftedKeys[key] : unshiftedKeys[key]) ?? key
 
 /** Keys that never make a chord: they edit, move focus or end a gesture rather than trigger it. */
 const RESERVED_KEYS = new Set([
@@ -306,8 +313,7 @@ function load(): void {
     for (const [id, value] of Object.entries(raw)) {
       const entry = shortcutRegistry.find((candidate) => candidate.id === id)
       const chord = readChord(value)
-      if (entry && isRebindable(entry) && chord && chordProblem(chord) === undefined)
-        state.overrides.set(id, chord)
+      if (entry && chord && chordProblem(chord) === undefined) state.overrides.set(id, chord)
     }
   } catch {
     // Unreadable saved choices mean the defaults.
@@ -348,45 +354,61 @@ export function effectiveShortcuts(): readonly ShortcutEntry[] {
   return state.effective
 }
 
-/** Whether a chord was moved from its default. */
+/** Whether a chord (or any chord of a group) was moved from its default. */
 export function isShortcutChanged(id: string): boolean {
   load()
-  return state.overrides.has(id)
+  return membersOf(id).some((entry) => state.overrides.has(entry.id))
 }
 
 export type RebindResult = Readonly<{ ok: true }> | Readonly<{ ok: false; reason: string }>
 
 /**
- * Moves one chord. Refused when the keys are unusable, the chord is not movable, or another chord
- * that can be active in the same place already uses them; the refusal names what to do.
+ * Moves one chord, or a group's chords. Refused when the keys are unusable, the id names no chord,
+ * or another chord that can be active in the same place already uses them; the refusal names what
+ * to do. A group takes the chord's modifiers and each of its chords keeps its own key.
  */
 export function setShortcutChord(id: string, chord: Chord): RebindResult {
   load()
-  const entry = shortcutRegistry.find((candidate) => candidate.id === id)
-  if (!entry || !isRebindable(entry))
-    return { ok: false, reason: 'That shortcut cannot be changed.' }
+  const members = membersOf(id)
+  if (members.length === 0) return { ok: false, reason: 'That shortcut cannot be changed.' }
   const normalized = readChord(chord)
   if (!normalized) return { ok: false, reason: 'That key cannot be used in a shortcut.' }
-  const problem = chordProblem(normalized)
-  if (problem) return { ok: false, reason: problem }
-  const clash = effectiveShortcuts().find(
-    (other) =>
-      other.id !== id &&
-      sameChord(other, normalized) &&
-      (other.scope === entry.scope || other.scope === 'app' || entry.scope === 'app')
-  )
-  if (clash) return { ok: false, reason: `Already used by “${clash.label}”.` }
-  if (sameChord(entry, normalized)) state.overrides.delete(id)
-  else state.overrides.set(id, normalized)
+  const group = members.length > 1 || members[0]!.id !== id
+  const next = members.map((entry) => {
+    const key = group ? keyWithShift(entry.key, Boolean(normalized.shift)) : normalized.key
+    const moved: Chord = {
+      mod: normalized.mod,
+      key,
+      ...(normalized.shift ? { shift: true } : {}),
+      ...(normalized.alt ? { alt: true } : {}),
+    }
+    return { entry, chord: moved }
+  })
+  const ids = new Set(members.map((entry) => entry.id))
+  for (const { entry, chord: moved } of next) {
+    const problem = chordProblem(moved)
+    if (problem) return { ok: false, reason: problem }
+    const clash = effectiveShortcuts().find(
+      (other) =>
+        !ids.has(other.id) &&
+        sameChord(other, moved) &&
+        (other.scope === entry.scope || other.scope === 'app' || entry.scope === 'app')
+    )
+    if (clash) return { ok: false, reason: `Already used by “${clash.label}”.` }
+  }
+  for (const { entry, chord: moved } of next) {
+    if (sameChord(entry, moved)) state.overrides.delete(entry.id)
+    else state.overrides.set(entry.id, moved)
+  }
   persist()
   return { ok: true }
 }
 
-/** Puts one chord back to its default, or every chord when no id is given. */
+/** Puts one chord (or a group's chords) back to its default, or every chord when no id is given. */
 export function resetShortcuts(id?: string): void {
   load()
   if (id === undefined) state.overrides = new Map()
-  else state.overrides.delete(id)
+  else for (const entry of membersOf(id)) state.overrides.delete(entry.id)
   persist()
 }
 
@@ -413,12 +435,19 @@ type ChordEvent = Pick<KeyboardEvent, 'key'> &
 
 /**
  * The key a chord is matched and saved by, lower-cased. With Alt held, macOS reports the character
- * the layout types (Alt+T is `†`), so a letter or digit is read from the physical key instead.
+ * the layout types (Alt+T is `†`), so a letter or digit is read from the physical key instead; with
+ * Shift held a digit reports its symbol (Shift+1 is `!`), so a digit is read the same way.
  */
 export function chordKeyOf(event: ChordEvent): string {
-  if (event.altKey && typeof event.code === 'string') {
-    const physical = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code)
-    if (physical) return (physical[1] ?? physical[2] ?? '').toLowerCase()
+  if (typeof event.code === 'string') {
+    if (event.altKey) {
+      const physical = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code)
+      if (physical) return (physical[1] ?? physical[2] ?? '').toLowerCase()
+    }
+    if (event.shiftKey) {
+      const digit = /^Digit(\d)$/.exec(event.code)
+      if (digit) return digit[1]!
+    }
   }
   return event.key.toLowerCase()
 }
@@ -427,14 +456,15 @@ export function chordKeyOf(event: ChordEvent): string {
 export function matchShortcut(event: ChordEvent, entry: ShortcutEntry | string): boolean {
   const id = typeof entry === 'string' ? entry : entry.id
   const chord = effectiveShortcuts().find((candidate) => candidate.id === id) ?? shortcutEntry(id)
-  if (typeof event.key !== 'string') return false
-  return (
-    chordKeyOf(event) === chord.key &&
-    Boolean(event.metaKey || event.ctrlKey) === chord.mod &&
-    Boolean(event.shiftKey) === Boolean(chord.shift) &&
-    Boolean(event.altKey) === Boolean(chord.alt)
-  )
+  return matchesChord(event, chord)
 }
+
+const matchesChord = (event: ChordEvent, chord: Chord) =>
+  typeof event.key === 'string' &&
+  chordKeyOf(event) === chord.key &&
+  Boolean(event.metaKey || event.ctrlKey) === chord.mod &&
+  Boolean(event.shiftKey) === Boolean(chord.shift) &&
+  Boolean(event.altKey) === Boolean(chord.alt)
 
 /** The first chord of `scope` the event matches, or undefined. */
 export function matchingShortcut(
@@ -554,6 +584,47 @@ export function shortcutConflicts(
     }
   }
   return found
+}
+
+/**
+ * The framework handles the app-wide chords (search, settings, sidebar) at their default keys.
+ * Once a person moves one, this listens first: their keys are passed on to the framework as the
+ * default chord, and the default keys themselves are marked handled so the framework skips them.
+ * Returns the way to stop.
+ */
+export function forwardMovedAppChords(target: Window = window): () => void {
+  const forwarded = new WeakSet<Event>()
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (forwarded.has(event) || event.defaultPrevented) return
+    for (const entry of shortcutRegistry) {
+      if (entry.scope !== 'app' || !isShortcutChanged(entry.id)) continue
+      const moved = effectiveShortcuts().find((candidate) => candidate.id === entry.id) ?? entry
+      if (matchesChord(event, moved)) {
+        event.preventDefault()
+        const mac = event.metaKey
+        const replay = new KeyboardEvent('keydown', {
+          key: entry.key,
+          metaKey: entry.mod && mac,
+          ctrlKey: entry.mod && !mac,
+          shiftKey: Boolean(entry.shift),
+          altKey: Boolean(entry.alt),
+          repeat: event.repeat,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        })
+        forwarded.add(replay)
+        ;(event.target ?? target).dispatchEvent(replay)
+        return
+      }
+      if (matchesChord(event, entry)) {
+        event.preventDefault()
+        return
+      }
+    }
+  }
+  target.addEventListener('keydown', onKeyDown, { capture: true })
+  return () => target.removeEventListener('keydown', onKeyDown, { capture: true })
 }
 
 /**

@@ -1,10 +1,9 @@
-// Moving a chord of the Agent or Dev view: the rules that keep typing and other chords safe, what
+// Moving a chord (or a group of chords): the rules that keep typing and other chords safe, what
 // a move changes for the handlers and the page, and that a choice survives a reload.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import {
   effectiveShortcuts,
-  isRebindable,
   isShortcutChanged,
   matchShortcut,
   resetShortcuts,
@@ -33,31 +32,57 @@ afterEach(() => {
 })
 
 describe('rebinding shortcuts', () => {
-  test('only the Agent and Dev chords that stand alone can be moved', () => {
-    const movable = shortcutRegistry.filter(isRebindable).map((entry) => entry.id)
-    expect(movable).toEqual([
-      'agent.search-conversation',
-      'agent.mark-all-read',
-      'agent.mark-unread',
-      'agent.focus-composer',
-      'dev.new-terminal',
-      'dev.new-agent-terminal',
-      'dev.split-right',
-      'dev.split-down',
-      'dev.float-pane',
-      'dev.zoom-pane',
-      'dev.close-pane',
-      'dev.reopen-pane',
-      'dev.new-session',
-      'dev.focus-mode',
-      'dev.quick-open',
-      'dev.new-worktree',
-    ])
-    expect(setShortcutChord('app.search', { mod: true, key: 'j' })).toMatchObject({ ok: false })
+  test('every chord can be moved, the app-wide ones included', () => {
+    expect(setShortcutChord('app.search', { mod: true, key: 'j' })).toEqual({ ok: true })
+    expect(matchShortcut({ key: 'j', ctrlKey: true }, 'app.search')).toBe(true)
+    expect(matchShortcut({ key: 'k', ctrlKey: true }, 'app.search')).toBe(false)
     expect(
-      setShortcutChord('dev.pane-move-left', { mod: true, alt: true, key: 'j' })
-    ).toMatchObject({ ok: false })
+      setShortcutChord('dev.pane-move-left', { mod: true, shift: true, key: 'arrowleft' })
+    ).toEqual({ ok: true })
     expect(setShortcutChord('nope', { mod: true, key: 'j' })).toMatchObject({ ok: false })
+  })
+
+  test('a group row moves as one: its chords take the new modifiers and keep their keys', () => {
+    expect(setShortcutChord('dev.tab-go', { mod: true, alt: true, key: 'x' })).toEqual({ ok: true })
+    expect(isShortcutChanged('dev.tab-go')).toBe(true)
+    expect(
+      matchShortcut({ key: '3', code: 'Digit3', metaKey: true, altKey: true }, 'dev.tab-3')
+    ).toBe(true)
+    expect(matchShortcut({ key: '3', metaKey: true }, 'dev.tab-3')).toBe(false)
+    const row = shortcutRows(shortcutsForView('dev'), '⌘').find((r) => r.id === 'dev.tab-go')
+    expect(row?.keys).toEqual(['⌘', 'Alt', '1–9'])
+    // Shift turns a digit into its symbol and a bracket into a brace; the chord still matches.
+    expect(setShortcutChord('dev.tab-go', { mod: true, shift: true, key: '!' })).toEqual({
+      ok: true,
+    })
+    expect(
+      matchShortcut({ key: '!', code: 'Digit1', ctrlKey: true, shiftKey: true }, 'dev.tab-1')
+    ).toBe(true)
+    expect(setShortcutChord('dev.tab-focus', { mod: true, alt: true, key: 'q' })).toEqual({
+      ok: true,
+    })
+    expect(matchShortcut({ key: '[', metaKey: true, altKey: true }, 'dev.tab-previous')).toBe(true)
+    expect(
+      matchShortcut({ key: '}', metaKey: true, altKey: true, shiftKey: true }, 'dev.tab-next')
+    ).toBe(false)
+    // The other groups move the same way.
+    expect(setShortcutChord('dev.pane-focus', { mod: true, key: 'x' })).toEqual({ ok: true })
+    expect(setShortcutChord('dev.pane-move', { mod: true, key: 'x' })).toEqual({ ok: true })
+    expect(setShortcutChord('agent.channel-move', { mod: true, alt: true, key: 'x' })).toEqual({
+      ok: true,
+    })
+    resetShortcuts('dev.tab-go')
+    expect(isShortcutChanged('dev.tab-go')).toBe(false)
+    expect(isShortcutChanged('dev.tab-1')).toBe(false)
+  })
+
+  test('a group refuses keys one of its chords would share with another chord', () => {
+    // Cmd+Shift+[ / ] are the tab chords already.
+    expect(setShortcutChord('dev.pane-focus', { mod: true, shift: true, key: 'x' })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('Previous tab'),
+    })
+    expect(isShortcutChanged('dev.pane-focus')).toBe(false)
   })
 
   test('a moved chord is what the handlers match, and the old keys stop matching', () => {
@@ -123,6 +148,7 @@ describe('rebinding shortcuts', () => {
       JSON.stringify({
         'dev.focus-mode': { mod: true, key: 'y' },
         'app.search': { mod: true, key: 'j' },
+        'dev.pane-move-left': { mod: true, shift: true, key: 'arrowleft' },
         'agent.mark-unread': { mod: false, key: 'x' },
         'agent.focus-composer': 'junk',
         unknown: { mod: true, key: 'q' },
@@ -136,7 +162,7 @@ describe('rebinding shortcuts', () => {
         .effectiveShortcuts()
         .filter((entry) => fresh.isShortcutChanged(entry.id))
         .map((entry) => entry.id)
-    ).toEqual(['dev.focus-mode'])
+    ).toEqual(['app.search', 'dev.focus-mode', 'dev.pane-move-left'])
     memory.set('adea:shortcut-overrides:v1', 'not json')
     Reflect.deleteProperty(globalThis, Symbol.for('adea.dev-view.shortcut-rebinding'))
     const broken = await import('../src/shortcuts.ts?broken')

@@ -1,12 +1,11 @@
 // Settings › Keyboard shortcuts. Every chord Adea binds, derived from the same registry the
-// handlers and the Help Center read, so a chord that is listed is handled. The Agent and Dev view
-// chords can be moved: Change listens for the next keys, a clash or an unusable key is refused with
-// the reason, and Reset puts a chord (or all of them) back. The app-wide chords belong to the
-// framework and the arrow-key groups read as one row, so those are listed without a Change button.
+// handlers and the Help Center read, so a chord that is listed is handled. Every chord can be
+// moved: Change listens for the next keys, a clash or an unusable key is refused with the reason,
+// and Reset puts a chord (or all of them) back. A row that stands for a group (the pane-move
+// arrows, Go to tab 1–9) takes the new modifiers and each chord in it keeps its key.
 import {
   chordKeyOf,
   effectiveShortcuts,
-  isRebindable,
   isShortcutChanged,
   resetShortcuts,
   setShortcutChord,
@@ -25,6 +24,9 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 
 const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev']
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+
+// A row whose id names no single chord stands for a group.
+const isGroup = (id: string) => !effectiveShortcuts().some((entry) => entry.id === id)
 
 const labelOf = (id: string) => effectiveShortcuts().find((entry) => entry.id === id)?.label ?? id
 
@@ -87,11 +89,6 @@ export function KeyboardShortcutsSettings() {
     revision()
     return shortcutConflicts()
   })
-  const rebindable = (id: string) => {
-    revision()
-    const entry = effectiveShortcuts().find((candidate) => candidate.id === id)
-    return entry !== undefined && isRebindable(entry)
-  }
   const anyChanged = () => {
     revision()
     return effectiveShortcuts().some((entry) => isShortcutChanged(entry.id))
@@ -112,13 +109,9 @@ export function KeyboardShortcutsSettings() {
           return (
             <SettingsSection
               title={shortcutScopeLabels[section().scope]}
-              help={
-                section().scope === 'app'
-                  ? 'Fixed app shortcuts.'
-                  : 'Press Escape to cancel a change.'
-              }
+              help="Press Escape to cancel a change."
               action={
-                section().scope === 'dev' && anyChanged() ? (
+                section().scope === sections()[0]?.scope && anyChanged() ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -142,7 +135,10 @@ export function KeyboardShortcutsSettings() {
                       label={row().label}
                       description={
                         listening() === row().id
-                          ? (refusal() ?? 'Press the new keys, or Escape to cancel.')
+                          ? (refusal() ??
+                            (isGroup(row().id)
+                              ? 'Press the new modifiers with any key, or Escape to cancel.'
+                              : 'Press the new keys, or Escape to cancel.'))
                           : conflicts().has(row().id)
                             ? `Also used by ${conflicts().get(row().id)!.map(labelOf).join(', ')}.`
                             : undefined
@@ -152,34 +148,32 @@ export function KeyboardShortcutsSettings() {
                         <KbdGroup aria-label={row().keys.join(' ')} role="img">
                           <For each={row().keys}>{(key) => <Kbd>{key}</Kbd>}</For>
                         </KbdGroup>
-                        <Show when={rebindable(row().id)}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Change the shortcut for ${row().label}`}
+                          aria-pressed={listening() === row().id ? 'true' : 'false'}
+                          onClick={() => {
+                            setRefusal(undefined)
+                            setListening(listening() === row().id ? undefined : row().id)
+                          }}
+                        >
+                          {listening() === row().id ? 'Listening…' : 'Change'}
+                        </Button>
+                        <Show when={revision() >= 0 && isShortcutChanged(row().id)}>
                           <Button
                             type="button"
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
-                            aria-label={`Change the shortcut for ${row().label}`}
-                            aria-pressed={listening() === row().id ? 'true' : 'false'}
+                            aria-label={`Reset the shortcut for ${row().label}`}
                             onClick={() => {
-                              setRefusal(undefined)
-                              setListening(listening() === row().id ? undefined : row().id)
+                              setListening(undefined)
+                              resetShortcuts(row().id)
                             }}
                           >
-                            {listening() === row().id ? 'Listening…' : 'Change'}
+                            Reset
                           </Button>
-                          <Show when={revision() >= 0 && isShortcutChanged(row().id)}>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Reset the shortcut for ${row().label}`}
-                              onClick={() => {
-                                setListening(undefined)
-                                resetShortcuts(row().id)
-                              }}
-                            >
-                              Reset
-                            </Button>
-                          </Show>
                         </Show>
                       </div>
                     </SettingsRow>

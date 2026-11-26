@@ -37,6 +37,8 @@ export type AppPreferences = Readonly<{
    * so this is the opposite set: ids are `remote:` keys.
    */
   shownRepoIds: readonly string[]
+  /** Show repositories from open-membership organizations (EpicGames); hidden by default. */
+  showOpenMembership: boolean
 }>
 
 export const defaultPreferences: AppPreferences = {
@@ -45,6 +47,7 @@ export const defaultPreferences: AppPreferences = {
   deleteBranch: true,
   hiddenRepoIds: [],
   shownRepoIds: [],
+  showOpenMembership: false,
 }
 
 export type PendingComment = Readonly<{
@@ -133,6 +136,7 @@ export function decodePreferences(value: unknown): AppPreferences {
     deleteBranch: value.deleteBranch !== false,
     hiddenRepoIds,
     shownRepoIds,
+    showOpenMembership: value.showOpenMembership === true,
   }
 }
 

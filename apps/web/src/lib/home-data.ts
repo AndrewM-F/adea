@@ -42,6 +42,8 @@ export type HomeAnswer =
 export type HomeOpen =
   | Readonly<{ kind: 'session'; runtimeSessionId: string; projectId?: string }>
   | Readonly<{ kind: 'url'; url: string }>
+  /** Opens in Source control; `url` is the forge page, for when Source control is off the rail. */
+  | Readonly<{ kind: 'pull-request'; pullRequestId: string; url?: string }>
   | Readonly<{ kind: 'task'; taskId: string }>
   | Readonly<{ kind: 'threads' }>
   | Readonly<{ kind: 'channel'; channelId: string }>
@@ -276,6 +278,12 @@ export function homeRowOpen(
 ): HomeOpen | undefined {
   if (widget === 'tasks') return { kind: 'task', taskId: rowId }
   const target = dev?.targets.get(rowId)
+  if (widget === 'pull-requests')
+    return {
+      kind: 'pull-request',
+      pullRequestId: rowId,
+      ...(target?.kind === 'url' ? { url: target.url } : {}),
+    }
   if (!target)
     return widget === 'running' || widget === 'recent'
       ? { kind: 'session', runtimeSessionId: rowId }

@@ -42,8 +42,7 @@ import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
-import { Button } from '@adea-ai/ui/components/ui/button'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 // New conversation's empty chat loads when it is opened, off the chat route's static graph.
 const NewConversationSurface = lazy(() =>
@@ -160,7 +159,6 @@ export function ConventionalWorkspaceShell(props: {
   const [online, setOnline] = createSignal(true)
   const [searchTargetMessageId, setSearchTargetMessageId] = createSignal<string | null>(null)
   const [selectedArtifactId, setSelectedArtifactId] = createSignal<string | null>(null)
-  const [sessionNoticeDismissed, setSessionNoticeDismissed] = createSignal(false)
   const chatSurface = useWorkspaceState((state) => state.activeSurface)
   const chatShown = () => !props.taskBoardOnly
   // Latches: once a side has shown it stays mounted.
@@ -204,15 +202,16 @@ export function ConventionalWorkspaceShell(props: {
     return rootId ? (drafts()[`thread:${rootId}`] ?? '') : ''
   }
   const sessionRotated = () => settledData(controller.bootstrap)?.sessionRotated ?? false
+  // Nothing on screen is blocked by it, so it is a toast the person closes, not a bar across
+  // the top of the view.
+  createNoticeToast(() => sessionRotated() && 'Your previous session wasn’t recognized', {
+    key: 'workspace-session-rotated',
+    tone: 'warning',
+    description: 'You’re in a new temporary workspace. Switch back from the workspace menu.',
+    persistent: true,
+  })
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
-  createEffect(
-    sessionIdentity,
-    () => {
-      setSessionNoticeDismissed(false)
-    },
-    { defer: true }
-  )
   createMachineConnection({
     client: controller.client,
     workspaceId: () => controller.workspaceId,
@@ -790,26 +789,6 @@ export function ConventionalWorkspaceShell(props: {
         <Show when={chatMounted()}>{sidebar()}</Show>
 
         <section id="workspace-main" class="conventional-main" tabindex={-1}>
-          <Show when={sessionRotated() && !sessionNoticeDismissed()}>
-            <div class="conventional-session-notice shrink-0 px-4 pt-3">
-              <Alert variant="warning">
-                <AlertTitle>Your previous session wasn&apos;t recognized</AlertTitle>
-                <AlertDescription>
-                  You&apos;re in a new temporary workspace. Switch back from the workspace menu.
-                </AlertDescription>
-                <AlertAction>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setSessionNoticeDismissed(true)}
-                  >
-                    Dismiss
-                  </Button>
-                </AlertAction>
-              </Alert>
-            </div>
-          </Show>
           <Show
             when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}
             fallback={
