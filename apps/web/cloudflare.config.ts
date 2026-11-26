@@ -201,9 +201,15 @@ export default defineConfig(({ isPreview, mode }) => {
       domains: preview ? undefined : ['octy.ink'],
       // Keep production's existing Preview URL setting.
       previewUrls: preview ? undefined : true,
+      // Console diagnostics only: no per-request invocation log (country, headers, full URL), no
+      // traces, query strings redacted, nothing exported. Mirrors wrangler.jsonc; see
+      // docs/privacy.md (enforced by `bun run check:privacy`).
       observability: {
         enabled: true,
         headSamplingRate: 1,
+        redactQueryString: true,
+        logs: { enabled: true, invocationLogs: false },
+        traces: { enabled: false },
       },
       assets: {
         notFoundHandling: 'none',

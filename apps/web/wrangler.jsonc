@@ -69,9 +69,17 @@
     "bindings": [{ "name": "PI_DEVICE_RELAY", "class_name": "PiDeviceRelay" }],
   },
   "exports": { "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" } },
+  // Console diagnostics only (error codes, statuses, request ids). Cloudflare would otherwise keep
+  // an invocation log per request with the visitor's country, headers and full URL, and a trace
+  // of every subrequest. Both stay off, query strings are redacted from what remains, and nothing
+  // is exported (no Logpush, tail consumers or destinations). docs/privacy.md, enforced by
+  // `bun run check:privacy`. Mirrored in cloudflare.config.ts.
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false },
   },
   // No workers.dev hostname: Access covers preview URLs only (see CLOUDFLARE.md).
   "workers_dev": false,
