@@ -525,6 +525,18 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* What Octy is doing with a task, under its tags: progress in the accent, a wait in warning. */
+.conventional-kanban-card__run {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--primary);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.conventional-kanban-card__run[data-tone='blocked'] {
+  color: var(--warning-foreground, var(--muted-foreground));
+}
 .conventional-kanban-card__tags {
   display: flex;
   flex-wrap: wrap;

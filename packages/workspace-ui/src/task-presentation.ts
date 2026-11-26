@@ -1,3 +1,4 @@
+import { ApiClientError } from '@adea-ai/api-client'
 import type { TaskSummary } from '@adea-ai/types'
 import type { BoardColumn } from '@adea-ai/ui/components/ui/board'
 import type { MenuSwatchTone } from '@adea-ai/ui/components/ui/select'
@@ -81,3 +82,13 @@ export const priorityOption = (priority: TaskSummary['priority']) =>
  */
 export const swatchTone = (badge: BadgeTone): MenuSwatchTone =>
   badge === 'secondary' || badge === 'outline' ? 'neutral' : badge
+
+/** Why a task write failed, in words the person can act on. */
+export function taskWriteFailureCopy(error: unknown, action: 'create' | 'save'): string {
+  const status = error instanceof ApiClientError ? error.status : undefined
+  if (status === 401 || status === 403) return 'Your session ended. Sign in again, then retry.'
+  if (status === 409) return 'Something changed. Try again.'
+  if (status === 400) return 'Couldn’t save the task. Check the title and description.'
+  if (status === 502 || status === 503) return 'Adea is unreachable. Try again shortly.'
+  return action === 'create' ? 'Couldn’t create the task. Try again.' : 'Couldn’t save the task.'
+}

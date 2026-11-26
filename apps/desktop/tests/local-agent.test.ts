@@ -111,14 +111,134 @@ describe('the local agent routes', () => {
     })
   })
 
-  test('lists the hosted tasks and artifacts as empty instead of asking Adea', async () => {
+  test('lists an empty board and no artifacts instead of asking Adea', async () => {
     const local = agent()
     expect(await call(local, 'GET', '/tasks')).toMatchObject({ status: 200, body: [] })
     expect(await call(local, 'GET', '/artifacts')).toMatchObject({ status: 200, body: [] })
-    // A write is not the machine's to answer here.
-    expect(await local.request({ method: 'POST', path: `${base}/tasks`, body: {} })).toEqual({
+    // An artifact write is not the machine's to answer.
+    expect(await local.request({ method: 'POST', path: `${base}/artifacts`, body: {} })).toEqual({
       handled: false,
     })
+  })
+
+  test('keeps the task board on this machine, signed out', async () => {
+    const local = agent()
+    const create = (key: string, body: unknown) =>
+      call(local, 'POST', '/tasks', body, { 'idempotency-key': key })
+    // A task needs a title and an objective, as on Adea.
+    expect((await create('k0', { title: 'Untitled' })).status).toBe(400)
+    const created = await create('k1', {
+      title: 'Fix the login page',
+      objective: 'The page loads and signs in.',
+      priority: 'high',
+      kind: 'bug',
+    })
+    expect(created.status).toBe(201)
+    const task = created.body.task
+    expect(task).toMatchObject({
+      title: 'Fix the login page',
+      lifecycleState: 'created',
+      priority: 'high',
+      kind: 'bug',
+      version: 1,
+      workspaceId: WORKSPACE,
+    })
+    // A retry with the same key converges on the first task.
+    expect((await create('k1', { title: 'Other', objective: 'x' })).body.task.id).toBe(task.id)
+    expect((await call(local, 'GET', '/tasks')).body.map((t: { id: string }) => t.id)).toEqual([
+      task.id,
+    ])
+    const command = (action: string, version: number, body: unknown = {}) =>
+      call(local, 'POST', `/tasks/${task.id}/${action}`, body, { 'if-match': String(version) })
+    // Writes name the version they read.
+    expect((await call(local, 'POST', `/tasks/${task.id}/queue`, {})).status).toBe(428)
+    expect((await command('queue', 1)).body.task).toMatchObject({
+      lifecycleState: 'queued',
+      version: 2,
+    })
+    expect((await command('start', 1)).status).toBe(409)
+    // The lifecycle is Adea's: a queued task cannot go back to review without starting.
+    expect((await command('review', 2)).status).toBe(409)
+    expect((await command('start', 2)).body.task.lifecycleState).toBe('in_progress')
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    expect((await command('assign', 3, { agentId: lead.id })).body.task.agentId).toBe(lead.id)
+    expect((await command('assign', 4, { agentId: crypto.randomUUID() })).status).toBe(400)
+    const edited = await call(
+      local,
+      'PATCH',
+      `/tasks/${task.id}`,
+      { title: 'Fix sign-in' },
+      { 'if-match': '4' }
+    )
+    expect(edited.body.task).toMatchObject({ title: 'Fix sign-in', version: 5 })
+    expect((await command('review', 5)).body.task.lifecycleState).toBe('in_review')
+    expect((await command('complete', 6)).body.task.lifecycleState).toBe('completed')
+    expect((await command('archive', 7)).body.task.lifecycleState).toBe('archived')
+    expect((await call(local, 'GET', '/tasks')).body).toEqual([])
+  })
+
+  test('answers a retried task write as it did, and only that write', async () => {
+    const local = agent()
+    const task = (
+      await call(
+        local,
+        'POST',
+        '/tasks',
+        { title: 'Run it', objective: 'Run it' },
+        { 'idempotency-key': 'r0' }
+      )
+    ).body.task as { id: string }
+    const keyed = (action: string, version: number, key: string) =>
+      call(
+        local,
+        'POST',
+        `/tasks/${task.id}/${action}`,
+        {},
+        { 'if-match': String(version), 'idempotency-key': key }
+      )
+    expect((await keyed('queue', 1, 'q1')).body.task.version).toBe(2)
+    const started = await keyed('start', 2, 's1')
+    expect(started.body.task).toMatchObject({ lifecycleState: 'in_progress', version: 3 })
+    // The start's response was lost: the same command gets the same answer, not a conflict.
+    const replayed = await keyed('start', 2, 's1')
+    expect(replayed.status).toBe(200)
+    expect(replayed.body.task).toEqual(started.body.task)
+    // Another start (a person's, with its own key) on the old version is still refused,
+    // and a key reused for another write is a conflict.
+    expect((await keyed('start', 2, 's2')).status).toBe(409)
+    expect((await keyed('review', 3, 's1')).body).toEqual({ code: 'idempotency_conflict' })
+    expect((await keyed('review', 3, 'v1')).body.task.lifecycleState).toBe('in_review')
+  })
+
+  test('refuses a task dependency cycle', async () => {
+    const local = agent()
+    const make = async (key: string) =>
+      (
+        await call(
+          local,
+          'POST',
+          '/tasks',
+          { title: key, objective: key },
+          {
+            'idempotency-key': key,
+          }
+        )
+      ).body.task as { id: string; version: number }
+    const first = await make('a')
+    const second = await make('b')
+    const depend = (task: { id: string }, version: number, dependencyIds: string[]) =>
+      call(
+        local,
+        'POST',
+        `/tasks/${task.id}/dependencies`,
+        { dependencyIds },
+        {
+          'if-match': String(version),
+        }
+      )
+    expect((await depend(second, 1, [first.id])).status).toBe(200)
+    expect((await depend(first, 1, [second.id])).status).toBe(409)
+    expect((await depend(first, 1, [first.id])).status).toBe(409)
   })
 
   test('creates one conversation per idempotency key, with no account', async () => {

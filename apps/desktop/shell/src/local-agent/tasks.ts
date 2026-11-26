@@ -1,0 +1,274 @@
+// The local Home's task board. Signed out, the board's tasks live on this machine, beside its
+// conversations, with the same routes, checks and lifecycle as Adea's (packages/db/src/tasks.ts), so
+// the board works with no account. Signed in, the workspace is Adea's and these routes never run.
+import { randomUUID } from 'node:crypto'
+
+import type {
+  TaskKind,
+  TaskLifecycleState,
+  TaskPriority,
+  TaskSummary,
+} from '../../../../../packages/types/src/index'
+import type { LocalAgentResponse } from './service'
+import { LocalStoreConflict, type LocalAgentStore } from './store'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PRIORITIES: readonly TaskPriority[] = ['low', 'normal', 'high', 'urgent']
+const KINDS: readonly TaskKind[] = ['bug', 'feature', 'chore']
+const TITLE_LIMIT = 200
+const OBJECTIVE_LIMIT = 20_000
+const LIST_LIMIT = 64
+
+/** The lifecycle Adea enforces, transition by transition. */
+const TASK_TRANSITIONS: Readonly<Record<TaskLifecycleState, readonly TaskLifecycleState[]>> = {
+  archived: [],
+  cancelled: ['archived'],
+  completed: ['archived'],
+  created: ['queued', 'in_progress', 'completed', 'cancelled', 'archived'],
+  in_progress: ['in_review', 'completed', 'cancelled', 'archived'],
+  in_review: ['in_progress', 'completed', 'cancelled', 'archived'],
+  queued: ['in_progress', 'completed', 'cancelled', 'archived'],
+}
+
+const ACTION_TARGETS: Readonly<Record<string, TaskLifecycleState>> = {
+  archive: 'archived',
+  cancel: 'cancelled',
+  complete: 'completed',
+  queue: 'queued',
+  review: 'in_review',
+  start: 'in_progress',
+}
+
+const response = (status: number, body: unknown): LocalAgentResponse => ({
+  handled: true,
+  status,
+  body,
+})
+const invalid = () => response(400, { code: 'invalid_request' })
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const header = (headers: Readonly<Record<string, string>> | undefined, name: string) =>
+  headers?.[name] ?? headers?.[name.toLowerCase()] ?? undefined
+
+const validTitle = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= TITLE_LIMIT
+const validObjective = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= OBJECTIVE_LIMIT
+const idList = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length <= LIST_LIMIT &&
+  value.every((id) => typeof id === 'string' && UUID.test(id))
+
+export type LocalTaskContext = Readonly<{
+  store: LocalAgentStore
+  workspaceId: string
+  /** The person this machine's Home belongs to. */
+  userId: string
+  /** The Agents a task may be assigned to: this machine's lead. */
+  agentIds: () => readonly string[]
+  /** The projects a task may belong to, active only. */
+  projectIds: () => readonly string[]
+  /** Whether a channel is one this Home can link a task to. */
+  channelExists: (channelId: string) => boolean
+  now(): string
+}>
+
+/**
+ * One task route under `/v1/workspaces/<id>/tasks`, with `segments` after `tasks`. Every write
+ * names the version it read (`If-Match`), as on Adea, so two writers never overwrite each other.
+ */
+export function localTaskRequest(
+  context: LocalTaskContext,
+  segments: readonly string[],
+  method: string,
+  body: unknown,
+  headers: Readonly<Record<string, string>> | undefined,
+  includeArchived = false
+): LocalAgentResponse {
+  const { store, workspaceId } = context
+  const [taskId, action] = segments
+  try {
+    if (segments.length === 0 && method === 'GET')
+      return response(
+        200,
+        store
+          .listTasks(workspaceId)
+          .filter((task) => includeArchived || task.lifecycleState !== 'archived')
+      )
+    if (segments.length === 0 && method === 'POST') return create(context, body, headers)
+    if (!taskId || !UUID.test(taskId) || segments.length > 2) return invalid()
+    const task = store.task(workspaceId, taskId)
+    if (!task) return response(404, { code: 'not_found' })
+    if (segments.length === 1 && method === 'GET') return response(200, { task })
+    const input = isObject(body) ? body : {}
+    // A keyed write that already ran answers as it did then; the same key for another write is
+    // refused. Checked before the version, so a retry whose first response was lost converges.
+    const key = header(headers, 'Idempotency-Key')
+    const receipt =
+      typeof key === 'string' && key && key.length <= 256
+        ? { key, command: `${method}:${action ?? ''}:${JSON.stringify(input)}` }
+        : undefined
+    const replay = receipt && store.taskMutation(workspaceId, receipt.key)
+    if (replay)
+      return replay.taskId === taskId && replay.command === receipt.command
+        ? response(200, { task: replay.result })
+        : response(409, { code: 'idempotency_conflict' })
+    const expected = Number(header(headers, 'If-Match'))
+    if (!Number.isSafeInteger(expected)) return response(428, { code: 'precondition_required' })
+    if (task.version !== expected) return response(409, { code: 'version_conflict' })
+    if (task.lifecycleState === 'archived') return response(404, { code: 'not_found' })
+    let next: TaskSummary | undefined
+    if (segments.length === 1 && method === 'PATCH') next = update(task, input)
+    else if (method === 'POST' && action && ACTION_TARGETS[action]) {
+      const target = ACTION_TARGETS[action]!
+      if (!TASK_TRANSITIONS[task.lifecycleState].includes(target))
+        return response(409, { code: 'invalid_transition' })
+      next = { ...task, lifecycleState: target }
+    } else if (method === 'POST' && action === 'assign') {
+      const agentId = input.agentId
+      if (
+        agentId !== null &&
+        (typeof agentId !== 'string' || !context.agentIds().includes(agentId))
+      )
+        return invalid()
+      const { agentId: _previous, ...rest } = task
+      next = { ...rest, ...(agentId ? { agentId } : {}) }
+    } else if (method === 'POST' && action === 'project') {
+      const projectId = input.projectId
+      if (
+        projectId !== null &&
+        (typeof projectId !== 'string' || !context.projectIds().includes(projectId))
+      )
+        return invalid()
+      const { projectId: _previous, ...rest } = task
+      next = { ...rest, ...(projectId ? { projectId } : {}) }
+    } else if (method === 'POST' && action === 'dependencies') {
+      if (!idList(input.dependencyIds)) return invalid()
+      const dependencyIds = input.dependencyIds
+      if (!dependenciesValid(store, workspaceId, task.id, dependencyIds))
+        return response(409, { code: 'dependency_conflict' })
+      next = { ...task, dependencyIds }
+    } else if (method === 'POST' && action === 'conversation') {
+      const conversation: Record<string, string> = {}
+      for (const name of ['channelId', 'messageId', 'threadRootMessageId'] as const) {
+        const value = input[name]
+        if (value === undefined || value === null) continue
+        if (typeof value !== 'string' || !UUID.test(value)) return invalid()
+        conversation[name] = value
+      }
+      if (conversation.channelId && !context.channelExists(conversation.channelId)) return invalid()
+      next = { ...task, conversation }
+    } else if (method === 'POST' && action === 'artifacts') {
+      const refs = input.artifactRefs
+      if (
+        !Array.isArray(refs) ||
+        refs.length > LIST_LIMIT ||
+        !refs.every((ref) => typeof ref === 'string' && ref.trim() && ref.length <= 256)
+      )
+        return invalid()
+      next = { ...task, artifactRefs: [...new Set(refs.map((ref: string) => ref.trim()))] }
+    } else return response(405, { code: 'method_not_allowed' })
+    if (!next) return invalid()
+    const saved = store.saveTask(
+      { ...next, updatedAt: context.now(), version: task.version + 1 },
+      task.version,
+      receipt
+    )
+    return response(200, { task: saved })
+  } catch (error) {
+    if (error instanceof LocalStoreConflict)
+      return response(error.code === 'NOT_FOUND' ? 404 : 409, { code: error.code.toLowerCase() })
+    throw error
+  }
+}
+
+function create(
+  context: LocalTaskContext,
+  body: unknown,
+  headers: Readonly<Record<string, string>> | undefined
+): LocalAgentResponse {
+  const key = header(headers, 'Idempotency-Key')
+  if (typeof key !== 'string' || !key || key.length > 256) return invalid()
+  const existing = context.store.taskByKey(context.workspaceId, key)
+  if (existing) return response(200, { task: existing })
+  if (!isObject(body) || !validTitle(body.title)) return invalid()
+  // The machine keeps no linked (sealed) content: a task's objective is its own text.
+  if (body.objectiveContentRefId !== undefined || !validObjective(body.objective)) return invalid()
+  if (body.priority !== undefined && !PRIORITIES.includes(body.priority as TaskPriority))
+    return invalid()
+  if (body.kind !== undefined && !KINDS.includes(body.kind as TaskKind)) return invalid()
+  if (
+    body.agentId !== undefined &&
+    (typeof body.agentId !== 'string' || !context.agentIds().includes(body.agentId))
+  )
+    return invalid()
+  if (
+    body.projectId !== undefined &&
+    (typeof body.projectId !== 'string' || !context.projectIds().includes(body.projectId))
+  )
+    return invalid()
+  if (body.dependencyIds !== undefined && !idList(body.dependencyIds)) return invalid()
+  const id = randomUUID()
+  const dependencyIds = (body.dependencyIds as string[] | undefined) ?? []
+  if (!dependenciesValid(context.store, context.workspaceId, id, dependencyIds))
+    return response(409, { code: 'dependency_conflict' })
+  const stamp = context.now()
+  const task: TaskSummary = {
+    ...(typeof body.agentId === 'string' ? { agentId: body.agentId } : {}),
+    artifactRefs: [],
+    conversation: {},
+    createdAt: stamp,
+    creator: { kind: 'user', userId: context.userId },
+    dependencyIds,
+    id,
+    kind: (body.kind as TaskKind | undefined) ?? 'feature',
+    lifecycleState: 'created',
+    objective: (body.objective as string).trim(),
+    priority: (body.priority as TaskPriority | undefined) ?? 'normal',
+    ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
+    title: (body.title as string).trim(),
+    updatedAt: stamp,
+    version: 1,
+    workspaceId: context.workspaceId,
+  }
+  context.store.insertTask(task, key)
+  return response(201, { task })
+}
+
+function update(task: TaskSummary, input: Record<string, unknown>): TaskSummary | undefined {
+  const allowed = new Set(['title', 'objective', 'kind', 'priority'])
+  if (!Object.keys(input).length || Object.keys(input).some((name) => !allowed.has(name)))
+    return undefined
+  if (input.title !== undefined && !validTitle(input.title)) return undefined
+  if (input.objective !== undefined && !validObjective(input.objective)) return undefined
+  if (input.kind !== undefined && !KINDS.includes(input.kind as TaskKind)) return undefined
+  if (input.priority !== undefined && !PRIORITIES.includes(input.priority as TaskPriority))
+    return undefined
+  return {
+    ...task,
+    ...(typeof input.title === 'string' ? { title: input.title.trim() } : {}),
+    ...(typeof input.objective === 'string' ? { objective: input.objective.trim() } : {}),
+    ...(input.kind ? { kind: input.kind as TaskKind } : {}),
+    ...(input.priority ? { priority: input.priority as TaskPriority } : {}),
+  }
+}
+
+/** Every dependency is another task of this Home, and none leads back to `taskId`. */
+function dependenciesValid(
+  store: LocalAgentStore,
+  workspaceId: string,
+  taskId: string,
+  dependencyIds: readonly string[]
+): boolean {
+  if (new Set(dependencyIds).size !== dependencyIds.length || dependencyIds.includes(taskId))
+    return false
+  const tasks = new Map(store.listTasks(workspaceId).map((task) => [task.id, task]))
+  if (!dependencyIds.every((id) => tasks.has(id))) return false
+  const reaches = (node: string, seen: Set<string>): boolean => {
+    if (node === taskId) return true
+    if (seen.has(node)) return false
+    seen.add(node)
+    return (tasks.get(node)?.dependencyIds ?? []).some((next) => reaches(next, seen))
+  }
+  return !dependencyIds.some((id) => reaches(id, new Set()))
+}
