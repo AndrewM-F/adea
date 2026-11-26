@@ -47,10 +47,25 @@ const operationId = (kind: string) => `skills-${kind}-${Date.now()}-${(operation
 const toggle = <T,>(list: T[], item: T) =>
   list.includes(item) ? list.filter((value) => value !== item) : [...list, item]
 
-const FailureAlert = (props: { failure: Failure }) => (
+/** Whether asking again can help: not while rate-limited, and not after the person cancelled. */
+const retryable = (failure: Failure) =>
+  failure.code !== 'cancelled' && failure.code !== 'rate-limited'
+
+const FailureAlert = (props: { failure: Failure; onRetry?: () => void }) => (
   <Alert variant={props.failure.code === 'cancelled' ? 'default' : 'destructive'}>
     <AlertDescription>
-      {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <span class="min-w-0 flex-1">
+          {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
+        </span>
+        <Show when={props.onRetry}>
+          {(retry) => (
+            <Button type="button" variant="outline" size="sm" onClick={() => retry()()}>
+              Try again
+            </Button>
+          )}
+        </Show>
+      </div>
     </AlertDescription>
   </Alert>
 )
@@ -228,7 +243,7 @@ export default function SkillsBrowsePane(props: {
     setQuery(value)
     setSettled(value)
   }
-  const [results] = createSkillsResource(
+  const [results, { refetch: searchAgain }] = createSkillsResource(
     () => (settled().length >= MIN_QUERY ? settled() : undefined),
     async (text) => {
       cancel(searching)
@@ -353,7 +368,12 @@ export default function SkillsBrowsePane(props: {
             <Show when={settled().length >= MIN_QUERY}>
               <Show
                 when={!results.error}
-                fallback={<FailureAlert failure={failureOf(results.error)} />}
+                fallback={
+                  <FailureAlert
+                    failure={failureOf(results.error)}
+                    {...(retryable(failureOf(results.error)) ? { onRetry: searchAgain } : {})}
+                  />
+                }
               >
                 <Show
                   when={!results.loading}
