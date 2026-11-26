@@ -445,12 +445,10 @@ test.describe('appearance', () => {
       'blur'
     )
 
-    // The accent picker no longer offers a "Theme default" entry, so this
-    // label now names only the Glass surface choice; the Glass radiogroup is
-    // the one this test is driving.
+    // The compact Theme label is the default choice in the Glass radiogroup.
     await panel
       .getByRole('radiogroup', { name: 'Glass', exact: true })
-      .getByText('Theme default', { exact: true })
+      .getByText('Theme', { exact: true })
       .click()
     await expect(page.locator('html')).toHaveAttribute('data-surface', /translucent|frosted/)
     await panel.getByRole('button', { name: 'Cancel' }).click()

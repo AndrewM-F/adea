@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { SIDEBAR_DEFAULT_WIDTH } from '../../../packages/workspace-nav/src/sidebar-width'
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
+
+const rightUtilitySeed = 2 * SIDEBAR_DEFAULT_WIDTH
 
 async function exerciseContextualSidebarToggle(page: Page) {
   // The toggle renames between its expand and collapse variants the moment
@@ -1166,7 +1169,9 @@ test('the right utility pane resizes freely past its old 600px cap', async ({ pa
   await openDevView(page, '/?view=dev&devE2e=preserved')
   await devSidebarControl(page, 'Expand utility sidebar').click()
   await expect(rightUtilities).toBeVisible()
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(486)
+  await expect
+    .poll(async () => (await rightUtilities.boundingBox())?.width ?? 0)
+    .toBe(rightUtilitySeed)
 
   const separator = page.getByRole('separator', { name: 'Resize right utility pane' })
   const bounds = await separator.boundingBox()
@@ -1176,10 +1181,13 @@ test('the right utility pane resizes freely past its old 600px cap', async ({ pa
   await page.mouse.move(x, y)
   await page.mouse.down()
   await page.mouse.move(x - 400, y, { steps: 8 })
-  await page.mouse.move(x - 700, y, { steps: 8 })
+  const dragDistance = 700
+  await page.mouse.move(x - dragDistance, y, { steps: 8 })
   await page.mouse.up()
-  // Any width, not a step: 480 + 700.
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(1180)
+  // Free resizing applies the full pointer delta, without a breakpoint or the old cap.
+  await expect
+    .poll(async () => (await rightUtilities.boundingBox())?.width ?? 0)
+    .toBe(rightUtilitySeed + dragDistance)
   expect((await centre.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(96)
 })
 

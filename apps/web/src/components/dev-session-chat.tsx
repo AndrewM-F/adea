@@ -753,6 +753,7 @@ export function DevSessionChat(
 }
 
 type FirstRunState = Readonly<{
+  request: number
   facts: FirstRunFacts
   model: ChatConversationModel
   port: ReturnType<typeof createFirstRunRuntimePort>
@@ -778,6 +779,7 @@ export function DevFirstRun(
     }>
 ): JSX.Element {
   const [state, setState] = createSignal<FirstRunState>()
+  const [refreshing, setRefreshing] = createSignal(false)
   const lifecycle = createDesktopChatLifecycleFence()
 
   // What a load starts from. These reads make auth/workspace changes start a fresh scoped load.
@@ -788,12 +790,35 @@ export function DevFirstRun(
     temporary: props.temporary,
     workspaceId: props.workspaceId,
     projectCount: props.projectCount,
+    scope: props.runtime.preferenceScope?.(),
+    ready: props.runtime.state().status === 'ready',
   })
+  let priorInput: ReturnType<typeof loadInput> | undefined
   createEffect(loadInput, (input) => {
-    setState(undefined)
+    const previous = priorInput
+    priorInput = input
+    const visible = state()
+    // A project-only refresh may keep the read-only picker mounted. No persisted
+    // launch state is usable until the authoritative refresh has completed.
+    const keepPicker =
+      visible?.facts.harness.state === 'none' &&
+      previous !== undefined &&
+      input.projectCount !== previous.projectCount &&
+      input.client === previous.client &&
+      input.runtime === previous.runtime &&
+      input.modelHost === previous.modelHost &&
+      input.temporary === previous.temporary &&
+      input.workspaceId === previous.workspaceId &&
+      input.ready &&
+      input.scope !== undefined &&
+      sameScope(input.scope, visible.scope)
+    if (!keepPicker) setState(undefined)
+    setRefreshing(keepPicker)
     const request = lifecycle.begin()
     void load(request, input).then((next) => {
-      if (lifecycle.isCurrent(request) && next) setState(next)
+      if (!lifecycle.isCurrent(request)) return
+      setState(next)
+      setRefreshing(false)
     })
     return () => lifecycle.invalidate()
   })
@@ -854,10 +879,25 @@ export function DevFirstRun(
             ...(choice.modelId ? { modelId: choice.modelId } : {}),
           }
       }
+      const portForLaunch = createFirstRunRuntimePort(runtime, scope, model, context)
+      const guard =
+        <T,>(run: () => Promise<T>) =>
+        async () => {
+          if (!lifecycle.isCurrent(request)) throw new Error('First-run authority changed')
+          const result = await run()
+          if (!lifecycle.isCurrent(request)) throw new Error('First-run authority changed')
+          return result
+        }
       return {
+        request,
         facts: resolution.facts,
         model,
-        port: createFirstRunRuntimePort(runtime, scope, model, context),
+        port: {
+          ...portForLaunch,
+          installHarness: (id) => guard(() => portForLaunch.installHarness(id))(),
+          harnessInstallStatus: (id) => guard(() => portForLaunch.harnessInstallStatus(id))(),
+          createConversation: (launch) => guard(() => portForLaunch.createConversation(launch))(),
+        },
         scope,
         ...(resolution.sessionProjectId ? { sessionProjectId: resolution.sessionProjectId } : {}),
       }
@@ -870,45 +910,43 @@ export function DevFirstRun(
 
   return (
     <Show when={state()} fallback={props.fallback}>
-      {(onboarding) => {
-        const request = lifecycle.current()
-        return (
-          <div class="workspace-runtime-chat">
-            <FirstRunOnboarding
-              facts={onboarding().facts}
-              port={onboarding().port}
-              onAction={async (kind) => {
-                if (kind === 'sign_in') return props.onSignIn()
-                if (kind === 'add_project' || kind === 'set_up_agent') props.onAddProject()
-                if (kind === 'new_session') {
-                  const projectId = onboarding().sessionProjectId
-                  if (projectId) props.onNewSession?.(projectId)
-                }
-                if (kind === 'retry_access') {
-                  const nextRequest = lifecycle.begin()
-                  setState(undefined)
-                  const next = await load(nextRequest)
-                  if (lifecycle.isCurrent(nextRequest) && next) setState(next)
-                }
-              }}
-              onHarnessInstalled={() => {
-                // The new harness is discovered: re-read the facts so the launch names it.
+      {(onboarding) => (
+        <div class="workspace-runtime-chat">
+          <FirstRunOnboarding
+            facts={onboarding().facts}
+            refreshing={refreshing()}
+            port={onboarding().port}
+            onAction={async (kind) => {
+              if (kind === 'sign_in') return props.onSignIn()
+              if (kind === 'add_project' || kind === 'set_up_agent') props.onAddProject()
+              if (kind === 'new_session') {
+                const projectId = onboarding().sessionProjectId
+                if (projectId) props.onNewSession?.(projectId)
+              }
+              if (kind === 'retry_access') {
                 const nextRequest = lifecycle.begin()
-                void load(nextRequest).then((next) => {
-                  if (lifecycle.isCurrent(nextRequest) && next) setState(next)
-                })
-              }}
-              onConversation={createFirstRunConversationHandler({
-                currentModel: () => state()?.model,
-                getModel: () => onboarding().model,
-                lifecycle,
-                onAttached: props.onAttached,
-                request,
-              })}
-            />
-          </div>
-        )
-      }}
+                setState(undefined)
+                const next = await load(nextRequest)
+                if (lifecycle.isCurrent(nextRequest) && next) setState(next)
+              }
+            }}
+            onHarnessInstalled={() => {
+              // The new harness is discovered: re-read the facts so the launch names it.
+              const nextRequest = lifecycle.begin()
+              void load(nextRequest).then((next) => {
+                if (lifecycle.isCurrent(nextRequest) && next) setState(next)
+              })
+            }}
+            onConversation={createFirstRunConversationHandler({
+              currentModel: () => state()?.model,
+              getModel: () => onboarding().model,
+              lifecycle,
+              onAttached: props.onAttached,
+              request: onboarding().request,
+            })}
+          />
+        </div>
+      )}
     </Show>
   )
 }

@@ -376,7 +376,12 @@ test('without an approved machine the lead stays blocked before a key, with no h
   const status = await leadSetupState(page)
   await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await expect(settings.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible({
+  await expect(
+    settings.getByText(
+      'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.',
+      { exact: true }
+    )
+  ).toBeVisible({
     timeout: 30_000,
   })
   await expect(settings.getByRole('combobox', { name: /^Lead\b/ })).toBeDisabled()

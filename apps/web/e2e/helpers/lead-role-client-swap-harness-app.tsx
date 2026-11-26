@@ -77,6 +77,8 @@ function makeClient(
     workspaceId,
   }
   client.listMessages = async () => ({ messages: [historyMessage] })
+  // The shared model setup can read key metadata while the replacement inventory loads.
+  client.listProviderKeys = async () => ({ canManage: false, connections: [] })
   client.listModelConnections = async () => {
     if (owner === 'old') counters.oldLists++
     else counters.replacementLists++
