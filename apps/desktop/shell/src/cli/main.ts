@@ -40,6 +40,9 @@ export const HEADLESS_UNAVAILABLE_FEATURES = [
 /** How long `adea sessions revoke` waits for serve to sign the revoking keyring revision. */
 const REVOKE_WAIT_MS = 30_000
 const REVOKE_POLL_MS = 500
+/** How long `adea pair` waits for serve to issue a code. */
+const PAIR_WAIT_MS = 10_000
+const PAIR_POLL_MS = 250
 /** How often a running serve marks its lock as held (well inside SERVE_LOCK_STALE_MS). */
 const SERVE_LOCK_TOUCH_MS = 30_000
 
@@ -52,8 +55,12 @@ Usage:
   adea logout                 sign out of this machine
   adea workspace list         list the workspaces this account belongs to
   adea workspace use [<id>]   serve this workspace from this machine (default: your personal one)
-  adea serve [--port <n>] [--name <label>]
-                              run this machine's Pi agent until stopped
+  adea serve [--port <n>] [--name <label>] [--listen[=lan|all]]
+                              run this machine's Pi agent until stopped. --listen also
+                              accepts direct pairing, with no account, on this machine's
+                              Tailscale address (lan: its LAN address; all: every interface)
+  adea pair                   show a one-time code another machine's Adea pairs with
+                              (needs adea serve --listen running)
   adea status [--json]        show sign-in, workspace, synced folder and serve state
   adea run "<prompt>" [--model msel_<id>:<revision>]
                               check: run one turn on this machine's Pi agent and print the
@@ -112,6 +119,8 @@ export type CliIo = Readonly<{
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
 const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model'])
+/** Flags that take a value only inline (`--listen=lan`); alone they are on. */
+const OPTIONAL_VALUE_FLAGS = new Set(['listen'])
 
 /**
  * The options and the most words each command takes after its name. Anything else is a usage
@@ -125,7 +134,8 @@ const COMMAND_SHAPES: Readonly<
   logout: { words: 0 },
   workspace: { words: 2 },
   sync: { words: 2 },
-  serve: { flags: ['port', 'name'], words: 0 },
+  serve: { flags: ['port', 'name', 'listen'], words: 0 },
+  pair: { words: 0 },
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
   provider: { words: 2 },
@@ -154,7 +164,8 @@ export function parseArguments(argv: readonly string[]): Parsed {
     else if (argument.startsWith('--')) {
       const [name, inline] = argument.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
       if (name === '') throw new UsageError('-- is not an option')
-      if (VALUE_FLAGS.has(name)) {
+      if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, inline ?? true)
+      else if (VALUE_FLAGS.has(name)) {
         const value = inline ?? argv[index + 1]
         if (value === undefined || (inline === undefined && value.startsWith('--')))
           throw new UsageError(`--${name} needs a value`)
@@ -170,6 +181,15 @@ export function parseArguments(argv: readonly string[]): Parsed {
 }
 
 class UsageError extends Error {}
+
+/** `--listen`'s scope, or undefined when it is not given. */
+function listenOption(flags: Parsed['flags']): 'tailscale' | 'lan' | 'all' | undefined {
+  const value = flags.get('listen')
+  if (value === undefined) return undefined
+  if (value === true || value === 'tailscale') return 'tailscale'
+  if (value === 'lan' || value === 'all') return value
+  throw new UsageError('--listen takes no value, or =lan or =all')
+}
 
 /** `--port`, or undefined: serve then prefers 3210 and takes another loopback port when it is busy. */
 function portOption(flags: Parsed['flags']): number | undefined {
@@ -447,6 +467,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const store = openStore()
         const { cloudOrigin, release } = origin()
         const port = portOption(flags)
+        const listen = listenOption(flags)
         // One serve per data directory: a second one (the service and a manual run) would pair and
         // relay the same machine twice.
         const lock = acquireServeLock(dataDir)
@@ -460,23 +481,31 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           io.entryDir,
           (io.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun'
         )
-        const handle = (io.serve ?? (await import('./serve')).startServe)({
-          dataDir,
-          cloudOrigin,
-          store,
-          bundle: resolvePiHostBundle(
-            io.environment,
-            existsSync(packagedBundle) ? packagedBundle : undefined,
-            release
-          ),
-          softwareVersion: CLI_VERSION,
-          port,
-          ...(existsSync(packagedRuntime) ? { runtime: packagedRuntime } : {}),
-          displayName:
-            typeof flags.get('name') === 'string' ? (flags.get('name') as string) : undefined,
-          log: (line) => io.err(`adea: ${line}`),
-          fetchImpl: io.fetchImpl,
-        })
+        let handle: ServeHandle
+        try {
+          handle = (io.serve ?? (await import('./serve')).startServe)({
+            dataDir,
+            cloudOrigin,
+            store,
+            bundle: resolvePiHostBundle(
+              io.environment,
+              existsSync(packagedBundle) ? packagedBundle : undefined,
+              release
+            ),
+            softwareVersion: CLI_VERSION,
+            port,
+            ...(existsSync(packagedRuntime) ? { runtime: packagedRuntime } : {}),
+            displayName:
+              typeof flags.get('name') === 'string' ? (flags.get('name') as string) : undefined,
+            log: (line) => io.err(`adea: ${line}`),
+            fetchImpl: io.fetchImpl,
+            ...(listen ? { listen } : {}),
+          })
+        } catch (error) {
+          lock.release()
+          io.err(`adea serve: ${(error as Error).message}`)
+          return 1
+        }
         const touch = setInterval(() => lock.touch(), SERVE_LOCK_TOUCH_MS)
         try {
           await (io.waitForStop ?? waitForSignal)(handle)
@@ -584,6 +613,51 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           io.err(`adea run could not start: ${error.code}`)
           return 1
         }
+      }
+      case 'pair': {
+        const [
+          {
+            processAlive,
+            readServeStatus,
+            requestDirectPairCode,
+            takeDirectPairCode,
+            withdrawDirectPairRequest,
+          },
+          { formatDirectPairInvite },
+        ] = await Promise.all([
+          import('./state'),
+          import('../../../../../packages/types/src/direct-pair'),
+        ])
+        const serve = readServeStatus(dataDir)
+        if (
+          !serve ||
+          serve.status === 'stopped' ||
+          !processAlive(serve.pid) ||
+          !serve.listening?.length
+        ) {
+          io.err('adea pair needs adea serve --listen running on this machine')
+          return 1
+        }
+        const requestId = requestDirectPairCode(dataDir)
+        const sleep = io.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+        for (let waited = 0; waited <= PAIR_WAIT_MS; waited += PAIR_POLL_MS) {
+          const issued = takeDirectPairCode(dataDir, requestId)
+          if (issued) {
+            io.out(`Pairing code: ${issued.code}`)
+            io.out(`Addresses:    ${issued.routes.join(', ')}`)
+            io.out(
+              `Valid until ${issued.expiresAt}, for one session. In Adea, choose Add machine, then Pair, and paste:`
+            )
+            io.out(formatDirectPairInvite({ code: issued.code, addresses: issued.routes }))
+            return 0
+          }
+          await sleep(PAIR_POLL_MS)
+        }
+        withdrawDirectPairRequest(dataDir, requestId)
+        io.err(
+          'adea serve did not issue a code. It pairs only while it serves without an account (see its log).'
+        )
+        return 1
       }
       case 'sessions': {
         const [action, code] = rest

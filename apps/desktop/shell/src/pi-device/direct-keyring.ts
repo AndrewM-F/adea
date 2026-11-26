@@ -1,0 +1,256 @@
+// The keyring a machine with no account signs for the sessions it paired directly
+// (`adea serve --listen`, packages/types/src/direct-pair.ts). It is the loopback keyring
+// (local-agent/host-session.ts: this machine's device key and its local approver) plus one session
+// entry per direct pairing, signed by the same primary device key at the published keyring's
+// revisions (keyring-origin.ts). So the host keeps it over the loopback keyring, and the machine's
+// own loopback session still works, since both of its keys are listed.
+//
+// The highest revision signed is kept in a second file, so a deleted or rolled-back keyring file
+// is refused rather than re-signed from the start; and the listener forwards nothing while the
+// host holds a newer revision than the file (direct-listener.ts).
+//
+// Nothing here talks to Adea: the device-local pairing has no cloud keyring to publish to. Each
+// revision is kept on disk before it is handed to the host, so an approval or a revocation is never
+// lost or signed twice at one revision. A revoked entry stays listed as revoked and never comes
+// back.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import {
+  relayEncryptionKeyId,
+  relaySigningKeyId,
+  signAuthorizedSenderKeyring,
+  verifyAuthorizedSenderKeyring,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
+
+import { writeFileDurably } from '../durable-file'
+import { signLocalKeyring } from '../local-agent/host-session'
+import type { PiDeviceIdentity } from './identity'
+import { assertCloudKeyringBody, CLOUD_KEYRING_FIRST_REVISION } from './keyring-origin'
+import type { PiDevicePairing } from './pairing'
+
+export type DirectKeyringInput = Readonly<{
+  pairing: PiDevicePairing
+  identity: PiDeviceIdentity
+  statePath: string
+  now?: () => Date
+}>
+
+/** Where a device-local workspace keeps its direct keyring. */
+export function directKeyringPath(dataDir: string, workspaceId: string): string {
+  return join(dataDir, 'components', 'pi-relay', `${workspaceId}.direct-keyring.json`)
+}
+
+/** One session a direct pairing listed, as `adea sessions` shows it. */
+export type DirectKeyringSession = Readonly<{
+  senderKeyId: string
+  fingerprint: string
+  approvedAt: string
+  revokedAt?: string
+}>
+
+class DirectKeyringError extends Error {
+  constructor(readonly code: 'DIRECT_KEYRING_INVALID' | 'DIRECT_KEY_REVOKED') {
+    super(code)
+    this.name = 'DirectKeyringError'
+  }
+}
+
+async function signed(input: DirectKeyringInput): Promise<
+  Readonly<{
+    primary: Awaited<ReturnType<typeof signLocalKeyring>>['primary']
+    base: AuthorizedSenderKeyring
+  }>
+> {
+  const { keyring, primary } = await signLocalKeyring(input)
+  return { primary, base: keyring }
+}
+
+function pinnedFor(input: DirectKeyringInput, primary: { keyId: string; publicKey: string }) {
+  return {
+    primaryDeviceId: input.pairing.relay.primaryDeviceId,
+    keyId: primary.keyId,
+    publicKey: primary.publicKey,
+  }
+}
+
+/**
+ * The stored direct keyring when it verifies against this machine's primary key, or the first
+ * revision (the loopback keyring's entries) when none is stored. A stored file that does not
+ * verify is refused, never replaced: replacing it would drop every revocation it recorded.
+ */
+export async function readDirectKeyring(
+  input: DirectKeyringInput
+): Promise<AuthorizedSenderKeyring> {
+  const { primary, base } = await signed(input)
+  let text: string | undefined
+  try {
+    text = readFileSync(input.statePath, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+  }
+  const floor = revisionFloor(input.statePath)
+  if (text !== undefined) {
+    let stored: AuthorizedSenderKeyring
+    try {
+      stored = await verifyAuthorizedSenderKeyring({
+        keyring: JSON.parse(text),
+        pinned: pinnedFor(input, primary),
+        workspaceId: input.pairing.controlPlaneWorkspaceId,
+        minimumRevision: CLOUD_KEYRING_FIRST_REVISION,
+      })
+    } catch {
+      throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+    }
+    // An older copy restored over the file would bring back keys a later revision revoked.
+    if (stored.revision < floor) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+    return stored
+  }
+  // The file is gone but revisions were signed: starting over would forget their revocations.
+  if (floor > 0) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+  const issuedAt = (input.now?.() ?? new Date()).toISOString()
+  const { signature: _signature, ...body } = base
+  return sign(
+    input,
+    {
+      ...body,
+      revision: CLOUD_KEYRING_FIRST_REVISION,
+      issuedAt,
+      entries: body.entries.map((entry) => ({ ...entry, approvedAt: issuedAt })),
+    },
+    primary
+  )
+}
+
+async function sign(
+  input: DirectKeyringInput,
+  body: Parameters<typeof signAuthorizedSenderKeyring>[0],
+  primary: Awaited<ReturnType<typeof signLocalKeyring>>['primary']
+): Promise<AuthorizedSenderKeyring> {
+  assertCloudKeyringBody(body)
+  const keyring = await signAuthorizedSenderKeyring(body, primary)
+  writeFileDurably(input.statePath, `${JSON.stringify(keyring)}\n`)
+  writeFileDurably(floorPath(input.statePath), `${keyring.revision}\n`)
+  return keyring
+}
+
+/** The highest revision ever signed, kept beside the keyring so a rollback is caught. */
+function floorPath(statePath: string): string {
+  return `${statePath}.floor`
+}
+
+function revisionFloor(statePath: string): number {
+  try {
+    const value = Number(readFileSync(floorPath(statePath), 'utf8').trim())
+    return Number.isInteger(value) && value > 0 ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Lists one paired session's keys in a new revision, with command access, as this machine's own
+ * person (the code they handed out is their approval). A key already listed is not listed twice;
+ * a revoked key is refused.
+ */
+export async function approveDirectSession(
+  input: DirectKeyringInput,
+  session: Readonly<{ signingPublicKey: string; encryptionPublicKey: string }>
+): Promise<AuthorizedSenderKeyring> {
+  const current = await readDirectKeyring(input)
+  const senderKeyId = await relaySigningKeyId('session', session.signingPublicKey)
+  const existing = current.entries.find((entry) => entry.senderKeyId === senderKeyId)
+  if (existing?.revokedAt !== undefined) throw new DirectKeyringError('DIRECT_KEY_REVOKED')
+  if (existing) return current
+  const { primary } = await signed(input)
+  const issuedAt = (input.now?.() ?? new Date()).toISOString()
+  const { signature: _signature, ...body } = current
+  return sign(
+    input,
+    {
+      ...body,
+      revision: current.revision + 1,
+      issuedAt,
+      entries: [
+        ...current.entries,
+        {
+          senderKeyId,
+          kind: 'session',
+          principalId: input.pairing.relay.principalId,
+          signingPublicKey: session.signingPublicKey,
+          encryptionKeyId: await relayEncryptionKeyId(session.encryptionPublicKey),
+          encryptionPublicKey: session.encryptionPublicKey,
+          approvedAt: issuedAt,
+        },
+      ],
+    },
+    primary
+  )
+}
+
+/** The keys of this machine itself (its device key and local approver), never revoked here. */
+async function ownKeyIds(input: DirectKeyringInput): Promise<Set<string>> {
+  const { base } = await signed(input)
+  return new Set(base.entries.map((entry) => entry.senderKeyId))
+}
+
+/** The paired sessions the keyring lists, without this machine's own keys. */
+export async function directKeyringSessions(
+  input: DirectKeyringInput,
+  keyring: AuthorizedSenderKeyring
+): Promise<DirectKeyringSession[]> {
+  const own = await ownKeyIds(input)
+  const sessions: DirectKeyringSession[] = []
+  for (const entry of keyring.entries) {
+    if (own.has(entry.senderKeyId)) continue
+    sessions.push({
+      senderKeyId: entry.senderKeyId,
+      fingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
+      approvedAt: entry.approvedAt,
+      ...(entry.revokedAt === undefined ? {} : { revokedAt: entry.revokedAt }),
+    })
+  }
+  return sessions
+}
+
+/**
+ * Revokes the paired sessions whose fingerprints are listed, in one new revision. This machine's
+ * own keys are never revoked. Answers the keyring and the fingerprints it revoked (none: the
+ * keyring as it was, with no new revision).
+ */
+export async function revokeDirectSessions(
+  input: DirectKeyringInput,
+  fingerprints: ReadonlySet<string>
+): Promise<Readonly<{ keyring: AuthorizedSenderKeyring; revoked: string[] }>> {
+  const current = await readDirectKeyring(input)
+  const own = await ownKeyIds(input)
+  const revokedAt = (input.now?.() ?? new Date()).toISOString()
+  const revoked: string[] = []
+  const entries = []
+  for (const entry of current.entries) {
+    if (own.has(entry.senderKeyId) || entry.revokedAt !== undefined) {
+      entries.push(entry)
+      continue
+    }
+    const fingerprint = await piRelayKeyFingerprint(entry.signingPublicKey)
+    if (!fingerprints.has(fingerprint)) {
+      entries.push(entry)
+      continue
+    }
+    revoked.push(fingerprint)
+    entries.push({ ...entry, revokedAt })
+  }
+  if (revoked.length === 0) return { keyring: current, revoked }
+  const { primary } = await signed(input)
+  const { signature: _signature, ...body } = current
+  const keyring = await sign(
+    input,
+    { ...body, revision: current.revision + 1, issuedAt: revokedAt, entries },
+    primary
+  )
+  return { keyring, revoked }
+}

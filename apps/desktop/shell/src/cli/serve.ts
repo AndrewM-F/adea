@@ -17,6 +17,7 @@ import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-devi
 import type { DesktopSession } from '@adea-ai/auth/desktop'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
+import type { DirectListenScope } from '../pi-device/direct-listener'
 import { createPiDeviceManager, PI_HOST_DEFAULT_PORT, type PiDeviceStatus } from '../pi-device'
 import type { PiHostBundle } from '../pi-device/host'
 import {
@@ -24,6 +25,7 @@ import {
   revokeRelaySessionKey,
   type RelaySessionApprovalPrompt,
 } from '../pi-device/relay-keyring'
+import { startDirectService, type DirectService } from './direct'
 import {
   CLI_SHELL_ORIGIN,
   CliSessionNotSavedError,
@@ -202,6 +204,11 @@ export type ServeOptions = Readonly<{
   port?: number
   displayName?: string
   /**
+   * `--listen`: also accept direct pairing on this scope's address (direct.ts). Off unless given;
+   * without it nothing listens beyond loopback.
+   */
+  listen?: DirectListenScope
+  /**
    * The executable that runs the pi-host bundle. A packaged CLI names the Bun shipped beside it;
    * omitted, the Pi device uses this process's own runtime.
    */
@@ -231,6 +238,7 @@ export function startServe(options: ServeOptions): ServeHandle {
   const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
   let lastLine = serveStatusLine('starting')
+  let direct: DirectService | undefined
   // A refreshed session the secret store failed to keep. The cloud rotated the credential, so the
   // stored one is dead: serve runs on this one, and saves it again on each session check.
   let unsaved: DesktopSession | undefined
@@ -273,6 +281,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
         hostPort: hostPort(),
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
+        ...(direct ? { listening: direct.routes } : {}),
         startedAt,
         updatedAt: new Date(now()).toISOString(),
       }
@@ -321,6 +330,23 @@ export function startServe(options: ServeOptions): ServeHandle {
   })
   hostPort = manager.hostPort
   hostWorkspaceId = () => manager.localHost()?.pairing.controlPlaneWorkspaceId ?? null
+  if (options.listen) {
+    try {
+      direct = startDirectService({
+        dataDir: options.dataDir,
+        scope: options.listen,
+        host: () => manager.localHost(),
+        log,
+      })
+    } catch (error) {
+      void manager.stop()
+      throw error
+    }
+    if (reachable() === 'relay')
+      log(
+        'this machine is signed in to a workspace, so direct pairing stays closed: it pairs only a machine with no account (adea logout)'
+      )
+  }
 
   const refreshSession = async () => {
     let result: Awaited<ReturnType<typeof refreshCliSession>>
@@ -373,6 +399,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     refreshSession,
     async stop() {
       for (const timer of timers) clearInterval(timer)
+      direct?.stop()
       const stopped = await manager.stop()
       if (stopped) report('stopped')
       return stopped

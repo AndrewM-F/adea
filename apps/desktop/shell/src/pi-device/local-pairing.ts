@@ -62,3 +62,8 @@ export function deriveLocalPiDevicePairing(
     }),
   })
 }
+
+/** Whether a pairing is this machine's device-local one (no account), by the issuer only it uses. */
+export function isDeviceLocalPairing(pairing: Pick<PiDevicePairing, 'assertionIssuer'>): boolean {
+  return pairing.assertionIssuer === LOCAL_ISSUER
+}

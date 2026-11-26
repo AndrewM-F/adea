@@ -72,6 +72,12 @@ when you click it. `install` means an installer you started downloads from it. R
 Model providers you connect (Anthropic, OpenAI, OpenRouter and others) and the harnesses you
 install talk to their own services under their own terms. Adea does not add telemetry to them.
 
+Adea listens on the network in one case only: `adea serve --listen`, which you start on a machine
+with no account so the desktop app can pair with it directly. It binds that machine's Tailscale
+address unless you name `lan` or `all`, accepts pairing only with a one-time code you print, and
+carries only end-to-end sealed envelopes to the machine's own agent. The desktop app then talks to
+the address you paired with and to no other host. See `docs/specs/adea-cli.md`, "Direct pairing".
+
 ## Other tools' files Adea reads
 
 | What                                                                                  | Where in the code                                                                                                    | When                                                   |
