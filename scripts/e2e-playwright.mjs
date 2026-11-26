@@ -149,6 +149,15 @@ const junitEnv = junitDir
   ? { PLAYWRIGHT_JUNIT_OUTPUT_FILE: `${junitDir}/e2e-${index ?? 1}-of-${total ?? 1}.xml` }
   : {}
 const reporterArgs = process.env.CI ? [`--reporter=github,list${junitDir ? ',junit' : ''}`] : []
+// Nothing here used to make Playwright stop. A suite that is broadly broken fails every
+// test at its 90 s timeout twice (CI allows one retry), single-worker and sequential, so on
+// 2026-11-26 shard 1/4 walked past test 209 and was still going when the job's own 60-minute
+// limit killed it -- an hour of a runner slot to learn what the first few failures already
+// said, and it made a 30-minute suite take 84 minutes. --max-failures keeps the signal and
+// drops the grind. Only an already-failed shard stops early; its JUnit marks unrun tests
+// skipped, and other shards keep running. Set ADEA_E2E_MAX_FAILURES=0 for a full failure list.
+const maxFailures = process.env.CI ? (process.env.ADEA_E2E_MAX_FAILURES ?? '5') : undefined
+const maxFailureArgs = maxFailures ? [`--max-failures=${maxFailures}`] : []
 
 function run(command, args, env) {
   const result = spawnSync(command, args, { stdio: 'inherit', env })
@@ -160,8 +169,12 @@ function run(command, args, env) {
 
 // ADEA_E2E_SPECS names this run's specs, so a Playwright worker can build every app harness they
 // use in one compile (apps/web/e2e/helpers/app-harness-test.ts).
-run('playwright', ['test', '--config=playwright.config.ts', ...reporterArgs, ...selectedSpecs], {
-  ...process.env,
-  ...junitEnv,
-  ADEA_E2E_SPECS: selectedSpecs.join('\n'),
-})
+run(
+  'playwright',
+  ['test', '--config=playwright.config.ts', ...reporterArgs, ...maxFailureArgs, ...selectedSpecs],
+  {
+    ...process.env,
+    ...junitEnv,
+    ADEA_E2E_SPECS: selectedSpecs.join('\n'),
+  }
+)
