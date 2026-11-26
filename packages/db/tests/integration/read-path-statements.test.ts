@@ -30,6 +30,8 @@ import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/work
 import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
+const messagesPerFixtureChannel = 3
+const populatedFixtureChannels = 2
 
 describe.skipIf(!connectionUrl)('read path statement counts', () => {
   let connection: DatabaseConnection
@@ -115,8 +117,8 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
       idempotencyKey: 'owner-topic',
       title: 'Owner topic',
     })
-    for (const channelId of channelIds.slice(0, 2)) {
-      for (let index = 0; index < 3; index += 1) {
+    for (const channelId of channelIds.slice(0, populatedFixtureChannels)) {
+      for (let index = 0; index < messagesPerFixtureChannel; index += 1) {
         const body = sealedBody(`message ${index}`)
         await createMessage(connection.db, workspace.id, channelId, owner, {
           ...body,
@@ -245,14 +247,14 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     // channel's workspace they can use the live-message index (workspace, channel, thread
     // root, sequence) without touching the table; bound to the channel alone they can only
     // walk every message of the channel through the channel index and read each row. With
-    // scans that ignore indexes disabled, the planner shows the indexed paths it selects.
+    // scans that ignore indexes disabled, check the chosen index conditions and actual work.
     const explainer = postgres(connectionUrl!, { max: 1 })
     const plan = await explainer
       .begin(async (transaction) => {
         await transaction`set local enable_seqscan = off`
         await transaction`set local enable_bitmapscan = off`
         const [row] = await transaction.unsafe(
-          `explain (format json) ${inbox.statements[index]}`,
+          `explain (analyze, buffers, format json) ${inbox.statements[index]}`,
           inbox.parameters[index] as never[]
         )
         return (row as Record<string, unknown>)['QUERY PLAN'] as [{ Plan: PlanNode }]
@@ -264,15 +266,28 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
       true
     )
     for (const scan of subplanScans) {
-      if (scan['Index Name'] === 'messages_live_thread_idx') continue
-      // With a one-row estimate PostgreSQL can prefer the smaller channel-order index at the same
-      // cost. Require the correlation and live filters there; larger estimates must use the live index.
-      expect(scan['Index Name']).toBe('messages_channel_order_idx')
-      expect(scan['Plan Rows']).toBe(1)
-      expect(scan['Index Cond']).toContain('channel_id = channel.id')
-      expect(scan.Filter).toContain('workspace_id = channel.workspace_id')
+      const indexName = scan['Index Name']
+      const condition = scan['Index Cond']
+      expect(condition).toContain('channel_id = channel.id')
+      if (indexName === 'messages_channel_order_idx') {
+        expect(scan.Filter).toContain('workspace_id = channel.workspace_id')
+        expect(scan.Filter).toContain('thread_root_message_id IS NULL')
+        expect(condition).toContain('sequence > COALESCE(read_state.last_read_sequence')
+      } else {
+        expect(['messages_live_thread_idx', 'messages_workspace_thread_idx']).toContain(indexName)
+        expect(condition).toContain('workspace_id = channel.workspace_id')
+        expect(condition).toMatch(/thread_root_message_id IS (NOT )?NULL/)
+        if (condition?.includes('thread_root_message_id IS NULL')) {
+          expect(condition).toContain('sequence > COALESCE(read_state.last_read_sequence')
+        }
+      }
+      if (indexName === 'messages_live_thread_idx') continue
+      // Small estimates can favor a narrower, non-covering index. An estimate alone does
+      // not bound the work: reject a fallback that actually scans beyond this fixture's
+      // per-channel budget, including rows fetched only to be discarded by the live filter.
       expect(scan.Filter).toContain('deleted_at IS NULL')
-      expect(scan.Filter).toContain('thread_root_message_id IS NULL')
+      expect(scan['Plan Rows']).toBe(1)
+      expect(legacyUnreadWorkIsBounded(scan, inbox.result.conversations.length)).toBe(true)
     }
   })
 })
@@ -281,11 +296,40 @@ type PlanNode = {
   'Index Name'?: string
   'Index Cond'?: string
   'Plan Rows'?: number
+  'Actual Loops'?: number
+  'Actual Rows'?: number
+  'Rows Removed by Filter'?: number
   Filter?: string
   'Node Type': string
   'Parent Relationship'?: string
   Plans?: PlanNode[]
   'Relation Name'?: string
+}
+
+/**
+ * PG18 reports per-loop averages, not the worst invocation. Convert both counters
+ * to conservative upper bounds for total physical rows, allowing for two-decimal
+ * Actual Rows and integer Rows Removed by Filter rounding in EXPLAIN JSON.
+ */
+function legacyUnreadWorkIsBounded(scan: PlanNode, conversations: number): boolean {
+  const loops = scan['Actual Loops'] ?? 0
+  const rows = scan['Actual Rows'] ?? -1
+  const removed = scan['Rows Removed by Filter'] ?? -1
+  if (
+    !Number.isSafeInteger(loops) ||
+    loops < 1 ||
+    loops > conversations ||
+    !Number.isFinite(rows) ||
+    rows < 0 ||
+    !Number.isFinite(removed) ||
+    removed < 0
+  )
+    return false
+  const removalRounding = Math.floor(loops / 2)
+  // Without display rounding, the fixture has only two channels with three rows
+  // apiece. The only extra headroom covers an ambiguous half-row per invocation.
+  const possibleExamined = Math.floor((rows + 0.005) * loops) + Math.floor((removed + 0.5) * loops)
+  return possibleExamined <= populatedFixtureChannels * messagesPerFixtureChannel + removalRounding
 }
 
 /**
