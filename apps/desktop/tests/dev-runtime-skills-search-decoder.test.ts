@@ -1,7 +1,8 @@
-// Hermetic: the skills.sh reply decoder and label sanitizer, on in-memory input only.
+// Hermetic: the skills.sh reply decoder, label sanitizer and query rules, on in-memory input only.
 import { describe, expect, test } from 'bun:test'
 
 import {
+  createSkillsShSearch,
   decodeSkillsShResponse,
   normalizeQuery,
   retryAfterMs,
@@ -93,8 +94,21 @@ describe('skill search reply', () => {
 
   test('queries are trimmed text of 2 to 64 characters', () => {
     expect(normalizeQuery('  react  hooks ')).toBe('react hooks')
-    expect(() => normalizeQuery('a')).toThrow()
+    expect(normalizeQuery('a')).toBeUndefined()
+    expect(normalizeQuery(`${RLO}${NUL}${ZWSP}`)).toBeUndefined()
     expect(normalizeQuery('q'.repeat(100))).toHaveLength(64)
+  })
+
+  test('a query with nothing searchable left finds nothing, sends nothing and is not an error', async () => {
+    let sent = 0
+    const search = createSkillsShSearch({
+      fetch: (async () => {
+        sent++
+        return new Response('{}')
+      }) as unknown as typeof fetch,
+    })
+    expect(await search.search(`${RLO}${NUL}x`)).toEqual({ results: [], cached: false })
+    expect(sent).toBe(0)
   })
 
   test('Retry-After reads seconds and HTTP dates', () => {

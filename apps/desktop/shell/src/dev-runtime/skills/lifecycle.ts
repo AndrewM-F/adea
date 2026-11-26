@@ -86,6 +86,10 @@ import {
 
 const PLAN_TTL_MS = 10 * 60_000
 const PLANS_MAX = 8
+/** Where an apply keeps new and replaced copies: `<harness folder>/.adea-skills-apply-<plan>`. */
+const WORK_DIR_PREFIX = '.adea-skills-apply-'
+const PROJECT_LOCK_FILE = 'skills-lock.json'
+
 const HARNESS_LABELS: Readonly<Record<SkillHarness, string>> = {
   pi: 'Pi',
   codex: 'Codex',
@@ -113,8 +117,9 @@ type LockChange = {
   kind: LockKind
   name: string
   entry?: { source: LockSource; digest: string }
-  /** For a removal: drop the entry only while it still records this digest. */
-  onlyIfDigest?: string
+  /** For a removal: drop the entry only while it still records one of these: the folder digest,
+   *  or for a global GitHub entry the git tree id ADEA wrote. */
+  onlyIfDigest?: readonly string[]
 }
 
 type RecordChange = (records: readonly ManagedSkillRecord[]) => ManagedSkillRecord[]
@@ -208,6 +213,12 @@ async function folderDigest(path: string): Promise<string | undefined> {
   if (!stats?.isDirectory()) return undefined
   const files = await readSkillTree(path).catch(() => 'budget' as const)
   return files === 'budget' ? undefined : skillDigest(files)
+}
+
+/** The git tree id of a folder, as a global lock records it for a GitHub source. */
+async function folderTreeId(path: string): Promise<string | undefined> {
+  const files = await readSkillTree(path).catch(() => 'budget' as const)
+  return files === 'budget' ? undefined : gitTreeDigest(files)
 }
 
 /**
@@ -845,15 +856,17 @@ export function createSkillLifecycle(
             const remaining = record.harnesses.filter((harness) => !harnesses.includes(harness))
             const linked = new Set(record.links.map((link) => link.harness))
             const servedByTarget = record.harnesses.filter((harness) => !linked.has(harness))
-            if (
-              remaining.length > 0 &&
-              servedByTarget.some((harness) => harnesses.includes(harness))
-            ) {
+            const removedDirect = servedByTarget.filter((harness) => harnesses.includes(harness))
+            if (remaining.length > 0 && removedDirect.length > 0) {
+              const names = (list: readonly SkillHarness[]) =>
+                list.map((harness) => HARNESS_LABELS[harness]).join(' and ')
+              // The folder itself goes with these harnesses, and the others still use it, directly
+              // or through a link to it.
               conflicts.push({
                 path: entry.realPath,
                 entryId: entry.id,
                 kind: 'shared',
-                reason: `${servedByTarget.map((harness) => HARNESS_LABELS[harness]).join(' and ')} read the same folder; remove them together`,
+                reason: `${names(removedDirect)} ${removedDirect.length === 1 ? 'reads' : 'read'} the folder ${names(remaining)} also ${remaining.length === 1 ? 'uses' : 'use'}; remove them together`,
                 choices: [],
               })
               continue
@@ -881,11 +894,16 @@ export function createSkillLifecycle(
                 path: record.targetPath,
                 digest: record.digest,
               })
+              const recordLock = record.scope === 'project' ? 'project' : 'global'
+              const treeId =
+                recordLock === 'global' && record.source.type === 'github'
+                  ? await folderTreeId(record.targetPath)
+                  : undefined
               locks.push({
                 path: record.lockPath,
-                kind: record.scope === 'project' ? 'project' : 'global',
+                kind: recordLock,
                 name: record.name,
-                onlyIfDigest: record.digest,
+                onlyIfDigest: treeId ? [record.digest, treeId] : [record.digest],
               })
             } else if (remaining.length === 0)
               warnings.push(`Kept ${record.targetPath}: other links still use it`)
@@ -1085,11 +1103,16 @@ export function createSkillLifecycle(
           if (line.next !== undefined && current !== JSON.stringify(line.next)) throw changed()
           saveRecords(line.previous)
         } else if (line.t === 'lock') {
-          const current = await readFile(line.path, 'utf8').catch(() => undefined)
-          const previous = line.previous ?? undefined
-          if (current === previous) continue
-          if (line.next !== undefined && current !== line.next) throw changed()
-          await restoreLock({ path: line.path, kind: 'project', raw: previous })
+          const restore = async () => {
+            const current = await readFile(line.path, 'utf8').catch(() => undefined)
+            const previous = line.previous ?? undefined
+            if (current === previous) return
+            if (line.next !== undefined && current !== line.next) throw changed()
+            await restoreLock({ path: line.path, kind: 'project', raw: previous })
+          }
+          // The project lock is checked and restored under upstream's mutex, as it is written.
+          if (basename(line.path) === PROJECT_LOCK_FILE) await withLockMutex(line.path, restore)
+          else await restore()
         } else if (line.t === 'staging') {
           await rm(line.path, { recursive: true, force: true })
         }
@@ -1100,13 +1123,17 @@ export function createSkillLifecycle(
     return failed
   }
 
-  /** After a commit: drops what was renamed aside and the staging folder. */
+  /** After a commit: drops what was renamed aside, the work folders and the staging folder. */
   async function finish(lines: readonly JournalLine[]) {
     for (const line of lines) {
       if ((line.t === 'place' || line.t === 'delete') && line.backup)
         await rm(line.backup, { recursive: true, force: true }).catch(() => {})
       if (line.t === 'staging')
         await rm(line.path, { recursive: true, force: true }).catch(() => {})
+    }
+    for (const line of lines) {
+      if (line.t === 'mkdir' && basename(line.path).startsWith(WORK_DIR_PREFIX))
+        await rmdir(line.path).catch(() => {})
     }
   }
 
@@ -1144,6 +1171,18 @@ export function createSkillLifecycle(
     let manifestWritten = false
     let lockWritten = false
     const tag = planId.slice(0, 8)
+    // New and replaced copies wait beside the harness skills folder, not in it, so no harness
+    // started during an apply (or after a rollback that could not finish) sees a second copy.
+    const workDirs = new Set<string>()
+    const workDir = async (path: string) => {
+      const dir = join(dirname(dirname(path)), `${WORK_DIR_PREFIX}${tag}`)
+      if (!workDirs.has(dir)) {
+        log({ t: 'mkdir', path: dir })
+        await mkdir(dir)
+        workDirs.add(dir)
+      }
+      return dir
+    }
     const step = async (name: NonNullable<SkillLifecycleHooks['interruptAt']>) => {
       if (signal?.aborted) throw new SkillError('cancelled', 'cancelled')
       if (input.hooks?.interruptAt === name) throw new Interrupted()
@@ -1155,8 +1194,9 @@ export function createSkillLifecycle(
         if (item.kind === 'place') {
           await step('place')
           await ensureDir(dirname(item.path), log)
-          const tmp = `${item.path}.adea-tmp-${tag}`
-          const backup = item.replaces ? `${item.path}.adea-old-${tag}` : undefined
+          const work = await workDir(item.path)
+          const tmp = join(work, `${basename(item.path)}.new`)
+          const backup = item.replaces ? join(work, `${basename(item.path)}.old`) : undefined
           log({
             t: 'place',
             path: item.path,
@@ -1190,7 +1230,7 @@ export function createSkillLifecycle(
           continue
         } else {
           await step('delete')
-          const backup = `${item.path}.adea-old-${tag}`
+          const backup = join(await workDir(item.path), `${basename(item.path)}.old`)
           log({ t: 'delete', path: item.path, backup })
           await rename(item.path, backup)
           removed.push(item.path)
@@ -1212,7 +1252,7 @@ export function createSkillLifecycle(
             ).skills[change.name]
             const hash = recorded?.computedHash ?? recorded?.skillFolderHash
             // A lock entry someone else rewrote is theirs; it stays.
-            if (!recorded || (hash !== change.onlyIfDigest && String(hash).length === 64)) return
+            if (!recorded || typeof hash !== 'string' || !change.onlyIfDigest.includes(hash)) return
           }
           if (change.onlyIfDigest && snapshot.raw === undefined) return
           const text = lockTextWith({
