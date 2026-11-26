@@ -175,7 +175,98 @@ export function checkSource(
   return findings
 }
 
-function main(): number {
+/** The Worker deploy configs, as the deploy reads them. */
+export type WorkerConfig = { file: string; config: unknown }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const field = (object: Record<string, unknown>, snake: string, camel: string) =>
+  object[snake] ?? object[camel]
+
+/**
+ * A Worker keeps only its console diagnostics: no invocation logs (country, headers and full URL
+ * per request), no traces, query strings redacted, and nothing exported. Reads both spellings,
+ * wrangler's snake_case and cf/config's camelCase.
+ */
+export function checkWorkerLogging(configs: readonly WorkerConfig[]): Finding[] {
+  const findings: Finding[] = []
+  for (const { file, config } of configs) {
+    const fail = (message: string) => findings.push({ file, line: 1, message })
+    if (!isObject(config)) {
+      fail('could not read the Worker config')
+      continue
+    }
+    if (config.logpush === true) fail('Logpush exports request logs')
+    for (const key of ['tail_consumers', 'tailConsumers', 'streaming_tail_consumers'])
+      if (Array.isArray(config[key]) && config[key].length > 0)
+        fail(`${key} sends every request to another Worker`)
+    const observability = config.observability
+    if (observability === undefined) {
+      fail('observability is unset, so Cloudflare keeps invocation logs; turn them off')
+      continue
+    }
+    if (!isObject(observability)) continue
+    if (observability.enabled === false) continue
+    const logs = observability.logs
+    if (!isObject(logs) || field(logs, 'invocation_logs', 'invocationLogs') !== false)
+      fail('invocation logs must be off (logs.invocation_logs: false)')
+    if (isObject(logs) && Array.isArray(logs.destinations) && logs.destinations.length > 0)
+      fail('logs.destinations exports request logs')
+    const traces = observability.traces
+    if (!isObject(traces) || traces.enabled !== false)
+      fail('traces must be off (traces.enabled: false)')
+    if (isObject(traces) && Array.isArray(traces.destinations) && traces.destinations.length > 0)
+      fail('traces.destinations exports traces')
+    if (field(observability, 'redact_query_string', 'redactQueryString') !== true)
+      fail('query strings must be redacted (redact_query_string: true)')
+  }
+  return findings
+}
+
+/** JSONC as wrangler reads it: comments and trailing commas allowed. */
+export function parseJsonc(text: string): unknown {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!
+    if (char === '"') {
+      const end = text.slice(i).match(/^"(?:[^"\\]|\\.)*"/)?.[0] ?? '"'
+      out += end
+      i += end.length - 1
+    } else if (char === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++
+      out += '\n'
+    } else if (char === '/' && text[i + 1] === '*') {
+      i = text.indexOf('*/', i + 2) + 1
+      if (i === 0) break
+    } else out += char
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
+}
+
+async function workerConfigs(): Promise<WorkerConfig[]> {
+  const cloudflare = (await import('../apps/web/cloudflare.config.ts')).default as (
+    context: Record<string, unknown>
+  ) => unknown
+  const deployed = (await cloudflare({ isPreview: false, mode: 'production' })) as {
+    worker?: unknown
+  }
+  const { createSimHostDeploymentConfig } = await import('./write-sim-host-wrangler-config.mjs')
+  return [
+    { file: 'apps/web/wrangler.jsonc', config: parseJsonc(read('apps/web/wrangler.jsonc')) },
+    { file: 'apps/web/cloudflare.config.ts', config: deployed.worker },
+    {
+      file: 'scripts/write-sim-host-wrangler-config.mjs',
+      // Placeholder inputs: only the observability block matters here.
+      config: createSimHostDeploymentConfig({
+        CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
+        SIM_EXPORT_PREFIX: 'privacy-check',
+      }),
+    },
+  ]
+}
+
+async function main(): Promise<number> {
   const files = trackedFiles()
   const page = readPrivacyPage(read('docs/privacy.md'))
   const manifests = files
@@ -191,7 +282,11 @@ function main(): number {
           !NOT_SHIPPED.test(file))
     )
     .map((file) => ({ file, text: read(file) }))
-  const findings = [...checkDependencies(manifests), ...checkSource(sources, page)]
+  const findings = [
+    ...checkDependencies(manifests),
+    ...checkSource(sources, page),
+    ...checkWorkerLogging(await workerConfigs()),
+  ]
   for (const reader of page.readers)
     if (!files.includes(reader))
       findings.push({ file: 'docs/privacy.md', line: 1, message: `${reader} does not exist` })
@@ -207,4 +302,4 @@ function main(): number {
   return 0
 }
 
-if (import.meta.main) process.exit(main())
+if (import.meta.main) process.exit(await main())

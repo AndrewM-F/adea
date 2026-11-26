@@ -51,7 +51,13 @@ export function createSimHostDeploymentConfig(environment) {
       SIM_EXPORT_PREFIX: exportPrefix,
       SIM_EXPORT_LOCATION: 'agent-sim-export',
     },
-    observability: { enabled: true },
+    // Console diagnostics only, as for octy-web (docs/privacy.md): no invocation logs or traces.
+    observability: {
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: false },
+      traces: { enabled: false },
+    },
   }
 }
 

@@ -82,6 +82,23 @@ install talk to their own services under their own terms. Adea does not add tele
 | Adea's own credential vault in the system keychain                                    | `apps/desktop/shell/src/dev-runtime/vault.ts`                                                                        | When a connection you saved is used                    |
 | Whether a harness is signed in (the file or Keychain item exists; never its contents) | `apps/desktop/shell/src/dev-runtime/discovery/families.ts`, `apps/desktop/shell/src/dev-runtime/discovery/source.ts` | When Adea lists installed harnesses                    |
 
+## What the Adea cloud keeps about a request
+
+The Adea cloud at `octy.ink` and the Agent Sim frame host run as Cloudflare Workers. Cloudflare
+would by default keep an invocation log for every request, with the visitor's country, request
+headers and full URL, and a trace of each subrequest. Both are off in the deploy configs
+(`apps/web/wrangler.jsonc`, `apps/web/cloudflare.config.ts`,
+`scripts/write-sim-host-wrangler-config.mjs`):
+
+- No invocation logs and no traces.
+- Query strings are redacted from what is kept.
+- Nothing is exported: no Logpush, tail consumer or log destination.
+
+What remains are the Worker's own console diagnostics, such as an error code, a status and a
+request id, which Cloudflare keeps for its standard retention so an operator can see why a request
+failed. What the hosting providers log at the network edge is described in the
+[Privacy Policy](https://adea.dev/privacy-policy/).
+
 ## Turning off non-essential traffic
 
 For managed machines, one switch stops every request Adea makes on its own that no feature you are
@@ -109,7 +126,9 @@ The code is `apps/desktop/shell/src/network-policy.ts`.
   calls `navigator.sendBeacon`, posts to an `/api/telemetry` route, loads logos from a favicon or
   icon service, or loads a Cloudflare analytics beacon,
 - shipped source names a host the table above does not list,
-- a file not listed under "Other tools' files Adea reads" reads another tool's sign-in.
+- a file not listed under "Other tools' files Adea reads" reads another tool's sign-in,
+- a Worker deploy config turns invocation logs or traces back on, stops redacting query strings,
+  or adds Logpush, a tail consumer or a log destination.
 
 Adding a host or a read is fine when it is needed: add it to this page in the same change, so the
 reviewer sees it.
