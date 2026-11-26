@@ -74,7 +74,7 @@
     "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/postcss": "^4.3.5",
     "axe-core": "^4.14.0",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.4.5",
     "code-foundry": "1.54.1",
     "knip": "6.45.0",
     "oxfmt": "^0.78.0",
@@ -103,9 +103,9 @@
     "zod": "4.6.7"
   },
   "engines": {
-    "node": "24.22.2"
+    "node": "24.22.3"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "patchedDependencies": {
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
     "@ui-sdk/core@0.1.0-beta.13": "patches/@ui-sdk%2Fcore@0.1.0-beta.13.patch",

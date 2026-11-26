@@ -18,7 +18,7 @@ requests turned off.
 ## Stack
 
 - Vite+ (`vp run` task graph), TanStack Start, SolidJS, and TypeScript
-- Bun 1.4.4 for installation, scripts, tests, and TypeScript checking
+- Bun 1.4.5 for installation, scripts, tests, and TypeScript checking
 - Scene manifests and scene performance types via `@adea-ai/spatial`
   (the Three.js runtime, scenes, and asset pipeline live in Agent Sim)
 - TanStack Query's Solid bindings for server state and `solid-js/store` for

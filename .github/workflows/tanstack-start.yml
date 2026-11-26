@@ -45,11 +45,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         if: steps.select.outputs.applicable == 'true'
         with:
-          node-version: '24.22.2'
+          node-version: '24.22.3'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         if: steps.select.outputs.applicable == 'true'
         with:
-          bun-version: '1.4.4'
+          bun-version: '1.4.5'
       - if: steps.select.outputs.applicable == 'true'
         run: bun install --frozen-lockfile
       # Resolve Playwright from the frozen workspace before downloading its

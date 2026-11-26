@@ -183,7 +183,7 @@ describe.skipIf(!connectionUrl)(
         '7ebfe67f14bcead2aa52492b5429d8344cfe1ca2d4440769c44d24bd6d99bbb4'
       )
       expect(fixtureHash(provenanceText)).toBe(
-        'c9a16349ae17d031fe6a658e314b6602ed5bfee9fefc703985564fdca5545720'
+        'b6b446117df15d0a6e2a06c163bbbfc69c928ced7fd9cd7ee088b58067c6e365'
       )
       expect(provenance.kind).toBe('synthetic-procedural-fixture')
       expect(provenance.dependencies).toEqual([])
