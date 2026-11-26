@@ -93,9 +93,9 @@ const RELEASE_PINS = {
       'sha512-Z066wZOSore6gsw0LtTW29ZlrJDsHezJxzL4gBEHdAROrsmncSuqNiBELJwHlghu0M4Lk1Tf2deNO7SSeuwwCg==',
   },
   '@adea-ai/app-framework-release-tools': {
-    version: '0.6.0',
+    version: '0.9.0',
     integrity:
-      'sha512-52o8UNDBuyfeg/zHf63XTH94iKPBVaBt38KwPInLuj+mAj3noKtMtGhDfkgV+aeP4Zrx8R53bSne8PRqKW+cYQ==',
+      'sha512-bK7Gl9G/6RNxqTK7WEJd3mR8Z7VVWVHZlKe0a1r9lpk3I/p1BE0xma1F/yY+gf/kgaHcastQ1BFXvX328aFVjw==',
   },
 } as const
 
