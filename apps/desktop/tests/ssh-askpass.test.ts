@@ -2,7 +2,7 @@
 // (one argument, the question; no terminal) and answered the way Settings answers it.
 // machines.test.ts runs the same helper under a real ssh and Herdr Core.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -17,12 +17,14 @@ afterEach(() => {
 })
 
 function open(options: { timeoutMs?: number; platform?: NodeJS.Platform } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'adea-askpass-unit-'))
+  // Short on purpose: macOS's per-user temp path leaves no room for a login socket.
+  const dir = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'adea-ap-'))
   dirs.push(dir)
   const askpass = createSshAskpass({
     dir,
     session: 'adea-unit',
     runtime: process.execPath,
+    home: dir,
     ...options,
   })
   opened.push(askpass)
@@ -75,7 +77,12 @@ describe('ssh askpass', () => {
 
   unixOnly('does not share a login between profiles in the same SSH directory', () => {
     const { askpass: first, dir } = open()
-    const second = createSshAskpass({ dir, session: 'adea-other', runtime: process.execPath })
+    const second = createSshAskpass({
+      dir,
+      session: 'adea-other',
+      runtime: process.execPath,
+      home: dir,
+    })
     opened.push(second)
     const controlPath = (session: SshAskpass) =>
       session.sshOptions().find((option) => option.startsWith('ControlPath='))
@@ -84,15 +91,49 @@ describe('ssh askpass', () => {
     expect(controlPath(second)).not.toBe(controlPath(first))
   })
 
-  unixOnly('disables connection reuse when the private socket path cannot fit', () => {
+  unixOnly('a deep SSH directory keeps its login socket in a short private one at home', () => {
     const { dir } = open()
+    const home = mkdtempSync(join('/tmp', 'adea-home-'))
+    dirs.push(home)
     const askpass = createSshAskpass({
       dir: join(dir, 'nested-profile-directory-for-a-long-but-safe-helper-path'),
       session: 'adea-long',
       runtime: process.execPath,
+      home,
+    })
+    opened.push(askpass)
+    const option = askpass.sshOptions().find((entry) => entry.startsWith('ControlPath='))
+    expect(option?.startsWith(`ControlPath=${join(home, '.adea', 'ssh', 'cm-')}`)).toBe(true)
+    expect(statSync(join(home, '.adea', 'ssh')).mode & 0o777).toBe(0o700)
+  })
+
+  unixOnly('disables connection reuse when no private socket path can fit', () => {
+    const { dir } = open()
+    const deep = join(dir, 'nested-profile-directory-for-a-long-but-safe-helper-path')
+    const askpass = createSshAskpass({
+      dir: deep,
+      session: 'adea-long',
+      runtime: process.execPath,
+      home: deep,
     })
     opened.push(askpass)
     expect(askpass.launcher('studio')).not.toEqual([])
+    expect(askpass.sshOptions()).toEqual(['-o', 'ControlMaster=no', '-o', 'ControlPath=none'])
+  })
+
+  unixOnly('a socket directory that is a link elsewhere is not used', () => {
+    const { dir } = open()
+    const elsewhere = mkdtempSync(join('/tmp', 'adea-elsewhere-'))
+    dirs.push(elsewhere)
+    const linked = join(dir, 'linked')
+    symlinkSync(elsewhere, linked)
+    const askpass = createSshAskpass({
+      dir: linked,
+      session: 'adea-linked',
+      runtime: process.execPath,
+      home: linked,
+    })
+    opened.push(askpass)
     expect(askpass.sshOptions()).toEqual(['-o', 'ControlMaster=no', '-o', 'ControlPath=none'])
   })
 

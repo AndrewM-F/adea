@@ -323,7 +323,12 @@ suite('dev.machine.* operations', () => {
     mkdirSync(join(work, 'runtime'), { recursive: true, mode: 0o700 })
     machines = createMachines({ core: core.host, knownHostsPath: join(work, 'known_hosts') })
     roots = createMachineRoots({ machines, storePath: join(work, 'roots.json') })
-    askpass = createSshAskpass({ dir: work, session: 'adea-ops', runtime: process.execPath })
+    askpass = createSshAskpass({
+      dir: work,
+      session: 'adea-ops',
+      runtime: process.execPath,
+      home: work,
+    })
     registerMachinesRuntime({
       authority: {
         registerCommandProvider: (operation, handler) => {
@@ -927,7 +932,8 @@ suite('password and passphrase prompts through Herdr Core', () => {
   beforeAll(async () => {
     sshd = await startTestSshd()
     core = await startTestCore()
-    work = mkdtempSync(join(tmpdir(), 'adea-askpass-'))
+    // Short on purpose: macOS's per-user temp path leaves no room for ssh's login socket.
+    work = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'adea-ap-'))
     knownHosts = join(work, 'ssh', 'known_hosts')
     // A key ssh cannot use without its passphrase, the one way into this sshd for these tests.
     locked = join(work, 'locked')
@@ -939,6 +945,7 @@ suite('password and passphrase prompts through Herdr Core', () => {
       dir: join(work, 'ssh'),
       session: 'adea-askpass-test',
       runtime: process.execPath,
+      home: work,
     })
     machines = createMachines({ core: core.host, knownHostsPath: knownHosts, askpass })
     const offers = await machines.scanHostKeys({ host: '127.0.0.1', port: sshd.port })
