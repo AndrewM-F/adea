@@ -78,8 +78,8 @@ export function createVoiceModeFence(): VoiceModeFence {
     const opened = async (run: () => Promise<void>) => {
       const intentEpoch = endEpoch
       if (inner.state() !== 'off') return run()
-      while (pendingOpen) {
-        await pendingOpen.catch(() => undefined)
+      for (let preceding = pendingOpen; preceding; preceding = pendingOpen) {
+        await preceding.catch(() => undefined)
         if (intentEpoch !== endEpoch) return
       }
       if (inner.state() !== 'off') return run()
