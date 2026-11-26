@@ -17,7 +17,8 @@
 // error, so ssh fails as it did in batch mode. Windows keeps batch mode: its
 // Core has no `env` to start ssh with.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /** What ssh asked for, as Adea can tell from its question. */
@@ -115,6 +116,35 @@ function writePrivate(path: string, text: string, mode: number): void {
   renameSync(temporary, path)
 }
 
+/**
+ * Where ssh keeps the shared login for one Core session. `%C` expands to a 40-character hash, and
+ * ssh first binds a temporary name 18 characters longer; a Unix socket path holds 103 bytes on
+ * macOS. When the directory beside known_hosts is too deep, a short private one under the home
+ * folder is used; when neither fits, there is no shared login and each dial asks.
+ */
+function controlPath(dir: string, session: string, home: string): string | undefined {
+  const name = `cm-${createHash('sha256').update(session).digest('hex').slice(0, 8)}-%C`
+  for (const base of [dir, join(home, '.adea', 'ssh')]) {
+    const path = join(base, name)
+    if (Buffer.byteLength(path) - 2 + 40 + 18 > 103 || !SSH_SAFE.test(base)) continue
+    if (privateDir(base)) return path
+  }
+  return undefined
+}
+
+/** A directory only this user can enter: made if missing, refused if it is a link or someone else's. */
+function privateDir(path: string): boolean {
+  try {
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const stat = lstatSync(path)
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) return false
+    chmodSync(path, 0o700)
+    return true
+  } catch {
+    return false
+  }
+}
+
 type Waiting = {
   prompt: AskpassPrompt
   settle: (secret: string | undefined) => void
@@ -127,6 +157,8 @@ export function createSshAskpass(input: {
   session: string
   /** The Bun the helper runs with: the app's own. */
   runtime: string
+  /** The home folder, for the short socket directory when `dir` is too deep. */
+  home?: string
   platform?: NodeJS.Platform
   timeoutMs?: number
   now?: () => number
@@ -226,6 +258,10 @@ export function createSshAskpass(input: {
     }
   }
 
+  // Profiles can share the known_hosts parent (notably macOS's whitespace fallback), so the
+  // socket name carries the session: one profile never reuses another's authenticated login.
+  const control = ready ? controlPath(input.dir, input.session, input.home ?? homedir()) : undefined
+
   return {
     launcher(machine) {
       if (!ready || !MACHINE.test(machine)) return []
@@ -237,14 +273,8 @@ export function createSshAskpass(input: {
       ]
     },
     sshOptions() {
-      // `%C` is a 40-character hash of the connection; a Unix socket path is at most 104 bytes.
       if (!ready) return []
-      // Profiles can share the known_hosts parent (notably macOS's whitespace fallback).
-      // Do not let one profile reuse another profile's already-authenticated connection.
-      const session = createHash('sha256').update(input.session).digest('hex').slice(0, 20)
-      const control = join(input.dir, `cm-${session}-%C`)
-      if (Buffer.byteLength(control) - 2 + 40 > 100)
-        return ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
+      if (!control) return ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
       return [
         '-o',
         'ControlMaster=auto',
