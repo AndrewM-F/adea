@@ -127,7 +127,7 @@ export function ChatAttachButton(props: {
         type="button"
         variant="ghost"
         size="icon-sm"
-        aria-label="Attach a text file"
+        aria-label="Attach a file"
         aria-describedby={LIMITS_ID}
         tooltip={`Attach a file. ${ATTACHMENT_LIMIT_TEXT}`}
         disabled={props.disabled}
