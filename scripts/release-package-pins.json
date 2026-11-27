@@ -1,10 +1,10 @@
 {
   "@adea-ai/app-framework": {
-    "version": "0.60.20",
-    "integrity": "sha512-eYMMcb+jhOLhngqQGDCbRQ/unAshG7UIRbcAYL7lb6r3rv7ON8N9/03evMD5l1aaHcufewb+1yZdmnfWTaMT0Q=="
+    "version": "0.61.0",
+    "integrity": "sha512-kkUhgq2s1NgiydWGOmTDsbG8WYR2L71S3uz15V/xNa6vbZ4jgqdObKd/KRAaZopCirv4JqCHYq4qyOO5HTW54w=="
   },
   "@adea-ai/app-framework-release-tools": {
-    "version": "0.9.1",
-    "integrity": "sha512-CZEWGFB6JIdofwd3EB4VQPZogV37s8Ootgyk5NaT+2ag9J6HbLSJQyvWmStWegRXZlpPANWElMRIwrEOCWJEWg=="
+    "version": "0.10.0",
+    "integrity": "sha512-D83edGec1hBqTzpi0Y4+F1IMVr523aY2/Ig+O+NLD5+iX2Bf3pOBzoTWQESkKcHejc0qpkx/Pbj4JwEf720tBw=="
   }
 }
