@@ -33,9 +33,15 @@ describe('CircleCI desktop release', () => {
   }
   const workflow = config.workflows['desktop-release']!
   const lane = config['job-groups']['desktop-release-lane']!
-  // The self-hosted adea-ai/linux runner is a native amd64 host (ms-a2-lxc115).
+  // The self-hosted adea-ai/linux runner (ms-a2-lxc115) takes release and publish only.
   const selfHostedLinux = (job: Job) =>
     job.machine === true && job.resource_class === 'adea-ai/linux'
+  // The desktop build needs sudo for its apt packages and a compiler toolchain, which the
+  // self-hosted host lacks, so the Linux desktop jobs run on native x86-64 cloud VMs.
+  const cloudLinuxVm = (job: Job) =>
+    job.machine !== true &&
+    job.machine?.image.startsWith('ubuntu-') === true &&
+    !job.resource_class?.includes('arm')
   const entry = (name: string) => lane.jobs.find((job) => name in job)![name]!
   const commands = (job: Job) =>
     job.steps.flatMap((step) =>
@@ -84,7 +90,8 @@ describe('CircleCI desktop release', () => {
   test('builds macOS on Apple silicon and linux-x64 natively, never emulated', () => {
     expect(config.jobs['desktop-daily-macos']!.macos).toBeDefined()
     expect(config.jobs['desktop-daily-macos']!.resource_class).toStartWith('m4pro.')
-    expect(selfHostedLinux(config.jobs['desktop-daily-linux']!)).toBe(true)
+    expect(cloudLinuxVm(config.jobs['desktop-daily-linux']!)).toBe(true)
+    expect(cloudLinuxVm(config.jobs['desktop-stable']!)).toBe(true)
     for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
       expect(commands(config.jobs[name]!)).toContain('bash scripts/desktop-release.sh daily')
     expect(commands(config.jobs['desktop-stable']!)).toContain(
@@ -94,13 +101,7 @@ describe('CircleCI desktop release', () => {
 
   test('every self-hosted Linux job pins the gitlab.com host key right after checkout', () => {
     const selfHosted = Object.entries(config.jobs).filter(([, job]) => selfHostedLinux(job))
-    expect(selfHosted.map(([name]) => name).toSorted()).toEqual([
-      'desktop-daily-linux',
-      'desktop-daily-linux-catch-up',
-      'desktop-stable',
-      'publish',
-      'release',
-    ])
+    expect(selfHosted.map(([name]) => name).toSorted()).toEqual(['publish', 'release'])
     for (const [, job] of selfHosted) {
       const names = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
@@ -137,7 +138,7 @@ describe('CircleCI desktop release', () => {
 
   test('a cancelled Linux daily is published by the next tag on a native x86-64 VM (adea#17)', () => {
     const job = config.jobs['desktop-daily-linux-catch-up']!
-    expect(selfHostedLinux(job)).toBe(true)
+    expect(cloudLinuxVm(job)).toBe(true)
     expect(commands(job)).toContain('bash scripts/desktop-release-catch-up.sh')
     const script = read('scripts/desktop-release-catch-up.sh')
     expect(
