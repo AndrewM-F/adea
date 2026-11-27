@@ -449,3 +449,56 @@ test.skipIf(!hasPlanner())(
   },
   120_000
 )
+
+const hasTool = (name: string) => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0
+
+test.skipIf(!hasPlanner() || !hasTool('gpg') || !hasTool('dpkg-deb'))(
+  'stage signs an APT repository from the exact release .deb with the pinned key',
+  async () => {
+    const { dir, feed, tag } = feedFixture()
+    // A real .deb and a throwaway key; the GnuPG home is short so its agent socket fits.
+    const root = join(dir, 'deb')
+    mkdirSync(join(root, 'DEBIAN'), { recursive: true })
+    writeFileSync(
+      join(root, 'DEBIAN/control'),
+      'Package: adea\nVersion: 1.2.3\nArchitecture: amd64\nMaintainer: Adea <team@adea.dev>\nDescription: fixture\n'
+    )
+    const name = `Adea-${tag}-linux-x64.deb`
+    const deb = join(feed, tag, name)
+    expect(spawnSync('dpkg-deb', ['--build', '--root-owner-group', root, deb]).status).toBe(0)
+    const release = JSON.parse(readFileSync(join(feed, tag, 'release.json'), 'utf8'))
+    const bytes = readFileSync(deb)
+    release.assets = release.assets.map((row: { name: string }) =>
+      row.name === name ? { name, size: bytes.length, sha256: sha256(bytes) } : row
+    )
+    writeFileSync(join(feed, tag, 'release.json'), JSON.stringify(release))
+    const home = mkdtempSync('/tmp/adea-gpg-')
+    scratches.push(home)
+    const gpg = (...args: string[]) =>
+      spawnSync('gpg', ['--batch', '--homedir', home, ...args], { encoding: 'utf8' })
+    expect(
+      gpg('--passphrase', '', '--quick-gen-key', 'fixture <f@example.invalid>', 'ed25519', 'sign')
+        .status
+    ).toBe(0)
+    const fingerprint = gpg('--with-colons', '--list-keys')
+      .stdout.split('\n')
+      .find((line) => line.startsWith('fpr:'))!
+      .split(':')[9]!
+    const key = spawnSync('gpg', ['--batch', '--homedir', home, '--export-secret-keys'])
+    gpg('--batch', '--yes', '--delete-secret-and-public-key', fingerprint)
+    const summary = await stage(
+      { tag, out: join(dir, 'out'), phase: 'preflight', feed },
+      {
+        ADEA_PACKAGING_GPG_KEY_B64: key.stdout.toString('base64'),
+        ADEA_PACKAGING_KEY_FINGERPRINT: fingerprint,
+      }
+    )
+    const apt = summary.channels.find((row) => row.id === 'apt')
+    expect(apt).toMatchObject({ status: 'staged' })
+    expect(apt?.files).toEqual(
+      expect.arrayContaining(['dists/stable/InRelease', `pool/main/a/adea/${name}`])
+    )
+    expect(readFileSync(join(dir, 'out/apt/pool/main/a/adea', name))).toEqual(bytes)
+  },
+  120_000
+)
