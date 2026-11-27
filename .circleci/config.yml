@@ -17,6 +17,13 @@
 #   qualified daily that carries both platforms to stable once its soak has passed. All the logic
 #   is in the scripts, so the jobs stay thin enough to move to another CI as they are. GitLab's own
 #   runners only test merge requests.
+#   Staged Daily (adea#290): every daily job publishes its own versioned files and holds its channel
+#   pointers in the workspace; desktop-daily-advance runs the Daily gate
+#   (apps/desktop/scripts/daily-gate.mjs) and moves the Daily pointers only when the tag carries every
+#   required installer of the shared desktop-v1 profile and Linux qualified. Otherwise the previous
+#   complete Daily stays. desktop-daily-windows stays unarmed until DESKTOP_WINDOWS_DAILY=true is set in
+#   adea-desktop-release; desktop-daily-linux-formats builds the .deb and AppImage candidates from the
+#   published Linux archive with the shared release tools and keeps them as job artifacts.
 #   Contexts: release-feed (CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, optional
 #   STABLE_PROMOTION_HELD=true), adea-desktop-release (DESKTOP_UPDATE_SIGNING_KEY_B64, base64 of the
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
@@ -88,6 +95,16 @@ commands:
           name: Remove the job scratch directory
           when: always
           command: rm -rf "/tmp/adea-ci/$CIRCLE_WORKFLOW_JOB_ID"
+  daily-hold-dirs:
+    description: The workspace folders a daily writes its held pointers and evidence to (adea#290)
+    steps:
+      - run:
+          name: Make this pipeline's held-pointer and evidence folders
+          command: |
+            d=/tmp/adea-desktop-daily/<< pipeline.id >>
+            mkdir -p "$d/held" "$d/evidence"
+            # A daily with nothing to hold (already published) still persists both folders.
+            touch "$d/held/.keep-$CIRCLE_JOB" "$d/evidence/.keep-$CIRCLE_JOB"
   release-tools:
     description: The toolchain .mise.toml pins, plus the aws CLI for the feed's R2 uploads
     steps:
@@ -473,11 +490,57 @@ jobs:
       - macos-runner-setup:
           cap_minutes: 30
       - macos-release-tools
+      - daily-hold-dirs
       - run:
           name: Build and publish the macOS arm64 daily
           no_output_timeout: 60m
+          environment: &hold-live
+            DESKTOP_RELEASE_HOLD_LIVE: /tmp/adea-desktop-daily/<< pipeline.id >>/held
+            DESKTOP_RELEASE_EVIDENCE: /tmp/adea-desktop-daily/<< pipeline.id >>/evidence
           command: bash scripts/desktop-release.sh daily
-      - macos-runner-cleanup
+      - persist_to_workspace:
+          root: /tmp/adea-desktop-daily/<< pipeline.id >>
+          paths: [held, evidence]
+      - macos-runner-cleanup:
+          paths: /tmp/adea-desktop-daily/<< pipeline.id >>
+
+  # Windows x64 daily (adea#290). Unarmed: it stops at once unless adea-desktop-release sets
+  # DESKTOP_WINDOWS_DAILY=true, so a tag spends one VM minute here until the Windows build has run
+  # once by hand and the Windows 10 and 11 install checks exist.
+  desktop-daily-windows:
+    machine:
+      image: windows-server-2022-gui:current
+      shell: bash.exe
+    resource_class: windows.medium
+    steps:
+      - run:
+          name: Stop unless the Windows daily is armed
+          command: |
+            if [ "${DESKTOP_WINDOWS_DAILY:-}" != true ]; then
+              echo "the Windows daily is not armed (DESKTOP_WINDOWS_DAILY); nothing built"; circleci-agent step halt
+            fi
+      - checkout
+      - run:
+          name: Install the pinned bun and the aws CLI
+          command: |
+            set -euo pipefail
+            B=$(node -p 'require("./package.json").packageManager.split("@")[1]')
+            npm install --prefix "$HOME/tools" --no-audit --no-fund "bun@$B"
+            echo "export PATH=\"$HOME/tools/node_modules/.bin:\$PATH\"" >> "$BASH_ENV"
+            command -v aws >/dev/null || choco install -y --no-progress awscli
+      - run:
+          name: Build and publish the Windows x64 daily
+          no_output_timeout: 60m
+          environment:
+            DESKTOP_RELEASE_HOLD_LIVE: C:/adea-desktop-daily/held
+            DESKTOP_RELEASE_EVIDENCE: C:/adea-desktop-daily/evidence
+          command: |
+            mkdir -p C:/adea-desktop-daily/held C:/adea-desktop-daily/evidence
+            touch "C:/adea-desktop-daily/held/.keep-$CIRCLE_JOB" "C:/adea-desktop-daily/evidence/.keep-$CIRCLE_JOB"
+            bash scripts/desktop-release.sh daily
+      - persist_to_workspace:
+          root: C:/adea-desktop-daily
+          paths: [held, evidence]
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
@@ -488,14 +551,51 @@ jobs:
       - checkout
       - linux-desktop-packages
       - release-tools
+      - daily-hold-dirs
       - run:
           name: Build and publish the linux-x64 daily (app and CLI)
           no_output_timeout: 60m
-          command: bash scripts/desktop-release.sh daily
+          environment: *hold-live
+          command: |
+            bash scripts/desktop-release.sh daily
+            # The run id the Linux descriptors are signed with, for the package candidates.
+            printf '{"tag":"%s","runId":"%s"}\n' "$CIRCLE_TAG" "$CIRCLE_BUILD_NUM" \
+              > "$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
+      - persist_to_workspace:
+          root: /tmp/adea-desktop-daily/<< pipeline.id >>
+          paths: [held, evidence]
       - save_cache:
           key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
           paths:
             - ~/.bun/install/cache
+
+  # Linux x64 .deb and AppImage candidates (adea#290), built with the shared release tools from the
+  # tag's published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json.
+  # No secrets and no feed writes: the packages, their build receipt and an install smoke check are
+  # job artifacts until the Framework's staged Daily batch publishes them with the rest.
+  desktop-daily-linux-formats:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    environment:
+      # appimagetool 1.9.1 and the type2 runtime: their SHA-256 pins are in packaging/linux-candidate/x64.json,
+      # which build-linux-formats checks before running either.
+      APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+      APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+    steps:
+      - checkout
+      - linux-desktop-packages:
+          extra: xvfb dbus dbus-x11 file zstd xz-utils
+      - release-tools
+      - attach_workspace:
+          at: /tmp/adea-desktop-daily/<< pipeline.id >>
+      - run: git fetch -q origin main && bun install --frozen-lockfile
+      - run:
+          name: Build the .deb and AppImage candidates
+          no_output_timeout: 30m
+          command: bash scripts/desktop-linux-formats.sh "/tmp/adea-desktop-daily/<< pipeline.id >>/evidence/linux-x64-run.json" /tmp/linux-formats
+      - store_artifacts:
+          path: /tmp/linux-formats
 
   # A tag's workflow can end before its Linux daily ran or finished (v0.137.0, v0.137.1 and v0.138.1
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
@@ -552,12 +652,39 @@ jobs:
               CI_PIPELINE_ID="$CIRCLE_BUILD_NUM" CI_JOB_ID="$CIRCLE_BUILD_NUM" TMPDIR="$(mktemp -d)"
             cd apps/desktop
             xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$HOME/payloads"
+            # Evidence for the Daily gate: this tag's exact feed files installed and ran here.
+            mkdir -p /tmp/adea-desktop-daily/<< pipeline.id >>/evidence
+            printf '{"tag":"%s","passed":true,"runId":"%s"}\n' "$CIRCLE_TAG" "$CIRCLE_BUILD_NUM" \
+              > /tmp/adea-desktop-daily/<< pipeline.id >>/evidence/qualified-linux-x64.json
+      - persist_to_workspace:
+          root: /tmp/adea-desktop-daily/<< pipeline.id >>
+          paths: [evidence/qualified-linux-x64.json]
       - run:
           name: Keep the receipts
           when: always
           command: mkdir -p /tmp/qualification && cp "$HOME"/payloads/*-test-*.json /tmp/qualification/ 2>/dev/null || true
       - store_artifacts:
           path: /tmp/qualification
+
+  # Moves the Daily channel pointers to this tag (adea#290) only when the Daily gate passes on the
+  # tag's published release.json and the lane's evidence; then the AUR, pacman and the GitLab
+  # release links and download list. A refused gate leaves the previous complete Daily.
+  desktop-daily-advance:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - linux-desktop-packages
+      - release-tools
+      - attach_workspace:
+          at: /tmp/adea-desktop-daily/<< pipeline.id >>
+      - run:
+          name: Advance the Daily when the tag is complete
+          environment: *hold-live
+          command: bash scripts/desktop-release.sh advance
+      - store_artifacts:
+          path: /tmp/adea-desktop-daily/<< pipeline.id >>/evidence
 
   # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
   # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
@@ -587,11 +714,22 @@ job-groups:
           filters: &release-tags
             tags:
               only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
-      # After macOS whatever its outcome: a broken macOS lane never holds back Linux.
+      # After macOS whatever its outcome; it halts at once while unarmed.
+      - desktop-daily-windows:
+          context: [release-feed, adea-desktop-release, release-please]
+          requires:
+            - desktop-daily-macos: [success, failed, canceled]
+          filters: *release-tags
+      # Last of the dailies, whatever the others did: it publishes its own files, and its held
+      # pointer names every platform the release carries. Only desktop-daily-advance moves the Daily.
       - desktop-daily-linux:
           context: [release-feed, adea-desktop-release, release-please]
           requires:
             - desktop-daily-macos: [success, failed, canceled]
+            - desktop-daily-windows: [success, failed, canceled]
+          filters: *release-tags
+      - desktop-daily-linux-formats:
+          requires: [desktop-daily-linux]
           filters: *release-tags
       # After this tag's Linux daily whatever its outcome, since both write the feed's shared files.
       - desktop-daily-linux-catch-up:
@@ -602,16 +740,31 @@ job-groups:
       - desktop-qualify-linux:
           requires: [desktop-daily-linux]
           filters: *release-tags
+      # The only job that moves the Daily pointers: after every daily and check of this tag, and only
+      # when macOS, Linux and its qualification succeeded. The Daily gate then requires the files of
+      # every installer the shared profile names and that is not pending in daily-gate.mjs.
+      - desktop-daily-advance:
+          context: [release-feed, adea-desktop-release, release-please]
+          requires:
+            - desktop-daily-macos
+            - desktop-daily-linux
+            - desktop-qualify-linux
+            - desktop-daily-windows: [success, failed, canceled]
+            - desktop-daily-linux-formats: [success, failed, canceled]
+            - desktop-daily-linux-catch-up: [success, failed, canceled]
+          filters: *release-tags
       # Stable waits for the Linux jobs too (a tag promoted first refuses the Linux cut), but not on
       # their success. It promotes only a daily that carries macOS and Linux (stablePlatforms in
       # apps/desktop/release-config.json), so a broken Linux lane holds stable at the last release
-      # that has both rather than promoting one without the Linux app and CLI.
+      # that has both rather than promoting one without the Linux app and CLI. It also waits for the
+      # Daily advance, which writes the channel pointers, whether or not that ran.
       - desktop-stable:
           context: [release-feed, release-please]
           requires:
             - desktop-daily-macos
             - desktop-daily-linux: [success, failed, canceled]
             - desktop-daily-linux-catch-up: [success, failed, canceled]
+            - desktop-daily-advance: [success, failed, canceled, not_run]
           filters: *release-tags
 
 workflows:
