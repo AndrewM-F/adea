@@ -31,6 +31,13 @@ export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
 const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
 const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
 
+// The single-instance Linux launcher. Stock Electrobun's Resources/main.js starts CEF with no
+// instance check, so a second launch fails CefInitialize on the shared profile and the running
+// app opens a stray Chromium "New Tab" window. The framework's build hook (0.63.0 and later,
+// src/native/linux-instance-lock.ts) replaces it with a launcher that takes a per-user flock
+// before it starts anything; this gate refuses a Linux archive that still ships the stock one.
+export const LINUX_INSTANCE_LOCK_GUARD = 'if (!__adeaLinuxInstanceLock(identifier, channel, name, '
+
 // Git for Windows supplies GNU tar, which otherwise treats a D: path as a remote host.
 const archiveEnv = tarEnv(process.env)
 
@@ -65,6 +72,17 @@ function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
       )
   }
   return helpers.length
+}
+
+/** Throws unless the Linux archive's launcher takes the single-instance lock before it starts. */
+function assertSingleInstanceLauncher(platform, archive, resources) {
+  if (platform !== 'linux-x64') return false
+  const launcher = tar(['-xOf', archive, `${resources}/main.js`])
+  if (!launcher.includes(LINUX_INSTANCE_LOCK_GUARD))
+    throw new Error(
+      'The app archive ships the stock Linux launcher, which has no single-instance lock'
+    )
+  return true
 }
 
 /**
@@ -112,6 +130,8 @@ export function verifyReleasePayload(platform, archive, options = {}) {
       : []),
     // The framework's post-exit update helper; in-app updates cannot apply without it.
     `${resources}/app/update-helper.js`,
+    // The launcher, which on Linux must carry the single-instance lock.
+    ...(platform === 'linux-x64' ? [`${resources}/main.js`] : []),
     ...(mac
       ? [
           // The bundled CEF renderer, and the icon Hutch converts from
@@ -140,7 +160,14 @@ export function verifyReleasePayload(platform, archive, options = {}) {
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
   const voiceHelpers = mac ? assertPinnedVoiceHelpers(archive, entries, resources, options) : 0
-  return { files: listing.size, cloudOrigin: clientTarget.cloudOrigin, cefHelpers, voiceHelpers }
+  const singleInstance = assertSingleInstanceLauncher(platform, archive, resources)
+  return {
+    files: listing.size,
+    cloudOrigin: clientTarget.cloudOrigin,
+    cefHelpers,
+    voiceHelpers,
+    singleInstance,
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

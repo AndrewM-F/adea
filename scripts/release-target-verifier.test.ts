@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  LINUX_INSTANCE_LOCK_GUARD,
   STOCK_CEF_HELPER_SHA256,
   verifyReleasePayload,
 } from '../apps/desktop/scripts/verify-release-payload.mjs'
@@ -24,6 +25,8 @@ import {
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const PATCHED_HELPER = 'main-frame-only helper'
 const STOCK_HELPER = 'stock helper'
+const STOCK_LAUNCHER = 'async function main() {\n  let lib;\n}\nmain();\n'
+const LOCKED_LAUNCHER = `async function main() {\n  ${LINUX_INSTANCE_LOCK_GUARD}30000)) return;\n  let lib;\n}\nmain();\n`
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const LOCAL = '{"mode":"local","cloudOrigin":"http://localhost:3000"}'
 const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
@@ -105,6 +108,7 @@ function archive(
           [`bin/${windows ? 'libcef.dll' : 'libcef.so'}`]: 'cef',
           [`bin/bun Helper${windows ? '.exe' : ''}`]: PATCHED_HELPER,
           [`bin/bun Helper (Renderer)${windows ? '.exe' : ''}`]: PATCHED_HELPER,
+          ...(windows ? {} : { [`${resources}/main.js`]: LOCKED_LAUNCHER }),
         }),
     ...(mac
       ? {
@@ -233,6 +237,33 @@ describe('verifyReleasePayload', () => {
       )
     })
   }
+
+  test('passes a Linux launcher that takes the single-instance lock', () => {
+    const result = withArchive('linux-x64', {}, (path) => verify('linux-x64', path))
+    expect(result.singleInstance).toBe(true)
+    expect(
+      withArchive('windows-x64', {}, (path) => verify('windows-x64', path)).singleInstance
+    ).toBe(false)
+  })
+
+  test('rejects a Linux archive with the stock launcher or none', () => {
+    withArchive('linux-x64', { replace: { 'Resources/main.js': STOCK_LAUNCHER } }, (path) =>
+      expect(() => verify('linux-x64', path)).toThrow('stock Linux launcher')
+    )
+    withArchive('linux-x64', { omit: 'main.js' }, (path) =>
+      expect(() => verify('linux-x64', path)).toThrow('missing Adea/Resources/main.js')
+    )
+  })
+
+  test('checks for the guard the framework build hook installs', () => {
+    // The framework inserts exactly this call; if it renames or reshapes it, this gate must follow.
+    const buildHook = Bun.resolveSync(
+      '@adea-ai/app-framework/desktop-build-hook',
+      resolve(import.meta.dir, '../apps/desktop')
+    )
+    const lock = readFileSync(join(dirname(buildHook), 'linux-instance-lock.js'), 'utf8')
+    expect(lock).toContain(LINUX_INSTANCE_LOCK_GUARD)
+  })
 
   test('pins the same stock CEF helper digests as the framework build hook', () => {
     // The framework replaces exactly these stock bytes before signing; if it
