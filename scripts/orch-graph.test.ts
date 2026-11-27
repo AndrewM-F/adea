@@ -100,7 +100,11 @@ describe('orch task graph mirrors the package manifests', () => {
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:web:test')
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:desktop-watcher')
     expect(tasks['orch:desktop:test'].dependsOn).toContain('orch:desktop-watcher')
-    expect(tasks['orch:desktop:test'].command).toContain('--path-ignore-patterns=')
+    // Only the watcher is separately run; other desktop tests must remain visible to JUnit.
+    expect(byName.get('@adea-ai/desktop')!.scripts.test).not.toContain('--path-ignore-patterns')
+    expect(tasks['orch:desktop:test'].command.match(/--path-ignore-patterns=\S+/g)).toEqual([
+      '--path-ignore-patterns="**/git-status-watcher.test.ts"',
+    ])
     expect(tasks['orch:desktop-watcher'].command).toContain('tests/git-status-watcher.test.ts')
   })
 
