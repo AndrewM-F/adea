@@ -9,12 +9,12 @@ import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } fr
 import {
   createLeadTurnViewController,
   leadChildAllowanceChip,
-  leadFundingBinding,
   leadPreparationCurrent,
   leadTurnCanCancel,
+  leadTurnFunding,
   type LeadTurnView,
 } from './lead-turn-state'
-import { blockedFundingMessage, projectModelFunding } from './lead-model-state'
+import { blockedFundingMessage } from './lead-model-state'
 import {
   LEAD_TURN_NEW_ADMISSION_COPY,
   LEAD_TURN_SETTLE_MS,
@@ -139,28 +139,16 @@ export function LeadTurnControls(props: {
     reviewed.add(intentId)
     await controller.prepare()
   }
-  const funding = createMemo(() => {
-    const binding = leadFundingBinding(view().turn)
-    if (!binding) return null
-    // An expired preparation never asks who pays, so it has no payer to report.
-    if (view().turn?.state === 'prepared' && !leadPreparationCurrent(view().turn, now()))
-      return null
-    // The controller already projected a block with its bounded reason; projecting it again
-    // would discard that reason, and a block never needs a freshness proof.
-    const stored = view().funding
-    if (stored?.state === 'blocked') return stored
-    return projectModelFunding(
-      view().funding,
-      { workspaceId: props.workspaceId, ...binding },
-      {
-        current:
-          !view().loading &&
-          !view().busy &&
-          (view().turn?.state !== 'prepared' || leadPreparationCurrent(view().turn, now())),
-        now: now(),
-      }
-    )
-  })
+  const funding = createMemo(() =>
+    leadTurnFunding({
+      workspaceId: props.workspaceId,
+      turn: view().turn,
+      funding: view().funding,
+      loading: view().loading,
+      busy: view().busy,
+      now: now(),
+    })
+  )
   const readyFunding = () => {
     const value = funding()
     return value?.state === 'ready' ? value : undefined

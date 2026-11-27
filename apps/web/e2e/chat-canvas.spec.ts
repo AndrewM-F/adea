@@ -1433,7 +1433,7 @@ test.describe('structured results', () => {
       await expect(files).toContainText('did not say whether this list is complete')
     })
 
-    test("context is the named model's, and its cost keeps the exact decimal text", async ({
+    test("context is the named model's, and its cost keeps the exact decimal text in its title", async ({
       page,
     }) => {
       await openCanvas(page, 'results-edge')
@@ -1441,7 +1441,11 @@ test.describe('structured results', () => {
         'data-usage-model',
         'fixture-model'
       )
-      await expect(page.locator('[data-usage-cost]')).toHaveText('Cost 0.000000123456789 USD')
+      await expect(page.locator('[data-usage-cost]')).toHaveText('Cost <$0.01')
+      await expect(page.locator('[data-usage-cost]')).toHaveAttribute(
+        'title',
+        '0.000000123456789 USD'
+      )
       await page.locator('[data-slot="context"]').click()
       await expect(page.getByRole('dialog')).toContainText('30,000')
       await expect(page.getByRole('dialog')).not.toContainText('1,000,000')

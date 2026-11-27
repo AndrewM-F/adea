@@ -181,6 +181,38 @@ export function leadFundingBinding(
   }
 }
 
+/**
+ * The payer a turn's controls show, or null when there is none to show. An ended turn
+ * (completed, failed, cancelled or timed out) shows no payer at all: its payer is no longer read
+ * (see the refresh below), so projecting the missing read reported "Payer authorization
+ * unavailable" on every ended turn (row 2 of the 2026-11-27 Mac cert). A turn that still waits on
+ * its payer keeps the controller's bounded block, and an unverified read still blocks.
+ */
+export function leadTurnFunding(input: {
+  workspaceId: string
+  turn: ApiLeadTurnStatus | null
+  funding: ProjectedModelFunding | null
+  loading: boolean
+  busy: boolean
+  now: number
+}): ProjectedModelFunding | null {
+  const { turn } = input
+  if (!turn || terminal.has(turn.state)) return null
+  const binding = leadFundingBinding(turn)
+  if (!binding) return null
+  // An expired preparation never asks who pays, so it has no payer to report.
+  const preparationCurrent = turn.state !== 'prepared' || leadPreparationCurrent(turn, input.now)
+  if (!preparationCurrent) return null
+  // The controller already projected a block with its bounded reason; projecting it again
+  // would discard that reason, and a block never needs a freshness proof.
+  if (input.funding?.state === 'blocked') return input.funding
+  return projectModelFunding(
+    input.funding,
+    { workspaceId: input.workspaceId, ...binding },
+    { current: !input.loading && !input.busy, now: input.now }
+  )
+}
+
 /** Owns view state only. Canonical intent/execution/session authority stays on the server. */
 export function createLeadTurnViewController(options: {
   scope: () => LeadTurnScope

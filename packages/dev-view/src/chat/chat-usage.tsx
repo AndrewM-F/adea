@@ -3,6 +3,7 @@ import { type JSX } from '@solidjs/web'
 import { Context, hasContextFigures } from '@adea-ai/ui/components/composites/context'
 
 import type { ChatUsageFigures } from './model/usage'
+import { formatUsageCost } from '../usage-app/model'
 
 /**
  * The context figures and cost a producer reported for one model. A figure it did not
@@ -21,8 +22,12 @@ export function ChatUsage(props: { usage: ChatUsageFigures }): JSX.Element {
       </Show>
       <Show when={props.usage.cost}>
         {(cost) => (
-          <span class="text-xs text-muted-foreground" data-usage-cost="">
-            Cost {cost().amount} {cost().currency}
+          <span
+            class="text-xs text-muted-foreground"
+            data-usage-cost=""
+            title={`${cost().amount} ${cost().currency}`}
+          >
+            Cost {formatUsageCost(cost().amount, cost().currency)}
           </span>
         )}
       </Show>
