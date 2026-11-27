@@ -90,6 +90,14 @@ for the usual review and merge protections. After merge, the normal local
 release-cut and asset steps still require their signing, upload and qualification
 gates.
 
+Pass the version Release Please would choose from the conventional commits since
+the last tag: a minor bump when any `feat` landed (and a `!` or `BREAKING CHANGE`
+before 1.0), a patch bump only for fixes. Release Please treats the prepared
+version as released and computes the next one from it, so a patch number over
+features hides them: 0.143.1 was prepared this way over the 0.144.0 features, and
+the next proposal fell back to 0.143.2 until a `Release-As: 0.144.0` footer on main
+restored it.
+
 Promotion takes the batch of qualified dailies published since the last stable;
 once its oldest member has soaked for 96 hours, the newest qualified member is
 marked stable. Setting `STABLE_PROMOTION_HELD` to `true` in the `release-feed`
