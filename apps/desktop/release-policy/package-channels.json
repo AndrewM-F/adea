@@ -30,7 +30,7 @@
   ],
   "channels": {
     "homebrew": {
-      "tap": "adea-ai/misc/homebrew-tap",
+      "tap": "adea-ai/homebrew-tap",
       "token": "adea",
       "bundle": "Adea.app",
       "artifact": "Adea-{tag}-macos-arm64.dmg"
