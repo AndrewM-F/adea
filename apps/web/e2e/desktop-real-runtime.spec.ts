@@ -27,6 +27,12 @@ test.beforeAll(async () => {
 let shell: HeadlessShell
 let port = 4800
 
+// These flows read the checkout and session rows in the sidebar tree, which the vertical session
+// layout draws; the horizontal default lists projects only and shows sessions as tabs.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('adea.dev-sessions.layout.v1', 'vertical'))
+})
+
 type HarnessInventoryObservation = Readonly<{
   replied: boolean
   hasHarness: boolean | null
