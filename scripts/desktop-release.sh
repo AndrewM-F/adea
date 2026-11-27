@@ -79,8 +79,18 @@ bun install --frozen-lockfile
 [ -z "$(git status --porcelain=v1 --untracked-files=all)" ] || { git status --short; say "refusing: install changed the checkout"; exit 1; }
 cd "$app_dir"
 cli=node_modules/@adea-ai/app-framework/dist/cli
-[ -f node_modules/@adea-ai/app-framework/dist/release/local-release.js ] ||
-  { say "refusing: installed app-framework has no local release mode"; exit 1; }
+# Framework keeps the public launchers, but local release runs in the separately pinned
+# Release Tools package. Require both installed halves; never let the launcher fetch a fallback.
+require_local_release_tools() {
+  local command
+  [ -s node_modules/@adea-ai/app-framework-release-tools/dist/cli.js ] ||
+    { say "refusing: installed app-framework-release-tools CLI is missing"; return 1; }
+  for command in cut descriptor-staging finalize promote publish; do
+    [ -s "$cli/release-$command-cli.js" ] ||
+      { say "refusing: installed app-framework release-$command launcher is missing"; return 1; }
+  done
+}
+require_local_release_tools || exit 1
 feed_app=$(bun -e 'const c=require("./release-config.json");if(!c.releaseFeed)process.exit(1);console.log(c.releaseFeed.app)') ||
   { say "refusing: release-config.json has no releaseFeed"; exit 1; }
 [ "$feed_app" = "$repo" ] || { say "refusing: releaseFeed.app is $feed_app, not $repo"; exit 1; }
