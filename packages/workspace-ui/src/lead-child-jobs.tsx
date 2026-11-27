@@ -1,7 +1,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
@@ -71,7 +71,6 @@ export function LeadChildJobs(props: {
     sharedReads()[readKey(props.workspaceId, props.intentId)]?.read ?? null
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
-  let disposed = false
   // The lead turn a read is for: the effect below tracks it, a tick or a handler reads it as is.
   const lead = () => ({
     client: props.client,
@@ -85,13 +84,16 @@ export function LeadChildJobs(props: {
       const response = await client.getLeadTurnChildren(workspaceId, intentId, {
         limit: 50,
       })
-      if (!disposed) recordRead(key, order, leadChildJobsRead(response))
+      // The read is the turn's, not this block's: it lands in the shared reads even when the block
+      // that asked was unmounted meanwhile. The turn's controls remount the block as they update,
+      // and dropping those reads kept a running child unlisted until the lead ended (adea#4, row
+      // 1d of the 2026-11-27 cert: 21 reads, each listing the child running, none shown).
+      recordRead(key, order, leadChildJobsRead(response))
     } catch {
-      if (!disposed)
-        recordRead(key, order, {
-          availability: 'unavailable',
-          message: 'Child jobs could not be read right now. Refresh to try again.',
-        })
+      recordRead(key, order, {
+        availability: 'unavailable',
+        message: 'Child jobs could not be read right now. Refresh to try again.',
+      })
     }
   }
   createEffect(lead, (input) => {
@@ -157,9 +159,6 @@ export function LeadChildJobs(props: {
       if (showing && live && document.visibilityState !== 'hidden') void refresh(input)
     }
   )
-  onCleanup(() => {
-    disposed = true
-  })
   const cancel = async (delegationId: string, role: string) => {
     // `pending()` lags a write until the next flush; a second press before then is caught by
     // the updater, which sees the set the first press wrote.
