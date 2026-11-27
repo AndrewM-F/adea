@@ -9,7 +9,7 @@ import {
   flush as applyWrites,
 } from 'solid-js'
 
-import { createMachineConnection } from '../../src/machine-connection'
+import { createMachineConnection, refreshLocalMachine } from '../../src/machine-connection'
 import type { MachineConnection } from '../../src/machine-relay'
 import {
   chooseMachine,
@@ -294,6 +294,71 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(relayCalls).toBe(0)
   dispose()
+})
+
+test("this computer reads offline while its agent host doesn't answer, and online once it does", async () => {
+  let available = true
+  const asked: string[] = []
+  const port = {
+    request: async (request: { method: string; path: string }) => {
+      asked.push(`${request.method} ${request.path}`)
+      return { handled: true, status: 200, body: { available } }
+    },
+    content: async () => 'x',
+    call: async () => ({}),
+  }
+  const local = {
+    ...client,
+    hasLocalAgent: () => true,
+    localAgentPort: () => port,
+    useMachineContent: () => undefined,
+    useMachineLeadTurns: () => undefined,
+    useMachineLeadEvents: () => undefined,
+    useMachineModelConnections: () => undefined,
+  } as unknown as AgentHqApiClient
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client: local,
+      workspaceId: () => 'ws-local-host',
+      userId: () => undefined,
+      deps: {
+        presenceMs: 5,
+        readMachineSelection: async () => null,
+        connectMachine: async () => null as never,
+      },
+    })
+  )
+  await settle()
+  expect(asked[0]).toBe('GET /v1/workspaces/ws-local-host/local-machine')
+  expect(machineSelection('ws-local-host')?.choice?.machine?.state).toBe('online')
+  // The host stopped answering: the next presence read shows it, with when it last answered.
+  available = false
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const offline = machineSelection('ws-local-host')?.choice?.machine
+  expect(offline?.state).toBe('offline')
+  expect(offline?.name).toBe('This computer')
+  expect(offline?.lastSeenAt).not.toBeNull()
+  // Nothing moves to another machine: this computer is still the only one and still the choice.
+  expect(machineSelection('ws-local-host')?.machines).toHaveLength(1)
+  available = true
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(machineSelection('ws-local-host')?.choice?.machine?.state).toBe('online')
+  dispose()
+})
+
+test('a desktop that cannot say how its host is leaves this computer as it was', async () => {
+  publishMachineSelection('ws-local-quiet', {
+    machines: [],
+    choice: null,
+  })
+  const port = {
+    request: async () => ({ handled: false }),
+    content: async () => 'x',
+    call: async () => ({}),
+  }
+  const local = { ...client, localAgentPort: () => port } as unknown as AgentHqApiClient
+  expect(await refreshLocalMachine(local, 'ws-local-quiet')).toBeNull()
+  expect(machineSelection('ws-local-quiet')?.choice).toBeNull()
 })
 
 test('a presence read that shows nothing new keeps the published selection', () => {
