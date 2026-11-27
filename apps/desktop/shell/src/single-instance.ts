@@ -1,0 +1,129 @@
+// One Adea window per user on Linux.
+//
+// macOS opens a running app instead of starting it again; Linux has nothing like that. A second
+// launch there (the Setup installer opens Adea when it finishes, then the person opens it from the
+// menu) starts a second shell on the same CEF profile, `~/.cache/<identifier>/<channel>/CEF`.
+// Chromium's process singleton then hands that launch to the running app ("Opening in existing
+// browser session."), `CefInitialize` fails in the new process, and the new shell waited 30
+// seconds for the loopback port the running one holds before it exited with an error. The
+// running app also opened a stray Chrome "New Tab" window for it, which `no-startup-window`
+// (electrobun.config.ts) now stops.
+//
+// The running shell listens on a socket in its data directory (owner-only, like the directory). A
+// new shell asks it to show its window first; when it answers, the new shell exits at once and
+// starts nothing. A shell that is quitting has already closed its socket, so an update's relaunch
+// never mistakes it for a running app and keeps waiting for the port as before.
+import { chmodSync, mkdirSync, rmSync } from 'node:fs'
+import { createConnection, createServer } from 'node:net'
+import { dirname, join } from 'node:path'
+
+export const INSTANCE_SOCKET_FILE = 'shell-instance.sock'
+const ACTIVATE = 'adea-activate\n'
+const ACTIVATED = 'activated\n'
+/** Linux's `sun_path` holds 108 bytes, its terminator included. */
+const MAX_SOCKET_PATH_BYTES = 107
+const DEFAULT_TIMEOUT_MS = 1500
+
+/** The socket a running shell answers on, or undefined where this guard does not apply. */
+export function instanceSocketPath(
+  dataDir: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  if (platform !== 'linux') return undefined
+  const path = join(dataDir, INSTANCE_SOCKET_FILE)
+  return Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES ? path : undefined
+}
+
+/**
+ * Asks the shell already running on `path` to show its window. True only when it answered that it
+ * did; no socket, no listener, a refusal or no answer in time are all false.
+ */
+export function activateRunningInstance(
+  path: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let reply = ''
+    let settled = false
+    const socket = createConnection(path)
+    const done = (activated: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(activated)
+    }
+    const timer = setTimeout(() => done(false), timeoutMs)
+    socket.setEncoding('utf8')
+    socket.on('connect', () => socket.write(ACTIVATE))
+    socket.on('data', (chunk: string) => {
+      reply += chunk
+      if (reply.includes('\n') || reply.length > 64) done(reply === ACTIVATED)
+    })
+    socket.on('error', () => done(false))
+    socket.on('close', () => done(reply === ACTIVATED))
+  })
+}
+
+export type InstanceActivationServer = Readonly<{ close: () => void }>
+
+/**
+ * Answers later launches on `path` by showing this shell's window. Call it only once this shell
+ * owns the loopback port, so a socket left by a crashed shell is the only one it can replace.
+ * Best effort: a socket that cannot be made leaves later launches on the old port wait.
+ */
+export function serveInstanceActivation(
+  path: string,
+  options: Readonly<{ activate: () => void; log?: (line: string) => void }>
+): InstanceActivationServer {
+  let closed = false
+  const server = createServer((socket) => {
+    let request = ''
+    socket.setEncoding('utf8')
+    socket.setTimeout(DEFAULT_TIMEOUT_MS, () => socket.destroy())
+    socket.on('error', () => socket.destroy())
+    socket.on('data', (chunk: string) => {
+      request += chunk
+      if (!request.includes('\n') && request.length <= 64) return
+      if (request !== ACTIVATE || closed) {
+        socket.destroy()
+        return
+      }
+      try {
+        options.activate()
+      } catch {
+        // The window may be gone; the later launch still stops instead of starting a second shell.
+      }
+      options.log?.('desktop shell: a second launch asked for this window; showing it')
+      socket.end(ACTIVATED)
+    })
+  })
+  server.on('error', (error) => {
+    options.log?.(`desktop shell: later launches cannot reach this window (${String(error)})`)
+  })
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    rmSync(path, { force: true })
+    server.listen(path, () => {
+      try {
+        chmodSync(path, 0o600)
+      } catch {
+        // The data directory is already owner-only.
+      }
+    })
+  } catch (error) {
+    options.log?.(`desktop shell: later launches cannot reach this window (${String(error)})`)
+  }
+  return {
+    close: () => {
+      if (closed) return
+      closed = true
+      try {
+        server.close()
+      } catch {
+        // Not listening.
+      }
+      rmSync(path, { force: true })
+    },
+  }
+}

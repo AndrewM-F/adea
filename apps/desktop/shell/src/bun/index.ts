@@ -105,6 +105,11 @@ import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
 import { createNativeDockIcon } from '../dock-icon-native'
 import { createShellVoice } from '../voice'
 import { createAppRelaunch } from '../app-relaunch'
+import {
+  activateRunningInstance,
+  instanceSocketPath,
+  serveInstanceActivation,
+} from '../single-instance'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import {
@@ -253,6 +258,14 @@ const bootReady = new Promise<void>((resolve) => {
 // presentation signal current without polling or querying the OS.
 let desktopWindowFocused = true
 
+// A second launch on Linux (single-instance.ts) shows the running window and stops here, before
+// it binds anything or starts any part of the boot.
+const instanceSocket = instanceSocketPath(DATA_DIR)
+if (instanceSocket && (await activateRunningInstance(instanceSocket))) {
+  shellLog('desktop shell: Adea is already running; showed its window instead of starting again')
+  process.exit(0)
+}
+
 // The post-update relaunch can race the old bundle's socket release, so the
 // bind is retried for a bounded window instead of dying inside the launcher.
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -367,6 +380,10 @@ nativeWindow.on('blur', () => {
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
 startupMark('window-created')
+// This shell owns the port now: later launches show this window instead of starting again.
+const instanceActivation = instanceSocket
+  ? serveInstanceActivation(instanceSocket, { activate: presentDesktopShellWindow, log: shellLog })
+  : undefined
 
 // The installer's retained payload tar is only for Electrobun's own delta
 // updater, which Adea does not use (installer-archive.ts; updates go through
@@ -1284,12 +1301,16 @@ const piDevice = createPiDeviceManager({
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
 installShellExit({
-  stopOwned: () =>
-    stopDesktopOwnedProcesses(
+  stopOwned: () => {
+    // A quitting shell stops answering later launches first, so an update's relaunch waits for
+    // the port instead of exiting on this window.
+    instanceActivation?.close()
+    return stopDesktopOwnedProcesses(
       () => cortanaAddOn.terminateOnExit(),
       () => piDevice.stop(),
       () => shellVoice.dispose()
-    ),
+    )
+  },
   execPath: process.execPath,
   parentPid: () => process.ppid,
 })

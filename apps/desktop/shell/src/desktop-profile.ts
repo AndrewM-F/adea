@@ -23,6 +23,7 @@
 //
 // Every such name is built here and nowhere else.
 import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, resolve, win32 } from 'node:path'
 
@@ -100,26 +101,45 @@ export function coreSessionName(profile: string | null): string {
  *
  * An environment directory counts only when it is absolute, as the XDG spec requires; a relative
  * one would move with the working directory.
+ *
+ * Until 0.143 every platform used the macOS location, so an existing Linux or Windows install keeps
+ * its data in `~/Library/Application Support/Adea`. While the platform's own directory does not
+ * exist yet, that one stays the data directory: an upgrade keeps the device key, local content,
+ * update state and settings instead of starting empty (nothing is moved or copied).
  */
 export function defaultDesktopDataDir(
   home: string = process.env.HOME ?? homedir(),
   platform: NodeJS.Platform = process.platform,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  isDirectory: (path: string) => boolean = directoryExists
 ): string {
   // Spelled with the target platform's separators, whatever host computes it.
   if (platform === 'darwin') return posix.join(home, 'Library/Application Support/Adea')
+  const path = platform === 'win32' ? win32 : posix
+  let current: string
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA
-    return win32.join(
+    current = win32.join(
       local && win32.isAbsolute(local) ? local : win32.join(home, 'AppData', 'Local'),
       'Adea'
     )
+  } else {
+    const data = env.XDG_DATA_HOME
+    current = posix.join(
+      data && posix.isAbsolute(data) ? data : posix.join(home, '.local', 'share'),
+      'adea'
+    )
   }
-  const data = env.XDG_DATA_HOME
-  return posix.join(
-    data && posix.isAbsolute(data) ? data : posix.join(home, '.local', 'share'),
-    'adea'
-  )
+  const legacy = path.join(home, 'Library', 'Application Support', 'Adea')
+  return !isDirectory(current) && isDirectory(legacy) ? legacy : current
+}
+
+function directoryExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 /** The data directory the shell and the dev runtime use: a non-empty `ADEA_DATA_DIR`, else the default. */

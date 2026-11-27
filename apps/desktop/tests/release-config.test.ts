@@ -161,3 +161,20 @@ test('signs separate CLI descriptors per channel and platform under the CLI iden
       expect(policy.payload).toBe(`adea-cli-${tag}-${policy.platform}.tar.gz`)
   }
 })
+
+// A second Linux launch is handed to the running app by Chromium's process singleton; without
+// this switch the running app opened a stray "New Tab" Chrome window for it. The CEF security
+// flags the framework's profile turns off stay off.
+test('the Linux CEF build opens no window for a handed-over launch and keeps the security flags off', () => {
+  const flags = shellConfig.build.linux.chromiumFlags as Record<string, unknown>
+  expect(flags['no-startup-window']).toBe(true)
+  for (const flag of [
+    'disable-web-security',
+    'remote-allow-origins',
+    'allow-insecure-localhost',
+    'remote-debugging-port',
+  ])
+    expect(flags[flag]).toBe(false)
+  expect(shellConfig.build.linux.bundleCEF).toBe(true)
+  expect(shellConfig.build.linux.defaultRenderer).toBe('cef')
+})

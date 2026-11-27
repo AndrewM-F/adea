@@ -99,7 +99,17 @@ export default {
       // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
     },
-    linux: cef.build.linux,
+    linux: {
+      ...cef.build.linux,
+      chromiumFlags: {
+        ...cef.build.linux.chromiumFlags,
+        // A second launch on the same CEF profile is handed to the running app by Chromium's
+        // process singleton, which then opened a default "New Tab" Chrome window for it. With
+        // this switch on the handed-over command line it opens nothing; the second shell shows
+        // the running window instead (src/single-instance.ts).
+        'no-startup-window': true,
+      },
+    },
     win: cef.build.win,
   },
 } satisfies ElectrobunConfig
