@@ -13,7 +13,7 @@
       "separateMajorMinor": true,
       "schedule": ["at any time"],
       "labels": ["dependencies", "design-system"],
-      "matchPackageNames": ["/^@adea-ai//", "!@adea-ai/app-framework"],
+      "matchPackageNames": ["/^@adea-ai//", "!@adea-ai/app-framework", "!@adea-ai/voice"],
       "rangeStrategy": "bump",
       "minimumReleaseAge": null
     },
@@ -38,6 +38,12 @@
       "description": "The exact app-framework npm version, its bun.lock entry and the reusable-workflow commit pins must name one release, so a bot must not move any of them alone. Update all three with `bunx adea-update-app-framework [version]`, which takes only a version npm serves with a verified tarball and needs a frozen install to pass.",
       "matchPackageNames": ["@adea-ai/app-framework", "adea-ai/app-framework"],
       "enabled": false
+    },
+    {
+      "description": "Voice must match the exact published Framework dependency in both Adea workspaces. Use the reviewed coordinated update, including security fixes immediately without a release-age cutoff; do not repin Voice alone.",
+      "matchPackageNames": ["@adea-ai/voice"],
+      "enabled": false,
+      "minimumReleaseAge": null
     },
     {
       "description": "ccusage, which the Usage app installs on first enable from this pinned package.json and bun.lock (apps/desktop/shell/src/ccusage/install.ts). Its own group so a bump reads as one decision; the bundled-pins job installs it frozen and runs it.",
