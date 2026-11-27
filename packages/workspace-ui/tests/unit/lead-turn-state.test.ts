@@ -842,3 +842,29 @@ test("a machine that already holds a turn for the message reads as that state, n
     /already has a turn for this message, so nothing new ran/
   )
 })
+
+test("a refused machine authority reads as its own final refusal, never 'unavailable'", async () => {
+  // The 2026-11-27 Mac cert, run 6: a profile restored from a file-level copy does not inherit the
+  // device's canonical authority, by design. Its prepare is refused, and the turn sat at Preparing.
+  expect(leadTurnRefusalState({ code: 'lead_turn_machine_authority_invalid', status: 0 })).toBe(
+    'lead_turn_machine_authority_invalid'
+  )
+  const blocked = fixture({
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  })
+  blocked.overrides.prepare = async () => {
+    throw Object.assign(new Error('lead_turn_machine_authority_invalid'), {
+      code: 'lead_turn_machine_authority_invalid',
+      status: 0,
+    })
+  }
+  await blocked.controller.prepare()
+  expect(blocked.controller.view.notice).toMatch(/^Nothing ran\./)
+  expect(blocked.controller.view.notice).toMatch(/Pair this machine again or sign in again/)
+  expect(blocked.controller.view.notice).not.toMatch(/unavailable/i)
+  // A refusal is final: nothing re-reads or prepares again on its own.
+  expect(blocked.calls).toEqual(['prepare'])
+})

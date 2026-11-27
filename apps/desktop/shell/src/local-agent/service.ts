@@ -3,6 +3,7 @@
 // the local store, and drives each lead turn on this machine's own Pi host through the in-process
 // relay session. No account, no network, no Adea: a signed-in machine may copy sealed bodies to
 // Adea later, but the conversation never depends on it.
+import { createDeliveryBackoff } from './delivery-backoff'
 import { createHash } from 'node:crypto'
 
 import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
@@ -216,6 +217,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const projectConversations = createProjectConversations(store)
   const now = options.now ?? (() => new Date())
   const iso = () => now().toISOString()
+  const childDelivery = createDeliveryBackoff(() => now().getTime())
   const keys = new Map<string, Promise<ContentKey>>()
 
   // ---- identity and content -------------------------------------------------------------------
@@ -640,7 +642,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         !store.messageByKey(turn.channelId, `lead-child:${turn.intentId}:${child.delegationId}`)
       )
     })
-    if (!undelivered) return
+    if (!undelivered || !childDelivery.ready(turn.intentId)) return
     try {
       await (
         await turnsOf(turn)
@@ -648,8 +650,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
         turn.intentId,
         status as Parameters<ReturnType<typeof createRelayLeadTurn>['publishChildren']>[1]
       )
+      childDelivery.succeeded(turn.intentId)
     } catch {
-      // The observation is still true; the next read delivers the child.
+      // The observation is still true; a later read delivers the child, after a backoff so a
+      // machine that keeps refusing (its child publication authority unavailable) is not asked on
+      // every read.
+      childDelivery.failed(turn.intentId)
     }
   }
 

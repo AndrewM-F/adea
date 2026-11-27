@@ -182,8 +182,12 @@ export function LeadTurnControls(props: {
       )
     }
   )
+  // A refusal or failure already said why the turn did not prepare: it no longer reads as preparing.
   const settling = () =>
-    view().turn?.state === 'blocked' && !view().turn?.dispatchId && now() < settleUntil()
+    view().turn?.state === 'blocked' &&
+    !view().turn?.dispatchId &&
+    now() < settleUntil() &&
+    !(view().notice && !view().machineQueuedUntil)
   const presentation = createMemo(() =>
     leadTurnPresentation(view().turn, preparationCurrent(), view().lastRefusal, settling())
   )

@@ -9,9 +9,11 @@ import type {
   ApiLeadTurnStatus,
 } from './lead-turns.js'
 import {
+  DEVICE_LEAD_AUTHORITY_REFUSAL_CODES,
   DEVICE_LEAD_PROFILE_REFUSAL_CODES,
   isDeviceLeadProfilePin,
   LEAD_PROFILE_NOT_ON_DEVICE,
+  LEAD_TURN_MACHINE_AUTHORITY_INVALID,
   LEAD_TURN_MESSAGE_CONFLICT,
 } from '@adea-ai/types'
 import {
@@ -86,8 +88,11 @@ export const RELAY_QUEUED_ANSWER_FRESH_MS = 90_000
  * `RELAY_MESSAGE_INTENT_CONFLICT`): read as the one-turn-per-message state, never a generic failure.
  */
 function messageConflict(error: unknown): RelayLeadError | undefined {
-  if (!(error instanceof RelayLeadError) || error.code !== 'RELAY_MESSAGE_INTENT_CONFLICT')
-    return undefined
+  if (!(error instanceof RelayLeadError)) return undefined
+  // The machine refused this profile's machine authority (a restored copy, for example).
+  if (DEVICE_LEAD_AUTHORITY_REFUSAL_CODES.includes(error.code))
+    return new RelayLeadError(LEAD_TURN_MACHINE_AUTHORITY_INVALID, 0, error.answer)
+  if (error.code !== 'RELAY_MESSAGE_INTENT_CONFLICT') return undefined
   return new RelayLeadError(LEAD_TURN_MESSAGE_CONFLICT, 409, error.answer)
 }
 
@@ -131,13 +136,23 @@ export function createRelayLeadTurn(options: {
 
   /**
    * Records the machine's answers on Adea; a refusal for a profile the machine cannot serve then
-   * reads as the lead-profile state instead of a generic failure.
+   * reads as the lead-profile state, and a refused machine authority as its own state, instead of
+   * a generic failure.
    */
   async function recordProfileRefusal(intentId: string, step: string, calls: SealedCalls) {
     const { answers, refusal } = await settled(calls)
-    const recorded = await record(intentId, step, answers)
+    const authority = refusal !== undefined && DEVICE_LEAD_AUTHORITY_REFUSAL_CODES.includes(refusal)
+    let recorded: ApiLeadTurnResponse
+    try {
+      recorded = await record(intentId, step, answers)
+    } catch (error) {
+      // The refusal is final whether or not Adea keeps the answer: nothing ran on the machine.
+      if (authority) throw new RelayLeadError(LEAD_TURN_MACHINE_AUTHORITY_INVALID, 0)
+      throw error
+    }
     if (refusal !== undefined && DEVICE_LEAD_PROFILE_REFUSAL_CODES.includes(refusal))
       throw new RelayLeadError(LEAD_PROFILE_NOT_ON_DEVICE, 0)
+    if (authority) throw new RelayLeadError(LEAD_TURN_MACHINE_AUTHORITY_INVALID, 0)
     return recorded
   }
 
