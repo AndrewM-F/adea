@@ -88,3 +88,52 @@ export async function pickDesktopFiles(): Promise<readonly string[]> {
       )
     : []
 }
+
+/**
+ * Hands the window's `localStorage` to the shell while macOS and Windows still draw it with CEF,
+ * so the first system-webview build can carry the device preferences over
+ * (apps/desktop/shell/src/renderer-storage-carryover.ts). Sends now, every few minutes, and when
+ * the window is hidden; stops as soon as the shell says it does not want snapshots, or fails.
+ */
+export function startRendererStorageCarryOver(target: Window = window): void {
+  const send = () => {
+    const storage = target.localStorage
+    const entries: Record<string, string> = {}
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      const value = key === null ? null : storage.getItem(key)
+      if (key !== null && value !== null) entries[key] = value
+    }
+    return invoke<{ wanted?: boolean } | null>('renderer_storage_snapshot', {
+      origin: target.location.origin,
+      entries,
+    })
+  }
+  let interval: ReturnType<typeof setInterval> | undefined
+  const stop = () => {
+    clearInterval(interval)
+    target.removeEventListener('pagehide', resend)
+    target.document.removeEventListener('visibilitychange', resend)
+  }
+  function resend() {
+    void Promise.resolve()
+      .then(send)
+      .then((answer) => {
+        if (!answer?.wanted) stop()
+      })
+      .catch(stop)
+  }
+  void Promise.resolve()
+    .then(send)
+    .then(
+      (answer) => {
+        if (!answer?.wanted) return
+        interval = setInterval(resend, RENDERER_STORAGE_RESEND_MS)
+        target.addEventListener('pagehide', resend)
+        target.document.addEventListener('visibilitychange', resend)
+      },
+      () => {}
+    )
+}
+
+const RENDERER_STORAGE_RESEND_MS = 5 * 60 * 1000
