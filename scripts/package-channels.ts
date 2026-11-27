@@ -326,7 +326,11 @@ export async function stage(
           })
           if (imported.status !== 0) throw new Error('could not import the packaging key')
           const aptPolicy = join(inputs, 'apt-policy.json')
-          await writeFile(aptPolicy, JSON.stringify({ ...policies.apt, suite: channel.track }))
+          // stage-apt-repository takes the release's file name, not the {tag} template.
+          await writeFile(
+            aptPolicy,
+            JSON.stringify({ ...policies.apt, assetName: asset.name, suite: channel.track })
+          )
           run([
             'stage-apt-repository',
             tag,
