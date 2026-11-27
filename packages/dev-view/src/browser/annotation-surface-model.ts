@@ -138,9 +138,8 @@ export type AnnotationAvailability = Readonly<{
  * can. Everything here is known before the command is issued: the packaged
  * human-embedded lane is refused by the engine (`capability_unavailable`)
  * because Electrobun exposes no CDP handle for it, a crashed or closing lane
- * has no frame to annotate, and without a page target there is nothing to capture at submit
- * time. Annotating sends no page input, so any visible lane may be marked whoever owns it:
- * agent-owned, task-owned or under takeover.
+ * has no frame to annotate, an agent-owned lane is not the human's to mark,
+ * and without a page target there is nothing to capture at submit time.
  */
 export function annotationDisabledReason(availability: AnnotationAvailability): string | undefined {
   if (!availability.serviceReady) return 'Browser lanes are unavailable on this host.'
@@ -153,6 +152,8 @@ export function annotationDisabledReason(availability: AnnotationAvailability): 
     availability.laneState === 'closed'
   )
     return `The lane is ${availability.laneState}; it cannot serve a frame.`
+  if (availability.automationOwner === 'agent')
+    return 'The lane is agent-owned — take over to annotate it.'
   if (availability.targetsLoading) return 'Lane targets are still loading.'
   if (!availability.hasPageTarget) return 'The active lane has no page target to annotate.'
   return undefined
