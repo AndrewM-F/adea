@@ -21,7 +21,8 @@ import {
   leadTurnPresentation,
   type LeadTurnTone,
 } from './lead-turn-presentation'
-import { LeadChildJobs } from './lead-child-jobs'
+import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
+import { useLeadTurnEvents } from './lead-turn-events'
 import { useViewActive } from './view-active'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
@@ -227,6 +228,22 @@ export function LeadTurnControls(props: {
       props.onTimelineChange()
     }
   )
+  // The lead's runtime events, for its child observations: each `subagent.observed` (a child
+  // started or ended) re-reads the child jobs at once. The lead's progress does not move while it
+  // waits on a child, so without these a running child waited for the next poll (adea#4, row 1d).
+  const turnEventsSource = () => {
+    const turn = view().turn
+    if (!turn?.dispatchId || !turn.messageId || typeof props.client.leadTurnEvents !== 'function')
+      return undefined
+    return props.client.leadTurnEvents(props.workspaceId, {
+      dispatchId: turn.dispatchId,
+      messageId: turn.messageId,
+    })
+  }
+  const turnEventsDispatch = createMemo(() =>
+    turnEventsSource() ? (view().turn?.dispatchId ?? undefined) : undefined
+  )
+  const turnEvents = useLeadTurnEvents({ dispatchId: turnEventsDispatch, source: turnEventsSource })
   // The turn is followed only while it is on screen: a hidden view or window
   // skips its ticks and catches up once when it is shown again.
   const active = useViewActive()
@@ -439,7 +456,7 @@ export function LeadTurnControls(props: {
             workspaceId={props.workspaceId}
             intentId={intentId()}
             live={leadTurnCanCancel({ turn: view().turn, busy: false })}
-            observed={`${view().turn?.state ?? ''}:${view().cursor}`}
+            observed={leadChildJobsObserved(view().turn?.state, view().cursor, turnEvents.events())}
           />
         )}
       </Show>

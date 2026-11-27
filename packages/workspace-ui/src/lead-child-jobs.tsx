@@ -12,6 +12,8 @@ import {
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
 import { useViewActive } from './view-active'
+import { subagentProgress } from './agent-thread-handoff'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 
 /**
  * The latest child-jobs read per lead turn, shared by every mounted block for that turn: the
@@ -31,6 +33,23 @@ function recordRead(key: string, order: number, read: LeadChildJobsRead) {
     return { ...current, [key]: { asked: order, read } }
   })
 }
+
+/**
+ * What the inline block re-reads on: the lead's state, how far its progress has read, and how many
+ * child observations (`subagent.observed`) its events carry. A child that starts while the lead
+ * waits moves only the last of these.
+ */
+export function leadChildJobsObserved(
+  state: string | undefined,
+  cursor: number,
+  events: readonly RuntimeEvent[]
+): string {
+  return `${state ?? ''}:${cursor}:${subagentProgress(events)}`
+}
+
+/** A live lead's child jobs are read every 5 s while shown, and every 15 s in a hidden window. */
+export const LEAD_CHILD_JOBS_POLL_MS = 5_000
+export const LEAD_CHILD_JOBS_HIDDEN_TICKS = 3
 
 /** Child jobs of one dispatched lead turn, each with its own cancel. Stopping the lead is separate. */
 export function LeadChildJobs(props: {
@@ -91,19 +110,35 @@ export function LeadChildJobs(props: {
       if (changed) void refresh(input)
     }
   )
-  // The live re-read runs only while the jobs are on screen: a hidden view or
-  // window skips its ticks and reads once when it is shown again.
+  // The live re-read runs while this view is the one shown in the app; another view skips its
+  // ticks and reads once when this one is shown again. A hidden or covered window still reads,
+  // every third tick: the lead emits nothing while it waits on a child, so a skipped poll kept a
+  // running child unlisted until the turn ended (adea#4, row 1d of the 2026-11-27 cert).
   const active = useViewActive()
   const shown = () => active() && document.visibilityState !== 'hidden'
-  // From a tick or a visibility change: the view as it is now.
+  let hiddenTicks = 0
+  const tick = () => {
+    if (!active()) return
+    if (document.visibilityState === 'hidden') {
+      hiddenTicks += 1
+      if (hiddenTicks < LEAD_CHILD_JOBS_HIDDEN_TICKS) return
+    }
+    hiddenTicks = 0
+    void refresh()
+  }
+  // Shown again: read at once.
   const readIfShown = () => {
-    if (shown()) void refresh()
+    if (shown()) {
+      hiddenTicks = 0
+      void refresh()
+    }
   }
   createEffect(
     () => props.live,
     (live) => {
       if (!live) return
-      const timer = setInterval(readIfShown, 5_000)
+      hiddenTicks = 0
+      const timer = setInterval(tick, LEAD_CHILD_JOBS_POLL_MS)
       document.addEventListener('visibilitychange', readIfShown)
       return () => {
         clearInterval(timer)
