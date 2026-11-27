@@ -91,8 +91,11 @@ test('the harness and model trigger wears the selected harness mark and names th
   })
   const model = trigger(pins, /^Model: /)
   expect(model.getAttribute('aria-label')).toBe('Model: A long Claude model name')
+  expect(model.getAttribute('title')).toBe('Model: A long Claude model name')
   expect(model.querySelector('[data-harness-mark="claude-code"]')).not.toBeNull()
+  // The icon leads and the name is the label a narrow composer folds away.
   expect(model.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+  expect(model.querySelector('[data-control-label]')?.textContent).toBe('A long Claude model name')
 
   const effort = trigger(pins, /^Reasoning: /)
   expect(effort.getAttribute('title')).toBe('Reasoning: High')
@@ -100,7 +103,7 @@ test('the harness and model trigger wears the selected harness mark and names th
   expect(effort.querySelector('[data-control-label]')?.textContent).toBe('High')
 })
 
-test('the harness trigger names its value in a tooltip beside the plain model picker', () => {
+test('the plain model trigger leads with a model icon once a model is pinned', () => {
   const pins = mount({
     harnessOptions: [{ id: 'pi', label: 'Pi' }],
     modelOptions: [{ id: 'model-1', label: 'Fixture model one', provider: 'Fixture' }],
@@ -108,5 +111,9 @@ test('the harness trigger names its value in a tooltip beside the plain model pi
     modelId: 'model-1',
     onModelChange: () => {},
   })
+  const model = trigger(pins, /^Model: /)
+  expect(model.getAttribute('title')).toBe('Model: Fixture model one')
+  expect(model.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+  expect(model.querySelector('svg')).not.toBeNull()
   expect(trigger(pins, /^Harness: /).getAttribute('title')).toBe('Harness: Pi')
 })
