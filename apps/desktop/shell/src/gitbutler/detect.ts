@@ -1,9 +1,10 @@
 // Finds the user's own GitButler CLI. Adea never bundles `but` (FSL licence); it uses whatever the
-// user already has, or what GitButler's official installer put on disk after the user consented
-// (install.ts records that path, which is how the `adea` channel is told apart from the others).
+// user already has, or what Adea installed after the user consented: GitButler's official installer
+// on macOS, its Flathub app on Linux. install.ts records that path, which is how the `adea` channel
+// is told apart from the others.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 
 import compat from './compat.json'
 import { compareVersions, createButCli, type ButRun } from './cli'
@@ -51,6 +52,8 @@ export function gitButlerCandidates(input: DetectInput = {}): string[] {
     ...BREW_PREFIXES.map((prefix) => join(prefix, 'bin', 'but')),
     GITBUTLER_APP_BINARY,
     '/usr/bin/but',
+    // Linux: the launcher install.ts writes for GitButler's Flathub app, beside the install record.
+    ...(input.installRecordPath ? [join(dirname(input.installRecordPath), 'bin', 'but')] : []),
   ]
   return [...new Set([...fromPath, ...known])]
 }

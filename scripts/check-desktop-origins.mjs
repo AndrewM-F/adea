@@ -89,6 +89,12 @@ export const BASELINED_ORIGINS = [
       "GitButler's installer-info endpoint the shell process reads only after the user consents to installing GitButler (never the webview)",
   },
   {
+    origin: 'https://dl.flathub.org',
+    reason:
+      "Flathub's repository file, which Linux's `flatpak remote-add --user` reads only after the user consents to installing GitButler (a flatpak child process, never the webview)",
+    files: ['apps/desktop/shell/src/gitbutler/compat.json'],
+  },
+  {
     origin: 'https://api.anthropic.com',
     reason:
       "the subscription usage the shell process reads with the user's own Claude Code sign-in for Usage limits (never the webview)",

@@ -10938,8 +10938,8 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
 
 - **The user's own GitButler, never bundled.** GitButler's `but` CLI is FSL-1.1-MIT licensed, so
   Adea never ships it. `apps/desktop/shell/src/gitbutler/detect.ts` looks on `PATH`, then
-  `~/.local/bin/but`, the Homebrew prefixes, `/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri`
-  and `/usr/bin/but`, runs `but --version`, and records the channel: `adea` (installed by Adea,
+  `~/.local/bin/but`, the Homebrew prefixes, `/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri`,
+  `/usr/bin/but` and the Flathub launcher `<data>/tools/gitbutler/bin/but`, runs `but --version`, and records the channel: `adea` (installed by Adea,
   per `<data>/tools/gitbutler/adea-install.json`), `app`, `brew` or `system`. Versions below
   `compat.json`'s minimum report `supported: false` and are not driven.
 - **Consent-gated install.** `dev.gitbutler.install` only runs after the user clicks Install. It
@@ -10950,11 +10950,19 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   `GITBUTLER_VERSION=<tested>` under a 5-minute timeout. Progress is polled through `status`
   (every 700 ms while the window is visible; failed reads back off exponentially to 15 s and the
   poll stops after 10 in a row, until a card tracks the install again); `cancelInstall` aborts it. Adea never installs through Homebrew, never runs a global
-  `but agent setup`, and never edits dotfiles. On Linux (aarch64, x86_64) there is no `codesign`,
-  so the installer runs only when GitButler's installer info publishes a `sha256` that matches the
-  download; GitButler publishes none today, so Install is refused with a pointer to the manual
-  install, and Adea then finds `but` in `~/.local/bin`. Windows is not supported. Consent (`pending`/`skipped`/`accepted`) persists in
-  `<data>/gitbutler/state.json`.
+  `but agent setup`, and never edits dotfiles. On Linux (aarch64, x86_64) GitButler publishes no
+  checksum for `but-installer` (#253), so Install uses GitButler's verified Flathub app
+  (`com.gitbutler.gitbutler`) instead. It finds `flatpak` (PATH, then `/usr/bin`, `/usr/local/bin`;
+  `flatpak --version` must answer), and without it fails with `gitbutler_flatpak_missing` and a
+  pointer to flatpak.org/setup. It then runs
+  `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`
+  and `flatpak install --user --noninteractive --or-update flathub com.gitbutler.gitbutler`
+  (Flatpak verifies the download; 15-minute timeout), and writes the launcher
+  `<data>/tools/gitbutler/bin/but` (`exec <flatpak> run --command=but com.gitbutler.gitbutler "$@"`),
+  which detection also checks. The state reports `installSource: 'flathub'` so the consent card
+  names Flathub. Flathub ships GitButler's current release, so the version is not pinned; detection
+  still refuses one below the minimum. Windows is not supported. Consent
+  (`pending`/`skipped`/`accepted`) persists in `<data>/gitbutler/state.json`.
 - **The Worktrees switch.** The `worktrees` desktop preference (`auto`/`on`/`off`, Settings ›
   Source control) is read from `desktop-state/preferences.json`. `auto` is OFF when a supported GitButler
   is installed and ON otherwise. Windows always reports worktrees ON (`worktreesLocked`) and GitButler

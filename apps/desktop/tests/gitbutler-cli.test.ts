@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +29,10 @@ import {
   assertAllowedUrl,
   createGitButlerInstaller,
   decodeInstallerInfo,
+  FLATPAK_MISSING_MESSAGE,
+  flatpakButLauncher,
+  flatpakButPath,
+  flatpakCandidates,
   GitButlerInstallError,
   installRecordPath,
   type FetchLike,
@@ -275,6 +287,15 @@ describe('detectGitButler', () => {
     ])
   })
 
+  test('candidates end with the Flathub launcher beside the install record', () => {
+    const list = gitButlerCandidates({
+      env: { PATH: '' },
+      home: '/h',
+      installRecordPath: '/d/tools/gitbutler/adea-install.json',
+    })
+    expect(list.at(-1)).toBe('/d/tools/gitbutler/bin/but')
+  })
+
   test('channel classification', () => {
     expect(
       classifyChannel(
@@ -396,90 +417,183 @@ describe('GitButler installer', () => {
     })
   })
 
-  describe('Linux', () => {
-    const body = new Uint8Array([9, 8, 7, 6, 5])
-    const sha = new Bun.CryptoHasher('sha256').update(body).digest('hex')
-    const linuxFetch =
-      (extra: Record<string, unknown>, seen: string[] = []): FetchLike =>
-      async (url) => {
-        seen.push(url)
-        return url.startsWith('https://app.gitbutler.com/installers/info/linux/')
-          ? new Response(
-              JSON.stringify({
-                url: 'https://releases.gitbutler.com/installers/latest/linux/x86_64/but-installer',
-                size: body.byteLength,
-                os: 'linux',
-                arch: 'x86_64',
-                ...extra,
-              })
-            )
-          : new Response(body)
-      }
+  describe('Linux: GitButler from Flathub', () => {
+    /** A real `flatpak` stand-in: logs its argv, and `run --command=but` answers like `but`. */
+    const writeFakeFlatpak = (
+      dir: string,
+      options: Readonly<{ installExit?: number; version?: string }> = {}
+    ) => {
+      const binary = join(dir, 'flatpak')
+      const log = join(dir, 'flatpak.log')
+      writeFileSync(
+        binary,
+        `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+case "$1" in
+  --version) echo '${options.version ?? 'Flatpak 1.16.1'}' ;;
+  remote-add) exit 0 ;;
+  install) echo 'Installing com.gitbutler.gitbutler'; exit ${options.installExit ?? 0} ;;
+  run)
+    [ "$2" = --command=but ] && [ "$3" = com.gitbutler.gitbutler ] || exit 9
+    shift 3
+    [ "$1" = --version ] && { cat '${join(fixtures, 'but-0.23.2-version.txt')}'; exit 0; }
+    exit 3 ;;
+  *) exit 2 ;;
+esac
+`
+      )
+      chmodSync(binary, 0o755)
+      return { binary, log }
+    }
+    const locateIn = (root: string, home: string) => async () => {
+      const found = await detectGitButler({
+        platform: 'linux',
+        env: { PATH: '' },
+        home,
+        installRecordPath: installRecordPath(root),
+      })
+      return found.state === 'installed' && found.supported ? found.path : undefined
+    }
 
-    test('no published checksum: refuses before downloading and points to the manual install', async () => {
+    test('adds Flathub for the user, installs com.gitbutler.gitbutler, and detects its but', async () => {
+      const bin = tempDir()
+      const root = join(tempDir(), 'tools', 'gitbutler')
+      const home = tempDir()
+      const { binary, log } = writeFakeFlatpak(bin)
       const seen: string[] = []
-      const commands: string[] = []
+      const phases: string[] = []
       const installer = createGitButlerInstaller({
-        root: tempDir(),
-        fetch: linuxFetch({}, seen),
-        run: async (command) => {
-          commands.push(command)
-          return { exitCode: 0, output: '' }
+        root,
+        fetch: async (url) => {
+          seen.push(url)
+          return new Response('', { status: 500 })
         },
         platform: 'linux',
         arch: 'x64',
-        locate: async () => '/home/x/.local/bin/but',
+        locate: locateIn(root, home),
+        env: { PATH: bin, HOME: home },
       })
-      const failure = installer.install({})
-      await expect(failure).rejects.toMatchObject({ code: 'gitbutler_installer_unverified' })
-      await expect(failure).rejects.toThrow('~/.local/bin')
-      expect(seen).toEqual(['https://app.gitbutler.com/installers/info/linux/x86_64'])
-      expect(commands).toEqual([])
+      expect((await installer.info()).source).toBe('flathub')
+      const path = await installer.install({ onProgress: (p) => phases.push(p.phase) })
+      expect(path).toBe(flatpakButPath(root))
+      // Flatpak downloads and verifies; Adea itself fetches nothing.
+      expect(seen).toEqual([])
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        '--version',
+        'remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo',
+        'install --user --noninteractive --or-update flathub com.gitbutler.gitbutler',
+        'run --command=but com.gitbutler.gitbutler --version',
+      ])
+      expect(readFileSync(path, 'utf8')).toBe(flatpakButLauncher(binary))
+      expect(statSync(path).mode & 0o777).toBe(0o755)
+      expect(JSON.parse(readFileSync(installRecordPath(root), 'utf8'))).toMatchObject({
+        path,
+        source: 'flathub',
+        appId: 'com.gitbutler.gitbutler',
+      })
+      expect(phases.at(-1)).toBe('done')
+      // Detection now reports the launcher as Adea's own install.
+      expect(
+        await detectGitButler({
+          platform: 'linux',
+          env: { PATH: '' },
+          home,
+          installRecordPath: installRecordPath(root),
+        })
+      ).toMatchObject({ state: 'installed', path, version: '0.23.2', channel: 'adea' })
     })
 
-    test('a matching sha256 runs the installer (no codesign) and re-detects ~/.local/bin/but', async () => {
-      const root = tempDir()
-      const calls: { command: string; env: Record<string, string>; timeoutMs: number }[] = []
-      const installer = createGitButlerInstaller({
-        root,
-        fetch: linuxFetch({ sha256: sha.toUpperCase() }),
-        run: async (command, _args, options) => {
-          calls.push({ command, env: options.env, timeoutMs: options.timeoutMs })
-          return { exitCode: 0, output: '' }
-        },
-        platform: 'linux',
-        arch: 'arm64',
-        locate: async () => '/home/x/.local/bin/but',
-        env: { PATH: '/usr/bin', HOME: '/home/x' },
-      })
-      expect(await installer.install({})).toBe('/home/x/.local/bin/but')
-      expect(calls.map((c) => c.command)).toEqual([join(root, 'but-installer')])
-      expect(calls[0]!.env).toEqual({
-        PATH: '/usr/bin',
-        HOME: '/home/x',
-        GITBUTLER_NONINTERACTIVE: '1',
-        GITBUTLER_VERSION: '0.23.2',
-      })
-      expect(calls[0]!.timeoutMs).toBe(300_000)
-    })
-
-    test('a mismatched sha256 never runs the installer', async () => {
+    test('no flatpak: a clear message, and nothing runs or downloads', async () => {
       const commands: string[] = []
+      const seen: string[] = []
       const installer = createGitButlerInstaller({
         root: tempDir(),
-        fetch: linuxFetch({ sha256: '0'.repeat(64) }),
+        fetch: async (url) => {
+          seen.push(url)
+          return new Response('')
+        },
         run: async (command) => {
           commands.push(command)
           return { exitCode: 0, output: '' }
         },
+        exists: () => false,
+        platform: 'linux',
+        arch: 'arm64',
+        locate: async () => undefined,
+        env: { PATH: '/usr/bin:/bin', HOME: '/home/x' },
+      })
+      const failure = installer.install({})
+      await expect(failure).rejects.toMatchObject({ code: 'gitbutler_flatpak_missing' })
+      await expect(failure).rejects.toThrow(FLATPAK_MISSING_MESSAGE)
+      expect(FLATPAK_MISSING_MESSAGE).toContain('flatpak.org/setup')
+      expect(commands).toEqual([])
+      expect(seen).toEqual([])
+    })
+
+    test('a flatpak that does not answer as Flatpak counts as missing', async () => {
+      const bin = tempDir()
+      writeFakeFlatpak(bin, { version: 'something else' })
+      const installer = createGitButlerInstaller({
+        root: tempDir(),
         platform: 'linux',
         arch: 'x64',
         locate: async () => undefined,
+        env: { PATH: bin, HOME: tempDir() },
+        exists: (path) => path === join(bin, 'flatpak'),
       })
       await expect(installer.install({})).rejects.toMatchObject({
-        code: 'gitbutler_installer_unverified',
+        code: 'gitbutler_flatpak_missing',
       })
-      expect(commands).toEqual([])
+    })
+
+    test('a failed flatpak install writes no launcher and no record', async () => {
+      const bin = tempDir()
+      const root = tempDir()
+      writeFakeFlatpak(bin, { installExit: 1 })
+      const installer = createGitButlerInstaller({
+        root,
+        platform: 'linux',
+        arch: 'x64',
+        locate: locateIn(root, tempDir()),
+        env: { PATH: bin, HOME: tempDir() },
+      })
+      await expect(installer.install({})).rejects.toMatchObject({
+        code: 'gitbutler_install_failed',
+      })
+      expect(existsSync(flatpakButPath(root))).toBe(false)
+      expect(existsSync(installRecordPath(root))).toBe(false)
+    })
+
+    test('the launcher only runs the Flathub app’s but, and refuses an unsafe flatpak path', () => {
+      expect(flatpakButLauncher('/usr/bin/flatpak')).toContain(
+        `exec '/usr/bin/flatpak' run --command=but com.gitbutler.gitbutler "$@"`
+      )
+      for (const bad of ['flatpak', "/tmp/it's/flatpak", '/usr/bin/flat\npak'])
+        expect(() => flatpakButLauncher(bad)).toThrow(GitButlerInstallError)
+    })
+
+    test('flatpak is looked for on PATH, then /usr/bin and /usr/local/bin', () => {
+      expect(flatpakCandidates({ PATH: '/a:relative:/b' })).toEqual([
+        '/a/flatpak',
+        '/b/flatpak',
+        '/usr/bin/flatpak',
+        '/usr/local/bin/flatpak',
+      ])
+    })
+
+    test('the consent caption names Flathub on Linux only', async () => {
+      const linux = createGitButlerInstaller({
+        root: tempDir(),
+        platform: 'linux',
+        locate: async () => undefined,
+      })
+      const mac = createGitButlerInstaller({
+        root: tempDir(),
+        platform: 'darwin',
+        locate: async () => undefined,
+      })
+      expect(await linux.info()).toEqual({ version: '0.23.2', downloadMb: 86, source: 'flathub' })
+      expect(await mac.info()).toEqual({ version: '0.23.2', downloadMb: 47, source: 'installer' })
     })
 
     test('a malformed checksum in the info is refused', () => {
