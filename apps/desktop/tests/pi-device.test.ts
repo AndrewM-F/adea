@@ -25,6 +25,7 @@ import {
   piHostEnvironment,
   parsePiHostSpendAlert,
   piHostSecrets,
+  isPiHostWarningLine,
   startPiHost,
   verifyPiHostBundle,
   type PiHostState,
@@ -875,6 +876,60 @@ describe('Pi device host log', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  test('keeps the host stdout warnings in the same log, and nothing else from stdout', async () => {
+    // The 2026-11-27 Mac cert: every lead read returned 503 and the cause line
+    // (`pi_lead.admission.unavailable`, warn level on stdout) was in no log.
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-warn-'))
+    try {
+      const bundle = join(directory, 'pi-host.js')
+      writeFileSync(bundle, 'console.log("pi-host")')
+      const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+      const dataDir = join(directory, 'data')
+      const lines: Array<((line: string) => void) | undefined> = []
+      const host = startPiHost({
+        bundle: { path: bundle, sha256 },
+        dataDir,
+        port: 3212,
+        pairing,
+        identity,
+        spawn: (_argv, _env, _stdin, onLine) => {
+          lines.push(onLine)
+          return { exited: new Promise<number>(() => undefined), kill: () => undefined }
+        },
+        fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
+        setTimer: () => undefined,
+        clearTimer: () => undefined,
+      })
+      await settle()
+      expect(lines).toHaveLength(1)
+      const warning =
+        '{"level":"warn","event":"pi_lead.admission.unavailable","details":{"step":"resolve_intent","reason":"PI_PRODUCTION_PRODUCT_DENIED"}}'
+      lines[0]!('{"level":"info","event":"pi_host.ready"}')
+      lines[0]!(warning)
+      lines[0]!('{"level":50,"msg":"PI_LEAD_TERMINAL_SETTLEMENT_FAILED"}')
+      lines[0]!('plain stdout text')
+      host.stop()
+      const log = readFileSync(piHostLogPath(dataDir), 'utf8')
+      expect(log).toContain(warning)
+      expect(log).toContain('PI_LEAD_TERMINAL_SETTLEMENT_FAILED')
+      expect(log).not.toContain('pi_host.ready')
+      expect(log).not.toContain('plain stdout text')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('reads a warning or error level from a host stdout line, and nothing else', () => {
+    expect(isPiHostWarningLine('{"level":"warn","event":"x"}')).toBe(true)
+    expect(isPiHostWarningLine('{"level":"error"}')).toBe(true)
+    expect(isPiHostWarningLine('{"level":40}')).toBe(true)
+    expect(isPiHostWarningLine('{"level":"info"}')).toBe(false)
+    expect(isPiHostWarningLine('{"level":30}')).toBe(false)
+    expect(isPiHostWarningLine('{"level":"warn"')).toBe(false)
+    expect(isPiHostWarningLine('warn: something')).toBe(false)
+    expect(isPiHostWarningLine('null')).toBe(false)
   })
 
   test('masks key-like runs and bearer values, and leaves codes and paths readable', () => {
