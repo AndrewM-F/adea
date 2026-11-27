@@ -521,8 +521,30 @@ jobs:
   desktop-daily-macos:
     machine: true
     resource_class: adea-ai/macos
+    working_directory: /tmp/adea-mac-source-<< pipeline.id >>
     steps:
-      - checkout
+      - run:
+          name: Fetch the exact public GitLab tag without a checkout key
+          command: |
+            set -euo pipefail
+            [[ "${CIRCLE_TAG:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "${CIRCLE_SHA1:-}" =~ ^[0-9a-f]{40}$ ]]
+            test -z "$(ls -A)"
+            printf '%s\n' 'export ADEA_OWNS_MAC_SOURCE=true' >> "${BASH_ENV:?}"
+            source_git() {
+              env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+                git --no-replace-objects -c credential.helper= -c http.followRedirects=false \
+                -c core.hooksPath=/dev/null "$@"
+            }
+            source_git init -q --template=
+            source_git remote add origin https://gitlab.com/adea-ai/ade/adea.git
+            tag_ref="refs/tags/$CIRCLE_TAG"
+            source_git fetch -q --no-tags --recurse-submodules=no origin \
+              "refs/heads/main:refs/remotes/origin/main" "$tag_ref:$tag_ref"
+            test "$(source_git rev-parse "$tag_ref^{commit}")" = "$CIRCLE_SHA1"
+            source_git merge-base --is-ancestor "$CIRCLE_SHA1" refs/remotes/origin/main
+            source_git checkout -q --detach "$CIRCLE_SHA1"
+            test "$(source_git rev-parse HEAD)" = "$CIRCLE_SHA1"
       - macos-runner-setup:
           cap_minutes: 30
       - macos-release-tools
@@ -539,6 +561,13 @@ jobs:
           paths: [held, evidence]
       - macos-runner-cleanup:
           paths: /tmp/adea-desktop-daily/<< pipeline.id >>
+      - run:
+          name: Remove only the checkout this job created
+          when: always
+          command: |
+            if [ "${ADEA_OWNS_MAC_SOURCE:-}" = true ]; then
+              rm -rf -- /tmp/adea-mac-source-<< pipeline.id >>
+            fi
 
   # Windows x64 daily (adea#290). Unarmed: it stops at once unless adea-desktop-release sets
   # DESKTOP_WINDOWS_DAILY=true, so a tag spends one VM minute here until the Windows build has run
