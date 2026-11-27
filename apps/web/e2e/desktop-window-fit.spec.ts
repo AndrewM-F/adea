@@ -70,7 +70,7 @@ for (const windowSize of MAC_WINDOWS) {
       await expectNoPageOverflow(page)
       await expectReachableByScrolling(
         page,
-        dialog.getByRole('textbox', { name: 'Project directory' })
+        dialog.getByRole('combobox', { name: 'Project directory' })
       )
       await expectReachableByScrolling(page, dialog.getByRole('button', { name: 'Save changes' }))
       await expectReachableByScrolling(page, dialog.getByRole('button', { name: /Delete project/ }))

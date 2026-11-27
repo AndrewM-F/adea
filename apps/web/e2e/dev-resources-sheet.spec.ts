@@ -305,11 +305,11 @@ test.describe('machine-wide janitor', () => {
   test('the host folder picker fills the list when the host has one', async ({ page }) => {
     const plain = await mountResourcesPane(page, '&janitor=fixture')
     await plain.getByRole('tab', { name: 'Junk & leftovers' }).click()
-    await expect(plain.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
+    await expect(plain.getByRole('button', { name: 'Browse for a folder' })).toHaveCount(0)
     await page.reload()
     const region = await mountResourcesPane(page, '&janitor=fixture&pick=1')
     await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
-    await region.getByRole('button', { name: 'Choose folder…' }).click()
+    await region.getByRole('button', { name: 'Browse for a folder' }).click()
     const folders = region.locator('section[aria-label="Folders to search"]')
     await expect(folders.getByText('/Users/fixture/Documents', { exact: true })).toBeVisible()
   })

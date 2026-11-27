@@ -214,8 +214,16 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   }
 
   function labelRequest(terminal: AdeaTerminal, labels: Record<string, string>): void {
-    void core
-      .connection()
+    // The mirror is rebuilt while the host is still synchronizing a new connection, before
+    // `connection()` hands it out: a label written then is skipped (the next observation writes it)
+    // instead of throwing out of the mirror update and failing the whole connection.
+    let connection: ReturnType<CoreHost['connection']>
+    try {
+      connection = core.connection()
+    } catch {
+      return
+    }
+    void connection
       .request('terminal.label', { terminal: terminal.core.address, labels })
       .catch(() => undefined)
   }

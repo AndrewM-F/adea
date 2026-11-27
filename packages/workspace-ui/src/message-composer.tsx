@@ -352,7 +352,11 @@ export function MessageComposer(props: {
   onCleanup(subscribeComposerSendKey(() => setSendKey(composerSendKey())))
 
   return (
-    <section aria-label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}>
+    <section
+      // The composer's width, not the window's, decides when its control pills fold to their icons.
+      class="@container/composer"
+      aria-label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
+    >
       <Show when={sending() ? undefined : (submissionError() ?? props.retainedFailure)}>
         {(message) => <p role="status">{message()}</p>}
       </Show>

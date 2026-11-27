@@ -5,7 +5,7 @@ import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,17 +16,20 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { ChevronDown } from '@lucide/solid'
+import { providerName } from '@adea-ai/types/model-providers'
+import { Bot, ChevronDown, CreditCard, Folder } from '@lucide/solid'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
+import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { rankSelectableModels } from './lead-model-ranking'
 import { projectSelectableModels } from './lead-model-state'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
 import { ModelSetupLine, useModelSetup } from './model-setup'
+import { ProviderMark } from './provider-mark'
 import {
   modelChoiceId,
   NEW_CONVERSATION_DRAFT,
@@ -40,6 +43,14 @@ const DEFAULT_MODEL = 'workspace-default'
 const ANY_PAYER = 'any'
 const NO_PROJECT = ''
 
+/** The lead conversation's marks: the workspace default runs on Pi Durable, so it wears Pi's. */
+const providerIcon = (provider: string) =>
+  provider === 'Automatic' ? (
+    <HarnessMark harnessId="pi" name="Pi Durable" class="size-4" />
+  ) : (
+    <ProviderMark providerId={provider} name={providerName(provider)} class="size-4" />
+  )
+
 export type NewConversationStart = Readonly<{
   agentId: string
   /** The active project the conversation starts in; absent starts it outside any project. */
@@ -48,9 +59,14 @@ export type NewConversationStart = Readonly<{
   submission: ComposerSubmission
 }>
 
-/** One bottom-bar pill: a ghost trigger that opens a short menu above the composer. */
+/**
+ * One bottom-bar pill: the composer control the lead conversation uses, with its icon, opening a
+ * short menu above the composer. In a narrow composer the value truncates, then folds to the icon
+ * (app-ui base.css); the tooltip keeps the full choice.
+ */
 function ComposerPill(props: {
   children: JSX.Element
+  icon: JSX.Element
   label: string
   title: string
   value: string
@@ -58,14 +74,16 @@ function ComposerPill(props: {
   return (
     <DropdownMenu placement="top-start" gutter={6}>
       <DropdownMenuTrigger
-        as={Button}
-        variant="ghost"
-        size="sm"
-        title={props.title}
+        as={PromptInputControl}
+        class="shrink"
+        title={`${props.title}: ${props.value}`}
         aria-label={`${props.label}: ${props.value}`}
         data-new-conversation-pill={props.label}
       >
-        <span class="max-w-40 truncate">{props.value}</span>
+        {props.icon}
+        <span data-control-label="" class="max-w-40">
+          {props.value}
+        </span>
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow class="w-72 max-w-full">
@@ -210,6 +228,7 @@ export function NewConversationSurface(props: {
               <ComposerPill
                 label="Talking to"
                 title="Who you’re talking to"
+                icon={<Bot aria-hidden="true" />}
                 value={agent()?.name ?? 'No Agent'}
               >
                 <DropdownMenuGroup>
@@ -238,6 +257,7 @@ export function NewConversationSurface(props: {
               <Show when={isLead()}>
                 <ModelSelector
                   label="Lead model"
+                  providerIcon={providerIcon}
                   models={modelOptions()}
                   value={leadChoice()}
                   footer={setupFooter()}
@@ -248,6 +268,7 @@ export function NewConversationSurface(props: {
                 <ComposerPill
                   label="Project"
                   title="Project"
+                  icon={<Folder aria-hidden="true" />}
                   value={project()?.name ?? 'No project'}
                 >
                   <DropdownMenuGroup>
@@ -269,6 +290,7 @@ export function NewConversationSurface(props: {
                 <ComposerPill
                   label="Who pays"
                   title="Who pays"
+                  icon={<CreditCard aria-hidden="true" />}
                   value={payerLabel(payer()?.fundingSource)}
                 >
                   <DropdownMenuGroup>

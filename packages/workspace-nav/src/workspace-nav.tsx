@@ -118,6 +118,11 @@ export type WorkspaceNavProps = {
   projectsOnly?: boolean
   selectedProjectId?: string | null
   onSelectProject?: (project: NavProject) => void
+  /**
+   * A project row was clicked (or activated from the keyboard), whatever it then does: expand,
+   * collapse or select. Dev points its Files section at the project's folder.
+   */
+  onProjectActivate?: (project: NavProject) => void
 }
 
 /**
@@ -274,6 +279,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             projectsOnly={props.projectsOnly}
             selectedProjectId={props.selectedProjectId}
             onSelectProject={props.onSelectProject}
+            onProjectActivate={props.onProjectActivate}
             onSelectLeaf={props.onSelectLeaf}
             onCreateLeaf={props.onCreateLeaf}
             onProjectMenuAction={props.onProjectMenuAction}

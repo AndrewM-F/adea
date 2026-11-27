@@ -1130,7 +1130,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await page.keyboard.press('ArrowDown')
   await expect.poll(filesHeight).toBeLessThan(filesBeforeKeyboard)
   await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('adea.dev-sidebar.split.v2')))
+    .poll(() => page.evaluate(() => localStorage.getItem('adea.dev-sidebar.split.v3')))
     .not.toBeNull()
 
   await dragAt(rightSeparator, 'top', -64)

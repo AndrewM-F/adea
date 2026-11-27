@@ -130,12 +130,22 @@ test('Local folder browses from home, Tab completes, and Enter adds the folder n
   await expect(page.getByTestId('announcement')).toHaveText('Added adea.')
 })
 
-test('clicking a folder opens it, and the Add button adds the folder being browsed', async ({
+// Feedback (Nov 27): picking a folder adds it and closes the picker; opening one to look inside
+// is the row's chevron (or Tab).
+test('clicking a listed folder adds it and closes the picker', async ({ page }) => {
+  await openNewProject(page)
+  await search(page).fill('~/Developer/')
+  await option(page, 'cortana').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByTestId('created-names')).toHaveText('["cortana"]')
+})
+
+test("a folder's chevron opens it, and the Add button adds the folder being browsed", async ({
   page,
 }) => {
   await openNewProject(page)
   await search(page).fill('~/Developer/')
-  await option(page, 'cortana').click()
+  await page.getByRole('button', { name: 'Open cortana' }).click()
   await expect(search(page)).toHaveValue('~/Developer/cortana/')
   await page.getByRole('button', { name: /^Add \(/ }).click()
   await expect(page.getByTestId('created-names')).toHaveText('["cortana"]')

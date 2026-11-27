@@ -173,6 +173,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     return { request, consumer }
   }
   const decisionReady = () => decisionContext() !== undefined
+  // The selector's options, built once per change: ModelSelector finds the selected option in one
+  // read and groups the list in another, so a fresh array per read loses the selected model's tab
+  // and the mark its trigger draws.
+  const modelSelectorOptions = createMemo(() =>
+    composerModelSelectorOptions(props.customization?.modelOptions ?? [])
+  )
+  const harnessModelSelectorOptions = createMemo(() =>
+    composerHarnessModelSelectorOptions(props.customization?.harnessModels ?? [])
+  )
   const currentDecisionIdentity = () => {
     const consumer = props.decisionConsumer
     return [
@@ -508,7 +517,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   })
   return (
     <section
-      class="border-t border-border bg-background px-4 py-3"
+      class="@container/composer border-t border-border bg-background px-4 py-3"
       aria-label="Chat composer"
       data-chat-composer=""
       data-insert-text=""
@@ -567,7 +576,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                       />
                       <ModelSelector
                         label="Model"
-                        models={composerModelSelectorOptions(customization().modelOptions)}
+                        providerIcon={() => <Sparkles class="size-4" aria-hidden="true" />}
+                        models={modelSelectorOptions()}
                         value={composerModelSelectorValue(customization().modelId)}
                         // Always searchable: the list is the host's, and its length is not ours to assume.
                         searchThreshold={0}
@@ -599,9 +609,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                         <Sparkles class="size-4" aria-hidden="true" />
                       )
                     }}
-                    models={composerHarnessModelSelectorOptions(
-                      customization().harnessModels ?? []
-                    )}
+                    models={harnessModelSelectorOptions()}
                     value={composerHarnessModelId(
                       customization().harnessId,
                       customization().modelId

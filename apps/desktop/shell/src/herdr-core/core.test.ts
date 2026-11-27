@@ -14,7 +14,13 @@ import { dirname, join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
 import { coreTarget, stageHerdrCore } from '../../../scripts/herdr-core.mjs'
-import { CoreError, connectCore, isOlderCore, type CoreTransport } from './connection'
+import {
+  CoreError,
+  connectCore,
+  isOlderCore,
+  type CoreConnection,
+  type CoreTransport,
+} from './connection'
 import { createFrameDecoder, encodeFrame, FRAME_KIND } from './frames'
 import { createCoreHost, type CoreHost } from './host'
 import { applyEvent, mirrorFromSnapshot } from './mirror'
@@ -348,6 +354,59 @@ describe('a core left behind by an in-place update', () => {
     expect((error as CoreError).kind).toBe('incompatible')
     expect(host.state()).toMatchObject({ status: 'unavailable', kind: 'incompatible' })
     expect(opens).toBe(3)
+  })
+
+  test('a connection whose subscribe fails is closed before the host dials again', async () => {
+    let opens = 0
+    let closes = 0
+    const host = createCoreHost({
+      open: async () => {
+        opens += 1
+        if (opens > 2) throw new CoreError('incompatible', 'stop dialing')
+        return {
+          subscribe: async () => {
+            throw new CoreError('timeout', 'Herdr Core did not answer events.subscribe')
+          },
+          close: () => {
+            closes += 1
+          },
+        } as unknown as CoreConnection
+      },
+      backoffMs: () => 1,
+    })
+    await host.ready.catch(() => undefined)
+    expect(opens).toBe(3)
+    // One `herdr-core connect` helper per failed dial would otherwise stay alive forever.
+    expect(closes).toBe(2)
+  })
+
+  test('a terminal listener that throws while the first snapshot lands does not fail the dial', async () => {
+    let opens = 0
+    const host = createCoreHost({
+      open: async () => {
+        opens += 1
+        return {
+          hello: { version: pin.version, core: { id: 'core' } },
+          subscribe: async () => ({
+            seq: 1,
+            terminals: [{ address: 't1', state: 'live', pid: 7 }],
+          }),
+          onClose: () => undefined,
+          close: () => undefined,
+          isClosed: () => false,
+        } as unknown as CoreConnection
+      },
+      backoffMs: () => 1,
+    })
+    // What core-terminals.ts did: write a label through `connection()` while the mirror is built,
+    // before the host hands the connection out, so the dial failed and was retried forever.
+    host.onTerminals(() => {
+      host.connection()
+    })
+    await host.ready
+    expect(opens).toBe(1)
+    expect(host.state()).toMatchObject({ status: 'ready' })
+    host.close()
   })
 })
 

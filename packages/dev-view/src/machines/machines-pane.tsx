@@ -32,6 +32,9 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { PathPicker } from '../path-picker/path-picker'
+import type { PathBrowse } from '../path-picker/path-browser'
+
 import {
   isPairInvite,
   machineNameFor,
@@ -121,6 +124,29 @@ function TextField(props: {
         maxlength={props.maxLength}
         pattern={props.pattern}
         inputmode={props.inputMode}
+      />
+    </span>
+  )
+}
+
+/**
+ * The SSH key on this device: the shared path field in file mode, so typing `/` or `~/` walks the
+ * folders to the key. The form reads it by name like the other fields.
+ */
+function KeyFileField(props: { browse?: PathBrowse }) {
+  const id = createUniqueId()
+  const [value, setValue] = createSignal('')
+  return (
+    <span class="flex flex-col gap-1">
+      <Label for={id}>Key file</Label>
+      <PathPicker
+        id={id}
+        name="identityFile"
+        mode="file"
+        placeholder="/path/to/key"
+        value={value()}
+        onValueChange={setValue}
+        {...(props.browse ? { browse: props.browse } : {})}
       />
     </span>
   )
@@ -216,6 +242,8 @@ export function MachinesPane(props: {
   prompts?: readonly AskpassPrompt[]
   /** Answers one, or cancels it with `undefined`. */
   onAnswerPrompt?: (id: string, secret: string | undefined) => void
+  /** Lists folders on this device for the Key file field's typeahead. */
+  browse?: PathBrowse
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [adding, setAdding] = createSignal(false)
@@ -405,7 +433,7 @@ export function MachinesPane(props: {
                 <Show when={!pairing()}>
                   <TextField name="user" label="User" maxLength={32} />
                   <TextField name="port" label="Port" inputMode="numeric" placeholder="22" />
-                  <TextField name="identityFile" label="Key file" placeholder="/path/to/key" />
+                  <KeyFileField {...(props.browse ? { browse: props.browse } : {})} />
                 </Show>
               </span>
             </CollapsibleContent>

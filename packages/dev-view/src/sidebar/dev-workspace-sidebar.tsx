@@ -72,6 +72,7 @@ import {
   isSessionLeafId,
   leafIdForSession,
   machineProjectId,
+  sessionFallsBackToCheckout,
   sessionForLeaf,
   visibleDiffWorktreeIds,
   type DevNavBinding,
@@ -282,6 +283,12 @@ export type DevWorkspaceSidebarProps = Readonly<{
   registerSessionTabs?: (api: DevSessionTabsApi) => void
   /** The selected project's main checkout, which Files shows while no session is selected. */
   onProjectCheckoutChange?: (worktreeId: string | undefined) => void
+  /**
+   * The checkout of a project row the person just clicked: a project is a folder, so Files shows
+   * it at once, over the session's worktree, until a session or folder is opened. Undefined while
+   * no project row is being browsed.
+   */
+  onBrowseCheckoutChange?: (worktreeId: string | undefined) => void
 }>
 
 /** The session tabs' keyboard moves; each returns false when there was nowhere to go. */
@@ -332,8 +339,6 @@ type DialogState =
       projectId: string
       name: string
       path?: string
-      /** Open straight on the device's folders (New session on a project with no code). */
-      browse?: boolean
     }>
   | Readonly<{ kind: 'new-project' }>
 
@@ -1073,8 +1078,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const createLeaf = (project: NavProject, afterReload = false) => {
     const next = newWorktreeFor(project)
     if (!next) {
-      // Before the register is read no project has its repository yet: read it, then decide.
-      if (production() && props.bindingsLoaded === false && !afterReload) {
+      // Before the register is read (or just after a project was added, before the read that
+      // lists its folder comes back) the project looks like one without code: read it, then decide.
+      if (production() && !afterReload) {
         props.announce(`Loading ${project.name}…`)
         const retry = () => {
           const current = activeProjects().find((candidate) => candidate.id === project.id)
@@ -1083,15 +1089,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         void Promise.resolve(props.onBindingsChanged()).then(retry, retry)
         return
       }
-      // A session runs in a checkout, so a project needs a repository first: pick its folder.
-      if (production())
-        setDialog({
-          kind: 'add-repository',
-          projectId: project.id,
-          name: project.name,
-          browse: true,
-        })
-      else fail(`${project.name} has no local repository on this device.`)
+      // A session is always in its project's folder, so New session never asks for one. A project
+      // with no folder on this device gets it from Project settings.
+      fail(
+        production()
+          ? `${project.name} has no folder on this device yet. Choose one in Project settings.`
+          : `${project.name} has no local repository on this device.`
+      )
       return
     }
     if ('error' in next) {
@@ -1119,13 +1123,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
     props.announce(`Starting a session in ${state.project.name}…`)
     void (async () => {
-      let problem = await submitNewWorktree(state, branchName)
-      // The first worktree needs the folder Adea keeps worktrees in: ask for it once, then go on.
-      if (problem && worktreeNeedsRoot()) {
+      const problem = await createWorktreeSession(state, branchName)
+      if (!problem) return
+      // New session never asks for a folder. A worktree that needs one (no authorized folder above
+      // the repository) or that the project cannot have (a plain folder) is skipped: the session
+      // starts in the project's own checkout, as it does with worktrees off.
+      if (sessionFallsBackToCheckout(problem.code) && primaryCheckout(state.project.id)) {
         setWorktreeNeedsRoot(false)
-        problem = await authorizeWorktreeRoot(state, branchName)
+        startSessionInCheckout(state.project)
+        return
       }
-      if (problem) fail(`A session could not start in ${state.project.name}: ${problem}`)
+      fail(`A session could not start in ${state.project.name}: ${problem.message}`)
     })()
   }
 
@@ -1326,6 +1334,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const selectLeaf = (leaf: NavLeaf, project: NavProject, closeSheet: () => void) => {
+    setBrowsedProjectId(undefined)
     // A folder on a machine opens its own terminals; it has no session and no worktree record.
     const location = source().locationTargets.get(leaf.id)
     if (location) {
@@ -1376,9 +1385,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     state: Extract<DialogState, { kind: 'new-worktree' }>,
     branchName: string,
     startSession = true
-  ): Promise<string | undefined> => {
+  ): Promise<string | undefined> =>
+    (await createWorktreeSession(state, branchName, startSession))?.message
+
+  /** Creates the worktree (and, by default, its session); what went wrong, with its code. */
+  const createWorktreeSession = async (
+    state: Extract<DialogState, { kind: 'new-worktree' }>,
+    branchName: string,
+    startSession = true
+  ): Promise<Readonly<{ message: string; code?: string }> | undefined> => {
     const scope = props.scope
-    if (!scope) return 'Dev Runtime is unavailable.'
+    if (!scope) return { message: 'Dev Runtime is unavailable.' }
     const actions = await loadActions()
     const result = await actions.createWorktree(props.runtime, scope, {
       projectId: state.project.id,
@@ -1389,9 +1406,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!result.ok) {
       if (result.code === 'unauthorized_root' && props.pickFolder) {
         setWorktreeNeedsRoot(true)
-        return 'Choose the folder ADEA keeps worktrees in.'
+        return { message: 'Choose the folder ADEA keeps worktrees in.', code: result.code }
       }
-      return result.message
+      return { message: result.message, ...(result.code ? { code: result.code } : {}) }
     }
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
     await afterWorktreeChange()
@@ -1496,8 +1513,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const firstSessionsStarting = new Set<string>()
   /**
    * After a project becomes selected with no live session, start one the way New session does:
-   * its terminal opens into the default harness. A project without code is only selected (its New
-   * session asks for a folder), and a project whose start is in flight is left to finish.
+   * its terminal opens into the default harness. A project without code on this device is only
+   * selected, and a project whose start is in flight is left to finish.
    */
   const startFirstSessionIfEmpty = (project: NavProject) => {
     if (!production() || firstSessionsStarting.has(project.id)) return
@@ -1638,6 +1655,26 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       },
     })
   )
+  // A clicked project row points Files at the project's folder straight away, whether the click
+  // expanded, collapsed or selected it. Opening a session (or any selection change) ends that.
+  const [browsedProjectId, setBrowsedProjectId] = createSignal<string>()
+  createEffect(
+    () => [props.selectedProjectId, props.selectedSessionId, props.selectedLocationId] as const,
+    () => setBrowsedProjectId(undefined),
+    { defer: true }
+  )
+  createEffect(
+    () => {
+      const projectId = browsedProjectId()
+      return {
+        notify: props.onBrowseCheckoutChange,
+        checkoutId: projectId ? primaryCheckout(projectId)?.id : undefined,
+      }
+    },
+    ({ notify, checkoutId }) => {
+      notify?.(checkoutId)
+    }
+  )
   // Files and Source control show the selected project's main checkout until a session is open.
   createEffect(
     () => ({
@@ -1690,6 +1727,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     projectsOnly={horizontal()}
                     selectedProjectId={props.selectedProjectId || null}
                     onSelectProject={(project) => selectProject(project, closeSheet)}
+                    onProjectActivate={(project) => setBrowsedProjectId(project.id)}
                     onCreateProject={props.fixture ? undefined : () => openNewProject()}
                     createDisabled={!production()}
                     createDisabledReason="Start the runtime to add projects."
@@ -1985,8 +2023,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   : props.host?.onCreateProject
                     ? { onCreateProject: props.host.onCreateProject }
                     : {})}
-                {...(state.kind === 'add-repository' && (state.path || state.browse)
-                  ? { initialQuery: state.path || '~/' }
+                {...(state.kind === 'add-repository' && state.path
+                  ? { initialQuery: state.path }
                   : {})}
                 onImported={(projectId) => void onRepositoryImported(projectId)}
                 onCreated={() => void props.onBindingsChanged()}

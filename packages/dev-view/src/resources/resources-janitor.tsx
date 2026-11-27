@@ -19,7 +19,7 @@ import type {
   JanitorPlan,
   JanitorScanReport,
 } from '@adea-ai/types/dev-runtime'
-import { FolderPlus, Trash2, X } from '@lucide/solid'
+import { Trash2, X } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import {
   AlertDialog,
@@ -36,10 +36,11 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField } from '@adea-ai/ui/components/ui/field'
-import { Input } from '@adea-ai/ui/components/ui/input'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
+import { PathPicker } from '../path-picker/path-picker'
+import type { PathBrowse } from '../path-picker/path-browser'
 import { commandError } from './resources-stop-dialog'
 import { sectionExpanded, toggleSection } from './resources-preview'
 import { formatAge, formatSize, listPreview } from './resources-view-model'
@@ -213,26 +214,15 @@ export function JanitorTab(props: {
   onChangeFolders(folders: readonly string[]): void
   /** The host's native folder picker (desktop); typing a path always works. */
   pickFolder?: () => Promise<string | null | undefined>
+  /** Lists folders for the path field's typeahead (`dev.project.browse`). */
+  browse?: PathBrowse
 }) {
   const [typedFolder, setTypedFolder] = createSignal('')
-  const [picking, setPicking] = createSignal(false)
   function addFolder(path: string): void {
     const next = janitorFolderDraft(props.searchFolders, path)
     if (next === undefined) return
     props.onChangeFolders(next)
     setTypedFolder('')
-  }
-  async function choose(): Promise<void> {
-    if (picking() || !props.pickFolder) return
-    setPicking(true)
-    try {
-      const picked = await props.pickFolder()
-      if (typeof picked === 'string' && picked.length > 0) addFolder(picked)
-    } catch {
-      // A failed pick leaves the typed path as the fallback.
-    } finally {
-      setPicking(false)
-    }
   }
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set())
   const [plan, setPlan] = createSignal<JanitorPlan>()
@@ -460,14 +450,17 @@ export function JanitorTab(props: {
             hint="An absolute path, or one starting with ~/"
             controlId="dev-resources-janitor-folder"
           >
-            <Input
+            {/* The shared path field: folder typeahead, and Browse for the native panel. A
+                picked or entered folder is added at once. */}
+            <PathPicker
               id="dev-resources-janitor-folder"
+              size="sm"
               value={typedFolder()}
               disabled={!props.canEditFolders || busy()}
-              onInput={(event) => setTypedFolder(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') addFolder(typedFolder())
-              }}
+              onValueChange={setTypedFolder}
+              onCommit={addFolder}
+              {...(props.browse ? { browse: props.browse } : {})}
+              {...(props.pickFolder ? { pick: props.pickFolder } : {})}
             />
           </FormField>
           <Button
@@ -479,18 +472,6 @@ export function JanitorTab(props: {
           >
             Add
           </Button>
-          <Show when={props.pickFolder}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!props.canEditFolders || busy() || picking()}
-              onClick={() => void choose()}
-            >
-              <FolderPlus aria-hidden="true" />
-              Choose folder…
-            </Button>
-          </Show>
         </div>
       </section>
 

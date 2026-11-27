@@ -31,6 +31,10 @@ export type ComposerPillProps = Readonly<{
  * location): T3's ComposerControl pill over a radio menu, in place of a
  * labelled native select. The accessible name is "Label: Value", so the
  * choice is announced without a visible label beside it.
+ *
+ * In a narrow composer the value truncates, and below the composer's
+ * container breakpoint a pill with an icon shows only the icon (app-ui
+ * base.css); its tooltip still names the choice in full.
  */
 export function ComposerPill(props: ComposerPillProps): JSX.Element {
   const current = () =>
@@ -49,8 +53,10 @@ export function ComposerPill(props: ComposerPillProps): JSX.Element {
       fallback={
         <PromptInputControl
           type="button"
+          class="shrink"
           aria-disabled="true"
           aria-label={`${props.label}: ${current()}`}
+          title={`${props.label}: ${current()}`}
         >
           {content()}
         </PromptInputControl>
@@ -58,7 +64,12 @@ export function ComposerPill(props: ComposerPillProps): JSX.Element {
     >
       {(onChange) => (
         <DropdownMenu placement="top-start" gutter={6}>
-          <DropdownMenuTrigger as={PromptInputControl} aria-label={`${props.label}: ${current()}`}>
+          <DropdownMenuTrigger
+            as={PromptInputControl}
+            class="shrink"
+            aria-label={`${props.label}: ${current()}`}
+            title={`${props.label}: ${current()}`}
+          >
             {content()}
             <ChevronDown aria-hidden="true" />
           </DropdownMenuTrigger>

@@ -1556,6 +1556,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
 
+  // Focus mode hides the sidebar but leaves the shared open state as it was, so the frame's
+  // sidebar toggle (and its chord) flipped a value nothing showed: the sidebar never opened. A
+  // toggle while focus mode hides it leaves focus mode and shows the sidebar.
+  createEffect(
+    () => compactSidebarOpen(),
+    () => {
+      if (!untrack(focusMode)) return
+      workspaceStore.getState().setDevFocusMode(false)
+      workspaceStore.getState().setMobileSidebarOpen(true)
+      schedulePreferences(undefined, false)
+      setAnnouncement('Focus mode disabled')
+    },
+    { defer: true }
+  )
+
   onSettled(() => {
     const controller = createDevKeyboardController({
       target: window,
@@ -1694,9 +1709,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const [sessionTabsMount, setSessionTabsMount] = createCurrentSignal<HTMLElement>()
   /** The selected project's main checkout, which Files shows while no session is selected. */
   const [projectCheckoutId, setProjectCheckoutId] = createCurrentSignal<string>()
-  /** The worktree Files and Source control show: the session's, else the project's checkout. */
+  /** A project row just clicked: Files shows that project's checkout until a session is opened. */
+  const [browseCheckoutId, setBrowseCheckoutId] = createCurrentSignal<string>()
+  /**
+   * The worktree Files and Source control show: a clicked project's checkout, else the session's,
+   * else the selected project's checkout.
+   */
   const filesWorktreeId = () =>
-    selectedSessionWorktreeId() ?? (selectedSession() ? undefined : projectCheckoutId())
+    browseCheckoutId() ??
+    selectedSessionWorktreeId() ??
+    (selectedSession() ? undefined : projectCheckoutId())
 
   // No project or session to run in: the center is the one standard placeholder,
   // not a terminal pane with chrome around an empty state. A runtime that is
@@ -2250,12 +2272,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 panes={panesOfSide('left')}
                 visiblePane={filesPane()}
                 runtime={props.runtime}
-                runtimeSessionId={selectedSession() || undefined}
+                runtimeSessionId={browseCheckoutId() ? undefined : selectedSession() || undefined}
                 sessionWorktreeId={filesWorktreeId()}
-                location={selectedLocation()}
+                location={browseCheckoutId() ? undefined : selectedLocation()}
                 scope={activeScope()}
                 openPath={openEditorPathFor(filesWorktreeId())}
-                followFolder={focusedTerminalFolder()}
+                followFolder={browseCheckoutId() ? undefined : focusedTerminalFolder()}
                 externalOpen={props.externalOpen}
                 capabilityOf={capabilityOf}
                 onShow={(pane) => {
@@ -2292,6 +2314,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             sessionTabs = api
           }}
           onProjectCheckoutChange={setProjectCheckoutId}
+          onBrowseCheckoutChange={setBrowseCheckoutId}
         />
 
         <div class="dev-center-column">

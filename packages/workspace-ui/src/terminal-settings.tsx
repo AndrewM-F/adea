@@ -16,6 +16,8 @@ import type { ShellProfile } from '@adea-ai/types/dev-runtime'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   LayoutPanelTop,
   MoveVertical,
@@ -24,7 +26,7 @@ import {
   SquareTerminal,
   TextCursor,
 } from '@lucide/solid'
-import { createSignal, onSettled, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show } from 'solid-js'
 
 import { TerminalToolbarChips } from './terminal-toolbar-chips'
 
@@ -40,6 +42,21 @@ const CURSOR_OPTIONS = [
   { value: 'block', label: 'Block' },
   { value: 'underline', label: 'Underline' },
 ] as const satisfies ReadonlyArray<{ value: TerminalCursorStyle; label: string }>
+
+/** A cursor style drawn as the terminal draws it, inside a one-character cell. */
+function CursorGlyph(props: { shape: TerminalCursorStyle }) {
+  return (
+    <span aria-hidden="true" class="relative block h-3.5 w-2">
+      <span
+        class={cn('absolute bg-current', {
+          'inset-y-0 start-0 w-0.5': props.shape === 'bar',
+          'inset-0': props.shape === 'block',
+          'inset-x-0 bottom-0 h-0.5': props.shape === 'underline',
+        })}
+      />
+    </span>
+  )
+}
 
 const DENSITY_OPTIONS = [
   { value: 'comfortable', label: 'Dividers' },
@@ -129,18 +146,36 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           }}
         />
       </AppearanceSettingsRow>
-      <AppearanceSettingsRow title="Cursor" icon={<TextCursor />}>
-        {/* One line: the style buttons and Blink stay together, compact, at any panel width. */}
-        <div class="flex flex-nowrap items-center gap-2">
-          <ChoiceGroup
+      <AppearanceSettingsRow title="Cursor" icon={<TextCursor />} compact>
+        {/* One line beside the title: the style as three glyph buttons, then Blink. It wraps
+            under the title only when the panel is too narrow for both. */}
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <ToggleGroup
+            attached
             aria-label="Cursor style"
-            size="xs"
             value={appearance().cursorStyle}
-            options={CURSOR_OPTIONS}
-            onChange={(cursorStyle) =>
-              updateToolbarPreferences((saved) => setTerminalAppearance(saved, { cursorStyle }))
-            }
-          />
+            onChange={(value: string | null) => {
+              const option = CURSOR_OPTIONS.find((candidate) => candidate.value === value)
+              if (option && option.value !== appearance().cursorStyle)
+                updateToolbarPreferences((saved) =>
+                  setTerminalAppearance(saved, { cursorStyle: option.value })
+                )
+            }}
+          >
+            <For each={CURSOR_OPTIONS}>
+              {(option) => (
+                <ToggleGroupItem
+                  value={option.value}
+                  variant="outline"
+                  size="icon-xs"
+                  aria-label={option.label}
+                  title={option.label}
+                >
+                  <CursorGlyph shape={option.value} />
+                </ToggleGroupItem>
+              )}
+            </For>
+          </ToggleGroup>
           <Switch
             checked={appearance().cursorBlink}
             onChange={(checked: boolean) =>

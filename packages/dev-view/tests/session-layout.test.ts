@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { DEV_SESSION_LAYOUT_STORAGE_KEY, readDevSessionLayout } from '../src/layout/session-layout'
-import { clampSidebarSplit, readSidebarSplit } from '../src/sidebar/sidebar-split'
+import {
+  SIDEBAR_PROJECTS_PADDING_PX,
+  autoSidebarSplit,
+  clampSidebarSplit,
+  readSidebarSplit,
+} from '../src/sidebar/sidebar-split'
 
 function memoryStorage(entries: Record<string, string> = {}) {
   const map = new Map(Object.entries(entries))
@@ -33,10 +38,23 @@ test('the old Tabs switch, when on, carries over once as the horizontal layout',
   expect(storage.map.has('adea.dev-tabs.enabled.v1')).toBe(false)
 })
 
-test('the sidebar split starts at half and stays between 15% and 85%', () => {
-  expect(readSidebarSplit(memoryStorage())).toBe(0.5)
-  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v2': '0.3' }))).toBe(0.3)
-  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v2': 'nope' }))).toBe(0.5)
+test('a kept sidebar split stays between 15% and 85%; none kept fits the projects', () => {
+  expect(readSidebarSplit(memoryStorage())).toBeUndefined()
+  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v3': '0.3' }))).toBe(0.3)
+  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v3': 'nope' }))).toBeUndefined()
   expect(clampSidebarSplit(0.02)).toBe(0.15)
   expect(clampSidebarSplit(0.99)).toBe(0.85)
+})
+
+test('the projects take the height their rows need, with room below, up to half', () => {
+  // Three rows (3 x 36px) in an 800px sidebar: the rows and their 24px of padding.
+  expect(autoSidebarSplit(108, 800)).toBeCloseTo((108 + SIDEBAR_PROJECTS_PADDING_PX) / 800)
+  // Never smaller than the divider allows.
+  expect(autoSidebarSplit(10, 800)).toBe(0.15)
+  // More projects than half the sidebar holds: an even split, and Projects scrolls.
+  expect(autoSidebarSplit(900, 800)).toBe(0.5)
+  expect(autoSidebarSplit(390, 800)).toBe(0.5)
+  // Not measured yet: an even split.
+  expect(autoSidebarSplit(108, 0)).toBe(0.5)
+  expect(autoSidebarSplit(0, 800)).toBe(0.5)
 })

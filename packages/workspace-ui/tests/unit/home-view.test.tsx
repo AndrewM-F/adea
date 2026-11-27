@@ -8,6 +8,14 @@ const { HomeView } = await import('../../src/home-view')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')
 const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, homeColumns, readHomeSettings } =
   await import('../../src/home-settings')
+type HomeSettingsV1 = import('../../src/home-settings').HomeSettingsV1
+
+/** Settings with the default scene picked, for the tests that work in the Image tab. */
+const sceneSettings: HomeSettingsV1 = {
+  ...defaultHomeSettings,
+  background: 'catalog',
+  backgroundChosen: true,
+}
 
 let dispose: (() => void) | undefined
 beforeEach(() => {
@@ -34,10 +42,10 @@ const button = (name: string) =>
       candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name
   )
 
-test('Home draws the scene, greeting and empty widget states', async () => {
+test('Home starts on the theme color, with the greeting and empty widget states', async () => {
   dispose = render(() => <HomeView userName="Andrew" />, document.body)
   await settle()
-  expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
+  expect(document.querySelector('img')).toBeNull()
   expect(text()).toContain(', Andrew')
   expect(text()).toContain('All clear')
   expect(text()).toContain('Nothing running')
@@ -132,6 +140,13 @@ test('Alt+Arrow on a card moves it and Home keeps the layout', async () => {
   ])
 })
 
+test('a picked scene draws behind Home', async () => {
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
+  dispose = render(() => <HomeView />, document.body)
+  await settle()
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
+})
+
 test('a plain color background shows no scene image', async () => {
   localStorage.setItem(
     HOME_SETTINGS_STORAGE_KEY,
@@ -170,8 +185,9 @@ test('Customize offers Image and Color, with Rotate and Upload as cards in the i
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
   const { createSignal } = await import('solid-js')
   const changes: string[] = []
+  const chosen: boolean[] = []
   dispose = render(() => {
-    const [settings, setSettings] = createSignal(defaultHomeSettings)
+    const [settings, setSettings] = createSignal<HomeSettingsV1>(sceneSettings)
     return (
       <HomeCustomizeSheet
         open
@@ -180,6 +196,7 @@ test('Customize offers Image and Color, with Rotate and Upload as cards in the i
         theme="dark"
         onChange={(next) => {
           changes.push(next.background)
+          chosen.push(next.backgroundChosen)
           setSettings(next)
         }}
         hasUpload={false}
@@ -200,6 +217,7 @@ test('Customize offers Image and Color, with Rotate and Upload as cards in the i
   button('Rotate')!.click()
   await settle()
   expect(changes.at(-1)).toBe('rotate')
+  expect(chosen.at(-1)).toBe(true)
   expect(document.querySelector('[aria-label="Change"]')).not.toBeNull()
   button('Rainy studio')!.click()
   await settle()
@@ -243,13 +261,13 @@ test('the Color tab is the Appearance accent control: theme grounds, then Custom
 
 test('an uploaded image is a card in the image row, and Upload replaces it', async () => {
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
-  let latest = defaultHomeSettings
+  let latest: HomeSettingsV1 = sceneSettings
   dispose = render(
     () => (
       <HomeCustomizeSheet
         open
         onOpenChange={() => {}}
-        settings={defaultHomeSettings}
+        settings={sceneSettings}
         theme="dark"
         onChange={(next) => (latest = next)}
         hasUpload
@@ -269,13 +287,13 @@ test('an uploaded image is a card in the image row, and Upload replaces it', asy
 
 test('Customize offers the light scenes in light theme and keeps the dark pick', async () => {
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
-  let latest = defaultHomeSettings
+  let latest: HomeSettingsV1 = sceneSettings
   dispose = render(
     () => (
       <HomeCustomizeSheet
         open
         onOpenChange={() => {}}
-        settings={defaultHomeSettings}
+        settings={sceneSettings}
         theme="light"
         onChange={(next) => (latest = next)}
         hasUpload={false}
