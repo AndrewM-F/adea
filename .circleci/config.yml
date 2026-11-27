@@ -182,6 +182,163 @@ commands:
               sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
             fi
 
+  # The self-hosted Apple silicon runner (adea-ai/macos) is a persistent, shared developer Mac, not
+  # a disposable VM. Jobs there install nothing globally (no sudo, no Homebrew, no xcode-select),
+  # keep their tools in per-user caches under ~/.cache, write scratch only under
+  # $TMPDIR/circleci-<job> (removed again by macos-runner-cleanup), never touch the installed apps
+  # or ~/Library app data, and build with the Xcode the host has selected.
+  macos-runner-setup:
+    description: Pin gitlab.com's host key, make a per-job scratch dir, put the pinned Node and bun on PATH
+    parameters:
+      node:
+        type: string
+        default: ''
+        description: Exact Node version; '' reads .mise.toml, and no pin there installs no Node
+      bun:
+        type: string
+        default: ''
+        description: Exact bun version; '' reads .mise.toml, and no pin there installs no bun
+      tools:
+        type: boolean
+        default: true
+        description: false installs no Node or bun (a job that brings its own)
+      stale:
+        type: string
+        default: ''
+        description: Fixed paths an earlier run of this job may have left behind, removed first
+      cap_minutes:
+        type: integer
+        default: 0
+        description: Stop the job's steps after this many minutes (0 for no cap)
+    steps:
+      - run:
+          name: Prepare the shared Mac runner
+          command: |
+            set -euo pipefail
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            grep -q '^gitlab.com ssh-ed25519' ~/.ssh/known_hosts 2>/dev/null || \
+              echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts
+            echo 'export GIT_SSH_COMMAND="ssh -o BatchMode=yes"' >> "$BASH_ENV"
+            [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || { echo "expected the Apple silicon runner"; exit 1; }
+            # No xcode: pin on a self-hosted Mac: the job uses the Xcode the host selected.
+            echo "Xcode: $(xcode-select -p)"; xcodebuild -version
+            base=${TMPDIR:-/tmp}; scratch="${base%/}/circleci-$CIRCLE_JOB"
+            rm -rf -- "$scratch" << parameters.stale >>
+            mkdir -p "$scratch/tmp"
+            {
+              echo "export CI_SCRATCH=\"$scratch\" TMPDIR=\"$scratch/tmp/\""
+              # bun's download cache stays out of the login user's own ~/.bun.
+              echo "export BUN_INSTALL_CACHE_DIR=\"$HOME/.cache/adea-ci/bun-install\""
+            } >> "$BASH_ENV"
+            [ << parameters.tools >> = true ] || exit 0
+            pin() { sed -n "s/^$1 *= *\"\\([^\"]*\\)\".*/\\1/p" .mise.toml 2>/dev/null | head -1; }
+            exact() { [[ -z $2 || $2 =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "$1 $2 is not an exact version"; exit 1; }; }
+            sum_of() { curl -fsSL "$1" | awk -v f="$2" '$2 == f { print $1 }'; }
+            verify() { [ -n "$1" ] || { echo "no published checksum for $2"; exit 1; }; printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -; }
+            path=
+            node=<< parameters.node >>; node=${node:-$(pin node)}; exact node "$node"
+            if [ -n "$node" ]; then
+              dir="$HOME/.cache/adea-node/$node"
+              if [ ! -x "$dir/bin/node" ]; then
+                file="node-v$node-darwin-arm64.tar.gz"
+                curl -fsSL -o "$scratch/$file" "https://nodejs.org/dist/v$node/$file"
+                verify "$(sum_of "https://nodejs.org/dist/v$node/SHASUMS256.txt" "$file")" "$scratch/$file"
+                rm -rf "$dir.partial" && mkdir -p "$dir.partial"
+                tar -xzf "$scratch/$file" -C "$dir.partial" --strip-components=1
+                rm -rf "$dir" && mv "$dir.partial" "$dir"
+              fi
+              path="$dir/bin"
+            fi
+            bun=<< parameters.bun >>; bun=${bun:-$(pin bun)}; exact bun "$bun"
+            if [ -n "$bun" ]; then
+              dir="$HOME/.cache/adea-node/bun-$bun"
+              if [ ! -x "$dir/bun" ]; then
+                release="https://github.com/oven-sh/bun/releases/download/bun-v$bun"
+                curl -fsSL -o "$scratch/bun.zip" "$release/bun-darwin-aarch64.zip"
+                verify "$(sum_of "$release/SHASUMS256.txt" bun-darwin-aarch64.zip)" "$scratch/bun.zip"
+                rm -rf "$dir.partial" && mkdir -p "$dir.partial"
+                unzip -q -j "$scratch/bun.zip" bun-darwin-aarch64/bun -d "$dir.partial"
+                ln -s bun "$dir.partial/bunx"
+                rm -rf "$dir" && mv "$dir.partial" "$dir"
+              fi
+              path="${path:+$path:}$dir"
+            fi
+            if [ -n "$path" ]; then
+              echo "export PATH=\"$path:\$PATH\"" >> "$BASH_ENV"
+              export PATH="$path:$PATH"
+            fi
+            [ -z "$node" ] || node --version
+            [ -z "$bun" ] || bun --version
+      - when:
+          condition: << parameters.cap_minutes >>
+          steps:
+            - run:
+                name: Cap the job at << parameters.cap_minutes >> minutes on the shared Mac
+                background: true
+                command: |
+                  sleep $(( << parameters.cap_minutes >> * 60 ))
+                  echo "this job reached its << parameters.cap_minutes >> minute cap: stopping its steps"
+                  stop_tree() { local child; for child in $(pgrep -P "$1"); do stop_tree "$child"; done; kill -TERM "$1" 2>/dev/null || true; }
+                  for step in $(pgrep -P "$PPID"); do [ "$step" = "$$" ] || stop_tree "$step"; done
+
+  macos-runner-cleanup:
+    description: Remove the job's scratch (and any fixed paths it used) from the shared Mac
+    parameters:
+      paths:
+        type: string
+        default: ''
+    steps:
+      - run:
+          name: Clean up the shared Mac runner
+          when: always
+          command: |
+            [ -z "${CI_SCRATCH:-}" ] || rm -rf -- "$CI_SCRATCH"
+            [ -z "<< parameters.paths >>" ] || rm -rf -- << parameters.paths >>
+
+  macos-release-tools:
+    description: The aws CLI, cmake and zstd for the macOS daily, without installing anything globally
+    steps:
+      - run:
+          name: Put the aws CLI, cmake and zstd on PATH from per-user caches
+          command: |
+            set -euo pipefail
+            tools="$HOME/.cache/adea-ci"
+            mkdir -p "$tools"
+            # The aws CLI from AWS's own package, unpacked into a per-user cache instead of installed
+            # with sudo (Homebrew's awscli can fail to link ca-certificates).
+            if [ ! -x "$tools/aws-cli/aws" ]; then
+              curl -fsSL -o "$CI_SCRATCH/AWSCLIV2.pkg" https://awscli.amazonaws.com/AWSCLIV2.pkg
+              pkgutil --check-signature "$CI_SCRATCH/AWSCLIV2.pkg" | grep -q 'Amazon.com, Inc.' ||
+                { echo "AWSCLIV2.pkg is not signed by Amazon"; exit 1; }
+              pkgutil --expand-full "$CI_SCRATCH/AWSCLIV2.pkg" "$CI_SCRATCH/awscli"
+              rm -rf "$tools/aws-cli" && mv "$CI_SCRATCH/awscli/aws-cli.pkg/Payload/aws-cli" "$tools/aws-cli"
+            fi
+            # Electrobun's CEF helper build runs cmake, which the host need not have.
+            cmake_bin="$tools/cmake-3.31.6/CMake.app/Contents/bin"
+            if [ ! -x "$cmake_bin/cmake" ]; then
+              release=https://github.com/Kitware/CMake/releases/download/v3.31.6
+              file=cmake-3.31.6-macos-universal.tar.gz
+              curl -fsSL -o "$CI_SCRATCH/$file" "$release/$file"
+              sum=$(curl -fsSL "$release/cmake-3.31.6-SHA-256.txt" | awk -v f="$file" '$2 == f { print $1 }')
+              [ -n "$sum" ] || { echo "no published checksum for $file"; exit 1; }
+              printf '%s  %s\n' "$sum" "$CI_SCRATCH/$file" | shasum -a 256 -c -
+              rm -rf "$tools/cmake-3.31.6" && mkdir -p "$tools/cmake-3.31.6"
+              tar -xzf "$CI_SCRATCH/$file" -C "$tools/cmake-3.31.6" --strip-components 1
+            fi
+            echo "export PATH=\"$tools/aws-cli:$cmake_bin:\$PATH\"" >> "$BASH_ENV"
+            "$tools/aws-cli/aws" --version
+            "$cmake_bin/cmake" --version
+            # tar reads the app archive through an external zstd. It is a host prerequisite: a job on
+            # the shared Mac never runs brew install. Its directory goes last on PATH.
+            zstd_bin=$(command -v zstd || true)
+            for candidate in /opt/homebrew/bin/zstd /usr/local/bin/zstd; do
+              [ -n "$zstd_bin" ] || { [ -x "$candidate" ] && zstd_bin=$candidate; } || true
+            done
+            [ -n "$zstd_bin" ] ||
+              { echo "host prerequisite missing: zstd (the Mac's owner installs it, e.g. brew install zstd)"; exit 1; }
+            echo "export PATH=\"\$PATH:$(dirname "$zstd_bin")\"" >> "$BASH_ENV"
+            "$zstd_bin" --version
+
 jobs:
   release:
     machine: true
@@ -306,21 +463,21 @@ jobs:
           when: always
           command: rm -rf "/tmp/adea-release/<< pipeline.id >>"
 
+  # The self-hosted Apple silicon Mac (see macos-runner-setup). Its tools live in per-user caches
+  # there, so the job restores and saves no CircleCI caches.
   desktop-daily-macos:
-    macos:
-      xcode: 26.6.0
-    resource_class: m4pro.medium
+    machine: true
+    resource_class: adea-ai/macos
     steps:
       - checkout
-      - release-tools
+      - macos-runner-setup:
+          cap_minutes: 30
+      - macos-release-tools
       - run:
           name: Build and publish the macOS arm64 daily
           no_output_timeout: 60m
           command: bash scripts/desktop-release.sh daily
-      - save_cache:
-          key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
-          paths:
-            - ~/.bun/install/cache
+      - macos-runner-cleanup
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
