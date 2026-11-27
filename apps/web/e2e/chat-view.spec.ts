@@ -1034,14 +1034,14 @@ const textFile = (name: string, content: string) => ({
 test('without a host attachment store there is no picker', async ({ page }) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page)
-  await expect(page.getByRole('button', { name: 'Attach a file' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Attach a text file' })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
 test('a text file is stored and the surface says the next message sends it', async ({ page }) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page, 'ok')
-  const picker = page.getByRole('button', { name: 'Attach a file' })
+  const picker = page.getByRole('button', { name: 'Attach a text file' })
   await expect(picker).toBeVisible()
   await expect(
     page.getByText('Text (.txt, .log, .md, .json) or images (PNG, JPEG, WebP), up to 128 KiB each.')

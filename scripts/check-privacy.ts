@@ -266,7 +266,7 @@ async function workerConfigs(): Promise<WorkerConfig[]> {
   ]
 }
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const files = trackedFiles()
   const page = readPrivacyPage(read('docs/privacy.md'))
   const manifests = files

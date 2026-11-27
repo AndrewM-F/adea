@@ -1486,8 +1486,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     )
     if (projectId) await props.host?.onSetProjectSource?.(projectId, 'repository').catch(() => {})
     await props.onBindingsChanged()
-    // The project just added opens, on a first session of its own.
-    if (projectId) await openAddedProject(projectId)
+    // The project just added opens. The device's first repository keeps first-run onboarding
+    // (and its harness picker) on screen; a later project starts its first session at once.
+    if (projectId) await openAddedProject(projectId, !first)
     if (first) await offerGitButler()
   }
 
@@ -1515,8 +1516,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     createLeaf(project)
   }
 
-  /** Opens a project that was just added and starts its first session. */
-  const openAddedProject = async (projectId: string) => {
+  /** Opens a project that was just added, starting its first session unless it is the first run. */
+  const openAddedProject = async (projectId: string, startFirstSession: boolean) => {
     const find = () => activeProjects().find((candidate) => candidate.id === projectId)
     // The projection can list the new project a read later than the import answered.
     let project = find()
@@ -1526,7 +1527,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     props.onSelectLocation?.(undefined)
     props.onSelectSession(projectId, null)
-    if (project) startFirstSessionIfEmpty(project)
+    if (project && startFirstSession) startFirstSessionIfEmpty(project)
   }
 
   /**
