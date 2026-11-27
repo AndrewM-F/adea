@@ -199,8 +199,8 @@ carry the `dev.adea.cli` identity, so the desktop updater never accepts one.
   archive, and Adea's contents gate (`scripts/verify-release-payload.mjs`: the
   client and its release build target, the pinned Herdr Core and its provenance
   record (plus the console host files beside it on Windows), the update helper,
-  the bundled managed agent archive, the CEF framework and icon on macOS, and no
-  Agent Sim payload).
+  the bundled managed agent archive, the CEF framework and icon on macOS, on Linux
+  the launcher with the framework's single-instance lock, and no Agent Sim payload).
 - `release:qualify` (not run by the GitLab lane or `release-local.sh desktop`; the framework's
   local release mode leaves installer qualification to a disposable runner) first qualifies the
   staged CLI archive: the framework extracts it into a clean location with its own home and data
