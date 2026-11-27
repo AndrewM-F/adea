@@ -56,56 +56,114 @@ test('inserts scripts verbatim, without expanding replacement patterns', () => {
   )
 })
 
-// Electrobun's CEF response filter puts its preload <script> straight after <head>, and the
-// preload prepends <style> elements, so hydration started on them and the window stayed blank.
-test('the head-order script moves nodes ahead of the server-rendered head to its end', () => {
-  const node = (name: string, data?: string) => ({
-    name,
-    nodeType: data === undefined ? 1 : 8,
-    data,
-  })
-  type FakeNode = ReturnType<typeof node> & { nextSibling?: FakeNode | null }
-  const children: FakeNode[] = [
-    node('STYLE'),
-    node('SCRIPT'),
-    node('#', '$'),
-    node('META'),
-    node('#', '/'),
-  ]
+type FakeNode = { name: string; nodeType: number; data?: string; nextSibling?: FakeNode | null }
+const fakeNode = (name: string, data?: string): FakeNode => ({
+  name,
+  nodeType: data === undefined ? 1 : 8,
+  data,
+})
+
+/** A head over `children` and a document whose DOMContentLoaded listeners run in order. */
+function fakeDocument(children: FakeNode[]) {
+  const link = () =>
+    children.forEach((child, index) => {
+      child.nextSibling = children[index + 1] ?? null
+      ;(child as FakeNode & { parentNode?: unknown }).parentNode = head
+    })
   const head = {
     get firstChild() {
       return children[0] ?? null
     },
     appendChild(child: FakeNode) {
-      children.splice(children.indexOf(child), 1)
+      const index = children.indexOf(child)
+      if (index !== -1) children.splice(index, 1)
       children.push(child)
+      link()
+    },
+    insertBefore(child: FakeNode, reference: FakeNode | null) {
+      children.splice(reference ? children.indexOf(reference) : children.length, 0, child)
+      link()
     },
   }
-  const link = () =>
-    children.forEach((child, index) => (child.nextSibling = children[index + 1] ?? null))
   link()
-  const original = head.appendChild.bind(head)
-  head.appendChild = (child: FakeNode) => {
-    original(child)
-    link()
+  const listeners: Array<() => void> = []
+  const document = {
+    head,
+    addEventListener(type: string, listener: () => void) {
+      if (type === 'DOMContentLoaded') listeners.push(listener)
+    },
   }
-  const body = HEAD_ORDER_SCRIPT.replace(/^<script>/, '').replace(/<\/script>$/, '')
-  new Function('document', body)({ head })
-  expect(children.map((child) => child.data ?? child.name)).toEqual([
-    '$',
-    'META',
-    '/',
-    'STYLE',
-    'SCRIPT',
+  return {
+    document,
+    head,
+    order: () => children.map((child) => child.data ?? child.name),
+    remove: (index: number) => {
+      const [child] = children.splice(index, 1)
+      ;(child as FakeNode & { parentNode?: unknown }).parentNode = null
+      link()
+    },
+    contentLoaded: () => listeners.splice(0).forEach((listener) => listener()),
+  }
+}
+
+const headOrderBody = HEAD_ORDER_SCRIPT.replace(/^<script>/, '').replace(/<\/script>$/, '')
+const runHeadOrder = (document: unknown) => new Function('document', headOrderBody)(document)
+
+// Electrobun's CEF response filter puts its preload <script> straight after <head>, and the
+// preload prepends <style> elements, so hydration started on them and the window stayed blank.
+test('the head-order script moves nodes ahead of the server-rendered head to its end', () => {
+  const page = fakeDocument([
+    fakeNode('STYLE'),
+    fakeNode('SCRIPT'),
+    fakeNode('#', '$'),
+    fakeNode('META'),
+    fakeNode('#', '/'),
   ])
+  runHeadOrder(page.document)
+  expect(page.order()).toEqual(['$', 'META', '/', 'STYLE', 'SCRIPT'])
+  page.contentLoaded()
+  expect(page.order()).toEqual(['$', 'META', '/', 'STYLE', 'SCRIPT'])
+})
+
+// Under WKWebView (the native renderer) the preload is a document-start user script that runs
+// before there is a head, so it puts its <style> elements first in the head on DOMContentLoaded,
+// after the head-order script has run and before hydration starts: the window stayed black
+// (adea#14 note_4336892515, Mac runs B and C on main f6df514c6).
+test('the head-order script also moves nodes the native preload adds on DOMContentLoaded', () => {
+  const page = fakeDocument([])
+  // The preload's listeners are added at document start, before any page script.
+  const preloadStyle = fakeNode('STYLE')
+  page.document.addEventListener('DOMContentLoaded', () =>
+    page.head.insertBefore(preloadStyle, page.head.firstChild)
+  )
+  page.document.addEventListener('DOMContentLoaded', () =>
+    page.head.appendChild(fakeNode('OVERSCROLL'))
+  )
+  // Then the parser builds the server-rendered head and reaches the shell's scripts.
+  for (const child of [fakeNode('#', '$'), fakeNode('META'), fakeNode('#', '/')])
+    page.head.appendChild(child)
+  runHeadOrder(page.document)
+  expect(page.order()).toEqual(['$', 'META', '/'])
+  page.contentLoaded()
+  expect(page.order()).toEqual(['$', 'META', '/', 'OVERSCROLL', 'STYLE'])
+  expect(page.head.firstChild?.data).toBe('$')
 })
 
 test('the head-order script leaves a head without the server marker alone', () => {
   const children = [{ nodeType: 1, data: undefined, nextSibling: null }]
   const head = { firstChild: children[0], appendChild: () => expect.unreachable() }
-  const body = HEAD_ORDER_SCRIPT.replace(/^<script>/, '').replace(/<\/script>$/, '')
-  new Function('document', body)({ head })
+  runHeadOrder({ head, addEventListener: () => expect.unreachable() })
   expect(head.firstChild).toBe(children[0])
+})
+
+// Without this guard, a marker that is no longer in the head would never become its first child.
+test('the head-order script leaves the head alone once the server marker is gone', () => {
+  const page = fakeDocument([fakeNode('#', '$'), fakeNode('META')])
+  runHeadOrder(page.document)
+  page.remove(0)
+  page.head.insertBefore(fakeNode('STYLE'), page.head.firstChild)
+  page.contentLoaded()
+  expect(page.order()).toEqual(['STYLE', 'META'])
 })
 
 test('adds the shell scripts to a document without a closing head tag', () => {

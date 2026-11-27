@@ -80,15 +80,25 @@ export function insertHeadScripts(html: string, scripts: string): string {
 }
 
 /**
- * The webview puts nodes of its own ahead of the server-rendered head as well: Electrobun's CEF
- * response filter inserts its preload `<script>` straight after the opening head tag, and the
- * preload prepends its `<style>` elements. Hydration then starts on those instead of the
- * server's first head node (`<!--$-->`), throws on a null `nextSibling`, and the window stays
- * blank. This script runs at the end of the head, once those nodes exist and before the app's
- * module script: it moves everything ahead of that first node to the end of the head, where
- * hydration does not look. The preload has already run and its styles apply wherever they sit.
+ * The webview puts nodes of its own ahead of the server-rendered head as well, and Solid's
+ * hydration then starts on those instead of the server's first head node (`<!--$-->`), throws on
+ * a null `nextSibling`, and the window stays blank:
+ * - CEF: Electrobun's response filter inserts its preload `<script>` straight after the opening
+ *   head tag, and the preload prepends its `<style>` elements while the head is being parsed.
+ * - WKWebView (the native renderer): the preload is a document-start user script, which runs
+ *   before there is a head. It defers its `<style>` elements to `DOMContentLoaded` and puts them
+ *   first in the head then, after this script has run. Hydration starts later still, once the
+ *   router has loaded its route chunks, so the window stayed black and the client never reached
+ *   its first desktop call.
+ *
+ * This script runs at the end of the head, before the app's module script. It moves everything
+ * ahead of that first node to the end of the head, where hydration does not look, and does it
+ * again on `DOMContentLoaded`: its listener is added after the preload's, so it runs after them.
+ * The preload has already run and its styles apply wherever they sit.
  */
 export const HEAD_ORDER_SCRIPT =
-  '<script>(function(){var h=document.head,m=h&&h.firstChild;' +
+  '<script>(function(){var d=document,h=d.head,m=h&&h.firstChild;' +
   "while(m&&!(m.nodeType===8&&m.data==='$'))m=m.nextSibling;" +
-  'if(m)while(h.firstChild!==m)h.appendChild(h.firstChild)})()</script>'
+  'if(!m)return;' +
+  'function o(){if(m.parentNode===h)while(h.firstChild!==m)h.appendChild(h.firstChild)}' +
+  "o();d.addEventListener('DOMContentLoaded',o,{once:true})})()</script>"
