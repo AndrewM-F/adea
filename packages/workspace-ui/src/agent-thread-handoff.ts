@@ -31,3 +31,13 @@ export function childHandoff(
   }
   return undefined
 }
+
+/**
+ * How many child observations the lead's progress carries: each `subagent.observed` event is a
+ * child the lead started or that ended. A change is a reason to read the turn's child jobs again.
+ */
+export function subagentProgress(events: readonly RuntimeEvent[]): string {
+  let observed = 0
+  for (const event of events) if (event.kind === 'subagent.observed') observed += 1
+  return String(observed)
+}

@@ -25,7 +25,7 @@ import type { SpendAlertNotice } from './platform'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { AgentChildThread } from './agent-child-thread'
-import { childHandoff } from './agent-thread-handoff'
+import { childHandoff, subagentProgress } from './agent-thread-handoff'
 import { leadChildJobRows, type LeadChildJobsRead } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { MachinePicker } from './machine-picker'
@@ -223,6 +223,7 @@ export function AgentThreads(props: {
     workspaceId: () => props.workspaceId,
     intentId: childIntent,
     live,
+    observed: () => subagentProgress(progress.events()),
   })
   const childRows = () => {
     const value = children.read()
