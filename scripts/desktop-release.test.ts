@@ -216,11 +216,30 @@ describe('CircleCI desktop release', () => {
       'desktop-daily-windows': ['success', 'failed', 'canceled'],
     })
     expect(entry('desktop-stable').requires).not.toContain('desktop-daily-windows')
-    // The package candidates need no secrets and never write the feed.
-    expect(entry('desktop-daily-linux-formats').context).toBeUndefined()
-    expect(commands(config.jobs['desktop-daily-linux-formats']!).join('\n')).not.toContain(
-      'desktop-release.sh'
+    // The packages publish to the feed with the R2 token only, after every other writer of this
+    // tag's ledger, and hold their pointers for the advance, which merges them last.
+    expect(entry('desktop-daily-linux-formats').context).toEqual(['release-feed'])
+    expect(entry('desktop-daily-linux-formats').requires).toEqual([
+      'desktop-daily-linux',
+      { 'desktop-daily-linux-catch-up': ['success', 'failed', 'canceled'] },
+    ])
+    const formats = config.jobs['desktop-daily-linux-formats']!
+    expect(commands(formats).join('\n')).toContain(
+      'DESKTOP_RELEASE_PACKAGES=/tmp/linux-formats-packages bash scripts/desktop-release.sh formats'
     )
+    const formatSteps = formats.steps.map((step) =>
+      typeof step === 'string' ? step : Object.keys(step)[0]
+    )
+    expect(formatSteps.indexOf('daily-hold-dirs')).toBeGreaterThan(
+      formatSteps.indexOf('store_artifacts')
+    )
+    expect(JSON.stringify(formats.steps)).toContain('"paths":["held/linux-formats"]')
+    const script = readFileSync(resolve(root, 'scripts/desktop-release.sh'), 'utf8')
+    expect(script).toContain('for p in macos-arm64 windows-x64 linux-x64 linux-formats; do')
+    expect(script).toContain(
+      'bun node_modules/@adea-ai/app-framework-release-tools/dist/cli.js publish-packages --local "$packages" release-config.json "$out"'
+    )
+    expect(script).toContain('hold_live "$held/linux-formats"')
     expect(
       spawnSync('bash', ['-n', resolve(root, 'scripts/desktop-linux-formats.sh')]).status
     ).toBe(0)
@@ -651,11 +670,64 @@ describe('staged Daily: held live objects (adea#290)', () => {
     expect(daily.indexOf('hold_live')).toBeLessThan(daily.indexOf('upload live'))
     const advance = script.slice(
       script.indexOf('if [ "$channel" = advance ]; then'),
-      script.indexOf('[ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily')
+      script.indexOf('if [ "$channel" = formats ]; then')
     )
     expect(advance.indexOf('scripts/daily-gate.mjs')).toBeGreaterThan(-1)
     expect(advance.indexOf('scripts/daily-gate.mjs')).toBeLessThan(advance.indexOf('upload live'))
     expect(advance).not.toContain('upload content')
+    // formats publishes its packages first, then holds its pointers like a daily.
+    const formats = script.slice(
+      script.indexOf('if [ "$channel" = formats ]; then'),
+      script.indexOf('[ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily')
+    )
+    expect(formats.indexOf('upload content')).toBeGreaterThan(formats.indexOf('publish-packages'))
+    expect(formats.indexOf('hold_live')).toBeGreaterThan(formats.indexOf('upload content'))
+    expect(formats.indexOf('DESKTOP_RELEASE_HOLD_LIVE:?')).toBeLessThan(
+      formats.indexOf('publish-packages')
+    )
+    expect(formats).not.toContain('upload live')
+  })
+
+  test('formats never writes live state, including when the staging path is missing', () => {
+    const script = read('scripts/desktop-release.sh')
+    const formats = script.slice(
+      script.indexOf('if [ "$channel" = formats ]; then'),
+      script.indexOf('[ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily')
+    )
+    const run = (held?: string) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          `set -eu
+          say() { :; }
+          bun() { printf 'cli %s %s %s\n' "$RELEASE_TAG" "$SOURCE_SHA" "$2"; }
+          upload() { printf 'upload %s\n' "$1"; }
+          hold_live() { printf 'hold %s\n' "$1"; }
+          channel=formats platform=linux-x64 sha=verified-source out=unused
+          ${formats}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH!,
+            CI_COMMIT_TAG: 'v1.0.0',
+            DESKTOP_RELEASE_PACKAGES: '/unused/package-fixture',
+            ...(held ? { DESKTOP_RELEASE_HOLD_LIVE: held } : {}),
+          },
+        }
+      )
+    const missing = run()
+    expect(missing.status).not.toBe(0)
+    expect(missing.stderr).toContain('DESKTOP_RELEASE_HOLD_LIVE')
+    expect(missing.stdout).toBe('')
+    const staged = run('/unused/staging-fixture')
+    expect(staged.status).toBe(0)
+    expect(staged.stdout.trim().split('\n')).toEqual([
+      'cli v1.0.0 verified-source publish-packages',
+      'upload content',
+      'hold /unused/staging-fixture/linux-formats',
+    ])
   })
 
   test('macOS signing stays off without its context and refuses a half-configured one', () => {

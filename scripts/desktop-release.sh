@@ -6,6 +6,7 @@
 #
 #   scripts/desktop-release.sh daily     build and publish the tag's daily (CI_COMMIT_TAG = v<version>)
 #   scripts/desktop-release.sh advance   advance the Daily pointers once the tag's Daily is complete
+#   scripts/desktop-release.sh formats   publish the tag's Linux .deb and AppImage (raw, unsigned)
 #   scripts/desktop-release.sh stable    promote the newest qualified daily after the soak
 #
 # The same flow as `release-local.sh desktop` (adea-ai/misc/local-release lib/desktop.sh), which
@@ -18,6 +19,10 @@
 # Daily gate (apps/desktop/scripts/daily-gate.mjs) on the tag's published release.json and the
 # lane's evidence, and uploads the held pointers only when every required installer is there. A
 # failed platform or check leaves the previous complete Daily in place for every reader.
+# `formats` adds the .deb and AppImage that desktop-linux-formats.sh built from the tag's published
+# Linux archive (DESKTOP_RELEASE_PACKAGES=<dir>) to the tag's release with the shared release tools'
+# `publish-packages --local`, and holds its pointers in <dir>/linux-formats, which `advance` merges
+# last. They are raw, unsigned packages: no update descriptor names them.
 #
 # The script reads GitLab's CI variable names and falls back to CircleCI's and GitHub Actions' own
 # (tag, commit, run id), so the same script runs on any of them.
@@ -37,7 +42,7 @@
 # Secrets are decoded into the environment of the one process that needs each, never to disk.
 set -euo pipefail
 channel=${1:?daily|stable}
-case "$channel" in daily|advance|stable) ;; *) echo "channel must be daily, advance or stable"; exit 2;; esac
+case "$channel" in daily|advance|stable|formats) ;; *) echo "channel must be daily, advance, stable or formats"; exit 2;; esac
 dry=${DESKTOP_RELEASE_DRY_RUN:-}
 bucket=${R2_BUCKET:-adea-releases}
 say() { printf '%s\n' "$*"; }
@@ -254,7 +259,8 @@ if [ "$channel" = advance ]; then
   fi
   cp "$gate/gate.json" "$gate/downloads.md" "$evidence/"
   dirs=()
-  for p in macos-arm64 windows-x64 linux-x64; do [ ! -d "$held/$p" ] || dirs+=("$held/$p"); done
+  # linux-formats last: its pointer was staged after every platform's and also names the packages.
+  for p in macos-arm64 windows-x64 linux-x64 linux-formats; do [ ! -d "$held/$p" ] || dirs+=("$held/$p"); done
   merge_held_live "${dirs[@]}" || exit 1
   upload live
   if [ -n "$dry" ]; then
@@ -265,6 +271,21 @@ if [ "$channel" = advance ]; then
   fi
   RELEASE_NOTES="$gate/downloads.md" link_release "$tag"
   say "advanced the Daily to $tag"
+  exit 0
+fi
+
+if [ "$channel" = formats ]; then
+  tag=${CI_COMMIT_TAG:-}
+  [ -n "$tag" ] || { say "refusing: formats runs only in a release tag pipeline"; exit 1; }
+  [ "$platform" = linux-x64 ] || { say "refusing: the Linux packages publish from Linux x64"; exit 1; }
+  packages=${DESKTOP_RELEASE_PACKAGES:?DESKTOP_RELEASE_PACKAGES names the .deb and AppImage directory}
+  held=${DESKTOP_RELEASE_HOLD_LIVE:?DESKTOP_RELEASE_HOLD_LIVE stages formats for the Daily gate}
+  # The pinned framework tools verify that the feed's Linux archive is from this exact tag and commit.
+  RELEASE_TAG="$tag" SOURCE_SHA="$sha" \
+    bun node_modules/@adea-ai/app-framework-release-tools/dist/cli.js publish-packages --local "$packages" release-config.json "$out"
+  upload content
+  hold_live "$held/linux-formats"
+  say "$tag .deb and AppImage are published (raw, unsigned); their Daily pointers wait for the Daily gate"
   exit 0
 fi
 

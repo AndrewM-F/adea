@@ -24,8 +24,9 @@
 #   complete Daily stays. desktop-daily-windows builds and publishes the unsigned Windows x64 daily
 #   on every tag; the gate reports it raw and untrusted and does not require it, and its failure
 #   never blocks macOS, Linux or the advance. desktop-daily-linux-formats builds the .deb and
-#   AppImage candidates from the published Linux archive with the shared release tools and keeps
-#   them as job artifacts.
+#   AppImage from the published Linux archive with the shared release tools, publishes them to the
+#   tag's release as raw, unsigned files (the gate lists them as raw) and holds their pointers for
+#   the advance.
 #   Contexts: release-feed (CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, optional
 #   STABLE_PROMOTION_HELD=true), adea-desktop-release (DESKTOP_UPDATE_SIGNING_KEY_B64, base64 of the
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
@@ -642,10 +643,12 @@ jobs:
           when: always
           command: rm -rf "/tmp/adea-desktop-daily/<< pipeline.id >>"
 
-  # Linux x64 .deb and AppImage candidates (adea#290), built with the shared release tools from the
-  # tag's published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json.
-  # No secrets and no feed writes: the packages, their build receipt and an install smoke check are
-  # job artifacts until the Framework's staged Daily batch publishes them with the rest.
+  # Linux x64 .deb and AppImage (adea#290), built with the shared release tools from the tag's
+  # published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json, then
+  # smoke-checked on this VM. desktop-release.sh formats adds them to the tag's release as raw,
+  # unsigned files (release-feed context: the R2 token only) and holds their channel pointers for
+  # desktop-daily-advance, which merges them last. 0.144.0 is the first tag whose commit carries
+  # linux-format-build.json; an older tag fails the build step and publishes nothing.
   desktop-daily-linux-formats:
     machine:
       image: ubuntu-2404:current
@@ -669,6 +672,17 @@ jobs:
           command: bash scripts/desktop-linux-formats.sh "/tmp/adea-desktop-daily/<< pipeline.id >>/evidence/linux-x64-run.json" /tmp/linux-formats
       - store_artifacts:
           path: /tmp/linux-formats
+      - daily-hold-dirs
+      - run:
+          name: Publish the .deb and AppImage to the feed (raw, unsigned)
+          environment: *hold-live
+          command: |
+            mkdir /tmp/linux-formats-packages
+            cp /tmp/linux-formats/*.deb /tmp/linux-formats/*.AppImage /tmp/linux-formats-packages/
+            DESKTOP_RELEASE_PACKAGES=/tmp/linux-formats-packages bash scripts/desktop-release.sh formats
+      - persist_to_workspace:
+          root: /tmp/adea-desktop-daily/<< pipeline.id >>
+          paths: [held/linux-formats]
 
   # A tag's workflow can end before its Linux daily ran or finished (v0.137.0, v0.137.1 and v0.138.1
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
@@ -823,8 +837,12 @@ job-groups:
             - desktop-daily-macos: [success, failed, canceled]
             - desktop-daily-windows: [success, failed, canceled]
           filters: *release-tags
+      # After the catch-up too, whatever its outcome: both write the feed's ledger (index.json).
       - desktop-daily-linux-formats:
-          requires: [desktop-daily-linux]
+          context: [release-feed]
+          requires:
+            - desktop-daily-linux
+            - desktop-daily-linux-catch-up: [success, failed, canceled]
           filters: *release-tags
       # After this tag's Linux daily whatever its outcome, since both write the feed's shared files.
       - desktop-daily-linux-catch-up:
