@@ -104,4 +104,31 @@ describe('first-run harness picker', () => {
     expect(gitButlerOfferOpen()).toBe(false)
     expect(pickerOpen()).toBe(false)
   })
+
+  test('a first-run picker and a subsequently acquired GitButler offer hold do not overlap', async () => {
+    let completeStatus!: () => void
+    const status = new Promise<void>((resolve) => {
+      completeStatus = resolve
+    })
+    let release: (() => void) | undefined
+    const showOffer = status.then(() => {
+      release = holdGitButlerOfferOpen()
+    })
+    mount()
+    try {
+      applyWrites()
+      expect(pickerOpen()).toBe(true)
+      completeStatus()
+      await showOffer
+      applyWrites()
+      expect(gitButlerOfferOpen()).toBe(true)
+      expect(pickerOpen()).toBe(false)
+      release?.()
+      applyWrites()
+      expect(pickerOpen()).toBe(true)
+    } finally {
+      release?.()
+      applyWrites()
+    }
+  })
 })

@@ -172,7 +172,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
         </section>
       </Show>
       <HarnessInstallDialog
-        open={picking()}
+        open={picking() && !gitButlerOfferOpen()}
         onOpenChange={setPicking}
         noHarness
         controller={installer}
