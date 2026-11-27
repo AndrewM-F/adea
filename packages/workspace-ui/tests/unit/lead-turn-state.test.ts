@@ -350,11 +350,15 @@ for (const state of [
   test(`preparation cannot readmit a ${state} record even without a dispatch reference`, async () => {
     const turn = { ...admitted(), state }
     const h = fixture(turn)
+    // An ended turn shows no payer, so it reads none.
+    const reads = ['running', 'dispatch_pending', 'unknown'].includes(state)
+      ? ['status', 'funding']
+      : ['status']
     await h.controller.refresh()
-    expect(h.calls).toEqual(['status', 'funding'])
+    expect(h.calls).toEqual(reads)
     expect(h.controller.view.turn?.state).toBe(state)
     await h.controller.prepare()
-    expect(h.calls).toEqual(['status', 'funding'])
+    expect(h.calls).toEqual(reads)
     expect(h.controller.view.turn).toEqual(turn)
   })
 }
@@ -392,6 +396,27 @@ test('cancel keeps the acknowledged cancelling state until observed termination'
   await h.controller.refresh()
   expect(h.controller.view.turn?.state).toBe('cancelled')
   expect(h.controller.canCancel()).toBe(false)
+})
+
+test('an ended turn reads no payer, so its machine refusing one never reads as unavailable', async () => {
+  // The 2026-11-27 Mac cert (#4, row 1a): after a stop the ledger was clean, yet the turn read
+  // "Cancelled · Status unavailable. Draft kept." A refused payer read failed the whole refresh.
+  for (const state of ['cancelled', 'completed', 'failed', 'timed_out'] as const) {
+    const ended = { ...running(), state }
+    const h = fixture(ended)
+    h.overrides.funding = async () => {
+      throw new Error('PI_PRODUCTION_PRODUCT_DENIED')
+    }
+    h.overrides.progress = async () => ({ leadTurn: ended, events: [], nextSequence: 0 })
+    await h.controller.refresh()
+    expect(h.calls).not.toContain('funding')
+    expect(h.controller.view.turn?.state).toBe(state)
+    expect(h.controller.view.notice).toBeNull()
+  }
+  // A live turn still shows its payer.
+  const live = fixture(running())
+  await live.controller.refresh()
+  expect(live.calls).toContain('funding')
 })
 
 test('progress passes the committed cursor forward and replay preserves that frontier', async () => {

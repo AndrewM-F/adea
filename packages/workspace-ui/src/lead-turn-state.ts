@@ -299,8 +299,12 @@ export function createLeadTurnViewController(options: {
         })
       }
       const binding = leadFundingBinding(view.turn)
+      // The payer shows while a turn is prepared or live. An ended turn has none to show, and its
+      // machine may refuse to answer for it; a refused read used to fail the whole refresh, so a
+      // stopped turn read "Status unavailable" over a clean ledger (adea#4, the 2026-11-27 cert).
       if (
         binding &&
+        !terminal.has(view.turn!.state) &&
         (view.turn?.state !== 'prepared' || leadPreparationCurrent(view.turn, now()))
       ) {
         const fundingResponse = await options.port.funding(scope, binding)
