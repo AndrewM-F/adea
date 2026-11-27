@@ -146,7 +146,20 @@ function isWorkersRuntime(): boolean {
  * transaction-pooled origin, it must declare that explicitly here rather than be
  * inferred from a hostname. The option alone does not reach the ORM (see
  * `preparedStatementView`), so `createDatabase` also applies it to the drizzle
- * session. No `cache` option is set: the drizzle database below owns
+ * session.
+ *
+ * `fetch_types` is false (adea#292). Postgres.js otherwise looks up every domain and every array
+ * type with an OID of 16384 or more (one `pg_catalog.pg_type` read of about a hundred rows) the
+ * first time a statement returns a column whose type it does not know, and an enum column such
+ * as `workspace_memberships.role` is one. A Worker opens a new client per request, so that lookup ran
+ * on every request that read a membership, and because the request's only connection was busy
+ * at that moment, it opened a second Hyperdrive connection for it, with its own startup and
+ * authentication. The application schema has no domain and no array column except `text[]`,
+ * whose parser is built in and resolved without the lookup, and an enum value reads as its label
+ * either way, so every value an application read returns is unchanged. The integration test
+ * `array-type-registration.test.ts` fails if a migration adds a column that would need the lookup.
+ *
+ * No `cache` option is set: the drizzle database below owns
  * `$cache: undefined`, and no database-level query cache backs auth, session or
  * permission reads. Hyperdrive's own query cache is configured on the Hyperdrive
  * binding, outside this package.
@@ -166,6 +179,7 @@ export function databaseConnectionOptions(options: CreateDatabaseOptions = {}): 
   connect_timeout: number
   idle_timeout: number
   prepare: boolean
+  fetch_types: false
   ssl?: CreateDatabaseOptions['tls']
 } {
   if (
@@ -183,6 +197,7 @@ export function databaseConnectionOptions(options: CreateDatabaseOptions = {}): 
     connect_timeout: options.connectTimeoutSeconds ?? 10,
     idle_timeout: options.idleTimeoutSeconds ?? 20,
     prepare: options.preparedStatements ?? true,
+    fetch_types: false,
     ...(options.tls ? { ssl: options.tls } : {}),
   }
 }

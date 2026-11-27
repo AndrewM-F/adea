@@ -158,6 +158,7 @@ describe('databaseConnectionOptions', () => {
       connect_timeout: 10,
       idle_timeout: 20,
       prepare: true,
+      fetch_types: false,
     })
   })
 
@@ -199,7 +200,20 @@ describe('databaseConnectionOptions', () => {
         connectTimeoutSeconds: 3,
         idleTimeoutSeconds: 5,
       })
-    ).toEqual({ max: 1, connect_timeout: 3, idle_timeout: 5, prepare: true })
+    ).toEqual({ max: 1, connect_timeout: 3, idle_timeout: 5, prepare: true, fetch_types: false })
+  })
+
+  test('never looks up array and domain types in the catalog (adea#292)', async () => {
+    // A Worker opens a client per request; the lookup cost a catalog read and a second
+    // connection on every request that read an enum column. Pool options keep it off.
+    expect(databaseConnectionOptions().fetch_types).toBe(false)
+    expect(databaseConnectionOptions({ preparedStatements: false }).fetch_types).toBe(false)
+    const { client, close } = createDatabase(URL_FOR_CONSTRUCTION)
+    try {
+      expect((client.options as { fetch_types: boolean }).fetch_types).toBe(false)
+    } finally {
+      await close()
+    }
   })
 
   test('lets a declared transaction-pooled origin turn preparation off', () => {

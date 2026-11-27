@@ -390,21 +390,61 @@ describe.skipIf(!connectionUrl)('text[] array type registration', () => {
     expect(values.get('everything combined')).toEqual(['a"b\\c,d{e}f'])
   })
 
-  test('the production client issues one array-type catalog query per connection', async () => {
+  test('the production client never asks the type catalog and reads values unchanged', async () => {
+    // adea#292: the production options switch the discovery off, so a request that reads an
+    // enum column no longer pays for a pg_type read (and a second connection to run it on).
+    expect(databaseConnectionOptions().fetch_types).toBe(false)
     const client = postgres(connectionUrl!, { ...databaseConnectionOptions() })
     const catalogQueries = countCatalogQueries(client)
     try {
-      // Postgres.js 4.1 discovers lazily: built-in types never ask the catalog.
+      await client`select 1`
+      const [refs] = await client`select ${['a', 'back\\slash']}::text[] as refs`
+      // text[] has a built-in parser, resolved without the catalog: still a JavaScript array.
+      expect(refs?.refs).toEqual(['a', 'back\\slash'])
+      // An enum reads as its label, as it did with the discovery on.
+      const [role] = await client`select 'owner'::app.workspace_role as role`
+      const [priority] = await client`select null::app.task_priority as priority`
+      expect(role?.role).toBe('owner')
+      expect(priority?.priority).toBeNull()
+      expect(catalogQueries()).toBe(0)
+    } finally {
+      await client.end({ timeout: 2 })
+    }
+  })
+
+  test('with the discovery on, the first unknown type asks the catalog once per connection', async () => {
+    // The behaviour the production options turned off, kept as the characterization it was.
+    const client = postgres(connectionUrl!, { ...databaseConnectionOptions(), fetch_types: true })
+    const catalogQueries = countCatalogQueries(client)
+    try {
       await client`select 1`
       await client`select ${['a']}::text[] as refs`
       expect(catalogQueries()).toBe(0)
-      // The first column of a type the driver does not know asks once, and never again.
       await client`select null::app.workspace_role`
       await client`select null::app.task_priority`
       expect(catalogQueries()).toBe(1)
     } finally {
       await client.end({ timeout: 2 })
     }
+  })
+
+  test('no application column has a type the discovery would be needed for', async () => {
+    // With `fetch_types: false` the driver cannot parse a domain or an array of a type it does
+    // not know, and returns its text form instead. The application schema has neither; a
+    // migration that adds one must register the type with the driver first (adea#292).
+    const rows = (await production.client.unsafe(
+      `select c.relname || '.' || a.attname as "column", t.typname as type
+         from pg_catalog.pg_attribute a
+         join pg_catalog.pg_class c on c.oid = a.attrelid
+         join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+         join pg_catalog.pg_type t on t.oid = a.atttypid
+        where n.nspname = 'app' and c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0
+          and not a.attisdropped
+          and (t.typtype = 'd' or t.typtype = 'c'
+            or (t.typcategory = 'A' and (t.oid >= 16384 or t.typelem >= 16384)))
+        order by 1`
+    )) as unknown as Array<{ column: string; type: string }>
+    expect(rows.map((row) => `${row.column}: ${row.type}`)).toEqual([])
   })
 
   test('switching the discovery off without registering the array OID loses backslashes', async () => {
