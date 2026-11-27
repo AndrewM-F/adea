@@ -191,16 +191,19 @@ export const UPDATE_BRANCH_MUTATION = `mutation($pr: ID!, $head: GitObjectID!, $
 export const CONVERT_TO_DRAFT_MUTATION = `mutation($pr: ID!) { convertPullRequestToDraft(input: { pullRequestId: $pr }) { clientMutationId } }`
 export const READY_FOR_REVIEW_MUTATION = `mutation($pr: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $pr }) { clientMutationId } }`
 
-/** The viewer's affiliated repositories for the add surface's "From GitHub"
- *  source: owned, collaborator, and organization-member repositories (which
- *  `gh repo list` without an owner never includes), newest-updated first. */
+/** The viewer's own and shared repositories for the add surface's "From GitHub" source: owned
+ *  and collaborator repositories, newest-updated first. Organization repositories come from REST,
+ *  one organization at a time: the ORGANIZATION_MEMBER
+ *  affiliation also returns every private fork that inherits access from an organization, so an
+ *  EpicGames member (anyone who links an Unreal license) got thousands of strangers'
+ *  UnrealEngine forks ahead of their own repositories. */
 export const VIEWER_REPOSITORIES_QUERY = `query($first: Int!, $after: String) {
   viewer {
     repositories(
       first: $first
       after: $after
-      affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
-      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      affiliations: [OWNER, COLLABORATOR]
+      ownerAffiliations: [OWNER, COLLABORATOR]
       orderBy: { field: UPDATED_AT, direction: DESC }
     ) {
       nodes { nameWithOwner url visibility updatedAt isFork }

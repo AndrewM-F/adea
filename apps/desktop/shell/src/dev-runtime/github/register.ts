@@ -77,12 +77,16 @@ import {
   PLAN_TTL_MS,
   PR_ID_PATTERN,
   REF_PATTERN,
+  OPEN_MEMBERSHIP_ALLOWANCE,
+  ORGANIZATION_LIST_MAX,
+  ORGANIZATION_LOGIN,
   REPO_LIST_MAX,
   SHA_PATTERN,
   TITLE_MAX,
   decodeJsonList,
   defaultRunGh,
   devError,
+  isOpenMembershipOrganization,
   iso,
   mapCheck,
   mapGithubError,
@@ -275,30 +279,31 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     return parsed
   }
 
-  /** One page of the viewer's affiliated repositories. A partial GraphQL
-   *  reply (for example an organization that enforces SAML SSO answers with an
-   *  `errors` entry next to the repositories it could read) still lists what
-   *  was readable; a reply with no repositories at all fails closed. */
-  async function readViewerRepositoryPage(
-    first: number,
-    after: string | null
+  /** One page of a GraphQL connection: the viewer's own repositories, their organizations, or
+   *  one organization's repositories. A partial reply (for example an organization that enforces
+   *  SAML SSO answers with an `errors` entry next to what it could read) still lists what was
+   *  readable; a reply with no connection at all fails closed. */
+  async function readConnectionPage(
+    query: string,
+    variables: Readonly<Record<string, unknown>>,
+    path: readonly [string, string]
   ): Promise<{ nodes: readonly unknown[]; endCursor?: string }> {
-    const cacheKey = `repo-list:${first}:${after ?? ''}`
+    const cacheKey = `connection:${path.join('.')}:${JSON.stringify(variables)}`
+    type Page = { nodes: readonly unknown[]; endCursor?: string }
     let result: GhRunResult
     try {
       result = await runGh(apiArgs(DEFAULT_HOST, 'graphql', ['--input', '-', '--method', 'POST']), {
-        stdin: JSON.stringify({ query: VIEWER_REPOSITORIES_QUERY, variables: { first, after } }),
+        stdin: JSON.stringify({ query, variables }),
       })
     } catch (error) {
       const stale = cache.get(cacheKey)?.value
-      if (stale !== undefined) return stale as { nodes: readonly unknown[]; endCursor?: string }
+      if (stale !== undefined) return stale as Page
       throw error
     }
     if (result.exitCode !== 0) {
       const failure = classifyGh(result, 'github read')
       const stale = cache.get(cacheKey)?.value
-      if (stale !== undefined && STALEABLE_CODES.has(failure.code))
-        return stale as { nodes: readonly unknown[]; endCursor?: string }
+      if (stale !== undefined && STALEABLE_CODES.has(failure.code)) return stale as Page
       throw failure
     }
     let payload: unknown
@@ -312,15 +317,39 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       root.data === null || root.data === undefined
         ? graphqlData(payload)
         : obj(root.data, 'graphql.data')
-    const connection = obj(obj(data.viewer, 'viewer').repositories, 'viewer.repositories')
-    const pageInfo = obj(connection.pageInfo, 'viewer.repositories.pageInfo')
-    const end = optStr(pageInfo.endCursor, 'viewer.repositories.endCursor', 512)
-    const page = {
-      nodes: arr(connection.nodes, 'viewer.repositories.nodes').filter((node) => node !== null),
+    const [owner, field] = path
+    const label = `${owner}.${field}`
+    const connection = obj(obj(data[owner], owner)[field], label)
+    const pageInfo = obj(connection.pageInfo, `${label}.pageInfo`)
+    const end = optStr(pageInfo.endCursor, `${label}.endCursor`, 512)
+    const page: Page = {
+      nodes: arr(connection.nodes, `${label}.nodes`).filter((node) => node !== null),
       ...(pageInfo.hasNextPage === true && end !== undefined ? { endCursor: end } : {}),
     }
     cache.set(cacheKey, { value: page, observedAt: now() })
     return page
+  }
+
+  /** Up to `limit` nodes of one connection, following its cursor. */
+  async function readConnection(
+    query: string,
+    variables: Readonly<Record<string, unknown>>,
+    path: readonly [string, string],
+    limit: number
+  ): Promise<unknown[]> {
+    const entries: unknown[] = []
+    let after: string | null = null
+    while (entries.length < limit) {
+      const page = await readConnectionPage(
+        query,
+        { ...variables, first: Math.min(PAGE_MAX, limit - entries.length), after },
+        path
+      )
+      entries.push(...page.nodes)
+      if (page.endCursor === undefined) break
+      after = page.endCursor
+    }
+    return entries.slice(0, limit)
   }
 
   const STALEABLE_CODES: ReadonlySet<DevError['code']> = new Set([
@@ -405,6 +434,18 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       ...(profileUrl !== undefined ? { profileUrl } : {}),
       ...(avatar ? { avatarUrl: avatar } : {}),
       observedAt: iso(now()),
+    }
+  }
+
+  /** A REST repository row in the GraphQL node shape `mapRepositorySummary` reads. */
+  function restRepository(payload: unknown): unknown {
+    const item = obj(payload, 'repository')
+    return {
+      nameWithOwner: item.full_name,
+      url: item.html_url,
+      visibility: item.visibility ?? (item.private === true ? 'private' : 'public'),
+      updatedAt: item.updated_at,
+      isFork: item.fork,
     }
   }
 
@@ -783,30 +824,90 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       return mapAccount(payload, DEFAULT_HOST)
     },
 
-    // The authenticated account's repositories: the add-surface's "From
-    // GitHub" import source. `gh repo list` (no owner) only lists repositories
-    // the account personally owns, which hides every organization repository
-    // and every repository shared with the account, so the read goes through
-    // the viewer's affiliated-repositories connection instead: owned,
-    // collaborator, and organization-member repositories, newest-updated
-    // first, in at most REPO_LIST_MAX / PAGE_MAX fixed-document GraphQL pages.
+    // The authenticated account's repositories: the add-surface's "From GitHub" import source
+    // and the source control sidebar. Owned and collaborator repositories come from the
+    // viewer's connection, then each organization's own repositories one organization at a
+    // time, merged newest-updated first. The ORGANIZATION_MEMBER affiliation is not used: it
+    // also returns every private fork that inherits access from an organization, which for an
+    // EpicGames member is thousands of strangers' UnrealEngine forks ahead of anything real.
+    // Open-membership organizations (EpicGames) are read last with a small allowance, so the
+    // client can still offer to show them to members without them crowding the bound.
     // No repository resource and no user text in argv or in the document.
     'dev.github.repositories': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.github.repositories'].request(command.body)
       const limit = Math.max(1, Math.min(Number(body.limit ?? REPO_LIST_MAX), REPO_LIST_MAX))
-      const entries: unknown[] = []
-      let after: string | null = null
-      while (entries.length < limit) {
-        const page = await readViewerRepositoryPage(
-          Math.min(PAGE_MAX, limit - entries.length),
-          after
-        )
-        entries.push(...page.nodes)
-        if (page.endCursor === undefined) break
-        after = page.endCursor
+      // Organizations and their repositories come from REST: GraphQL leaves out an organization
+      // that restricts OAuth app access (it answers an empty connection, no error) even when the
+      // REST API, under the same gh token, lists it and its repositories.
+      const organizations = arr(
+        await ghJson(apiArgs(DEFAULT_HOST, `user/orgs?per_page=${ORGANIZATION_LIST_MAX}`), {
+          cacheKey: 'user-orgs',
+          staleFallback: true,
+        }),
+        'organizations'
+      )
+        .map((node) => str(obj(node, 'organization').login, 'organization.login', 100))
+        .filter((login) => ORGANIZATION_LOGIN.test(login))
+      const open = organizations.filter((login) => isOpenMembershipOrganization(login))
+      const teams = organizations.filter((login) => !isOpenMembershipOrganization(login))
+      const openAllowance = open.length > 0 ? Math.min(OPEN_MEMBERSHIP_ALLOWANCE, limit) : 0
+      const regularLimit = limit - openAllowance
+      // One organization that refuses (SAML SSO not authorized, trade controls) leaves only
+      // its own repositories out.
+      const readOrganization = async (login: string, bound: number): Promise<unknown[]> => {
+        const entries: unknown[] = []
+        // One page size for every page, so page numbers stay aligned.
+        const perPage = Math.min(PAGE_MAX, bound)
+        try {
+          for (let page = 1; entries.length < bound; page += 1) {
+            const path = `orgs/${login}/repos?per_page=${perPage}&page=${page}&sort=updated&direction=desc`
+            const rows = arr(
+              await ghJson(apiArgs(DEFAULT_HOST, path), { cacheKey: path, staleFallback: true }),
+              'organization.repositories'
+            )
+            entries.push(...rows.map((row) => restRepository(row)))
+            if (rows.length < perPage) break
+          }
+        } catch {
+          return []
+        }
+        return entries.slice(0, bound)
       }
-      return entries.slice(0, limit).map((entry) => mapRepositorySummary(entry))
+      const regular = [
+        ...(await readConnection(
+          VIEWER_REPOSITORIES_QUERY,
+          {},
+          ['viewer', 'repositories'],
+          regularLimit
+        )),
+      ]
+      for (const login of teams) regular.push(...(await readOrganization(login, regularLimit)))
+      const openNodes: unknown[] = []
+      for (const login of open) {
+        if (openNodes.length >= openAllowance) break
+        openNodes.push(...(await readOrganization(login, openAllowance - openNodes.length)))
+      }
+      const seen = new Set<string>()
+      const unique = (entries: readonly GitHubRepositorySummary[]) =>
+        entries.filter((entry) => {
+          const key = entry.nameWithOwner.toLowerCase()
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      const newestFirst = (entries: GitHubRepositorySummary[]) =>
+        entries.toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      return [
+        ...unique(newestFirst(regular.map((entry) => mapRepositorySummary(entry)))).slice(
+          0,
+          regularLimit
+        ),
+        ...unique(newestFirst(openNodes.map((entry) => mapRepositorySummary(entry)))).slice(
+          0,
+          openAllowance
+        ),
+      ]
     },
 
     'dev.github.repository': async (command) => {
