@@ -30,6 +30,13 @@ export type {
 } from './hosted-agent-sim-controller'
 export { createHostedSimController } from './hosted-agent-sim-controller'
 
+/** How the signed-out notice names the surface it stands in for. */
+const SIGN_IN_TITLE: Record<SimSurface, string> = {
+  hq: 'Sign in to use HQ',
+  'room-designer': 'Sign in to use the room designer',
+  'character-designer': 'Sign in to use the character designer',
+}
+
 /**
  * A hosted Agent Sim surface in an iframe. It renders nothing of the sim itself: the frame's
  * origin, how Adea asks for a launch, and the frame's address all come from the caller, so a
@@ -237,8 +244,8 @@ export function HostedAgentSim(props: {
                 class="max-w-md"
                 announceAs={notice().tone === 'error' && !signedOut() ? 'alert' : 'status'}
                 icon={signedOut() ? <LogIn /> : <TriangleAlert />}
-                title={notice().title}
-                detail={notice().detail}
+                title={signedOut() ? SIGN_IN_TITLE[props.surface] : notice().title}
+                detail={signedOut() ? 'Agent Sim needs your ADEA account.' : notice().detail}
                 {...(signedOut() && props.onSignIn
                   ? { action: () => props.onSignIn?.(), actionLabel: 'Sign in' }
                   : notice().retryable

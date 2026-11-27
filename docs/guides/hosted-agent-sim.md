@@ -19,6 +19,10 @@ launch state. A failed Sim launch does not revoke their workspace identity.
   allowlist are independent gates. A missing or invalid origin, foreign caller,
   or malformed body does not open the database; a missing grant or a failed
   authority lookup issues no code. A hostname alone grants nothing.
+  On the client, a 401 or 403 launch answer is a denial, not an outage: an
+  unauthenticated one shows the sign-in notice with its Sign in action, any other
+  shows the not-included-in-this-account notice. A network failure, a timeout or
+  a server error keeps the "did not respond" notice with Try again.
 - `createSimHost` runs at a distinct origin and cookie host. Its public frame
   document and bootstrap contain no private engine bytes. CSP admits only the
   configured exact parents and self-hosted scripts, with the WebAssembly-only
