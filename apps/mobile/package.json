@@ -15,12 +15,12 @@
     "capacitor:update:after": "node ../../scripts/normalize-mobile-android-settings.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.6.0",
-    "@capacitor/core": "8.6.0",
-    "@capacitor/ios": "8.6.0"
+    "@capacitor/android": "8.6.2",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.0",
+    "@capacitor/cli": "8.6.2",
     "@types/node": "^26.6.6"
   }
 }
