@@ -201,14 +201,25 @@ export class AgentHqApiClient {
     return this.request('/sim/config', { signal })
   }
 
-  /** Protocol validation belongs to the spatial caller; credentials stay in this transport. */
-  requestSimLaunch(input: unknown, signal: AbortSignal): Promise<unknown> {
-    return this.request('/sim/launch', {
-      method: 'POST',
-      signal,
-      body: JSON.stringify(input),
-      headers: { 'Content-Type': 'application/json' },
-    })
+  /**
+   * Protocol validation belongs to the spatial caller; credentials stay in this transport. A 401
+   * or 403 is a denial, not an outage: it resolves to the denial the caller can show (sign in, or
+   * not available for this account). Anything else that fails still rejects.
+   */
+  async requestSimLaunch(input: unknown, signal: AbortSignal): Promise<unknown> {
+    try {
+      return await this.request('/sim/launch', {
+        method: 'POST',
+        signal,
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+      })
+    } catch (error) {
+      if (!(error instanceof ApiClientError) || (error.status !== 401 && error.status !== 403))
+        throw error
+      const signedOut = error.status === 401 || error.reason === 'unauthenticated'
+      return { status: 'denied', reason: signedOut ? 'unauthenticated' : 'not_entitled' }
+    }
   }
 
   private readonly baseUrl: string
