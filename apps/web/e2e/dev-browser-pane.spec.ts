@@ -967,21 +967,22 @@ const annotateCommands = (page: import('@playwright/test').Page) =>
       .commands.filter((command) => command.operation === 'dev.browser.annotate')
   )
 
-test('BrowserPane can annotate a visible frame while the lane is agent-owned', async ({ page }) => {
-  const { annotate, surface } = await mountAnnotateSurface(page, '?owner=agent')
-  await dragRegion(page, surface, { x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 })
-  await annotate.getByRole('button', { name: 'Submit annotation' }).click()
-
-  await expect(annotate.getByRole('status', { name: 'Annotation result' })).toContainText(
-    'annotation 00000000'
+test('BrowserPane disables annotate with a reason while the lane is agent-owned', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
   )
-  const commands = await annotateCommands(page)
-  expect(commands).toHaveLength(1)
-  expect(commands[0].resource).toEqual({
-    kind: 'browser_lane',
-    id: 'browser-pane-fixture-lane',
-    generation: 7,
-  })
+  await page.goto(`${BROWSER_PANE_HARNESS_PATH}?owner=agent`)
+  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  const pane = page.getByRole('region', { name: 'Browser' })
+  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
+
+  const menu = await openBrowserMenu(pane, 'More browser actions')
+  const annotate = menu.getByRole('menuitem', { name: 'Annotate frame' })
+  await expect(annotate).toBeDisabled()
+  await expect(annotate).toHaveAttribute('title', /agent-owned/)
 })
 
 test('BrowserPane submits a dragged region bound to lane, target, and generation', async ({
