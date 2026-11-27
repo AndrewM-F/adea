@@ -407,6 +407,75 @@ The run also found that a fresh clone fails `shell:build` on `packages/workspace
 `nav-row-menu.tsx`), and that the isolated profile read the real install's harness sign-ins and the
 shell contacted hosts at startup ([adea#30](https://gitlab.com/adea-ai/ade/adea/-/work_items/30)).
 
+## Status on GitLab main, 2026-11-27
+
+Checked against `main` `f6df514c6ac4611d413a6541cd7faea5c45d0002`. The manifest pin is still
+`2de0a369…` and no status moves: this section records which fixes for the 2026-11-25 failures are
+now merged, which repository gaps gained tests, and the exact runs that are left.
+
+### Fixes for the 2026-11-25 failures, now on main
+
+| Failed step or id    | Fix                                                                                                                                                                                                                                                                                                                                                                | Still needed                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
+| `child-cancel`, A16  | control-plane [!153](https://gitlab.com/adea-ai/ade/control-plane/-/merge_requests/153): pi-host's lead settlement ends a stopped lead `cancelled` and a crashed one `timed_out` once its deadline passes, ends the execution, and releases the reservation except the aborted request's own hold.                                                                 | The live step on a signed daily.    |
+| `cap-and-alert`      | control-plane [!154](https://gitlab.com/adea-ai/ade/control-plane/-/merge_requests/154) raises the alert first, then refuses with `PI_LEAD_SPEND_CAP_REACHED` (409); adea [!548](https://gitlab.com/adea-ai/ade/adea/-/merge_requests/548) records `SPEND_CAP_REACHED` and shows "Spend limit reached" with "Nothing ran. This computer’s spend limit is reached." | The live step on a signed daily.    |
+| A12 (Open in Dev)    | adea [!548](https://gitlab.com/adea-ai/ade/adea/-/merge_requests/548): a dispatched lead turn opens `pi-lead:<dispatchId>` in Dev, not its engine session.                                                                                                                                                                                                         | The packaged row on a signed daily. |
+| pi-host in the build | `apps/desktop/shell/src/pi-device/pi-host-pin.json` pins `workspace-v10.1.6` (sha256 `a5ba7ebf…9bba38`), which carries both control-plane fixes. The 2026-11-25 run used `workspace-v9.6.1`.                                                                                                                                                                       | None.                               |
+| Native window black  | adea#14 owns it; the renderer MRs (adea !531, !532) are open.                                                                                                                                                                                                                                                                                                      | Merge, then the packaged rows.      |
+
+### Repository gaps closed by new tests
+
+Both are hermetic unit tests next to the tests they extend. They become manifest evidence only
+with receipts at the next re-pin.
+
+| Id        | Test                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REQ-131` | `packages/workspace-ui/tests/unit/composer-reconnect-draft.test.tsx`: "an unsent draft stays in the composer across a reconnect and is never sent by it" and "a message refused while offline waits through the reconnect and is retried only on send, with its key". The connection notice and the composer render together, as in `ConversationSurface`, through two drops and returns.                  |
+| `A30`     | `packages/db/tests/unit/migration-snapshot-comparator.test.ts`, "link preservation across a migration (A30)": preserved thread, attachment, artifact and published-message links compare identical; a re-pointed link is a remap naming the link (`threadRootMessageId`, `messageId`, `artifactId`, `publishedMessageId`); a dropped link is a remap, and a link whose record is gone is a missing record. |
+
+The other `repo-evidence` gaps are unchanged and need an owner decision or a control-plane mapping,
+not an Adea test: A05 (dispatch is to the lead, never by name), A13, A37, A38 and REQ-108 (the
+evidence is in control-plane, which this manifest does not map), A35 (whether workspace deletion
+gated on verified cleanup is "deletion of a non-Home lead failing closed") and REQ-177 (owner
+acceptance of [m18-restoration-limits.md](m18-restoration-limits.md)).
+
+### The next re-pin
+
+A candidate envelope counts only if its `sources` equal the pinned SHA, so the next re-pin goes to
+the exact source of the signed daily the live run uses, not to an arbitrary `main`. At that commit,
+regenerate every receipt with its recorded command (the 21 DB-backed suites need the disposable
+database described in [Reproduction](#reproduction)), add receipts for the two tests above, and
+commit the candidate envelopes from the run.
+
+### Runs left
+
+On the newest signed macOS arm64 daily, isolated profile on the owner's Mac (`ADEA_PROFILE`,
+its own `ADEA_DATA_DIR`, `ADEA_SHELL_PORT=4791`, OpenCode Go `mimo-v2.6-flash`):
+
+1. `lead-turn`: blocked before a key, one completed turn after it, a double Start making one
+   execution, revoke then "Setup blocked · Nothing ran". Also a forced provider failure keeping the
+   draft, transcript and receipts (REQ-133) and one lead-management call with its confirmation (A33).
+2. `child-session`: two children admitted while the person keeps typing and while a lead question
+   waits (A08, A15), each result published once.
+3. `child-cancel`: cancel one running child, then Stop the lead while another child runs. Expect
+   `cancelled` for both, the lead execution ended, and the $5 reservation released (REQ-132, A17,
+   A18). Then retry the lead and check no late event from the old attempt lands (A18).
+4. `cap-and-alert`: `ADEA_TEST_SPEND_CAP_USD=0.0055` and `ADEA_TEST_SPEND_ALERT_USD=0.005`. Expect
+   the alert, then "Spend limit reached" with nothing run, including with two children running
+   (REQ-118, REQ-119, REQ-150, REQ-151, A26, A40).
+5. `relay-approval`: approve a member session from a second device (a browser on another machine is
+   enough), then read history from it (A23, A36).
+6. Packaged rows: `bun run test:packaged:vault` on the signed build (REQ-059); Open in Dev on a
+   completed turn (A12); pi-host SIGKILL mid-turn, expecting the execution to end and the
+   reservation to release (A16); two tabs plus a throttled client and a reconnect (REQ-134, A24);
+   keyboard traversal, VoiceOver, 200% zoom and reduced motion in the native window (REQ-135,
+   REQ-136, A25); a restart with a tool approval pending (A19); a kill after an external write and
+   before its receipt (A20); a private and a group chat with the same persona (A03); an upgrade from
+   the previous daily with pinned work open (A29); the full workflow pass (A32).
+7. Needs more than the Mac: a signed-in native subscription with quota exhaustion and an auth-mode
+   change (A22); device-side Pi instrumentation (REQ-153); a migration report over real before and
+   after data (REQ-174).
+
 ## Superseded (3)
 
 | Id        | Replaced by                                                                                                                                                                                                                                                  | Why                                                                                                    |

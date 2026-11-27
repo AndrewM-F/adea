@@ -2191,3 +2191,92 @@ function findingOfEveryUnknownFamily(comparison: MigrationSnapshotComparison): s
     .filter((finding) => finding.findingClass === 'unknown_domain')
     .map((finding) => finding.family)
 }
+
+const linkedMessage = (
+  overrides: Partial<Extract<MigrationSnapshotRecord, { family: 'messages' }>> = {}
+): MigrationSnapshotRecord => ({
+  channelId: 'ch-1',
+  deleted: false,
+  family: 'messages',
+  messageId: 'msg-reply',
+  threadRootMessageId: 'msg-root',
+  workspaceId: 'wsp-1',
+  ...overrides,
+})
+const linkedContent = (messageId: string | null): MigrationSnapshotRecord => ({
+  ...contentRef('a'.repeat(64)),
+  messageId,
+})
+
+describe('link preservation across a migration (A30)', () => {
+  test('preserved thread, attachment, artifact and published-message links compare identical', () => {
+    const sections = {
+      artifactReferenceGrants: section([grant()]),
+      contentRefs: section([linkedContent('msg-reply')]),
+      leadTurnRuntime: section([leadTurnRuntime({ publishedMessageId: 'msg-reply' })]),
+      messages: section([
+        linkedMessage({ messageId: 'msg-root', threadRootMessageId: null }),
+        linkedMessage(),
+      ]),
+    }
+    const comparison = compare(sections, sections)
+    for (const family of [
+      'artifactReferenceGrants',
+      'contentRefs',
+      'leadTurnRuntime',
+      'messages',
+    ] as const) {
+      expect(findingsFor(comparison, family)).toEqual([])
+    }
+  })
+
+  test('a re-pointed link is a remap naming the link, never identical', () => {
+    const comparison = compare(
+      {
+        artifactReferenceGrants: section([grant()]),
+        contentRefs: section([linkedContent('msg-reply')]),
+        leadTurnRuntime: section([leadTurnRuntime({ publishedMessageId: 'msg-reply' })]),
+        messages: section([linkedMessage()]),
+      },
+      {
+        artifactReferenceGrants: section([grant({ artifactId: 'art-9' })]),
+        contentRefs: section([linkedContent('msg-other')]),
+        leadTurnRuntime: section([leadTurnRuntime({ publishedMessageId: 'msg-other' })]),
+        messages: section([linkedMessage({ threadRootMessageId: 'msg-other-root' })]),
+      }
+    )
+    expect(comparison.verdict).toBe('divergent')
+    const remaps = (family: MigrationSnapshotFamily) =>
+      findingsFor(comparison, family, 'remapped_record').map((finding) => finding.detail.field)
+    expect(remaps('messages')).toEqual(['threadRootMessageId'])
+    expect(remaps('contentRefs')).toEqual(['messageId'])
+    expect(remaps('artifactReferenceGrants')).toEqual(['artifactId'])
+    expect(remaps('leadTurnRuntime')).toEqual(['publishedMessageId'])
+  })
+
+  test('a dropped link is a remap, and a link whose record is gone is a missing record', () => {
+    const comparison = compare(
+      {
+        contentRefs: section([linkedContent('msg-reply')]),
+        messages: section([
+          linkedMessage({ messageId: 'msg-root', threadRootMessageId: null }),
+          linkedMessage(),
+        ]),
+      },
+      {
+        // The attachment lost its message and the thread root itself is gone.
+        contentRefs: section([linkedContent(null)]),
+        messages: section([linkedMessage()]),
+      }
+    )
+    expect(comparison.verdict).toBe('divergent')
+    expect(
+      findingsFor(comparison, 'contentRefs', 'remapped_record').map(
+        (finding) => finding.detail.field
+      )
+    ).toEqual(['messageId'])
+    const missing = findingsFor(comparison, 'messages', 'missing_record')
+    expect(missing.map((finding) => finding.stableId)).toEqual(['msg-root'])
+    expect(missing[0]?.side).toBe('after')
+  })
+})
