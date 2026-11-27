@@ -384,10 +384,12 @@ export async function publishTap(
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
-    GIT_AUTHOR_NAME: 'Adea Release',
-    GIT_AUTHOR_EMAIL: 'release@adea.dev',
-    GIT_COMMITTER_NAME: 'Adea Release',
-    GIT_COMMITTER_EMAIL: 'release@adea.dev',
+    // GitLab rejects a push whose committer is not a verified email of the token's user, so the
+    // tap commit carries the repository's agreed identity rather than a synthetic release address.
+    GIT_AUTHOR_NAME: 'A. Mahoney-Fernandes',
+    GIT_AUTHOR_EMAIL: 'noreply@andrewmf.com',
+    GIT_COMMITTER_NAME: 'A. Mahoney-Fernandes',
+    GIT_COMMITTER_EMAIL: 'noreply@andrewmf.com',
   }
   const git = (args: string[]) => {
     const result = spawnSync('git', args, { cwd: join(work, 'tap'), env: gitEnv, encoding: 'utf8' })
