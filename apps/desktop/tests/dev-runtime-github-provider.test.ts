@@ -95,7 +95,7 @@ const REPO_NODES = [
   },
 ]
 
-/** gh's `api graphql` reply for the viewer's affiliated repositories. */
+/** gh's `api graphql` reply for one repository connection page. */
 function viewerRepositoriesJson(
   nodes: readonly unknown[],
   pageInfo: { hasNextPage: boolean; endCursor: string | null } = {
@@ -104,6 +104,64 @@ function viewerRepositoriesJson(
   }
 ): string {
   return JSON.stringify({ data: { viewer: { repositories: { nodes, pageInfo } } } })
+}
+
+type GraphqlRequest = { query: string; variables: Record<string, unknown> }
+
+/** A REST repository row as `orgs/{org}/repos` returns it. */
+function restRepository(node: {
+  nameWithOwner: string
+  url: string
+  visibility: string
+  updatedAt: string
+  isFork: boolean
+}): Record<string, unknown> {
+  return {
+    full_name: node.nameWithOwner,
+    html_url: node.url,
+    visibility: node.visibility.toLowerCase(),
+    private: node.visibility !== 'PUBLIC',
+    updated_at: node.updatedAt,
+    fork: node.isFork,
+  }
+}
+
+type RepositoryNode = Parameters<typeof restRepository>[0]
+
+/** A gh runner that answers the repository listing: the viewer's GraphQL connection, REST
+ *  `user/orgs`, and REST `orgs/{org}/repos`. */
+function repositoryListingRunner(answers: {
+  viewer: (request: GraphqlRequest) => string
+  organizations?: readonly string[]
+  organization?: (login: string) => readonly RepositoryNode[] | 'refuse'
+}): { runner: GhRunner; requests: GraphqlRequest[]; calls: GhCall[] } {
+  const requests: GraphqlRequest[] = []
+  const calls: GhCall[] = []
+  const runner: GhRunner = async (args, options) => {
+    calls.push(args)
+    const path = args[1] ?? ''
+    if (path.startsWith('user/orgs'))
+      return {
+        stdout: JSON.stringify((answers.organizations ?? []).map((login) => ({ login }))),
+        stderr: '',
+        exitCode: 0,
+      }
+    const organization = path.match(/^orgs\/([^/]+)\/repos/)?.[1]
+    if (organization !== undefined) {
+      const rows = answers.organization?.(organization) ?? []
+      return rows === 'refuse'
+        ? {
+            stdout: '',
+            stderr: 'gh: HTTP 403: Resource protected by organization SAML',
+            exitCode: 1,
+          }
+        : { stdout: JSON.stringify(rows.map(restRepository)), stderr: '', exitCode: 0 }
+    }
+    const request = JSON.parse(options?.stdin ?? '{}') as GraphqlRequest
+    requests.push(request)
+    return { stdout: answers.viewer(request), stderr: '', exitCode: 0 }
+  }
+  return { runner, requests, calls }
 }
 
 const REPO_LIST_JSON = viewerRepositoriesJson(REPO_NODES)
@@ -447,9 +505,7 @@ describe('github remote provider', () => {
   test('repository listing maps the viewer repositories and answers typed failures', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const { runner, calls } = ghFixture((path) =>
-      path === 'graphql' ? { stdout: REPO_LIST_JSON } : { exitCode: 1, stderr: 'unexpected' }
-    )
+    const { runner, calls } = repositoryListingRunner({ viewer: () => REPO_LIST_JSON })
     const { authority } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
     const reply = await execute(
@@ -478,9 +534,10 @@ describe('github remote provider', () => {
         observedAt: (reply.value as { observedAt: string }[])[1]!.observedAt,
       },
     ])
-    // One fixed-argv `gh api graphql` invocation scoped to the host; the
-    // document and variables travel on stdin, never in argv.
+    // Fixed-argv gh invocations scoped to the host: REST organizations, then the viewer's
+    // GraphQL repositories, whose document and variables travel on stdin, never in argv.
     expect(calls).toEqual([
+      ['api', 'user/orgs?per_page=100', '--hostname', 'github.com'],
       ['api', 'graphql', '--hostname', 'github.com', '--input', '-', '--method', 'POST'],
     ])
     // The reply decodes through the strict contract decoder.
@@ -494,46 +551,66 @@ describe('github remote provider', () => {
     })
   })
 
-  // Regression: `gh repo list` with no owner only lists repositories the
-  // account personally owns, so an account whose projects live in an
-  // organization saw an empty "From GitHub" list. The read must ask for
-  // owner, collaborator, and organization-member repositories.
-  test('repository listing requests organization and collaborator repositories', async () => {
+  // Regression: `gh repo list` with no owner only lists repositories the account personally
+  // owns, so an account whose projects live in an organization saw an empty "From GitHub" list.
+  // Organization repositories are read per organization: the ORGANIZATION_MEMBER affiliation also
+  // returns every private fork that inherits access from an organization, and for an EpicGames
+  // member that was 65,000 strangers' UnrealEngine forks ahead of the account's own repositories.
+  test('repository listing reads owned, collaborator, and each organization repositories', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const stdins: string[] = []
-    const calls: GhCall[] = []
-    const runner: GhRunner = async (args, options) => {
-      calls.push(args)
-      stdins.push(options?.stdin ?? '')
-      return {
-        stdout: viewerRepositoriesJson([
-          {
-            nameWithOwner: 'adea-ai/adea',
-            url: 'https://github.com/adea-ai/adea',
-            visibility: 'PRIVATE',
-            updatedAt: '2026-11-03T10:00:00Z',
-            isFork: false,
-          },
-        ]),
-        stderr: '',
-        exitCode: 0,
-      }
-    }
+    const repo = (nameWithOwner: string, updatedAt: string) => ({
+      nameWithOwner,
+      url: `https://github.com/${nameWithOwner}`,
+      visibility: 'PRIVATE',
+      updatedAt,
+      isFork: false,
+    })
+    const { runner, requests, calls } = repositoryListingRunner({
+      viewer: () => viewerRepositoriesJson([repo('amf/notes', '2026-11-01T10:00:00Z')]),
+      organizations: ['EpicGames', 'adea-ai'],
+      organization: (login) =>
+        login === 'adea-ai'
+          ? [repo('adea-ai/adea', '2026-11-03T10:00:00Z')]
+          : [repo('EpicGames/UnrealEngine', '2026-11-27T10:00:00Z')],
+    })
     const { authority } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
     const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))
     expect(reply.ok).toBe(true)
     if (!reply.ok) return
+    // Newest first, with the open-membership organization's repositories after everything else
+    // however recently they changed.
     expect((reply.value as { nameWithOwner: string }[]).map((r) => r.nameWithOwner)).toEqual([
       'adea-ai/adea',
+      'amf/notes',
+      'EpicGames/UnrealEngine',
     ])
-    expect(calls[0]?.slice(0, 2)).toEqual(['api', 'graphql'])
-    const request = JSON.parse(stdins[0]!) as { query: string; variables: Record<string, unknown> }
-    expect(request.query).toContain('ORGANIZATION_MEMBER')
-    expect(request.query).toContain('COLLABORATOR')
-    expect(request.query).toMatch(/ownerAffiliations:\s*\[[^\]]*ORGANIZATION_MEMBER/)
-    expect(request.variables).toEqual({ first: 100, after: null })
+    const viewer = requests.find((request) => request.query.includes('affiliations'))!
+    expect(viewer.query).not.toContain('ORGANIZATION_MEMBER')
+    expect(viewer.query).toMatch(/affiliations:\s*\[OWNER, COLLABORATOR\]/)
+    expect(viewer.variables).toEqual({ first: 100, after: null })
+    expect(calls.map((call) => call[1]).filter((path) => path?.startsWith('orgs/'))).toEqual([
+      'orgs/adea-ai/repos?per_page=100&page=1&sort=updated&direction=desc',
+      'orgs/EpicGames/repos?per_page=20&page=1&sort=updated&direction=desc',
+    ])
+    for (const request of requests) expect(request.query).not.toContain('EpicGames')
+  })
+
+  test('repository listing skips an organization that refuses its repositories', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const { runner } = repositoryListingRunner({
+      viewer: () => REPO_LIST_JSON,
+      organizations: ['saml-org'],
+      organization: () => 'refuse',
+    })
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect((reply.value as unknown[]).length).toBe(2)
   })
 
   test('repository listing follows the cursor across pages up to the requested bound', async () => {
@@ -547,21 +624,17 @@ describe('github remote provider', () => {
       isFork: false,
     })
     const variables: Record<string, unknown>[] = []
-    const runner: GhRunner = async (_args, options) => {
-      const request = JSON.parse(options?.stdin ?? '{}') as { variables: Record<string, unknown> }
-      variables.push(request.variables)
-      const second = request.variables.after === 'cursor-1'
-      return {
-        stdout: second
+    const { runner } = repositoryListingRunner({
+      viewer: (request) => {
+        variables.push(request.variables)
+        return request.variables.after === 'cursor-1'
           ? viewerRepositoriesJson([node(101), node(102)], { hasNextPage: true, endCursor: 'c2' })
           : viewerRepositoriesJson(
               Array.from({ length: 100 }, (_, index) => node(index + 1)),
               { hasNextPage: true, endCursor: 'cursor-1' }
-            ),
-        stderr: '',
-        exitCode: 0,
-      }
-    }
+            )
+      },
+    })
     const { authority } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
     const reply = await execute(
@@ -581,20 +654,19 @@ describe('github remote provider', () => {
   test('repository listing keeps the readable repositories when an organization refuses (SAML)', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const runner: GhRunner = async () => ({
-      stdout: JSON.stringify({
-        data: {
-          viewer: {
-            repositories: {
-              nodes: REPO_NODES,
-              pageInfo: { hasNextPage: false, endCursor: null },
+    const { runner } = repositoryListingRunner({
+      viewer: () =>
+        JSON.stringify({
+          data: {
+            viewer: {
+              repositories: {
+                nodes: REPO_NODES,
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
             },
           },
-        },
-        errors: [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML' }],
-      }),
-      stderr: '',
-      exitCode: 0,
+          errors: [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML' }],
+        }),
     })
     const { authority } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
@@ -621,11 +693,10 @@ describe('github remote provider', () => {
   test('repository listing surfaces a gh failure as a typed DevError', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const { runner } = ghFixture((path) =>
-      path === 'graphql'
-        ? { exitCode: 4, stderr: 'gh: To get started with GitHub CLI, please run: gh auth login' }
-        : { exitCode: 1, stderr: 'unexpected' }
-    )
+    const { runner } = ghFixture(() => ({
+      exitCode: 4,
+      stderr: 'gh: To get started with GitHub CLI, please run: gh auth login',
+    }))
     const { authority, registered } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
     const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))

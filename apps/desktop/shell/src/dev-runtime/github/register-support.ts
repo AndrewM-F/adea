@@ -42,8 +42,25 @@ import { UntrustedError, arr, isoTimestamp, literal, num, obj, optStr, str } fro
 export const PLAN_TTL_MS = 10 * 60_000
 export const CACHE_TTL_MS = 30_000
 export const PAGE_MAX = 100
-/** The `dev.github.repositories` ceiling: one bounded `gh repo list` page. */
+/** The `dev.github.repositories` ceiling. */
 export const REPO_LIST_MAX = 200
+/** Organizations read for the repository listing. */
+export const ORGANIZATION_LIST_MAX = 100
+/** Repositories from open-membership organizations kept at the end of the listing: enough for
+ *  the client to offer them to members, never enough to crowd the account's own. */
+export const OPEN_MEMBERSHIP_ALLOWANCE = 20
+
+/** GitHub organizations anyone can join by signing up for something, not a team: every Unreal
+ *  Engine licensee who links GitHub joins EpicGames. Kept in step with dev-view's
+ *  source-control-app/model/open-membership.ts, which hides them in the sidebar. */
+const OPEN_MEMBERSHIP_ORGANIZATIONS: ReadonlySet<string> = new Set(['epicgames'])
+
+/** A GitHub organization login, safe to place in a REST path. */
+export const ORGANIZATION_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+
+export function isOpenMembershipOrganization(login: string): boolean {
+  return OPEN_MEMBERSHIP_ORGANIZATIONS.has(login.toLowerCase())
+}
 const GH_READ_BUDGET = 2 * 1024 * 1024
 export const TITLE_MAX = 256
 export const BODY_MAX = 65_536
