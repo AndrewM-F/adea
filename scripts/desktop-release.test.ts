@@ -88,8 +88,9 @@ describe('CircleCI desktop release', () => {
   })
 
   test('builds macOS on Apple silicon and linux-x64 natively, never emulated', () => {
-    expect(config.jobs['desktop-daily-macos']!.macos).toBeDefined()
-    expect(config.jobs['desktop-daily-macos']!.resource_class).toStartWith('m4pro.')
+    // The self-hosted Apple silicon runner, with the Xcode its host selected (no image pin).
+    expect(config.jobs['desktop-daily-macos']!.machine).toBe(true)
+    expect(config.jobs['desktop-daily-macos']!.resource_class).toBe('adea-ai/macos')
     expect(cloudLinuxVm(config.jobs['desktop-daily-linux']!)).toBe(true)
     expect(cloudLinuxVm(config.jobs['desktop-stable']!)).toBe(true)
     for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
