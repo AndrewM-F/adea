@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
-  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
+  "executedAtHead": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
   "file": "packages/data/tests/unit/zero-model-call-journey.test.ts",
   "command": "cd packages/data && bun test --preload @adea-ai/ui/testing/solid-transform tests/unit/zero-model-call-journey.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["REQ-005"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"14\" failures=\"0\" skipped=\"0\" time=\"0.400640426\">\n  <testsuite name=\"tests/unit/zero-model-call-journey.test.ts\" file=\"tests/unit/zero-model-call-journey.test.ts\" tests=\"1\" assertions=\"14\" failures=\"0\" skipped=\"0\" time=\"0.397653401\" hostname=\"vm\">\n    <testcase name=\"browse, reconnect and opening a transcript make zero model, catalog or lead-execution calls\" classname=\"\" time=\"0.068822\" file=\"tests/unit/zero-model-call-journey.test.ts\" line=\"177\" assertions=\"14\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"14\" failures=\"0\" skipped=\"0\" time=\"0.270517307\">\n  <testsuite name=\"tests/unit/zero-model-call-journey.test.ts\" file=\"tests/unit/zero-model-call-journey.test.ts\" tests=\"1\" assertions=\"14\" failures=\"0\" skipped=\"0\" time=\"0.267718239\" hostname=\"omarchy\">\n    <testcase name=\"browse, reconnect and opening a transcript make zero model, catalog or lead-execution calls\" classname=\"\" time=\"0.069362\" file=\"tests/unit/zero-model-call-journey.test.ts\" line=\"177\" assertions=\"14\" />\n  </testsuite>\n</testsuites>\n"
 }
