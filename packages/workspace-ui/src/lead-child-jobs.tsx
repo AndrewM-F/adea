@@ -6,33 +6,14 @@ import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
   leadChildJobRows,
-  leadChildJobsRead,
   leadChildStateLabel,
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
+import { leadChildrenUnsettled, leadChildSharedRead, readLeadChildren } from './lead-child-reads'
 import { useViewActive } from './view-active'
 import { subagentProgress } from './agent-thread-handoff'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
-
-/**
- * The latest child-jobs read per lead turn, shared by every mounted block for that turn: the
- * conversation's inline block and the Threads panel show the same read. A read is ordered by when
- * it was asked, so a slow answer still lands unless a later-asked read already did; a newer read
- * is never replaced by an older one.
- */
-const [sharedReads, setSharedReads] = createSignal<
-  Readonly<Record<string, Readonly<{ asked: number; read: LeadChildJobsRead }>>>
->({})
-let asked = 0
-const readKey = (workspaceId: string, intentId: string) => `${workspaceId}\u0000${intentId}`
-function recordRead(key: string, order: number, read: LeadChildJobsRead) {
-  setSharedReads((current) => {
-    const held = current[key]
-    if (held && held.asked > order) return current
-    return { ...current, [key]: { asked: order, read } }
-  })
-}
 
 /**
  * What the inline block re-reads on: the lead's state, how far its progress has read, and how many
@@ -56,7 +37,10 @@ export function LeadChildJobs(props: {
   client: LeadChildJobsPort
   workspaceId: string
   intentId: string
-  /** Re-read while the lead is live; a finished lead is read once. */
+  /**
+   * Re-read while the lead is live. A finished or stopped lead is read once more, and then for as
+   * long as any child it lists has not ended: a child keeps running after its lead stops.
+   */
   live: boolean
   /**
    * What the lead turn last showed: its state and how far its progress has read. Each change is one
@@ -68,7 +52,7 @@ export function LeadChildJobs(props: {
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
   const read = (): LeadChildJobsRead | null =>
-    sharedReads()[readKey(props.workspaceId, props.intentId)]?.read ?? null
+    leadChildSharedRead(props.workspaceId, props.intentId)
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
   // The lead turn a read is for: the effect below tracks it, a tick or a handler reads it as is.
@@ -77,25 +61,8 @@ export function LeadChildJobs(props: {
     workspaceId: props.workspaceId,
     intentId: props.intentId,
   })
-  const refresh = async ({ client, workspaceId, intentId } = lead()) => {
-    const key = readKey(workspaceId, intentId)
-    const order = ++asked
-    try {
-      const response = await client.getLeadTurnChildren(workspaceId, intentId, {
-        limit: 50,
-      })
-      // The read is the turn's, not this block's: it lands in the shared reads even when the block
-      // that asked was unmounted meanwhile. The turn's controls remount the block as they update,
-      // and dropping those reads kept a running child unlisted until the lead ended (adea#4, row
-      // 1d of the 2026-11-27 cert: 21 reads, each listing the child running, none shown).
-      recordRead(key, order, leadChildJobsRead(response))
-    } catch {
-      recordRead(key, order, {
-        availability: 'unavailable',
-        message: 'Child jobs could not be read right now. Refresh to try again.',
-      })
-    }
-  }
+  const refresh = ({ client, workspaceId, intentId } = lead()) =>
+    readLeadChildren(client, workspaceId, intentId)
   createEffect(lead, (input) => {
     setPending(new Set<string>())
     setNotice(null)
@@ -135,24 +102,25 @@ export function LeadChildJobs(props: {
       void refresh()
     }
   }
-  createEffect(
-    () => props.live,
-    (live) => {
-      if (!live) return
-      hiddenTicks = 0
-      const timer = setInterval(tick, LEAD_CHILD_JOBS_POLL_MS)
-      document.addEventListener('visibilitychange', readIfShown)
-      return () => {
-        clearInterval(timer)
-        document.removeEventListener('visibilitychange', readIfShown)
-      }
+  // The jobs are followed while the lead is live, and after it ends while any listed child has not:
+  // the lead's own end stopped the reads, so a child still running then was shown `running` after
+  // it completed, and one read only as dispatched stayed so (row 2 of the 2026-11-27 Mac cert).
+  const following = () => props.live || leadChildrenUnsettled(read())
+  createEffect(following, (live) => {
+    if (!live) return
+    hiddenTicks = 0
+    const timer = setInterval(tick, LEAD_CHILD_JOBS_POLL_MS)
+    document.addEventListener('visibilitychange', readIfShown)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', readIfShown)
     }
-  )
+  })
   // Shown again (a kept view brought back): a live lead reads at once. Only the transition reads;
   // a lead going live starts its poll above, and a new lead is read by the first effect.
   let wasShown: boolean | undefined
   createEffect(
-    () => ({ shown: active(), live: props.live, lead: lead() }),
+    () => ({ shown: active(), live: following(), lead: lead() }),
     ({ shown: nowShown, live, lead: input }) => {
       const showing = nowShown && wasShown === false
       wasShown = nowShown

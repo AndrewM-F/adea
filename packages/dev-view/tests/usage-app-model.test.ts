@@ -9,6 +9,7 @@ import {
   chartSeries,
   formatCost,
   formatTokens,
+  formatUsageCost,
   rangeFor,
   reportMatches,
   reportStale,
@@ -79,6 +80,18 @@ describe('Usage model', () => {
     expect(formatTokens('999')).toBe('999')
     expect(formatCost('2253000000')).toBe('$2,253')
     expect(formatCost('3730000')).toBe('$3.73')
+  })
+
+  test('a reported cost reads as money, never as float noise', () => {
+    // Row 6 of the 2026-11-27 Mac cert: a lead turn read "Cost 0.00015791440000000002 USD".
+    expect(formatUsageCost('0.00015791440000000002', 'USD')).toBe('<$0.01')
+    expect(formatUsageCost('0.0123', 'USD')).toBe('$0.01')
+    expect(formatUsageCost('3.73', 'USD')).toBe('$3.73')
+    expect(formatUsageCost('2253', 'USD')).toBe('$2,253')
+    expect(formatUsageCost('0', 'USD')).toBe('$0.00')
+    // Another currency, or text that is not a plain decimal, is shown as reported.
+    expect(formatUsageCost('0.5', 'EUR')).toBe('0.5 EUR')
+    expect(formatUsageCost('1e-4', 'USD')).toBe('1e-4 USD')
   })
 
   test('a 14-day range is today and the 13 days before it', () => {

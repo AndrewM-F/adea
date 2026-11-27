@@ -177,7 +177,9 @@ describe('LeadTurnTranscript', () => {
     expect(row.querySelector('[data-usage-model]')?.getAttribute('data-usage-model')).toBe(
       'lead-model'
     )
-    expect(row.querySelector('[data-usage-cost]')?.textContent).toBe('Cost 0.0123 USD')
+    expect(row.querySelector('[data-usage-cost]')?.textContent).toBe('Cost $0.01')
+    // The producer's exact decimal text stays in the title.
+    expect(row.querySelector('[data-usage-cost]')?.getAttribute('title')).toBe('0.0123 USD')
   })
 
   test('a usage figure the producer did not report stays absent', async () => {

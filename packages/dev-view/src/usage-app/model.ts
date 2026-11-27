@@ -97,6 +97,19 @@ export function formatCost(micros: string | bigint): string {
   return `$${dollars.toFixed(2)}`
 }
 
+/**
+ * A cost a producer reported as decimal text, written as the Usage app writes money: whole cents,
+ * and "<$0.01" for less than a cent. A USD amount used to be shown as that text, so a turn read
+ * "Cost 0.00015791440000000002 USD" (row 6 of the 2026-11-27 Mac cert). Another currency, or text
+ * that is not a plain decimal, is shown as reported.
+ */
+export function formatUsageCost(amount: string, currency: string): string {
+  const value = /^\d+(?:\.\d+)?$/.test(amount) ? Number(amount) : Number.NaN
+  if (currency !== 'USD' || !Number.isFinite(value)) return `${amount} ${currency}`
+  if (value > 0 && value < 0.01) return '<$0.01'
+  return formatCost(String(Math.round(value * 1_000_000)))
+}
+
 export function share(part: string, whole: string): number {
   const total = Number(whole)
   return total > 0 ? Math.round((Number(part) / total) * 100) : 0

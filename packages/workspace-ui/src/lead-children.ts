@@ -1,14 +1,16 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, type Accessor } from 'solid-js'
 import {
   leadChildCancelMessage,
-  leadChildJobsRead,
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
+import { leadChildrenUnsettled, leadChildSharedRead, readLeadChildren } from './lead-child-reads'
 
 /**
- * The child jobs of one dispatched lead turn, re-read every 5 seconds while the lead is live,
- * with each job's own cancel. Switching turns starts again from nothing.
+ * The child jobs of one dispatched lead turn, re-read every 5 seconds while the lead is live and,
+ * after it ends or is stopped, while any child it lists has not ended, with each job's own cancel.
+ * The read is the one the conversation's inline block shows (one shared read per turn), so the
+ * Threads panel and the block never disagree. Switching turns starts again from nothing.
  */
 export function useLeadChildren(input: {
   client: LeadChildJobsPort
@@ -23,34 +25,33 @@ export function useLeadChildren(input: {
    */
   observed?: Accessor<string | undefined>
 }) {
-  const [read, setRead] = createSignal<LeadChildJobsRead | null>(null)
+  // Nothing is shown for a turn until a read of it answers here: a read already shared by another
+  // view counts once this hook asked for the turn.
+  const [asked, setAsked] = createSignal<string | null>(null)
+  const read = (): LeadChildJobsRead | null => {
+    const workspaceId = input.workspaceId()
+    const intentId = input.intentId()
+    return asked() === `${workspaceId}\u0000${intentId}`
+      ? leadChildSharedRead(workspaceId, intentId)
+      : null
+  }
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
-  let epoch = 0
   // The effect passes the ids its compute read; a poll or a handler reads the current ones.
   const refresh = async (
     ids: readonly [string | undefined, string | undefined] = [input.workspaceId(), input.intentId()]
   ) => {
-    const current = ++epoch
     const [workspaceId, intentId] = ids
     if (!workspaceId || !intentId) return
-    try {
-      const response = await input.client.getLeadTurnChildren(workspaceId, intentId, {
-        limit: 50,
-      })
-      if (current === epoch) setRead(leadChildJobsRead(response))
-    } catch {
-      if (current === epoch)
-        setRead({
-          availability: 'unavailable',
-          message: 'Child jobs could not be read right now. Refresh to try again.',
-        })
-    }
+    await readLeadChildren(input.client, workspaceId, intentId)
+    // A read for a turn this hook has since left shows nothing here.
+    if (input.workspaceId() === workspaceId && input.intentId() === intentId)
+      setAsked(`${workspaceId}\u0000${intentId}`)
   }
   createEffect(
     () => [input.workspaceId(), input.intentId()] as const,
     (ids) => {
-      setRead(null)
+      setAsked(null)
       setPending(new Set<string>())
       setNotice(null)
       void refresh(ids)
@@ -68,9 +69,11 @@ export function useLeadChildren(input: {
     }
   )
   // A lead that just ended is read once more: its last child may have ended after the last poll.
+  // A child that has not ended keeps the reads going after its lead ends or is stopped, until every
+  // listed child has ended (row 2 of the 2026-11-27 Mac cert).
   let polled = false
   createEffect(
-    () => input.live() && Boolean(input.intentId()),
+    () => (input.live() || leadChildrenUnsettled(read())) && Boolean(input.intentId()),
     (polling) => {
       if (!polling) {
         if (polled) void refresh()
@@ -82,9 +85,6 @@ export function useLeadChildren(input: {
       return () => clearInterval(timer)
     }
   )
-  onCleanup(() => {
-    epoch += 1
-  })
   const cancel = async (delegationId: string, role: string) => {
     const workspaceId = input.workspaceId()
     const intentId = input.intentId()

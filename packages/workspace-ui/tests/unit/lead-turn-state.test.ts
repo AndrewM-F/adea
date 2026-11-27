@@ -2,11 +2,13 @@ import { expect, test } from 'bun:test'
 import type { ApiLeadTurnProgressResponse, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 
+import { blockedFundingMessage } from '../../src/lead-model-state'
 import { publishMachineSelection } from '../../src/machine-selection'
 import {
   createLeadTurnViewController,
   leadChildAllowanceChip,
   leadChildAllowanceText,
+  leadTurnFunding,
   leadTurnRefusalState,
   type LeadTurnPort,
   type LeadTurnScope,
@@ -417,6 +419,38 @@ test('an ended turn reads no payer, so its machine refusing one never reads as u
   const live = fixture(running())
   await live.controller.refresh()
   expect(live.calls).toContain('funding')
+})
+
+test('an ended turn shows no payer, while a turn waiting on its payer still says why', () => {
+  // Row 2 of the 2026-11-27 Mac cert: every completed or cancelled turn read "Payer authorization
+  // unavailable". The ended turn's payer is no longer read, but it keeps its execution, attempt and
+  // selection, so projecting the missing read reported the payer as unavailable.
+  const base = { workspaceId: 'workspace-1', loading: false, busy: false, now }
+  const blocked = {
+    state: 'blocked',
+    reasonCode: 'QUOTA_EXHAUSTED',
+    remedy: {
+      action: 'review_provider_quota',
+      message: 'Review provider quota or choose another connection.',
+    },
+  } as const
+  for (const state of ['completed', 'cancelled', 'failed', 'timed_out'] as const) {
+    const turn = { ...running(), state }
+    expect(leadTurnFunding({ ...base, turn, funding: null })).toBeNull()
+    expect(leadTurnFunding({ ...base, turn, funding: blocked })).toBeNull()
+  }
+  // A live turn whose payer could not be read still says so.
+  const unread = leadTurnFunding({ ...base, turn: running(), funding: null })
+  expect(unread).toMatchObject({ state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' })
+  expect(blockedFundingMessage(unread)).toBe('Payer authorization unavailable')
+  // A turn that is waiting on its payer keeps the bounded reason and its remedy.
+  const waiting = leadTurnFunding({ ...base, turn: admitted(), funding: blocked })
+  expect(waiting).toBe(blocked)
+  expect(blockedFundingMessage(waiting)).toBe(
+    'Payer blocked. Review provider quota or choose another connection.'
+  )
+  // A turn with no recorded selection has no payer to report.
+  expect(leadTurnFunding({ ...base, turn: null, funding: null })).toBeNull()
 })
 
 test('progress passes the committed cursor forward and replay preserves that frontier', async () => {
