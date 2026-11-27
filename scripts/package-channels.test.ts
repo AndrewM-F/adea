@@ -1,13 +1,15 @@
 import { afterEach, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   CHANNEL_IDS,
   checkPolicies,
   liveCommands,
   loadPolicies,
+  main,
   publishTap,
   stage,
 } from './package-channels'
@@ -93,6 +95,49 @@ test('the check rejects drift between the policies', async () => {
     [
       (p) => void (p.policy.appId = 'dev.adea.other'),
       'package-channels.json: appId differs from release-config',
+    ],
+    [(p) => void (p.policy.schema = 'other'), 'package-channels.json: unknown schema'],
+    [
+      (p) => void (p.rollout.feed = 'https://example.invalid/'),
+      'feed base differs between rollout, policy and release-config',
+    ],
+    [
+      (p) => void (p.rollout.channels[1]!.id = 'homebrew'),
+      'channel-rollout.json: unknown or duplicate channel',
+    ],
+    [
+      (p) => void (p.rollout.channels[5]!.asset = 'adea.rpm'),
+      'rpm: asset must be an Adea-{tag}- template',
+    ],
+    [
+      (p) => void (p.rollout.channels[5]!.keyFingerprint = 'abc'),
+      'rpm: keyFingerprint must be 40 upper-case hex',
+    ],
+    [
+      (p) => {
+        p.rollout.channels[5]!.state = 'live'
+      },
+      'rpm: a live channel cannot still be waiting on inputs',
+    ],
+    [
+      (p) =>
+        void ((p.policy.channels as Record<string, { artifact: string }>).rpm!.artifact =
+          'Adea-{tag}-other.rpm'),
+      'rpm: asset differs from package-channels.json',
+    ],
+    [
+      (p) => void ((p.policy.channels as Record<string, { suite: string }>).apt!.suite = 'daily'),
+      'apt: suite differs from the rollout track',
+    ],
+    [
+      (p) =>
+        void ((p.release.archPackage as { repository: { base: string } }).repository.base =
+          'https://example.invalid/arch/'),
+      'pacman: repository differs from archPackage.repository.base',
+    ],
+    [
+      (p) => void (p.rollout.channels[3]!.keyFingerprint = 'C'.repeat(40)),
+      'pacman: keyFingerprint differs from archPackage.repository.keyFingerprint',
     ],
   ]
   for (const [mutate, problem] of cases) {
@@ -211,4 +256,146 @@ test('the tap publisher does nothing while Homebrew is not live', async () => {
     status: 'skipped',
     reason: 'Homebrew is not live',
   })
+})
+
+test('stage refuses a manifest for another tag and skips a channel whose asset is not released', async () => {
+  const { dir, feed, tag } = feedFixture()
+  const manifestPath = join(feed, tag, 'release.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, tag: 'v1.2.2' }))
+  await expect(stage({ tag, out: join(dir, 'a'), phase: 'preflight', feed }, {})).rejects.toThrow(
+    'release.json does not describe the requested tag'
+  )
+  writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      ...manifest,
+      assets: manifest.assets.filter((row: { name: string }) => !row.name.endsWith('.deb')),
+    })
+  )
+  const summary = await stage({ tag, out: join(dir, 'b'), phase: 'preflight', feed }, {})
+  expect(summary.channels.find((row) => row.id === 'apt')).toMatchObject({
+    status: 'skipped',
+    reason: `Adea-${tag}-linux-x64.deb is not in the release`,
+  })
+  expect(summary.channels.find((row) => row.id === 'homebrew')?.reason).toBe(
+    'no native qualification receipt'
+  )
+})
+
+test('stage fails the APT channel for a malformed fingerprint or a key gpg cannot import', async () => {
+  const { dir, feed, tag } = feedFixture()
+  const apt = async (out: string, fingerprint: string) =>
+    (
+      await stage(
+        { tag, out: join(dir, out), phase: 'preflight', feed },
+        {
+          ADEA_PACKAGING_GPG_KEY_B64: Buffer.from('not a key').toString('base64'),
+          ADEA_PACKAGING_KEY_FINGERPRINT: fingerprint,
+        }
+      )
+    ).channels.find((row) => row.id === 'apt')
+  expect(await apt('a', 'abc')).toMatchObject({
+    status: 'failed',
+    reason: 'ADEA_PACKAGING_KEY_FINGERPRINT is not 40 hex',
+  })
+  expect(await apt('b', 'A'.repeat(40))).toMatchObject({
+    status: 'failed',
+    reason: 'could not import the packaging key',
+  })
+  expect(existsSync(join(dir, 'b', 'apt'))).toBe(false)
+})
+
+const git = (cwd: string, ...args: string[]) => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
+  return result.stdout.trim()
+}
+
+async function liveTap() {
+  const dir = scratch()
+  const remote = join(dir, 'tap.git')
+  git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', remote)
+  const { rollout } = await loadPolicies()
+  const homebrew = rollout.channels.find((row) => row.id === 'homebrew')!
+  homebrew.state = 'live'
+  homebrew.waitingOn = []
+  homebrew.repository = remote
+  const stageDir = join(dir, 'stage')
+  const cask = join(stageDir, 'homebrew/Casks/adea.rb')
+  mkdirSync(dirname(cask), { recursive: true })
+  writeFileSync(cask, 'cask "adea" do\n  version "1.2.3"\nend\n')
+  const summary = {
+    tag: 'v1.2.3',
+    channels: [{ id: 'homebrew', status: 'staged', files: ['Casks/adea.rb'] }],
+  }
+  writeFileSync(join(stageDir, 'channels.json'), JSON.stringify(summary))
+  return { dir, remote, rollout, stageDir, summary }
+}
+
+test('the tap publisher needs the explicit opt-in, its token and a staged cask', async () => {
+  const { rollout, stageDir, summary } = await liveTap()
+  expect(await publishTap(stageDir, { HOMEBREW_TAP_TOKEN: 'x' }, rollout)).toEqual({
+    status: 'skipped',
+    reason: 'ADEA_CHANNELS_PUBLISH is not 1',
+  })
+  expect(await publishTap(stageDir, { ADEA_CHANNELS_PUBLISH: '1' }, rollout)).toEqual({
+    status: 'skipped',
+    reason: 'HOMEBREW_TAP_TOKEN is not set',
+  })
+  writeFileSync(
+    join(stageDir, 'channels.json'),
+    JSON.stringify({ ...summary, channels: [{ id: 'homebrew', status: 'skipped' }] })
+  )
+  expect(
+    await publishTap(stageDir, { ADEA_CHANNELS_PUBLISH: '1', HOMEBREW_TAP_TOKEN: 'x' }, rollout)
+  ).toEqual({ status: 'skipped', reason: 'no staged cask' })
+})
+
+test('the tap publisher commits the staged cask once and leaves an unchanged tap alone', async () => {
+  const { dir, remote, rollout, stageDir } = await liveTap()
+  const env = { ADEA_CHANNELS_PUBLISH: '1', HOMEBREW_TAP_TOKEN: 'x' }
+  expect(await publishTap(stageDir, env, rollout)).toEqual({ status: 'published', tag: 'v1.2.3' })
+  expect(git(remote, 'log', '--format=%s %an', 'main')).toBe('adea 1.2.3 A. Mahoney-Fernandes')
+  expect(git(remote, 'show', 'main:Casks/adea.rb')).toContain('version "1.2.3"')
+  expect(await publishTap(stageDir, env, rollout)).toEqual({ status: 'unchanged' })
+  rollout.channels.find((row) => row.id === 'homebrew')!.repository = join(dir, 'missing.git')
+  await expect(publishTap(stageDir, env, rollout)).rejects.toThrow('could not clone the tap')
+})
+
+test('the command line checks, lists, stages and refuses unknown commands', async () => {
+  const errors: string[] = []
+  const logs: string[] = []
+  const error = console.error
+  const log = console.log
+  console.error = (...args: unknown[]) => void errors.push(args.join(' '))
+  console.log = (...args: unknown[]) => void logs.push(args.join(' '))
+  try {
+    expect(await main(['check'])).toBe(0)
+    expect(await main(['commands'])).toBe(0)
+    expect(JSON.parse(logs.pop()!)).toEqual([])
+    const { dir, feed, tag, receipts } = feedFixture(true)
+    const args = ['stage', tag, join(dir, 'out'), '--feed', feed]
+    expect(await main(args)).toBe(0)
+    expect(logs).toContain('homebrew: skipped (no native qualification receipt)')
+    expect(
+      await main([
+        ...args.slice(0, 2),
+        join(dir, 'tampered'),
+        '--feed',
+        feed,
+        '--receipts',
+        receipts,
+      ])
+    ).toBe(1)
+    expect(await main(['stage', 'latest', join(dir, 'bad'), '--feed', feed])).toBe(1)
+    expect(errors.pop()).toBe('Expected a release tag v<major>.<minor>.<patch>')
+    expect(await main(['publish-tap', scratch()])).toBe(0)
+    expect(JSON.parse(logs.pop()!)).toEqual({ status: 'skipped', reason: 'Homebrew is not live' })
+    expect(await main(['stage'])).toBe(2)
+    expect(errors.pop()).toStartWith('Usage: package-channels.ts')
+  } finally {
+    console.error = error
+    console.log = log
+  }
 })

@@ -363,9 +363,10 @@ export async function stage(
 /** Pushes a staged cask to the Adea tap. Live channel, explicit opt-in and token required. */
 export async function publishTap(
   stageDir: string,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  rollout?: Rollout
 ) {
-  const { rollout } = await loadPolicies()
+  rollout ??= (await loadPolicies()).rollout
   const channel = rollout.channels.find((row) => row.id === 'homebrew')!
   if (channel.state !== 'live') return { status: 'skipped', reason: 'Homebrew is not live' }
   if (env.ADEA_CHANNELS_PUBLISH !== '1')
@@ -420,8 +421,9 @@ export async function publishTap(
   }
 }
 
-if (import.meta.main) {
-  const [command, ...args] = process.argv.slice(2)
+/** Runs one command line; returns the process exit code. */
+export async function main(argv: readonly string[]): Promise<number> {
+  const [command, ...args] = argv
   const option = (name: string) => {
     const at = args.indexOf(name)
     return at === -1 ? undefined : args[at + 1]
@@ -430,31 +432,38 @@ if (import.meta.main) {
     if (command === 'check') {
       const problems = checkPolicies(await loadPolicies())
       for (const problem of problems) console.error(problem)
-      process.exit(problems.length ? 1 : 0)
-    } else if (command === 'commands') {
+      return problems.length ? 1 : 0
+    }
+    if (command === 'commands') {
       console.log(JSON.stringify(liveCommands((await loadPolicies()).rollout), null, 2))
-    } else if (command === 'stage' && args[0] && args[1]) {
+      return 0
+    }
+    if (command === 'stage' && args[0] && args[1]) {
       const { rollout } = await loadPolicies()
+      const receipts = option('--receipts')
       const summary = await stage({
         tag: args[0],
         out: resolve(args[1]),
         phase: option('--phase') ?? 'preflight',
         feed: option('--feed') ?? rollout.feed,
-        receipts: option('--receipts') && resolve(option('--receipts')!),
+        receipts: receipts && resolve(receipts),
       })
       for (const row of summary.channels)
         console.log(`${row.id}: ${row.status}${row.reason ? ` (${row.reason})` : ''}`)
-      process.exit(summary.channels.some((row) => row.status === 'failed') ? 1 : 0)
-    } else if (command === 'publish-tap' && args[0]) {
-      console.log(JSON.stringify(await publishTap(resolve(args[0]))))
-    } else {
-      console.error(
-        'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish-tap <stage-dir>'
-      )
-      process.exit(2)
+      return summary.channels.some((row) => row.status === 'failed') ? 1 : 0
     }
+    if (command === 'publish-tap' && args[0]) {
+      console.log(JSON.stringify(await publishTap(resolve(args[0]))))
+      return 0
+    }
+    console.error(
+      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish-tap <stage-dir>'
+    )
+    return 2
   } catch (error) {
     console.error(String((error as Error).message ?? error))
-    process.exit(1)
+    return 1
   }
 }
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)))
