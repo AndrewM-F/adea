@@ -50,6 +50,7 @@ import { PluginLogo } from './plugin-logo'
 // Skills load when Skills is chosen, never with the plugin catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
 type SkillsClientLoader = import('./skills-pane').SkillsClientLoader
+type SkillsPathSources = import('./skills-pane').SkillsPathSources
 type SkillScope = import('@adea-ai/types/dev-runtime').SkillScope
 import type { WorkspaceAppActivation, WorkspacePlugin, WorkspacePluginsProvider } from './platform'
 import { workspaceAppActivation } from './platform'
@@ -523,7 +524,12 @@ export function PluginsDialog(props: {
   provider?: WorkspacePluginsProvider
   navigation?: AppLibraryNavigation
   /** Skills on this computer; without a client the tab says ADEA must be open on it. */
-  skills?: { client?: SkillsClientLoader; projectRoot?: string }
+  skills?: {
+    client?: SkillsClientLoader
+    projectRoot?: string
+    /** Folder typeahead and the native picker for the Skills path fields. */
+    paths?: SkillsPathSources
+  }
 }) {
   const [plugins, setPlugins] = createSignal<readonly WorkspacePlugin[]>([])
   const [loadedIdentity, setLoadedIdentity] = createSignal<string>()
@@ -800,6 +806,7 @@ export function PluginsDialog(props: {
               <Loading fallback={<p role="status">Loading skills…</p>}>
                 <SkillsPane
                   {...(props.skills?.client ? { client: props.skills.client } : {})}
+                  {...(props.skills?.paths ? { paths: props.skills.paths } : {})}
                   view={value === 'skills-installed' ? 'installed' : 'discover'}
                   scope={skillScope()}
                   onScopeChange={setSkillScope}

@@ -64,6 +64,7 @@ import { createReadResource } from '../source-control-app/resource'
 import type { DevRuntimeService } from '../platform'
 import { createLatest, createPoll } from '../polling'
 import { buildDevCommand } from '../browser/command'
+import { pathBrowseFor } from '../path-picker/path-browser'
 import { SegmentBar, Sparkline, Swatch } from './resources-charts'
 import { CleanupReview } from './resources-cleanup'
 import { ServerDetail } from './resources-detail'
@@ -136,6 +137,8 @@ const MAX_CPU_POINTS = 30
 export function ResourcesPane(props: ResourcesPaneProps) {
   const runtime = () => props.runtime
   const scope = () => runtime().preferenceScope?.()
+  // The Junk & leftovers folder field's typeahead.
+  const browseFolders = pathBrowseFor((command) => runtime().execute(command), scope)
   const serviceReady = () => runtime().state().status === 'ready'
 
   async function execute<T>(
@@ -904,6 +907,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               canEditFolders={storedPreferences() !== undefined}
                               onChangeFolders={(folders) => void changeSearchFolders(folders)}
                               {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
+                              browse={browseFolders}
                             />
                           </Loading>
                         )}

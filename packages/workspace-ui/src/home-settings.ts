@@ -75,6 +75,11 @@ function normalizeHomeColor(value: unknown, fallback: HomeColorId): HomeColorId 
 export type HomeSettingsV1 = Readonly<{
   version: 1
   background: HomeBackgroundMode
+  /**
+   * Whether the person picked the background in Customize. Every settings write stores the whole
+   * record, so a stored mode alone cannot tell a choice from the default of the day it was saved.
+   */
+  backgroundChosen: boolean
   /** The catalog scene picked for each theme. */
   catalog: Readonly<Record<HomeTheme, string>>
   color: HomeColorId
@@ -95,7 +100,9 @@ export const HOME_SETTINGS_STORAGE_KEY = 'adea:home-settings:v1'
 
 export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   version: 1,
-  background: 'catalog',
+  // The theme's own background until the person picks a scene, a color or an upload.
+  background: 'color',
+  backgroundChosen: false,
   catalog: Object.freeze({
     dark: homeCatalogFor('dark')[0]?.id ?? 'rainy-studio',
     light: homeCatalogFor('light')[0]?.id ?? 'koi-garden',
@@ -152,10 +159,12 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     ? r.rotate.filter((id): id is string => typeof id === 'string' && catalogIds.includes(id))
     : [...d.rotate]
   const dim = typeof r.dim === 'number' && Number.isFinite(r.dim) ? r.dim : d.dim
+  const catalog = normalizeHomeCatalogPick(r)
+  const background = normalizeHomeBackgroundChoice(r, catalog)
   return Object.freeze({
     version: 1,
-    background: pick(r.background, MODES, d.background),
-    catalog: normalizeHomeCatalogPick(r),
+    ...background,
+    catalog,
     color: normalizeHomeColor(r.color, d.color),
     rotate: Object.freeze(rotate),
     rotation: pick(r.rotation, ROTATIONS, d.rotation),
@@ -168,6 +177,29 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     focus: flag(r.focus, d.focus),
     openOnLaunch: flag(r.openOnLaunch, d.openOnLaunch),
   })
+}
+
+/**
+ * The stored background mode and whether the person chose it. Records from before the flag
+ * existed stored the old default (each theme's first scene) on any write, so that exact
+ * record reads as never chosen and gets today's default; any other mode or scene was a pick.
+ */
+function normalizeHomeBackgroundChoice(
+  r: Record<string, unknown>,
+  catalog: HomeSettingsV1['catalog']
+): Pick<HomeSettingsV1, 'background' | 'backgroundChosen'> {
+  const d = defaultHomeSettings
+  const mode = MODES.includes(r.background as HomeBackgroundMode)
+    ? (r.background as HomeBackgroundMode)
+    : undefined
+  if (r.backgroundChosen === true && mode) return { background: mode, backgroundChosen: true }
+  if (typeof r.backgroundChosen === 'boolean' || !mode)
+    return { background: d.background, backgroundChosen: false }
+  const oldDefault =
+    mode === 'catalog' && catalog.dark === d.catalog.dark && catalog.light === d.catalog.light
+  return oldDefault
+    ? { background: d.background, backgroundChosen: false }
+    : { background: mode, backgroundChosen: true }
 }
 
 /**

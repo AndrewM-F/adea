@@ -612,8 +612,10 @@ export function createMachines(input: {
   }
 
   async function request<T>(method: string, params: Record<string, unknown>): Promise<T> {
-    await core.ready
     try {
+      // A Core that never comes up must not hold the machine list (and the sidebar reading it)
+      // open forever: past the bound the request fails like an unreachable Core.
+      await readyWithin(core, CORE_READY_BOUND_MS)
       return await core.connection().request<T>(method, params)
     } catch (error) {
       return mapped(error)
@@ -816,4 +818,19 @@ export function createMachines(input: {
     },
   }
   return machines
+}
+
+const CORE_READY_BOUND_MS = 15_000
+
+function readyWithin(core: CoreHost, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    core.ready,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new CoreError('unavailable', 'Herdr Core is not ready yet')),
+        ms
+      )
+    }),
+  ]).finally(() => clearTimeout(timer))
 }

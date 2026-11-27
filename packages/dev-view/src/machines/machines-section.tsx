@@ -9,6 +9,7 @@ import { Show } from 'solid-js'
 import type { DevUtilityContextReader } from '../utility-context'
 import { createMachinesController } from './machines-controller'
 import { MachinesPane } from './machines-pane'
+import { pathBrowseFor } from '../path-picker/path-browser'
 
 export type MachinesSectionProps = {
   context: DevUtilityContextReader
@@ -18,6 +19,11 @@ export type MachinesSectionProps = {
 
 export function MachinesSection(props: MachinesSectionProps) {
   const machines = createMachinesController(() => props.context())
+  // The Key file field's folder typeahead, on this device.
+  const browse = pathBrowseFor(
+    (command) => props.context().runtime.execute(command),
+    () => props.context().scope ?? props.context().runtime.preferenceScope?.()
+  )
   return (
     <Show when={props.context().runtime.state().status === 'ready'}>
       <MachinesPane
@@ -47,6 +53,7 @@ export function MachinesSection(props: MachinesSectionProps) {
         onUseDirect={(id) => void machines.useDirect(id)}
         prompts={machines.prompts()}
         onAnswerPrompt={(id, secret) => void machines.answerPrompt(id, secret)}
+        browse={browse}
       />
     </Show>
   )

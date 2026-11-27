@@ -454,3 +454,51 @@ test('a modified skill blocks Apply until a choice re-plans with it', async () =
   await settle()
   done()
 })
+
+// Feedback (Nov 27): a folder on the Plugins page is picked with the shared path field, never a
+// plain input: folder typeahead over the host's browse and a Browse button for the native panel.
+test('the project folder is the shared path field: typeahead, Browse, applied on a pick', async () => {
+  const { client } = fakeClient()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const listed: string[] = []
+  const dispose = render(
+    () => (
+      <SkillsPane
+        view="installed"
+        scope="project"
+        client={async () => client}
+        paths={{
+          browse: async (directoryPath) => {
+            listed.push(directoryPath)
+            return {
+              parentPath: '/home/me',
+              entries: [{ name: 'site', fullPath: '/home/me/site' }],
+            }
+          },
+          pickFolder: async () => '/home/me/picked',
+        }}
+      />
+    ),
+    root
+  )
+  await settle()
+  const field = root.querySelector<HTMLInputElement>('input[aria-label="Project folder"]')!
+  expect(field.getAttribute('role')).toBe('combobox')
+  field.focus()
+  await settle()
+  field.value = '~/'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle(20)
+  expect(listed).toEqual(['~/'])
+  const option = root.querySelector<HTMLElement>('[role="option"]')!
+  expect(option.textContent).toContain('site')
+  option.click()
+  await settle()
+  expect(field.value).toBe('/home/me/site')
+  button(root, 'Browse for a folder')!.click()
+  await settle()
+  expect(field.value).toBe('/home/me/picked')
+  dispose()
+  root.remove()
+})

@@ -44,6 +44,8 @@ import {
 } from '@adea-ai/workspace-nav/project-identity-fields'
 
 import type { DevProjectNames } from '../platform'
+import { PathPicker } from '../path-picker/path-picker'
+import { pathBrowseFor } from '../path-picker/path-browser'
 import {
   readProjectDefaults,
   sameProjectDefault,
@@ -313,6 +315,16 @@ export function DevProjectSettingsDialog(
   const modelSelectId = `dev-project-model-${createUniqueId()}`
   const directoryId = `dev-project-directory-${createUniqueId()}`
   const runtimeReady = () => Boolean(props.scope && props.execute)
+  const browseDirectories = pathBrowseFor(
+    (command) => props.execute?.(command) ?? Promise.reject(new Error('unavailable')),
+    () => props.scope
+  )
+  /** The native folder panel; without one, Browse opens the Add project folder browser. */
+  const pickDirectory = async (): Promise<string | null | undefined> => {
+    if (props.pickFolder) return props.pickFolder()
+    props.onChangeDirectory()
+    return null
+  }
 
   onSettled(() => {
     const { scope, execute } = props
@@ -399,45 +411,32 @@ export function DevProjectSettingsDialog(
               Directory
             </Heading>
             <div class="flex items-center gap-2">
-              <Input
+              {/* The shared path field: folder typeahead, and Browse for the native panel (or,
+                  without one, the Add project palette's folder browser). */}
+              <PathPicker
                 id={directoryId}
-                class="min-w-0 flex-1"
+                class="flex-1"
                 aria-label="Project directory"
                 readonly={props.remote}
                 placeholder="No directory on this device yet"
                 value={shownDirectory()}
-                onInput={(event) => setTypedDirectory(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && directoryChanged()) {
-                    event.preventDefault()
-                    props.onChangeDirectory(typedDirectory()?.trim())
-                  }
+                onValueChange={setTypedDirectory}
+                browse={browseDirectories}
+                {...(props.remote ? {} : { pick: pickDirectory })}
+                browseLabel={props.bound ? 'Browse for a folder' : 'Choose a folder'}
+                onCommit={(path) => {
+                  const typed = path.trim()
+                  if (typed && typed !== props.directory) props.onChangeDirectory(typed)
                 }}
               />
-              <Show when={!props.remote}>
-                <Show
-                  when={directoryChanged()}
-                  fallback={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => props.onChangeDirectory()}
-                    >
-                      {props.bound ? 'Browse…' : 'Choose…'}
-                    </Button>
-                  }
+              <Show when={!props.remote && directoryChanged()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => props.onChangeDirectory(typedDirectory()?.trim())}
                 >
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => props.onChangeDirectory(typedDirectory()?.trim())}
-                  >
-                    Use this folder
-                  </Button>
-                  <Button type="button" variant="ghost" onClick={() => props.onChangeDirectory()}>
-                    Browse…
-                  </Button>
-                </Show>
+                  Use this folder
+                </Button>
               </Show>
             </div>
             <Text variant="caption" tone="muted">

@@ -2982,6 +2982,18 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   import('@adea-ai/dev-view/skills-client').then((module) =>
                     module.createSkillsClient(utilityRuntime)
                   ),
+                // The Skills folder fields' typeahead and Browse button; the browse module loads
+                // with the first listing, not with the shell.
+                paths: {
+                  browse: (directoryPath: string) =>
+                    import('@adea-ai/dev-view/path-picker').then((module) =>
+                      module.pathBrowseFor(
+                        (command) => utilityRuntime.execute(command),
+                        () => utilityRuntime.preferenceScope?.()
+                      )(directoryPath)
+                    ),
+                  ...(pickFolder ? { pickFolder } : {}),
+                },
               }}
             />
           </Show>

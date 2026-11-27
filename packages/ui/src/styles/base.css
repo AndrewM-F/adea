@@ -41,6 +41,22 @@
   opacity: 0;
 }
 
+/* A composer's control pills (model, harness, reasoning, payer, agent) fold to their icon when
+   the composer is narrow: under 28rem a pill that leads with an icon drops its value and chevron,
+   keeping the icon, its "Label: Value" name and its tooltip. Above it the value truncates with an
+   ellipsis as the row runs out of room. `composer` is the container the Dev chat composer and the
+   message composer declare (`@container/composer`). A pill with no icon (Mode) keeps its text. */
+@container composer (max-width: 28rem) {
+  /* A pill is PromptInputControl, whose label carries `data-control-label`; as a menu or popover
+     trigger its slot reads `menu-trigger` or `popover-trigger`, so the label is the hook. */
+  button:has(> [data-control-label]):has(> :is(svg, [aria-hidden='true']):first-child) {
+    > [data-control-label],
+    > svg:last-child:not(:first-child) {
+      display: none;
+    }
+  }
+}
+
 /* Alert copy reads beside its icon, wherever a centred dialog hosts the alert
    (the shared About dialog centres its identity block around the mark). The
    alert is a grid whose glyph column stays on the start edge, so an inherited

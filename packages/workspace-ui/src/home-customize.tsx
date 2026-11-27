@@ -142,6 +142,9 @@ function ImageRow(props: {
   )
 }
 
+/** The fields a background pick writes. */
+const BACKGROUND_KEYS = ['background', 'catalog', 'color', 'rotation'] as const
+
 /** Customize Home: background, widgets and header, applied as they change. */
 export function HomeCustomizeSheet(props: {
   open: boolean
@@ -155,7 +158,13 @@ export function HomeCustomizeSheet(props: {
   uploadUrl?: string
   onUploaded: () => void
 }) {
-  const set = (patch: Partial<HomeSettingsV1>) => props.onChange({ ...props.settings, ...patch })
+  // A background patch is the person's pick, so it outlives later changes to the default.
+  const set = (patch: Partial<HomeSettingsV1>) =>
+    props.onChange({
+      ...props.settings,
+      ...patch,
+      ...(BACKGROUND_KEYS.some((key) => key in patch) ? { backgroundChosen: true } : {}),
+    })
   const [upload, setUpload] = createSignal<HomeUploadState>({ kind: 'idle' })
   const [input, setInput] = createSignal<HTMLInputElement>()
 

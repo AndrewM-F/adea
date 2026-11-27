@@ -7,8 +7,8 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Input } from '@adea-ai/ui/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
+import { PathPicker } from '@adea-ai/dev-view/path-picker'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 import type {
   SkillHarness,
@@ -27,7 +27,7 @@ import {
   shortDigest,
   skillsErrorCopy,
 } from './skills-model'
-import type { SkillsTarget } from './skills-pane'
+import type { SkillsPathSources, SkillsTarget } from './skills-pane'
 import { createSkillsResource } from './skills-resource'
 
 type Failure = { code?: string; retryAfterMs?: number }
@@ -225,6 +225,8 @@ export default function SkillsBrowsePane(props: {
   client: SkillsClient
   target?: SkillsTarget
   onPlan: (request: SkillPlanRequest) => void
+  /** Folder typeahead and the native picker for a local source. */
+  paths?: SkillsPathSources
 }) {
   const [query, setQuery] = createSignal('')
   const [settled, setSettled] = createSignal('')
@@ -309,14 +311,20 @@ export default function SkillsBrowsePane(props: {
                   if (source().trim()) void openPreview(source().trim())
                 }}
               >
-                <Input
-                  class="min-w-0 flex-1"
+                {/* The shared path field: a typed `/` or `~/` lists folders, Browse picks one;
+                    owner/repo and URLs are typed as before. */}
+                <PathPicker
+                  class="flex-1"
                   aria-label="Source"
                   placeholder="owner/repo, URL or folder"
                   value={source()}
-                  onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
-                    setSource(event.currentTarget.value)
-                  }
+                  onValueChange={setSource}
+                  // Enter, a picked folder or the native panel previews the source at once.
+                  onCommit={(picked) => {
+                    if (picked.trim() && !previewing()) void openPreview(picked.trim())
+                  }}
+                  {...(props.paths?.browse ? { browse: props.paths.browse } : {})}
+                  {...(props.paths?.pickFolder ? { pick: props.paths.pickFolder } : {})}
                 />
                 <Button
                   type="submit"

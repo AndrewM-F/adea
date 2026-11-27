@@ -50,6 +50,17 @@ const MAX_REPLACEMENTS = 2
 
 const defaultBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 8_000)
 
+// A listener's failure is the listener's: it never fails the connection that fed it.
+function notify<T>(listeners: ReadonlySet<(value: T) => void>, value: T, what: string): void {
+  for (const listener of listeners) {
+    try {
+      listener(value)
+    } catch (error) {
+      console.error(`[herdr-core] a ${what} listener failed`, error)
+    }
+  }
+}
+
 export function createCoreHost(options: CoreHostOptions): CoreHost {
   const backoff = options.backoffMs ?? defaultBackoff
   let state: CoreHostState = { status: 'starting' }
@@ -70,15 +81,27 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
 
   const setState = (next: CoreHostState) => {
     state = next
-    for (const listener of stateListeners) listener(next)
+    notify(stateListeners, next, 'state')
   }
   const setMirror = (next: TerminalMirror) => {
     mirror = next
-    for (const listener of terminalListeners) listener(next)
+    notify(terminalListeners, next, 'terminal')
   }
 
   async function establish(): Promise<CoreConnection> {
     const connection = await options.open()
+    try {
+      return await synchronize(connection)
+    } catch (error) {
+      // The connection (and its `herdr-core connect` helper) is ours until it is handed back: a
+      // failed subscribe or a throwing listener must end it, or every retry leaves one more helper
+      // process running.
+      connection.close()
+      throw error
+    }
+  }
+
+  async function synchronize(connection: CoreConnection): Promise<CoreConnection> {
     // Events at or below the snapshot's seq are already in it. Events can arrive before the
     // subscribe call returns its snapshot (Core sends them right behind the reply): they wait, and
     // the ones newer than the snapshot are applied on top of it instead of being overwritten by it.
@@ -87,7 +110,7 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
     const apply = (event: CoreEvent) => {
       if (event.seq <= floor) return
       setMirror(applyEvent(mirror, event))
-      for (const listener of eventListeners) listener(event)
+      notify(eventListeners, event, 'event')
     }
     const snapshot = await connection.subscribe({
       onEvent: (event) => {
@@ -113,6 +136,7 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
   async function run(): Promise<void> {
     let attempt = 0
     let replacements = 0
+    let lastFailure: string | undefined
     for (;;) {
       if (closed) return
       try {
@@ -147,6 +171,9 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
           return
         }
         if (closed) return
+        // Say why once per distinct reason, so a dial that keeps failing is visible in the log.
+        if (message !== lastFailure) console.warn(`[herdr-core] reconnecting: ${message}`)
+        lastFailure = message
         setState({ status: 'reconnecting', message })
       }
       await Bun.sleep(backoff(attempt))

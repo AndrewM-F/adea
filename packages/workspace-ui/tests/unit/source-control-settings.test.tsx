@@ -21,7 +21,7 @@ GlobalRegistrator.register()
 const { recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
-const { createSignal } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const { SourceControlSettings } = await import('../../src/source-control-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
@@ -119,6 +119,8 @@ const status = (container: HTMLElement) =>
   container.querySelector('[data-slot="gitbutler-status"]')?.textContent
 const button = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === name)
+const browseButton = (container: HTMLElement) =>
+  container.querySelector<HTMLButtonElement>('button[aria-label="Browse for a folder"]')
 const toggle = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
 
@@ -272,7 +274,7 @@ describe('source control settings', () => {
     expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
       '<project folder>/adea-worktrees/<repo>/<name>'
     )
-    expect(button(container, 'Change…')).toBeUndefined()
+    expect(browseButton(container)).toBeNull()
     expect(text(container)).toContain('.env, .env.local and .worktreeinclude')
     expect(toggle(container, 'Copy into new worktrees')?.checked).toBe(true)
     toggle(container, 'Copy into new worktrees')!.click()
@@ -352,11 +354,11 @@ describe('source control settings', () => {
     await waitFor(() => text(container).includes(OFF), 'the Off caption')
   })
 
-  test('Change… picks a folder, has the runtime authorize it, and saves it; Reset restores the default', async () => {
+  test('Browse picks a folder, has the runtime authorize it, and saves it; Reset restores the default', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = panel(gitbutler, {}, async () => '/Users/x/Worktrees')
     await waitFor(() => text(container).includes(ON), 'the On caption')
-    button(container, 'Change…')!.click()
+    browseButton(container)!.click()
     await waitFor(() => writes.length > 0, 'the folder saved')
     expect(calls).toContain('authorize:/Users/x/Worktrees')
     expect(writes).toEqual([{ worktreeFolder: '/Users/x/Worktrees' }])
@@ -375,9 +377,26 @@ describe('source control settings', () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = panel(gitbutler, {}, async () => null)
     await waitFor(() => text(container).includes(ON), 'the On caption')
-    button(container, 'Change…')!.click()
+    browseButton(container)!.click()
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(writes).toEqual([])
     expect(calls.some((call) => call.startsWith('authorize:'))).toBe(false)
+  })
+
+  test('a folder typed into the path field is authorized and saved on Enter', async () => {
+    const { gitbutler, calls } = fakeGitButler(missingState)
+    const { container, writes } = panel(gitbutler)
+    await waitFor(() => text(container).includes(ON), 'the On caption')
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Worktree folder"]')!
+    expect(field.getAttribute('role')).toBe('combobox')
+    field.focus()
+    flush()
+    field.value = '/Users/x/Trees'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    flush()
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await waitFor(() => writes.length > 0, 'the folder saved')
+    expect(calls).toContain('authorize:/Users/x/Trees')
+    expect(writes).toEqual([{ worktreeFolder: '/Users/x/Trees' }])
   })
 })

@@ -200,6 +200,12 @@
       "development": "./src/archived-sessions.ts",
       "import": "./dist/archived-sessions.js"
     },
+    "./path-picker": {
+      "types": "./dist/path-picker.d.ts",
+      "solid": "./src/path-picker.ts",
+      "development": "./src/path-picker.ts",
+      "import": "./dist/path-picker.js"
+    },
     "./machines": {
       "types": "./dist/machines.d.ts",
       "solid": "./src/machines.ts",

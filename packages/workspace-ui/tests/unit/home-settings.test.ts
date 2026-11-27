@@ -31,8 +31,14 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
 })
 
 describe('home settings', () => {
-  test("defaults to each theme's first catalog scene, dimmed 20%", () => {
-    expect(defaultHomeSettings.background).toBe('catalog')
+  test("defaults to the theme's own color, with each theme's first scene ready, dimmed 20%", () => {
+    expect(defaultHomeSettings.background).toBe('color')
+    expect(defaultHomeSettings.color).toBe('theme')
+    expect(defaultHomeSettings.backgroundChosen).toBe(false)
+    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-background',
+    })
     expect(defaultHomeSettings.catalog).toEqual({ dark: 'rainy-studio', light: 'koi-garden' })
     expect(defaultHomeSettings.dim).toBe(20)
   })
@@ -46,7 +52,7 @@ describe('home settings', () => {
       widgets: { tasks: true, running: 'yes' },
       catalog: { dark: 'missing', light: 'seaside-balcony' },
     })
-    expect(settings.background).toBe('catalog')
+    expect(settings.background).toBe('color')
     expect(settings.dim).toBe(80)
     expect(settings.clock).toBe('12h')
     expect(settings.widgets.tasks).toBe(true)
@@ -67,6 +73,47 @@ describe('home settings', () => {
       dark: 'moonlit-harbor',
       light: 'koi-garden',
     })
+  })
+
+  test('a stored default scene from before the choice was recorded reads as the theme color', () => {
+    const settings = normalizeHomeSettings({
+      version: 1,
+      background: 'catalog',
+      catalog: { dark: 'rainy-studio', light: 'koi-garden' },
+      clock: '12h',
+    })
+    expect(settings.background).toBe('color')
+    expect(settings.backgroundChosen).toBe(false)
+    expect(settings.clock).toBe('12h')
+  })
+
+  test('an older record with another scene, rotation, upload or color keeps it as a choice', () => {
+    for (const record of [
+      { background: 'catalog', catalog: { dark: 'moonlit-harbor', light: 'koi-garden' } },
+      { background: 'rotate' },
+      { background: 'upload' },
+      { background: 'color', color: 'muted' },
+    ]) {
+      const settings = normalizeHomeSettings({ version: 1, ...record })
+      expect(settings.background).toBe(record.background as typeof settings.background)
+      expect(settings.backgroundChosen).toBe(true)
+    }
+  })
+
+  test('a chosen default scene stays chosen, and an unchosen record takes the default', () => {
+    const chosen = normalizeHomeSettings({
+      version: 1,
+      background: 'catalog',
+      backgroundChosen: true,
+    })
+    expect(chosen.background).toBe('catalog')
+    expect(chosen.backgroundChosen).toBe(true)
+    const unchosen = normalizeHomeSettings({
+      version: 1,
+      background: 'rotate',
+      backgroundChosen: false,
+    })
+    expect(unchosen.background).toBe('color')
   })
 
   test('rejects records from another version', () => {
@@ -200,8 +247,10 @@ describe('reminder due dates', () => {
 })
 
 describe('home background', () => {
+  const scene = { ...defaultHomeSettings, background: 'catalog' as const }
+
   test('dark theme shows its default scene', () => {
-    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
+    expect(resolveHomeBackground(scene, context('dark'))).toEqual({
       kind: 'image',
       src: '/home/rainy-studio.webp',
       name: 'Rainy studio',
@@ -209,7 +258,7 @@ describe('home background', () => {
   })
 
   test('light theme shows its default scene', () => {
-    expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toEqual({
+    expect(resolveHomeBackground(scene, context('light'))).toEqual({
       kind: 'image',
       src: '/home/koi-garden.webp',
       name: 'Koi garden',
@@ -218,7 +267,7 @@ describe('home background', () => {
 
   test('each theme shows its own pick', () => {
     const settings = {
-      ...defaultHomeSettings,
+      ...scene,
       catalog: { dark: 'moonlit-harbor', light: 'seaside-balcony' },
     }
     expect(resolveHomeBackground(settings, context('dark'))).toMatchObject({

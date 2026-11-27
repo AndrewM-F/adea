@@ -23,11 +23,17 @@
  * usual code folders (./folder-discovery.ts), so a plain search finds a folder on disk. A path
  * pasted from Finder or a shell replaces the query (T3's resolvePastedPath).
  *
+ * Picking a folder adds it and closes the palette: Enter or a click on a listed folder, Enter on a
+ * typed path, or the native folder panel. Tab (or →, or the row's chevron) opens a listed folder to
+ * browse inside it. The folder typeahead is the one every path field shares
+ * (../path-picker/path-browser.ts).
+ *
  * The project is named after what was picked: a folder by its last path
  * segment, a repository by its name. Without a workspace service (or when it
  * cannot be reached) the project is added on this device under a client id.
  */
 import type { DevCommand, DevOperation, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   CommandDialog,
@@ -41,6 +47,7 @@ import {
 import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
 import {
   ArrowLeft,
+  ChevronRight,
   CornerLeftUp,
   Folder,
   FolderGit2,
@@ -49,19 +56,11 @@ import {
   Globe,
   Plus,
 } from '@lucide/solid'
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onSettled,
-  untrack,
-} from 'solid-js'
+import { For, Show, createMemo, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { buildDevCommand } from '../browser/command'
+import { createPathBrowser, type PathBrowseListing } from '../path-picker/path-browser'
 import { GitHubMark, GitLabMark } from './forge-marks'
 import {
   filterRepositories,
@@ -81,12 +80,6 @@ import {
 import { bookmarkRows, importBodyFor, type ScanBookmarkRow } from './scan-preview-model'
 import { discoverFolders, searchDiscoveredFolders, type DiscoveredFolder } from './folder-discovery'
 import {
-  appendBrowsePathSegment,
-  filterFilesystemBrowseEntries,
-  getBrowseDirectoryPath,
-  getFilesystemBrowsePath,
-  getFilesystemBrowseTabCompletion,
-  hasTrailingPathSeparator,
   inferProjectTitleFromPath,
   normalizePastedCloneUrl,
   resolvePastedPath,
@@ -174,6 +167,8 @@ function PickerItem(props: {
   icon: JSX.Element
   title: JSX.Element
   description?: JSX.Element
+  /** A control at the row's end, such as a folder's Open chevron. */
+  trailing?: JSX.Element
   disabled?: boolean
   onSelect(): void
 }) {
@@ -194,6 +189,7 @@ function PickerItem(props: {
           </span>
         </Show>
       </span>
+      {props.trailing}
     </CommandItem>
   )
 }
@@ -227,10 +223,6 @@ export function ProjectPicker(props: ProjectPickerProps) {
     const current = view()
     return isForgeView(current) ? repositoryListings()[current] : undefined
   }
-  /** Folder listings by directory path, as `dev.project.browse` answered them. */
-  const [browseCache, setBrowseCache] = createSignal<
-    ReadonlyMap<string, Listing<FilesystemBrowseEntry> & { parentPath?: string }>
-  >(new Map())
   const [busy, setBusy] = createSignal<string>()
   const [picking, setPicking] = createSignal(false)
   const [error, setError] = createSignal('')
@@ -291,35 +283,29 @@ export function ProjectPicker(props: ProjectPickerProps) {
     put({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
   }
 
-  /** List one directory once; later keystrokes in it filter the cached names. A listing that
-   * failed is asked for again when the person comes back to the directory. */
-  const loadDirectory = async (directoryPath: string) => {
-    const cached = untrack(browseCache).get(directoryPath)
-    if (directoryPath === '' || (cached && cached.status !== 'failed')) return
-    const put = (entry: Listing<FilesystemBrowseEntry> & { parentPath?: string }) =>
-      setBrowseCache((current) => new Map(current).set(directoryPath, entry))
-    put({ status: 'loading' })
+  /** `dev.project.browse` for the shared folder typeahead: one listing per directory, cached. */
+  const browseFolders = async (directoryPath: string): Promise<PathBrowseListing> => {
     const reply = await run('dev.project.browse', { partialPath: directoryPath })
-    if (!reply.ok) {
-      put({ status: 'failed', message: reply.error.message })
-      return
-    }
-    const value = reply.value as { parentPath: string; entries: readonly FilesystemBrowseEntry[] }
-    put({ status: 'ready', rows: value.entries, parentPath: value.parentPath })
+    if (!reply.ok) throw new Error(reply.error.message)
+    return reply.value as PathBrowseListing
   }
+  const browser = createPathBrowser({
+    query,
+    browse: () => browseFolders,
+    enabled: () => view() === 'sources',
+  })
 
   /** Folders found under home and the usual code folders, for a plain search. */
   const [discovered, setDiscovered] = createSignal<readonly DiscoveredFolder[]>([])
   const homePath = () => {
-    const home = browseCache().get('~/')
+    const home = browser.cache().get('~/')
     return home?.status === 'ready' ? home.parentPath : undefined
   }
   const discover = async () => {
     const found = await discoverFolders(async (directoryPath) => {
       // Home goes through the browse cache, so Local folder opens on it without a wait.
       if (directoryPath === '~/') {
-        await loadDirectory(directoryPath)
-        const home = untrack(browseCache).get(directoryPath)
+        const home = await browser.load(directoryPath)
         return home?.status === 'ready' ? home.rows : undefined
       }
       const reply = await run('dev.project.browse', { partialPath: directoryPath })
@@ -336,21 +322,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
   })
 
   // ── Browse state (T3's getFilesystemBrowsePath over the current query) ──────
-  const browsePath = createMemo(() => getFilesystemBrowsePath(query(), navigator.platform))
-  const isBrowsing = () => view() === 'sources' && browsePath().isBrowsing
-  const browseListing = createMemo(() =>
-    isBrowsing() ? browseCache().get(browsePath().directoryPath) : undefined
-  )
-  const browse = createMemo(() => {
-    const listing = browseListing()
-    const rows = listing?.status === 'ready' ? listing.rows : []
-    return filterFilesystemBrowseEntries(rows, browsePath().filterQuery)
-  })
-  // Fetch whenever the directory part of the query changes; typing within it only filters.
-  const browseDirectory = createMemo(() => (isBrowsing() ? browsePath().directoryPath : undefined))
-  createEffect(browseDirectory, (directoryPath) => {
-    if (directoryPath !== undefined) void untrack(() => loadDirectory(directoryPath))
-  })
+  // The shared typeahead lists the directory the query names; typing within it only filters.
+  const browsePath = browser.path
+  const isBrowsing = () => view() === 'sources' && browser.isBrowsing()
+  const browseListing = () => (isBrowsing() ? browser.listing() : undefined)
+  const browse = browser.matches
 
   /**
    * The absolute folder the typed path names: the listed directory itself for
@@ -358,17 +334,13 @@ export function ProjectPicker(props: ProjectPickerProps) {
    * A folder that does not exist yet resolves to nothing (T3 creates it; Adea
    * adds existing folders only).
    */
-  const resolvedBrowseFolder = (): string | undefined => {
-    const listing = browseListing()
-    if (listing?.status !== 'ready') return undefined
-    if (hasTrailingPathSeparator(query())) return listing.parentPath
-    return browse().exactEntry?.fullPath
-  }
+  const resolvedBrowseFolder = browser.resolved
 
+  /** Open a listed folder to browse inside it (Tab, →, or the row's chevron). */
   const browseTo = (name: string) => {
     setHighlighted('')
     setMoved(false)
-    replaceQuery(appendBrowsePathSegment(query(), name))
+    replaceQuery(browser.into(name))
   }
   const browseUp = () => {
     const parentPath = browsePath().parentPath
@@ -466,14 +438,17 @@ export function ProjectPicker(props: ProjectPickerProps) {
       `Added ${folder.label}.`
     )
 
-  const submitBrowsePath = () => {
-    const folder = resolvedBrowseFolder()
+  /** Enter on a typed path adds the folder it names, waiting for its listing when it is still
+   * on its way, so Enter right after typing or pasting a path adds it and closes. */
+  const submitBrowsePath = async () => {
+    const folder = resolvedBrowseFolder() ?? (await browser.resolve())
+    if (disposed) return
     if (folder) void addFolder(folder)
     else
       setError(
-        browseListing()?.status === 'ready'
-          ? 'No folder by that name here. Pick one from the list.'
-          : 'Wait for the folder to load.'
+        browseListing()?.status === 'failed'
+          ? (browseListing() as { message: string }).message
+          : 'No folder by that name here. Pick one from the list.'
       )
   }
 
@@ -650,9 +625,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
       selected === 'browse:up'
         ? 'Enter open parent folder'
         : folder
-          ? `Enter open ${folder.name}`
-          : `Enter add ${query()}`
-    return `↑↓ move · Tab complete · ${enterAction} · Esc close`
+          ? `Enter add ${folder.name} · Tab open`
+          : `Enter add ${query()} · Tab complete`
+    return `↑↓ move · ${enterAction} · Esc close`
   }
   const modLabel = () => (isMac() ? '⌘' : 'Ctrl')
   const addShortcutLabel = () => (highlightedIsBrowseRow() ? `${modLabel()} Enter` : 'Enter')
@@ -666,8 +641,24 @@ export function ProjectPicker(props: ProjectPickerProps) {
       if (event.key === 'Enter' && highlightedIsBrowseRow() && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
         event.stopPropagation()
-        submitBrowsePath()
+        void submitBrowsePath()
         return
+      }
+      // → at the end of the path opens the highlighted folder, as Tab does.
+      if (
+        event.key === 'ArrowRight' &&
+        highlightedIsBrowseRow() &&
+        highlighted() !== 'browse:up' &&
+        input?.selectionStart === query().length
+      ) {
+        const entry = browse().visibleEntries.find(
+          (candidate) => `browse:${candidate.fullPath}` === highlighted()
+        )
+        if (entry) {
+          event.preventDefault()
+          browseTo(entry.name)
+          return
+        }
       }
       if (event.key === 'Tab' && !event.shiftKey && !event.altKey) {
         event.preventDefault()
@@ -679,13 +670,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
         const highlightedEntry = browse().visibleEntries.find(
           (entry) => `browse:${entry.fullPath}` === chosen
         )
-        const completion = highlightedEntry
-          ? { name: highlightedEntry.name, isComplete: true }
-          : getFilesystemBrowseTabCompletion(browse().visibleEntries, browsePath().filterQuery)
-        if (completion?.isComplete) browseTo(completion.name)
-        else if (completion) {
+        const next = browser.complete(highlightedEntry)
+        if (next !== undefined) {
           setHighlighted('')
-          replaceQuery(`${getBrowseDirectoryPath(query())}${completion.name}`)
+          setMoved(false)
+          replaceQuery(next)
         }
         return
       }
@@ -756,7 +745,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
               value={BROWSE_ADD_VALUE}
               icon={<FolderPlus class={FOLDER_ICON} aria-hidden="true" />}
               title={`Add folder ${query()}`}
-              onSelect={submitBrowsePath}
+              onSelect={() => void submitBrowsePath()}
             />
           </CommandGroup>
           <CommandGroup heading="Directories">
@@ -770,11 +759,31 @@ export function ProjectPicker(props: ProjectPickerProps) {
             </Show>
             <For each={browse().visibleEntries}>
               {(entry) => (
+                // Picking a folder adds it and closes; the chevron (or Tab) browses inside it.
                 <PickerItem
                   value={`browse:${entry.fullPath}`}
                   icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
                   title={entry.name}
-                  onSelect={() => browseTo(entry.name)}
+                  onSelect={() => void addFolder(entry.fullPath)}
+                  trailing={
+                    <ActionButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      tabindex={-1}
+                      aria-label={`Open ${entry.name}`}
+                      tooltip="Open (Tab)"
+                      onMouseDown={(event: MouseEvent) => event.preventDefault()}
+                      onPointerDown={(event: PointerEvent) => event.stopPropagation()}
+                      onClick={(event: MouseEvent) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        browseTo(entry.name)
+                      }}
+                    >
+                      <ChevronRight aria-hidden="true" />
+                    </ActionButton>
+                  }
                 />
               )}
             </For>
@@ -974,7 +983,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             title={`Add (${addShortcutLabel()})`}
             disabled={Boolean(busy()) || resolvedBrowseFolder() === undefined}
             onMouseDown={(event: MouseEvent) => event.preventDefault()}
-            onClick={submitBrowsePath}
+            onClick={() => void submitBrowsePath()}
           >
             <span>Add</span>
             <KbdGroup aria-hidden="true">

@@ -6,6 +6,7 @@ import {
   devBindingsFromProjection,
   fixtureRuns,
   isSessionLeafId,
+  sessionFallsBackToCheckout,
   leafIdForSession,
   sessionLeafId,
   sessionForLeaf,
@@ -599,5 +600,19 @@ describe('scale', () => {
     const leaves = activeProjects(source).flatMap((project) => project.leaves)
     expect(leaves).toHaveLength(2_000)
     expect(leaves.every((leaf) => leaf.status === 'running')).toBe(true)
+  })
+})
+
+describe('New session never asks for a folder', () => {
+  test('a worktree that needs a folder, or a plain-folder project, starts in the checkout', () => {
+    expect(sessionFallsBackToCheckout('unauthorized_root')).toBe(true)
+    expect(sessionFallsBackToCheckout('invalid_state')).toBe(true)
+    expect(sessionFallsBackToCheckout('not_git_repo')).toBe(true)
+  })
+
+  test('any other refusal is reported as it is', () => {
+    expect(sessionFallsBackToCheckout(undefined)).toBe(false)
+    expect(sessionFallsBackToCheckout('base_not_found')).toBe(false)
+    expect(sessionFallsBackToCheckout('remote_unavailable')).toBe(false)
   })
 })

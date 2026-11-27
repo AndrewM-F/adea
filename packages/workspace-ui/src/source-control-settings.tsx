@@ -6,6 +6,7 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { GitButlerClient } from '@adea-ai/dev-view/gitbutler'
+import { PathPicker, runtimePathBrowse, type PathBrowse } from '@adea-ai/dev-view/path-picker'
 import {
   createGitButlerClient,
   GITBUTLER_CREDITS,
@@ -55,8 +56,10 @@ export type SourceControlSettingsProps = {
   /** Where new worktrees go; empty is the default under each project's folder. */
   worktreeFolder: string
   onWorktreeFolderChange: (value: string) => Promise<unknown> | void
-  /** The desktop's native folder picker; without it "Change…" is hidden. */
+  /** The desktop's native folder picker; without it the folder field has no Browse button. */
   pickFolder?: () => Promise<string | null>
+  /** Lists folders for the folder field's typeahead (`dev.project.browse`). */
+  browse?: PathBrowse
 }
 
 export const DEFAULT_WORKTREE_FOLDER = '<project folder>/adea-worktrees/<repo>/<name>'
@@ -172,17 +175,19 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     props.worktreeFolder ? `${props.worktreeFolder}/<repo>/<name>` : DEFAULT_WORKTREE_FOLDER
   const [changingFolder, setChangingFolder] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string | null>(null)
-  /** Native picker → the runtime authorizes the folder → the canonical path is saved. */
-  const changeFolder = async () => {
+  /** What the folder field shows while it is typed in, before it is used. */
+  const [typedFolder, setTypedFolder] = createSignal<string>()
+  /** A typed, listed or natively picked folder → the runtime authorizes it → the canonical path
+   *  is saved. */
+  const useFolder = async (picked: string) => {
     const gitbutler = props.gitbutler
-    if (!props.pickFolder || !gitbutler || changingFolder()) return
+    if (!gitbutler || changingFolder() || !picked.trim()) return
     setChangingFolder(true)
     setFolderError(null)
     try {
-      const picked = await props.pickFolder()
-      if (!picked) return
-      const canonical = await gitbutler.authorizeWorktreeFolder(picked)
+      const canonical = await gitbutler.authorizeWorktreeFolder(picked.trim())
       await props.onWorktreeFolderChange(canonical)
+      if (!disposed) setTypedFolder(undefined)
     } catch (error) {
       if (!disposed) setFolderError(errorMessage(error, 'That folder could not be used.'))
     } finally {
@@ -389,23 +394,30 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
             </SettingsRow>
             <SettingsRow label="Worktree folder">
               <div class="flex min-w-0 items-center gap-2">
-                <span
-                  class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
-                  data-slot="worktree-folder"
-                  title={folderLabel()}
-                >
-                  {folderLabel()}
-                </span>
-                <Show when={props.pickFolder && props.gitbutler}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={changingFolder()}
-                    onClick={() => void changeFolder()}
+                <div class="flex min-w-0 flex-col items-end gap-1">
+                  {/* The shared path field: folder typeahead, and Browse for the native panel. */}
+                  <Show when={props.gitbutler}>
+                    <PathPicker
+                      class="w-72 max-w-full"
+                      size="sm"
+                      aria-label="Worktree folder"
+                      placeholder="<project folder>/adea-worktrees"
+                      value={typedFolder() ?? props.worktreeFolder}
+                      disabled={changingFolder()}
+                      onValueChange={setTypedFolder}
+                      onCommit={(path) => void useFolder(path)}
+                      {...(props.browse ? { browse: props.browse } : {})}
+                      {...(props.pickFolder ? { pick: props.pickFolder } : {})}
+                    />
+                  </Show>
+                  <span
+                    class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
+                    data-slot="worktree-folder"
+                    title={folderLabel()}
                   >
-                    Change…
-                  </Button>
-                </Show>
+                    {folderLabel()}
+                  </span>
+                </div>
                 <Show when={props.worktreeFolder}>
                   <Button
                     size="sm"
@@ -450,6 +462,7 @@ export function SourceControlPanel(
   const gitbutler = createMemo(() =>
     props.runtime ? createGitButlerClient(props.runtime) : undefined
   )
+  const browse = createMemo(() => runtimePathBrowse(props.runtime))
   return (
     <SourceControlSettings
       gitbutler={gitbutler()}
@@ -460,6 +473,7 @@ export function SourceControlPanel(
       worktreeFolder={props.worktreeFolder}
       onWorktreeFolderChange={props.onWorktreeFolderChange}
       {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
+      {...(browse() ? { browse: browse() } : {})}
     />
   )
 }

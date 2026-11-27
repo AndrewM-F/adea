@@ -1,0 +1,112 @@
+// The Customize pins in a narrow composer: each trigger leads with an icon, so it can fold to that
+// icon (app-ui base.css hides `[data-control-label]` under the composer's container breakpoint),
+// and names its full choice in a tooltip. The harness and model selector's trigger draws the
+// selected model's harness mark, which needs the selector's options to keep one identity between
+// reads. The DOM is registered before the components load.
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
+const { ChatComposer } = await import('../src/chat/chat-composer')
+
+afterAll(() => GlobalRegistrator.unregister())
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+
+const conversation = {
+  runtimeSessionId: 'session-a',
+  scope: { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' },
+  projectId: 'project-a',
+  repoId: 'repo-a',
+  worktreeId: 'worktree-a',
+  title: 'A conversation',
+  status: 'ready',
+  archived: false,
+  projection: 'chat',
+  generation: 1,
+  version: 1,
+  draft: '',
+  draftBlocks: [],
+  events: [],
+  retention: { maxEvents: 1_000, complete: true },
+}
+
+function mount(customization: Record<string, unknown>) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  disposers.push(
+    render(
+      () => (
+        <ChatComposer
+          conversation={conversation as never}
+          createPasteBlockId={() => 'block'}
+          mode="customize"
+          decisionRequest={(() => ({})) as never}
+          decisionConsumer={
+            { client: { resolve: async () => ({}) }, onResolved: async () => {} } as never
+          }
+          customization={customization as never}
+        />
+      ),
+      host
+    )
+  )
+  flush()
+  const pins = host.querySelector('[aria-label="Customize launch pins"]')
+  if (!pins) throw new Error('no Customize pins')
+  return pins
+}
+
+const trigger = (pins: Element, name: RegExp) => {
+  const button = Array.from(pins.querySelectorAll('button')).find((element) =>
+    name.test(element.getAttribute('aria-label') ?? '')
+  )
+  if (!button) throw new Error(`no trigger named ${name}`)
+  return button
+}
+
+test('the harness and model trigger wears the selected harness mark and names the model', () => {
+  const pins = mount({
+    harnessOptions: [],
+    modelOptions: [],
+    harnessModels: [
+      { id: 'pi', label: 'Pi', models: [{ id: 'pi-model', label: 'Pi model' }] },
+      {
+        id: 'claude-code',
+        label: 'Claude Code',
+        models: [{ id: 'sonnet', label: 'A long Claude model name' }],
+      },
+    ],
+    harnessId: 'claude-code',
+    modelId: 'sonnet',
+    effortOptions: [{ id: 'high', label: 'High' }],
+    effortId: 'high',
+  })
+  const model = trigger(pins, /^Model: /)
+  expect(model.getAttribute('aria-label')).toBe('Model: A long Claude model name')
+  expect(model.querySelector('[data-harness-mark="claude-code"]')).not.toBeNull()
+  expect(model.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+
+  const effort = trigger(pins, /^Reasoning: /)
+  expect(effort.getAttribute('title')).toBe('Reasoning: High')
+  expect(effort.firstElementChild?.tagName.toLowerCase()).toBe('svg')
+  expect(effort.querySelector('[data-control-label]')?.textContent).toBe('High')
+})
+
+test('the harness trigger names its value in a tooltip beside the plain model picker', () => {
+  const pins = mount({
+    harnessOptions: [{ id: 'pi', label: 'Pi' }],
+    modelOptions: [{ id: 'model-1', label: 'Fixture model one', provider: 'Fixture' }],
+    harnessId: 'pi',
+    modelId: 'model-1',
+    onModelChange: () => {},
+  })
+  expect(trigger(pins, /^Harness: /).getAttribute('title')).toBe('Harness: Pi')
+})

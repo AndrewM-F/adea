@@ -261,6 +261,7 @@ function LeadTurnModelChoicesForClient(props: {
           fallback={
             <PromptInputControl
               type="button"
+              class="shrink"
               aria-disabled="true"
               aria-label="Reasoning: Harness default"
               title={
@@ -435,11 +436,14 @@ function ComposerPicker(props: {
   const [open, setOpen] = createSignal(false)
   return (
     <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start" gutter={6}>
-      {/* The Dev chat composer's pill (PromptInputControl), so both composers' controls match. */}
+      {/* The Dev chat composer's pill (PromptInputControl), so both composers' controls match: the
+          value truncates in a narrow composer and, below its container breakpoint, the pill shows
+          only its icon (app-ui base.css), the tooltip keeping the full choice. */}
       <DropdownMenuTrigger
         as={PromptInputControl}
+        class="shrink"
         aria-label={`${props.label}: ${props.text}`}
-        title={props.label}
+        title={`${props.label}: ${props.text}`}
       >
         {props.icon}
         <span data-control-label="">{props.text}</span>

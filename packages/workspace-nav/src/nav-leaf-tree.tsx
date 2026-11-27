@@ -64,6 +64,8 @@ export type NavLeafTreeProps = {
   projectsOnly?: boolean
   selectedProjectId?: string | null
   onSelectProject?: (project: NavProject) => void
+  /** A project row was activated, before it expands, collapses or selects. */
+  onProjectActivate?: (project: NavProject) => void
 }
 
 const projectKey = (id: string) => `project:${id}`
@@ -241,9 +243,12 @@ export function NavLeafTree(props: NavLeafTreeProps) {
   }
 
   const activate = (id: string) => {
-    if (props.projectsOnly && id.startsWith('project:')) {
-      const project = projectsById().get(id.slice('project:'.length))
-      if (project) props.onSelectProject?.(project)
+    const activated = id.startsWith('project:')
+      ? projectsById().get(id.slice('project:'.length))
+      : undefined
+    if (activated) props.onProjectActivate?.(activated)
+    if (props.projectsOnly && activated) {
+      props.onSelectProject?.(activated)
       return
     }
     const leaf = rows().leaves.get(id)
@@ -257,10 +262,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       return
     }
     // A project with nothing to expand opens instead, so a click on it is never dead.
-    const project = id.startsWith('project:')
-      ? projectsById().get(id.slice('project:'.length))
-      : undefined
-    if (project) props.onSelectProject?.(project)
+    if (activated) props.onSelectProject?.(activated)
   }
 
   const leafRow = (leaf: NavLeaf, project: NavProject, placement: LeafPlacement): JSX.Element => {

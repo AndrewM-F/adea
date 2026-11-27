@@ -38,3 +38,25 @@ test('a keyboard move of the divider is kept', async () => {
   dispose()
   host.remove()
 })
+
+test('a double click on the divider forgets the kept split and fits the projects again', async () => {
+  localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.7')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <SidebarSplit top={<p>Projects</p>} bottom={<p>Files</p>} bottomId="files" />,
+    host
+  )
+  await settle()
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')
+  expect(handle).not.toBeNull()
+  // The kept share is the one laid out.
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(70, 0)
+  handle!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  await settle()
+  expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).toBeNull()
+  // Unmeasured (no layout here) the fitted split is the even one.
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
+  dispose()
+  host.remove()
+})
