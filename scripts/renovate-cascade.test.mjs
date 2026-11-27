@@ -23,3 +23,13 @@ test('the framework package and reusable workflow pins remain one coordinated up
   assert.equal(rule.enabled, false)
   assert.ok(rule.matchPackageNames.includes('adea-ai/app-framework'))
 })
+
+test('Voice cannot leave the coordinated Framework release path independently', () => {
+  const group = config.packageRules.find((item) => item.groupName === 'adea-ai design system')
+  assert.ok(group.matchPackageNames.includes('!@adea-ai/voice'))
+  const voice = config.packageRules.find((item) =>
+    item.matchPackageNames?.includes('@adea-ai/voice')
+  )
+  assert.equal(voice.enabled, false)
+  assert.equal(voice.minimumReleaseAge, null)
+})
