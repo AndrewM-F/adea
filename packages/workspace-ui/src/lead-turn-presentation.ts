@@ -45,6 +45,15 @@ export function leadTurnMessageConflictCopy(machine: string): string {
   return `${machine} already has a turn for this message, so nothing new ran. Start a new message to ask again.`
 }
 
+/**
+ * The machine refused this profile's machine authority, so nothing ran. A profile restored from a
+ * file-level copy never inherits the device's authority (by design); pairing again or signing in
+ * again gives it its own.
+ */
+export function leadTurnMachineAuthorityCopy(machine: string): string {
+  return `Nothing ran. ${machine} doesn't accept this profile's machine authority, for example after the profile was restored from a copy. Pair this machine again or sign in again, then send the message again. Your saved message and draft are preserved.`
+}
+
 /** A turn whose prepare waits for its offline machine: queued there only, until `until`. */
 export function leadTurnQueuedCopy(machine: string, until: string): string {
   return `${machine} is offline. This turn is queued for it and prepares when it reconnects, until ${until}. Nothing runs on another machine.`
