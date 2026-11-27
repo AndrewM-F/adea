@@ -19,6 +19,7 @@ import {
   ZIG_WINDOWS_TARGET,
   assertWindowsX64GuiExecutable,
   buildPatchedWindowsInstaller,
+  disposableRunnerTemp,
   downloadPinnedZig,
   installPatchedExtractor,
   run,
@@ -410,6 +411,94 @@ describe('Windows Electrobun extractor source build', () => {
     await expect(
       buildPatchedWindowsInstaller({ platform: 'win32', arch: 'x64', env: incomplete })
     ).rejects.toThrow('requires a disposable GitHub Actions runner')
+    expect(readdirSync(runnerTemp)).toEqual([])
+  })
+
+  test('accepts a CircleCI cloud Windows executor with a job-owned temp dir only', async () => {
+    const directory = makeTemporaryDirectory()
+    const runnerTemp = join(directory, 'runner-temp')
+    mkdirSync(runnerTemp)
+    const circle = {
+      CIRCLECI: 'true',
+      CIRCLE_BUILD_NUM: '4821',
+      ADEA_CI_RESOURCE_CLASS: 'windows.medium',
+      RUNNER_TEMP: runnerTemp,
+    }
+    expect(disposableRunnerTemp(circle)).toBe(runnerTemp)
+    expect(disposableRunnerTemp({ ...circle, ADEA_CI_RESOURCE_CLASS: 'windows.large' })).toBe(
+      runnerTemp
+    )
+    // GitHub Actions keeps its existing identity check.
+    expect(
+      disposableRunnerTemp({
+        GITHUB_ACTIONS: 'true',
+        GITHUB_RUN_ID: '1',
+        GITHUB_RUN_ATTEMPT: '1',
+        RUNNER_TEMP: runnerTemp,
+      })
+    ).toBe(runnerTemp)
+
+    const refused: Record<string, string | undefined>[] = [
+      {},
+      // The self-hosted windows11 runner is a long-lived machine, not a disposable one.
+      { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
+      { ...circle, ADEA_CI_RESOURCE_CLASS: undefined },
+      { ...circle, ADEA_CI_RESOURCE_CLASS: 'medium' },
+      { ...circle, CIRCLECI: undefined },
+      { ...circle, CIRCLECI: 'false' },
+      { ...circle, CIRCLE_BUILD_NUM: undefined },
+      { ...circle, CIRCLE_BUILD_NUM: '0' },
+      { ...circle, CIRCLE_BUILD_NUM: '12x' },
+      { ...circle, RUNNER_TEMP: undefined },
+      { ...circle, RUNNER_TEMP: 'relative/temp' },
+      { ...circle, RUNNER_TEMP: join(directory, 'missing') },
+      { ...circle, RUNNER_TEMP: join(directory, 'file') },
+      // A CircleCI job cannot borrow the GitHub branch with a partial identity.
+      { ...circle, GITHUB_ACTIONS: 'true' },
+    ]
+    writeFileSync(join(directory, 'file'), '')
+    for (const env of refused) expect(disposableRunnerTemp(env)).toBeUndefined()
+
+    await expect(
+      buildPatchedWindowsInstaller({
+        platform: 'win32',
+        arch: 'x64',
+        env: { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
+      })
+    ).rejects.toThrow('or CircleCI cloud executor')
+    expect(readdirSync(runnerTemp)).toEqual([])
+  })
+
+  test('builds the patched installer on a CircleCI cloud Windows executor', async () => {
+    const directory = makeTemporaryDirectory()
+    const runnerTemp = join(directory, 'runner-temp')
+    const repository = join(directory, 'repository')
+    mkdirSync(join(repository, 'apps', 'desktop', 'shell'), { recursive: true })
+    mkdirSync(runnerTemp)
+    const fake = makeBuildRunner(runnerTemp)
+    const archive = Buffer.from('synthetic pinned Zig archive')
+    const digest = createHash('sha256').update(archive).digest('hex')
+    const { GITHUB_ACTIONS, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, ...rest } = fake.env
+    expect([GITHUB_ACTIONS, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT]).toEqual(['true', 'test-run', '1'])
+    await buildPatchedWindowsInstaller({
+      repositoryRoot: repository,
+      env: {
+        ...rest,
+        CIRCLECI: 'true',
+        CIRCLE_BUILD_NUM: '4821',
+        ADEA_CI_RESOURCE_CLASS: 'windows.medium',
+      },
+      platform: 'win32',
+      arch: 'x64',
+      runCommand: fake.runCommand,
+      fetchImpl: async () => fakeZigResponse(archive),
+      zigArchiveSize: archive.length,
+      zigArchiveSha256: digest,
+      logStage: () => {},
+    })
+    expect(
+      fake.commands.some(({ command, args }) => command === 'bun' && args.includes('--env=stable'))
+    ).toBe(true)
     expect(readdirSync(runnerTemp)).toEqual([])
   })
 

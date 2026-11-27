@@ -21,6 +21,7 @@ type Job = {
   macos?: { xcode: string }
   machine?: { image: string } | true
   resource_class?: string
+  environment?: Record<string, string>
   steps: Step[]
 }
 type WorkflowJob = Record<
@@ -209,6 +210,8 @@ describe('CircleCI desktop release', () => {
     expect(commands(windows).join('\n')).not.toContain('DESKTOP_WINDOWS_DAILY')
     expect(commands(windows).join('\n')).not.toContain('step halt')
     expect(windows.resource_class).toBe('windows.medium')
+    // The installer build's disposable-host guard reads the job's cloud class from this.
+    expect(windows.environment?.ADEA_CI_RESOURCE_CLASS).toBe(windows.resource_class)
     expect(entry('desktop-daily-advance').requires).toContainEqual({
       'desktop-daily-windows': ['success', 'failed', 'canceled'],
     })
