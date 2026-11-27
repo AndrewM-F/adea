@@ -23,7 +23,7 @@
 //
 // Every such name is built here and nowhere else.
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, resolve, win32 } from 'node:path'
 
@@ -91,6 +91,8 @@ export function coreSessionName(profile: string | null): string {
   return profile === null ? DEFAULT_CORE_SESSION : `${DEFAULT_CORE_SESSION}-${profile}`
 }
 
+type DataDirectoryState = 'unused' | 'populated' | 'unknown'
+
 /**
  * The default install's data directory, as the shell resolves it with no `ADEA_DATA_DIR`. The
  * names follow the CLI's (`cli/state.ts`), without its " CLI" suffix:
@@ -103,15 +105,15 @@ export function coreSessionName(profile: string | null): string {
  * one would move with the working directory.
  *
  * Until 0.143 every platform used the macOS location, so an existing Linux or Windows install keeps
- * its data in `~/Library/Application Support/Adea`. While the platform's own directory does not
- * exist yet, that one stays the data directory: an upgrade keeps the device key, local content,
- * update state and settings instead of starting empty (nothing is moved or copied).
+ * its data in `~/Library/Application Support/Adea`. A populated legacy directory remains in use
+ * if the platform directory is missing or empty. Never override a populated or unreadable
+ * platform directory. Nothing is moved or copied.
  */
 export function defaultDesktopDataDir(
   home: string = process.env.HOME ?? homedir(),
   platform: NodeJS.Platform = process.platform,
   env: Readonly<Record<string, string | undefined>> = process.env,
-  isDirectory: (path: string) => boolean = directoryExists
+  directoryState: (path: string) => DataDirectoryState = dataDirectoryState
 ): string {
   // Spelled with the target platform's separators, whatever host computes it.
   if (platform === 'darwin') return posix.join(home, 'Library/Application Support/Adea')
@@ -131,14 +133,18 @@ export function defaultDesktopDataDir(
     )
   }
   const legacy = path.join(home, 'Library', 'Application Support', 'Adea')
-  return !isDirectory(current) && isDirectory(legacy) ? legacy : current
+  return directoryState(current) === 'unused' && directoryState(legacy) === 'populated'
+    ? legacy
+    : current
 }
 
-function directoryExists(path: string): boolean {
+function dataDirectoryState(path: string): DataDirectoryState {
   try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
+    return readdirSync(path).length === 0 ? 'unused' : 'populated'
+  } catch (error) {
+    // Do not infer that the current location is unused from a permission or I/O error,
+    // or from finding a non-directory. Only an absent or successfully read empty root is unused.
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unused' : 'unknown'
   }
 }
 

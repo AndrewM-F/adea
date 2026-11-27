@@ -270,36 +270,54 @@ describe('the default data directory per platform', () => {
     )
   })
 
-  test('an install from before 0.144 keeps its data where it was until the new directory exists', () => {
-    const existing =
-      (...paths: string[]) =>
-      (path: string) =>
-        paths.includes(path)
-    const legacyLinux = '/home/a/Library/Application Support/Adea'
-    expect(defaultDesktopDataDir('/home/a', 'linux', {}, existing(legacyLinux))).toBe(legacyLinux)
-    // Once the platform's own directory exists it wins, and a fresh install never uses the old one.
+  test('a pre-0.144 profile survives a missing or empty platform directory', () => {
+    const linuxCurrent = '/home/a/.local/share/adea'
+    const linuxLegacy = '/home/a/Library/Application Support/Adea'
+    const windowsCurrent = 'C:\\Users\\a\\AppData\\Local\\Adea'
+    const windowsLegacy = 'C:\\Users\\a\\Library\\Application Support\\Adea'
+    const populatedLegacy =
+      (legacy: string) =>
+      (path: string): 'unused' | 'populated' =>
+        path === legacy ? 'populated' : 'unused'
+    expect(defaultDesktopDataDir('/home/a', 'linux', {}, populatedLegacy(linuxLegacy))).toBe(
+      linuxLegacy
+    )
+    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', {}, populatedLegacy(windowsLegacy))).toBe(
+      windowsLegacy
+    )
     expect(
       defaultDesktopDataDir(
         '/home/a',
         'linux',
-        {},
-        existing(legacyLinux, '/home/a/.local/share/adea')
+        { XDG_DATA_HOME: '/data/a' },
+        populatedLegacy(linuxLegacy)
       )
-    ).toBe('/home/a/.local/share/adea')
-    expect(defaultDesktopDataDir('/home/a', 'linux', {}, existing())).toBe(
-      '/home/a/.local/share/adea'
+    ).toBe(linuxLegacy)
+    expect(
+      defaultDesktopDataDir(
+        'C:\\Users\\a',
+        'win32',
+        { LOCALAPPDATA: 'D:\\Local' },
+        populatedLegacy(windowsLegacy)
+      )
+    ).toBe(windowsLegacy)
+
+    expect(defaultDesktopDataDir('/home/a', 'linux', {}, () => 'unused')).toBe(linuxCurrent)
+    expect(defaultDesktopDataDir('/home/a', 'linux', {}, () => 'populated')).toBe(linuxCurrent)
+    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', {}, () => 'populated')).toBe(
+      windowsCurrent
     )
     expect(
-      defaultDesktopDataDir('/home/a', 'linux', { XDG_DATA_HOME: '/data/a' }, existing(legacyLinux))
-    ).toBe(legacyLinux)
-    const legacyWindows = 'C:\\Users\\a\\Library\\Application Support\\Adea'
-    expect(defaultDesktopDataDir('C:\\Users\\a', 'win32', {}, existing(legacyWindows))).toBe(
-      legacyWindows
-    )
-    // macOS never moved.
-    expect(defaultDesktopDataDir('/Users/a', 'darwin', {}, existing())).toBe(
-      '/Users/a/Library/Application Support/Adea'
-    )
+      defaultDesktopDataDir('/home/a', 'linux', {}, (path) =>
+        path === linuxCurrent ? 'unknown' : 'populated'
+      )
+    ).toBe(linuxCurrent)
+    // macOS never moved or probes either directory.
+    expect(
+      defaultDesktopDataDir('/Users/a', 'darwin', {}, () => {
+        throw new Error('unexpected probe')
+      })
+    ).toBe('/Users/a/Library/Application Support/Adea')
   })
 
   test('ADEA_DATA_DIR still wins, and an empty one means the default', () => {
