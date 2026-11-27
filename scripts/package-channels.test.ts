@@ -7,10 +7,12 @@ import { dirname, join } from 'node:path'
 import {
   CHANNEL_IDS,
   checkPolicies,
+  hasPlanner,
   liveCommands,
   loadPolicies,
   main,
   publishTap,
+  rehearse,
   stage,
 } from './package-channels'
 
@@ -97,6 +99,21 @@ test('the check rejects drift between the policies', async () => {
       'package-channels.json: appId differs from release-config',
     ],
     [(p) => void (p.policy.schema = 'other'), 'package-channels.json: unknown schema'],
+    [
+      (p) =>
+        void ((p.policy.channels as Record<string, { tap: string }>).homebrew.tap =
+          'adea-ai/misc/homebrew-tap'),
+      'homebrew: package-channels tap must be <owner>/homebrew-<name>, not adea-ai/misc/homebrew-tap',
+    ],
+    [
+      (p) =>
+        void (p.rollout.channels[0]!.setup = ['brew tap adea-ai/other https://example.invalid']),
+      'homebrew: setup must tap adea-ai/tap from the repository',
+    ],
+    [
+      (p) => void (p.rollout.channels[0]!.install = 'brew install --cask adea-ai/other/adea'),
+      'homebrew: install must name the cask adea-ai/tap/adea',
+    ],
     [
       (p) => void (p.rollout.feed = 'https://example.invalid/'),
       'feed base differs between rollout, policy and release-config',
@@ -399,3 +416,36 @@ test('the command line checks, lists, stages and refuses unknown commands', asyn
     console.log = log
   }
 })
+
+test('the offline rehearsal reports a missing planner instead of passing', async () => {
+  const cli = join(scratch(), 'adea-release')
+  expect(await rehearse(undefined, cli)).toEqual([`release-tools planner not installed at ${cli}`])
+})
+
+test.skipIf(!hasPlanner())(
+  'the installed planner renders every channel from synthetic Daily and Stable manifests',
+  async () => {
+    const out = join(scratch(), 'rehearsal')
+    const error = console.error
+    console.error = () => {}
+    try {
+      expect(await rehearse(out)).toEqual([])
+    } finally {
+      console.error = error
+    }
+    const stable = JSON.parse(readFileSync(join(out, 'stable', 'package-channels.json'), 'utf8'))
+    expect(Object.keys(stable.channels).toSorted()).toEqual(
+      ['apt', 'flatpak', 'homebrew', 'pacman', 'rpm', 'winget'].toSorted()
+    )
+    expect(stable.channels.homebrew.install).toBe('brew install --cask adea-ai/tap/adea')
+    expect(stable.channels.winget.install).toBe('winget install --exact --id Adea.Adea')
+    expect(existsSync(join(out, 'daily', 'homebrew', 'Casks', 'adea@daily.rb'))).toBe(true)
+    expect(
+      readFileSync(
+        join(out, 'stable', 'winget', 'manifests/a/Adea/Adea/9.0.0/Adea.Adea.installer.yaml'),
+        'utf8'
+      )
+    ).toContain('RelativeFilePath: "Adea-Setup.exe"')
+  },
+  120_000
+)

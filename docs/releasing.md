@@ -297,13 +297,23 @@ checks its size and SHA-256 against the manifest, and stages:
   `scripts/desktop-release.sh`). DNF and Flatpak are deferred until app-framework#12 ships their
   builders and their native proofs pass; the AppImage stays the fallback.
 - When the installed release-tools has `adea-release package-channels`, it also writes the
-  framework plan to `<new-dir>/plan/`.
+  framework plan to `<new-dir>/plan/`, and `channels.json` records the planner's result for each
+  channel.
 
 A channel without its input is reported as skipped, not failed, and `<new-dir>/channels.json`
 records every outcome. Staging publishes nothing. `publish-tap <new-dir>` pushes the cask to the
 Adea tap only when the Homebrew channel is `live`, `ADEA_CHANNELS_PUBLISH=1` and
 `HOMEBREW_TAP_TOKEN` is set. WinGet goes to the community catalog by a reviewed pull request
 to microsoft/winget-pkgs, not from CI.
+
+`bun scripts/package-channels.ts rehearse [<new-dir>]` runs the installed planner offline on
+synthetic Daily and Stable manifests (no feed, key or token). It passes only when every channel in
+`package-channels.json` plans, only Stable is catalog eligible, each rendered URL and checksum is
+the manifest's, a missing `.tar.zst` payload fails only the RPM and Flatpak channels, and a missing
+direct download or another app's manifest is refused. Until the packaging key is pinned it
+rehearses Pacman with a placeholder fingerprint and says so. The Homebrew `tap` in
+`package-channels.json` is the Homebrew name (`adea-ai/homebrew-tap`, tapped as `adea-ai/tap`);
+the GitLab project it clones from is the rollout's `repository`.
 
 Public catalogs follow Stable; Daily stays opt-in. A package-manager install is updated by that
 manager: the framework updater refuses in-app updates for Linux package installs today, and

@@ -10,6 +10,10 @@
 //   bun scripts/package-channels.ts stage <tag> <new-output-dir> [--phase preflight|published-stable]
 //       [--feed <https base or local directory>] [--receipts <directory>]
 //   bun scripts/package-channels.ts publish-tap <stage-output-dir>
+//   bun scripts/package-channels.ts rehearse [<new-output-dir>]
+//       Offline: plans every channel in package-channels.json from synthetic Daily and Stable
+//       manifests with the installed release-tools planner, and checks what it renders. It reads no
+//       feed, needs no key or token, and publishes nothing.
 //
 // Environment (all optional; a channel without its input is reported as skipped):
 //   ADEA_PACKAGING_GPG_KEY_B64       packaging private key (the Pacman key), signs the APT stage
@@ -107,6 +111,21 @@ export function checkPolicies({ rollout, policy, catalog, apt, release }: Polici
     if (channel.id === 'homebrew' || channel.id === 'winget') {
       if (catalog[channel.id]?.artifact !== channel.asset)
         fail(`${at} asset differs from stable-catalog.json`)
+    }
+    if (channel.id === 'homebrew') {
+      // The planner takes the tap as Homebrew names it (<owner>/homebrew-<name>), not as a GitLab
+      // project path; the clone URL lives in `repository`. Users then tap it as <owner>/<name>.
+      const tap = String(shared.homebrew?.tap ?? '')
+      const match = /^([A-Za-z0-9][A-Za-z0-9-]*)\/homebrew-([a-z0-9][a-z0-9-]*)$/.exec(tap)
+      if (!match) fail(`${at} package-channels tap must be <owner>/homebrew-<name>, not ${tap}`)
+      else {
+        const name = `${match[1]}/${match[2]}`
+        const token = String(shared.homebrew?.token ?? '')
+        if (!channel.setup.includes(`brew tap ${name} ${channel.repository}`))
+          fail(`${at} setup must tap ${name} from the repository`)
+        if (!channel.install.endsWith(` ${name}/${token}`))
+          fail(`${at} install must name the cask ${name}/${token}`)
+      }
     }
     const framework = channel.id === 'aur' ? undefined : shared[channel.id]
     if (channel.id !== 'aur' && !framework) fail(`${at} missing from package-channels.json`)
@@ -331,7 +350,9 @@ export async function stage(
         })
       }
     }
-    let planner: { status: string; reason?: string } = { status: 'unavailable' }
+    let planner: { status: string; reason?: string; channels?: Record<string, PlanRow> } = {
+      status: 'unavailable',
+    }
     if (hasPlanner()) {
       try {
         run([
@@ -344,6 +365,9 @@ export async function stage(
       } catch (error) {
         planner = { status: 'failed', reason: String((error as Error).message ?? error) }
       }
+      // The planner writes its per-channel result even when one channel fails.
+      const plan = await readPlan(join(out, 'plan'))
+      if (plan) planner.channels = planStatuses(plan)
     }
     const summary = {
       schema: 'adea-channel-stage/v1',
@@ -357,6 +381,191 @@ export async function stage(
     return summary
   } finally {
     await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+type PlanRow = { status: string; reason?: string }
+type Plan = {
+  appId: string
+  tag: string
+  channel: string
+  channels: Record<
+    string,
+    PlanRow & { catalogEligible?: boolean; asset?: Asset & { url: string }; files?: string[] }
+  >
+}
+const readPlan = async (dir: string) =>
+  existsSync(join(dir, 'package-channels.json'))
+    ? json<Plan>(join(dir, 'package-channels.json'))
+    : undefined
+const planStatuses = (plan: Plan) =>
+  Object.fromEntries(
+    Object.entries(plan.channels).map(([id, row]) => [
+      id,
+      row.reason ? { status: row.status, reason: row.reason } : { status: row.status },
+    ])
+  )
+
+// Synthetic inputs for the offline rehearsal: a tag no release will use, a source SHA of ones and a
+// fingerprint of zeros that no real key has. They make the planner render every channel; none of
+// them is an enrollment, a key or a supported install command.
+const REHEARSAL_TAG = 'v9.0.0'
+const REHEARSAL_SOURCE = '1'.repeat(40)
+const REHEARSAL_FINGERPRINT = '0'.repeat(40)
+const REHEARSAL_FORMATS = [
+  'macos-arm64.dmg',
+  'windows-x64-Setup.zip',
+  'linux-x64.deb',
+  'linux-x64.AppImage',
+  'linux-x64.tar.zst',
+]
+
+/**
+ * Plans every channel offline from synthetic Daily and Stable manifests with the installed
+ * release-tools planner, and checks the result: the real policy plans each channel (Pacman with a
+ * placeholder fingerprint until the real one is pinned), only Stable is catalog eligible, every
+ * rendered URL and checksum is the manifest's, a missing package payload fails only the channels
+ * built from it, and a missing direct download or a manifest for another app is refused. Returns
+ * the problems found; empty means it passed.
+ */
+export async function rehearse(out?: string, cli = releaseCli): Promise<string[]> {
+  if (!existsSync(cli)) return [`release-tools planner not installed at ${cli}`]
+  const problems: string[] = []
+  const fail = (message: string) => problems.push(message)
+  const policies = await loadPolicies()
+  problems.push(...checkPolicies(policies))
+  const work = out ?? (await mkdtemp(join(tmpdir(), 'adea-channel-rehearsal-')))
+  if (out) await mkdir(out)
+  const plan = (args: string[]) =>
+    spawnSync(cli, ['package-channels', ...args], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? tmpdir() },
+      timeout: 120_000,
+    })
+  try {
+    const policy = structuredClone(policies.policy) as {
+      appId: string
+      releaseBase: string
+      channels: Record<string, Record<string, unknown>>
+    }
+    const ids = Object.keys(policy.channels).toSorted()
+    const fixtureFingerprint = policy.channels.pacman && !policy.channels.pacman.keyFingerprint
+    if (fixtureFingerprint) policy.channels.pacman!.keyFingerprint = REHEARSAL_FINGERPRINT
+    const assets = REHEARSAL_FORMATS.map((format) => {
+      const name = `Adea-${REHEARSAL_TAG}-${format}`
+      return {
+        name,
+        size: 42,
+        sha256: createHash('sha256').update(`fixture:${name}`).digest('hex'),
+      }
+    })
+    const daily = {
+      schema: 'framework/daily-batch/v1',
+      identity: { appId: policy.appId, tag: REHEARSAL_TAG, sourceSha: REHEARSAL_SOURCE },
+      artifacts: assets,
+    }
+    const stable = { tag: REHEARSAL_TAG, channel: 'stable', assets }
+    const write = async (name: string, value: unknown) => {
+      await writeFile(join(work, name), `${JSON.stringify(value, null, 2)}\n`)
+      return join(work, name)
+    }
+    for (const [channel, manifest] of [
+      ['daily', daily],
+      ['stable', stable],
+    ] as const) {
+      const policyPath = await write(`${channel}.policy.json`, {
+        ...policy,
+        channels: { ...policy.channels, apt: { ...policy.channels.apt, suite: channel } },
+      })
+      const result = plan([
+        policyPath,
+        await write(`${channel}.json`, manifest),
+        join(work, channel),
+      ])
+      const rendered = await readPlan(join(work, channel))
+      if (result.status !== 0 || !rendered) {
+        fail(`${channel}: planner failed: ${(result.stderr || result.stdout).trim().slice(0, 300)}`)
+        continue
+      }
+      if (rendered.appId !== policy.appId || rendered.tag !== REHEARSAL_TAG)
+        fail(`${channel}: plan names another app or tag`)
+      if (rendered.channel !== channel) fail(`${channel}: plan is for ${rendered.channel}`)
+      if (Object.keys(rendered.channels).toSorted().join() !== ids.join())
+        fail(`${channel}: plan does not cover every policy channel`)
+      for (const [id, row] of Object.entries(rendered.channels)) {
+        if (row.status !== 'planned') fail(`${channel}/${id}: ${row.status} ${row.reason ?? ''}`)
+        const eligible = channel === 'stable' && (id === 'homebrew' || id === 'winget')
+        if (Boolean(row.catalogEligible) !== eligible)
+          fail(`${channel}/${id}: catalogEligible should be ${eligible}`)
+        if (row.asset) {
+          const source = assets.find((asset) => asset.name === row.asset!.name)
+          if (!source || source.sha256 !== row.asset.sha256 || source.size !== row.asset.size)
+            fail(`${channel}/${id}: asset differs from the manifest`)
+          if (
+            row.asset.url !== new URL(`${REHEARSAL_TAG}/${row.asset.name}`, policy.releaseBase).href
+          )
+            fail(`${channel}/${id}: asset URL is not the immutable release URL`)
+        }
+        for (const file of row.files ?? [])
+          if (!existsSync(join(work, channel, id, file))) fail(`${channel}/${id}: ${file} missing`)
+      }
+      const token = String(policy.channels.homebrew?.token)
+      const cask = join(
+        work,
+        channel,
+        'homebrew',
+        'Casks',
+        `${token}${channel === 'daily' ? '@daily' : ''}.rb`
+      )
+      const dmg = assets.find((asset) => asset.name.endsWith('.dmg'))!
+      if (!existsSync(cask) || !(await readFile(cask, 'utf8')).includes(`sha256 "${dmg.sha256}"`))
+        fail(`${channel}: cask missing or not pinned to the DMG checksum`)
+    }
+    const dailyPolicy = join(work, 'daily.policy.json')
+    const without = (suffix: string) => ({
+      ...daily,
+      artifacts: assets.filter((asset) => !asset.name.endsWith(suffix)),
+    })
+    // A payload only the package builders use fails just those channels...
+    plan([
+      dailyPolicy,
+      await write('no-payload.json', without('.tar.zst')),
+      join(work, 'no-payload'),
+    ])
+    const partial = await readPlan(join(work, 'no-payload'))
+    const builders = new Set(
+      Object.entries(policy.channels)
+        .filter(([, row]) => String(row.artifact ?? '').endsWith('.tar.zst'))
+        .map(([id]) => id)
+    )
+    if (
+      !partial ||
+      Object.entries(partial.channels).some(
+        ([id, row]) => row.status !== (builders.has(id) ? 'failed' : 'planned')
+      )
+    )
+      fail('a release without the .tar.zst payload should fail only the channels built from it')
+    // ...while a missing direct download refuses the whole plan.
+    const noDeb = plan([
+      dailyPolicy,
+      await write('no-deb.json', without('.deb')),
+      join(work, 'no-deb'),
+    ])
+    if (noDeb.status === 0 || existsSync(join(work, 'no-deb', 'package-channels.json')))
+      fail('a release without a required direct download should not be planned')
+    const wrongApp = await write('wrong-app.json', {
+      ...daily,
+      identity: { ...daily.identity, appId: 'unrelated.fixture.app' },
+    })
+    if (plan([dailyPolicy, wrongApp, join(work, 'wrong-app')]).status === 0)
+      fail('a manifest for another app should be refused')
+    if (existsSync(join(work, 'wrong-app', 'package-channels.json')))
+      fail('a refused manifest should leave no plan')
+    if (fixtureFingerprint)
+      console.error('pacman: rehearsed with a placeholder fingerprint (no key pinned yet)')
+    return problems
+  } finally {
+    if (!out) await rm(work, { recursive: true, force: true })
   }
 }
 
@@ -452,12 +661,18 @@ export async function main(argv: readonly string[]): Promise<number> {
         console.log(`${row.id}: ${row.status}${row.reason ? ` (${row.reason})` : ''}`)
       return summary.channels.some((row) => row.status === 'failed') ? 1 : 0
     }
+    if (command === 'rehearse') {
+      const problems = await rehearse(args[0] && resolve(args[0]))
+      for (const problem of problems) console.error(problem)
+      if (!problems.length) console.log('PASS: every package channel plans from Daily and Stable')
+      return problems.length ? 1 : 0
+    }
     if (command === 'publish-tap' && args[0]) {
       console.log(JSON.stringify(await publishTap(resolve(args[0]))))
       return 0
     }
     console.error(
-      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish-tap <stage-dir>'
+      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish-tap <stage-dir> | rehearse [<out>]'
     )
     return 2
   } catch (error) {
