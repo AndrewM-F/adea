@@ -202,10 +202,17 @@ describe('CircleCI desktop release', () => {
       expect(steps).toContain('daily-hold-dirs')
       expect(steps).toContain('persist_to_workspace')
     }
-    // The Windows daily is unarmed until its context says otherwise, and halts before checkout.
+    // The Windows daily is armed on every tag: no context switch and no early halt. It stays on
+    // the cloud Windows VM for its first builds, and nothing waits on its success.
     const windows = config.jobs['desktop-daily-windows']!
-    expect(commands(windows)[0]).toContain('DESKTOP_WINDOWS_DAILY')
-    expect(commands(windows)[0]).toContain('circleci-agent step halt')
+    expect(windows.steps[0]).toBe('checkout')
+    expect(commands(windows).join('\n')).not.toContain('DESKTOP_WINDOWS_DAILY')
+    expect(commands(windows).join('\n')).not.toContain('step halt')
+    expect(windows.resource_class).toBe('windows.medium')
+    expect(entry('desktop-daily-advance').requires).toContainEqual({
+      'desktop-daily-windows': ['success', 'failed', 'canceled'],
+    })
+    expect(entry('desktop-stable').requires).not.toContain('desktop-daily-windows')
     // The package candidates need no secrets and never write the feed.
     expect(entry('desktop-daily-linux-formats').context).toBeUndefined()
     expect(commands(config.jobs['desktop-daily-linux-formats']!).join('\n')).not.toContain(
