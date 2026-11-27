@@ -301,6 +301,31 @@ export function ConversationSurface(props: {
   const [openingFailure, setOpeningFailure] =
     createSignal<Readonly<{ channelId: string; message: string }>>()
   const [optimisticMessage, setOptimisticMessage] = createSignal<OpenedMessage | null>(null)
+  // Messages whose lead turn this computer's agent host refused before anything ran: they read
+  // "Not sent", and the one of the turn the lead controls show offers Retry (row 10 of the
+  // 2026-11-27 Mac cert: a second send refused in 2 ms still read as sent).
+  const [notSent, setNotSent] = createSignal<ReadonlySet<string>>(new Set())
+  const [notSentRetry, setNotSentRetry] = createSignal<Readonly<{
+    messageId: string
+    retry: () => void
+  }> | null>(null)
+  const sendRefused = (
+    send: Readonly<{ messageId: string; refused: boolean; retry: () => void }>
+  ) => {
+    setNotSent((current) => {
+      if (current.has(send.messageId) === send.refused) return current
+      const next = new Set(current)
+      if (send.refused) next.add(send.messageId)
+      else next.delete(send.messageId)
+      return next
+    })
+    // Retry prepares the turn the controls show, so only its message offers it.
+    setNotSentRetry(send.refused ? { messageId: send.messageId, retry: send.retry } : null)
+  }
+  const retryOf = (messageId: string) => {
+    const value = notSentRetry()
+    return value?.messageId === messageId ? value.retry : undefined
+  }
   let modelRequests:
     | ReturnType<typeof import('./lead-model-request').createLeadModelRequestResolver>
     | undefined
@@ -1015,6 +1040,7 @@ export function ConversationSurface(props: {
                         receipt={leadReceipt()}
                         sent={leadReceipt() !== null}
                         onTimelineChange={() => void messageQuery.refetch()}
+                        onSendRefused={sendRefused}
                       />
                     </Loading>
                   )}
@@ -1273,6 +1299,8 @@ export function ConversationSurface(props: {
                           agents={agentById()}
                           artifacts={artifactById()}
                           message={entry.item().message}
+                          notSent={notSent().has(entry.item().message.id)}
+                          retry={retryOf(entry.item().message.id)}
                           highlighted={entry.item().message.id === props.searchTargetMessageId}
                           onOpenTask={props.onOpenTask}
                           onOpenThread={props.onThreadChange}
