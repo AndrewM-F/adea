@@ -37,6 +37,7 @@ import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
+import { saveRendererStorageSnapshot } from './renderer-storage-carryover'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
@@ -759,6 +760,21 @@ export function createCommandSurface(
       // arrives through the URL-scheme handler (release-pipeline registration).
       openInSystemBrowser(url)
       return null
+    },
+    // The window's `localStorage`, saved by a CEF window on a platform moving to the system
+    // webview (renderer-storage-carryover.ts). `wanted: false` tells the renderer to stop sending.
+    renderer_storage_snapshot: (args) => {
+      const origin = String(args?.origin ?? '')
+      if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin))
+        throw new Error('invalid renderer storage')
+      return saveRendererStorageSnapshot({
+        stateDir,
+        platform: process.platform,
+        // Every platform still draws the window with CEF.
+        renderer: 'cef',
+        origin,
+        entries: args?.entries,
+      })
     },
     shell_open_external: (args) => {
       const url = String(args?.url ?? '')
