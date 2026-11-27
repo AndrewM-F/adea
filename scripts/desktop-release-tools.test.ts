@@ -95,8 +95,21 @@ describe('macOS release payload tooling', () => {
     expect(setup).toContain('command -v zstd')
     expect(setup).toContain('zstd --version')
     expect(spawnSync('/bin/bash', ['-n'], { input: setup }).status).toBe(0)
+    // The macOS daily runs on the shared self-hosted Mac (adea-ai/macos), where zstd is a host
+    // prerequisite: macos-release-tools finds it and fails closed, and never runs brew install.
+    const mac =
+      config.commands['macos-release-tools']!.steps.filter(
+        (step): step is Exclude<Step, string> => typeof step !== 'string'
+      ).find((step) => step.run?.command?.includes('zstd'))?.run?.command ?? ''
+    expect(mac).toContain('command -v zstd')
+    expect(mac).toContain('"$zstd_bin" --version')
+    expect(mac).toContain('host prerequisite missing: zstd')
+    // brew appears only in comments and in the message that names the fix, never as a command.
+    const brew = mac.split('\n').filter((line) => /\bbrew\b/.test(line))
+    expect(brew.filter((line) => !/^\s*#/.test(line) && !line.includes('echo "host'))).toEqual([])
+    expect(spawnSync('/bin/bash', ['-n'], { input: mac }).status).toBe(0)
     const steps = config.jobs['desktop-daily-macos']!.steps
-    const tools = steps.indexOf('release-tools')
+    const tools = steps.indexOf('macos-release-tools')
     const release = steps.findIndex(
       (step) =>
         typeof step !== 'string' && step.run?.command === 'bash scripts/desktop-release.sh daily'
