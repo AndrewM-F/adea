@@ -1,5 +1,341 @@
 # Changelog
 
+## 0.143.1
+
+* Merge branch 'fix/epicgames-fork-network' into 'main'
+* fix(github): keep EpicGames fork network out of the repository listing
+* Merge branch 'ci/linux-desktop-jobs-on-runner' into 'main'
+* ci: run the Linux desktop daily, catch-up and stable on adea-ai/linux
+* Merge branch 'fix/upgrade-framework-0616' into 'main'
+* fix(deps): upgrade App Framework to 0.61.6
+* Merge branch 'fix/atomic-framework-voice-0614' into 'main'
+* fix(deps): upgrade Framework and Voice together
+* Merge branch 'fix/first-run-dialog-overlap-v2' into 'main'
+* fix(dev): keep the first-run picker closed while the GitButler offer is open
+* Merge branch 'fix/check-shared-voice-pin-on-train' into 'main'
+* fix(ci): block independent Adea Voice dependency bumps
+* Merge branch 'fix/align-voice-with-framework-20261127' into 'main'
+* fix(deps): keep Adea Voice aligned with App Framework
+* Merge branch 'renovate/adea-ai-design-system' into 'main'
+* fix(deps): update dependency @adea-ai/voice to v0.7.0
+* Merge branch 'fix/restore-desktop-qualification-coverage' into 'main'
+* fix(test): restore desktop qualification coverage
+* Merge branch 'feat/renderer-storage-bridge' into 'main'
+* feat(desktop): save the window's local storage for the renderer change
+* Merge branch 'fix/nightly-20261127-adea-3' into 'main'
+* fix: nightly repair of unit
+* Merge branch 'fix/nightly-20261127-adea-3' into 'main'
+* fix: nightly repair of the evidence check
+* Merge branch 'test/package-channels-coverage' into 'main'
+* test(release): cover the package-channel tap publisher and command line
+* Merge branch 'fix/homebrew-tap-move' into 'main'
+* fix(homebrew): publish the tap from its new misc subgroup location
+* Merge branch 'fix/lead-canonical-authority-refusal' into 'main'
+* fix(lead-turns): read a refused machine authority as a final refusal
+* Merge branch 'fix/lead-child-jobs-remount-read' into 'main'
+* fix(workspace-ui): keep a child jobs read whose block was remounted
+* Merge branch 'fix/lead-child-jobs-hidden-poll' into 'main'
+* fix(workspace-ui): keep reading a live lead's child jobs in a hidden window
+* Merge branch 'fix/lead-turn-terminal-funding' into 'main'
+* fix(workspace-ui): stop reading the payer of an ended lead turn
+* Merge branch 'fix/lead-child-jobs-running' into 'main'
+* fix(workspace-ui): read a lead's child jobs as soon as its progress shows a child
+* Merge branch 'fix/pi-host-pin-10-1-11' into 'main'
+* fix(desktop): pin Control Plane Pi host workspace 10.1.11
+* Merge branch 'fix/pi-host-log-warn-lines' into 'main'
+* fix(desktop): keep the Pi host's stdout warnings in pi-host.log
+* Merge branch 'fix/pi-host-pin-10-1-10' into 'main'
+* fix(desktop): pin Control Plane Pi host workspace 10.1.10
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'test/restore-native-browser-attachment-assertions' into 'main'
+* fix(e2e): restore native browser annotation and attachment behavior
+* Merge branch 'fix/desktop-wkwebview-head-order' into 'main'
+* fix(desktop): keep the native preload's styles out of the hydrated head
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'chore/macos-zstd-test' into 'main'
+* test(release): expect zstd from the Mac host in the macOS daily
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'feat/desktop-installers-290' into 'main'
+* feat(release): stage the Daily and advance it only when every installer is there
+* Merge branch 'perf/db-skip-type-discovery-292' into 'main'
+* perf(db): skip postgres.js type discovery on per-request clients
+* Merge branch 'feat/gitbutler-linux-flathub' into 'main'
+* feat(desktop): install GitButler on Linux from Flathub
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'feat/package-channels-291' into 'main'
+* feat(release): stage package-manager channels from the exact release manifest
+* Merge branch 'test/m18-repo-gaps-2026-11-27' into 'main'
+* test(evidence): cover reconnect drafts and migration links for M18
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix: nightly repair of unit, e2e 3/4
+* Merge branch 'chore/selfhosted-macos-runner-2' into 'main'
+* ci(circleci): run the macOS daily on the self-hosted Mac runner
+* Merge branch 'chore/runner-readiness-diagnostic' into 'main'
+* ci: run the Linux desktop jobs on cloud VMs again
+* Merge branch 'chore/selfhosted-linux-runners' into 'main'
+* ci: run the Linux lanes on the self-hosted runner
+* Merge branch 'docs/effect-287-pins-met' into 'main'
+* docs(effect): record the released contract pins for #287
+* Merge branch 'fix/restore-dev-view-native-contracts' into 'main'
+* fix(dev-view): restore native onboarding and browser contracts
+* Merge branch 'renovate/bundled-runtimes' into 'main'
+* chore(deps): update dependency adea-ai/ade/control-plane to v10.1.6
+* Merge branch 'docs/skills-delta-review' into 'main'
+* docs(skills): point the release evidence at the delta review on main
+* Merge branch 'fix/nightly-20261127-adea-2' into 'main'
+* fix: nightly repair of unit, e2e 1/4, e2e 3/4, e2e 4/4
+* Merge branch 'renovate/adea-ai-design-system' into 'main'
+* fix(deps): update dependency @adea-ai/ui to v0.162.10
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'feat/node-26' into 'main'
+* build: move to Node 26.13.1
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix: nightly repair of db-proof-built-worker, integration 1/2, integration 2/2, sim-frame-host, sim-fra
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/bun-1-4-5-node-24-22-3' into 'main'
+* fix(security): move Adea to Bun 1.4.5 and Node 24.22.3
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix: nightly repair of e2e 2/4, e2e 3/4
+* Merge branch 'renovate/bundled-runtimes' into 'main'
+* chore(deps): update dependency adea-ai/ade/control-plane to v10.1.5
+* Merge branch 'renovate/ccusage' into 'main'
+* fix(deps): update dependency ccusage to v20.0.51
+* Merge branch 'feat/askpass-windows-notify' into 'main'
+* feat(desktop): SSH password entry on Windows and a notification when Settings is closed
+* Merge branch 'feat/direct-machine-turns' into 'main'
+* feat(machines): run agent turns on a directly paired machine
+* Merge branch 'test/observe-desktop-harness-picker' into 'main'
+* test(e2e): diagnose missing first-run harness picker
+* Merge branch 'test/browser-pane-native-fixtures' into 'main'
+* test(e2e): align BrowserPane fixtures with protected behavior
+* Merge branch 'fix/askpass-socket' into 'main'
+* fix(machines): fit ssh's login socket, falling back to a short private directory
+* Merge branch 'fix/db-invitation-unit-coverage' into 'main'
+* test(db): cover invitation decisions and Sim revocations
+* Merge branch 'feat/ssh-askpass' into 'main'
+* feat(machines): ask SSH passwords and key passphrases in Adea
+* Merge branch 'fix/nightly-20261126-adea-4' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'ci/revert-direct-view-snapshot-artifacts' into 'main'
+* ci(e2e): restore the reviewed e2e artifact paths
+* Merge branch 'fix/direct-machines-gcm-tag' into 'main'
+* fix(desktop): require a full authentication tag for direct machine storage
+* Merge branch 'fix/e2e-max-failures' into 'main'
+* fix(ci): stop the e2e run once it is proved broken
+* Merge branch 'fix/direct-pair-ui-revocation-followup' into 'main'
+* feat(machines): pair directly and retain verified revocation semantics
+* Merge branch 'fix/skills-review-followups-main' into 'main'
+* fix(skills): apply the remaining skills manager review fixes
+* Merge branch 'fix/onboarding-fleet-contracts' into 'main'
+* fix(web): keep first-run onboarding safe during refresh
+* Merge branch 'feat/browser-stream-speed' into 'main'
+* feat(browser): fast, sharp stream, page popups, Chrome fallback and send to chat
+* Merge branch 'ci/collect-direct-snapshot-diagnostics' into 'main'
+* ci(e2e): retain bounded direct view snapshot diffs
+* Merge branch 'test/sync-reviewed-native-workspace-snapshots' into 'main'
+* test(web): sync five reviewed workspace snapshots
+* Merge branch 'test/fleet-browser-contracts' into 'main'
+* test(web): align fleet specs with current browser contracts
+* Merge branch 'fix/ci-bounded-inbox-plans' into 'main'
+* test(db): bound actual inbox fallback scans
+* Merge branch 'fix/skills-preview-no-secondary-fetches' into 'main'
+* fix(skills): fetch previews without submodules
+* Merge branch 'fix/own-native-release-pin-receipt' into 'main'
+* test: own the verified release pin receipt in Adea
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/native-release-pin-0606' into 'main'
+* test: reconcile native Framework 0.60.6 pin fixture
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/preserve-release-refresh-holds' into 'main'
+* fix(release): retain operator holds when refreshing release MRs
+* Merge branch 'test/framework-0-60-3-pin-contract' into 'main'
+* test(release): verify the framework 0.60.3 pin
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'test/framework-package-pin-contract' into 'main'
+* test(release): verify the updated framework package pins
+* Merge branch 'fix/nightly-20261126-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'renovate/adea-ai-design-system' into 'main'
+* fix(deps): update adea-ai design system
+* Merge branch 'fix/isolated-profile-startup-network-rebuild' into 'main'
+* fix(privacy): keep isolated profiles off real sign-ins and start with no network
+* Merge branch 'feat/desktop-voice-os-override' into 'main'
+* test(desktop): let source-run shells pick the voice OS for e2e
+* Merge branch 'fix/voice-cancel-queued-open' into 'main'
+* fix(voice): track the pending operation explicitly while waiting
+* fix(voice): cancel queued opening after stop or dispose
+* Merge branch 'fix/fresh-auth-verification-delivery-count' into 'main'
+* fix(ci): count new verification deliveries in fresh-account proof
+* Merge branch 'fix/pin-pi-host-workspace-10-1-3' into 'main'
+* fix(desktop): pin Control Plane Pi host workspace 10.1.3
+* Merge branch 'feat/voice-conversation-mode-v2' into 'main'
+* feat(conversation): add voice mode to the agent composer
+* Merge branch 'fix/fresh-account-failure-phase' into 'main'
+* fix(ci): report the redacted fresh-account fixture phase
+* Merge branch 'fix/webkit-focus-and-hidden-panes' into 'main'
+* fix(web): keep keyboard focus in rows and hide kept panes from AT in WebKit
+* Merge branch 'fix/main-drift-pins-boundary' into 'main'
+* fix(ci): repair pin, boundary, digest and ownership drift on main
+* Merge branch 'feat/direct-pairing' into 'main'
+* feat(cli): direct pairing with adea serve --listen and a one-time code
+* Merge branch 'feat/tailnet-suggestions' into 'main'
+* feat(machines): suggest Tailscale machines in Add machine
+* Merge branch 'fix/desktop-handoff-open-on-press' into 'main'
+* fix(web): open ADEA from the sign-in handoff only on a press
+* Merge branch 'fix/lead-child-jobs-turn' into 'main'
+* fix(workspace-ui): read a lead turn's child jobs again when the turn moves on
+* Merge branch 'renovate/major-bundled-runtimes' into 'main'
+* chore(deps): update the bundled Pi host to Control Plane workspace-v10.0.7
+* Merge branch 'fix/skills-rollback-only-own-writes' into 'main'
+* fix(skills): roll back only what the apply wrote
+* Merge branch 'feat/polish-home-settings-resources' into 'main'
+* feat(app): polish Home, settings, runtime resources and macOS permissions
+* Merge branch 'docs/evidence-packaged-run-2026-11-25' into 'main'
+* docs(evidence): record the 2026-11-25 packaged-candidate run in the #1225 map
+* Merge branch 'fix/livecert-ui-state' into 'main'
+* fix(agent): open lead turns in Dev, prepare unreviewed sends and show the spend limit
+* Merge branch 'docs/skills-open-session-correction' into 'main'
+* docs(skills): correct the already-open session result for #277
+* Merge branch 'fix/worker-request-logs' into 'main'
+* fix(privacy): keep no per-request invocation logs or traces for octy-web
+* Merge branch 'renovate/adea-ai-design-system' into 'main'
+* fix(deps): update adea-ai design system
+* Merge branch 'fix/app-feedback-followups' into 'main'
+* fix: app feedback follow-ups (Settings models, first session, Home switcher)
+* Merge branch 'fix/claude-native-settings-trust-293' into 'main'
+* fix(desktop): load Claude project MCP servers only where Claude trusts the folder
+* Merge branch 'feat/machines-settings-list' into 'main'
+* feat(settings): list SSH machines in Settings › Machines
+* Merge branch 'fix/kanban-local-tasks-agent-runner' into 'main'
+* fix(tasks): keep the signed-out board on this machine and let Octy run queued tasks
+* Merge branch 'fix/skills-search-retry' into 'main'
+* fix(skills): offer Try again when a skills search fails
+* Merge branch 'fix/task-detail-icon-type' into 'main'
+* fix(workspace-ui): type the task picker icons as LucideIcon
+* Merge branch 'fix/skills-preview-offline' into 'main'
+* fix(skills): report a preview as offline only when the network failed
+* Merge branch 'fix/skills-real-target-paths' into 'main'
+* fix(skills): resolve linked skill folders and match ownership by real path
+* Merge branch 'fix/machines-controller-test-order' into 'main'
+* test(machines): compare only the add flow's operations, not the last two
+* Merge branch 'feat/sim-email-allowlist' into 'main'
+* feat(web): open hosted Agent Sim by verified email without overriding operator revokes
+* Merge branch 'fix/sign-in-verify-and-sim-email-allowlist' into 'main'
+* fix(web): tidy the check-email sign-in view and send verification on sign-in
+* Merge branch 'fix/nav-menu-icon-type' into 'main'
+* fix(workspace-nav): type the row menu icons as LucideIcon
+* Merge branch 'fix/privacy-no-telemetry' into 'main'
+* fix(privacy): send no telemetry and guard every outbound host
+* Merge branch 'docs/skills-open-session' into 'main'
+* docs(skills): record the already-open session result for #277
+* Merge branch 'fix/dev-blank-window' into 'main'
+* fix(desktop): hydrate past the webview's own head nodes
+* Merge branch 'fix/desktop-relocated-test-discovery' into 'main'
+* fix(ci): recover relocated desktop test discovery
+* Merge branch 'fix/app-feedback-2026-11-25' into 'main'
+* fix: Adea app feedback round
+* Merge branch 'feat/ssh-config-machines' into 'main'
+* feat(machines): add SSH machines from your ~/.ssh/config
+* Merge branch 'feat/plugins-skills-switch' into 'main'
+* feat(plugins): Plugins / Skills switch with Discover and Installed
+* Merge branch 'fix/linux-package-runtime-dependencies' into 'main'
+* fix(release): declare Adea Linux package runtime dependencies
+* Merge branch 'feat/10-e2e-source-receipt' into 'main'
+* feat(ci): record what the e2e shards actually ran
+* Merge branch 'fix/skills-pi-agent-dir' into 'main'
+* fix(skills): honour PI_CODING_AGENT_DIR and record real harness runs
+* Merge branch 'perf/292-relay-member-reads' into 'main'
+* perf(web): cut duplicate reads on relay approvals and member rosters
+* Merge branch 'fix/ignore-voice-helper-cache' into 'main'
+* fix(release): unblock desktop releases and tag automation
+* Merge branch 'fix/fleet-disposable-auth-proof' into 'main'
+* test(ci): isolate auth proof fixtures and sync the verified Framework pin
+* Merge branch 'fix/nightly-20261125-adea' into 'main'
+* fix: nightly repair of the evidence check
+* Merge branch 'fix/fleet-settings-and-exit-status' into 'main'
+* test: settle Settings scroll and restore fixture exit status
+* Merge branch 'fix/fleet-linux-visual-baselines' into 'main'
+* test: refresh pinned Linux workspace baselines
+* Merge branch 'fix/fleet-unit-regressions' into 'main'
+* test: repair Adea fleet unit regressions
+* Merge branch 'fix/nightly-20261125-adea' into 'main'
+* fix(deps): use the latest @adea-ai packages
+* Merge branch 'fix/integration-runner-yaml' into 'main'
+* fix(ci): restore valid integration runner sizing
+* Merge branch 'ci/size-heavy-lanes' into 'main'
+* ci: give integration and e2e the memory they measured
+* Merge branch 'ci/assign-ms-a2-runner-sizes' into 'main'
+* ci: assign supported MS-A2 runner sizes
+* Merge branch 'fix/283-refuse-dirty-lockfile' into 'main'
+* fix(desktop): refuse a dirty lockfile instead of restoring it
+* Merge branch 'ci/publish-pending-shared' into 'main'
+* ci: publish pending shared packages from main
+* Merge branch 'docs/audio-solid-2' into 'main'
+* docs(audio): record the Solid 2 runtime target
+* Merge branch 'chore/framework-0.55.0' into 'main'
+* chore(release): move Adea to App Framework 0.55.0 and release tools 0.6.0
+* Merge branch 'ci/select-bundled-ccusage-for-linux-runner' into 'main'
+* ci: use the native bundled ccusage binary
+* Merge branch 'fix/workspace-ui-abandoned-helper' into 'main'
+* fix(workspace-ui): hoist abandoned connection result
+* Merge branch 'fix/workspace-roster-inflight-hint' into 'main'
+* fix(workspace-ui): coalesce pending sharing-hint reads
+* Merge branch 'chore/hold-framework-pin' into 'main'
+* chore(release): hold the desktop pin at 0.48.9 until the qualified publisher
+* Merge branch 'chore/framework-0.49.1' into 'main'
+* chore(release): bump the desktop app-framework pin to 0.49.1
+* Merge branch 'fix/adea-web-unit-timeout' into 'main'
+* fix(test): apply the timeout to Adea web unit tests
+* Merge branch 'fix/adea-preserve-startup-deep-link' into 'main'
+* fix(workspace): preserve a newer explicit conversation selection
+* Merge branch 'fix/adea-workspace-archive-refresh' into 'main'
+* fix(data): refresh workspace membership before clearing archived queries
+* Merge branch 'fix/dev-view-chat-call-disclosure' into 'main'
+* fix(dev-view): keep chat call disclosures open across snapshots
+* Merge branch 'ci/fleet-backend-check' into 'main'
+* ci(fleet): adopt the reviewed backend check template
+* Merge branch 'feat/aur-package' into 'main'
+* feat(release): install adea from the Adea pacman repository
+* Merge branch 'fix/integration-api-client-prebuild' into 'main'
+* fix(ci): build API client before integration package tests
+* Merge branch 'fix/archive-event-query-scope' into 'main'
+* fix(data): avoid refetching archived workspace scopes
+* Merge branch 'deps/app-framework-release-tools' into 'main'
+* fix(deps): bump app-framework to 0.48.10 and add its release tools
+* Merge branch 'fix/restore-tanstack-security-pin' into 'main'
+* fix(deps): restore the TanStack security pins dropped by the portable scripts change
+* Merge branch 'portability/windows-package-scripts' into 'main'
+* fix(ci): portable package scripts (Windows)
+* Merge branch 'fix/local-folder-picker-enter' into 'main'
+* fix(dev-view): align folder picker Enter with the highlighted action
+* Merge branch 'fix/tanstack-start-security-rc11' into 'main'
+* fix(security): update TanStack Start and restore its request-scope export
+* Merge branch 'chore/format-skills-manager-evidence' into 'main'
+* docs: format Skills Manager release evidence
+
 ## [0.143.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.142.0...v0.143.0) (2026-11-23)
 
 
