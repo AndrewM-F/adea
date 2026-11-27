@@ -318,8 +318,19 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
                       <li>Undo any operation.</li>
                     </ul>
                     <p class="dev-gitbutler-consent__note">
-                      Uses GitButler’s official installer (about {state().downloadMb} MB). It adds
-                      GitButler.app. ADEA never bundles or modifies GitButler.
+                      <Show
+                        when={state().installSource === 'flathub'}
+                        fallback={
+                          <>
+                            Uses GitButler’s official installer (about {state().downloadMb} MB). It
+                            adds GitButler.app.
+                          </>
+                        }
+                      >
+                        Installs GitButler’s verified Flathub app with Flatpak, for your user only
+                        (about {state().downloadMb} MB).
+                      </Show>{' '}
+                      ADEA never bundles or modifies GitButler.
                     </p>
                     <p class="dev-gitbutler-consent__credits">
                       <TextLink
@@ -348,8 +359,17 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
                 </Button>
               </div>
               <p class="dev-gitbutler-consent__caption">
-                Version {state().testedVersion} · {state().downloadMb} MB download from
-                gitbutler.com
+                <Show
+                  when={state().installSource === 'flathub'}
+                  fallback={
+                    <>
+                      Version {state().testedVersion} · {state().downloadMb} MB download from
+                      gitbutler.com
+                    </>
+                  }
+                >
+                  Latest version · {state().downloadMb} MB download from Flathub
+                </Show>
               </p>
             </Show>
 

@@ -67,6 +67,7 @@ when you click it. `install` means an installer you started downloads from it. R
 | `opencode.ai`                                        | fetch   | Usage limits for OpenCode Go, after Connect; sends your OpenCode key to OpenCode only. Homepage (link).                                |
 | `duckduckgo.com`                                     | link    | The Dev view browser searches here when you type words instead of an address.                                                          |
 | `gitbutler.com`                                      | link    | GitButler's homepage.                                                                                                                  |
+| `dl.flathub.org`                                     | install | Linux: Flatpak downloads GitButler's verified Flathub app from it, after you click Install GitButler.                                  |
 | `pi.dev`                                             | install | The Pi harness installer and homepage.                                                                                                 |
 | `raw.githubusercontent.com`                          | install | The Hermes harness installer.                                                                                                          |
 | `block.github.io`                                    | link    | Goose's homepage.                                                                                                                      |

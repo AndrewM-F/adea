@@ -6,5 +6,12 @@
     "allowedHosts": ["app.gitbutler.com", "releases.gitbutler.com"],
     "approxDownloadMb": 47,
     "timeoutMs": 300000
+  },
+  "flathub": {
+    "appId": "com.gitbutler.gitbutler",
+    "remote": "flathub",
+    "repoUrl": "https://dl.flathub.org/repo/flathub.flatpakrepo",
+    "approxDownloadMb": 86,
+    "timeoutMs": 900000
   }
 }

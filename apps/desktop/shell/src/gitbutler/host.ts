@@ -19,7 +19,13 @@ import type {
 import { createButCli, type ButCli } from './cli'
 import compat from './compat.json'
 import { detectGitButler, type GitButlerDetection } from './detect'
-import { createGitButlerInstaller, installRecordPath, type GitButlerInstaller } from './install'
+import {
+  approxDownloadMb,
+  createGitButlerInstaller,
+  installRecordPath,
+  installSourceFor,
+  type GitButlerInstaller,
+} from './install'
 import { createSessionBranchCoordinator, type SessionBranchCoordinator } from './session-branches'
 
 export type WorktreesPreference = 'auto' | 'on' | 'off'
@@ -131,6 +137,7 @@ type Persisted = { consent: GitButlerConsent }
 export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   const platform = input.platform ?? process.platform
   const root = join(input.dataDir, 'tools', 'gitbutler')
+  const installSource = installSourceFor(platform)
   const statePath = join(input.dataDir, 'gitbutler', 'state.json')
   const now = input.now ?? Date.now
   const ttl = input.detectTtlMs ?? 15_000
@@ -142,6 +149,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     input.installer ??
     createGitButlerInstaller({
       root,
+      platform,
       locate: async () => {
         const found = await detect()
         return found.state === 'installed' ? found.path : undefined
@@ -222,7 +230,8 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     return {
       gitbutler: installation,
       testedVersion: compat.tested,
-      downloadMb: compat.installer.approxDownloadMb,
+      downloadMb: approxDownloadMb(installSource),
+      installSource,
       install: progress,
       worktrees: effectiveWorktrees(readPreference(), installation, platform),
       worktreesLocked: platform === 'win32',

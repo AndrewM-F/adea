@@ -1,7 +1,8 @@
 // GitButler integration wire DTOs (`dev.gitbutler.*`). Adea never bundles GitButler's `but` CLI
-// (FSL-1.1-MIT): it uses the user's own install, or runs GitButler's official installer after the
-// user consents. With GitButler installed, worktrees default OFF and every session works in the main
-// checkout on its own GitButler branch; on Windows worktrees stay on and GitButler is unavailable.
+// (FSL-1.1-MIT): it uses the user's own install, or, after the user consents, runs GitButler's
+// official installer (macOS) or installs GitButler's Flathub app (Linux). With GitButler installed,
+// worktrees default OFF and every session works in the main checkout on its own GitButler branch;
+// on Windows worktrees stay on and GitButler is unavailable.
 import {
   exactKeys,
   fail,
@@ -42,6 +43,9 @@ export type GitButlerInstallProgress =
 
 export type GitButlerConsent = 'pending' | 'skipped' | 'accepted'
 
+export const gitButlerInstallSources = ['installer', 'flathub'] as const
+export type GitButlerInstallSource = (typeof gitButlerInstallSources)[number]
+
 export type GitButlerSessionBranch = Readonly<{ sessionId: string; branch: string }>
 
 export type GitButlerState = Readonly<{
@@ -50,6 +54,11 @@ export type GitButlerState = Readonly<{
   testedVersion: string
   /** Approximate download, for the consent caption. */
   downloadMb: number
+  /**
+   * Where Install gets GitButler: its official installer (macOS), or its verified Flathub app
+   * installed with Flatpak (Linux). Absent from older hosts, which means the installer.
+   */
+  installSource?: GitButlerInstallSource
   install: GitButlerInstallProgress
   /**
    * Effective Worktrees switch. The choice is the `worktrees` desktop preference ('auto' | 'on' |
@@ -110,12 +119,14 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
       'consent',
       'sessionBranches',
     ],
-    [],
+    ['installSource'],
     path
   )
   decodeInstallation(item.gitbutler, `${path}.gitbutler`)
   stringValue(item.testedVersion, `${path}.testedVersion`, 1, 64)
   integerValue(item.downloadMb, `${path}.downloadMb`, 0, 10_000)
+  if (item.installSource !== undefined)
+    literal(item.installSource, gitButlerInstallSources, `${path}.installSource`)
   decodeInstall(item.install, `${path}.install`)
   literal(item.worktrees, [true, false], `${path}.worktrees`)
   literal(item.worktreesLocked, [true, false], `${path}.worktreesLocked`)

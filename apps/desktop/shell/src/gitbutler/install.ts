@@ -1,17 +1,22 @@
-// Installs GitButler with GitButler's own official `but-installer`, and only after the user said yes
-// on the consent card. Adea never bundles `but` (FSL licence), never installs it through Homebrew,
-// never runs a global `but agent setup`, and never edits the user's dotfiles: it downloads the
-// installer GitButler publishes, checks it, and runs it non-interactively at the version Adea was
-// tested against (compat.json). Only app.gitbutler.com and releases.gitbutler.com are contacted.
+// Installs GitButler only after the user said yes on the consent card. Adea never bundles `but` (FSL
+// licence), never installs it through Homebrew, never runs a global `but agent setup`, and never
+// edits the user's dotfiles.
+// - macOS: downloads GitButler's own official `but-installer`, checks its size and code signature,
+//   and runs it non-interactively at the version Adea was tested against (compat.json). Only
+//   app.gitbutler.com and releases.gitbutler.com are contacted.
+// - Linux: GitButler publishes no checksum for its Linux installer (adea-ai/ade/adea#253), so Adea
+//   installs GitButler's verified Flathub app instead (`flatpak install --user`; Flatpak verifies
+//   what it downloads) and puts a small `but` launcher for that app beside the install record.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, delimiter, join } from 'node:path'
 
 import compat from './compat.json'
 
 export type GitButlerInstallErrorCode =
   | 'gitbutler_install_unsupported'
+  | 'gitbutler_flatpak_missing'
   | 'gitbutler_installer_untrusted'
   | 'gitbutler_installer_unverified'
   | 'gitbutler_install_failed'
@@ -37,13 +42,42 @@ export type InstallerInfo = Readonly<{
   sha256?: string
 }>
 
-/** Where Linux users install GitButler themselves while no checksum is published. */
+/** Where users install GitButler themselves where Adea can't. */
 const MANUAL_INSTALL_HINT =
   'Install GitButler from gitbutler.com; Adea then finds `but` in ~/.local/bin.'
 
+/** What a Linux user without Flatpak is told. */
+export const FLATPAK_MISSING_MESSAGE =
+  'ADEA installs GitButler on Linux from Flathub, which needs Flatpak. Install Flatpak for your ' +
+  'distribution (see flatpak.org/setup), then click Install again.'
+
+/** The `but` launcher Adea writes for GitButler's Flathub app, beside the install record. */
+export const flatpakButPath = (root: string) => join(root, 'bin', 'but')
+
+/** The launcher: runs the `but` CLI GitButler's Flathub app ships, with the caller's arguments. */
+export function flatpakButLauncher(flatpak: string): string {
+  if (!flatpak.startsWith('/') || /['\n\r\0]/.test(flatpak))
+    throw new GitButlerInstallError('gitbutler_install_failed', `unusable flatpak path: ${flatpak}`)
+  return [
+    '#!/bin/sh',
+    `# Written by ADEA: runs \`but\` from GitButler's Flathub app (${compat.flathub.appId}).`,
+    `exec '${flatpak}' run --command=but ${compat.flathub.appId} "$@"`,
+    '',
+  ].join('\n')
+}
+
+/** The first `flatpak` on PATH, then the usual places. */
+export function flatpakCandidates(env: Readonly<Record<string, string | undefined>>): string[] {
+  const fromPath = (env.PATH ?? '')
+    .split(delimiter)
+    .filter((dir) => dir.startsWith('/'))
+    .map((dir) => join(dir, 'flatpak'))
+  return [...new Set([...fromPath, '/usr/bin/flatpak', '/usr/local/bin/flatpak'])]
+}
+
 /**
- * GitButler's installer endpoint names. macOS verifies the download with `codesign`; Linux has
- * none, so it needs the sha256 GitButler's installer info publishes (and refuses without one).
+ * GitButler's installer endpoint names. macOS verifies the download with `codesign`. Linux goes
+ * through Flathub instead (see the top of this file).
  */
 function installerTarget(
   platform: NodeJS.Platform = process.platform,
@@ -167,7 +201,7 @@ const runProcess: RunProcess = (command, args, options) =>
         reject(
           new GitButlerInstallError(
             'gitbutler_install_timeout',
-            'the GitButler installer took longer than 5 minutes'
+            `${basename(command)} took longer than ${Math.ceil(options.timeoutMs / 1000)} seconds`
           )
         )
       )
@@ -196,29 +230,147 @@ export type GitButlerInstallerInput = Readonly<{
   /** Re-detects after the installer finishes; returns the `but` path it found. */
   locate: () => Promise<string | undefined>
   env?: Readonly<Record<string, string | undefined>>
+  /** For tests: whether a path exists (Linux looks for `flatpak` with it). */
+  exists?: (path: string) => boolean
 }>
 
 export const installRecordPath = (root: string) => join(root, 'adea-install.json')
 
+/** The last three lines of a process's output, for an error message. */
+const lastLines = (output: string) => output.trim().split('\n').slice(-3).join(' ')
+
 export type GitButlerInstaller = Readonly<{
   /** The installer's size and the version Adea will ask for, for the consent caption. */
-  info(): Promise<Readonly<{ version: string; downloadMb: number }>>
+  info(): Promise<Readonly<{ version: string; downloadMb: number; source: InstallSource }>>
   /** Single-flight. Resolves with the installed `but` path. */
   install(
     options: Readonly<{ onProgress?: (progress: InstallProgress) => void; signal?: AbortSignal }>
   ): Promise<string>
 }>
 
-/** The version Adea asks for and the approximate download, for the consent caption. */
-async function info() {
-  // The CLI installer is small; it then fetches GitButler.app itself. Show the whole download.
-  return { version: compat.tested, downloadMb: compat.installer.approxDownloadMb }
-}
+/** Where GitButler comes from: its official installer (macOS) or its Flathub app (Linux). */
+export type InstallSource = 'installer' | 'flathub'
+
+export const installSourceFor = (platform: NodeJS.Platform): InstallSource =>
+  platform === 'linux' ? 'flathub' : 'installer'
+
+/** The approximate download for the consent caption. */
+export const approxDownloadMb = (source: InstallSource): number =>
+  source === 'flathub' ? compat.flathub.approxDownloadMb : compat.installer.approxDownloadMb
 
 export function createGitButlerInstaller(input: GitButlerInstallerInput): GitButlerInstaller {
   const doFetch: FetchLike = input.fetch ?? ((url, init) => fetch(url, init))
   const run = input.run ?? runProcess
+  const exists = input.exists ?? existsSync
+  const source = installSourceFor(input.platform ?? process.platform)
   let inFlight: Promise<string> | undefined
+
+  async function info() {
+    // macOS: the CLI installer is small and then fetches GitButler.app itself. Show the whole download.
+    return { version: compat.tested, downloadMb: approxDownloadMb(source), source }
+  }
+
+  function writeInstallRecord(record: Record<string, unknown>): void {
+    writeFileSync(
+      installRecordPath(input.root),
+      `${JSON.stringify({ ...record, installedAt: new Date().toISOString() }, null, 2)}\n`
+    )
+  }
+
+  /** Linux: GitButler's verified Flathub app, for this user only, and a `but` launcher for it. */
+  async function installFromFlathub(
+    options: Readonly<{ onProgress?: (progress: InstallProgress) => void; signal?: AbortSignal }>
+  ): Promise<string> {
+    const progress = options.onProgress ?? (() => {})
+    progress({ phase: 'resolving', fraction: 0 })
+    const from = input.env ?? process.env
+    // Flatpak keeps a user installation under XDG_DATA_HOME and talks to the session bus.
+    const env: Record<string, string> = {
+      PATH: from.PATH ?? '/usr/bin:/bin',
+      HOME: from.HOME ?? '',
+    }
+    for (const name of ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const) {
+      const value = from[name]
+      if (value) env[name] = value
+    }
+    let flatpak: string | undefined
+    for (const candidate of flatpakCandidates(env)) {
+      if (!exists(candidate)) continue
+      const probe = await run(candidate, ['--version'], {
+        env,
+        timeoutMs: 10_000,
+        signal: options.signal,
+      }).catch(() => undefined)
+      if (probe?.exitCode === 0 && /^Flatpak \d/m.test(probe.output)) {
+        flatpak = candidate
+        break
+      }
+    }
+    if (!flatpak)
+      throw new GitButlerInstallError('gitbutler_flatpak_missing', FLATPAK_MISSING_MESSAGE)
+    const launcher = flatpakButLauncher(flatpak)
+
+    progress({ phase: 'verifying', fraction: 0.05 })
+    const remote = await run(
+      flatpak,
+      ['remote-add', '--user', '--if-not-exists', compat.flathub.remote, compat.flathub.repoUrl],
+      { env, timeoutMs: 60_000, signal: options.signal }
+    )
+    if (remote.exitCode !== 0)
+      throw new GitButlerInstallError(
+        'gitbutler_install_failed',
+        `flatpak could not add Flathub for this user (exit ${remote.exitCode}): ${lastLines(remote.output)}`
+      )
+
+    progress({ phase: 'installing', fraction: 0.1 })
+    let lines = 0
+    const result = await run(
+      flatpak,
+      [
+        'install',
+        '--user',
+        '--noninteractive',
+        '--or-update',
+        compat.flathub.remote,
+        compat.flathub.appId,
+      ],
+      {
+        env,
+        timeoutMs: compat.flathub.timeoutMs,
+        signal: options.signal,
+        onLine: (line) => {
+          lines += 1
+          // Flatpak's percentages are per download; ease toward 95% as it prints.
+          progress({
+            phase: 'installing',
+            fraction: Math.min(0.95, 0.1 + 0.85 * (1 - 1 / (1 + lines / 8))),
+            line,
+          })
+        },
+      }
+    )
+    if (result.exitCode !== 0)
+      throw new GitButlerInstallError(
+        'gitbutler_install_failed',
+        `flatpak could not install ${compat.flathub.appId} (exit ${result.exitCode}): ${lastLines(result.output)}`
+      )
+
+    const path = flatpakButPath(input.root)
+    mkdirSync(join(input.root, 'bin'), { recursive: true })
+    const temporary = `${path}.${process.pid}.tmp`
+    writeFileSync(temporary, launcher, { mode: 0o755 })
+    chmodSync(temporary, 0o755)
+    renameSync(temporary, path)
+    const found = await input.locate()
+    if (!found)
+      throw new GitButlerInstallError(
+        'gitbutler_install_failed',
+        `GitButler installed from Flathub, but its \`but\` did not answer`
+      )
+    writeInstallRecord({ path: found, source: 'flathub', appId: compat.flathub.appId })
+    progress({ phase: 'done', fraction: 1 })
+    return found
+  }
 
   async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
     assertAllowedUrl(url)
@@ -241,16 +393,11 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
   async function installOnce(
     options: Readonly<{ onProgress?: (progress: InstallProgress) => void; signal?: AbortSignal }>
   ): Promise<string> {
+    const target = installerTarget(input.platform, input.arch)
+    if (target.os === 'linux') return installFromFlathub(options)
     const progress = options.onProgress ?? (() => {})
     progress({ phase: 'resolving', fraction: 0 })
     const meta = await resolveInfo(options.signal)
-    const target = installerTarget(input.platform, input.arch)
-    // Linux has no codesign: without a published checksum there is nothing to verify against.
-    if (target.os === 'linux' && !meta.sha256)
-      throw new GitButlerInstallError(
-        'gitbutler_installer_unverified',
-        `GitButler doesn't publish a checksum for its Linux installer, so ADEA won't run it. ${MANUAL_INSTALL_HINT}`
-      )
 
     progress({ phase: 'downloading', fraction: 0.05 })
     const response = await doFetch(assertAllowedUrl(meta.url).toString(), {
@@ -300,14 +447,11 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
       PATH: input.env?.PATH ?? process.env.PATH ?? '/usr/bin:/bin',
       HOME: input.env?.HOME ?? process.env.HOME ?? '',
     }
-    const verify =
-      target.os === 'macos'
-        ? await run('/usr/bin/codesign', ['--verify', '--strict', installer], {
-            env,
-            timeoutMs: 30_000,
-            signal: options.signal,
-          })
-        : { exitCode: 0, output: '' } // Linux: the sha256 above is the check.
+    const verify = await run('/usr/bin/codesign', ['--verify', '--strict', installer], {
+      env,
+      timeoutMs: 30_000,
+      signal: options.signal,
+    })
     if (verify.exitCode !== 0) {
       rmSync(installer, { force: true })
       throw new GitButlerInstallError(
@@ -335,7 +479,7 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
     if (result.exitCode !== 0)
       throw new GitButlerInstallError(
         'gitbutler_install_failed',
-        `the GitButler installer exited with ${result.exitCode}: ${result.output.trim().split('\n').slice(-3).join(' ')}`
+        `the GitButler installer exited with ${result.exitCode}: ${lastLines(result.output)}`
       )
     const path = await input.locate()
     if (!path)
@@ -343,10 +487,7 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
         'gitbutler_install_failed',
         'GitButler installed, but `but` was not found'
       )
-    writeFileSync(
-      installRecordPath(input.root),
-      `${JSON.stringify({ path, version: compat.tested, installedAt: new Date().toISOString() }, null, 2)}\n`
-    )
+    writeInstallRecord({ path, version: compat.tested })
     progress({ phase: 'done', fraction: 1 })
     return path
   }

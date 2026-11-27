@@ -131,6 +131,15 @@ describe('GitButler host', () => {
     expect(() => h.gitWriteGuard('commit', '/repo')).not.toThrow()
   })
 
+  test('the state names where Install gets GitButler: Flathub on Linux, the installer on macOS', async () => {
+    const linux = decodeGitButlerState(
+      await host({ platform: 'linux' }).h.status({ refresh: true })
+    )
+    expect(linux).toMatchObject({ installSource: 'flathub', downloadMb: 86 })
+    const mac = decodeGitButlerState(await host().h.status({ refresh: true }))
+    expect(mac).toMatchObject({ installSource: 'installer', downloadMb: 47 })
+  })
+
   test('worktree-mode regression: without GitButler nothing is guarded or wrapped', async () => {
     const { h } = host({ found: false })
     const state = await h.status({ refresh: true })
@@ -150,7 +159,7 @@ describe('GitButler host', () => {
   test('install runs in the background and reports progress, then failure', async () => {
     let fail: (error: Error) => void = () => {}
     const installer: GitButlerInstaller = {
-      info: async () => ({ version: '0.23.2', downloadMb: 47 }),
+      info: async () => ({ version: '0.23.2', downloadMb: 47, source: 'installer' }),
       install: ({ onProgress }) =>
         new Promise((_, reject) => {
           onProgress?.({ phase: 'downloading', fraction: 0.5 })
