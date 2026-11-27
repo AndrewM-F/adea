@@ -3,6 +3,7 @@
   "appId": "dev.adea.desktop",
   "repository": "adea-ai/adea",
   "soakHours": 96,
+  "dailyReleaseProfile": "desktop-v1",
   "stablePlatforms": ["macos-arm64", "linux-x64"],
   "versionSource": {
     "kind": "source-manifest",

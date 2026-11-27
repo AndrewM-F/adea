@@ -79,8 +79,12 @@ describe('CircleCI desktop release', () => {
       expect(settings.filters?.tags?.only).toBe('/^v[0-9]+\\.[0-9]+\\.[0-9]+$/')
     }
     // Jobs that write the feed's shared files run one after another, never side by side.
+    expect(entry('desktop-daily-windows').requires).toEqual([
+      { 'desktop-daily-macos': ['success', 'failed', 'canceled'] },
+    ])
     expect(entry('desktop-daily-linux').requires).toEqual([
       { 'desktop-daily-macos': ['success', 'failed', 'canceled'] },
+      { 'desktop-daily-windows': ['success', 'failed', 'canceled'] },
     ])
     expect(entry('desktop-daily-linux-catch-up').requires).toEqual([
       { 'desktop-daily-linux': ['success', 'failed', 'canceled'] },
@@ -93,8 +97,12 @@ describe('CircleCI desktop release', () => {
     expect(config.jobs['desktop-daily-macos']!.resource_class).toBe('adea-ai/macos')
     expect(cloudLinuxVm(config.jobs['desktop-daily-linux']!)).toBe(true)
     expect(cloudLinuxVm(config.jobs['desktop-stable']!)).toBe(true)
-    for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
-      expect(commands(config.jobs[name]!)).toContain('bash scripts/desktop-release.sh daily')
+    for (const name of ['desktop-daily-macos', 'desktop-daily-windows', 'desktop-daily-linux'])
+      expect(
+        commands(config.jobs[name]!).some((c) =>
+          c.includes('bash scripts/desktop-release.sh daily')
+        )
+      ).toBeTrue()
     expect(commands(config.jobs['desktop-stable']!)).toContain(
       'bash scripts/desktop-release.sh stable'
     )
@@ -119,8 +127,10 @@ describe('CircleCI desktop release', () => {
   test('the dailies get the key and feed contexts, and stable waits for Linux without needing it', () => {
     for (const name of [
       'desktop-daily-macos',
+      'desktop-daily-windows',
       'desktop-daily-linux',
       'desktop-daily-linux-catch-up',
+      'desktop-daily-advance',
     ])
       expect(entry(name).context).toEqual([
         'release-feed',
@@ -132,9 +142,49 @@ describe('CircleCI desktop release', () => {
       'desktop-daily-macos',
       { 'desktop-daily-linux': ['success', 'failed', 'canceled'] },
       { 'desktop-daily-linux-catch-up': ['success', 'failed', 'canceled'] },
+      { 'desktop-daily-advance': ['success', 'failed', 'canceled', 'not_run'] },
     ])
     expect(entry('desktop-qualify-linux').requires).toEqual(['desktop-daily-linux'])
     expect(entry('desktop-qualify-linux').context).toBeUndefined()
+  })
+
+  test('only the Daily advance moves the pointers, after every daily and check (adea#290)', () => {
+    expect(entry('desktop-daily-advance').requires).toEqual([
+      'desktop-daily-macos',
+      'desktop-daily-linux',
+      'desktop-qualify-linux',
+      { 'desktop-daily-windows': ['success', 'failed', 'canceled'] },
+      { 'desktop-daily-linux-formats': ['success', 'failed', 'canceled'] },
+      { 'desktop-daily-linux-catch-up': ['success', 'failed', 'canceled'] },
+    ])
+    expect(commands(config.jobs['desktop-daily-advance']!)).toContain(
+      'bash scripts/desktop-release.sh advance'
+    )
+    // Every daily holds its pointers; the advance reads them from the same pipeline's workspace.
+    const text = read('.circleci/config.yml')
+    expect(text).toContain(
+      'DESKTOP_RELEASE_HOLD_LIVE: /tmp/adea-desktop-daily/<< pipeline.id >>/held'
+    )
+    for (const name of ['desktop-daily-macos', 'desktop-daily-linux']) {
+      const job = config.jobs[name]!
+      const steps = job.steps.map((step) =>
+        typeof step === 'string' ? step : Object.keys(step)[0]
+      )
+      expect(steps).toContain('daily-hold-dirs')
+      expect(steps).toContain('persist_to_workspace')
+    }
+    // The Windows daily is unarmed until its context says otherwise, and halts before checkout.
+    const windows = config.jobs['desktop-daily-windows']!
+    expect(commands(windows)[0]).toContain('DESKTOP_WINDOWS_DAILY')
+    expect(commands(windows)[0]).toContain('circleci-agent step halt')
+    // The package candidates need no secrets and never write the feed.
+    expect(entry('desktop-daily-linux-formats').context).toBeUndefined()
+    expect(commands(config.jobs['desktop-daily-linux-formats']!).join('\n')).not.toContain(
+      'desktop-release.sh'
+    )
+    expect(
+      spawnSync('bash', ['-n', resolve(root, 'scripts/desktop-linux-formats.sh')]).status
+    ).toBe(0)
   })
 
   test('a cancelled Linux daily is published by the next tag on a native x86-64 VM (adea#17)', () => {
@@ -445,5 +495,116 @@ describe('desktop release feed upload', () => {
     const link = script.slice(script.indexOf('link_release() {'))
     expect(link.indexOf('feed_fetch_manifest "$repo" "$1"')).toBeGreaterThan(-1)
     expect(link.indexOf('feed_fetch_manifest')).toBeLessThan(link.indexOf('release.json`, "utf8")'))
+  })
+})
+
+describe('staged Daily: held live objects (adea#290)', () => {
+  test('a held daily keeps its pointers and installers out of the bucket', () => {
+    const feed = feedFixture()
+    const asset = feed.stage('adea/v1.0.0/app.zip', 'bytes')
+    const installer = feed.stage('adea/install/install.sh', 'echo', 'no-cache')
+    const pointer = feed.stage('adea/channels/daily.json', '{"tag":"v1.0.0"}', 'no-cache')
+    feed.plan([asset, installer, pointer])
+    const held = join(feed.out, '..', 'held', 'macos-arm64')
+    const result = feed.run(`upload content && hold_live ${JSON.stringify(held)}`)
+    expect(result.status).toBe(0)
+    expect(result.output).toContain('held 2 live objects')
+    expect(existsSync(join(feed.bucket, 'adea/v1.0.0/app.zip'))).toBe(true)
+    expect(existsSync(join(feed.bucket, 'adea/channels/daily.json'))).toBe(false)
+    expect(existsSync(join(feed.bucket, 'adea/install/install.sh'))).toBe(false)
+    const plan = JSON.parse(readFileSync(join(held, 'upload-plan.json'), 'utf8'))
+    expect(plan.objects.map((o: { key: string }) => o.key)).toEqual([
+      'adea/install/install.sh',
+      'adea/channels/daily.json',
+    ])
+  })
+
+  test('advance uploads the last platform pointer, after the installers', () => {
+    const mac = feedFixture()
+    mac.plan([
+      mac.stage('adea/install/install.sh', 'old-echo', 'no-cache'),
+      mac.stage('adea/channels/daily.json', '{"platforms":["macos"]}', 'no-cache'),
+      mac.stage('adea/channels/mac-only.json', '{}', 'no-cache'),
+    ])
+    const macHeld = join(mac.out, '..', 'held', 'macos-arm64')
+    expect(mac.run(`hold_live ${JSON.stringify(macHeld)}`).status).toBe(0)
+    const linux = feedFixture()
+    linux.plan([
+      linux.stage('adea/install/install.sh', 'echo', 'no-cache'),
+      linux.stage('adea/channels/daily.json', '{"platforms":["macos","linux"]}', 'no-cache'),
+    ])
+    const linuxHeld = join(linux.out, '..', 'held', 'linux-x64')
+    expect(linux.run(`hold_live ${JSON.stringify(linuxHeld)}`).status).toBe(0)
+    const advance = feedFixture()
+    const result = advance.run(
+      `merge_held_live ${JSON.stringify(macHeld)} ${JSON.stringify(linuxHeld)} && upload live`
+    )
+    expect(result.status).toBe(0)
+    expect(readFileSync(join(advance.bucket, 'adea/channels/daily.json'), 'utf8')).toBe(
+      '{"platforms":["macos","linux"]}'
+    )
+    expect(readFileSync(join(advance.bucket, 'adea/install/install.sh'), 'utf8')).toBe('echo')
+    const order = result.output.split('\n').filter((line) => line.startsWith('  uploaded '))
+    expect(order).toEqual([
+      '  uploaded adea/channels/mac-only.json',
+      '  uploaded adea/install/install.sh',
+      '  uploaded adea/channels/daily.json',
+    ])
+  })
+
+  test('a held file that changed, or no held platform at all, advances nothing', () => {
+    const feed = feedFixture()
+    feed.plan([feed.stage('adea/channels/daily.json', '{"tag":"v1.0.0"}', 'no-cache')])
+    const held = join(feed.out, '..', 'held', 'linux-x64')
+    expect(feed.run(`hold_live ${JSON.stringify(held)}`).status).toBe(0)
+    writeFileSync(join(held, 'adea/channels/daily.json'), '{"tag":"v6.6.6"}')
+    const advance = feedFixture()
+    const changed = advance.run(`merge_held_live ${JSON.stringify(held)} && upload live`)
+    expect(changed.status).not.toBe(0)
+    expect(existsSync(join(advance.bucket, 'adea/channels/daily.json'))).toBe(false)
+    const none = advance.run('merge_held_live && upload live')
+    expect(none.status).toBe(1)
+    expect(none.output).toContain('refusing: no held live objects to advance')
+  })
+
+  test('the daily holds its pointers before the live phase, and advance runs the gate first', () => {
+    const script = read('scripts/desktop-release.sh')
+    const daily = script.slice(
+      script.indexOf('[ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily')
+    )
+    expect(daily.indexOf('hold_live "$DESKTOP_RELEASE_HOLD_LIVE/$platform"')).toBeGreaterThan(
+      daily.indexOf('release-finalize-cli.js')
+    )
+    expect(daily.indexOf('hold_live')).toBeLessThan(daily.indexOf('upload live'))
+    const advance = script.slice(
+      script.indexOf('if [ "$channel" = advance ]; then'),
+      script.indexOf('[ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily')
+    )
+    expect(advance.indexOf('scripts/daily-gate.mjs')).toBeGreaterThan(-1)
+    expect(advance.indexOf('scripts/daily-gate.mjs')).toBeLessThan(advance.indexOf('upload live'))
+    expect(advance).not.toContain('upload content')
+  })
+
+  test('macOS signing stays off without its context and refuses a half-configured one', () => {
+    const helper = resolve(root, 'scripts/desktop-macos-signing.sh')
+    expect(spawnSync('bash', ['-n', helper]).status).toBe(0)
+    const run = (env: Record<string, string>) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          `say() { printf '%s\\n' "$*"; }; source ${JSON.stringify(helper)}; macos_signing_configured && macos_signing_preflight`,
+        ],
+        { encoding: 'utf8', env: { PATH: process.env.PATH!, ...env } }
+      )
+    expect(run({}).status).toBe(1)
+    const half = run({ MACOS_SIGNING_P12_B64: 'eA==' })
+    expect(half.status).toBe(1)
+    expect(half.stdout).toContain('MACOS_SIGNING_P12_PASSWORD is not')
+    const text = read('scripts/desktop-macos-signing.sh')
+    expect(text).not.toMatch(/set -[a-z]*x|set -o xtrace/)
+    expect(text).toContain(
+      'security list-keychains -d user -s $(tr -d \'"\' < "$work/keychains.before")'
+    )
   })
 })

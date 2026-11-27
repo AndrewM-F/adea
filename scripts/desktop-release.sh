@@ -5,11 +5,19 @@
 # app-framework's local release mode, then links the published files on the GitLab release.
 #
 #   scripts/desktop-release.sh daily     build and publish the tag's daily (CI_COMMIT_TAG = v<version>)
+#   scripts/desktop-release.sh advance   advance the Daily pointers once the tag's Daily is complete
 #   scripts/desktop-release.sh stable    promote the newest qualified daily after the soak
 #
 # The same flow as `release-local.sh desktop` (adea-ai/misc/local-release lib/desktop.sh), which
 # stays the fallback when CI cannot run. A second platform runner at the same tag adds its
-# platform to the same release; windows-x64 has no runner and is recorded as skipped.
+# platform to the same release.
+#
+# Staged Daily (adea#290): with DESKTOP_RELEASE_HOLD_LIVE=<dir>, `daily` publishes only the
+# tag's own versioned files (and the ledger), verifies them from the feed, and keeps the channel
+# pointers and installers in <dir>/<platform> instead of uploading them. `advance` then runs the
+# Daily gate (apps/desktop/scripts/daily-gate.mjs) on the tag's published release.json and the
+# lane's evidence, and uploads the held pointers only when every required installer is there. A
+# failed platform or check leaves the previous complete Daily in place for every reader.
 #
 # The script reads GitLab's CI variable names and falls back to CircleCI's and GitHub Actions' own
 # (tag, commit, run id), so the same script runs on any of them.
@@ -21,10 +29,15 @@
 #   R2_BUCKET (default adea-releases), STABLE_PROMOTION_HELD (true holds promotion)
 #   DESKTOP_RELEASE_DRY_RUN=1        cut and plan only: builds, signs and uploads nothing
 #   GITLAB_RELEASE_TOKEN             links the files on the GitLab release (CI_JOB_TOKEN on GitLab)
+#   DESKTOP_RELEASE_HOLD_LIVE        daily: keep the live objects in this directory (see above)
+#   DESKTOP_RELEASE_EVIDENCE         daily: write signing-<platform>.json here; advance: the gate's
+#                                    evidence directory (signing and qualified-<platform>.json)
+#   MACOS_SIGNING_P12_B64 and the rest of scripts/desktop-macos-signing.sh: Developer ID signing
+#                                    and notarization on macOS (context adea-desktop-release)
 # Secrets are decoded into the environment of the one process that needs each, never to disk.
 set -euo pipefail
 channel=${1:?daily|stable}
-case "$channel" in daily|stable) ;; *) echo "channel must be daily or stable"; exit 2;; esac
+case "$channel" in daily|advance|stable) ;; *) echo "channel must be daily, advance or stable"; exit 2;; esac
 dry=${DESKTOP_RELEASE_DRY_RUN:-}
 bucket=${R2_BUCKET:-adea-releases}
 say() { printf '%s\n' "$*"; }
@@ -44,6 +57,8 @@ cd "$root"
 # upload, feed_fetch_manifest and the feed's other R2 steps.
 # shellcheck source=scripts/desktop-release-feed.sh
 source "$root/scripts/desktop-release-feed.sh"
+# shellcheck source=scripts/desktop-macos-signing.sh
+source "$root/scripts/desktop-macos-signing.sh"
 sha=${CI_COMMIT_SHA:-}
 [ -n "$sha" ] || sha=$(git rev-parse HEAD)
 [ "$sha" = "$(git rev-parse HEAD)" ] || { say "refusing: checkout is not at $sha"; exit 1; }
@@ -73,6 +88,7 @@ feed_app=$(bun -e 'const c=require("./release-config.json");if(!c.releaseFeed)pr
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) platform=macos-arm64 ;;
   Linux/x86_64) platform=linux-x64 ;;
+  MINGW64_NT*/x86_64 | MSYS_NT*/x86_64) platform=windows-x64 ;;
   *) say "refusing: no release platform for $(uname -s)/$(uname -m)"; exit 1 ;;
 esac
 
@@ -123,7 +139,7 @@ link_release() { # <tag>
   # An already-published daily retried in a fresh process staged nothing: read what was published.
   [ -f "$out/$repo/$1/release.json" ] || feed_fetch_manifest "$repo" "$1" || exit 1
   # The token reaches bun through its environment, never its arguments.
-  LINK_TOKEN="$token" LINK_HEADER="$header" bun -e '
+  LINK_TOKEN="$token" LINK_HEADER="$header" NOTES_FILE="${RELEASE_NOTES:-}" bun -e '
     const [api, project, tag, base, app, outDir] = process.argv.slice(1)
     const auth = { [process.env.LINK_HEADER]: process.env.LINK_TOKEN }
     const fs = require("node:fs")
@@ -141,7 +157,16 @@ link_release() { # <tag>
       res = await call("GET", "")
     }
     if (!res.ok) throw new Error(`reading release ${tag}: ${res.status}`)
-    const have = new Set((await res.json()).assets.links.map((link) => link.name))
+    const current = await res.json()
+    // The download list from the Daily gate (adea#290) goes under the release notes once.
+    if (process.env.NOTES_FILE && !(current.description ?? "").includes("## Downloads")) {
+      const notes = fs.readFileSync(process.env.NOTES_FILE, "utf8")
+      const description = [(current.description ?? "").trimEnd(), notes].filter(Boolean).join("\n\n")
+      const put = await call("PUT", "", { description })
+      if (!put.ok) throw new Error(`adding the download list to ${tag}: ${put.status}`)
+      console.log("  added the download list")
+    }
+    const have = new Set(current.assets.links.map((link) => link.name))
     const files = [...release.assets.map((a) => a.name), "release.json"]
     for (const name of files) {
       if (have.has(name)) continue
@@ -205,6 +230,34 @@ if [ "$channel" = stable ]; then
   exit 0
 fi
 
+if [ "$channel" = advance ]; then
+  tag=${CI_COMMIT_TAG:-}
+  [ -n "$tag" ] || { say "refusing: advance runs only in a release tag pipeline"; exit 1; }
+  held=${DESKTOP_RELEASE_HOLD_LIVE:?DESKTOP_RELEASE_HOLD_LIVE names the held live objects}
+  evidence=${DESKTOP_RELEASE_EVIDENCE:?DESKTOP_RELEASE_EVIDENCE names the lane evidence}
+  feed_fetch_manifest "$repo" "$tag" || exit 1
+  gate="$work/gate"
+  # The gate's verdict and download list are kept beside the evidence for the job's artifacts.
+  if ! bun scripts/daily-gate.mjs release-config.json "$tag" "$out/$repo/$tag/release.json" "$evidence" "$gate"; then
+    cp "$gate/gate.json" "$evidence/gate.json" 2>/dev/null || true
+    exit 1
+  fi
+  cp "$gate/gate.json" "$gate/downloads.md" "$evidence/"
+  dirs=()
+  for p in macos-arm64 windows-x64 linux-x64; do [ ! -d "$held/$p" ] || dirs+=("$held/$p"); done
+  merge_held_live "${dirs[@]}" || exit 1
+  upload live
+  if [ -n "$dry" ]; then
+    say "dry run: nothing published to the AUR or the pacman repository"
+  elif [ "$platform" = linux-x64 ]; then
+    publish_arch "$tag" daily
+    publish_pacman_repo "$tag"
+  fi
+  RELEASE_NOTES="$gate/downloads.md" link_release "$tag"
+  say "advanced the Daily to $tag"
+  exit 0
+fi
+
 [ -n "${CI_COMMIT_TAG:-}" ] || { say "refusing: a daily publishes only from a release tag pipeline"; exit 1; }
 [ -n "${DESKTOP_UPDATE_SIGNING_KEY_B64:-}" ] || { say "refusing: DESKTOP_UPDATE_SIGNING_KEY_B64 is not set"; exit 1; }
 key_id=$(bun -e 'const k=Object.keys(require("./release-config.json").releaseSigningKeys||{});if(k.length!==1)process.exit(1);console.log(k[0])') ||
@@ -219,7 +272,14 @@ if [ "$status" != dispatched ]; then
   link_release "$tag"
   exit 0
 fi
-say "desktop $repo $tag at $sha: building $platform; windows-x64 SKIPPED (no Windows runner)"
+say "desktop $repo $tag at $sha: building $platform"
+macos_signed=false
+if [ "$platform" = macos-arm64 ] && macos_signing_configured; then
+  macos_signing_preflight || exit 1
+  trap macos_signing_cleanup EXIT
+  macos_signing_import || exit 1
+  macos_signed=true
+fi
 
 if [ "$repo" = cortana ]; then
   [ -n "${CORTANA_ADDON_SIGNING_KEY_B64:-}" ] || { say "refusing: CORTANA_ADDON_SIGNING_KEY_B64 is not set"; exit 1; }
@@ -230,7 +290,15 @@ export RELEASE_TAG="$tag" SOURCE_SHA="$sha" ADEA_APP_RELEASE_VERSION="${tag#v}" 
 staged="$work/staged"
 if [ -n "$dry" ]; then say "dry run: would build, sign, stage and upload $tag for $platform"; exit 0; fi
 bun run build:release
+if [ "$macos_signed" = true ]; then
+  bunx --bun adea-release verify-macos-signing "shell/build/stable-macos-arm64/Adea.app" --hardened
+fi
 bun run release:stage-build "$platform" "$staged"
+if [ "$macos_signed" = true ]; then
+  dmg=$(find "$staged" -name "*-$tag-macos-arm64.dmg" -type f | head -1)
+  [ -n "$dmg" ] || { say "refusing: no staged macOS DMG to notarize"; exit 1; }
+  macos_notarize "$dmg" || exit 1
+fi
 bun run release:inspect --local "$platform" "$staged"
 # The private key reaches only the signing process, through its environment.
 ADEA_RELEASE_SIGNING_KEY="$(b64d "$DESKTOP_UPDATE_SIGNING_KEY_B64")" ADEA_RELEASE_SIGNING_KEY_ID="$key_id" \
@@ -266,6 +334,16 @@ fi
 upload content
 verified=$(bun "$cli/release-finalize-cli.js" --local release-config.json "$tag")
 say "verified from the feed: $verified"
+if [ -n "${DESKTOP_RELEASE_EVIDENCE:-}" ]; then
+  mkdir -p "$DESKTOP_RELEASE_EVIDENCE"
+  printf '{"tag":"%s","platform":"%s","signed":%s,"notarized":%s}\n' "$tag" "$platform" \
+    "$macos_signed" "$macos_signed" > "$DESKTOP_RELEASE_EVIDENCE/signing-$platform.json"
+fi
+if [ -n "${DESKTOP_RELEASE_HOLD_LIVE:-}" ]; then
+  hold_live "$DESKTOP_RELEASE_HOLD_LIVE/$platform"
+  say "$tag $platform is published; its Daily pointers wait for the Daily gate"
+  exit 0
+fi
 upload live
 if [ "$platform" = linux-x64 ]; then
   publish_arch "$tag" daily

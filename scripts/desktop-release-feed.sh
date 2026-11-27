@@ -113,3 +113,50 @@ feed_fetch_manifest() { # <app> <tag>
   feed_s3 get-object --key "$1/$2/release.json" "$out/$1/$2/release.json" >/dev/null ||
     { say "refusing: could not read the published $1/$2/release.json"; return 1; }
 }
+
+# Keeps this run's live objects (the channel pointers and installers) in <dir> instead of
+# uploading them: the Daily gate's job uploads them once every required platform has published
+# and qualified (adea#290). <dir> gets the live part of the plan and a copy of each file.
+hold_live() { # <dir>
+  local dir=${1:?dir} key
+  rm -rf "$dir" && mkdir -p "$dir"
+  bun -e '
+    const fs = require("node:fs"), [plan, dir] = process.argv.slice(1)
+    const live = (key) => /\/(channels|install)\//.test(key)
+    const objects = JSON.parse(fs.readFileSync(plan, "utf8")).objects.filter((o) => live(o.key))
+    fs.writeFileSync(dir + "/upload-plan.json", JSON.stringify({ objects }, null, 2) + "\n")
+    for (const o of objects) console.log(o.key)' "$out/upload-plan.json" "$dir" |
+    while read -r key; do
+      mkdir -p "$dir/$(dirname "$key")"
+      cp "$out/$key" "$dir/$key"
+    done
+  say "held $(bun -e 'console.log(require(process.argv[1]).objects.length)' "$dir/upload-plan.json") live objects in $dir"
+}
+
+# Builds this run's live plan from held directories, oldest first: a later platform's object
+# replaces an earlier one with the same key (the last platform's channel pointer names every
+# platform the release carries). Files are checked against their planned size and digest.
+merge_held_live() { # <dir>...
+  [ "$#" -gt 0 ] || { say "refusing: no held live objects to advance"; return 1; }
+  mkdir -p "$out"
+  bun -e '
+    const fs = require("node:fs"), crypto = require("node:crypto"), path = require("node:path")
+    const [out, ...dirs] = process.argv.slice(1)
+    const merged = new Map()
+    for (const dir of dirs) {
+      for (const o of JSON.parse(fs.readFileSync(dir + "/upload-plan.json", "utf8")).objects) {
+        const bytes = fs.readFileSync(path.join(dir, o.key))
+        const digest = crypto.createHash("sha256").update(bytes).digest("hex")
+        if (bytes.length !== o.size || digest !== o.sha256) throw new Error("held " + o.key + " changed")
+        merged.delete(o.key)
+        merged.set(o.key, { object: o, bytes })
+      }
+    }
+    if (!merged.size) throw new Error("no held live objects to advance")
+    for (const { object, bytes } of merged.values()) {
+      fs.mkdirSync(path.dirname(path.join(out, object.key)), { recursive: true })
+      fs.writeFileSync(path.join(out, object.key), bytes)
+    }
+    const objects = [...merged.values()].map((m) => m.object)
+    fs.writeFileSync(out + "/upload-plan.json", JSON.stringify({ objects }, null, 2) + "\n")' "$out" "$@"
+}
