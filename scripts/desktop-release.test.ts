@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -254,6 +262,40 @@ describe('CircleCI desktop release', () => {
     )
     expect(link).toContain('LINK_TOKEN="$token"')
     expect(link).not.toMatch(/"\$(token|CI_JOB_TOKEN|GITLAB_RELEASE_TOKEN)" "\$1"/)
+  })
+
+  test('local release preflight requires the installed split tools and Framework launchers', () => {
+    const script = read('scripts/desktop-release.sh')
+    const start = script.indexOf('cli=node_modules/@adea-ai/app-framework/dist/cli')
+    const end = script.indexOf('feed_app=', start)
+    const preflight = script.slice(start, end)
+    const temp = mkdtempSync(join(tmpdir(), 'adea-local-release-tools-'))
+    const cli = join(temp, 'node_modules/@adea-ai/app-framework/dist/cli')
+    const tools = join(temp, 'node_modules/@adea-ai/app-framework-release-tools/dist/cli.js')
+    const run = () =>
+      spawnSync('bash', ['-c', 'say() { echo "$*"; }\n' + preflight], {
+        cwd: temp,
+        encoding: 'utf8',
+      })
+    try {
+      mkdirSync(cli, { recursive: true })
+      for (const command of ['cut', 'descriptor-staging', 'finalize', 'promote', 'publish'])
+        writeFileSync(join(cli, `release-${command}-cli.js`), '// framework launcher')
+      expect(run()).toMatchObject({
+        status: 1,
+        stdout: expect.stringContaining('app-framework-release-tools CLI is missing'),
+      })
+      mkdirSync(dirname(tools), { recursive: true })
+      writeFileSync(tools, '// pinned release tools CLI')
+      expect(run()).toMatchObject({ status: 0, stdout: '' })
+      writeFileSync(join(cli, 'release-cut-cli.js'), '')
+      expect(run()).toMatchObject({
+        status: 1,
+        stdout: expect.stringContaining('app-framework release-cut launcher is missing'),
+      })
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
   })
 
   test('the release script parses and never traces its secrets', () => {
