@@ -16,6 +16,12 @@ export function useLeadChildren(input: {
   /** The dispatched turn whose children to read; nothing while none is dispatched. */
   intentId: Accessor<string | undefined>
   live: Accessor<boolean>
+  /**
+   * What the lead's progress last showed about its children. Each change is one read, so a child
+   * the lead just started is listed at once, not on the next poll, which a fast child can finish
+   * before.
+   */
+  observed?: Accessor<string | undefined>
 }) {
   const [read, setRead] = createSignal<LeadChildJobsRead | null>(null)
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
@@ -48,6 +54,17 @@ export function useLeadChildren(input: {
       setPending(new Set<string>())
       setNotice(null)
       void refresh(ids)
+    }
+  )
+  // The lead started or ended a child: read the jobs again. The first value is the mount, which
+  // the effect above already read.
+  let observed: string | undefined
+  createEffect(
+    () => input.observed?.(),
+    (next) => {
+      const changed = observed !== undefined && next !== observed
+      observed = next
+      if (changed) void refresh()
     }
   )
   // A lead that just ended is read once more: its last child may have ended after the last poll.
