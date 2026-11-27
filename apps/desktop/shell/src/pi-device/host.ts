@@ -446,7 +446,10 @@ export type PiHostSpawn = (
   onErrorLine?: (line: string) => void
 ) => PiHostProcess
 
-/** Where a host's stderr is kept, beside its store; one older file is kept as `.1`. */
+/**
+ * Where a host's stderr and stdout warnings are kept, beside its store; one older file is kept as
+ * `.1`.
+ */
 export function piHostLogPath(dataDir: string): string {
   return join(dataDir, 'logs', 'pi-host.log')
 }
@@ -529,6 +532,24 @@ export function piHostLogWriter(
     } catch {
       // Logging never changes what the host does.
     }
+  }
+}
+
+/**
+ * True for a host stdout line that is a structured warning or error. The host's application logger
+ * writes `pi_lead.admission.unavailable` and its other refusal causes at warn level on stdout, and
+ * they are the only record of why a lead read failed, so the shell keeps them in the host's log
+ * beside its stderr. Anything else on stdout (info lines, ownership notices, spend alerts) is not
+ * logged.
+ */
+export function isPiHostWarningLine(line: string): boolean {
+  if (!line.startsWith('{')) return false
+  try {
+    const level = (JSON.parse(line) as { level?: unknown } | null)?.level
+    if (typeof level === 'number') return level >= 40
+    return level === 'warn' || level === 'warning' || level === 'error' || level === 'fatal'
+  } catch {
+    return false
   }
 }
 
@@ -694,7 +715,10 @@ export function startPiHost(
     pidFile?: string
     /** The host reported its spend crossing the alert line. */
     onSpendAlert?: (alert: PiHostSpendAlert) => void
-    /** Each line the host writes to stderr; a redacted local log beside the store by default. */
+    /**
+     * Each line the host writes to stderr, and each warning or error it writes to stdout; a redacted
+     * local log beside the store by default.
+     */
     errorLog?: (line: string) => void
     /** Signals a confirmed legacy orphan; process.kill by default. */
     signal?: (pid: number, signal: 'SIGTERM') => void
@@ -731,7 +755,8 @@ export function startPiHost(
         return (error as NodeJS.ErrnoException).code === 'ESRCH'
       }
     })
-  // The host's stderr is the only place a refused inference names its code; it stays on this machine.
+  // The host's stderr and its stdout warnings are the only place a refused inference or read names
+  // its code; they stay on this machine.
   const errorLog = input.errorLog ?? piHostLogWriter(piHostLogPath(input.dataDir))
   const guardPath = piHostParentGuardPath(input.dataDir)
   let child: PiHostProcess | undefined
@@ -969,6 +994,7 @@ export function startPiHost(
       if (!stopped) void probe()
     }
     const onLine = (line: string) => {
+      if (isPiHostWarningLine(line)) errorLog(line)
       if (input.bundle.storeOwnershipProtocol === 1) {
         try {
           const message = JSON.parse(line) as {
@@ -1007,7 +1033,7 @@ export function startPiHost(
             : {}),
         },
         piHostSecrets(input.identity, input.pairing, input.cortana),
-        input.bundle.storeOwnershipProtocol === 1 || input.onSpendAlert ? onLine : undefined,
+        onLine,
         errorLog
       )
     } catch (error) {
