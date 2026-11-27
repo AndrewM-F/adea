@@ -21,6 +21,11 @@
 #   STABLE_PROMOTION_HELD=true), adea-desktop-release (DESKTOP_UPDATE_SIGNING_KEY_B64, base64 of the
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
 #   the files on the GitLab release).
+#
+# Runners: the Linux jobs run on the self-hosted adea-ai/linux machine runner (a persistent LXC host,
+# so each job keeps its scratch files under its own $ADEA_JOB_TMP and the toolchains it installs in
+# the host's ~/.cache). desktop-qualify-linux stays on a CircleCI cloud VM, because qualification
+# runs the real installer and needs a disposable machine. macOS stays on CircleCI's cloud.
 version: 2.1
 
 parameters:
@@ -30,6 +35,58 @@ parameters:
     default: c21e44c843d49e635bfb2e813d7a51a1cb6ebf83
 
 commands:
+  runner-setup:
+    description: >-
+      Self-hosted adea-ai/linux host: pin gitlab.com's SSH host key, keep git non-interactive, give
+      the job its own scratch directory, and put the Node (and bun) that package.json pins on PATH
+    steps:
+      - run:
+          name: Runner setup (gitlab.com host key, job scratch dir, pinned Node and bun)
+          command: |
+            set -euo pipefail
+            # Without the key, the first git fetch over SSH waits forever on the host-key prompt.
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            grep -q '^gitlab.com ssh-ed25519' ~/.ssh/known_hosts 2>/dev/null ||
+              echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts
+            echo 'export GIT_SSH_COMMAND="ssh -o BatchMode=yes"' >> "$BASH_ENV"
+            # The host is not wiped between jobs: scratch goes in a directory of this job's own. A job
+            # that halts early skips its cleanup, so anything older than a day is removed here.
+            find /tmp/adea-ci /tmp/adea-release -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+            job_tmp="/tmp/adea-ci/$CIRCLE_WORKFLOW_JOB_ID"
+            rm -rf "$job_tmp" && mkdir -p "$job_tmp"
+            echo "export ADEA_JOB_TMP=$job_tmp" >> "$BASH_ENV"
+            # The exact Node that package.json's engines pins, installed once per host and version.
+            V=$(node -p 'require("./package.json").engines.node')
+            D="$HOME/.cache/adea-node/$V"
+            if [ ! -x "$D/bin/node" ]; then
+              f="node-v$V-linux-x64.tar.xz"
+              curl -fsSL -o "$job_tmp/$f" "https://nodejs.org/dist/v$V/$f"
+              curl -fsSL "https://nodejs.org/dist/v$V/SHASUMS256.txt" | grep " $f\$" | (cd "$job_tmp" && sha256sum -c -)
+              mkdir -p "$D.partial.$$" && tar -xJf "$job_tmp/$f" -C "$D.partial.$$" --strip-components=1
+              rm -rf "$D" && mv "$D.partial.$$" "$D"
+            fi
+            echo "export PATH=$D/bin:\$PATH" >> "$BASH_ENV"
+            # bun: the host ships one; install packageManager's version only when it differs.
+            B=$(node -p 'require("./package.json").packageManager.split("@")[1]')
+            if [ "$(bun --version 2>/dev/null || true)" != "$B" ]; then
+              BD="$HOME/.cache/adea-bun/$B"
+              if [ ! -x "$BD/bin/bun" ]; then
+                curl -fsSL -o "$job_tmp/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$B/bun-linux-x64.zip"
+                unzip -oq "$job_tmp/bun.zip" -d "$job_tmp/bun"
+                mkdir -p "$BD/bin" && mv "$job_tmp/bun/bun-linux-x64/bun" "$BD/bin/bun"
+              fi
+              echo "export PATH=$BD/bin:\$PATH" >> "$BASH_ENV"
+            fi
+            set +u && . "$BASH_ENV" && set -u
+            echo "node $(node --version), npm $(npm --version), bun $(bun --version)"
+            [ "$(node --version)" = "v$V" ] && [ "$(bun --version)" = "$B" ]
+  runner-cleanup:
+    description: Remove the job's scratch directory on the persistent self-hosted host
+    steps:
+      - run:
+          name: Remove the job scratch directory
+          when: always
+          command: rm -rf "/tmp/adea-ci/$CIRCLE_WORKFLOW_JOB_ID"
   release-tools:
     description: The toolchain .mise.toml pins, plus the aws CLI for the feed's R2 uploads
     steps:
@@ -57,8 +114,10 @@ commands:
                 curl -fsSL -o /tmp/AWSCLIV2.pkg https://awscli.amazonaws.com/AWSCLIV2.pkg
                 sudo installer -pkg /tmp/AWSCLIV2.pkg -target /
               else
-                curl -fsSL -o /tmp/awscli.zip "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip"
-                unzip -q /tmp/awscli.zip -d /tmp && sudo /tmp/aws/install
+                aws_tmp=$(mktemp -d)
+                curl -fsSL -o "$aws_tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip"
+                unzip -oq "$aws_tmp/awscli.zip" -d "$aws_tmp" && sudo -n "$aws_tmp/aws/install" --update
+                rm -rf "$aws_tmp"
               fi
             fi
             # Electrobun's CEF helper build runs cmake, which the Xcode 26.6 image does not ship.
@@ -108,40 +167,51 @@ commands:
       - run:
           name: Install the Linux desktop build packages
           command: |
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends unzip jq libx11-dev libxrandr-dev \
-              libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev \
-              libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 << parameters.extra >> >/dev/null
+            set -euo pipefail
+            pkgs="unzip jq libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev
+              libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 << parameters.extra >>"
+            # The self-hosted host keeps what an earlier job installed; apt runs only for what is missing.
+            # sudo -n: fail at once rather than wait on a password prompt.
+            # shellcheck disable=SC2086
+            if dpkg -s $pkgs >/dev/null 2>&1; then
+              echo "all desktop build packages are installed"
+            else
+              sudo -n apt-get update -qq
+              # shellcheck disable=SC2086
+              sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
+            fi
 
 jobs:
   release:
-    docker:
-      - image: cimg/node:26.13.1
-    resource_class: small
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout
+      - runner-setup
       - run:
           name: Fetch tags and the shared release tooling
           command: |
             git fetch -q --tags origin
-            npm install --silent --prefix "$HOME/rp" --no-audit --no-fund release-please@17.11.2
-            curl -fsS -H "PRIVATE-TOKEN: $GITLAB_RELEASE_TOKEN" -o "$HOME/release-please-gitlab.mjs" \
+            npm install --silent --prefix "$ADEA_JOB_TMP/rp" --no-audit --no-fund release-please@17.11.2
+            curl -fsS -H "PRIVATE-TOKEN: $GITLAB_RELEASE_TOKEN" -o "$ADEA_JOB_TMP/release-please-gitlab.mjs" \
               "https://gitlab.com/api/v4/projects/adea-ai%2Fmisc%2Fci-templates/repository/files/circleci%2Frelease-please-gitlab.mjs/raw?ref=<< pipeline.parameters.release_tooling_ref >>"
       - run:
           name: release-please
-          command: NODE_PATH="$HOME/rp/node_modules" node "$HOME/release-please-gitlab.mjs"
+          command: NODE_PATH="$ADEA_JOB_TMP/rp/node_modules" node "$ADEA_JOB_TMP/release-please-gitlab.mjs"
       - persist_to_workspace:
           root: .
           paths: [release-out]
+      - runner-cleanup
 
   publish:
-    docker:
-      - image: cimg/node:26.13.1
-    resource_class: small
+    machine: true
+    resource_class: adea-ai/linux
     steps:
+      # A directory of this pipeline's own: the host keeps /tmp between jobs.
       - attach_workspace:
-          at: /tmp/release
+          at: /tmp/adea-release/<< pipeline.id >>
       - checkout
+      - runner-setup
       - run:
           name: Decide what to publish
           # This run's release, or else a tagged release npm still lacks (a publish that failed
@@ -150,10 +220,10 @@ jobs:
             git fetch -q --tags origin
             # Every package is checked, not one: a run that published audio and then failed on
             # spatial must still be retried. Kept outside the checkout, which may move to an older sha.
-            pending="$HOME/publish-check"
+            pending="$ADEA_JOB_TMP/publish-check"
             mkdir -p "$pending" && cp scripts/publish-pending.mjs scripts/publish-version.mjs "$pending/"
             # The newest version this run released; older pending releases are tagged but not published.
-            sha=$(node -e 'const n=(v)=>v.split(".").map(Number),r=JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released.sort((a,b)=>{const x=n(a.version),y=n(b.version);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});if(r.length)console.log(r[0].sha)')
+            sha=$(node -e 'const n=(v)=>v.split(".").map(Number),r=JSON.parse(require("fs").readFileSync("/tmp/adea-release/<< pipeline.id >>/release-out/released.json","utf8")).released.sort((a,b)=>{const x=n(a.version),y=n(b.version);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});if(r.length)console.log(r[0].sha)')
             if [ -z "$sha" ]; then
               v=$(node -p 'require("./package.json").version')
               if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && node "$pending/publish-pending.mjs" "$v"; then
@@ -176,15 +246,15 @@ jobs:
       - run:
           name: Install bun and npm 12.2.0
           command: |
-            npm install --prefix "$HOME/tools" --no-audit --no-fund bun@1.4.5 npm@12.2.0
-            echo "export PATH=$HOME/tools/node_modules/.bin:\$PATH" >> "$BASH_ENV"
+            npm install --prefix "$ADEA_JOB_TMP/tools" --no-audit --no-fund bun@1.4.5 npm@12.2.0
+            echo "export PATH=$ADEA_JOB_TMP/tools/node_modules/.bin:\$PATH" >> "$BASH_ENV"
       - run:
           name: Plan pending package builds
           command: |
             if [ ! -f scripts/publish-build-plan.mjs ]; then
               echo "historical release: preserving full publication build"; exit 0
             fi
-            export NPM_PUBLICATION_PLAN=/tmp/npm-publication-plan.json
+            export NPM_PUBLICATION_PLAN=$ADEA_JOB_TMP/npm-publication-plan.json
             node scripts/publish-build-plan.mjs plan "$NPM_PUBLICATION_PLAN"
             node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.env.NPM_PUBLICATION_PLAN)).packages.length ? 0 : 1)' ||
               { echo "no public packages need publishing"; circleci-agent step halt; exit 0; }
@@ -218,9 +288,9 @@ jobs:
           command: |
             id_token=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
             for name in @adea-ai/audio @adea-ai/spatial; do
-              code=$(curl -sS -o /tmp/exchange.json -w '%{http_code}' -X POST -H "Authorization: Bearer $id_token" \
+              code=$(curl -sS -o "$ADEA_JOB_TMP/exchange.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $id_token" \
                 -H 'Content-Type: application/json' -d '{}' "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${name/\//%2f}")
-              echo "$name: npm answered $code $(node -e 'const r=JSON.parse(require("fs").readFileSync("/tmp/exchange.json","utf8"));delete r.token;console.log(JSON.stringify(r))')"
+              echo "$name: npm answered $code $(node -e 'const r=JSON.parse(require("fs").readFileSync(process.env.ADEA_JOB_TMP+"/exchange.json","utf8"));delete r.token;console.log(JSON.stringify(r))')"
             done
       - run:
           name: Publish with npm trusted publishing
@@ -229,6 +299,11 @@ jobs:
             NPM_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
             export NPM_ID_TOKEN NPM_CONFIG_PROVENANCE=false
             bun scripts/publish-packages.mjs
+      - runner-cleanup
+      - run:
+          name: Remove this pipeline's attached workspace
+          when: always
+          command: rm -rf "/tmp/adea-release/<< pipeline.id >>"
 
   desktop-daily-macos:
     macos:
@@ -248,11 +323,11 @@ jobs:
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout
+      - runner-setup
       - linux-desktop-packages
       - release-tools
       - run:
@@ -263,26 +338,29 @@ jobs:
           key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
           paths:
             - ~/.bun/install/cache
+      - runner-cleanup
 
   # A tag's workflow can end before its Linux daily ran or finished (v0.137.0, v0.137.1 and v0.138.1
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
   # missing linux-x64 app and CLI for the release before it, from that release's own commit.
   desktop-daily-linux-catch-up:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout
+      - runner-setup
       - linux-desktop-packages
       - release-tools
       - run:
           name: Publish linux-x64 for the previous release when its own run never did
           no_output_timeout: 60m
           command: bash scripts/desktop-release-catch-up.sh
+      - runner-cleanup
 
   # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
   # from the feed, runs the real installer on this disposable VM, observes the installed app with
   # app-framework's `release-step qualify`, and keeps the receipts as job artifacts.
+  # Stays on a CircleCI cloud VM: it installs the real package, so it needs a disposable machine.
   desktop-qualify-linux:
     machine:
       image: ubuntu-2404:current
@@ -329,19 +407,20 @@ jobs:
   # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
   # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
   desktop-stable:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - run:
           name: Stop when promotion is held
           command: |
             if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; circleci-agent step halt; fi
       - checkout
+      - runner-setup
       - release-tools
       - run:
           name: Promote to stable
           command: bash scripts/desktop-release.sh stable
+      - runner-cleanup
 
 # The release lane, serialized as one unit by the serial-group on its workflow invocation: one
 # tag's jobs finish before the next tag's start, and inside a tag the jobs that write the feed's
