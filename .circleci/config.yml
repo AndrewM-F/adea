@@ -771,6 +771,26 @@ jobs:
       - run:
           name: Promote to stable
           command: bash scripts/desktop-release.sh stable
+      # Package-manager channels (adea#291), staged from the exact Stable release the feed now
+      # serves. A dry run: it writes files to the artifact only and publishes nothing; a channel
+      # without its key, receipt or asset is reported as skipped in channels.json.
+      - run:
+          name: Stage package-manager channels (publishes nothing)
+          command: |
+            set -euo pipefail
+            out="/tmp/adea-desktop-channels/<< pipeline.id >>"
+            rm -rf "$out" && mkdir -p "$(dirname "$out")"
+            tag="$(bun -e 'const r = await fetch("https://adea.dev/releases/adea/channels/stable.json"); if (!r.ok) process.exit(1); console.log((await r.json()).tag)')" ||
+              { echo "could not read the Stable pointer; nothing staged"; exit 0; }
+            bun scripts/package-channels.ts stage "$tag" "$out/stage" --phase published-stable ||
+              echo "a channel failed to stage; see channels.json (promotion is not affected)"
+      - store_artifacts:
+          path: /tmp/adea-desktop-channels/<< pipeline.id >>
+          destination: channels
+      - run:
+          name: Remove the staged channels
+          when: always
+          command: rm -rf "/tmp/adea-desktop-channels/<< pipeline.id >>"
       - runner-cleanup
 
 # The release lane, serialized as one unit by the serial-group on its workflow invocation: one
