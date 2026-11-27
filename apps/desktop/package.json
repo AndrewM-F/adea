@@ -11,7 +11,7 @@
     "cli": "bun shell/src/cli/main.ts",
     "cli:build": "bun scripts/cli.mjs",
     "lint": "oxlint",
-    "test": "bun ../../scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} tests scripts/macho-code-digest.test.ts shell/src/herdr-core/core.test.ts shell/src/herdr-core/binary.test.ts --path-ignore-patterns=\"**/*.live.test.ts\" --path-ignore-patterns=\"**/dev-runtime-browser-webview-host.test.ts\" --path-ignore-patterns=\"**/machines.test.ts\" --path-ignore-patterns=\"**/ssh-askpass.test.ts\"",
+    "test": "bun ../../scripts/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} tests scripts/macho-code-digest.test.ts shell/src/herdr-core/core.test.ts shell/src/herdr-core/binary.test.ts",
     "typecheck": "bun check -p shell/tsconfig.json",
     "build:release": "bun scripts/build-release.ts",
     "release:plan": "bun node_modules/@adea-ai/app-framework/dist/cli/release-assets-plan-cli.js",
