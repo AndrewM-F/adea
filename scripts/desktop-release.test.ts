@@ -33,15 +33,9 @@ describe('CircleCI desktop release', () => {
   }
   const workflow = config.workflows['desktop-release']!
   const lane = config['job-groups']['desktop-release-lane']!
-  // The self-hosted adea-ai/linux runner (ms-a2-lxc115) takes release and publish only.
+  // The self-hosted adea-ai/linux runner is a native amd64 host (ms-a2-lxc115).
   const selfHostedLinux = (job: Job) =>
     job.machine === true && job.resource_class === 'adea-ai/linux'
-  // The desktop build needs sudo for its apt packages and a compiler toolchain, which the
-  // self-hosted host lacks, so the Linux desktop jobs run on native x86-64 cloud VMs.
-  const cloudLinuxVm = (job: Job) =>
-    job.machine !== true &&
-    job.machine?.image.startsWith('ubuntu-') === true &&
-    !job.resource_class?.includes('arm')
   const entry = (name: string) => lane.jobs.find((job) => name in job)![name]!
   const commands = (job: Job) =>
     job.steps.flatMap((step) =>
@@ -95,8 +89,8 @@ describe('CircleCI desktop release', () => {
     // The self-hosted Apple silicon runner, with the Xcode its host selected (no image pin).
     expect(config.jobs['desktop-daily-macos']!.machine).toBe(true)
     expect(config.jobs['desktop-daily-macos']!.resource_class).toBe('adea-ai/macos')
-    expect(cloudLinuxVm(config.jobs['desktop-daily-linux']!)).toBe(true)
-    expect(cloudLinuxVm(config.jobs['desktop-stable']!)).toBe(true)
+    expect(selfHostedLinux(config.jobs['desktop-daily-linux']!)).toBe(true)
+    expect(selfHostedLinux(config.jobs['desktop-stable']!)).toBe(true)
     for (const name of ['desktop-daily-macos', 'desktop-daily-windows', 'desktop-daily-linux'])
       expect(
         commands(config.jobs[name]!).some((c) =>
@@ -110,7 +104,13 @@ describe('CircleCI desktop release', () => {
 
   test('every self-hosted Linux job pins the gitlab.com host key right after checkout', () => {
     const selfHosted = Object.entries(config.jobs).filter(([, job]) => selfHostedLinux(job))
-    expect(selfHosted.map(([name]) => name).toSorted()).toEqual(['publish', 'release'])
+    expect(selfHosted.map(([name]) => name).toSorted()).toEqual([
+      'desktop-daily-linux',
+      'desktop-daily-linux-catch-up',
+      'desktop-stable',
+      'publish',
+      'release',
+    ])
     for (const [, job] of selfHosted) {
       const names = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
@@ -122,6 +122,27 @@ describe('CircleCI desktop release', () => {
       "echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts"
     )
     expect(setup).toContain('ssh -o BatchMode=yes')
+  })
+
+  test('without passwordless sudo the desktop packages come from a hash-checked user cache', () => {
+    const packages = (
+      config as unknown as {
+        commands: Record<string, { steps: Record<string, { command: string }>[] }>
+      }
+    ).commands['linux-desktop-packages']!.steps[0]!.run!.command
+    expect(packages).toContain('elif sudo -n true 2>/dev/null; then')
+    expect(packages).toContain('bash scripts/linux-user-packages.sh $missing')
+    const script = read('scripts/linux-user-packages.sh')
+    expect(spawnSync('bash', ['-n', resolve(root, 'scripts/linux-user-packages.sh')]).status).toBe(
+      0
+    )
+    expect(script).toMatch(/^JQ_SHA256=[0-9a-f]{64}$/m)
+    expect(script).toContain('sha256sum -c --quiet -')
+    expect(script).toContain('apt-get "${apt_opts[@]}" download')
+    expect(script).toContain('mv -T "$tmp" "$prefix"')
+    expect(script).not.toMatch(/^[^#]*\bsudo\b/m)
+    for (const name of ['PKG_CONFIG_PATH', 'CPATH', 'LIBRARY_PATH', 'LD_LIBRARY_PATH'])
+      expect(script).toContain(`echo "export ${name}=`)
   })
 
   test('the dailies get the key and feed contexts, and stable waits for Linux without needing it', () => {
@@ -187,9 +208,9 @@ describe('CircleCI desktop release', () => {
     ).toBe(0)
   })
 
-  test('a cancelled Linux daily is published by the next tag on a native x86-64 VM (adea#17)', () => {
+  test('a cancelled Linux daily is published by the next tag on the native x86-64 runner (adea#17)', () => {
     const job = config.jobs['desktop-daily-linux-catch-up']!
-    expect(cloudLinuxVm(job)).toBe(true)
+    expect(selfHostedLinux(job)).toBe(true)
     expect(commands(job)).toContain('bash scripts/desktop-release-catch-up.sh')
     const script = read('scripts/desktop-release-catch-up.sh')
     expect(
