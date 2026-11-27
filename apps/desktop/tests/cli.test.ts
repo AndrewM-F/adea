@@ -112,6 +112,32 @@ import {
   writeServeStatus,
 } from '../shell/src/cli/state'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
+import { broadGrants, windowsOwnerAcl } from '../shell/src/windows-owner-acl'
+
+const windows = process.platform === 'win32'
+
+/** Owner-only as the platform means it: the POSIX mode, or on Windows the access list. */
+function expectOwnerOnly(path: string, mode: number): void {
+  if (windows) expect(() => windowsOwnerAcl().assert(path)).not.toThrow()
+  else expect(lstatSync(path).mode & 0o777).toBe(mode)
+}
+
+/** Grants BUILTIN\Users read on a Windows path, the grant a folder outside the profile inherits. */
+function grantUsersRead(path: string, inherit = ''): void {
+  const result = Bun.spawnSync(['icacls', path, '/grant', `*S-1-5-32-545:${inherit}(R)`])
+  expect(result.exitCode).toBe(0)
+}
+
+/** A link to a folder: a junction on Windows, which needs no symlink privilege. */
+function linkFolder(target: string, path: string): void {
+  if (windows) symlinkSync(target, path, 'junction')
+  else symlinkSync(target, path)
+}
+
+/** A child process that stays alive for a few seconds, on every platform. */
+function liveChild() {
+  return Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 5000)'])
+}
 
 const directories: string[] = []
 function scratch(): string {
@@ -137,10 +163,10 @@ describe('file secret store', () => {
     expect(store.get('svc', 'acct')).toBeUndefined()
     store.set('svc', 'acct', Buffer.from('seed-bytes'))
     expect(store.get('svc', 'acct')?.toString()).toBe('seed-bytes')
-    expect(lstatSync(directory).mode & 0o777).toBe(0o700)
+    expectOwnerOnly(directory, 0o700)
     const [file] = readdirSync(directory)
     expect(file).toMatch(/^[0-9a-f]{64}\.secret$/)
-    expect(lstatSync(join(directory, file!)).mode & 0o777).toBe(0o600)
+    expectOwnerOnly(join(directory, file!), 0o600)
     store.delete('svc', 'acct')
     expect(store.get('svc', 'acct')).toBeUndefined()
   })
@@ -150,23 +176,31 @@ describe('file secret store', () => {
     const store = createFileSecretStore(directory)
     store.set('svc', 'acct', Buffer.from('x'))
     const [file] = readdirSync(directory)
-    chmodSync(join(directory, file!), 0o644)
+    const path = join(directory, file!)
+    if (windows) grantUsersRead(path)
+    else chmodSync(path, 0o644)
     expect(() => store.get('svc', 'acct')).toThrow(CliSecretStoreError)
-    expect(lstatSync(join(directory, file!)).mode & 0o777).toBe(0o644)
+    // Refused, not repaired: the broad grant is still there.
+    if (windows)
+      expect(broadGrants(windowsOwnerAcl().read(path), windowsOwnerAcl().userSid())).toContain(
+        'Users'
+      )
+    else expect(lstatSync(path).mode & 0o777).toBe(0o644)
   })
 
   test('refuses a group-readable or symlinked directory', () => {
     const root = scratch()
     const open = join(root, 'open')
     mkdirSync(open, { mode: 0o755 })
-    chmodSync(open, 0o755)
+    if (windows) grantUsersRead(open, '(OI)(CI)')
+    else chmodSync(open, 0o755)
     expect(() => createFileSecretStore(open).set('svc', 'acct', Buffer.from('x'))).toThrow(
-      /mode 700/
+      windows ? /open to Users/ : /mode 700/
     )
     const real = join(root, 'real')
     mkdirSync(real, { mode: 0o700 })
     const link = join(root, 'link')
-    symlinkSync(real, link)
+    linkFolder(real, link)
     expect(() => createFileSecretStore(link).get('svc', 'acct')).toThrow(CliSecretStoreError)
   })
 })
@@ -239,6 +273,10 @@ describe('CLI state', () => {
       '/Users/a/Library/Application Support/Adea CLI'
     )
     expect(cliDataDir({ ADEA_DATA_DIR: '/d' }, 'darwin', '/Users/a')).toBe('/d')
+    expect(
+      cliDataDir({ LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, 'win32', 'C:\\Users\\a')
+    ).toBe('C:\\Users\\a\\AppData\\Local\\Adea CLI')
+    expect(cliDataDir({}, 'win32', 'C:\\Users\\a')).toBe('C:\\Users\\a\\AppData\\Local\\Adea CLI')
   })
 
   test('decides only a session that is waiting now, by its exact code', () => {
@@ -301,7 +339,7 @@ describe('the serve lock', () => {
     const first = acquireServeLock(dataDir)
     expect('heldBy' in first).toBe(false)
     // Another serve (another pid) holding it: shown by writing a live pid that is not ours.
-    const other = Bun.spawn(['sleep', '5'])
+    const other = liveChild()
     try {
       writeFileSync(join(dataDir, 'cli', 'serve.lock'), `${other.pid}\n`)
       expect(acquireServeLock(dataDir)).toEqual({ heldBy: other.pid })
@@ -322,7 +360,7 @@ describe('the serve lock', () => {
 
   test('adea serve refuses to start while another serve holds the lock', async () => {
     const dataDir = scratch()
-    const other = Bun.spawn(['sleep', '5'])
+    const other = liveChild()
     try {
       mkdirSync(join(dataDir, 'cli'), { recursive: true })
       writeFileSync(join(dataDir, 'cli', 'serve.lock'), `${other.pid}\n`)
@@ -1266,10 +1304,10 @@ describe('adea commands', () => {
     const folder = join(scratch(), 'Synced', 'nested')
     expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
     expect(lstatSync(folder).isDirectory()).toBe(true)
-    expect(lstatSync(folder).mode & 0o777).toBe(0o700)
+    expectOwnerOnly(folder, 0o700)
     expect(readCliConfig(dataDir).syncFolder).toBe(folder)
     expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
-    expect(lstatSync(join(dataDir, 'cli', 'config.json')).mode & 0o777).toBe(0o600)
+    expectOwnerOnly(join(dataDir, 'cli', 'config.json'), 0o600)
 
     expect(await runCli(['status', '--json'], terminal)).toBe(0)
     expect(JSON.parse(terminal.stdout.at(-1)!).syncFolder).toBe(folder)
@@ -1304,22 +1342,22 @@ describe('adea commands', () => {
     const terminal = io(dataDir)
     const links = scratch()
     // A link to the data directory, a folder under a linked ancestor, and a link to /.
-    symlinkSync(dataDir, join(links, 'data-link'))
+    linkFolder(dataDir, join(links, 'data-link'))
     expect(await runCli(['sync', 'use', join(links, 'data-link')], terminal)).toBe(1)
     expect(await runCli(['sync', 'use', join(links, 'data-link', 'cli', 'new')], terminal)).toBe(1)
-    symlinkSync('/', join(links, 'root-link'))
+    linkFolder('/', join(links, 'root-link'))
     expect(await runCli(['sync', 'use', join(links, 'root-link')], terminal)).toBe(2)
     // A link to a parent of the data directory holds it.
-    symlinkSync(join(dataDir, '..'), join(links, 'parent-link'))
+    linkFolder(join(dataDir, '..'), join(links, 'parent-link'))
     expect(await runCli(['sync', 'use', join(links, 'parent-link')], terminal)).toBe(1)
     // A dangling link cannot be vouched for.
-    symlinkSync(join(links, 'nowhere'), join(links, 'dangling'))
+    linkFolder(join(links, 'nowhere'), join(links, 'dangling'))
     expect(await runCli(['sync', 'use', join(links, 'dangling')], terminal)).toBe(1)
     expect(readCliConfig(dataDir).syncFolder).toBeUndefined()
 
     // The data directory reached through a link is refused for an ordinary folder too.
     const aliasedData = join(links, 'aliased-data')
-    symlinkSync(dataDir, aliasedData)
+    linkFolder(dataDir, aliasedData)
     expect(await runCli(['sync', 'use', join(dataDir, 'inside')], io(aliasedData))).toBe(1)
 
     // A folder accepted earlier and later swapped for a link to the data directory is not served.
@@ -1327,10 +1365,10 @@ describe('adea commands', () => {
     expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
     expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
     rmSync(folder, { recursive: true })
-    symlinkSync(dataDir, folder)
+    linkFolder(dataDir, folder)
     expect(cliDeviceSync(dataDir)).toBeUndefined()
     rmSync(folder)
-    symlinkSync('/', folder)
+    linkFolder('/', folder)
     expect(cliDeviceSync(dataDir)).toBeUndefined()
   })
 
@@ -1576,7 +1614,7 @@ describe('adea service', () => {
     })
     expect(failed.ok).toBe(false)
     expect(failed.lines.at(-1)).toContain('Failed to connect to bus')
-    expect(lstatSync(plan.path).mode & 0o777).toBe(0o600)
+    expectOwnerOnly(plan.path, 0o600)
     const removed = uninstallService(plan, () => ({ status: 1, stderr: 'not loaded' }))
     expect(removed.ok).toBe(true)
     expect(() => lstatSync(plan.path)).toThrow()

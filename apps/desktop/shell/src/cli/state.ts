@@ -19,7 +19,17 @@ import {
   writeSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  normalize,
+  posix,
+  resolve,
+  sep,
+  win32,
+} from 'node:path'
 
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
@@ -36,10 +46,11 @@ export function cliDataDir(
   home: string = homedir()
 ): string {
   if (environment.ADEA_DATA_DIR) return environment.ADEA_DATA_DIR
-  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Adea CLI')
+  // Paths in the target platform's own form, whichever platform computes them.
   if (platform === 'win32')
-    return join(environment.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Adea CLI')
-  return join(environment.XDG_DATA_HOME || join(home, '.local', 'share'), 'adea-cli')
+    return win32.join(environment.LOCALAPPDATA ?? win32.join(home, 'AppData', 'Local'), 'Adea CLI')
+  if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'Adea CLI')
+  return posix.join(environment.XDG_DATA_HOME || posix.join(home, '.local', 'share'), 'adea-cli')
 }
 
 function readJson(path: string): unknown {

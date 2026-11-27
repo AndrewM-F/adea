@@ -13,7 +13,7 @@
 // `bin\adea.cmd` on Windows), never a versioned release directory, so the unit keeps working after
 // `adea update` switches the link and removes older releases.
 import { existsSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, posix } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { LAUNCHD_LABEL, serviceUnitPath, SYSTEMD_UNIT, WINDOWS_TASK } from './service-units'
@@ -134,7 +134,7 @@ export function servicePlan(
   if (input.platform === 'darwin') {
     const path = unitPath!
     const domain = `gui/${input.uid ?? process.getuid?.() ?? 501}`
-    const logPath = join(input.dataDir, 'cli', 'serve.log')
+    const logPath = posix.join(input.dataDir, 'cli', 'serve.log')
     return {
       path,
       contents: [

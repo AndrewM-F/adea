@@ -31,7 +31,17 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from 'node:path'
 
 import { updatePlatform, updateTrust } from '@adea-ai/app-framework/desktop-updater'
 import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/release-version'
@@ -132,25 +142,30 @@ export function locateCliInstall(
     home?: string
   }>
 ): CliInstall | null {
-  const root = dirname(resolve(entryDir))
-  const name = basename(root)
-  if (basename(resolve(entryDir)) !== 'lib' || releaseRootPlatform(name) !== options.platform)
+  // The install's paths in its own platform's form, whichever platform computes them.
+  const path = options.platform === 'windows-x64' ? win32 : posix
+  const root = path.dirname(path.resolve(entryDir))
+  const name = path.basename(root)
+  if (
+    path.basename(path.resolve(entryDir)) !== 'lib' ||
+    releaseRootPlatform(name) !== options.platform
+  )
     return null
-  const releasesDir = dirname(root)
+  const releasesDir = path.dirname(root)
   if (options.platform === 'windows-x64')
     return {
       platform: options.platform,
       releasesDir,
       current: name,
-      link: { kind: 'shim', path: join(releasesDir, 'bin', 'adea.cmd') },
+      link: { kind: 'shim', path: path.join(releasesDir, 'bin', 'adea.cmd') },
     }
   const binDir =
-    options.environment.ADEA_BIN_DIR || join(options.home ?? homedir(), '.local', 'bin')
+    options.environment.ADEA_BIN_DIR || path.join(options.home ?? homedir(), '.local', 'bin')
   return {
     platform: options.platform,
     releasesDir,
     current: name,
-    link: { kind: 'symlink', path: join(binDir, 'adea') },
+    link: { kind: 'symlink', path: path.join(binDir, 'adea') },
   }
 }
 
