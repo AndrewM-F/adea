@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
-  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
+  "executedAtHead": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
   "file": "apps/desktop/tests/acp-stdio-tool-consent.test.ts",
   "command": "bun test apps/desktop/tests/acp-stdio-tool-consent.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["A37"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.057452655\">\n  <testsuite name=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.045408911\" hostname=\"vm\">\n    <testsuite name=\"ACP lane tool consent\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" line=\"111\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.027\" hostname=\"vm\">\n      <testcase name=\"a changed harness configuration gains no effect: new MCP, shell and network tools are refused before they run\" classname=\"ACP lane tool consent\" time=\"0.027074\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" line=\"112\" assertions=\"13\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.080467523\">\n  <testsuite name=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.052978688\" hostname=\"omarchy\">\n    <testsuite name=\"ACP lane tool consent\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" line=\"111\" tests=\"1\" assertions=\"13\" failures=\"0\" skipped=\"0\" time=\"0.027\" hostname=\"omarchy\">\n      <testcase name=\"a changed harness configuration gains no effect: new MCP, shell and network tools are refused before they run\" classname=\"ACP lane tool consent\" time=\"0.027017\" file=\"apps/desktop/tests/acp-stdio-tool-consent.test.ts\" line=\"112\" assertions=\"13\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
 }

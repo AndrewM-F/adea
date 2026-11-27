@@ -9,9 +9,10 @@ whose receipts were pinned to `e8b75daa…` and pointed at hosted lead paths tha
 
 This is a readiness map. It certifies nothing and closes no issue: #1225 and #1183 stay open.
 
-- **Pin:** `adea` at `2de0a369c7439373d12c5a696ac3332676a0949b`, GitLab `main` on 2026-11-20 (see
-  [Re-pin on GitLab main, 2026-11-20](#re-pin-on-gitlab-main-2026-11-20)). Earlier pins, kept for
-  the history below: `2aa27379…` (2026-11-09) and `173b007b931d4fcdb6588a86361a39ac8733f6e1`
+- **Pin:** `adea` at `13e103ad2f55fc2b64c42a2d1da9a79e40d946af`, the source of the signed daily
+  `v0.143.1` (see [Re-pin at the v0.143.1 candidate, 2026-11-27](#re-pin-at-the-v01431-candidate-2026-11-27)).
+  Earlier pins, kept for the history below: `2de0a369…` (2026-11-20), `2aa27379…` (2026-11-09) and
+  `173b007b931d4fcdb6588a86361a39ac8733f6e1`
   (`feat(pi): say when this machine can't run the lead's profile`), the head of the Pi stack
   queued on `main` `f9aacd77` (#1874): the device Octy lead pin and residency tests (octy-pin) and
   the lead-profile state. It was first pinned at `ec8b8dcc…` (#1819); see
@@ -33,6 +34,42 @@ This is a readiness map. It certifies nothing and closes no issue: #1225 and #11
 | Hosted execution, LangGraph and Restate were in the stack.  | Removed: adea [#1818](https://github.com/adea-ai/adea/pull/1818); control-plane [#1478](https://github.com/adea-ai/control-plane/pull/1478), [#1489](https://github.com/adea-ai/control-plane/pull/1489), [#1504](https://github.com/adea-ai/control-plane/pull/1504). |
 | Browsers and phones called hosted routes.                   | An end-to-end encrypted device relay carries sealed envelopes; the primary device approves each session.                                                                                                                                                               |
 | Chat view.                                                  | Agent view.                                                                                                                                                                                                                                                            |
+
+## Re-pin at the v0.143.1 candidate, 2026-11-27
+
+Re-pinned to `13e103ad2f55fc2b64c42a2d1da9a79e40d946af`, the `sourceSha` of the signed daily
+`v0.143.1` (`daily-macos-arm64.json`, run `20261127180312`, asset
+`Adea-v0.143.1-macos-arm64.app.tar.zst` sha256 `a4689dc8…e63c`, DMG sha256 `da8366f7…d1c`). It is
+the first signed build with every fix for the 2026-11-25 failures: control-plane !153 and !154 and
+adea !548 through the pi-host pin `workspace-v10.1.11`, the native-window fix (adea !640) and the
+two tests from adea !631. A candidate envelope counts only when its `sources` equal the pin, so the
+live and packaged runs must use exactly this build (see [Runs left](#runs-left)).
+
+Every receipt was regenerated at the pin with Bun 1.4.5 (the `packageManager` pin): the 88 existing
+ones and one new one, 89 in all, every one passing. The 21 DB-backed files ran on a disposable
+PostgreSQL 16.15 instance initialised with `infra/postgres/init/001-roles.sql` and migrated with
+`bun run --cwd packages/db db:verify` (85 migrations); the restore and capture suites provisioned
+their databases on a second disposable instance through `MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL`.
+
+- **REQ-131 and A30 are now `repo-verified`.** Their only gaps are closed by the tests from adea
+  !631: `packages/workspace-ui/tests/unit/composer-reconnect-draft.test.tsx` (new receipt) and the
+  "link preservation across a migration (A30)" block of
+  `packages/db/tests/unit/migration-snapshot-comparator.test.ts`. Both entries are `complete`
+  with criteria.
+- **A37:** the cited Claude isolation test was renamed by 88d7c838 ("load Claude project MCP
+  servers only where Claude trusts the folder") and is cited by its new title, "the spawned process
+  gets the isolation flags; an opted-in workspace gets the project sources only where Claude trusts
+  it". A37 keeps its two gaps.
+- Receipt counts that grew with main: `pi-device` 61 to 63, `relay-lead-turn` 14 to 15,
+  `migration-snapshot-comparator` 106 to 109, `lead-turn-state` 76 to 78.
+
+`node scripts/evidence-manifest.mjs` at the new pin:
+
+```text
+{"pending":43,"invalid":0,"repo-verified":21,"candidate-compatible":0}
+dispositions: {"repo-evidence":28,"needs-live-run":17,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
 
 ## Re-pin on GitLab main, 2026-11-20
 
@@ -449,7 +486,7 @@ commit the candidate envelopes from the run.
 
 ### Runs left
 
-On the newest signed macOS arm64 daily, isolated profile on the owner's Mac (`ADEA_PROFILE`,
+On the signed macOS arm64 daily `v0.143.1` (the pin above), isolated profile on the owner's Mac (`ADEA_PROFILE`,
 its own `ADEA_DATA_DIR`, `ADEA_SHELL_PORT=4791`, OpenCode Go `mimo-v2.6-flash`):
 
 1. `lead-turn`: blocked before a key, one completed turn after it, a double Start making one

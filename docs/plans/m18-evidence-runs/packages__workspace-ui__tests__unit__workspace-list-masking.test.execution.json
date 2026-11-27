@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "2de0a369c7439373d12c5a696ac3332676a0949b",
-  "executedAtHead": "2de0a369c7439373d12c5a696ac3332676a0949b",
+  "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
+  "executedAtHead": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af",
   "file": "packages/workspace-ui/tests/unit/workspace-list-masking.test.tsx",
   "command": "cd packages/workspace-ui && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit/workspace-list-masking.test.tsx --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["REQ-130"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"1.56747641\">\n  <testsuite name=\"tests/unit/workspace-list-masking.test.tsx\" file=\"tests/unit/workspace-list-masking.test.tsx\" tests=\"4\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"1.562656652\" hostname=\"vm\">\n    <testcase name=\"an empty workspace Agents list offers New Agent and opens the create form from it\" classname=\"\" time=\"0.09358\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"150\" assertions=\"7\" />\n    <testcase name=\"an Agent in a Project the reader cannot see names it Unavailable Project, never its id\" classname=\"\" time=\"0.022891\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"169\" assertions=\"6\" />\n    <testcase name=\"an empty workspace task board keeps New task and opens creation from it\" classname=\"\" time=\"0.076914\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"193\" assertions=\"4\" />\n    <testcase name=\"a task assigned to an Agent or Project the reader cannot see masks both, never showing their ids\" classname=\"\" time=\"0.01265\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"208\" assertions=\"7\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"0.952570201\">\n  <testsuite name=\"tests/unit/workspace-list-masking.test.tsx\" file=\"tests/unit/workspace-list-masking.test.tsx\" tests=\"4\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"0.9451184\" hostname=\"omarchy\">\n    <testcase name=\"an empty workspace Agents list offers New Agent and opens the create form from it\" classname=\"\" time=\"0.118141\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"134\" assertions=\"7\" />\n    <testcase name=\"an Agent in a Project the reader cannot see names it Unavailable Project, never its id\" classname=\"\" time=\"0.030776\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"151\" assertions=\"6\" />\n    <testcase name=\"an empty workspace task board keeps New task and opens creation from it\" classname=\"\" time=\"0.088311\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"173\" assertions=\"4\" />\n    <testcase name=\"a task assigned to an Agent or Project the reader cannot see masks both, never showing their ids\" classname=\"\" time=\"0.015907\" file=\"tests/unit/workspace-list-masking.test.tsx\" line=\"185\" assertions=\"7\" />\n  </testsuite>\n</testsuites>\n"
 }

@@ -15,20 +15,22 @@ internally valid; it does not mean the criteria are certified.
 
 ## Current state
 
-The committed manifest pins `adea` to `2de0a369…`, GitLab `main` on 2026-11-20, with the identity
-root `52b1a9c9…` from the second history rewrite (earlier pins: `2aa27379…` on 2026-11-09,
-`173b007b…` and `ec8b8dcc…` on 2026-10-31; none of them is in the current history). The map that
-explains it is
+The committed manifest pins `adea` to `13e103ad…`, the source of the signed daily `v0.143.1`
+(2026-11-27), with the identity root `52b1a9c9…` from the second history rewrite (earlier pins:
+`2de0a369…` on 2026-11-20, `2aa27379…` on 2026-11-09, `173b007b…` and `ec8b8dcc…` on 2026-10-31;
+only `2de0a369…` is still in the current history). The pin is the candidate's own source, so the
+envelopes from the live and packaged runs on that build can count. The map that explains it is
 [docs/evidence/1225-local-first-evidence-map-2026-10-31.md](../evidence/1225-local-first-evidence-map-2026-10-31.md).
-All 88 execution receipts were regenerated at that head with `bun test <file> --reporter=junit
---reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope records the exact
-command. `packages/data`, `packages/dev-view` and some `packages/workspace-ui` files run from their
-package directory with the package's own test flags. Workspace packages were built first so tests
-resolve their exports.
+All 89 execution receipts were regenerated at that head with Bun 1.4.5 and `bun test <file>
+--reporter=junit --reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope
+records the exact command. `packages/data`, `packages/dev-view` and some `packages/workspace-ui`
+files run from their package directory with the package's own test flags. Workspace packages were
+built first so tests resolve their exports.
 
-Nineteen ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-130`, `REQ-154`,
-`REQ-176`, `A01`, `A02`, `A04`, `A06`, `A07`, `A09`, `A10`, `A11`, `A14`, `A21`, `A27`, `A31` and
-`A34`. The other 45 ids are `partial` and list their gaps: 9 `repo-evidence` (see the map's
+Twenty-one ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-130`, `REQ-131`,
+`REQ-154`, `REQ-176`, `A01`, `A02`, `A04`, `A06`, `A07`, `A09`, `A10`, `A11`, `A14`, `A21`, `A27`,
+`A30`, `A31` and `A34`. The other 43 ids are `partial` and list their gaps: 7 `repo-evidence` (see
+the map's
 [repo-gap outcomes](../evidence/1225-local-first-evidence-map-2026-10-31.md#repo-gap-outcomes-2026-11-20)),
 17 `needs-live-run`, 16 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map).
 Nothing is certified: `certification: incomplete (0 of 64 candidate-compatible)`.
