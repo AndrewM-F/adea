@@ -1,7 +1,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
@@ -28,9 +28,12 @@ export function leadChildJobsObserved(
   return `${state ?? ''}:${cursor}:${subagentProgress(events)}`
 }
 
-/** A live lead's child jobs are read every 5 s while shown, and every 15 s in a hidden window. */
+/**
+ * A live lead's child jobs are read every 5 s while its view is the one shown, in a hidden or
+ * covered window too: reading every third tick there (!648) showed a child `running` 14 s after the
+ * control plane had it, then only every 30 s (re-run of row 2, 2026-11-27 Mac cert).
+ */
 export const LEAD_CHILD_JOBS_POLL_MS = 5_000
-export const LEAD_CHILD_JOBS_HIDDEN_TICKS = 3
 
 /** Child jobs of one dispatched lead turn, each with its own cancel. Stopping the lead is separate. */
 export function LeadChildJobs(props: {
@@ -80,35 +83,30 @@ export function LeadChildJobs(props: {
     }
   )
   // The live re-read runs while this view is the one shown in the app; another view skips its
-  // ticks and reads once when this one is shown again. A hidden or covered window still reads,
-  // every third tick: the lead emits nothing while it waits on a child, so a skipped poll kept a
-  // running child unlisted until the turn ended (adea#4, row 1d of the 2026-11-27 cert).
+  // ticks and reads once when this one is shown again. A hidden or covered window reads on every
+  // tick: the lead emits nothing while it waits on a child, so a skipped poll kept a running child
+  // unlisted until the turn ended (adea#4, row 1d of the 2026-11-27 cert), and reading only every
+  // third tick there kept it `dispatched` for 14 s, then 30 s between reads (re-run of row 2).
   const active = useViewActive()
   const shown = () => active() && document.visibilityState !== 'hidden'
-  let hiddenTicks = 0
   const tick = () => {
-    if (!active()) return
-    if (document.visibilityState === 'hidden') {
-      hiddenTicks += 1
-      if (hiddenTicks < LEAD_CHILD_JOBS_HIDDEN_TICKS) return
-    }
-    hiddenTicks = 0
-    void refresh()
+    if (active()) void refresh()
   }
   // Shown again: read at once.
   const readIfShown = () => {
-    if (shown()) {
-      hiddenTicks = 0
-      void refresh()
-    }
+    if (shown()) void refresh()
   }
   // The jobs are followed while the lead is live, and after it ends while any listed child has not:
   // the lead's own end stopped the reads, so a child still running then was shown `running` after
   // it completed, and one read only as dispatched stayed so (row 2 of the 2026-11-27 Mac cert).
-  const following = () => props.live || leadChildrenUnsettled(read())
+  // A memo, so only a change of the answer restarts the poll: `live` is worked out from the lead's
+  // view, which updates every few seconds while the lead runs, and every child read lands in the
+  // shared reads. Each update re-ran the poll's effect and restarted its 5 s timer, which so never
+  // fired; the jobs were read only when the lead's progress moved (14 s, then every ~30 s, in the
+  // re-run of row 2).
+  const following = createMemo(() => props.live || leadChildrenUnsettled(read()))
   createEffect(following, (live) => {
     if (!live) return
-    hiddenTicks = 0
     const timer = setInterval(tick, LEAD_CHILD_JOBS_POLL_MS)
     document.addEventListener('visibilitychange', readIfShown)
     return () => {

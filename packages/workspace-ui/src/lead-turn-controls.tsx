@@ -81,6 +81,15 @@ export function LeadTurnControls(props: {
    */
   sent?: boolean
   onTimelineChange: () => void
+  /**
+   * Reports the message of the turn shown here, and whether that turn was refused before anything
+   * ran because this computer's agent host did not answer it. The transcript then shows the message
+   * "Not sent", and `retry` prepares the turn again, as Try again does (row 10 of the 2026-11-27
+   * Mac cert: a second send refused in 2 ms still read as sent).
+   */
+  onSendRefused?: (
+    send: Readonly<{ messageId: string; refused: boolean; retry: () => void }>
+  ) => void
 }) {
   const [view, setView] = createSignal<LeadTurnView>({
     turn: null,
@@ -187,6 +196,22 @@ export function LeadTurnControls(props: {
       view().hostUnreachable
     )
   )
+  // The shown turn's message, and whether this computer's host refused its turn before it ran.
+  const sendRefusal = createMemo(() => {
+    const turn = view().turn
+    if (!turn?.messageId) return null
+    const refused = Boolean(view().hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
+    return `${refused ? 'refused' : 'ok'}\u0000${turn.messageId}`
+  })
+  createEffect(sendRefusal, (key) => {
+    if (!key) return
+    const [state, messageId] = key.split('\u0000') as [string, string]
+    props.onSendRefused?.({
+      messageId,
+      refused: state === 'refused',
+      retry: () => void controller.prepare(),
+    })
+  })
   // The picker reads this computer as offline as soon as its host did not answer a turn, instead
   // of at its next presence read; a retry that gets an answer reads it again, back online.
   createEffect(

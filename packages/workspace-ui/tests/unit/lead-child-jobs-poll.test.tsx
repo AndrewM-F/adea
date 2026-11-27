@@ -5,8 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
-const { LeadChildJobs, leadChildJobsObserved, LEAD_CHILD_JOBS_HIDDEN_TICKS } =
-  await import('../../src/lead-child-jobs')
+const { LeadChildJobs, leadChildJobsObserved } = await import('../../src/lead-child-jobs')
 const { ViewActiveProvider } = await import('../../src/view-active')
 type LeadChildJobsPort = import('../../src/lead-child-jobs-state').LeadChildJobsPort
 type RuntimeEvent = import('@adea-ai/types/dev-runtime-wire').RuntimeEvent
@@ -66,10 +65,11 @@ test('a live child job list re-reads only while its view is shown', async () => 
   expect(reads).toBe(3)
 })
 
-test('a live child job list in a hidden window still re-reads, every third tick', async () => {
+test('a live child job list in a hidden window still re-reads, on every tick', async () => {
   // The 2026-11-27 Mac cert (#4, row 1d): with the window hidden or covered, the poll skipped every
   // tick, and the lead emits nothing while it waits on a child, so a child that ran for two minutes
-  // was never listed as running.
+  // was never listed as running. Reading every third tick there instead (re-run of row 2) still
+  // listed it `running` 14 s late.
   let reads = 0
   const client = {
     cancelLeadTurnChild: async () => ({}),
@@ -97,14 +97,11 @@ test('a live child job list in a hidden window still re-reads, every third tick'
     )
     await settle()
     expect(reads).toBe(1)
-    for (let tick = 1; tick < LEAD_CHILD_JOBS_HIDDEN_TICKS; tick += 1) {
+    for (let tick = 1; tick <= 3; tick += 1) {
       for (const poll of intervals) poll()
       await settle()
+      expect(reads).toBe(1 + tick)
     }
-    expect(reads).toBe(1)
-    for (const poll of intervals) poll()
-    await settle()
-    expect(reads).toBe(2)
   } finally {
     globalThis.setInterval = realSetInterval
     delete (document as { visibilityState?: unknown }).visibilityState

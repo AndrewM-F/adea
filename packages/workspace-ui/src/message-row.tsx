@@ -245,6 +245,12 @@ export function MessageRow(props: {
   pending?: boolean
   retry?: () => void
   /**
+   * The message is in the conversation, but what it asked for never ran: its lead turn was refused
+   * before anything started. It reads "Not sent", like a send that failed; `retry`, when given,
+   * tries it again.
+   */
+  notSent?: boolean
+  /**
    * The transcript's remembered row sizes. A row reserves the size it last had
    * instead of the primitive's estimate, so a rebuilt transcript lays out as it
    * did when its reading position was saved.
@@ -257,6 +263,7 @@ export function MessageRow(props: {
   voice?: VoiceClient
 }) {
   const own = () => props.message.sender.kind === 'user'
+  const failed = () => Boolean(props.retry) || props.notSent === true
   const label = () => senderLabel(props.message, props.agents)
   const senderAgent = () => {
     const agentId = props.message.sender.kind === 'agent' ? props.message.sender.agentId : undefined
@@ -369,8 +376,8 @@ export function MessageRow(props: {
           }
         >
           <Bubble
-            state={props.pending ? 'pending' : props.retry ? 'failed' : 'sent'}
-            status={props.pending ? 'Sending…' : props.retry ? 'Not sent' : undefined}
+            state={props.pending ? 'pending' : failed() ? 'failed' : 'sent'}
+            status={props.pending ? 'Sending…' : failed() ? 'Not sent' : undefined}
             statusAction={retryButton()}
           >
             {body()}

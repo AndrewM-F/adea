@@ -1,4 +1,4 @@
-import { createEffect, createSignal, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 import {
   leadChildCancelMessage,
   type LeadChildJobsPort,
@@ -71,20 +71,23 @@ export function useLeadChildren(input: {
   // A lead that just ended is read once more: its last child may have ended after the last poll.
   // A child that has not ended keeps the reads going after its lead ends or is stopped, until every
   // listed child has ended (row 2 of the 2026-11-27 Mac cert).
-  let polled = false
-  createEffect(
-    () => (input.live() || leadChildrenUnsettled(read())) && Boolean(input.intentId()),
-    (polling) => {
-      if (!polling) {
-        if (polled) void refresh()
-        polled = false
-        return
-      }
-      polled = true
-      const timer = setInterval(() => void refresh(), 5_000)
-      return () => clearInterval(timer)
-    }
+  // A memo, so only a change of the answer restarts the 5 s timer: the lead's state is re-read and
+  // every child read lands in the shared reads more often than every 5 s, and each re-ran the
+  // effect and restarted the timer before it fired (re-run of row 2 of the 2026-11-27 Mac cert).
+  const polling = createMemo(
+    () => (input.live() || leadChildrenUnsettled(read())) && Boolean(input.intentId())
   )
+  let polled = false
+  createEffect(polling, (following) => {
+    if (!following) {
+      if (polled) void refresh()
+      polled = false
+      return
+    }
+    polled = true
+    const timer = setInterval(() => void refresh(), 5_000)
+    return () => clearInterval(timer)
+  })
   const cancel = async (delegationId: string, role: string) => {
     const workspaceId = input.workspaceId()
     const intentId = input.intentId()
