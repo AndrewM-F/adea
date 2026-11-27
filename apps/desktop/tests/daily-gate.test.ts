@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { planDailyReleaseMatrix } from '@adea-ai/app-framework-release-tools'
 import releaseConfig from '../release-config.json'
-import { PENDING, SIGNING_PENDING, dailyGate, downloadsMarkdown } from '../scripts/daily-gate.mjs'
+import {
+  NOT_BUILT,
+  PENDING,
+  SIGNING_PENDING,
+  dailyGate,
+  downloadsMarkdown,
+} from '../scripts/daily-gate.mjs'
 
 const tag = 'v1.2.3'
 const plan = planDailyReleaseMatrix(releaseConfig, tag)
@@ -130,5 +136,86 @@ describe('Daily gate (adea#290)', () => {
     expect(page).toContain('Unsigned in this release:')
     // House style for adea.dev text: no em dashes.
     expect(page).not.toContain('—')
+  })
+
+  test('reports raw and trusted status per platform separately, without changing the decision', () => {
+    const gate = dailyGate(releaseConfig, tag, release(), evidence())
+    expect(gate.advance).toBeTrue()
+    const byPlatform = Object.fromEntries(
+      gate.platforms.map((p: { platform: string }) => [p.platform, p])
+    )
+    expect(Object.keys(byPlatform).toSorted()).toEqual([
+      'linux-arm64',
+      'linux-x64',
+      'macos-arm64',
+      'macos-x64',
+      'windows-x64',
+    ])
+    // Published but unsigned: raw, never trusted.
+    expect(byPlatform['macos-arm64']).toMatchObject({
+      raw: 'published',
+      trusted: 'unsigned',
+      trustPending: SIGNING_PENDING['macos-arm64'],
+      qualified: null,
+    })
+    // No Windows files on the tag (a skipped or failed Windows job) is not evidence of anything.
+    expect(byPlatform['windows-x64'].raw).toBe('missing')
+    expect(byPlatform['windows-x64'].trusted).toBe('unsigned')
+    expect(byPlatform['linux-x64']).toMatchObject({
+      raw: 'partial',
+      trusted: 'not-applicable',
+      qualified: true,
+    })
+    expect(
+      byPlatform['linux-x64'].formats.filter((f: { raw: string }) => f.raw === 'pending')
+    ).toEqual([
+      { check: 'deb-linux-x64', raw: 'pending' },
+      { check: 'appimage-linux-x64', raw: 'pending' },
+    ])
+    for (const platform of Object.keys(NOT_BUILT))
+      expect(byPlatform[platform]).toMatchObject({ raw: 'not-built', reason: NOT_BUILT[platform] })
+  })
+
+  test('a signing record counts as trusted only for its own tag', () => {
+    const signedFor = (signingTag: string) =>
+      dailyGate(
+        releaseConfig,
+        tag,
+        release(),
+        evidence({ 'signing-macos-arm64.json': { tag: signingTag, signed: true } })
+      ).platforms.find((p: { platform: string }) => p.platform === 'macos-arm64').trusted
+    expect(signedFor(tag)).toBe('signed')
+    expect(signedFor('v1.2.2')).toBe('unsigned')
+  })
+
+  test('the release page names the platforms no lane builds yet', () => {
+    const page = downloadsMarkdown(
+      dailyGate(releaseConfig, tag, release(), evidence()),
+      'https://adea.dev/releases/adea/'
+    )
+    expect(page).toContain('Not built yet:')
+    expect(page).toContain('- macos-x64: ')
+    expect(page).toContain('- linux-arm64: ')
+  })
+
+  test('a published but pending Windows build is listed as unsigned, not trusted or missing', () => {
+    const windows = plan.checks
+      .filter((check) => check.platform === 'windows-x64')
+      .flatMap((check) => check.assets)
+    const withWindows = {
+      ...release(),
+      assets: [
+        ...release().assets,
+        ...[...windows, 'daily-windows-x64.json', 'stable-windows-x64.json'].map(asset),
+      ],
+    }
+    const gate = dailyGate(releaseConfig, tag, withWindows, evidence())
+    expect(gate.advance).toBeTrue()
+    const win = gate.platforms.find((p: { platform: string }) => p.platform === 'windows-x64')
+    expect(win).toMatchObject({ raw: 'published', trusted: 'unsigned' })
+    const page = downloadsMarkdown(gate, 'https://adea.dev/releases/adea/')
+    expect(page).toContain(`[Windows x64 installer]`)
+    expect(page).toContain('- windows-x64: waiting on')
+    expect(page).not.toContain('- installer-windows-x64:')
   })
 })
