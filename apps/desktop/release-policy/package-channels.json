@@ -1,0 +1,94 @@
+{
+  "schema": "framework/package-channels/v1",
+  "appId": "dev.adea.desktop",
+  "name": "Adea",
+  "description": "Desktop workspace for local coding agents",
+  "homepage": "https://adea.dev/",
+  "license": "Apache-2.0",
+  "releaseBase": "https://adea.dev/releases/adea/",
+  "downloads": [
+    {
+      "platform": "macos-arm64",
+      "label": "macOS (Apple Silicon)",
+      "artifact": "Adea-{tag}-macos-arm64.dmg"
+    },
+    {
+      "platform": "windows-x64",
+      "label": "Windows x64",
+      "artifact": "Adea-{tag}-windows-x64-Setup.zip"
+    },
+    {
+      "platform": "linux-x64",
+      "label": "Linux x64 (.deb)",
+      "artifact": "Adea-{tag}-linux-x64.deb"
+    },
+    {
+      "platform": "linux-x64",
+      "label": "Linux x64 (AppImage)",
+      "artifact": "Adea-{tag}-linux-x64.AppImage"
+    }
+  ],
+  "channels": {
+    "homebrew": {
+      "tap": "adea-ai/homebrew-tap",
+      "token": "adea",
+      "bundle": "Adea.app",
+      "artifact": "Adea-{tag}-macos-arm64.dmg"
+    },
+    "winget": {
+      "identifier": "Adea.Adea",
+      "publisher": "Adea",
+      "artifact": "Adea-{tag}-windows-x64-Setup.zip",
+      "nestedInstaller": "Adea-Setup.exe",
+      "silent": "--silent",
+      "silentWithProgress": "--silent"
+    },
+    "apt": {
+      "packageName": "adea",
+      "artifact": "Adea-{tag}-linux-x64.deb",
+      "repository": "https://adea.dev/releases/apt/adea/",
+      "suite": "stable",
+      "component": "main",
+      "keyUrl": "https://adea.dev/releases/apt/adea/adea.gpg"
+    },
+    "pacman": {
+      "packageName": "adea-bin",
+      "repository": "adea",
+      "base": "https://adea.dev/releases/arch/adea/",
+      "keyUrl": "https://adea.dev/releases/arch/adea/x86_64/adea.gpg"
+    },
+    "rpm": {
+      "packageName": "adea",
+      "artifact": "Adea-{tag}-linux-x64.tar.zst",
+      "repoId": "adea",
+      "repository": "https://adea.dev/releases/rpm/adea/",
+      "keyUrl": "https://adea.dev/releases/rpm/adea/adea.gpg",
+      "bundleRoot": "Adea",
+      "launcher": "bin/launcher",
+      "executable": "adea",
+      "requires": ["gtk3", "nss"],
+      "formatEnvironment": "ADEA_LINUX_PACKAGE_FORMAT"
+    },
+    "flatpak": {
+      "applicationId": "dev.adea.desktop",
+      "artifact": "Adea-{tag}-linux-x64.tar.zst",
+      "runtime": "org.freedesktop.Platform",
+      "runtimeVersion": "24.08",
+      "sdk": "org.freedesktop.Sdk",
+      "bundleRoot": "Adea",
+      "launcher": "bin/launcher",
+      "command": "adea",
+      "formatEnvironment": "ADEA_LINUX_PACKAGE_FORMAT",
+      "remote": {
+        "name": "adea",
+        "url": "https://adea.dev/releases/flatpak/adea.flatpakrepo"
+      },
+      "permissions": {
+        "network": true,
+        "sockets": ["wayland", "pulseaudio"],
+        "devices": ["dri"],
+        "sessionTalkNames": []
+      }
+    }
+  }
+}

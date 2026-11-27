@@ -1,0 +1,163 @@
+{
+  "schema": "adea-channel-rollout/v1",
+  "feed": "https://adea.dev/releases/adea/",
+  "channels": [
+    {
+      "id": "homebrew",
+      "name": "Homebrew",
+      "platform": "macos-arm64",
+      "track": "stable",
+      "state": "staged",
+      "asset": "Adea-{tag}-macos-arm64.dmg",
+      "generator": "prepare-stable-catalog",
+      "repository": "https://gitlab.com/adea-ai/homebrew-tap.git",
+      "keyFingerprint": null,
+      "setup": ["brew tap adea-ai/tap https://gitlab.com/adea-ai/homebrew-tap.git"],
+      "install": "brew install --cask adea-ai/tap/adea",
+      "upgrade": "brew upgrade --cask adea-ai/tap/adea",
+      "uninstall": "brew uninstall --cask adea-ai/tap/adea",
+      "updates": "manager",
+      "waitingOn": [
+        "Developer ID signed and notarized DMG",
+        "native Homebrew install and upgrade receipt",
+        "Adea-controlled tap repository and push token"
+      ]
+    },
+    {
+      "id": "winget",
+      "name": "WinGet",
+      "platform": "windows-x64",
+      "track": "stable",
+      "state": "staged",
+      "asset": "Adea-{tag}-windows-x64-Setup.zip",
+      "generator": "prepare-stable-catalog",
+      "repository": "https://github.com/microsoft/winget-pkgs",
+      "keyFingerprint": null,
+      "setup": [],
+      "install": "winget install --exact --id Adea.Adea",
+      "upgrade": "winget upgrade --exact --id Adea.Adea",
+      "uninstall": "winget uninstall --exact --id Adea.Adea",
+      "updates": "manager",
+      "waitingOn": [
+        "Authenticode signed Windows x64 installer",
+        "native Windows 10 and 11 silent install, upgrade and uninstall receipt",
+        "winget-pkgs submission account and publisher review"
+      ]
+    },
+    {
+      "id": "apt",
+      "name": "APT",
+      "platform": "linux-x64",
+      "track": "stable",
+      "state": "staged",
+      "asset": "Adea-{tag}-linux-x64.deb",
+      "generator": "stage-apt-repository",
+      "repository": "https://adea.dev/releases/apt/adea/",
+      "keyFingerprint": null,
+      "setup": [
+        "sudo install -d -m 0755 /etc/apt/keyrings",
+        "curl -fsSL https://adea.dev/releases/apt/adea/adea.gpg | sudo tee /etc/apt/keyrings/adea.gpg >/dev/null",
+        "gpg --show-keys --with-colons /etc/apt/keyrings/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:'",
+        "echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/adea.gpg] https://adea.dev/releases/apt/adea stable main' | sudo tee /etc/apt/sources.list.d/adea.list >/dev/null",
+        "sudo apt update"
+      ],
+      "install": "sudo apt install adea",
+      "upgrade": "sudo apt update && sudo apt install --only-upgrade adea",
+      "uninstall": "sudo apt remove adea",
+      "updates": "manager",
+      "waitingOn": [
+        "Linux x64 .deb in the release (adea#290)",
+        "APT repository signing key (GPG) in the release context",
+        "apt/ key family served from the release feed Worker",
+        "Ubuntu and Debian install, upgrade and removal receipt"
+      ]
+    },
+    {
+      "id": "pacman",
+      "name": "Pacman",
+      "platform": "linux-x64",
+      "track": "daily",
+      "state": "staged",
+      "asset": "Adea-{tag}-linux-x64.tar.zst",
+      "generator": "pacman-repo",
+      "repository": "https://adea.dev/releases/arch/adea/",
+      "keyFingerprint": null,
+      "setup": [
+        "curl -fsSL https://adea.dev/releases/arch/adea/x86_64/adea.gpg -o /tmp/adea.gpg",
+        "gpg --show-keys --with-fingerprint --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:'",
+        "sudo pacman-key --add /tmp/adea.gpg && sudo pacman-key --lsign-key {fingerprint}",
+        "printf '\\n[adea]\\nSigLevel = Required TrustedOnly\\nServer = https://adea.dev/releases/arch/adea/$arch\\n' | sudo tee -a /etc/pacman.conf >/dev/null"
+      ],
+      "install": "sudo pacman -Sy adea-bin",
+      "upgrade": "sudo pacman -Syu",
+      "uninstall": "sudo pacman -R adea-bin",
+      "updates": "manager",
+      "waitingOn": [
+        "packaging key fingerprint pinned as archPackage.repository.keyFingerprint in release-config.json",
+        "Omarchy install and upgrade receipt from the signed repository"
+      ]
+    },
+    {
+      "id": "aur",
+      "name": "AUR",
+      "platform": "linux-x64",
+      "track": "daily",
+      "state": "staged",
+      "asset": "Adea-{tag}-linux-x64.tar.zst",
+      "generator": "publish-arch",
+      "repository": "https://aur.archlinux.org/adea-bin.git",
+      "keyFingerprint": null,
+      "setup": [],
+      "install": "yay -S adea-bin",
+      "upgrade": "yay -Syu adea-bin",
+      "uninstall": "sudo pacman -R adea-bin",
+      "updates": "manager",
+      "waitingOn": ["AUR account and AUR_SSH_PRIVATE_KEY_B64 in the release context"]
+    },
+    {
+      "id": "rpm",
+      "name": "DNF",
+      "platform": "linux-x64",
+      "track": "stable",
+      "state": "deferred",
+      "asset": "Adea-{tag}-linux-x64.tar.zst",
+      "generator": "none",
+      "repository": "https://adea.dev/releases/rpm/adea/",
+      "keyFingerprint": null,
+      "setup": [
+        "curl -fsSL https://adea.dev/releases/rpm/adea/adea.gpg -o /tmp/adea.gpg && gpg --show-keys --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:' && sudo rpm --import /tmp/adea.gpg",
+        "sudo curl -fsSLo /etc/yum.repos.d/adea.repo https://adea.dev/releases/rpm/adea/adea.repo"
+      ],
+      "install": "sudo dnf install adea",
+      "upgrade": "sudo dnf upgrade adea",
+      "uninstall": "sudo dnf remove adea",
+      "updates": "manager",
+      "waitingOn": [
+        "x86_64 RPM builder from the same payload (app-framework#12)",
+        "RPM repository signing key",
+        "Fedora install, upgrade and removal receipt"
+      ]
+    },
+    {
+      "id": "flatpak",
+      "name": "Flatpak",
+      "platform": "linux-x64",
+      "track": "stable",
+      "state": "deferred",
+      "asset": "Adea-{tag}-linux-x64.tar.zst",
+      "generator": "none",
+      "repository": "https://flathub.org/apps/dev.adea.desktop",
+      "keyFingerprint": null,
+      "setup": [],
+      "install": "flatpak install flathub dev.adea.desktop",
+      "upgrade": "flatpak update dev.adea.desktop",
+      "uninstall": "flatpak uninstall dev.adea.desktop",
+      "updates": "manager",
+      "waitingOn": [
+        "proof that local projects, terminals and host agent CLIs work in the sandbox (linux-channel-proof flatpak)",
+        "Flathub submission and verified app id"
+      ]
+    }
+  ],
+  "policy": "package-channels.json"
+}
