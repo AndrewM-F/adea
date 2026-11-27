@@ -581,6 +581,11 @@ jobs:
       image: windows-server-2022-gui:current
       shell: bash.exe
     resource_class: windows.medium
+    # Names this job's cloud executor to the Windows installer build, which runs only on a
+    # disposable host (scripts/build-windows-electrobun-extractor.mjs). Keep it equal to
+    # resource_class; a self-hosted adea-ai/* class is refused there.
+    environment:
+      ADEA_CI_RESOURCE_CLASS: windows.medium
     steps:
       - checkout
       - run:

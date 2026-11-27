@@ -14,7 +14,7 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
@@ -198,6 +198,38 @@ function ensurePinnedUpstream(sourceRoot, runCommand = run) {
   }
 }
 
+// CircleCI cloud Windows resource classes. A self-hosted runner class is `<namespace>/<name>`
+// (adea-ai/windows is a long-lived machine), so it never matches.
+export const CIRCLECI_CLOUD_WINDOWS_CLASSES = [
+  'windows.medium',
+  'windows.large',
+  'windows.xlarge',
+  'windows.2xlarge',
+]
+
+/**
+ * The run-owned scratch root when this is a disposable CI host, else undefined.
+ * GitHub Actions: its run identity and RUNNER_TEMP. CircleCI: a cloud executor only, named by the
+ * job's ADEA_CI_RESOURCE_CLASS (set in .circleci/config.yml beside resource_class), with its build
+ * number and the job-owned RUNNER_TEMP that scripts/desktop-release.sh creates.
+ */
+export function disposableRunnerTemp(env) {
+  const runnerTemp = env.RUNNER_TEMP
+  if (!runnerTemp) return undefined
+  if (env.GITHUB_ACTIONS === 'true')
+    return env.GITHUB_RUN_ID && env.GITHUB_RUN_ATTEMPT ? runnerTemp : undefined
+  if (
+    env.CIRCLECI === 'true' &&
+    /^[1-9]\d{0,19}$/.test(env.CIRCLE_BUILD_NUM ?? '') &&
+    CIRCLECI_CLOUD_WINDOWS_CLASSES.includes(env.ADEA_CI_RESOURCE_CLASS ?? '') &&
+    isAbsolute(runnerTemp) &&
+    existsSync(runnerTemp) &&
+    statSync(runnerTemp).isDirectory()
+  )
+    return runnerTemp
+  return undefined
+}
+
 export async function buildPatchedWindowsInstaller({
   repositoryRoot = resolve(import.meta.dirname, '..'),
   env = process.env,
@@ -213,15 +245,10 @@ export async function buildPatchedWindowsInstaller({
   if (platform !== 'win32' || arch !== 'x64') {
     throw new Error('The patched Electrobun installer build requires a native Windows x64 runner')
   }
-  const runnerTemp = env.RUNNER_TEMP
-  if (
-    env.GITHUB_ACTIONS !== 'true' ||
-    !runnerTemp ||
-    !env.GITHUB_RUN_ID ||
-    !env.GITHUB_RUN_ATTEMPT
-  ) {
+  const runnerTemp = disposableRunnerTemp(env)
+  if (!runnerTemp) {
     throw new Error(
-      'The patched Electrobun installer build requires a disposable GitHub Actions runner'
+      'The patched Electrobun installer build requires a disposable GitHub Actions runner or CircleCI cloud executor'
     )
   }
 
