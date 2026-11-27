@@ -10,7 +10,9 @@
 //   and a headless server normally does not.
 // - `file`: one owner-only file per secret under `<data dir>/secrets`, for hosts with no
 //   credential store. The directory must be 0700 and each file 0600, owned by this user and not a
-//   symlink; anything else is refused rather than read or repaired.
+//   symlink; anything else is refused rather than read or repaired. Windows has no mode bits, so
+//   there the directory gets an owner-only access list when it is made, and the directory and each
+//   file must grant nobody but this user, SYSTEM and Administrators (windows-owner-acl.ts).
 //
 // When the chosen store cannot answer, the command stops and names the other choice.
 import { createHash } from 'node:crypto'
@@ -29,6 +31,7 @@ import { join } from 'node:path'
 
 import { createSystemVaultKeyStore, type VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
+import { OwnerOnlyAclError, windowsOwnerAcl, type WindowsOwnerAcl } from '../windows-owner-acl'
 
 const CLI_SECRET_STORES = ['keychain', 'file'] as const
 export type CliSecretStoreKind = (typeof CLI_SECRET_STORES)[number]
@@ -58,52 +61,77 @@ function ownerUid(): number | undefined {
   return typeof process.getuid === 'function' ? process.getuid() : undefined
 }
 
-/** Refuses a path that is a symlink, another user's, or open to group or others. */
-function assertOwnerOnly(
-  path: string,
-  kind: 'directory' | 'file',
-  mode: number,
-  stat: Stats = lstatSync(path)
-): void {
-  const shapeOk = kind === 'directory' ? stat.isDirectory() : stat.isFile()
-  const uid = ownerUid()
-  if (
-    !shapeOk ||
-    stat.isSymbolicLink() ||
-    (uid !== undefined && stat.uid !== uid) ||
-    // Windows reports no POSIX bits worth checking; its per-user profile ACL is the boundary.
-    (process.platform !== 'win32' && (stat.mode & 0o777) !== mode)
-  ) {
-    throw new CliSecretStoreError(
-      'unsafe_permissions',
-      `${path} must be a ${kind} owned by this user with mode ${mode.toString(8)}; fix it or remove it`
-    )
+/** How the file store checks who else can reach its files: POSIX modes, or Windows access lists. */
+export type FileSecretStoreOptions = Readonly<{
+  platform?: NodeJS.Platform
+  /** The Windows access-list checker; the process-wide one unless a test passes its own. */
+  acl?: WindowsOwnerAcl
+}>
+
+function unsafe(path: string, kind: 'directory' | 'file', mode: number, windows: boolean): never {
+  throw new CliSecretStoreError(
+    'unsafe_permissions',
+    windows
+      ? `${path} must be a ${kind} only this user can open (no grant to other users); fix it or remove it`
+      : `${path} must be a ${kind} owned by this user with mode ${mode.toString(8)}; fix it or remove it`
+  )
+}
+
+/** An access-list refusal, as the store's own error. */
+function aclChecked(check: () => void): void {
+  try {
+    check()
+  } catch (error) {
+    if (error instanceof OwnerOnlyAclError)
+      throw new CliSecretStoreError('unsafe_permissions', error.message)
+    throw error
   }
 }
 
-/** `O_NOFOLLOW` where the platform has it (not Windows, whose profile ACL is the boundary). */
+/** `O_NOFOLLOW` where the platform has it (not Windows, which checks the path, then the file). */
 const NO_FOLLOW: number = constants.O_NOFOLLOW ?? 0
 const NON_BLOCK: number = process.platform === 'win32' ? 0 : (constants.O_NONBLOCK ?? 0)
-
-function unsafeFile(path: string): never {
-  throw new CliSecretStoreError(
-    'unsafe_permissions',
-    `${path} must be a file owned by this user with mode 600; fix it or remove it`
-  )
-}
 
 /**
  * The owner-only file store. Each secret is one file named by a digest of its slot, holding the
  * value in base64, written atomically (temp file, fsync, rename) with mode 0600.
  */
-export function createFileSecretStore(directory: string): VaultKeyStore {
+export function createFileSecretStore(
+  directory: string,
+  options: FileSecretStoreOptions = {}
+): VaultKeyStore {
+  const windows = (options.platform ?? process.platform) === 'win32'
+  const acl = () => options.acl ?? windowsOwnerAcl()
+
+  /** Refuses a path that is a symlink, another user's, or open to group or others. */
+  const assertOwnerOnly = (
+    path: string,
+    kind: 'directory' | 'file',
+    mode: number,
+    stat: Stats = lstatSync(path)
+  ): void => {
+    const shapeOk = kind === 'directory' ? stat.isDirectory() : stat.isFile()
+    const uid = ownerUid()
+    if (
+      !shapeOk ||
+      stat.isSymbolicLink() ||
+      (uid !== undefined && stat.uid !== uid) ||
+      (!windows && (stat.mode & 0o777) !== mode)
+    )
+      unsafe(path, kind, mode, windows)
+    // Windows reports no POSIX bits worth checking; the access list is the boundary there.
+    if (windows) aclChecked(() => acl().assert(path, kind))
+  }
+
   const slotPath = (service: string, account: string) =>
     join(
       directory,
       `${createHash('sha256').update(`${service}\u0000${account}`).digest('hex')}.secret`
     )
   const ensureDirectory = () => {
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const created = mkdirSync(directory, { recursive: true, mode: 0o700 }) !== undefined
+    // A folder this store makes is owner-only from the start; one that exists is only checked.
+    if (created && windows) aclChecked(() => acl().restrict(directory, 'directory'))
     assertOwnerOnly(directory, 'directory', 0o700)
   }
   return {
@@ -116,21 +144,30 @@ export function createFileSecretStore(directory: string): VaultKeyStore {
       assertOwnerOnly(directory, 'directory', 0o700)
       const path = slotPath(service, account)
       // The file is opened without following a link and checked through the open descriptor,
-      // so a link swapped in after a check is never read.
+      // so a link swapped in after a check is never read. Without O_NOFOLLOW (Windows) the path
+      // is checked first, and the opened file must be the very file that was checked.
       let fd: number
+      let checked: Stats | undefined
       try {
-        if (NO_FOLLOW === 0) assertOwnerOnly(path, 'file', 0o600)
+        if (NO_FOLLOW === 0) {
+          checked = lstatSync(path)
+          assertOwnerOnly(path, 'file', 0o600, checked)
+        }
         // Non-blocking, so a FIFO planted in place of the file cannot hang the read.
         fd = openSync(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK)
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         if (code === 'ENOENT') return undefined
-        if (code === 'ELOOP' || code === 'EMLINK') unsafeFile(path)
+        if (code === 'ELOOP' || code === 'EMLINK') unsafe(path, 'file', 0o600, windows)
         throw error
       }
       let encoded: string
       try {
-        assertOwnerOnly(path, 'file', 0o600, fstatSync(fd))
+        const opened = fstatSync(fd)
+        if (checked) {
+          if (!opened.isFile() || opened.dev !== checked.dev || opened.ino !== checked.ino)
+            unsafe(path, 'file', 0o600, windows)
+        } else assertOwnerOnly(path, 'file', 0o600, opened)
         encoded = readFileSync(fd, 'utf8').trim()
       } finally {
         closeSync(fd)

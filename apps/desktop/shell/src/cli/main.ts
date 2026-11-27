@@ -291,6 +291,13 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   const dataDir = cliDataDir(io.environment)
   const config = readCliConfig(dataDir)
   try {
+    // Windows has no mode bits: a data directory made outside the user profile would inherit
+    // grants to every user. One this CLI makes gets an owner-only access list, and one that
+    // exists already must have one, or every command stops here and says how to fix it.
+    if (process.platform === 'win32') {
+      const { windowsOwnerAcl } = await import('../windows-owner-acl')
+      windowsOwnerAcl().ensureDirectory(dataDir)
+    }
     const { CliSecretStoreError, openCliSecretStore, parseSecretStoreKind } =
       await import('./secret-store')
     secretStoreError = CliSecretStoreError
@@ -452,7 +459,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             io.err(`${root} is not a folder`)
             return 1
           }
-        } else mkdirSync(root, { recursive: true, mode: 0o700 })
+        } else {
+          mkdirSync(root, { recursive: true, mode: 0o700 })
+          // The owner-only folder a new synced folder is on POSIX, on Windows too.
+          if (process.platform === 'win32') {
+            const { windowsOwnerAcl } = await import('../windows-owner-acl')
+            windowsOwnerAcl().restrict(root, 'directory')
+          }
+        }
         writeCliConfig(dataDir, { ...current, syncFolder: root })
         io.out(
           `This machine will keep ${root} in encrypted sync. A running adea serve picks it up on its next check.`

@@ -56,6 +56,14 @@ digest. The CLI never edits or forks it.
 `~/Library/Application Support/Adea CLI` on macOS and `%LOCALAPPDATA%\Adea CLI` on Windows. It is
 separate from the desktop app's data directory.
 
+Windows has no mode bits, so there the access list is the boundary. A data directory the CLI
+creates gets an owner-only list (inheritance off, full control for the current user, SYSTEM and
+Administrators, inherited by everything inside it). A data directory that already exists must grant
+nobody else anything: one that does (for example a folder under `C:\` that inherits
+`BUILTIN\Users` read or `Authenticated Users` modify) stops every command with the `icacls`
+command that makes it owner-only. The list is read as SDDL through `icacls /save`, so the check
+does not depend on the display language.
+
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
 Releases publish the artifact and the install scripts install it; see "Release and install"
@@ -113,7 +121,10 @@ own.
   file mode 0600, owned by the current user and not a symlink. Anything else is refused, never read
   and never repaired. A secret file is opened without following a link (`O_NOFOLLOW`, and
   non-blocking so a FIFO cannot hang it) and its owner and mode are checked on the open descriptor,
-  so a link swapped in after a check is never read. This protects against other local users, not against root or anyone who can
+  so a link swapped in after a check is never read. On Windows the `secrets` folder gets an
+  owner-only access list when the store creates it, and the folder and every file must grant no
+  other principal than the current user, SYSTEM and Administrators; a link or junction is refused,
+  and the opened file must be the file that was checked. This protects against other local users, not against root or anyone who can
   read the owner's files; use it where no credential store exists.
 
 Every store reuses one slot's last successful read for at most 30 seconds
