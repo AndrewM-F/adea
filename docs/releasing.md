@@ -259,6 +259,50 @@ still use it; older ones are removed.
 `scripts/install.test.ts` drives `install.sh`, desktop and CLI, against a local
 release fixture; neither script has run against a real installer in CI.
 
+## Package-manager channels
+
+Homebrew, WinGet, APT, Pacman, the AUR, DNF and Flatpak are built from the same release
+manifest as the direct downloads (`<tag>/release.json`, and `channels/stable.json` for a Stable
+catalog), never from rebuilt bytes (adea#291). The shared generators live in
+`@adea-ai/app-framework-release-tools` (app-framework#12); Adea keeps only its identities and
+rollout state:
+
+| File                                                | What it holds                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/desktop/release-policy/package-channels.json` | The framework channel policy (`framework/package-channels/v1`): identities, downloads, per-channel fields                                         |
+| `apps/desktop/release-policy/stable-catalog.json`   | Homebrew cask and WinGet identity for `adea-release prepare-stable-catalog`                                                                       |
+| `apps/desktop/release-policy/apt-repository.json`   | Debian package identity for `adea-release stage-apt-repository`                                                                                   |
+| `apps/desktop/release-policy/channel-rollout.json`  | Per channel: state (`live`, `staged`, `deferred`), track, the copyable setup, install, upgrade and uninstall commands, and what it still waits on |
+
+`bun scripts/package-channels.ts check` refuses drift between these files and
+`apps/desktop/release-config.json` (asset names, package names, tracks, the Pacman repository).
+`bun scripts/package-channels.ts stage <tag> <new-dir> --phase published-stable [--receipts <dir>]`
+fetches the manifest and Stable pointer from the feed, downloads each channel's exact asset,
+checks its size and SHA-256 against the manifest, and stages:
+
+- Homebrew and WinGet: `Casks/adea.rb` and the three WinGet manifests, only with a native
+  qualification receipt (`<receipts>/homebrew.json`, `<receipts>/winget.json`, schema
+  `stable-catalog.v1`: signing, fresh install, launch, upgrade, profile kept, manager owns updates).
+- APT: the signed `dists/stable` repository, only with `ADEA_PACKAGING_GPG_KEY_B64` and
+  `ADEA_PACKAGING_KEY_FINGERPRINT` (the Pacman packaging key).
+- Pacman and AUR stay in the release lane (`publish_pacman_repo`, `publish_arch` in
+  `scripts/desktop-release.sh`). DNF and Flatpak are deferred until app-framework#12 ships their
+  builders and their native proofs pass; the AppImage stays the fallback.
+- When the installed release-tools has `adea-release package-channels`, it also writes the
+  framework plan to `<new-dir>/plan/`.
+
+A channel without its input is reported as skipped, not failed, and `<new-dir>/channels.json`
+records every outcome. Staging publishes nothing. `publish-tap <new-dir>` pushes the cask to the
+Adea tap only when the Homebrew channel is `live`, `ADEA_CHANNELS_PUBLISH=1` and
+`HOMEBREW_TAP_TOKEN` is set. WinGet goes to the community catalog by a reviewed pull request
+to microsoft/winget-pkgs, not from CI.
+
+Public catalogs follow Stable; Daily stays opt-in. A package-manager install is updated by that
+manager: the framework updater refuses in-app updates for Linux package installs today, and
+app-framework#12 adds Homebrew and WinGet installs. `bun scripts/package-channels.ts commands`
+prints the copyable commands of the live channels for the download page; until a channel is
+`live` the page offers only the direct downloads.
+
 ## Bundled pins
 
 The desktop app bundles two pinned artifacts. Each pin records a version and the checksums of every
