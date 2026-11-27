@@ -209,3 +209,23 @@ test('an undecided turn says to check it rather than send again', () => {
   expect(value.notice).toEqual({ kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY })
   expect(LEAD_TURN_UNKNOWN_COPY).toBe('Refresh to check. Don’t resend.')
 })
+
+test("an unprepared turn whose host didn't answer says so at once, not preparing or model setup", () => {
+  const blocked = observed({ state: 'blocked', availability: 'available' })
+  // The cert run (row 10): settling, with no refusal, used to read "Preparing" for a minute and
+  // then "Model connection unavailable".
+  for (const settling of [true, false])
+    expect(leadTurnPresentation(blocked, false, null, settling, true)).toEqual({
+      label: 'Not responding',
+      tone: 'warn',
+      notice: { kind: 'host', text: 'This computer’s agent host isn’t responding. Nothing ran.' },
+    })
+  // A turn that was dispatched, or one the host never failed, reads as before.
+  expect(
+    leadTurnPresentation(observed({ state: 'running', dispatchId: 'd' }), false, null, false, true)
+      .label
+  ).toBe('Running')
+  expect(leadTurnPresentation(blocked, false, null, false, false).notice?.text).toBe(
+    'Model connection unavailable'
+  )
+})

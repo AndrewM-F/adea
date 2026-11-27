@@ -1200,3 +1200,56 @@ describe('launch decisions on this machine', () => {
     expect(answer).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
   })
 })
+
+describe("this computer's agent host", () => {
+  test("reads unavailable to the picker while it doesn't answer, and a turn it didn't answer rechecks it", async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    let ready = true
+    let rechecks = 0
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'h.sqlite')),
+      scope: () => ({ identity, pairing }),
+      host: () => ({
+        hostOrigin: 'http://127.0.0.1:3210',
+        pairing,
+        identity,
+        ready: () => ready,
+        recheck: () => {
+          rechecks += 1
+          ready = false
+        },
+      }),
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        // The host took the keyring, then stopped answering (the cert's kill -STOP).
+        if (url.pathname.endsWith('/envelopes')) throw new Error('The operation timed out.')
+        return new Response(null, { status: 200 })
+      }) as unknown as typeof fetch,
+    })
+    expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: true })
+
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+      leadTurn: true,
+    })
+    const refused = await local.invoke('turns', 'prepare', ['turn-1']).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect((refused as { code?: string }).code).toBe('RELAY_UNAVAILABLE')
+    expect(rechecks).toBe(1)
+    expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: false })
+    // Until it answers again the next turn is refused at once, here, and goes nowhere else.
+    expect(
+      await local.invoke('turns', 'prepare', ['turn-1']).catch((error: Error) => error.message)
+    ).toBe('local_agent_unavailable')
+    ready = true
+    expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: true })
+  })
+})

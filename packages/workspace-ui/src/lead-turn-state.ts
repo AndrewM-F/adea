@@ -25,7 +25,7 @@ import {
   leadTurnQueuedCopy,
   leadTurnQueueExpiredCopy,
 } from './lead-turn-presentation'
-import { machineSelection, turnMachineName } from './machine-selection'
+import { LOCAL_MACHINE_ID, machineSelection, turnMachineName } from './machine-selection'
 import { LEAD_PROFILE_NOT_ON_DEVICE_DETAIL } from './workspace-lead-setup'
 
 export type LeadTurnScope = Readonly<{
@@ -45,6 +45,11 @@ export type LeadTurnView = Readonly<{
   lastRefusal: string | null
   /** Until when the turn's prepare waits, queued, for its offline machine; absent when it doesn't. */
   machineQueuedUntil?: string | null
+  /**
+   * This computer's agent host did not answer the turn's prepare, so nothing ran. Kept while the
+   * turn stays unprepared, until a prepare gets an answer.
+   */
+  hostUnreachable?: boolean
 }>
 export type LeadTurnPort = Readonly<{
   latest: (scope: LeadTurnScope) => Promise<{ leadTurn: ApiLeadTurnStatus | null }>
@@ -73,6 +78,7 @@ const empty = (): LeadTurnView => ({
   requiresNewAdmission: false,
   lastRefusal: null,
   machineQueuedUntil: null,
+  hostUnreachable: false,
 })
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
@@ -108,8 +114,30 @@ export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | nul
   if (error.code === LEAD_TURN_MACHINE_AUTHORITY_INVALID) return LEAD_TURN_MACHINE_AUTHORITY_INVALID
   return null
 }
+/** A call this computer's agent host never answered: it timed out, or nothing was listening. */
+const HOST_UNANSWERED: ReadonlySet<string> = new Set([
+  'RELAY_UNAVAILABLE',
+  'RELAY_DEVICE_OFFLINE',
+  'local_agent_unavailable',
+])
+
+/**
+ * Whether a refused step means this computer's agent host did not answer. The desktop bridge
+ * passes the host's refusal as the error's message; a relay client names it as `code`.
+ */
+export function leadTurnHostUnanswered(error: unknown): boolean {
+  if (!isRecord(error)) return false
+  const code =
+    typeof error.code === 'string' ? error.code : error instanceof Error ? error.message : undefined
+  return code !== undefined && HOST_UNANSWERED.has(code)
+}
+
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
 const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+
+/** The turn runs on this computer, whose agent host is the one that did not answer. */
+const onThisComputer = (workspaceId: string) =>
+  machineSelection(workspaceId)?.choice?.machine?.deviceId === LOCAL_MACHINE_ID
 
 /** The chosen machine, by name, for a turn that waits for it. */
 const chosenMachineName = (workspaceId: string) =>
@@ -247,7 +275,10 @@ export function createLeadTurnViewController(options: {
   const carried = (turn: ApiLeadTurnStatus) =>
     refusalOf(turn) ?? (turn.state === 'blocked' && !turn.dispatchId ? view.lastRefusal : null)
   const accept = (turn: ApiLeadTurnStatus) =>
-    update({ turn, funding: null, lastRefusal: refusalOf(turn) })
+    update({ turn, funding: null, lastRefusal: refusalOf(turn), hostUnreachable: false })
+  /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
+  const unreachableStill = (turn: ApiLeadTurnStatus) =>
+    Boolean(view.hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
   /** The machine the turn is bound to, by name, for a refusal that names it. */
   const boundMachine = (workspaceId: string) =>
     turnMachineName(view.turn?.runtimeNodeRefId, machineSelection(workspaceId)?.machines ?? []) ??
@@ -317,7 +348,11 @@ export function createLeadTurnViewController(options: {
         fail()
         return
       }
-      update({ turn: result.leadTurn, lastRefusal: carried(result.leadTurn) })
+      update({
+        turn: result.leadTurn,
+        lastRefusal: carried(result.leadTurn),
+        hostUnreachable: unreachableStill(result.leadTurn),
+      })
       queue(result.machineQueue)
       if (result.leadTurn.dispatchId) {
         const progress = await options.port.progress(scope, turn.intentId, view.cursor)
@@ -375,7 +410,7 @@ export function createLeadTurnViewController(options: {
     )
       return
     const scope = capture()
-    update({ busy: true, funding: null, notice: null })
+    update({ busy: true, funding: null, notice: null, hostUnreachable: false })
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
     let refused = false
     try {
@@ -388,6 +423,13 @@ export function createLeadTurnViewController(options: {
       accept(result.leadTurn)
       queue(result.machineQueue)
     } catch (error) {
+      // This computer's agent host did not answer: nothing ran and nothing went anywhere else. It
+      // says so now, not after the settle wait, and a refresh would only hide why.
+      if (leadTurnHostUnanswered(error) && onThisComputer(scope.workspaceId)) {
+        refused = true
+        if (current(scope)) update({ funding: null, notice: null, hostUnreachable: true })
+        return
+      }
       refused = leadTurnRefusalState(error) !== null
       if (current(scope)) fail(error)
     } finally {

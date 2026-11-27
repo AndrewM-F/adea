@@ -7,6 +7,7 @@ import { createEffect, createSignal } from 'solid-js'
 import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
 import {
   chosenMachine,
+  LOCAL_MACHINE_ID,
   machineSelection,
   type MachineSelection,
   publishMachineSelection,
@@ -15,29 +16,57 @@ import {
 import { createMembershipHintFlight } from './membership-hint-flight'
 import type { SelfRelaySessionService } from './platform'
 
-/** The one machine a local workspace runs on: this one, always the primary and always present. */
-const LOCAL_MACHINE_SELECTION: MachineSelection = {
-  machines: [
-    {
-      runtimeNodeId: 'local',
-      deviceId: 'local',
-      name: 'This computer',
-      primary: true,
-      state: 'online',
-      lastSeenAt: null,
-    },
-  ],
-  choice: {
-    machine: {
-      runtimeNodeId: 'local',
-      deviceId: 'local',
-      name: 'This computer',
-      primary: true,
-      state: 'online',
-      lastSeenAt: null,
-    },
-    reason: 'primary',
-  },
+/**
+ * The one machine a local workspace runs on: this one, always the primary and always present. It
+ * reads online only while its agent host answers; offline, nothing runs anywhere else instead.
+ */
+function localMachineSelection(online: boolean, lastSeenAt: string | null): MachineSelection {
+  const machine = {
+    runtimeNodeId: LOCAL_MACHINE_ID,
+    deviceId: LOCAL_MACHINE_ID,
+    name: 'This computer',
+    primary: true,
+    state: online ? 'online' : 'offline',
+    lastSeenAt: online ? null : lastSeenAt,
+  } as const
+  return { machines: [machine], choice: { machine, reason: 'primary' } }
+}
+
+/** When each local workspace's agent host last answered, for "offline, last seen 2 min ago". */
+const localHostSeenAt = new Map<string, string>()
+
+/**
+ * Reads whether this computer's agent host answers now, as the desktop's own readiness probe last
+ * saw it, and publishes this computer's state for the workspace. A desktop that cannot say leaves
+ * the state as it was. Resolves the state it published, or null when it published nothing.
+ */
+export async function refreshLocalMachine(
+  client: AgentHqApiClient,
+  workspaceId: string
+): Promise<'online' | 'offline' | null> {
+  const port = client.localAgentPort(workspaceId)
+  if (!port) return null
+  const answer = await port
+    .request({
+      method: 'GET',
+      path: `/v1/workspaces/${encodeURIComponent(workspaceId)}/local-machine`,
+    })
+    .catch(() => null)
+  if (!answer?.handled || answer.status !== 200) return null
+  const body = answer.body as { available?: unknown } | null
+  if (typeof body?.available !== 'boolean') return null
+  if (client.localAgentPort(workspaceId) !== port) return null
+  publishLocalMachine(workspaceId, body.available)
+  return body.available ? 'online' : 'offline'
+}
+
+/** Publishes this computer's state for a local workspace. */
+export function publishLocalMachine(workspaceId: string, online: boolean): void {
+  if (online) localHostSeenAt.set(workspaceId, new Date().toISOString())
+  publishMachineSelection(
+    workspaceId,
+    localMachineSelection(online, localHostSeenAt.get(workspaceId) ?? null)
+  )
 }
 
 /** How often presence is read again for the machine picker and the map's machine state. */
@@ -114,6 +143,18 @@ export function createMachineConnection(options: {
       void refetchSealedMessages(workspaceId)
       void refetchModels(workspaceId)
     })
+  })
+
+  // This computer's state follows its agent host on the same presence cadence: the desktop's
+  // readiness probe does the asking, and this only reads what it last saw.
+  createEffect(options.workspaceId, (workspaceId) => {
+    if (!workspaceId || !options.client.hasLocalAgent(workspaceId)) return
+    const timer = setInterval(() => {
+      if (globalThis.document?.visibilityState === 'hidden') return
+      if (options.workspaceId() !== workspaceId) return
+      void refreshLocalMachine(options.client, workspaceId).catch(() => undefined)
+    }, presenceMs)
+    return () => clearInterval(timer)
   })
 
   createEffect(
@@ -237,7 +278,10 @@ export async function connectLocalMachine(
   client.useMachineLeadTurns(workspaceId, drivers.turns)
   client.useMachineLeadEvents(workspaceId, drivers.events)
   client.useMachineModelConnections(workspaceId, drivers.models)
-  publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
+  // Online until the desktop says otherwise, so a desktop that cannot say keeps working as before.
+  if (machineSelection(workspaceId)?.choice?.machine?.deviceId !== LOCAL_MACHINE_ID)
+    publishLocalMachine(workspaceId, true)
   publishSyncedLibrary(workspaceId, null)
+  void refreshLocalMachine(client, workspaceId).catch(() => undefined)
   return true
 }

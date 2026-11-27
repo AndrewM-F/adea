@@ -82,11 +82,24 @@ export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
 /** A turn this computer's spend cap refused before anything ran. */
 const LEAD_TURN_SPEND_CAP_COPY = 'Nothing ran. This computer’s spend limit is reached.'
 
+/** A turn whose prepare this computer's agent host never answered: nothing ran anywhere. */
+export const LEAD_TURN_HOST_UNREACHABLE_COPY =
+  'This computer’s agent host isn’t responding. Nothing ran.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
 export type LeadTurnNotice = Readonly<{
-  kind: 'readiness' | 'publication' | 'model' | 'payer' | 'spend' | 'setup' | 'read' | 'unknown'
+  kind:
+    | 'readiness'
+    | 'publication'
+    | 'model'
+    | 'payer'
+    | 'spend'
+    | 'setup'
+    | 'host'
+    | 'read'
+    | 'unknown'
   text: string
 }>
 
@@ -106,11 +119,21 @@ export function leadTurnPresentation(
   /** The last refused readiness check this view observed, kept until the next check. */
   lastRefusal?: string | null,
   /** A turn saved moments ago that may still be preparing: no refusal yet means not refused. */
-  settling = false
+  settling = false,
+  /** This computer's agent host did not answer the turn's prepare (lead-turn-state). */
+  hostUnreachable = false
 ): LeadTurnPresentation {
   if (!turn) return { label: 'Workspace lead', tone: 'neutral', notice: null }
   const label = labels[turn.state]
   const tone = tones[turn.state]
+  // The host's silence is the newest fact about an unprepared turn: it reads as that at once, never
+  // as preparing or as a model connection problem.
+  if (hostUnreachable && turn.state === 'blocked' && !turn.dispatchId)
+    return {
+      label: 'Not responding',
+      tone: 'warn',
+      notice: { kind: 'host', text: LEAD_TURN_HOST_UNREACHABLE_COPY },
+    }
   const fresh = turn.reasonCode === 'MODEL_NOT_READY'
   const refusal = fresh
     ? turn.readinessReason

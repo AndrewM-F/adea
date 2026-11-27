@@ -94,3 +94,21 @@ test('a turn names the machine that ran it', () => {
   expect(turnMachineName(`rnr_${'9'.repeat(26)}`, [desk])).toBe('A removed machine')
   expect(turnMachineName(undefined, [desk])).toBeNull()
 })
+
+test("this computer offline says its agent host isn't responding, never to start ADEA elsewhere", () => {
+  const local: RelayMachine = {
+    runtimeNodeId: 'local',
+    deviceId: 'local',
+    name: 'This computer',
+    primary: true,
+    state: 'offline',
+    lastSeenAt: '2026-10-31T11:58:00.000Z',
+  }
+  expect(machineOptionLabel(local, now)).toBe('This computer (main) · offline, last seen 2 min ago')
+  expect(machineChoiceCopy({ machine: local, reason: 'primary' })).toBe(
+    'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
+  )
+  expect(
+    machineChoiceCopy({ machine: { ...local, state: 'online' }, reason: 'primary' })
+  ).toBeNull()
+})

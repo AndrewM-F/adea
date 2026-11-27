@@ -11,6 +11,13 @@ import { createSignal } from 'solid-js'
 
 const STORAGE_PREFIX = 'adea.machine-choice.'
 
+/** The id this computer goes by in a local workspace's machine list. */
+export const LOCAL_MACHINE_ID = 'local'
+
+/** This computer's agent host stopped answering: said once, wherever a turn would go. */
+export const LOCAL_HOST_UNREACHABLE_COPY =
+  'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
+
 export type MachineSelection = Readonly<{
   machines: readonly RelayMachine[]
   choice: RelayMachineChoice | null
@@ -121,6 +128,8 @@ export function machineChoiceCopy(choice: RelayMachineChoice | null): string | n
   if (!choice) return null
   if (choice.reason === 'no_machine') return 'No machine can run Octy yet.'
   if (choice.reason === 'chosen_unavailable') return 'That machine can’t run Octy. Pick another.'
+  if (choice.machine.state === 'offline' && choice.machine.deviceId === LOCAL_MACHINE_ID)
+    return LOCAL_HOST_UNREACHABLE_COPY
   if (choice.machine.state === 'offline')
     return `Octy on ${choice.machine.name} is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.`
   return null

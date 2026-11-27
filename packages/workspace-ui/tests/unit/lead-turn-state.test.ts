@@ -10,6 +10,7 @@ import {
   leadChildAllowanceText,
   leadTurnFunding,
   leadTurnRefusalState,
+  leadTurnHostUnanswered,
   type LeadTurnPort,
   type LeadTurnScope,
 } from '../../src/lead-turn-state'
@@ -901,4 +902,71 @@ test("a refused machine authority reads as its own final refusal, never 'unavail
   expect(blocked.controller.view.notice).not.toMatch(/unavailable/i)
   // A refusal is final: nothing re-reads or prepares again on its own.
   expect(blocked.calls).toEqual(['prepare'])
+})
+
+test("this computer's agent host not answering a prepare reads as that at once, kept until it answers", async () => {
+  // The desktop bridge passes the host's refusal as the message; a relay client names it as code.
+  expect(leadTurnHostUnanswered(new Error('RELAY_UNAVAILABLE'))).toBe(true)
+  expect(leadTurnHostUnanswered(new Error('local_agent_unavailable'))).toBe(true)
+  expect(leadTurnHostUnanswered({ code: 'RELAY_DEVICE_OFFLINE' })).toBe(true)
+  expect(leadTurnHostUnanswered(new Error('MODEL_NOT_READY'))).toBe(false)
+  expect(leadTurnHostUnanswered(null)).toBe(false)
+
+  const local = {
+    runtimeNodeId: 'local',
+    deviceId: 'local',
+    name: 'This computer',
+    primary: true,
+    state: 'online',
+    lastSeenAt: null,
+  } as const
+  publishMachineSelection('workspace', {
+    machines: [local],
+    choice: { machine: local, reason: 'primary' },
+  })
+  const blocked: ApiLeadTurnStatus = {
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  }
+  const h = fixture(blocked)
+  h.overrides.prepare = async () => {
+    throw new Error('RELAY_UNAVAILABLE')
+  }
+  await h.controller.prepare()
+  // Nothing more is asked, so the reason is not cleared by a refresh that follows.
+  expect(h.calls).toEqual(['prepare'])
+  expect(h.controller.view.hostUnreachable).toBe(true)
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.view.busy).toBe(false)
+
+  // Status reads of the still-unprepared turn keep it.
+  await h.controller.refresh()
+  expect(h.controller.view.hostUnreachable).toBe(true)
+
+  // A retry that the host answers clears it.
+  h.overrides.prepare = async () => ({ leadTurn: admitted() })
+  h.overrides.status = async () => ({ leadTurn: admitted() })
+  await h.controller.prepare()
+  expect(h.controller.view.hostUnreachable).toBe(false)
+  expect(h.controller.view.turn?.state).toBe('prepared')
+})
+
+test('the same refusal on another machine keeps the general failure, never names this computer', async () => {
+  publishMachineSelection('workspace', {
+    machines: [],
+    choice: { machine: { deviceId: 'rnr_desk', name: 'Desk' }, reason: 'primary' } as never,
+  })
+  const h = fixture({
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  })
+  h.overrides.prepare = async () => {
+    throw new Error('RELAY_UNAVAILABLE')
+  }
+  await h.controller.prepare()
+  expect(h.controller.view.hostUnreachable).toBe(false)
 })

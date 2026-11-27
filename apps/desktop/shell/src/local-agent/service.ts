@@ -89,8 +89,11 @@ export type LocalContentScope = Readonly<{
 export type LocalAgentOptions = Readonly<{
   store: LocalAgentStore
   scope: () => LocalContentScope
-  /** The running Pi host, local or hosted-paired; absent while none is up. */
-  host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+  /**
+   * The running Pi host, local or hosted-paired; absent while none is up. `recheck` asks its
+   * readiness probe again after a call it did not answer, so it reads unavailable until it does.
+   */
+  host: () => (LocalHostTarget & Readonly<{ ready(): boolean; recheck?(): void }>) | undefined
   /** The same host with what its provider-key calls need; absent, provider keys are unavailable. */
   keyHost?: () => PiDeviceLocalHost | undefined
   /** The host's manager: why the host is not serving, and Settings › Providers' Start. */
@@ -136,6 +139,8 @@ function callable(target: object, method: string): boolean {
 }
 
 const LOCAL_WORKSPACE = 'local'
+/** A call the host never answered: it timed out, or the connection to it failed. */
+const HOST_UNANSWERED: ReadonlySet<string> = new Set(['RELAY_UNAVAILABLE', 'RELAY_DEVICE_OFFLINE'])
 /** A turn's intent lives as long as any Adea sender may give one. */
 const INTENT_LIFETIME_MS = MAX_RELAY_INTENT_LIFETIME_MS
 const CKV = 1
@@ -405,6 +410,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   /** The host new work goes to, as the person chose it. */
   const session = () => sessionAt(destination())
+
+  /** Whether this machine's agent can take a turn now: its host is up, or a machine is chosen. */
+  function available(): boolean {
+    const choice: DirectChoice = options.direct?.chosen() ?? { kind: 'local' }
+    if (choice.kind === 'local') return Boolean(options.host()?.ready())
+    return choice.kind === 'direct'
+  }
 
   /** The host one turn was admitted to. */
   const sessionOf = (turn: Pick<StoredLeadTurn, 'host'>) => sessionAt(turn.host ?? null)
@@ -844,6 +856,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
           handlePiDeviceCredentialRequest,
           workspaceId
         )
+      // The machine picker's state for this computer: whether its agent host answers now, as the
+      // host's own readiness probe last saw it. Never a guess and never another machine.
+      if (head === 'local-machine' && segments.length === 1 && method === 'GET')
+        return ok(200, { available: available() })
       if (head === 'decisions' && second === 'resolve')
         return await ownerHostRequest(
           request,
@@ -1430,6 +1446,24 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return turn ? sessionOf(turn) : undefined
   }
 
+  /**
+   * Runs one turn call. When this machine's own host did not answer it, its readiness is checked
+   * again, so this computer reads unavailable (and the next turn is refused at once) until it does.
+   */
+  async function unanswered<T>(
+    turn: Pick<StoredLeadTurn, 'host'> | undefined,
+    run: () => T
+  ): Promise<Awaited<T>> {
+    try {
+      return await run()
+    } catch (error) {
+      const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
+      const local = turn ? !turn.host : options.direct?.chosen().kind !== 'direct'
+      if (local && code && HOST_UNANSWERED.has(code)) options.host()?.recheck?.()
+      throw error
+    }
+  }
+
   /** Calls one method of a machine driver by name, for the bridge. */
   async function invoke(area: 'turns' | 'events' | 'models', method: string, args: unknown[]) {
     if (area === 'turns') {
@@ -1450,7 +1484,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           ? Promise.resolve(driver['publishChildren']!(intentId, current)).catch(() => undefined)
           : Promise.resolve()
       if (method !== 'status' || !isRecord(current) || isSettledTurnState(current.state))
-        return driver[method]!(...args)
+        return await unanswered(turn, () => driver[method]!(...args))
       await deliver()
       const result = await driver[method]!(...args)
       if (isRecord(result) && isRecord(result.leadTurn) && result.leadTurn.state === 'completed') {
@@ -1494,12 +1528,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: route,
     content,
     invoke,
-    /** Whether this machine's agent can take a turn now: its host is up, or a machine is chosen. */
-    available: () => {
-      const choice: DirectChoice = options.direct?.chosen() ?? { kind: 'local' }
-      if (choice.kind === 'local') return Boolean(options.host()?.ready())
-      return choice.kind === 'direct'
-    },
+    available,
     localWorkspaceId: localWorkspace,
   }
 }

@@ -22,6 +22,7 @@ import {
   type LeadTurnTone,
 } from './lead-turn-presentation'
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
+import { refreshLocalMachine } from './machine-connection'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { useViewActive } from './view-active'
 
@@ -175,9 +176,25 @@ export function LeadTurnControls(props: {
     view().turn?.state === 'blocked' &&
     !view().turn?.dispatchId &&
     now() < settleUntil() &&
+    !view().hostUnreachable &&
     !(view().notice && !view().machineQueuedUntil)
   const presentation = createMemo(() =>
-    leadTurnPresentation(view().turn, preparationCurrent(), view().lastRefusal, settling())
+    leadTurnPresentation(
+      view().turn,
+      preparationCurrent(),
+      view().lastRefusal,
+      settling(),
+      view().hostUnreachable
+    )
+  )
+  // The picker reads this computer as offline as soon as its host did not answer a turn, instead
+  // of at its next presence read; a retry that gets an answer reads it again, back online.
+  createEffect(
+    () => Boolean(view().hostUnreachable),
+    () => {
+      void refreshLocalMachine(props.client, props.workspaceId).catch(() => undefined)
+    },
+    { defer: true }
   )
   createEffect(
     () => {
@@ -335,6 +352,16 @@ export function LeadTurnControls(props: {
           {message()}
         </span>
         <div class="flex shrink-0 gap-1">
+          <Show when={view().hostUnreachable && reviewable()}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={view().loading || view().busy}
+              onClick={() => void controller.prepare()}
+            >
+              Try again
+            </Button>
+          </Show>
           <Show when={reviewable()}>
             <ActionButton
               variant="outline"
