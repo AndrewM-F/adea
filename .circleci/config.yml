@@ -29,11 +29,15 @@
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
 #   the files on the GitLab release).
 #
-# Runners: release and publish run on the self-hosted adea-ai/linux machine runner (a persistent LXC
-# host, so each job keeps its scratch files under its own $ADEA_JOB_TMP and the toolchains it
-# installs in the host's ~/.cache). The Linux desktop jobs stay on CircleCI cloud VMs: the host has
-# no passwordless sudo for their apt packages and no compiler toolchain, and desktop-qualify-linux
-# runs the real installer, which needs a disposable machine. macOS stays on CircleCI's cloud.
+# Runners: release, publish, desktop-daily-linux, its catch-up and desktop-stable run on the
+# self-hosted adea-ai/linux machine runner (a persistent LXC host, so each job keeps its scratch
+# files under its own $ADEA_JOB_TMP and the toolchains it installs in the host's ~/.cache). The host
+# has no passwordless sudo: the C toolchain, pkg-config and docker are host prerequisites, and
+# linux-desktop-packages provides any missing desktop build package from a per-host user cache
+# (scripts/linux-user-packages.sh: pinned static jq, hash-checked .debs unpacked). desktop-qualify-linux,
+# desktop-daily-linux-formats and desktop-daily-advance stay on CircleCI cloud VMs: qualification
+# runs the real installer, which needs a disposable machine, and the formats job needs xvfb and
+# dbus-x11, which the host does not carry. macOS runs on the self-hosted adea-ai/macos runner.
 version: 2.1
 
 parameters:
@@ -132,10 +136,25 @@ commands:
                 curl -fsSL -o /tmp/AWSCLIV2.pkg https://awscli.amazonaws.com/AWSCLIV2.pkg
                 sudo installer -pkg /tmp/AWSCLIV2.pkg -target /
               else
-                aws_tmp=$(mktemp -d)
-                curl -fsSL -o "$aws_tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip"
-                unzip -oq "$aws_tmp/awscli.zip" -d "$aws_tmp" && sudo -n "$aws_tmp/aws/install" --update
-                rm -rf "$aws_tmp"
+                # No sudo on adea-ai/linux: the pinned v2 installer goes into a per-host cache (as in
+                # cortana's release-setup). The SHA-256 is of the zip whose PGP signature verified
+                # against the AWS CLI Team key (FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C).
+                aws_version=2.42.4
+                aws_sha256=8998885d7fc32370c50efc2e44746c34b222a03d70015113a5554f98be79165c
+                aws_dir="$HOME/.cache/adea-awscli/$aws_version"
+                if [ ! -x "$aws_dir/bin/aws" ]; then
+                  # The installer links bin/aws to an absolute path, so it installs in place.
+                  mkdir -p "$aws_dir"
+                  aws_tmp="$(mktemp -d "$HOME/.cache/adea-awscli-dl.XXXXXX")"
+                  curl -fsSL -o "$aws_tmp/awscli.zip" \
+                    "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$aws_version.zip"
+                  echo "$aws_sha256  $aws_tmp/awscli.zip" | sha256sum -c -
+                  unzip -q "$aws_tmp/awscli.zip" -d "$aws_tmp"
+                  "$aws_tmp/aws/install" --update --install-dir "$aws_dir/dist" --bin-dir "$aws_dir/bin"
+                  rm -rf "$aws_tmp"
+                fi
+                echo "export PATH=\"$aws_dir/bin:\$PATH\"" >> "$BASH_ENV"
+                "$aws_dir/bin/aws" --version
               fi
             fi
             # Electrobun's CEF helper build runs cmake, which the Xcode 26.6 image does not ship.
@@ -193,10 +212,27 @@ commands:
             # shellcheck disable=SC2086
             if dpkg -s $pkgs >/dev/null 2>&1; then
               echo "all desktop build packages are installed"
-            else
+            elif sudo -n true 2>/dev/null; then
               sudo -n apt-get update -qq
               # shellcheck disable=SC2086
               sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
+            else
+              # No passwordless sudo (adea-ai/linux): the pinned static jq and the other missing
+              # packages' .debs, hash-checked and unpacked into the host's ~/.cache, on the paths
+              # later steps read through $BASH_ENV.
+              missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || printf ' %s' "$p"; done)
+              echo "no passwordless sudo; providing from the user cache:$missing"
+              # shellcheck disable=SC2086
+              bash scripts/linux-user-packages.sh $missing
+              # shellcheck disable=SC1090
+              set +u && . "$BASH_ENV" && set -u
+              for p in $missing; do
+                case "$p" in
+                  jq) jq --version ;;
+                  libasound2-dev) printf 'alsa ' && pkg-config --modversion alsa ;;
+                  libnss3) printf 'nss ' && pkg-config --modversion nss ;;
+                esac
+              done
             fi
 
   # The self-hosted Apple silicon runner (adea-ai/macos) is a persistent, shared developer Mac, not
@@ -544,11 +580,11 @@ jobs:
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout
+      - runner-setup
       - linux-desktop-packages
       - release-tools
       - daily-hold-dirs
@@ -568,6 +604,11 @@ jobs:
           key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
           paths:
             - ~/.bun/install/cache
+      - runner-cleanup
+      - run:
+          name: Remove this pipeline's held-pointer and evidence folders from the host
+          when: always
+          command: rm -rf "/tmp/adea-desktop-daily/<< pipeline.id >>"
 
   # Linux x64 .deb and AppImage candidates (adea#290), built with the shared release tools from the
   # tag's published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json.
@@ -601,17 +642,18 @@ jobs:
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
   # missing linux-x64 app and CLI for the release before it, from that release's own commit.
   desktop-daily-linux-catch-up:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout
+      - runner-setup
       - linux-desktop-packages
       - release-tools
       - run:
           name: Publish linux-x64 for the previous release when its own run never did
           no_output_timeout: 60m
           command: bash scripts/desktop-release-catch-up.sh
+      - runner-cleanup
 
   # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
   # from the feed, runs the real installer on this disposable VM, observes the installed app with
@@ -689,19 +731,20 @@ jobs:
   # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
   # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
   desktop-stable:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - run:
           name: Stop when promotion is held
           command: |
             if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; circleci-agent step halt; fi
       - checkout
+      - runner-setup
       - release-tools
       - run:
           name: Promote to stable
           command: bash scripts/desktop-release.sh stable
+      - runner-cleanup
 
 # The release lane, serialized as one unit by the serial-group on its workflow invocation: one
 # tag's jobs finish before the next tag's start, and inside a tag the jobs that write the feed's
