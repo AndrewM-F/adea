@@ -1,27 +1,43 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  appleScriptNameClashes,
   appleScriptString,
   appletSource,
   isLauncherProcess,
   launcherPaths,
   shellQuote,
   supervisorScript,
+  swapInto,
 } from '../scripts/live-launcher.mjs'
 
 const hasZsh = spawnSync('zsh', ['-c', 'true']).status === 0
+const hasOsacompile =
+  process.platform === 'darwin' &&
+  spawnSync('osacompile', ['-h'], { stdio: 'ignore' }).error === undefined
+
+const applet = () =>
+  appletSource({
+    name: 'Adea (Dev)',
+    windowIdentifier: 'dev.adea.desktop.live',
+    log: '/Users/me/Library/Logs/Adea (Dev).log',
+  })
 
 describe('developer app launcher', () => {
   test('the applet shows progress until the window is up and focuses a running one', () => {
-    const source = appletSource({
-      name: 'Adea (Dev)',
-      windowIdentifier: 'dev.adea.desktop.live',
-      log: '/Users/me/Library/Logs/Adea (Dev).log',
-    })
+    const source = applet()
     expect(source).toContain('property windowId : "dev.adea.desktop.live"')
     // A click while the window is up only brings it forward.
     expect(source.indexOf('tell application id windowId to activate')).toBeLessThan(
@@ -31,10 +47,65 @@ describe('developer app launcher', () => {
     expect(source).toContain('/usr/bin/nohup /bin/zsh -l')
     // Stop in the progress window stops what was starting.
     expect(source).toContain('on error number -128')
-    expect(source).toContain('my ask("--stop")')
+    expect(source).toContain('my askSupervisor("--stop")')
     expect(source).not.toContain('LSUIElement')
     // A supervisor still starting is not one that failed.
     expect(source).toContain('(seenRunning or waited > 30)')
+  })
+
+  test('the applet names nothing AppleScript reserves', () => {
+    // `on ask(question)` is what failed to compile on macOS 27: `ask` is a constant.
+    expect(appleScriptNameClashes(applet())).toEqual([])
+    expect(appleScriptNameClashes('on ask(question)\nend ask\n')).toEqual(['ask'])
+    expect(appleScriptNameClashes('on check(result)\nend check\n')).toEqual(['result'])
+    expect(appleScriptNameClashes('set Delay to 1\nproperty yes : 2\n')).toEqual(['yes', 'Delay'])
+    // Event handlers and `on error` use reserved names on purpose.
+    expect(
+      appleScriptNameClashes('on run\n\ttry\n\ton error number -128\n\tend try\nend run\n')
+    ).toEqual([])
+  })
+
+  test.if(hasOsacompile)('the applet compiles', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+    try {
+      const source = join(root, 'launcher.applescript')
+      writeFileSync(source, applet())
+      const compiled = spawnSync('osacompile', ['-o', join(root, 'Launcher.app'), source], {
+        encoding: 'utf8',
+      })
+      expect(compiled.stderr).toBe('')
+      expect(compiled.status).toBe(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an install replaces the launcher only with a finished one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+    try {
+      const target = join(root, 'Adea (Dev).app')
+      const staged = join(root, '.Adea (Dev).installing.app')
+      mkdirSync(join(target, 'Contents'), { recursive: true })
+      writeFileSync(join(target, 'Contents', 'which'), 'old')
+
+      // A staged bundle that is not there (the compile failed): the old launcher stays.
+      expect(() => swapInto(staged, target)).toThrow()
+      expect(readFileSync(join(target, 'Contents', 'which'), 'utf8')).toBe('old')
+
+      mkdirSync(join(staged, 'Contents'), { recursive: true })
+      writeFileSync(join(staged, 'Contents', 'which'), 'new')
+      swapInto(staged, target)
+      expect(readFileSync(join(target, 'Contents', 'which'), 'utf8')).toBe('new')
+      expect(readdirSync(root)).toEqual(['Adea (Dev).app'])
+
+      // The first install has nothing to replace.
+      rmSync(target, { recursive: true })
+      mkdirSync(staged)
+      swapInto(staged, target)
+      expect(readdirSync(root)).toEqual(['Adea (Dev).app'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('quotes paths for the shell and AppleScript', () => {
