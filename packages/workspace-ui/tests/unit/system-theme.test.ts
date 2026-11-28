@@ -37,6 +37,14 @@ describe('the Omarchy default themes the catalogue has', () => {
     expect(catalogueThemeForSystem('dracula', 'dark')).toBe('dracula')
   })
 
+  test('looks up Omarchy-namespaced catalogue entries without a per-theme alias', () => {
+    const themes = new Map([['omarchy-hackerman', { appearance: 'dark' } as const]])
+    const lookup = (id: string) => themes.get(id)
+
+    expect(catalogueThemeForSystem('hackerman', 'dark', lookup)).toBe('omarchy-hackerman')
+    expect(catalogueThemeForSystem('hackerman', 'light', lookup)).toBeUndefined()
+  })
+
   test('a theme only in Omarchy, or the wrong appearance, has no catalogue match', () => {
     expect(catalogueThemeForSystem('hackerman', 'dark')).toBeUndefined()
     expect(catalogueThemeForSystem('catppuccin-latte', 'dark')).toBeUndefined()
