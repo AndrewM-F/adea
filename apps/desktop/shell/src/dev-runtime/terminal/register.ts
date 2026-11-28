@@ -63,6 +63,12 @@ export type RegisterTerminalRuntimeInput = {
    * registry is bound, create fails closed rather than guessing a cwd.
    */
   resolveWorktreeRoot: (worktreeId: string) => string | null
+  /**
+   * Re-proves the worktree's folder authority (project-roots.ts) before anything spawns in it:
+   * throws the typed refusal for a root whose access was removed or whose folder was replaced.
+   * A terminal opens in a project folder only under the same check a harness start runs.
+   */
+  assertWorktreeRoot?: (worktreeId: string) => void
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
   resolveMachineRoot?: (
     rootId: string,
@@ -548,6 +554,7 @@ export function registerTerminalRuntime(
       if (cwd === null) {
         throw devError('not_found', 'worktree root is not authorized on this runtime node')
       }
+      input.assertWorktreeRoot?.(worktreeId)
       if (!folderExists(cwd)) throw missingFolder(cwd)
       const shells = detectShells(shellDetection)
       // An explicit profile id is honoured or refused; it never silently falls
@@ -1144,6 +1151,12 @@ export function registerTerminalRuntime(
         code: 'not_found',
         message: 'worktree root is not authorized on this runtime node',
       }
+    }
+    try {
+      input.assertWorktreeRoot?.(request.worktreeId)
+    } catch (error) {
+      if (!isDevError(error)) throw error
+      return { ok: false, code: error.code, message: error.message }
     }
     if (!folderExists(cwd)) {
       const missing = missingFolder(cwd)
