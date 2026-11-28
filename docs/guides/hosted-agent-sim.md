@@ -42,6 +42,13 @@ launch state. A failed Sim launch does not revoke their workspace identity.
 - Every request under the configured asset prefix (for example `/assets/agent-sim/*`) checks the Sim session and expiry before
   reading storage. Engine entry access is bound to the session's surface. Responses
   use `private, no-store`; there is no public asset alias or direct storage URL.
+- Purchased models are served only inside the product, to signed-in sessions, never as
+  standalone downloads. The third-party packs (the `models/` tree of the export) are
+  readable only through the session-gated asset route: no anonymous URL, no directory
+  listing, no bundle, and `private, no-store` so no shared CDN cache keeps a copy. Content
+  of unknown source (the horizon photos under `models/backgrounds/`) is withheld by both the
+  publisher and the reader. The record of this decision is `PROVENANCE.md` in the assets
+  repository.
 - `/configuration` publishes the public asset prefix and entry-file names. The frame
   bootstrap reads only that validated contract; the names are not secret, and the
   asset contents stay behind the session gate.
@@ -209,10 +216,10 @@ sign-in email and calls `grantSimAllowlist` or `revokeSimAllowlist`. The browser
 acceptance fixture supplies disposable in-memory stores and authority; it never
 targets the application database.
 
-The first-cohort policy is a deny-by-default per-workspace allowlist. The hosted service withholds
-the third-party packs the provenance record marks no-redistribution until counsel confirms, and the
-next stable desktop release treats Virtual as online-only. See the decisions table in the approved
-service composition.
+The first-cohort policy is a deny-by-default per-workspace allowlist. The hosted service serves the
+purchased third-party packs only to signed-in sessions inside the product (owner decision,
+2026-11-28) and withholds content of unknown source, and the next stable desktop release treats
+Virtual as online-only. See the decisions table in the approved service composition.
 
 The local reference stores and entitlement fixture are not production substitutes.
 

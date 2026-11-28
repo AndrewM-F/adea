@@ -152,7 +152,7 @@ describe('readSimPrefixedObject', () => {
 
 describe('the reader over the port', () => {
   test('withheld keys never reach the port', async () => {
-    const { bucket, asked } = bucketWith({ 'models/x.glb': { body: stream('x') } })
+    const { bucket, asked } = bucketWith({ 'models/backgrounds/x.jpg': { body: stream('x') } })
     const reader = createSimPrivateAssetReader({
       location: LOCATION,
       read: async ({ location, key }) => {
@@ -160,7 +160,7 @@ describe('the reader over the port', () => {
         return Exit.isSuccess(exit) ? exit.value : null
       },
     })
-    expect(await reader('models/x.glb')).toBeNull()
+    expect(await reader('models/backgrounds/x.jpg')).toBeNull()
     expect(asked).toEqual([])
   })
 })

@@ -99,6 +99,13 @@ function environment(state: World, override: Partial<SimWorkerEnvironment> = {})
   const objects: Record<string, SimR2Object> = {
     'rehearsal/run-1/engine.js': { body: new Response('engine').body, httpMetadata: {} },
     'packages/characters/assets/x.txt': { body: new Response('withheld').body },
+    'rehearsal/run-1/models/foliage/trees/mansion-tree-2.glb': {
+      body: new Response('purchased model').body,
+      httpMetadata: { contentType: 'model/gltf-binary' },
+    },
+    'rehearsal/run-1/models/backgrounds/background_seasons_3.jpg': {
+      body: new Response('unknown source').body,
+    },
   }
   const bucket = {
     async get(key: string) {
@@ -203,13 +210,54 @@ test('a withheld third-party pack is never read, even for a granted workspace', 
   expect(state.asked).toEqual([])
 })
 
-test('a granted workspace cannot read a flattened model from the export', async () => {
+test('a purchased model is served only inside the product, to a signed-in session', async () => {
+  const state = world()
+  state.granted.add('workspace-one:hq')
+  const env = environment(state)
+  const instance = worker(state)
+  const path = 'models/foliage/trees/mansion-tree-2.glb'
+
+  // No session: refused before storage is asked, and nothing hands out a URL instead.
+  const anonymous = await instance.fetch(new Request(`${ORIGIN}/assets/agent-sim/${path}`), env)
+  expect(anonymous.status).toBe(401)
+  expect(anonymous.headers.get('location')).toBeNull()
+  expect(anonymous.headers.get('cache-control')).toBe('private, no-store')
+  expect(state.asked).toEqual([])
+
+  // A signed-in, entitled session reads it, and no shared cache may keep a copy.
+  const { cookie } = await launch(instance, env, state)
+  const response = await instance.fetch(asset(cookie!, path), env)
+  expect(response.status).toBe(200)
+  expect(await response.text()).toBe('purchased model')
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  expect(response.headers.get('location')).toBeNull()
+  expect(state.asked).toEqual([`rehearsal/run-1/${path}`])
+})
+
+test('the model tree has no listing, even for a signed-in session', async () => {
   const state = world()
   state.granted.add('workspace-one:hq')
   const env = environment(state)
   const instance = worker(state)
   const { cookie } = await launch(instance, env, state)
-  const response = await instance.fetch(asset(cookie!, 'models/characters.glb'), env)
+  for (const path of ['', 'models', 'models/', 'models/foliage/', 'models/foliage/trees/']) {
+    const response = await instance.fetch(asset(cookie!, path), env)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+  }
+  expect(state.asked.filter((key) => key.endsWith('/'))).toEqual([])
+})
+
+test('a horizon photo of unknown source is never read, even for a granted workspace', async () => {
+  const state = world()
+  state.granted.add('workspace-one:hq')
+  const env = environment(state)
+  const instance = worker(state)
+  const { cookie } = await launch(instance, env, state)
+  const response = await instance.fetch(
+    asset(cookie!, 'models/backgrounds/background_seasons_3.jpg'),
+    env
+  )
   expect(response.status).toBe(404)
   expect(state.asked).toEqual([])
 })

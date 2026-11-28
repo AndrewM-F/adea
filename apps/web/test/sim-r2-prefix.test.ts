@@ -17,7 +17,7 @@ test('prefix wrapper confines reads and leaves withholding in the private reader
     read: createSimR2AssetStore({ location: 'fixture', bucket: scoped }),
   })
   expect(await reader('engine.js')).not.toBeNull()
-  for (const key of ['models/a.glb', '../engine.js', '%252e%252e/engine.js', 'a//b']) {
+  for (const key of ['models/backgrounds/a.jpg', '../engine.js', '%252e%252e/engine.js', 'a//b']) {
     expect(await reader(key)).toBeNull()
   }
   expect(await scoped.get('../engine.js')).toBeNull()

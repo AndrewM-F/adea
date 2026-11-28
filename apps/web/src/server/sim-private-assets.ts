@@ -33,19 +33,22 @@ const PERCENT_ESCAPE_PATH = /%(?:2e|2f|5c|00)/iu
 /**
  * Key prefixes the hosted service never reads, whatever the entitlement says.
  *
- * These are the third-party packs that the asset provenance record marks "Redistribution allowed?
- * No" (five seats, purchased direct from the vendor). Hosted delivery would reach beyond the seat
- * holders, so they are withheld until counsel confirms otherwise. Adea-owned content
- * (`scenes/sim/assets/`) is not listed. A key matches when it starts with a prefix or carries one
- * after a path separator, in any letter case.
+ * The rule for the purchased third-party packs (the asset provenance record, owner decision of
+ * 2026-11-28): Adea may use the models it bought inside the product, so they are served only
+ * inside the product, to signed-in sessions, never as standalone downloads. The asset route
+ * enforces that: it needs a valid session and an entitled verdict, answers `private, no-store` so
+ * no shared cache keeps a copy, has no listing, and never hands out a URL that works without the
+ * session. Agent Sim's sync step flattens the packs into `models/`, which is therefore readable.
  *
- * Agent Sim's sync step also flattens pack asset directories into `models/`. Deny that whole
- * export tree conservatively: different packs share it, so its paths cannot establish rights.
- * This is a request-side backstop, not a licence audit; the whole export still needs a provenance
- * review before upload, including paths outside `models/` and generated bundles.
+ * What stays withheld is content of unknown source: the horizon photos under
+ * `models/backgrounds/`, and the raw pack directories (`packages/<pack>/assets/`), which the
+ * export never carries and the publisher never uploads. Adea-owned content (`scenes/sim/assets/`)
+ * is not listed. A key matches when it starts with a prefix or carries one after a path
+ * separator, in any letter case. This is a request-side backstop; the publisher applies the same
+ * list before upload.
  */
 export const SIM_LICENCE_WITHHELD_PREFIXES: readonly string[] = [
-  'models/',
+  'models/backgrounds/',
   'packages/characters/assets/',
   'packages/interior/assets/',
   'packages/architecture/assets/',
@@ -191,8 +194,9 @@ export function createSimPrivateAssetReader(options: {
   /** Reads one object from that location. */
   read: SimPrivateAssetStore
   /**
-   * Key prefixes that are never read. Defaults to the third-party packs that are not cleared for
-   * hosted delivery. A withheld key answers as absent and the store is not asked.
+   * Key prefixes that are never read. Defaults to the content of unknown source that is not
+   * published (see `SIM_LICENCE_WITHHELD_PREFIXES`). A withheld key answers as absent and the
+   * store is not asked.
    */
   withheld?: readonly string[]
 }): SimPrivateAssetReader {
