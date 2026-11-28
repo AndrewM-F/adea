@@ -1,10 +1,11 @@
-import { expect, spyOn, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 // `applyWrites` is Solid's flush: a changed dispatch reaches the reader on the next flush.
 import { createRoot, createSignal, flush as applyWrites } from 'solid-js'
 
 import {
   LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
+  LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
   LEAD_TURN_EVENTS_WAIT_MS,
   useLeadTurnEvents,
   type LeadTurnEventsPageLike,
@@ -106,14 +107,24 @@ test('a failed read backs off, keeps the events already received, and resumes fr
   const clock = timers()
   const hook = createRoot((dispose) => ({
     dispose,
-    ...useLeadTurnEvents({ source, dispatchId: () => 'dsp_1', schedule: clock.schedule }),
+    ...useLeadTurnEvents({
+      source,
+      dispatchId: () => 'dsp_1',
+      schedule: clock.schedule,
+      now: () => 0,
+    }),
   }))
   await flush()
   expect(seqs(hook.events())).toEqual([1, 2])
   expect(hook.state()).toBe('live')
   expect(reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1, 1, 1, 2])
-  // Immediate re-poll after a page, a growing delay after each failure.
-  expect(clock.delays).toEqual([0, 1000, 2000, 0])
+  // A page answered at once re-polls after the minimum interval, a failure after a growing delay.
+  expect(clock.delays).toEqual([
+    LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
+    1000,
+    2000,
+    LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
+  ])
   hook.dispose()
 })
 
@@ -125,10 +136,11 @@ test('the state is unavailable while a read fails, with the events kept', async 
     ...useLeadTurnEvents({
       source,
       dispatchId: 'dsp_1',
+      now: () => 0,
       // The backoff timer never fires here.
       schedule: (run, ms) => {
         delays.push(ms)
-        if (ms === 0) queueMicrotask(run)
+        if (ms === LEAD_TURN_EVENTS_MIN_INTERVAL_MS) queueMicrotask(run)
         return () => {}
       },
     }),
@@ -136,7 +148,7 @@ test('the state is unavailable while a read fails, with the events kept', async 
   await flush()
   expect(hook.state()).toBe('unavailable')
   expect(seqs(hook.events())).toEqual([1])
-  expect(delays).toEqual([0, 1000])
+  expect(delays).toEqual([LEAD_TURN_EVENTS_MIN_INTERVAL_MS, 1000])
   hook.dispose()
 })
 
@@ -191,7 +203,7 @@ test('a dispatch change resets the events, and dispose stops reading', async () 
   hook.dispose()
 })
 
-test('an empty page answered at once waits out the interval; a held one reads again at once', async () => {
+test('an empty page answered at once waits out the interval; a held one reads again at once; a page answered at once waits the minimum interval', async () => {
   let clockMs = 0
   const answeredAfter = [0, 300, LEAD_TURN_EVENTS_WAIT_MS, 0]
   const replies: LeadTurnEventsPageLike[] = [
@@ -224,7 +236,7 @@ test('an empty page answered at once waits out the interval; a held one reads ag
     LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
     LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - 300,
     0,
-    0,
+    LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
   ])
   hook.dispose()
 })
@@ -293,4 +305,62 @@ test('a long turn read in order is appended page by page, never sorted again as 
   }
   // Before, every page sorted every event held: 2,000 by the last page.
   expect(Math.max(0, ...sorted)).toBeLessThanOrEqual(perPage)
+})
+
+// 2026-11-27 Mac cert (main 37338731b): one running lead turn made 961 leadTurnEvents reads in
+// ~75 s. The machine answers a held read as soon as one event exists, so a turn streaming a delta
+// every few tens of ms was read again for every event. On the real clock, the reads stay bounded by
+// the minimum interval, and every event still arrives once, in seq order.
+test('a streaming turn is read at most once per minimum interval, without losing events', async () => {
+  jest.useFakeTimers()
+  jest.setSystemTime(0)
+  try {
+    const DELTA_MS = 20
+    const TURN_MS = 75_000
+    let produced = 0
+    const reads: number[] = []
+    // The machine: a delta every 20 ms; a read is answered with every event after `afterSeq` as
+    // soon as one exists (held up to `waitMs`), as the relay's held read does.
+    const source: LeadTurnEventsSource = {
+      events: (afterSeq) => {
+        reads.push(afterSeq)
+        return new Promise((resolve) => {
+          const answer = () => {
+            const available = Math.min(Math.floor(Date.now() / DELTA_MS), TURN_MS / DELTA_MS)
+            if (available <= afterSeq && Date.now() < TURN_MS) {
+              setTimeout(answer, DELTA_MS)
+              return
+            }
+            produced = Math.max(produced, available)
+            const list = Array.from({ length: available - afterSeq }, (_, index) =>
+              event(afterSeq + index + 1)
+            )
+            resolve(page(list, available, Date.now() >= TURN_MS && available === produced))
+          }
+          answer()
+        })
+      },
+    }
+    const hook = createRoot((dispose) => ({
+      dispose,
+      ...useLeadTurnEvents({ source, dispatchId: 'dsp_stream' }),
+    }))
+    for (let elapsed = 0; elapsed <= TURN_MS + 2_000; elapsed += DELTA_MS) {
+      jest.advanceTimersByTime(DELTA_MS)
+      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    }
+    expect(hook.state()).toBe('complete')
+    // Before the fix: one read per delta, ~3,750 here. Now at most one per 500 ms (2 a second),
+    // plus the last.
+    expect(reads.length).toBeLessThanOrEqual(152)
+    expect(reads.length).toBeGreaterThanOrEqual(100)
+    // Each read starts from the last seq received; every event arrived once, in order.
+    expect(reads).toEqual(reads.toSorted((a, b) => a - b))
+    expect(seqs(hook.events())).toEqual(
+      Array.from({ length: TURN_MS / DELTA_MS }, (_, index) => index + 1)
+    )
+    hook.dispose()
+  } finally {
+    jest.useRealTimers()
+  }
 })

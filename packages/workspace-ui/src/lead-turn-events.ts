@@ -25,6 +25,16 @@ const BACKOFF_MIN_MS = 1_000
  * one, or one that ignores `waitMs`) answers at once.
  */
 export const LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS = 1_000
+/**
+ * The shortest interval between two reads while events keep arriving. A machine answers a held
+ * read as soon as one event exists, so a streaming turn (a delta every few tens of ms) was read
+ * again for every event: 961 reads in ~75 s of one running lead turn (2026-11-27 Mac cert). The
+ * events that land meanwhile come in the next page, in seq order, so nothing is lost; a read that
+ * was held longer than this, or a full page (a backlog), is followed at once.
+ */
+export const LEAD_TURN_EVENTS_MIN_INTERVAL_MS = 500
+/** A page this long may have more behind it (the relay's page bound): read the rest at once. */
+const LEAD_TURN_EVENTS_FULL_PAGE = 256
 const BACKOFF_MAX_MS = 30_000
 
 type MaybeAccessor<T> = T | Accessor<T>
@@ -80,7 +90,8 @@ function mergeBySeq(
 
 /**
  * A lead turn's runtime events, long-polled from its machine from the last seq received, ordered
- * and de-duplicated by seq, until the turn is complete. A failed read backs off and keeps what
+ * and de-duplicated by seq, until the turn is complete; at most one read per
+ * `LEAD_TURN_EVENTS_MIN_INTERVAL_MS` while events stream. A failed read backs off and keeps what
  * arrived; a new dispatch starts again from nothing.
  */
 export function useLeadTurnEvents(input: {
@@ -149,11 +160,16 @@ export function useLeadTurnEvents(input: {
             return
           }
           setState('live')
-          // New events read again at once; an empty page that came back early waits out the rest
-          // of the interval, so a machine that does not hold reads is not polled in a tight loop.
-          const delay = added
-            ? 0
-            : Math.max(0, LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - (now() - startedAt))
+          // A page with new events reads again once the minimum interval has passed since this
+          // read started (at once after a held read or a full page); an empty page that came back
+          // early waits out the empty interval, so a machine that does not hold reads is not
+          // polled in a tight loop.
+          const elapsed = now() - startedAt
+          const delay = !added
+            ? Math.max(0, LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - elapsed)
+            : page.events.length >= LEAD_TURN_EVENTS_FULL_PAGE
+              ? 0
+              : Math.max(0, LEAD_TURN_EVENTS_MIN_INTERVAL_MS - elapsed)
           cancelTimer = schedule(() => void poll(), delay)
         } catch {
           if (!active) return
