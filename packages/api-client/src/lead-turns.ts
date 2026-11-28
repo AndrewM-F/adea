@@ -122,11 +122,27 @@ export type ApiLeadTurnResponse = Readonly<{
 export type ApiChannelLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus | null }>
 /** A channel's most recent lead turns, newest first. */
 export type ApiChannelLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiLeadTurnStatus[] }>
+/**
+ * Why the machine left a run `unknown` (undecided), as one word from the Control Plane's fixed
+ * list. Never error text. `provider_error` means the model provider could not be reached or its
+ * request failed.
+ */
+export type LeadTurnUnknownCause =
+  | 'sqlite_busy'
+  | 'sqlite_error'
+  | 'admission_changed'
+  | 'clock_regressed'
+  | 'provider_error'
+  | 'model_unanswered'
+  | 'aborted'
+  | 'other'
 export type ApiLeadTurnProgress = Readonly<{
   sequence: number
   occurredAt: string
   type: 'status' | 'output' | 'interaction' | 'usage' | 'artifact'
   state?: LeadTurnRuntimeState
+  /** With an `unknown` status: why the run stopped, when the machine said. */
+  causeCode?: LeadTurnUnknownCause
 }>
 export type ApiLeadTurnProgressResponse = ApiLeadTurnResponse &
   Readonly<{

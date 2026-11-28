@@ -11,6 +11,7 @@ import {
   leadTurnFunding,
   leadTurnRefusalState,
   leadTurnHostUnanswered,
+  leadTurnProviderUnreachable,
   type LeadTurnPort,
   type LeadTurnScope,
 } from '../../src/lead-turn-state'
@@ -420,6 +421,87 @@ test('an ended turn reads no payer, so its machine refusing one never reads as u
   const live = fixture(running())
   await live.controller.refresh()
   expect(live.calls).toContain('funding')
+})
+
+test('a run its provider could not answer reads as that, never "Unknown · Status unavailable"', async () => {
+  // Mac cert G1 (Nov 28): OpenCode Go was cut mid-request. For five minutes, until the deadline,
+  // the turn read "Unknown · Status unavailable. Draft kept.": the run was left unknown, and its
+  // payer read was refused, which failed the whole refresh.
+  const undecided = { ...running(), state: 'unknown' as const }
+  const h = fixture(undecided)
+  h.overrides.funding = async () => {
+    throw new Error('PI_PRODUCTION_PRODUCT_DENIED')
+  }
+  h.overrides.progress = async (_scope, _intent, cursor) => ({
+    leadTurn: undecided,
+    events:
+      cursor === 0
+        ? [
+            { sequence: 1, occurredAt: '2026-11-28T04:40:00Z', type: 'status', state: 'running' },
+            {
+              sequence: 2,
+              occurredAt: '2026-11-28T04:40:03Z',
+              type: 'status',
+              state: 'unknown',
+              causeCode: 'provider_error',
+            },
+          ]
+        : [],
+    nextSequence: 2,
+  })
+  await h.controller.refresh()
+  expect(h.controller.view.providerUnreachable).toBe(true)
+  expect(h.controller.view.notice).toBeNull()
+  // The run holds no permission to run or spend again, so it shows, and reads, no payer.
+  expect(h.calls).toEqual(['status', 'progress'])
+  // A later read with no new status keeps it.
+  await h.controller.refresh()
+  expect(h.controller.view.providerUnreachable).toBe(true)
+  expect(h.controller.view.notice).toBeNull()
+  // The deadline ends the run: it reads as timed out, no longer as the provider.
+  const ended = { ...running(), state: 'timed_out' as const }
+  h.overrides.status = async () => ({ leadTurn: ended })
+  h.overrides.progress = async () => ({ leadTurn: ended, events: [], nextSequence: 2 })
+  await h.controller.refresh()
+  expect(h.controller.view.turn?.state).toBe('timed_out')
+  expect(h.controller.view.providerUnreachable).toBe(false)
+  expect(h.controller.view.notice).toBeNull()
+})
+
+test('only a provider failure reads as the provider; another undecided run still reads its payer', async () => {
+  const at = '2026-11-28T04:40:00Z'
+  expect(
+    leadTurnProviderUnreachable(
+      [{ sequence: 1, occurredAt: at, type: 'status', state: 'unknown', causeCode: 'sqlite_busy' }],
+      false
+    )
+  ).toBe(false)
+  expect(
+    leadTurnProviderUnreachable(
+      [{ sequence: 1, occurredAt: at, type: 'status', state: 'unknown' }],
+      false
+    )
+  ).toBe(false)
+  // Events without a status keep what was held; a later status replaces it.
+  expect(leadTurnProviderUnreachable([{ sequence: 2, occurredAt: at, type: 'output' }], true)).toBe(
+    true
+  )
+  expect(
+    leadTurnProviderUnreachable(
+      [{ sequence: 3, occurredAt: at, type: 'status', state: 'running' }],
+      true
+    )
+  ).toBe(false)
+  const undecided = { ...running(), state: 'unknown' as const }
+  const h = fixture(undecided)
+  h.overrides.progress = async () => ({
+    leadTurn: undecided,
+    events: [{ sequence: 1, occurredAt: at, type: 'status', state: 'unknown', causeCode: 'other' }],
+    nextSequence: 1,
+  })
+  await h.controller.refresh()
+  expect(h.controller.view.providerUnreachable).toBe(false)
+  expect(h.calls).toEqual(['status', 'progress', 'funding'])
 })
 
 test('an ended turn shows no payer, while a turn waiting on its payer still says why', () => {

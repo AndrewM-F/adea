@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
+  LEAD_TURN_PROVIDER_UNREACHABLE_COPY,
+  LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
   LEAD_TURN_UNKNOWN_COPY,
   leadTurnMachineMismatchCopy,
   leadTurnPresentation,
@@ -208,6 +210,47 @@ test('an undecided turn says to check it rather than send again', () => {
   expect(value.label).toBe('Unknown')
   expect(value.notice).toEqual({ kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY })
   expect(LEAD_TURN_UNKNOWN_COPY).toBe('Refresh to check. Don’t resend.')
+})
+
+test('an undecided turn its model provider could not answer says so, never only "Unknown"', () => {
+  // Mac cert G1 (Nov 28): OpenCode Go was cut mid-request and the turn read "Unknown" until its
+  // deadline. The machine says the provider failed, so the turn reads as that.
+  const value = leadTurnPresentation(
+    observed({ state: 'unknown', dispatchId: 'dispatch' }),
+    true,
+    null,
+    false,
+    false,
+    true
+  )
+  expect(value).toEqual({
+    label: 'Model provider unreachable',
+    tone: 'warn',
+    notice: { kind: 'provider', text: 'Nothing more will run.' },
+  })
+  expect(LEAD_TURN_PROVIDER_UNREACHABLE_LABEL).toBe('Model provider unreachable')
+  expect(LEAD_TURN_PROVIDER_UNREACHABLE_COPY).toBe('Nothing more will run.')
+  // Only an undecided turn reads so: the turn that then times out reads as timed out.
+  const ended = leadTurnPresentation(
+    observed({ state: 'timed_out' }),
+    true,
+    null,
+    false,
+    false,
+    true
+  )
+  expect(ended.label).toBe('Timed out')
+  // A live status read that failed still says so first.
+  expect(
+    leadTurnPresentation(
+      observed({ state: 'unknown', availability: 'unavailable' }),
+      true,
+      null,
+      false,
+      false,
+      true
+    ).label
+  ).toBe('Last seen: Unknown')
 })
 
 test("an unprepared turn whose host didn't answer says so at once, not preparing or model setup", () => {

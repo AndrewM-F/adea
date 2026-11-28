@@ -193,7 +193,8 @@ export function LeadTurnControls(props: {
       preparationCurrent(),
       view().lastRefusal,
       settling(),
-      view().hostUnreachable
+      view().hostUnreachable,
+      view().providerUnreachable
     )
   )
   // The shown turn's message, and whether this computer's host refused its turn before it ran.

@@ -86,6 +86,13 @@ const LEAD_TURN_SPEND_CAP_COPY = 'Nothing ran. This computer’s spend limit is 
 export const LEAD_TURN_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing ran.'
 
+/**
+ * A started turn the machine left undecided because its model provider could not be reached: the
+ * run holds no permission to run or spend again, and it ends at its deadline.
+ */
+export const LEAD_TURN_PROVIDER_UNREACHABLE_LABEL = 'Model provider unreachable'
+export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY = 'Nothing more will run.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
@@ -98,6 +105,7 @@ export type LeadTurnNotice = Readonly<{
     | 'spend'
     | 'setup'
     | 'host'
+    | 'provider'
     | 'read'
     | 'unknown'
   text: string
@@ -121,7 +129,9 @@ export function leadTurnPresentation(
   /** A turn saved moments ago that may still be preparing: no refusal yet means not refused. */
   settling = false,
   /** This computer's agent host did not answer the turn's prepare (lead-turn-state). */
-  hostUnreachable = false
+  hostUnreachable = false,
+  /** The machine left the turn undecided because its model provider failed (lead-turn-state). */
+  providerUnreachable = false
 ): LeadTurnPresentation {
   if (!turn) return { label: 'Workspace lead', tone: 'neutral', notice: null }
   const label = labels[turn.state]
@@ -200,6 +210,14 @@ export function leadTurnPresentation(
       label: `Last seen: ${label}`,
       tone: 'warn',
       notice: { kind: 'read', text: 'Live status unavailable' },
+    }
+  // The machine said why the run stopped: its model provider could not be reached. That reads as
+  // the provider, never as an unknown state to refresh.
+  if (turn.state === 'unknown' && providerUnreachable)
+    return {
+      label: LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
+      tone: 'warn',
+      notice: { kind: 'provider', text: LEAD_TURN_PROVIDER_UNREACHABLE_COPY },
     }
   if (turn.state === 'unknown')
     return { label, tone, notice: { kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY } }

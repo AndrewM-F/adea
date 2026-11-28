@@ -11,6 +11,7 @@ import type {
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,
   LeadTurnReasonCode,
+  LeadTurnUnknownCause,
 } from '@adea-ai/api-client'
 import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 import {
@@ -235,6 +236,19 @@ const STATES = [
 ] as const
 const isState = (value: unknown): value is LeadTurnRuntimeState =>
   STATES.includes(value as LeadTurnRuntimeState)
+/** The Control Plane's fixed words for why a run was left `unknown`; anything else is dropped. */
+const UNKNOWN_CAUSES = [
+  'sqlite_busy',
+  'sqlite_error',
+  'admission_changed',
+  'clock_regressed',
+  'provider_error',
+  'model_unanswered',
+  'aborted',
+  'other',
+] as const
+const isUnknownCause = (value: unknown): value is LeadTurnUnknownCause =>
+  UNKNOWN_CAUSES.includes(value as LeadTurnUnknownCause)
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const cpId = (prefix: string, value: unknown) =>
@@ -964,7 +978,13 @@ export function createLeadTurnRuntime(
             occurredAt: event.occurredAt,
             type: event.type as 'status' | 'output' | 'interaction' | 'usage' | 'artifact',
             ...(event.type === 'status' && record(event.data) && isState(event.data.state)
-              ? { state: event.data.state }
+              ? {
+                  state: event.data.state,
+                  // An undecided run says why it stopped, as one word from the fixed list only.
+                  ...(event.data.state === 'unknown' && isUnknownCause(event.data.causeCode)
+                    ? { causeCode: event.data.causeCode }
+                    : {}),
+                }
               : {}),
           }
         })

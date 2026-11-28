@@ -907,6 +907,51 @@ test('progress validates cursor ordering and projects no raw data or provider er
   expect(await f.service.progress(scope, 1)).toMatchObject({ events: [], nextSequence: 1 })
 })
 
+const statusEvent = (sequence: number, data: Record<string, unknown>) => ({
+  handleId: 'runtime-handle',
+  sequence,
+  occurredAt: '2026-11-28T04:40:00Z',
+  type: 'status',
+  data,
+})
+test('progress names why an undecided run stopped, from the fixed cause list only', async () => {
+  // Mac cert G1 (Nov 28): the machine left a run unknown because OpenCode Go was unreachable.
+  // Its status event names the cause, so the turn can read as the provider, not only "Unknown".
+  const f = fixture()
+  await f.service.prepare(scope)
+  await f.service.dispatch(scope)
+  f.adapter.progress = async () => ({
+    ...binding,
+    events: [
+      statusEvent(1, { state: 'running' }),
+      statusEvent(2, {
+        state: 'unknown',
+        reasonCode: 'PI_INFERENCE_RECONCILIATION_REQUIRED',
+        causeCode: 'provider_error',
+      }),
+      // A word outside the list, or a cause on any other state, is dropped.
+      statusEvent(3, { state: 'unknown', causeCode: 'sk-provider-detail' }),
+      statusEvent(4, { state: 'timed_out', causeCode: 'provider_error' }),
+    ],
+    nextSequence: 4,
+  })
+  const progress = await f.service.progress(scope, 0)
+  expect(progress.events).toEqual([
+    { sequence: 1, occurredAt: '2026-11-28T04:40:00Z', type: 'status', state: 'running' },
+    {
+      sequence: 2,
+      occurredAt: '2026-11-28T04:40:00Z',
+      type: 'status',
+      state: 'unknown',
+      causeCode: 'provider_error',
+    },
+    { sequence: 3, occurredAt: '2026-11-28T04:40:00Z', type: 'status', state: 'unknown' },
+    { sequence: 4, occurredAt: '2026-11-28T04:40:00Z', type: 'status', state: 'timed_out' },
+  ])
+  expect(JSON.stringify(progress)).not.toContain('sk-provider-detail')
+  expect(JSON.stringify(progress)).not.toContain('PI_INFERENCE_RECONCILIATION_REQUIRED')
+})
+
 test('missing or expired preparation never persists a start or reaches inference', async () => {
   for (const invalid of [
     { ...selection, preparationRef: undefined },
