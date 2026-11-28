@@ -1,6 +1,7 @@
 import type {
   ApiLeadChildAllowance,
   ApiLeadTurnMachineQueue,
+  ApiLeadTurnProgress,
   ApiLeadTurnStatus,
   ApiLeadTurnProgressResponse,
   ApiLeadTurnResponse,
@@ -50,6 +51,11 @@ export type LeadTurnView = Readonly<{
    * turn stays unprepared, until a prepare gets an answer.
    */
   hostUnreachable?: boolean
+  /**
+   * The machine left the run undecided because its model provider could not be reached (an
+   * `unknown` status with cause `provider_error`). Kept until a later status says otherwise.
+   */
+  providerUnreachable?: boolean
 }>
 export type LeadTurnPort = Readonly<{
   latest: (scope: LeadTurnScope) => Promise<{ leadTurn: ApiLeadTurnStatus | null }>
@@ -79,6 +85,7 @@ const empty = (): LeadTurnView => ({
   lastRefusal: null,
   machineQueuedUntil: null,
   hostUnreachable: false,
+  providerUnreachable: false,
 })
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
@@ -130,6 +137,21 @@ export function leadTurnHostUnanswered(error: unknown): boolean {
   const code =
     typeof error.code === 'string' ? error.code : error instanceof Error ? error.message : undefined
   return code !== undefined && HOST_UNANSWERED.has(code)
+}
+
+/**
+ * Whether the newest status among `events` says the model provider could not be reached; `held`
+ * when the events carry no status.
+ */
+export function leadTurnProviderUnreachable(
+  events: readonly ApiLeadTurnProgress[],
+  held: boolean
+): boolean {
+  let unreachable = held
+  for (const event of events)
+    if (event.type === 'status' && event.state)
+      unreachable = event.state === 'unknown' && event.causeCode === 'provider_error'
+  return unreachable
 }
 
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
@@ -275,7 +297,13 @@ export function createLeadTurnViewController(options: {
   const carried = (turn: ApiLeadTurnStatus) =>
     refusalOf(turn) ?? (turn.state === 'blocked' && !turn.dispatchId ? view.lastRefusal : null)
   const accept = (turn: ApiLeadTurnStatus) =>
-    update({ turn, funding: null, lastRefusal: refusalOf(turn), hostUnreachable: false })
+    update({
+      turn,
+      funding: null,
+      lastRefusal: refusalOf(turn),
+      hostUnreachable: false,
+      providerUnreachable: false,
+    })
   /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
   const unreachableStill = (turn: ApiLeadTurnStatus) =>
     Boolean(view.hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
@@ -352,6 +380,9 @@ export function createLeadTurnViewController(options: {
         turn: result.leadTurn,
         lastRefusal: carried(result.leadTurn),
         hostUnreachable: unreachableStill(result.leadTurn),
+        // A turn that is no longer undecided no longer reads as stopped by its provider.
+        providerUnreachable:
+          Boolean(view.providerUnreachable) && result.leadTurn.state === 'unknown',
       })
       queue(result.machineQueue)
       if (result.leadTurn.dispatchId) {
@@ -369,15 +400,24 @@ export function createLeadTurnViewController(options: {
           turn: progress.leadTurn,
           cursor: progress.nextSequence,
           lastRefusal: carried(progress.leadTurn),
+          providerUnreachable: leadTurnProviderUnreachable(
+            progress.events,
+            Boolean(view.providerUnreachable)
+          ),
         })
       }
       const binding = leadFundingBinding(view.turn)
       // The payer shows while a turn is prepared or live. An ended turn has none to show, and its
       // machine may refuse to answer for it; a refused read used to fail the whole refresh, so a
       // stopped turn read "Status unavailable" over a clean ledger (adea#4, the 2026-11-27 cert).
+      // A run its provider could not answer holds no permission to run or spend again, so it has
+      // no payer to show either: its refused read hid the provider state for five minutes (Mac
+      // cert G1, Nov 28).
+      const providerStopped = view.turn?.state === 'unknown' && Boolean(view.providerUnreachable)
       if (
         binding &&
         !terminal.has(view.turn!.state) &&
+        !providerStopped &&
         (view.turn?.state !== 'prepared' || leadPreparationCurrent(view.turn, now()))
       ) {
         const fundingResponse = await options.port.funding(scope, binding)

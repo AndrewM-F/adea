@@ -177,6 +177,7 @@ export type {
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,
   LeadTurnReasonCode,
+  LeadTurnUnknownCause,
 } from '../lead-turns'
 import type { ApiHandoffTarget } from '../lead-turns'
 
