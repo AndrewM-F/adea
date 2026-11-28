@@ -29,7 +29,7 @@ export function appLauncherPath(execPath: string): string {
 }
 
 /** The executable path of `pid` as `ps` reports it, or undefined. */
-function processCommand(pid: number): string | undefined {
+export function processCommand(pid: number): string | undefined {
   try {
     const result = Bun.spawnSync(['ps', '-o', 'comm=', '-p', String(pid)], {
       stdout: 'pipe',

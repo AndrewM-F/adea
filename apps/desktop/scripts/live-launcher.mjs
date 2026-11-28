@@ -1,0 +1,292 @@
+// The "Adea (Dev)" launcher app (macOS): what the Dock, Spotlight and Launchpad open.
+//
+// It is an AppleScript applet, so it is a real app: it shows in the Dock the moment it is clicked
+// and puts up a progress window ("Starting Adea (Dev)", with the step the runner is on) until the
+// developer app's window is up, then quits and leaves the Dock to that window. The framework's
+// launcher was a shell script marked LSUIElement: no Dock icon and nothing on screen for a minute,
+// so the only thing a user could pin was the inner build bundle, which cannot start on its own.
+//
+// The applet starts a supervisor (Contents/Resources/run-dev.sh) detached from itself. The
+// supervisor runs the runner command from the checkout in a login shell, so it finds bun on the
+// terminal's PATH, and starts it again when it asks (exit 75, after a dependency update) or when it
+// crashes (exit 128 and above, a signal or an abort such as running out of memory), with backoff.
+// A click while it runs brings the window forward instead of starting a second copy.
+//
+// The pure parts (the supervisor script and the applet source) are exported for the tests;
+// `installLauncher` does the macOS-only file work.
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+/** POSIX shell single quoting. */
+export const shellQuote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`
+
+/** An AppleScript string literal. */
+export const appleScriptString = (value) =>
+  `"${String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+
+/** Commands of the launcher's own processes; the runner's bundle reaping must leave these alone. */
+export const LAUNCHER_PROCESS_MARKERS = [
+  '/Contents/MacOS/applet',
+  '/Contents/Resources/run-dev.sh',
+  // The framework's earlier shell-script launcher.
+  '/Contents/MacOS/developer-app',
+]
+
+/** Whether a `ps` command line belongs to the launcher rather than the developer app's bundle. */
+export const isLauncherProcess = (command) =>
+  LAUNCHER_PROCESS_MARKERS.some((marker) => command.includes(marker))
+
+/**
+ * The supervisor: `run-dev.sh` starts the runner and keeps it running; `--status`, `--stop`,
+ * `--progress` and `--tail` are what the applet asks it.
+ */
+export function supervisorScript({ name, checkout, command, log, stateDir }) {
+  const title = name.replaceAll('"', '')
+  return `#!/bin/zsh -l
+# ${title}'s supervisor, written by \`bun run desktop:live:install\`; reinstall to change it.
+state=${shellQuote(stateDir)}
+log=${shellQuote(log)}
+pidfile="$state/supervisor.pid"
+mkdir -p "$state"
+
+supervising() { [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null }
+# A runner started from a terminal owns the app as much as this supervisor does.
+runner() { pgrep -f 'apps/desktop/scripts/live(-main)?[.]mjs' >/dev/null 2>&1 }
+notify() {
+  osascript -e "display notification \\"$1\\" with title \\"${title}\\"" >/dev/null 2>&1
+}
+
+case "$1" in
+  --status) if supervising || runner; then print running; else print stopped; fi; exit 0 ;;
+  --stop) supervising && kill -TERM "$(<"$pidfile")"; exit 0 ;;
+  --progress) grep -E '^(desktop (live|main):|installing)' "$log" 2>/dev/null | tail -n 1 | cut -c1-140; exit 0 ;;
+  --tail) tail -n 12 "$log" 2>/dev/null; exit 0 ;;
+esac
+
+if supervising || runner; then exit 0; fi
+print $$ > "$pidfile"
+child=0
+stop() {
+  (( child > 0 )) && kill -TERM $child 2>/dev/null && wait $child 2>/dev/null
+  rm -f "$pidfile"
+  exit 0
+}
+trap stop TERM INT HUP
+
+# One log per launch, the previous one kept beside it.
+[[ -f $log ]] && mv -f "$log" "$log.1"
+cd ${shellQuote(checkout)} || { notify "The checkout is missing: ${checkout.replaceAll('"', '')}"; rm -f "$pidfile"; exit 1 }
+
+crashes=()
+delay=2
+while true; do
+  started=$SECONDS
+  print "launcher: starting $(date '+%Y-%m-%d %H:%M:%S')" >> "$log"
+  ${command.map(shellQuote).join(' ')} >> "$log" 2>&1 &
+  child=$!
+  wait $child
+  code=$?
+  child=0
+  # 75: the runner asks to be started again (dependencies changed).
+  (( code == 75 )) && continue
+  (( code == 0 )) && break
+  if (( code < 128 )); then
+    # A refusal (the checkout does not parse, local edits in the worktree): starting again would
+    # only refuse again.
+    print "launcher: the app stopped (exit $code)" >> "$log"
+    notify "Stopped (exit $code). The log says why: ~/Library/Logs/${title}.log"
+    break
+  fi
+  (( SECONDS - started >= 300 )) && delay=2
+  recent=()
+  for at in $crashes; do (( SECONDS - at < 600 )) && recent+=($at); done
+  crashes=($recent $SECONDS)
+  if (( \${#crashes} > 5 )); then
+    print "launcher: the app crashed \${#crashes} times in 10 minutes (last exit $code); not starting it again" >> "$log"
+    notify "Crashed \${#crashes} times in 10 minutes; not starting it again. See ~/Library/Logs/${title}.log"
+    break
+  fi
+  print "launcher: the app exited ($code); starting it again in \${delay}s" >> "$log"
+  sleep $delay
+  (( delay = delay * 2 > 60 ? 60 : delay * 2 ))
+done
+rm -f "$pidfile"
+`
+}
+
+/** The applet: start (or find) the supervisor, show progress until the window is up, then quit. */
+export function appletSource({ name, windowIdentifier, log }) {
+  const title = appleScriptString(name)
+  return `-- ${name}'s launcher, written by \`bun run desktop:live:install\`; reinstall to change it.
+property windowId : ${appleScriptString(windowIdentifier)}
+
+on supervisor()
+	return quoted form of (POSIX path of (path to me) & "Contents/Resources/run-dev.sh")
+end supervisor
+
+on ask(question)
+	try
+		-- Questions need no login shell; only the start does (bun on the terminal's PATH).
+		return do shell script "/bin/zsh " & my supervisor() & " " & question
+	on error
+		return ""
+	end try
+end ask
+
+on windowUp()
+	try
+		return application id windowId is running
+	on error
+		return false
+	end try
+end windowUp
+
+on run
+	if my windowUp() then
+		tell application id windowId to activate
+		return
+	end if
+	if my ask("--status") is not "running" then
+		do shell script "/usr/bin/nohup /bin/zsh -l " & my supervisor() & " >/dev/null 2>&1 &"
+	end if
+	set progress total steps to -1
+	set progress completed steps to 0
+	set progress description to "Starting " & ${title}
+	set progress additional description to "Preparing the checkout"
+	-- The supervisor's login shell can take a few seconds to write its pid: "stopped" counts as a
+	-- failure only once it was seen running, or after 30 seconds.
+	set seenRunning to false
+	set waited to 0
+	try
+		repeat
+			delay 1
+			set waited to waited + 1
+			if my windowUp() then exit repeat
+			set supervising to (my ask("--status") is "running")
+			if supervising then set seenRunning to true
+			if not supervising and (seenRunning or waited > 30) then
+				set lastLines to my ask("--tail")
+				display alert (${title} & " did not start") message lastLines as critical buttons {"Open Log", "OK"} default button "OK"
+				if button returned of result is "Open Log" then do shell script "/usr/bin/open -a Console " & quoted form of ${appleScriptString(log)}
+				return
+			end if
+			set stepLine to my ask("--progress")
+			if stepLine is not "" then set progress additional description to stepLine
+		end repeat
+		tell application id windowId to activate
+	on error number -128
+		-- Stop in the progress window: stop the app that was starting.
+		my ask("--stop")
+	end try
+end run
+`
+}
+
+/** The launcher's paths for an install directory. */
+export function launcherPaths({ name, directory = '/Applications', home = homedir() }) {
+  return {
+    app: join(directory, `${name}.app`),
+    log: join(home, 'Library', 'Logs', `${name}.log`),
+    stateDir: join(home, 'Library', 'Application Support', 'Adea Live', 'launcher'),
+  }
+}
+
+const LSREGISTER =
+  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+
+function must(result, what) {
+  if (result.status !== 0)
+    throw new Error(
+      `${what} failed: ${(result.stderr ?? '').toString().trim() || `exit ${result.status}`}`
+    )
+}
+
+/**
+ * Install the launcher app (macOS): an applet named `name`, identifier `identifier`, that runs
+ * `command` from `checkout`. Replaces whatever is at the path, so a Dock icon pinned to it stays.
+ */
+export function installLauncher({
+  name,
+  identifier,
+  windowIdentifier,
+  checkout,
+  command,
+  icon,
+  directory,
+}) {
+  if (process.platform !== 'darwin') throw new Error('The developer app launcher is macOS-only')
+  const { app, log, stateDir } = launcherPaths({ name, directory })
+  const work = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+  try {
+    const source = join(work, 'launcher.applescript')
+    writeFileSync(source, appletSource({ name, windowIdentifier, log }))
+    rmSync(app, { recursive: true, force: true })
+    mkdirSync(dirname(app), { recursive: true })
+    must(spawnSync('osacompile', ['-o', app, source], { encoding: 'utf8' }), 'osacompile')
+
+    const resources = join(app, 'Contents', 'Resources')
+    const script = join(resources, 'run-dev.sh')
+    writeFileSync(script, supervisorScript({ name, checkout, command, log, stateDir }))
+    chmodSync(script, 0o755)
+
+    const plist = join(app, 'Contents', 'Info.plist')
+    for (const [key, value] of [
+      ['CFBundleIdentifier', identifier],
+      ['CFBundleName', name],
+      ['CFBundleDisplayName', name],
+    ])
+      must(
+        spawnSync('plutil', ['-replace', key, '-string', value, plist], { encoding: 'utf8' }),
+        `plutil ${key}`
+      )
+    // A Dock app, never a background agent: the old launcher's LSUIElement is what hid it.
+    spawnSync('plutil', ['-remove', 'LSUIElement', plist], { stdio: 'ignore' })
+
+    if (icon && statSync(icon, { throwIfNoEntry: false })) {
+      const iconset = join(work, 'AppIcon.iconset')
+      mkdirSync(iconset)
+      for (const size of [16, 32, 128, 256, 512])
+        for (const [scale, suffix] of [
+          [1, ''],
+          [2, '@2x'],
+        ]) {
+          const pixels = String(Math.min(size * scale, 1024))
+          spawnSync(
+            'sips',
+            [
+              '-z',
+              pixels,
+              pixels,
+              icon,
+              '--out',
+              join(iconset, `icon_${size}x${size}${suffix}.png`),
+            ],
+            {
+              stdio: 'ignore',
+            }
+          )
+        }
+      // osacompile's applet names its icon `applet` (CFBundleIconFile); replace that file.
+      spawnSync('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'applet.icns')], {
+        stdio: 'ignore',
+      })
+      // A newer applet also carries its icon in an asset catalog, which macOS prefers.
+      rmSync(join(resources, 'Assets.car'), { force: true })
+      spawnSync('plutil', ['-remove', 'CFBundleIconName', plist], { stdio: 'ignore' })
+    }
+
+    // The edits above break osacompile's ad-hoc signature, and Apple silicon will not run an app
+    // whose signature does not match: sign it again, ad hoc.
+    must(
+      spawnSync('codesign', ['--force', '--deep', '--sign', '-', app], { encoding: 'utf8' }),
+      'codesign'
+    )
+    spawnSync(LSREGISTER, ['-f', app], { stdio: 'ignore' })
+    mkdirSync(stateDir, { recursive: true })
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+  return { app, log }
+}

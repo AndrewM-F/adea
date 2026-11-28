@@ -11,7 +11,7 @@
 //   bun run desktop:live            # cloud: the local web dev server (localhost:3000)
 //   bun run desktop:live --hosted   # cloud: the hosted origin (deliberate opt-in)
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -36,6 +36,7 @@ import {
 } from './live-workspace.mjs'
 import { bundlePids, changedFileProblems, runPreflight } from './live-preflight.mjs'
 import { stageShellBuildInputs } from './stage-shell.mjs'
+import { createRestartPolicy, describeExit } from './live-restart.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktopRoot = dirname(here)
@@ -45,6 +46,7 @@ const webRoot = join(repositoryRoot, 'apps', 'web')
 
 const hosted = process.argv.includes('--hosted')
 const vitePort = Number(process.env.ADEA_LIVE_VITE_PORT ?? 5179)
+const viteHeapMb = Number(process.env.ADEA_LIVE_VITE_HEAP_MB ?? 8192)
 const shellPort = Number(process.env.ADEA_LIVE_SHELL_PORT ?? 4799)
 const dataDir =
   process.env.ADEA_LIVE_DATA_DIR ??
@@ -90,7 +92,10 @@ const preflight = runPreflight({
 if (preflight.alreadyRunning) {
   // One checkout, one live app: raise the window that is already there rather than starting a
   // second Vite and shell against the same ports, lease and CEF profile.
-  spawnSync('open', ['-b', 'dev.adea.desktop.live'], { stdio: 'ignore' })
+  // Only a window that exists: opening the bundle before the running instance has started it would
+  // start it without its dev server, and that launch hands itself to the launcher, which lands here.
+  if (bundlePids({ run: runSync, checkout: repositoryRoot }).length > 0)
+    spawnSync('open', ['-b', 'dev.adea.desktop.live'], { stdio: 'ignore' })
   console.log('desktop live: already running; nothing else was started')
   // Nothing was started yet, so there is nothing to shut down.
   process.exit(0)
@@ -103,10 +108,12 @@ if (!existsSync(join(shellRoot, 'node_modules', 'electrobun'))) {
 }
 await stageShellBuildInputs()
 
-// The live app's icon: the violet colourway at every iconset size (macOS sips).
+// The live app's icon: the violet colourway at every iconset size (macOS sips). Sized once and
+// again only when the colourway changes, not on every launch.
 const iconset = join(shellRoot, 'build', 'live-icon.iconset')
 mkdirSync(iconset, { recursive: true })
 const violet = join(shellRoot, 'resources', 'app-icons', 'violet.png')
+const violetTime = statSync(violet, { throwIfNoEntry: false })?.mtimeMs ?? Infinity
 for (const size of [16, 32, 128, 256, 512]) {
   for (const [scale, suffix] of [
     [1, ''],
@@ -114,7 +121,8 @@ for (const size of [16, 32, 128, 256, 512]) {
   ]) {
     const pixels = Math.min(size * scale, 512)
     const out = join(iconset, `icon_${size}x${size}${suffix}.png`)
-    if (process.platform === 'darwin')
+    const fresh = (statSync(out, { throwIfNoEntry: false })?.mtimeMs ?? -1) >= violetTime
+    if (process.platform === 'darwin' && !fresh)
       spawnSync('sips', ['-z', String(pixels), String(pixels), violet, '--out', out], {
         stdio: 'ignore',
       })
@@ -182,23 +190,50 @@ const lifecycle = createLiveWorkspaceLifecycle({
   },
 })
 let shellWatcher
-const vite = start('bun', ['run', 'desktop:live'], {
-  cwd: webRoot,
-  env: {
-    ...process.env,
-    ADEA_DESKTOP_CLOUD_ORIGIN: target.cloudOrigin,
-    // Dev SSR compiles the whole workspace graph from source; Node's default
-    // ~4 GB heap runs out on the first page render.
-    NODE_OPTIONS: [process.env.NODE_OPTIONS, '--max-old-space-size=12288']
-      .filter(Boolean)
-      .join(' '),
-    ADEA_LIVE_VITE_PORT: String(vitePort),
-  },
-})
-vite.on('exit', (code) => {
-  console.error(`desktop live: the Vite dev server exited (${code ?? 'signal'})`)
-  shutdown(code ?? 1)
-})
+const viteEnv = {
+  ...process.env,
+  ADEA_DESKTOP_CLOUD_ORIGIN: target.cloudOrigin,
+  // Dev SSR compiles the whole workspace graph from source; Node's default ~4 GB heap runs out on
+  // the first page render. Steady use sits near 2 GB. The cap is not 12 GB any more: a dev server
+  // that grows past 8 GB is leaking, and it is cheaper to restart it (below) than to let it take
+  // the Mac's memory for an hour before it dies anyway.
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, `--max-old-space-size=${viteHeapMb}`]
+    .filter(Boolean)
+    .join(' '),
+  ADEA_LIVE_VITE_PORT: String(vitePort),
+}
+// A Vite crash (an out-of-memory abort is exit 134) restarts Vite alone, on the same port. The
+// shell and its window stay up: the page's Vite client polls the server while it is gone and
+// reloads once it answers again.
+const viteRestarts = createRestartPolicy()
+let vite
+function startVite() {
+  if (lifecycle.isStopping()) return
+  viteRestarts.started()
+  const child = start('bun', ['run', 'desktop:live'], { cwd: webRoot, env: viteEnv })
+  vite = child
+  child.on('exit', (code, signal) => {
+    if (lifecycle.isStopping() || child !== vite) return
+    const wait = viteRestarts.crashed()
+    if (wait === undefined) {
+      console.error(
+        `desktop live: the Vite dev server exited (${describeExit(code, signal)}), ${viteRestarts.recentCrashes()} times in 10 minutes; stopping`
+      )
+      shutdown(code || 1)
+      return
+    }
+    console.error(
+      `desktop live: the Vite dev server exited (${describeExit(code, signal)}); restarting it in ${Math.round(wait / 1000)}s`
+    )
+    setTimeout(() => {
+      // Its group (bun and the node process under it) must be gone before the port is reused.
+      void drainGroup(child)
+        .catch(() => undefined)
+        .then(startVite)
+    }, wait)
+  })
+}
+startVite()
 
 const shellEnv = {
   ...process.env,
@@ -217,13 +252,43 @@ const shellEnv = {
 
 let shell
 let restarting = false
+// Quitting the window ends the shell with exit 0, which stops the developer app. Any other end (a
+// crash, a kill from outside) starts the shell again, with the same backoff as Vite.
+const shellRestarts = createRestartPolicy()
 function startShell() {
   if (lifecycle.isStopping()) return
-  shell = start('bunx', ['--bun', 'electrobun', 'dev'], { cwd: shellRoot, env: shellEnv })
-  shell.on('exit', (code) => {
-    if (restarting) return
-    console.log(`desktop live: the shell exited (${code ?? 'signal'})`)
-    shutdown(code ?? 0)
+  shellRestarts.started()
+  const child = start('bunx', ['--bun', 'electrobun', 'dev'], { cwd: shellRoot, env: shellEnv })
+  shell = child
+  child.on('exit', (code, signal) => {
+    if (restarting || lifecycle.isStopping() || child !== shell) return
+    if (code === 0) {
+      console.log('desktop live: the shell exited (exit 0)')
+      shutdown(0)
+      return
+    }
+    const wait = shellRestarts.crashed()
+    if (wait === undefined) {
+      console.error(
+        `desktop live: the shell exited (${describeExit(code, signal)}), ${shellRestarts.recentCrashes()} times in 10 minutes; stopping`
+      )
+      shutdown(code ?? 1)
+      return
+    }
+    console.error(
+      `desktop live: the shell exited (${describeExit(code, signal)}); restarting it in ${Math.round(wait / 1000)}s`
+    )
+    setTimeout(() => {
+      void restartLiveShell(child, {
+        drain: drainGroup,
+        isStopping: lifecycle.isStopping,
+        start: startShell,
+        setRestarting: (value) => {
+          restarting = value
+        },
+        fail: () => lifecycle.shutdown(1),
+      })
+    }, wait)
   })
 }
 
