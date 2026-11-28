@@ -215,3 +215,46 @@ export function sessionRunRelaunchInput(run: SessionEndedRun): ConversationLaunc
     ...(run.relaunch.modelId === undefined ? { harnessDefaultModel: true } : {}),
   }
 }
+
+/**
+ * Whether the session's newest run in this generation is a structured run that has had nothing to
+ * work on yet: no message was handed to it and its harness has said nothing (Start again, or a
+ * launch with no first message). Such a run is waiting for the person, so chat must not say it is
+ * working or responding, whatever the host's run state reads while it starts. The newest
+ * `run.created` names the run; without one in the window this is false.
+ */
+export function sessionRunAwaitingFirstMessage(
+  events: readonly RuntimeEvent[],
+  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+): boolean {
+  let created: { harnessRunId: string; seq: bigint } | undefined
+  const terminal = new Set<string>()
+  const engaged = new Set<string>()
+  const ended = new Set<string>()
+  for (const event of events) {
+    if (
+      event.runtimeSessionId !== identity.runtimeSessionId ||
+      event.generation !== identity.generation
+    )
+      continue
+    const payload = payloadOf(event)
+    const harnessRunId =
+      typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
+    if (!harnessRunId) continue
+    const seq = sequenceOf(event)
+    if (event.kind === 'run.created' && (!created || seq > created.seq))
+      created = { harnessRunId, seq }
+    if (
+      (event.kind === 'run.created' || event.kind === 'run.starting') &&
+      (payload?.transport === 'pty_process' || typeof payload?.terminalId === 'string')
+    )
+      terminal.add(harnessRunId)
+    // A message handed to the run, or anything its harness reported, is work under way.
+    if (event.kind === 'turn.user_input' || event.source !== 'host') engaged.add(harnessRunId)
+    if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind))
+      ended.add(harnessRunId)
+  }
+  if (!created) return false
+  const id = created.harnessRunId
+  return !terminal.has(id) && !engaged.has(id) && !ended.has(id)
+}

@@ -92,7 +92,8 @@ function fakeWorktreeService(root: string): WorktreeService {
 
 /**
  * A stand-in ACP harness: answers the handshake, and on a prompt writes its pid, streams the start
- * of a reply and then never finishes the turn, so it is mid-stream until it is killed.
+ * of a reply and then never finishes the turn, so it is mid-stream until it is killed. A prompt
+ * that says "please answer" is answered in full instead.
  */
 function harnessScript(pidFile: string): string {
   return `
@@ -106,6 +107,11 @@ process.stdin.on('data', (chunk) => {
     const m = JSON.parse(buffer.slice(0, i)); buffer = buffer.slice(i + 1)
     if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: 1 } })
     else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 's1' } })
+    else if (m.method === 'session/prompt' && JSON.stringify(m.params).includes('please answer')) {
+      appendFileSync(${JSON.stringify(pidFile)}, process.pid + '\\n')
+      send({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: 'Back and ready' } } } })
+      send({ id: m.id, result: { stopReason: 'end_turn' } })
+    }
     else if (m.method === 'session/prompt') {
       send({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'Working on it' } } } })
       appendFileSync(${JSON.stringify(pidFile)}, process.pid + '\\n')
@@ -487,6 +493,120 @@ describe('an ACP harness process that ends on its own', () => {
           .harness!.events.read(session.id)
           .filter((event) => event.kind === 'run.disconnected' && event.harnessRunId === rerun.id)
       ).toEqual([])
+    } finally {
+      for (const pid of pids()) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }
+      host.dispose()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('Start again after a kill: the new run waits for input, a follow-up is answered, and both runs stay in the log', async () => {
+    const { dataDir, root, driver, pids } = folders()
+    const { host, channel } = await boot(dataDir, driver, root)
+    try {
+      const session = await createSession(host, channel)
+      await connect(channel, session.id)
+      const run = await launch(channel, session.id, 'Refactor the parser')
+      await waitFor(() => pids().length === 1)
+      await waitFor(async () => (await runsOf(channel, session.id))[0]?.state === 'working')
+      process.kill(pids()[0]!, 'SIGKILL')
+      await waitFor(
+        async () =>
+          (await runsOf(channel, session.id)).find((entry) => entry.id === run.id)?.state ===
+          'disconnected'
+      )
+      const endedGeneration = (await currentSession(channel, session.id)).generation
+
+      // Start again: the chat relaunches the same harness with no prompt. A new harness starts,
+      // and once its handshake is done the run waits for the first message instead of "starting".
+      const restarted = await launch(channel, session.id)
+      expect(restarted.id).not.toBe(run.id)
+      const waiting = (await runsOf(channel, session.id)).find((entry) => entry.id === restarted.id)
+      expect(waiting?.state).toBe('awaiting_input')
+      const fresh = host.harness!.lane.readyFor(session.id)
+      expect(fresh?.state).toBe('ready')
+      // Nothing was sent to the new harness: no prompt is pending.
+      expect(pids()).toHaveLength(1)
+
+      // A follow-up is handed over at once and answered, and the run waits again afterwards.
+      const live = await currentSession(channel, session.id)
+      expect(live.generation).toBeGreaterThan(endedGeneration)
+      const followUp = (body: Record<string, unknown>) =>
+        channel.execute(
+          commandFor(
+            'dev.session.followUps',
+            SCOPE_A,
+            { runtimeSessionId: live.id, expectedGeneration: live.generation, ...body },
+            { resource: sessionResource(live), idempotencyKey: randomUUID() }
+          )
+        )
+      const queue = okValue(await followUp({ action: 'read' })) as unknown as { version: number }
+      const enqueued = okValue(
+        await followUp({
+          action: 'enqueue',
+          expectedVersion: queue.version,
+          messageId: 'msg-after-restart',
+          text: 'Are you back? please answer',
+        })
+      ) as unknown as { version: number; delivery: string }
+      expect(enqueued.delivery).toBe('ready')
+      const delivered = okValue(
+        await followUp({ action: 'deliver', expectedVersion: enqueued.version })
+      ) as unknown as { items: unknown[]; lastDelivery?: { status: string } }
+      expect(delivered.lastDelivery?.status).toBe('accepted')
+      await waitFor(() => pids().length === 2)
+      expect(pids()[1]).not.toBe(pids()[0])
+      await waitFor(() =>
+        host
+          .harness!.events.read(session.id)
+          .some(
+            (event) =>
+              event.harnessRunId === restarted.id &&
+              JSON.stringify(event).includes('Back and ready')
+          )
+      )
+      await waitFor(
+        async () =>
+          (await runsOf(channel, session.id)).find((entry) => entry.id === restarted.id)?.state ===
+          'awaiting_input'
+      )
+      const transitions = readFileSync(
+        join(dataDir, 'dev-runtime', 'harness', 'runs.jsonl'),
+        'utf8'
+      )
+        .split('\n')
+        .filter((line) => line.includes(restarted.id))
+        .join('\n')
+      expect(transitions).toContain('"to":"working"')
+
+      // The session's log keeps both runs: the earlier run's turn and its end, then the new run.
+      const events = host.harness!.events.read(session.id)
+      const created = events.filter((event) => event.kind === 'run.created')
+      expect(created.map((event) => event.harnessRunId)).toEqual([run.id, restarted.id])
+      expect(
+        events.some(
+          (event) =>
+            event.harnessRunId === run.id && JSON.stringify(event).includes('Working on it')
+        )
+      ).toBe(true)
+      expect(
+        events.some((event) => event.kind === 'run.disconnected' && event.harnessRunId === run.id)
+      ).toBe(true)
+      expect(
+        events.some(
+          (event) => event.harnessRunId === restarted.id && event.generation === live.generation
+        )
+      ).toBe(true)
+      await host.harness!.lane.close({
+        acpConnectionId: fresh!.id,
+        expectedGeneration: fresh!.generation,
+      })
     } finally {
       for (const pid of pids()) {
         try {
