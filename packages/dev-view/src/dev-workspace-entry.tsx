@@ -21,7 +21,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   FolderTree,
@@ -102,6 +102,7 @@ import {
   sameTerminalLeafView,
 } from './terminal/terminal-leaf-view'
 import {
+  recoveryNoticeOutdated,
   resolveDevSelection,
   selectableDevProjects,
   sameDevSelection,
@@ -414,6 +415,7 @@ const RuntimeTerminalPane = lazy(() =>
 )
 
 const loadTerminals = () => import('./terminal/runtime-terminal-pane')
+const loadSessionRunTerminal = () => import('./terminal/session-run-terminal')
 
 /**
  * Moves focus to a pane. `typing` is for keyboard moves: the pane's terminal takes the keys, so
@@ -637,6 +639,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * when the user makes an explicit selection.
    */
   const [recoveryNotice, setRecoveryNotice] = createCurrentSignal('')
+  /** Why the latched notice was raised, so it can come down once it no longer holds. */
+  const [recoveryReason, setRecoveryReason] = createCurrentSignal<DevSelectionReason>()
+  const clearRecoveryNotice = () => {
+    if (recoveryNotice()) dismissNotice('dev-selection-recovery')
+    setRecoveryNotice('')
+    setRecoveryReason(undefined)
+  }
   // The right utility slot's panes share one bundled sidebar, so its single
   // top-bar toggle reopens the pane that was visible before the collapse.
   const [runtimeBindingReady, setRuntimeBindingReady] = createCurrentSignal(false)
@@ -926,6 +935,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // tick it appeared.
       if (!recoveryNotice()) {
         setRecoveryNotice(RECOVERY_COPY[result.reason])
+        setRecoveryReason(result.reason)
         // A toast, not a bar over the panes: the panes keep their place and the whole sentence
         // shows at the toast's width. One per latched recovery.
         notifyInfo(RECOVERY_COPY[result.reason], { key: 'dev-selection-recovery' })
@@ -933,6 +943,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       setAnnouncement(RECOVERY_COPY[result.reason])
     }
   )
+  // "This project has no live sessions" stays up only while it is true: the project's first
+  // session (New session starts one at once, in a terminal) takes it down as soon as it is listed.
+  createEffect(selection, (result) => {
+    if (!recoveryNoticeOutdated(recoveryReason(), result)) return
+    clearRecoveryNotice()
+  })
 
   // The Dev selection family in the shared store is this surface's own record
   // of what it resolved; Dev View is its single writer (sidebar picks,
@@ -1341,6 +1357,70 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   /**
+   * A harness started into a terminal (New session, ⌘⌥T) is bound to its run, not recorded as the
+   * session's primary terminal: a pane learnt it only from the launch's reply. A session whose
+   * pane says "No terminal open" while its run is live shows that run's terminal there instead.
+   * Not while a first terminal is on its way (its own reply fills the pane), and not after the
+   * person closed the pane (a kept terminal stays closed until they reopen it).
+   */
+  createEffect(
+    () => {
+      const runtimeSessionId = selectedSession()
+      const record = selectedSessionRecord()
+      const scope = activeScope()
+      if (!runtimeSessionId || !record || !scope || fixtureMode() || !selectedSessionWorktreeId())
+        return undefined
+      if (firstTerminalStarting(runtimeSessionId) || terminalCloseOutcome() !== undefined)
+        return undefined
+      const leaves = listLeaves(layout().center)
+      const empty = leaves.some(
+        (leaf) =>
+          leaf.pane === 'terminal' &&
+          (isTerminalPlaceholderLeaf(leaf) || (leaf.resourceId === undefined && !record.terminalId))
+      )
+      if (!empty) return undefined
+      // The record's generation and state move when a run starts or ends: each asks again. A
+      // key, so a layout change that leaves the pane empty does not read the runs again.
+      return `${runtimeSessionId}\u0000${record.generation ?? ''}\u0000${record.state}`
+    },
+    (wanted) => {
+      if (!wanted) return
+      const runtimeSessionId = untrack(selectedSession)
+      const scope = untrack(activeScope)
+      if (!scope) return
+      let current = true
+      void loadSessionRunTerminal()
+        .then(async ({ readSessionRunTerminal, paneToShowRunTerminal }) => {
+          const terminalId = await readSessionRunTerminal({
+            execute: (command) => props.runtime.execute(command),
+            scope,
+            runtimeSessionId,
+          })
+          if (!current || !terminalId || selectedSession() !== runtimeSessionId) return
+          const leafId = paneToShowRunTerminal({
+            leaves: listLeaves(layout().center),
+            terminalId,
+            primaryTerminalId: selectedSessionRecord()?.terminalId,
+          })
+          if (!leafId) return
+          updateLayout((state) => ({
+            ...state,
+            center: replaceLeaf(state.center, leafId, {
+              kind: 'leaf',
+              id: `dev-terminal-${++nextPaneId}`,
+              pane: 'terminal',
+              resourceId: terminalId,
+            }),
+          }))
+          setAnnouncement('Showing the terminal this session runs in')
+        })
+        .catch(() => undefined)
+      return () => {
+        current = false
+      }
+    }
+  )
+  /**
    * The test fixture renders its own terminal in every terminal leaf (see `renderTerminalLeaf`), so
    * under it no terminal pane is empty: each keeps its header and pane actions, and Split Right
    * splits it instead of filling it.
@@ -1696,7 +1776,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (workspaceStore.snapshot().selectedDevProjectId !== projectId)
       store.setSelectedDevProjectId(projectId)
     if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
-    setRecoveryNotice('')
+    clearRecoveryNotice()
     props.onSelectionChange?.({ projectId, sessionId })
   }
   let openAddProjectPanel: (() => void) | undefined

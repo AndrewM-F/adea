@@ -155,7 +155,13 @@ export async function listDevHarnessRuns(
     typeof item.runtimeSessionId === 'string' &&
     typeof item.state === 'string' &&
     runStates.has(item.state)
-      ? [{ runtimeSessionId: item.runtimeSessionId, state: item.state as DevNavRun['state'] }]
+      ? [
+          {
+            runtimeSessionId: item.runtimeSessionId,
+            state: item.state as DevNavRun['state'],
+            ...(typeof item.startedAt === 'string' ? { startedAt: item.startedAt } : {}),
+          },
+        ]
       : []
   )
 }

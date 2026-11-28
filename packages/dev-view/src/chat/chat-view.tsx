@@ -46,6 +46,7 @@ import {
   type HandoffActionState,
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
+import { sessionTerminalRun } from './model/terminal-run'
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
 import { keepEqual } from '../source-control-app/model/keep-equal'
@@ -271,6 +272,15 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
   )
   const [streamError, setStreamError] = createSignal<string | undefined>()
+  // A harness launched into a terminal has no structured driver: chat says so and points at the
+  // terminal, rather than "preparing" for as long as the CLI runs.
+  const runsInTerminal = createMemo(
+    () =>
+      sessionTerminalRun(transcript().events, {
+        runtimeSessionId: sessionId(),
+        generation: generation(),
+      }) !== undefined
+  )
   const [mounted, setMounted] = createSignal(false)
   // Handoff action state (#1177): the single-flight action machine plus
   // the monotonic view/action epoch. Every session switch and every
@@ -661,6 +671,25 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               }
             />
           </Show>
+          <Show when={runsInTerminal()}>
+            <ChatNotice
+              tone="info"
+              live="polite"
+              title="This session runs in the terminal."
+              action={
+                <Show when={props.onJumpToTerminal}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => props.onJumpToTerminal?.()}
+                  >
+                    Show terminal
+                  </Button>
+                </Show>
+              }
+            />
+          </Show>
           <ChatTranscriptNotices
             transcript={transcript()}
             projection={projection()}
@@ -750,6 +779,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   authority={props.authority}
                   connected={connected()}
                   awaitingApproval={props.awaitingApproval}
+                  runsInTerminal={runsInTerminal()}
                   busy={lifecycle() === 'active'}
                   onSend={props.onSend || props.model ? send : undefined}
                   onSteer={props.onSteer}

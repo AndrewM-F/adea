@@ -1,13 +1,23 @@
 import type { ChatConversation } from './model'
 import type { ChatInputAuthority } from './chat-composer'
 
+/**
+ * A session started in a terminal runs its CLI there and nowhere else: chat says so, instead of a
+ * "preparing" that never ends, and points at the terminal.
+ */
+export const CHAT_TERMINAL_SESSION_REASON =
+  'This session runs in the terminal. Show it as a terminal to type to it.'
+
 export function chatComposerDisabledReason(props: {
   conversation: ChatConversation
   authority: ChatInputAuthority
   connected: boolean
   awaitingApproval: boolean
+  /** The session's harness runs as a CLI in a terminal: chat has no driver to send through. */
+  runsInTerminal?: boolean
 }): string | undefined {
   if (props.conversation.archived) return 'This conversation is archived.'
+  if (props.runsInTerminal) return CHAT_TERMINAL_SESSION_REASON
   if (!['active', 'ready'].includes(props.conversation.status))
     return `Chat is unavailable while the runtime is ${props.conversation.status}.`
   if (props.authority !== 'chat') return 'Chat input is owned by the active runtime.'

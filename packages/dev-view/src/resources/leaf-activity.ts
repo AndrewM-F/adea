@@ -11,20 +11,53 @@ import { ATTENTION_STATES, RUNNING_STATES } from './activity-model'
 
 export type LeafActivity = 'needs_you' | 'running' | 'idle'
 
+/** Session states with nothing left to do: none of their runs asks for the person. */
+const ENDED_SESSION_STATES: ReadonlySet<string> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'archived',
+])
+
+const LIVE_STATES: ReadonlySet<HarnessRun['state']> = new Set([
+  ...ATTENTION_STATES,
+  ...RUNNING_STATES,
+])
+
+type LeafRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
+  Partial<Pick<HarnessRun, 'startedAt'>>
+
+type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string }>
+
 /**
  * The activity of a leaf whose sessions are `sessions`: `needs_you` when any
  * of their runs waits on the user, else `running` when any is
- * resolving/starting/working, else `idle`. Runs of other sessions are
- * ignored; terminal and unknown run states never count as activity.
+ * resolving/starting/working, else `idle`. A session whose newest run has
+ * ended (the host lists runs newest first; `startedAt` decides when both carry
+ * it) is done: an older run of it still listed as waiting does not make it
+ * need you. Ended sessions, runs of other sessions, and terminal and unknown
+ * run states never count as activity.
  */
 export function leafActivity(
-  runs: readonly Pick<HarnessRun, 'runtimeSessionId' | 'state'>[],
-  sessions: readonly Pick<RuntimeSession, 'id'>[]
+  runs: readonly LeafRun[],
+  sessions: readonly LeafSession[]
 ): LeafActivity {
-  const sessionIds = new Set(sessions.map((session) => session.id))
+  const open = new Set(
+    sessions
+      .filter((session) => session.state === undefined || !ENDED_SESSION_STATES.has(session.state))
+      .map((session) => session.id)
+  )
+  const newest = new Map<string, LeafRun>()
+  for (const run of runs) {
+    if (!open.has(run.runtimeSessionId)) continue
+    const seen = newest.get(run.runtimeSessionId)
+    if (!seen || (run.startedAt && seen.startedAt && run.startedAt > seen.startedAt))
+      newest.set(run.runtimeSessionId, run)
+  }
   let running = false
   for (const run of runs) {
-    if (!sessionIds.has(run.runtimeSessionId)) continue
+    const latest = newest.get(run.runtimeSessionId)
+    if (!latest || !LIVE_STATES.has(latest.state)) continue
     if (ATTENTION_STATES.has(run.state)) return 'needs_you'
     if (RUNNING_STATES.has(run.state)) running = true
   }
