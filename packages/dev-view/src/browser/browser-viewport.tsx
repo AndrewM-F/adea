@@ -907,6 +907,17 @@ export function BrowserViewport(props: {
           </Show>
           <Show when={state() === 'unavailable' && install()?.phase !== 'failed'}>
             <span class="dev-terminal-muted">The page view is not available on this device.</span>
+            {/* The host may have come up since the stream gave up: try again in place. */}
+            <Show when={props.streams}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAttempt((value) => value + 1)}
+              >
+                Retry
+              </Button>
+            </Show>
           </Show>
           <Show when={state() === 'disconnected'}>
             <span class="dev-terminal-muted">Page view disconnected.</span>

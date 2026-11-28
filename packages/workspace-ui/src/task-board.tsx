@@ -15,6 +15,7 @@ import {
   type BoardMove,
 } from '@adea-ai/ui/components/ui/board'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { keyedRows, type KeyedRow } from './keyed-rows'
@@ -71,6 +72,11 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** What the lead is doing with a task, when the board runs beside it. */
   runNote?: (taskId: string) => TaskRunNote | undefined
+  /**
+   * Whether a task the lead finished waits in In review, and how to change it. Shown only when
+   * the board runs beside the lead.
+   */
+  review?: Readonly<{ required: () => boolean; onChange: (required: boolean) => void }>
   selectedTaskId: string | null
   tasks: readonly TaskSummary[]
 }>
@@ -276,9 +282,22 @@ export function TaskBoard(props: Props) {
             {visibleTasks().length} of {props.tasks.length}
           </span>
         </Show>
+        <Show when={props.review}>
+          {(review) => (
+            <div class="conventional-kanban__review ms-auto">
+              <Switch
+                checked={review().required()}
+                onChange={(checked: boolean) => review().onChange(checked)}
+                aria-label="Review Octy’s work before Done"
+                children={false}
+              />
+              <span aria-hidden="true">Review first</span>
+            </div>
+          )}
+        </Show>
         <Button
           type="button"
-          class="ms-auto"
+          class={props.review ? undefined : 'ms-auto'}
           onClick={() => {
             requestPanel()
             props.onSelect(null)

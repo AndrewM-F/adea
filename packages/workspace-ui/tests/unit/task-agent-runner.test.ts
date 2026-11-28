@@ -75,6 +75,24 @@ describe('which task the lead takes next', () => {
       'Couldn’t create the task. Try again.'
     )
   })
+
+  test('a create refused for the workspace says so, not just "try again"', () => {
+    // Adea answers 404 for a workspace it does not hold (a Home that lives only on this Mac).
+    expect(
+      taskWriteFailureCopy(new ApiClientError('x', 404, 'workspace_unavailable'), 'create')
+    ).toBe('This workspace isn’t available. Reload, then retry.')
+    // The fetch never got an answer.
+    expect(taskWriteFailureCopy(new TypeError('Failed to fetch'), 'create')).toBe(
+      'Adea is unreachable. Try again shortly.'
+    )
+    // This Mac's own task board did not answer through the shell bridge.
+    expect(taskWriteFailureCopy(new Error('local_agent_unavailable'), 'create')).toBe(
+      'This computer’s task board isn’t responding. Restart Adea.'
+    )
+    expect(taskWriteFailureCopy(new ApiClientError('x', 428), 'save')).toBe(
+      'Something changed. Try again.'
+    )
+  })
 })
 
 describe('the task runner', () => {
@@ -412,6 +430,74 @@ describe('the task runner', () => {
         expect(calls).toEqual(['prepare', 'assign', 'start', 'start'])
         expect(current.lifecycleState).toBe('in_progress')
       }
+    })
+  }
+
+  for (const review of [true, false]) {
+    test(`moves a finished run to ${review ? 'In review' : 'Done'} when review is ${review ? 'on' : 'off'}`, async () => {
+      let current = task({ id: `t5-${review}`, conversation: { channelId: 'c5' } })
+      let turn: { state: string; dispatchId?: string } = { state: 'blocked' }
+      const calls: string[] = []
+      const save = (next: Partial<TaskSummary>) => {
+        current = { ...current, ...next, version: current.version + 1 }
+        return { task: current }
+      }
+      const finished = Promise.withResolvers<void>()
+      const client = {
+        getTask: async () => ({ task: current }),
+        createMessage: async () => ({ message: { id: 'm5' }, leadTurn: { intentId: 'i5' } }),
+        getLeadTurnStatus: async () => ({ leadTurn: turn }),
+        prepareLeadTurn: async () => {
+          turn = { state: 'prepared' }
+          return {
+            leadTurn: {
+              state: 'prepared',
+              executionId: 'e',
+              attemptId: 'a',
+              selectionRef: 's',
+              selectionRevision: 1,
+            },
+          }
+        },
+        getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+        assignTask: async (_w: string, _t: string, agentId: string) => save({ agentId }),
+        startTask: async (_w: string, _t: string, cmd: { expectedVersion: number }) => {
+          calls.push(`start@${cmd.expectedVersion}`)
+          return save({ lifecycleState: 'in_progress' })
+        },
+        dispatchLeadTurn: async () => {
+          turn = { state: 'completed', dispatchId: 'd' }
+          return { leadTurn: turn }
+        },
+        reviewTask: async (_w: string, _t: string, cmd: { expectedVersion: number }) => {
+          calls.push(`review@${cmd.expectedVersion}`)
+          return save({ lifecycleState: 'in_review' })
+        },
+        completeTask: async (_w: string, _t: string, cmd: { expectedVersion: number }) => {
+          calls.push(`complete@${cmd.expectedVersion}`)
+          return save({ lifecycleState: 'completed' })
+        },
+      }
+      const dispose = createRoot((stop) => {
+        createTaskAgentRunner({
+          client: client as never,
+          enabled: () => true,
+          workspaceId: () => 'w',
+          tasks: () => [current],
+          lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+          review: () => review,
+          refresh: () => {
+            if (current.lifecycleState !== 'in_progress') finished.resolve()
+          },
+          sleep: async () => {},
+        })
+        return stop
+      })
+      flush()
+      await finished.promise
+      dispose()
+      expect(calls).toEqual(['start@2', review ? 'review@3' : 'complete@3'])
+      expect(current.lifecycleState).toBe(review ? 'in_review' : 'completed')
     })
   }
 

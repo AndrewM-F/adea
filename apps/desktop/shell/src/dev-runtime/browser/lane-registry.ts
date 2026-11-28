@@ -311,6 +311,24 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
       return record
     },
 
+    /**
+     * The engine closed an idle lane's browser: a ready lane rests as `suspended` (its generation
+     * and grants are unchanged, so a pane that comes back attaches as before). Any other state is
+     * left as it is, a takeover's `suspended` included.
+     */
+    markResting(id: string): BrowserLaneRecord {
+      const record = lane(id)
+      return record.state === 'ready' ? save({ ...record, state: 'suspended' }) : record
+    },
+
+    /** A resting lane has a browser again: it is ready, unless a person has taken it over. */
+    markAwake(id: string): BrowserLaneRecord {
+      const record = lane(id)
+      return record.state === 'suspended' && record.automationOwner !== 'human_takeover'
+        ? save({ ...record, state: 'ready' })
+        : record
+    },
+
     markCrashed(id: string): BrowserLaneRecord {
       const record = lane(id)
       // A closed lane is terminal; a crash report must not resurrect state.

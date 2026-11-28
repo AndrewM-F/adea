@@ -12,6 +12,7 @@
  * did not start are never pre-selected.
  */
 import type {
+  AdeaMemoryComponentName,
   ForeignProcessRecord,
   MachineResourceSummary,
   PortRecord,
@@ -709,6 +710,79 @@ export function memoryBreakdown(
   }
 }
 
+/** What each part of Adea's memory is called, in display order: the app's own
+ * parts first, then what Adea runs for the person. */
+const ADEA_APP_PARTS: readonly (readonly [AdeaMemoryComponentName, string])[] = [
+  ['app', 'ADEA app'],
+  ['window', 'Window'],
+  ['browser', 'Browser panes'],
+  ['terminal_core', 'Herdr Core'],
+  ['pi_host', 'Pi host'],
+  ['helpers', 'Other helpers'],
+]
+const ADEA_RUNS_PARTS: readonly (readonly [AdeaMemoryComponentName, string])[] = [
+  ['agents', 'Agents'],
+  ['launches', 'Servers and launches'],
+  ['terminals', 'Terminal programs'],
+]
+
+export type AdeaMemoryRow = Readonly<{
+  component: AdeaMemoryComponentName
+  label: string
+  /** `1 process`, `3 processes`. */
+  count: string
+  bytes: number
+}>
+
+export type AdeaMemory = Readonly<{
+  /** The app's own memory: the headline. */
+  appBytes?: number
+  /** What Adea runs (agents, launches, terminal programs), shown beside it. */
+  runsBytes?: number
+  app: readonly AdeaMemoryRow[]
+  runs: readonly AdeaMemoryRow[]
+  /** The tooltip when some process was measured by resident bytes, which
+   * count shared pages once per process. */
+  note?: string
+}>
+
+/** Adea's memory split the way the host measured it, for the overview. Rows
+ * that are empty (no process or no bytes) are left out; without the split,
+ * there are no rows and no app total, and the overview keeps its one total. */
+export function adeaMemory(machine: MachineResourceSummary | undefined): AdeaMemory {
+  const byName = new Map((machine?.adeaComponents ?? []).map((entry) => [entry.component, entry]))
+  const rowsFor = (parts: typeof ADEA_APP_PARTS): AdeaMemoryRow[] =>
+    parts.flatMap(([component, label]) => {
+      const entry = byName.get(component)
+      const size = bytes(entry?.bytes)
+      if (!entry || entry.processCount <= 0 || size === undefined || size <= 0) return []
+      return [
+        {
+          component,
+          label,
+          count: `${entry.processCount} ${entry.processCount === 1 ? 'process' : 'processes'}`,
+          bytes: size,
+        },
+      ]
+    })
+  const app = rowsFor(ADEA_APP_PARTS)
+  const runs = rowsFor(ADEA_RUNS_PARTS)
+  const appBytes = bytes(machine?.adeaAppBytes)
+  const totalBytes = bytes(machine?.adeaResidentBytes)
+  const runsBytes =
+    appBytes !== undefined && totalBytes !== undefined
+      ? Math.max(0, totalBytes - appBytes)
+      : sum(runs.map((row) => row.bytes))
+  const measure = machine?.adeaMemoryMeasure
+  return {
+    ...(appBytes !== undefined ? { appBytes } : {}),
+    ...(appBytes !== undefined && runsBytes !== undefined ? { runsBytes } : {}),
+    app,
+    runs,
+    ...(measure !== undefined && measure !== 'footprint' ? { note: 'Includes shared memory' } : {}),
+  }
+}
+
 /** Widths (0–100, summing to at most 100) for a segmented bar. */
 export function barSegments(values: readonly (number | undefined)[]): number[] {
   const total = values.reduce<number>((acc, value) => acc + (value ?? 0), 0)
@@ -896,10 +970,34 @@ export function cleanupCandidates(input: {
 }
 
 /**
+ * The rows that need a look: leaking or over the memory limit, and stoppable
+ * from this sheet. A protected process (the system's, another user's, one on
+ * the protected list) or one that is not running cannot be acted on here, so
+ * flagging it would send Review to a list with nothing to do. The banner
+ * counts exactly these rows and Review marks exactly these rows.
+ */
+export function flaggedRows(groups: readonly ServerGroup[]): ServerRow[] {
+  return groups
+    .flatMap((group) => group.rows)
+    .filter((row) => row.leak.kind !== 'normal' && row.stoppable)
+}
+
+export type ReviewFlag = Readonly<{ row: ServerRow; reason: string }>
+
+/** What Review marks: each flagged row with the one short reason it was
+ * flagged for, in banner order. */
+export function reviewFlags(groups: readonly ServerGroup[]): ReviewFlag[] {
+  return flaggedRows(groups).map((row) => ({
+    row,
+    reason: leakText(row.leak) ?? 'Over your memory limit',
+  }))
+}
+
+/**
  * The banner: how many things clean-up would act on by default, and the rows
- * that are a real concern (leaking or over the memory limit). An ordinary
- * process holding a port (an agent CLI, a browser) is normal and never raises
- * the banner; it stays listed in clean-up for anyone who wants to stop it.
+ * that are a real concern (see `flaggedRows`). An ordinary process holding a
+ * port (an agent CLI, a browser) is normal and never raises the banner; it
+ * stays listed in clean-up for anyone who wants to stop it.
  */
 export function attentionSummary(
   candidates: readonly CleanupCandidate[],
@@ -911,7 +1009,7 @@ export function attentionSummary(
       candidate.kind === 'worktree' ? candidate.diskBytes : undefined
     )
   )
-  const leaking = groups.flatMap((group) => group.rows).filter((row) => row.leak.kind !== 'normal')
+  const leaking = flaggedRows(groups)
   return {
     count: preselected.length,
     ...(diskBytes !== undefined ? { diskBytes } : {}),
@@ -923,15 +1021,16 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-/** Every kind of issue the banner names, most urgent first: leaking and
- * over-limit rows (Adea's or not), then the clean-up candidates by reason. A
- * foreign row that is a candidate because of its memory is already counted
- * as leaking or over the limit; one that only holds a port is not an issue. */
+/** Every kind of issue the banner names, most urgent first: the flagged
+ * leaking and over-limit rows (Adea's or not), then the clean-up candidates by
+ * reason. A foreign row that is a candidate because of its memory is already
+ * counted as leaking or over the limit; one that only holds a port is not an
+ * issue. */
 export function attentionIssues(
   candidates: readonly CleanupCandidate[],
   groups: readonly ServerGroup[]
 ): string[] {
-  const rows = groups.flatMap((group) => group.rows)
+  const rows = flaggedRows(groups)
   const growing = rows.filter((row) => row.leak.kind === 'growing').length
   const overLimit = rows.filter((row) => row.leak.kind === 'over_limit').length
   const count = (test: (candidate: CleanupCandidate) => boolean) => candidates.filter(test).length

@@ -1263,6 +1263,22 @@ type MachineResourceSummary = {
   memoryTotalBytes?: string
   memoryUsedBytes?: string
   adeaResidentBytes?: string // Adea's whole process tree, machine coverage only
+  adeaAppBytes?: string // the part that is the app itself (app … helpers below)
+  adeaComponents?: {
+    component:
+      | 'app'
+      | 'window'
+      | 'browser'
+      | 'terminal_core'
+      | 'pi_host'
+      | 'helpers'
+      | 'agents'
+      | 'launches'
+      | 'terminals'
+    processCount: number // at least 1; a component with no process is left out
+    bytes: string
+  }[] // display order, at most one entry per component
+  adeaMemoryMeasure?: 'footprint' | 'resident' | 'mixed'
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string
@@ -1971,8 +1987,18 @@ The native boundary receives only the fixed title `Adea` and body
 prompts, tool output, and paths never reach the OS notification request. A
 successful `Utils.showNotification` call returns no delivery receipt, so the
 shell records only that the API call returned. An absent or throwing API is a
-silent typed unavailable outcome. This lane does not probe notification
-permission or claim OS delivery.
+silent typed unavailable outcome. This path never claims OS delivery.
+
+Settings › Notifications shows whether the OS lets these notifications through
+(`notifications_status`), opens the fixed notifications pane
+(`notifications_open_settings`), and sends one fixed test notification on the
+same `Utils.showNotification` path (`notifications_send_test`,
+`apps/desktop/shell/src/notifications/notification-permission.ts`). On macOS
+the status is the permissions page's `notifications` row. Windows reports
+`denied` only when the global `ToastEnabled` switch is 0 and `unknown`
+otherwise; Linux is always `unknown`, and the row shows no status. A test on a
+denied app answers `denied` without posting; a missing or throwing API answers
+`unavailable`.
 
 Chat attaches an existing session by walking the legal paged
 `dev.session.list` body and its opaque cursors; the list body has no
@@ -2355,6 +2381,12 @@ provisioning → ready → navigating ↔ ready → suspended → ready → clos
 Automation ownership is `none | agent | human_takeover`. Transfer increments
 generation and invalidates old input. Browser lane kind and profile identity are
 immutable for the lane lifetime.
+
+A lane outlives its browser process. A lane that no pane has watched and no
+engine call has used for 10 minutes has its Chrome closed; a `ready` one rests as
+`suspended`, with the same generation and grants and the page it showed. The next
+attach or engine call starts Chrome again on the same profile, and the page is
+admitted afresh through the navigation gate. Only `laneClose` ends the lane.
 
 ### Device session
 
@@ -7103,6 +7135,23 @@ A real-browser extension is out of M12 scope. Each lane displays kind, runtime
 node, profile label, automation owner, takeover, and recording state. Lane and
 profile IDs are immutable; generation increments on ownership transfer.
 
+Each `task_owned` and `user_context` lane runs its own Chrome, which an idle lane
+gives back. After 10 minutes with no stream subscriber and no engine call, the
+engine closes the lane's view, and its Chrome process exits. A lane that is
+navigating, recovering or crashed is never closed this way. The lane stays: a
+`ready` lane rests as `suspended`, a lane still `provisioning` stays so, and it
+remembers the last `http`/`https` URL it showed. The idle check runs only while
+some lane has a Chrome, so it stops when the last one exits. The next
+`dev.browser.attach` stream or engine call (screenshot, capture, inspect,
+viewport, navigate) provisions a new view through the normal path, on the same
+profile. Before that call is answered, the remembered URL is navigated again
+through the provider's gate, which checks DNS and policy afresh, exactly like
+`dev.browser.navigate`. A navigation of the caller's own replaces it. The lane
+returns to `ready`, or stays `suspended` under human takeover. Meanwhile the
+screencast stream sends `{kind: "opening"}` and then `{kind: "opened"}` control
+messages, and the pane keeps showing "Opening the page…" rather than a blank
+page. Nothing in this changes the lane's generation.
+
 Navigation permits `http`/`https` only. Resolve and revalidate DNS/IP before
 connection and after redirects; block cloud metadata, loopback privileged
 routes, Unix sockets, private/LAN ranges unless the selected target is a proven
@@ -8100,9 +8149,29 @@ Inventory (one bounded pull per snapshot read):
 - `MachineResourceSummary` reads total and free memory, cumulative CPU times
   (the percentage is a delta between pulls), and the free and total bytes of
   the volume holding the home directory. Under machine coverage it also sums
-  the resident bytes of Adea's whole process tree (the shell process, its
+  the memory of Adea's whole process tree (the shell process, its
   helpers and sidecars, proven launches, and everything below them) as
-  `adeaResidentBytes`.
+  `adeaResidentBytes`, never its launcher ancestors.
+- Each process is measured by its physical footprint on macOS
+  (`proc_pid_rusage`, `ri_phys_footprint`: what Activity Monitor's Memory
+  column shows) and by its resident bytes where the footprint cannot be read
+  (another user's process, another platform). RSS counts every shared page
+  once per process, and every Chromium helper and every Bun process maps the
+  same framework, so a sum of RSS over the tree read well above what it holds.
+  `adeaMemoryMeasure` says which measure the total used. Foreign rows use the
+  same measure.
+- `adeaComponents` splits the total by what each process is for. A process
+  belongs to the outermost process below the shell that names a component: a
+  proven launch (`launches`), a recognized agent CLI from the full harness
+  list regardless of `recognizedHarnesses` (`agents`), an interactive shell
+  (`terminals`), `herdr-core` (`terminal_core`), the Pi host bundle
+  (`pi_host`), a browser pane's Chrome (`browser`), or a Chromium
+  `… Helper (…)` of the window (`window`). An agent below a terminal shell is
+  an agent. The shell process itself is `app`; anything else is `helpers`.
+  `adeaAppBytes` sums `app` through `helpers`; the Resources overview shows
+  the total with one row per component, the app's first. The Herdr Core
+  server and its holder processes run outside the tree (they outlive the
+  app) and are not part of it.
 
 Protection, evaluated by the host on every observation and again before
 every signal:
@@ -9102,13 +9171,21 @@ one, never a polling interval) and no app restart.
 
 Capability matrix (permission × what this lane can honestly report):
 
-| Permission              | Probe (fixed argv)                                                           | granted | denied                                                                                                                         | not_determined                              | unavailable                   |
-| ----------------------- | ---------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ----------------------------- |
-| accessibility           | `osascript` System Events process count, 3 s deadline                        | exit 0  | assistive-access refusal text                                                                                                  | probe deadline hit (consent prompt pending) | other failures                |
-| automation_apple_events | `osascript` Apple Event to Finder, 3 s deadline                              | exit 0  | `errAEEventNotPermitted` text                                                                                                  | probe deadline hit                          | other failures                |
-| screen_recording        | JXA `CGPreflightScreenCaptureAccess` preflight (non-prompting), 3 s deadline | `true`  | `false` (not granted; the preflight cannot separate an unanswered prompt from a refusal, so the fail-closed state is reported) | — (the preflight never prompts)             | probe failure or deadline hit |
-| notifications           | none in this lane                                                            | —       | —                                                                                                                              | —                                           | `capability_unavailable`      |
-| microphone              | none in this lane                                                            | —       | —                                                                                                                              | —                                           | `capability_unavailable`      |
+| Permission              | Probe (fixed argv)                                                           | granted                                  | denied                                                                                                                         | not_determined                              | unavailable                   |
+| ----------------------- | ---------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ----------------------------- |
+| accessibility           | `osascript` System Events process count, 3 s deadline                        | exit 0                                   | assistive-access refusal text                                                                                                  | probe deadline hit (consent prompt pending) | other failures                |
+| automation_apple_events | `osascript` Apple Event to Finder, 3 s deadline                              | exit 0                                   | `errAEEventNotPermitted` text                                                                                                  | probe deadline hit                          | other failures                |
+| screen_recording        | JXA `CGPreflightScreenCaptureAccess` preflight (non-prompting), 3 s deadline | `true`                                   | `false` (not granted; the preflight cannot separate an unanswered prompt from a refusal, so the fail-closed state is reported) | — (the preflight never prompts)             | probe failure or deadline hit |
+| notifications           | in-process `UNUserNotificationCenter` settings read, 2 s deadline            | `authorized`, `provisional`, `ephemeral` | `denied`                                                                                                                       | `notDetermined`                             | no answer, or no app bundle   |
+| microphone              | none in this lane                                                            | —                                        | —                                                                                                                              | —                                           | `capability_unavailable`      |
+
+Notifications are read in the shell's own process from
+`UNUserNotificationCenter`, the center Electrobun posts through, so the answer
+is the app bundle's. The settings handler's argument is freed when the handler
+returns, before a thread-safe JS callback could run, so its invoke function is
+a fixed C function compiled in process with Bun's `cc`: it reads
+`authorizationStatus` on macOS's thread and leaves one word the shell polls
+until the deadline. A process with no bundle identifier never calls the center.
 
 `unavailable` is a first-class typed state (`capability_unavailable`,
 `unsupported_platform`), never a stand-in for denied or granted, and no

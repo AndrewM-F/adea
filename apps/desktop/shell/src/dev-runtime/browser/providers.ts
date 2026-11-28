@@ -494,6 +494,111 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     }
   }
 
+  /**
+   * One navigation through the provider's gate: the person's or agent's (`dev.browser.navigate`),
+   * or the page a lane resting after idleness showed, opened again when its browser restarts.
+   */
+  async function navigateLane(lane: BrowserLaneRecord, url: string) {
+    // First pass: the requested URL is evaluated before any state mutates,
+    // so a policy refusal never even enters `navigating`.
+    // Each navigation the person or agent starts gets its own ledger, captured by every hop
+    // callback below: a late hop from an earlier chain can never count against this one.
+    const ledger: NavigationLedger = { urls: [], initialRegated: false }
+    const initial = await admitHopFor(lane.id, url, diagnosticsFor, ledger)
+    if (!initial.allowed) {
+      diagnosticsFor(lane.id).policy(`navigation refused: ${initial.reason}`)
+      throw new DevCommandProviderError(
+        initial.code === 'ssrf_blocked' ? 'ssrf_blocked' : 'navigation_blocked',
+        initial.reason
+      )
+    }
+    input.lanes.navigate(lane.id)
+    let engineViolatedContract = false
+    try {
+      const result = engine
+        ? await engine.navigate(lane, initial.normalizedUrl, {
+            admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
+            // A page-started navigation was never admitted up front, so its first hop gets the
+            // full policy check rather than the initial-URL re-check.
+            pageNavigation: () => {
+              const pageLedger: NavigationLedger = {
+                urls: [],
+                initialRegated: true,
+              }
+              return {
+                admitHop: (targetUrl) =>
+                  admitHopFor(lane.id, targetUrl, diagnosticsFor, pageLedger),
+              }
+            },
+          })
+        : unavailableEngine()
+      // The engine's reported final URL is untrusted: it must equal the
+      // last URL this provider's own gate admitted. Anything else means the
+      // engine landed somewhere policy never admitted, or reported a hop it
+      // did not take — either way it can no longer be trusted.
+      const hopsTaken = ledger.urls.length
+      const finalUrl = ledger.urls[hopsTaken - 1]
+      if (finalUrl === undefined || result.finalUrl !== finalUrl) {
+        engineViolatedContract = true
+        input.lanes.markCrashed(lane.id)
+        diagnosticsFor(lane.id).crash(
+          'lane engine violated navigation policy: reported a final URL the provider never admitted'
+        )
+        throw new DevCommandProviderError(
+          'ssrf_blocked',
+          'lane engine reported a final URL the navigation policy never admitted'
+        )
+      }
+      lastAdmittedUrlByLane.set(lane.id, finalUrl)
+      const ready = input.lanes.markReady(lane.id)
+      if (hopsTaken > 1)
+        diagnosticsFor(lane.id).network(
+          'info',
+          `navigation admitted across ${hopsTaken} hops; landed on ${finalUrl}`
+        )
+      return {
+        browserLaneId: ready.id,
+        targetId: result.targetId,
+        finalUrl,
+        ...(result.status !== undefined ? { status: result.status } : {}),
+        generation: ready.generation,
+        observedAt: new Date().toISOString(),
+      }
+    } catch (error) {
+      // A contract-violating engine was already crashed and diagnosed.
+      if (engineViolatedContract) throw error
+      const engineCode =
+        error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
+      if (
+        engineCode === 'capability_unavailable' ||
+        engineCode === 'ssrf_blocked' ||
+        engineCode === 'navigation_blocked'
+      ) {
+        input.lanes.markIdle(lane.id)
+        throw new DevCommandProviderError(
+          engineCode,
+          error instanceof Error ? error.message : 'navigation refused'
+        )
+      }
+      if (error instanceof DevCommandProviderError) {
+        // A gate refusal (the engine aborted a redirect) and an unavailable
+        // engine both roll back the transient navigating state so recovery
+        // can retry; any other engine fault is terminal for this lane.
+        if (
+          error.code === 'capability_unavailable' ||
+          error.code === 'ssrf_blocked' ||
+          error.code === 'navigation_blocked'
+        ) {
+          input.lanes.markIdle(lane.id)
+          throw error
+        }
+      }
+      input.lanes.markCrashed(lane.id)
+      diagnosticsFor(lane.id).crash('lane crashed during navigation')
+      throw new DevCommandProviderError('crash_loop', 'lane engine crashed during navigation', true)
+    }
+  }
+
   const providers: Partial<
     Record<string, (command: DevCommand, identity?: ChannelIdentity) => unknown | Promise<unknown>>
   > = {
@@ -544,108 +649,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const lane = laneFor(command)
       assertGeneration(lane, expectedGeneration(command))
       const url = requireString(body(command).url, 'url')
-      // First pass: the requested URL is evaluated before any state mutates,
-      // so a policy refusal never even enters `navigating`.
-      // Each navigation the person or agent starts gets its own ledger, captured by every hop
-      // callback below: a late hop from an earlier chain can never count against this one.
-      const ledger: NavigationLedger = { urls: [], initialRegated: false }
-      const initial = await admitHopFor(lane.id, url, diagnosticsFor, ledger)
-      if (!initial.allowed) {
-        diagnosticsFor(lane.id).policy(`navigation refused: ${initial.reason}`)
-        throw new DevCommandProviderError(
-          initial.code === 'ssrf_blocked' ? 'ssrf_blocked' : 'navigation_blocked',
-          initial.reason
-        )
-      }
-      input.lanes.navigate(lane.id)
-      let engineViolatedContract = false
-      try {
-        const result = engine
-          ? await engine.navigate(lane, initial.normalizedUrl, {
-              admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
-              // A page-started navigation was never admitted up front, so its first hop gets the
-              // full policy check rather than the initial-URL re-check.
-              pageNavigation: () => {
-                const pageLedger: NavigationLedger = {
-                  urls: [],
-                  initialRegated: true,
-                }
-                return {
-                  admitHop: (targetUrl) =>
-                    admitHopFor(lane.id, targetUrl, diagnosticsFor, pageLedger),
-                }
-              },
-            })
-          : unavailableEngine()
-        // The engine's reported final URL is untrusted: it must equal the
-        // last URL this provider's own gate admitted. Anything else means the
-        // engine landed somewhere policy never admitted, or reported a hop it
-        // did not take — either way it can no longer be trusted.
-        const hopsTaken = ledger.urls.length
-        const finalUrl = ledger.urls[hopsTaken - 1]
-        if (finalUrl === undefined || result.finalUrl !== finalUrl) {
-          engineViolatedContract = true
-          input.lanes.markCrashed(lane.id)
-          diagnosticsFor(lane.id).crash(
-            'lane engine violated navigation policy: reported a final URL the provider never admitted'
-          )
-          throw new DevCommandProviderError(
-            'ssrf_blocked',
-            'lane engine reported a final URL the navigation policy never admitted'
-          )
-        }
-        lastAdmittedUrlByLane.set(lane.id, finalUrl)
-        const ready = input.lanes.markReady(lane.id)
-        if (hopsTaken > 1)
-          diagnosticsFor(lane.id).network(
-            'info',
-            `navigation admitted across ${hopsTaken} hops; landed on ${finalUrl}`
-          )
-        return {
-          browserLaneId: ready.id,
-          targetId: result.targetId,
-          finalUrl,
-          ...(result.status !== undefined ? { status: result.status } : {}),
-          generation: ready.generation,
-          observedAt: new Date().toISOString(),
-        }
-      } catch (error) {
-        // A contract-violating engine was already crashed and diagnosed.
-        if (engineViolatedContract) throw error
-        const engineCode =
-          error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
-        if (
-          engineCode === 'capability_unavailable' ||
-          engineCode === 'ssrf_blocked' ||
-          engineCode === 'navigation_blocked'
-        ) {
-          input.lanes.markIdle(lane.id)
-          throw new DevCommandProviderError(
-            engineCode,
-            error instanceof Error ? error.message : 'navigation refused'
-          )
-        }
-        if (error instanceof DevCommandProviderError) {
-          // A gate refusal (the engine aborted a redirect) and an unavailable
-          // engine both roll back the transient navigating state so recovery
-          // can retry; any other engine fault is terminal for this lane.
-          if (
-            error.code === 'capability_unavailable' ||
-            error.code === 'ssrf_blocked' ||
-            error.code === 'navigation_blocked'
-          ) {
-            input.lanes.markIdle(lane.id)
-            throw error
-          }
-        }
-        input.lanes.markCrashed(lane.id)
-        diagnosticsFor(lane.id).crash('lane crashed during navigation')
-        throw new DevCommandProviderError(
-          'crash_loop',
-          'lane engine crashed during navigation',
-          true
-        )
-      }
+      return navigateLane(lane, url)
     },
     'dev.browser.targets': (command) => {
       const lane = laneFor(command)
@@ -1025,6 +1029,14 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     /** Registrar composition seam: installs (or clears) the live lane engine. */
     setEngine(next: LaneEngine | undefined): void {
       engine = next
+    },
+    /**
+     * Opens `url` again in a lane whose browser was closed for idleness, through the same gate as
+     * any navigation (DNS and policy are checked afresh). The engine calls it as the browser
+     * restarts.
+     */
+    restoreNavigation(laneId: string, url: string): Promise<unknown> {
+      return navigateLane(input.lanes.get(laneId), url)
     },
   }
 }

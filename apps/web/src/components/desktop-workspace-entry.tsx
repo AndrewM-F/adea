@@ -43,7 +43,7 @@ import {
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
-import { createDesktopLocalAgentPort } from '../lib/desktop-local-agent'
+import { createDesktopLocalAgentPort, localAgentServesWorkspace } from '../lib/desktop-local-agent'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
@@ -59,6 +59,7 @@ import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import {
   desktopAppIconService,
   desktopLoginItemService,
+  desktopNotificationPermissionService,
   desktopCapabilityProvider,
   desktopDeviceSyncService,
   desktopSettingsProvider,
@@ -771,13 +772,14 @@ function DesktopWorkspace(props: {
   const mountedAuthority = selectionAuthority()
   // Without an Adea account the workspace's conversations live on this machine: its own store and
   // its own Pi host serve the Agent view, so nothing here waits on a sign-in. A signed-in session
-  // keeps using Adea's workspace. Registered while the component is built, so the surfaces below
-  // find the machine's port the first time they connect (a memo computes when it is created; an
-  // effect would only apply once the surfaces had already connected).
+  // keeps using Adea's workspace, unless the Home it works on is this machine's own (the cloud was
+  // unreachable). Registered while the component is built, so the surfaces below find the
+  // machine's port the first time they connect (a memo computes when it is created; an effect
+  // would only apply once the surfaces had already connected).
   createMemo(() => {
     const client = props.client
     const workspaceId = props.activeWorkspace.id
-    if (signedIn()) {
+    if (!localAgentServesWorkspace({ signedIn: signedIn(), deviceLocal: props.deviceLocal })) {
       client.useLocalAgent(workspaceId, null)
       return
     }
@@ -952,6 +954,7 @@ function DesktopWorkspace(props: {
     app: { name: 'ADEA', platform: 'desktop', version: props.appVersion },
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
+    notifications: desktopNotificationPermissionService,
     defaultEditor: desktopDefaultEditorService,
     defaultTerminal: desktopDefaultTerminalService,
     serviceClis: desktopServiceClisService,

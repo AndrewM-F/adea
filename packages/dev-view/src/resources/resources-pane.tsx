@@ -35,6 +35,7 @@ import {
   TriangleAlert,
 } from '@lucide/solid'
 import {
+  For,
   Loading,
   lazy,
   createEffect,
@@ -58,6 +59,7 @@ import {
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 
 import { createReadResource } from '../source-control-app/resource'
@@ -75,6 +77,8 @@ import { StorageTab } from './resources-storage'
 import { commandError, StopDialog, type StopIntent } from './resources-stop-dialog'
 import { UsageTab } from './resources-usage'
 import {
+  adeaMemory,
+  type AdeaMemoryRow,
   attentionIssues,
   attentionSummary,
   cleanupCandidates,
@@ -84,6 +88,7 @@ import {
   isResourcePreferences,
   memoryBreakdown,
   preferencesInput,
+  reviewFlags,
   serverGroups,
   storageRows,
   storageTotals,
@@ -133,6 +138,30 @@ type View =
 type Page<T> = { items?: readonly T[] }
 
 const MAX_CPU_POINTS = 30
+
+/** One line per part of ADEA's memory: its name, how many processes (muted),
+ * and its size at the end. */
+function AdeaMemoryRows(props: { rows: readonly AdeaMemoryRow[]; note?: string }) {
+  return (
+    <ul class="dev-resources__list">
+      <For each={props.rows}>
+        {(row) => (
+          <li class="dev-resources__memory-row" data-component={row.component}>
+            <span class="dev-resources__memory-label">{row.label}</span>
+            <span class="dev-resources__row-detail">· {row.count}</span>
+            <span class="dev-resources__spacer" />
+            <span
+              class="dev-resources__server-memory"
+              {...(props.note ? { title: props.note } : {})}
+            >
+              {formatSize(row.bytes)}
+            </span>
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}
 
 export function ResourcesPane(props: ResourcesPaneProps) {
   const runtime = () => props.runtime
@@ -370,6 +399,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     rows().find((candidate) => candidate.id === row.id) ?? storeSnapshot(row)
   const machine = () => current()?.machine
   const memory = createMemo(() => memoryBreakdown(groups(), machine()))
+  const adea = createMemo(() => adeaMemory(machine()))
   const storageList = createMemo(() => storageRows(worktrees() ?? [], storage() ?? []))
   const totals = createMemo(() => storageTotals(storageList(), current()?.retainedData ?? []))
   const candidates = createMemo(() =>
@@ -384,6 +414,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   )
   const attention = createMemo(() => attentionSummary(candidates(), groups()))
   const issues = createMemo(() => attentionIssues(candidates(), groups()))
+  const flags = createMemo(() => reviewFlags(groups()))
   const rows = createMemo(() => groups().flatMap((group) => group.rows))
   const adeaPortCount = () => current()?.ports.filter((port) => port.owner === 'adea').length ?? 0
   const listenerCount = () =>
@@ -635,10 +666,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                 <Match when={view().kind === 'cleanup'}>
                   <CleanupReview
                     candidates={candidates()}
+                    flagged={flags()}
                     run={execute}
                     mode={preferences().cleanup.mode}
                     onBack={() => setView({ kind: 'main' })}
-                    onStopForeign={openStop}
+                    onStop={openStop}
                     onOpenSettings={() => setView({ kind: 'settings' })}
                     onFinished={(message) => {
                       setNotice(message)
@@ -665,10 +697,20 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                 <Match when={true}>
                   <div class="dev-resources__hero">
                     <div class="dev-resources__hero-line">
-                      <span class="dev-resources__hero-value">
-                        {formatSize(memory().adeaBytes)}
+                      <span
+                        class="dev-resources__hero-value"
+                        {...(adea().note ? { title: adea().note } : {})}
+                      >
+                        {formatSize(adea().appBytes ?? memory().adeaBytes)}
                       </span>
                       <span class="dev-resources__row-detail">used by ADEA</span>
+                      <Show when={adea().runsBytes}>
+                        {(runs) => (
+                          <span class="dev-resources__row-detail">
+                            + {formatSize(runs())} for what ADEA runs
+                          </span>
+                        )}
+                      </Show>
                       <span class="dev-resources__spacer" />
                       <Show when={memory().totalBytes !== undefined}>
                         <span class="dev-resources__row-detail">
@@ -677,6 +719,23 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         </span>
                       </Show>
                     </div>
+                    <Show when={adea().app.length > 0 || adea().runs.length > 0}>
+                      <div class="dev-resources__adea-memory" aria-label="ADEA memory by part">
+                        <AdeaMemoryRows
+                          rows={adea().app}
+                          {...(adea().note ? { note: adea().note } : {})}
+                        />
+                        <Show when={adea().runs.length > 0}>
+                          <Text as="h3" variant="overline">
+                            What ADEA runs
+                          </Text>
+                          <AdeaMemoryRows
+                            rows={adea().runs}
+                            {...(adea().note ? { note: adea().note } : {})}
+                          />
+                        </Show>
+                      </div>
+                    </Show>
                     <Show when={memory().totalBytes !== undefined}>
                       <SegmentBar
                         label={`Memory: ADEA ${formatSize(memory().adeaBytes)}, elsewhere ${formatSize(memory().elsewhereBytes)}, other apps ${formatSize(memory().otherBytes)}, free ${formatSize(memory().freeBytes)}`}

@@ -2235,13 +2235,59 @@ export type ForeignProcessRecord = Readonly<{
   observedAt: string
 }>
 
+/**
+ * What a part of Adea's process tree is for. `app` is the shell process, `window` the window's
+ * Chromium helpers, `browser` browser panes' Chrome, `terminal_core` the Herdr Core helper, `pi_host`
+ * the Pi host, `helpers` any other process the app started; `agents`, `launches` and `terminals` are
+ * what Adea runs for the person (agent CLIs, proven launches, programs in its terminals).
+ */
+export type AdeaMemoryComponentName =
+  | 'app'
+  | 'window'
+  | 'browser'
+  | 'terminal_core'
+  | 'pi_host'
+  | 'helpers'
+  | 'agents'
+  | 'launches'
+  | 'terminals'
+
+export const ADEA_MEMORY_COMPONENT_NAMES: readonly AdeaMemoryComponentName[] = [
+  'app',
+  'window',
+  'browser',
+  'terminal_core',
+  'pi_host',
+  'helpers',
+  'agents',
+  'launches',
+  'terminals',
+]
+
+export type AdeaMemoryComponent = Readonly<{
+  component: AdeaMemoryComponentName
+  processCount: number
+  /** Decimal bytes, measured as `adeaMemoryMeasure` says. */
+  bytes: string
+}>
+
 export type MachineResourceSummary = Readonly<{
   memoryTotalBytes?: string
   memoryUsedBytes?: string
-  /** Resident bytes of Adea's whole process tree (the app, its helpers and
-   * sidecars, its launches and what runs in its terminals); absent unless the
-   * machine-wide listing ran. */
+  /** Memory of Adea's whole process tree (the app, its helpers and sidecars,
+   * its launches and what runs in its terminals): the physical footprint of
+   * each process where the OS reports it, its resident bytes otherwise (see
+   * `adeaMemoryMeasure`). Absent unless the machine-wide listing ran. */
   adeaResidentBytes?: string
+  /** The part of `adeaResidentBytes` that is the app itself (the `app`,
+   * `window`, `browser`, `terminal_core`, `pi_host` and `helpers` components). */
+  adeaAppBytes?: string
+  /** `adeaResidentBytes` by component, in display order; at most one entry each. */
+  adeaComponents?: readonly AdeaMemoryComponent[]
+  /** `footprint` when every process was measured by its physical footprint,
+   * `resident` when every one by RSS (which counts shared pages once per
+   * process), `mixed` otherwise. */
+  adeaMemoryMeasure?: 'footprint' | 'resident' | 'mixed'
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string
@@ -3562,6 +3608,9 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'memoryTotalBytes',
         'memoryUsedBytes',
         'adeaResidentBytes',
+        'adeaAppBytes',
+        'adeaComponents',
+        'adeaMemoryMeasure',
         'cpuPercent',
         'diskFreeBytes',
         'diskTotalBytes',
@@ -3572,10 +3621,33 @@ function namedType(name: string, value: unknown, path: string): unknown {
       'memoryTotalBytes',
       'memoryUsedBytes',
       'adeaResidentBytes',
+      'adeaAppBytes',
       'diskFreeBytes',
       'diskTotalBytes',
     ] as const)
       if (item[key] !== undefined) decimalBytes(item[key], `${path}.${key}`)
+    if (item.adeaMemoryMeasure !== undefined)
+      literal(
+        item.adeaMemoryMeasure,
+        ['footprint', 'resident', 'mixed'],
+        `${path}.adeaMemoryMeasure`
+      )
+    if (item.adeaComponents !== undefined) {
+      if (!Array.isArray(item.adeaComponents)) fail(`${path}.adeaComponents`, 'expected array')
+      if (item.adeaComponents.length > ADEA_MEMORY_COMPONENT_NAMES.length)
+        fail(`${path}.adeaComponents`, 'expected at most one entry per component')
+      const seen = new Set<string>()
+      for (const [index, entry] of item.adeaComponents.entries()) {
+        const at = `${path}.adeaComponents[${index}]`
+        const component = record(entry, at)
+        exactKeys(component, ['component', 'processCount', 'bytes'], [], at)
+        literal(component.component, ADEA_MEMORY_COMPONENT_NAMES, `${at}.component`)
+        if (seen.has(component.component as string)) fail(`${at}.component`, 'duplicate component')
+        seen.add(component.component as string)
+        integerValue(component.processCount, `${at}.processCount`, 1)
+        decimalBytes(component.bytes, `${at}.bytes`)
+      }
+    }
     if (item.cpuPercent !== undefined) finiteNumber(item.cpuPercent, `${path}.cpuPercent`, 0, 100)
     timestamp(item.observedAt, `${path}.observedAt`)
     return value

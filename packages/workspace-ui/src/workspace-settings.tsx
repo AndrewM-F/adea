@@ -6,6 +6,7 @@ import { FileOpenersSetting } from './file-openers-setting'
 import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { PaneFocusSetting } from './pane-focus-setting'
 import { LoginItemSetting } from './login-item-setting'
+import { NotificationPermissionSetting } from './notification-permission-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
 import { PreferenceSaveOutcomeUnknown } from './preferences'
@@ -551,6 +552,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           title="Notifications"
           help="The desktop app sends these when ADEA is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
         >
+          <Show when={props.services?.notifications}>
+            {(notifications) => <NotificationPermissionSetting service={notifications()} />}
+          </Show>
           <For
             each={
               [

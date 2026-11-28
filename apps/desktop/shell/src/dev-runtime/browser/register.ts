@@ -426,6 +426,23 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
         else if (diagnostic.category === 'policy') report.policy(diagnostic.message)
         else report.crash(diagnostic.message)
       },
+      // An idle lane's Chrome is closed; the lane rests as suspended and opens its page again,
+      // through the provider's navigation gate, when it is next used.
+      onIdleSuspend: (laneId) => {
+        try {
+          lanes.markResting(laneId)
+        } catch {
+          // The lane closed meanwhile.
+        }
+      },
+      onIdleResume: (laneId) => {
+        try {
+          lanes.markAwake(laneId)
+        } catch {
+          // The lane closed meanwhile.
+        }
+      },
+      restoreNavigation: (lane, url) => browser.restoreNavigation(lane.id, url),
       onEscape: (laneId) => {
         try {
           const lane = lanes.get(laneId)

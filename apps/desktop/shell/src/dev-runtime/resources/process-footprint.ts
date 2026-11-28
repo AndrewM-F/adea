@@ -1,0 +1,63 @@
+// Per-process memory as macOS counts it: the physical footprint (`ri_phys_footprint`), the number
+// Activity Monitor's Memory column and `footprint(1)` show.
+//
+// `ps` reports the resident set size, which counts every resident page a process maps, shared
+// ones included. Every Chromium process (the window's CEF helpers, a browser pane's Chrome and its
+// renderers) maps the same framework, and every Bun process the same runtime, so a sum of RSS over
+// Adea's process tree counts those shared pages once per process and reads well above what the
+// tree really holds. The footprint counts what a process owns (dirty and compressed memory, its
+// share of IOSurface and GPU memory), so a sum of footprints is a fair total.
+//
+// `proc_pid_rusage` answers for processes of the calling user without any entitlement. Anything
+// else (another platform, a process that is gone or belongs to another user, a libSystem that
+// does not bind) answers undefined, and the caller falls back to RSS for that process.
+import { dlopen, FFIType } from 'bun:ffi'
+
+const LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
+/** `RUSAGE_INFO_V0`: the oldest flavor that carries `ri_phys_footprint`. */
+const RUSAGE_INFO_V0 = 0
+/** `rusage_info_v0` is 96 bytes; the buffer leaves room so a larger layout can never overrun it. */
+const RUSAGE_BUFFER_BYTES = 256
+/** `ri_uuid[16]` then seven `uint64_t` fields come before `ri_phys_footprint`. */
+const PHYS_FOOTPRINT_OFFSET = 16 + 7 * 8
+
+/** The footprint of `pid` in bytes, or undefined when it cannot be read. */
+export type FootprintReader = (pid: number) => number | undefined
+
+/** Reads `ri_phys_footprint` out of a `rusage_info_v0` buffer. */
+export function physFootprintFrom(buffer: Uint8Array): number | undefined {
+  if (buffer.byteLength < PHYS_FOOTPRINT_OFFSET + 8) return undefined
+  const value = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength).getBigUint64(
+    PHYS_FOOTPRINT_OFFSET,
+    true
+  )
+  const bytes = Number(value)
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
+}
+
+let bound: FootprintReader | null | undefined
+
+/**
+ * The macOS footprint reader, bound once; undefined off macOS or when libSystem does not bind (the
+ * inventory then reports resident bytes, as it did before).
+ */
+export function macFootprintReader(platform: NodeJS.Platform = process.platform) {
+  if (platform !== 'darwin') return undefined
+  if (bound !== undefined) return bound ?? undefined
+  try {
+    const { symbols } = dlopen(LIBSYSTEM, {
+      proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+    })
+    const buffer = new Uint8Array(RUSAGE_BUFFER_BYTES)
+    bound = (pid) => {
+      if (!Number.isSafeInteger(pid) || pid <= 0) return undefined
+      buffer.fill(0)
+      // A typed array passed for a pointer argument is pinned for the call (bun:ffi).
+      if (symbols.proc_pid_rusage(pid, RUSAGE_INFO_V0, buffer) !== 0) return undefined
+      return physFootprintFrom(buffer)
+    }
+  } catch {
+    bound = null
+  }
+  return bound ?? undefined
+}

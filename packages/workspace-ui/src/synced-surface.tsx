@@ -17,7 +17,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { Download, LockKeyhole, RefreshCw } from '@lucide/solid'
+import { Download, Info, LockKeyhole, RefreshCw } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
@@ -595,17 +595,36 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
             return current.state === 'unavailable' ? current : undefined
           })()}
         >
-          {(current) => (
-            <Alert role="status" variant="info">
-              <AlertTitle>{syncedUnavailableCopy(current().reason).title}</AlertTitle>
-              <AlertDescription>{syncedUnavailableCopy(current().reason).body}</AlertDescription>
-              <AlertAction>
-                <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()}>
-                  Try again
-                </Button>
-              </AlertAction>
-            </Alert>
-          )}
+          {(current) => {
+            const copy = () => syncedUnavailableCopy(current().reason)
+            // One row: the title, the reason muted and truncated (all of it in the tooltip), and
+            // Try again at the end. Alert has no compact size, so the row is its only child and
+            // carries the tone glyph itself.
+            return (
+              <Alert role="status" variant="info" icon={null} data-synced-unavailable="">
+                <div class="col-span-2 flex min-w-0 items-center gap-2">
+                  <Info aria-hidden="true" class="size-4 shrink-0 text-info" />
+                  <span class="shrink-0 font-medium whitespace-nowrap">{copy().title}</span>
+                  <span
+                    class="min-w-0 flex-1 truncate text-muted-foreground"
+                    title={copy().body}
+                    data-synced-reason=""
+                  >
+                    {copy().body}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    class="shrink-0"
+                    onClick={() => void refresh()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              </Alert>
+            )
+          }}
         </Show>
         <Show when={failureNotice()}>
           {(note) => (

@@ -103,6 +103,45 @@ describe('machine-wide resource DTOs', () => {
     expect(decode(full)).toEqual(full)
   })
 
+  test("the machine summary splits Adea's memory by component, one entry each", () => {
+    const decode = replyDecoder('dev.resources.snapshot')
+    const machine = {
+      adeaResidentBytes: '1500',
+      adeaAppBytes: '900',
+      adeaComponents: [
+        { component: 'app', processCount: 1, bytes: '600' },
+        { component: 'window', processCount: 3, bytes: '300' },
+        { component: 'agents', processCount: 2, bytes: '600' },
+      ],
+      adeaMemoryMeasure: 'footprint',
+      observedAt: '2026-10-06T09:20:00.000Z',
+    }
+    const full = snapshotWith({ machine })
+    expect(decode(full)).toEqual(full)
+    const withComponents = (adeaComponents: unknown) =>
+      snapshotWith({ machine: { ...machine, adeaComponents } })
+    expect(() =>
+      decode(
+        withComponents([
+          { component: 'app', processCount: 1, bytes: '1' },
+          { component: 'app', processCount: 1, bytes: '1' },
+        ])
+      )
+    ).toThrow('duplicate component')
+    expect(() =>
+      decode(withComponents([{ component: 'chrome', processCount: 1, bytes: '1' }]))
+    ).toThrow()
+    expect(() =>
+      decode(withComponents([{ component: 'app', processCount: 0, bytes: '1' }]))
+    ).toThrow()
+    expect(() =>
+      decode(withComponents([{ component: 'app', processCount: 1, bytes: '1', pid: 4 }]))
+    ).toThrow('unknown key')
+    expect(() =>
+      decode(snapshotWith({ machine: { ...machine, adeaMemoryMeasure: 'rss' } }))
+    ).toThrow()
+  })
+
   test('a protected foreign process can never be marked stoppable', () => {
     const decode = replyDecoder('dev.resources.snapshot')
     expect(() =>

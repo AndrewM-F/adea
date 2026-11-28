@@ -169,7 +169,36 @@ export type BunWebViewLaneEngineOptions = Readonly<{
   pickFiles?: (request: Readonly<{ multiple: boolean }>) => Promise<readonly string[]>
   /** The platform the lane's Chrome runs on (key commands differ on macOS). */
   platform?: NodeJS.Platform
+  /**
+   * How long a lane's Chrome may sit with no pane watching it and no engine call before it is
+   * closed (LANE_IDLE_AFTER_MS by default). The lane itself stays: the next call starts a new
+   * Chrome on the same profile and opens the page it was showing.
+   */
+  idleAfterMs?: number
+  /** Runs the idle check every `ms` until the returned stop is called; a real interval by default. */
+  idleTimer?: (run: () => void, ms: number) => () => void
+  /** A lane's Chrome was closed for idleness: the registry rests the lane as suspended. */
+  onIdleSuspend?: (laneId: string) => void
+  /** An idle-closed lane has a Chrome again: the registry takes it out of its idle rest. */
+  onIdleResume?: (laneId: string) => void
+  /**
+   * Opens `url` again in a lane whose Chrome was closed for idleness, through the provider's
+   * navigation gate (the URL is admitted afresh, like any navigation). Without it the lane comes
+   * back on a blank page.
+   */
+  restoreNavigation?: (lane: BrowserLaneRecord, url: string) => Promise<unknown>
 }>
+
+/** A lane's Chrome closes after this long with no pane watching it and no engine call. */
+const LANE_IDLE_AFTER_MS = 10 * 60_000
+/** The idle check's period, at most: an idle lane closes within this much of its deadline. */
+const LANE_IDLE_CHECK_MS = 60_000
+
+const defaultIdleTimer = (run: () => void, ms: number): (() => void) => {
+  const timer = setInterval(run, ms)
+  ;(timer as { unref?: () => void }).unref?.()
+  return () => clearInterval(timer)
+}
 
 /** Page-started navigations tracked at once per lane; older ones are forgotten. */
 const MAX_PAGE_NAVIGATIONS = 16
@@ -240,6 +269,8 @@ type LaneState = {
   metricsReassertedAt: number
   /** Settles once the view is prepared; a call that finds the lane earlier waits for it. */
   ready?: Promise<void>
+  /** When an engine call last used the lane or a pane last watched it (the idle clock). */
+  lastActiveAt: number
 }
 
 /** One page-agent world: in the page's own session, or in an out-of-process frame's session. */
@@ -293,11 +324,29 @@ function closeSubscribers(
     }
   }
   state.subscribers.clear()
+  stopScreencastWhenUnwatched(state)
 }
 
 function removeSubscriber(state: LaneState, subscriber: Subscriber): void {
   subscriber.pacer.close()
   state.subscribers.delete(subscriber)
+  stopScreencastWhenUnwatched(state)
+}
+
+/**
+ * With no pane watching, Chrome stops drawing frames: a started screencast otherwise kept encoding a
+ * JPEG for every change of the page (every animation frame of an animated one), and the shell kept
+ * decoding and acking each, for as long as the lane lived. The next pane to attach starts it again
+ * with the lane's current bounds.
+ */
+function stopScreencastWhenUnwatched(state: LaneState): void {
+  if (state.subscribers.size > 0 || !state.screencastStarted) return
+  state.screencastStarted = false
+  try {
+    state.view.cdp('Page.stopScreencast').catch(() => undefined)
+  } catch {
+    // A view that is already gone draws nothing.
+  }
 }
 
 /**
@@ -1886,6 +1935,7 @@ export function createBunWebViewLaneEngine(
       // update that record while the WebView stays alive; keep the engine's
       // immutable identity fields and refresh the authoritative record.
       existing.lane = lane
+      existing.lastActiveAt = now()
       // A lane still being prepared: a viewport fit sent while the pane opens reached the browser
       // target before the page session existed (measured on macOS, "'Emulation.
       // setDeviceMetricsOverride' wasn't found"), and the preparation's own resize then put the
@@ -1907,16 +1957,102 @@ export function createBunWebViewLaneEngine(
       promise: Promise.resolve(undefined as unknown as LaneState),
       listeners: new Set(onInstall ? [onInstall] : []),
     }
+    // A lane whose Chrome was closed for idleness comes back where it was: the page it showed is
+    // opened again (through the provider's gate) before anyone waiting is handed the lane.
+    const resting = idle.get(lane.id)
+    idle.delete(lane.id)
     entry.promise = provision(lane, (progress) => {
       entry.last = progress
       for (const listener of entry.listeners) listener(progress)
+    }).then(async (state) => {
+      if (!resting) return state
+      options.onIdleResume?.(lane.id)
+      const restore = options.restoreNavigation
+      if (resting.url && restore)
+        await restore(options.laneLookup?.(lane.id) ?? state.lane, resting.url).catch(
+          (error: unknown) =>
+            diagnostic(lane.id, {
+              level: 'warning',
+              category: 'network',
+              message: `the page open before the lane rested did not open again: ${messageFrom(error)}`,
+            })
+        )
+      return state
     })
     provisioning.set(lane.id, entry)
     const settled = () => {
       if (provisioning.get(lane.id) === entry) provisioning.delete(lane.id)
     }
-    entry.promise.then(settled, settled)
+    entry.promise.then(settled, () => {
+      settled()
+      // A Chrome that would not start again leaves the lane resting where it was.
+      if (resting && !lanes.has(lane.id) && !idle.has(lane.id)) idle.set(lane.id, resting)
+    })
     return entry.promise
+  }
+
+  // ── Idle lanes ───────────────────────────────────────────────────────────────
+  // Each lane runs its own Chrome (150–400 MB). One nobody has watched or used for
+  // `idleAfterMs` has it closed; the lane stays, resting as suspended with the page it showed,
+  // and the next attach or engine call starts Chrome again through `stateFor`.
+  const idleAfterMs = Math.max(1, options.idleAfterMs ?? LANE_IDLE_AFTER_MS)
+  const idleTimer = options.idleTimer ?? defaultIdleTimer
+  /** Lanes whose Chrome was closed for idleness, with the page each showed. */
+  const idle = new Map<string, { url?: string }>()
+  let stopIdleCheck: (() => void) | undefined
+
+  /** The idle check runs only while some lane has a Chrome, so the last one closing ends it. */
+  function watchIdle(): void {
+    if (lanes.size > 0 && !stopIdleCheck)
+      stopIdleCheck = idleTimer(reapIdle, Math.min(LANE_IDLE_CHECK_MS, idleAfterMs))
+    else if (lanes.size === 0 && stopIdleCheck) {
+      stopIdleCheck()
+      stopIdleCheck = undefined
+    }
+  }
+
+  /** The page a lane shows, worth opening again; a blank or error page is not. */
+  function restorableUrl(state: LaneState): string | undefined {
+    const url = state.location ?? state.view.url
+    return /^https?:/i.test(url) ? url : undefined
+  }
+
+  function reapIdle(): void {
+    const at = now()
+    for (const state of lanes.values()) {
+      // A watched lane is in use: its idle clock starts when the last pane leaves.
+      if (state.subscribers.size > 0) {
+        state.lastActiveAt = at
+        continue
+      }
+      if (at - state.lastActiveAt < idleAfterMs) continue
+      // Mid-preparation, mid-navigation or mid-input lanes are busy, whatever the clock says.
+      if (state.ready || state.viewportApplying || state.inputBarrier) continue
+      const record = options.laneLookup?.(state.lane.id) ?? state.lane
+      if (
+        record.state !== 'ready' &&
+        record.state !== 'suspended' &&
+        record.state !== 'provisioning'
+      )
+        continue
+      rest(state)
+    }
+    watchIdle()
+  }
+
+  /** Closes an idle lane's Chrome and keeps the lane, to come back on the page it showed. */
+  function rest(state: LaneState): void {
+    const laneId = state.lane.id
+    idle.set(laneId, { url: restorableUrl(state) })
+    closeSubscribers(state, 'normal', 'browser lane resting')
+    lanes.delete(laneId)
+    profileOwners.delete(directoryFor(state.lane))
+    try {
+      state.view.close()
+    } catch {
+      // A view that already went is closed.
+    }
+    options.onIdleSuspend?.(laneId)
   }
 
   async function provision(
@@ -2004,16 +2140,21 @@ export function createBunWebViewLaneEngine(
       metrics: laneMetrics(lane.viewport, lane.viewport.mobile),
       frameMismatches: 0,
       metricsReassertedAt: 0,
+      lastActiveAt: now(),
     }
     lanes.set(lane.id, created)
+    watchIdle()
     wireEvents(created)
     // Preparation reads the lane's metrics as they are when it applies them, so a viewport fit that
     // lands meanwhile is not undone by the preparation's own first resize.
     created.ready = prepareBrowserView(created.view, () => created.metrics)
     try {
       await created.ready
+      // Prepared: later callers (and a stream attach) take the lane at once.
+      created.ready = undefined
     } catch (error) {
       lanes.delete(lane.id)
+      watchIdle()
       profileOwners.delete(directory)
       try {
         created.view.close()
@@ -2036,7 +2177,7 @@ export function createBunWebViewLaneEngine(
       const page = {
         id: state?.targetId ?? `browser-target-${lane.id}`,
         type: 'page' as const,
-        url: state?.location ?? state?.view.url ?? 'about:blank',
+        url: state?.location ?? state?.view.url ?? idle.get(lane.id)?.url ?? 'about:blank',
         title: state?.view.title ?? '',
       }
       const frames = state
@@ -2153,6 +2294,8 @@ export function createBunWebViewLaneEngine(
 
     async navigate(lane, url, hooks): Promise<LaneNavigationOutcome> {
       requireCdpLane(lane)
+      // A navigation of its own replaces the page a resting lane would have opened again.
+      if (!provisioning.has(lane.id)) idle.delete(lane.id)
       const state = await stateFor(lane)
       const navigation: NavigationState = { hooks, hops: [] }
       state.navigation = navigation
@@ -2243,7 +2386,7 @@ export function createBunWebViewLaneEngine(
         closed = true
         cleanup?.()
       }
-      const attachToState = (state: LaneState): void => {
+      const attachToState = (state: LaneState, opened = false): void => {
         if (closed) return
         if (
           !ensureGeneration(state) ||
@@ -2290,6 +2433,8 @@ export function createBunWebViewLaneEngine(
           for (const known of [state.pointer, state.pageReport])
             if (known)
               sendControlTo(subscriber, encodeCbor(known as unknown as Record<string, unknown>))
+          // The browser this pane waited for is up: from here a page with nothing loaded is blank.
+          if (opened) sendControlTo(subscriber, encodeCbor({ kind: 'opened' }))
         }
         cleanup = () => {
           if (!cleanup) return
@@ -2309,7 +2454,7 @@ export function createBunWebViewLaneEngine(
         if (watches) void startScreencast(state)
       }
       const existing = lanes.get(laneId)
-      if (existing) {
+      if (existing && !existing.ready) {
         // Keep the already-provisioned path synchronous so an input frame
         // arriving in the same turn as attach cannot be dropped.
         existing.lane = lane
@@ -2319,28 +2464,34 @@ export function createBunWebViewLaneEngine(
       // A stream may be attached immediately after laneCreate, before the
       // first navigate/screenshot call has provisioned the view. Provision
       // that view here instead of misclassifying a valid grant as stale.
+      // A view another call is still preparing is waited for the same way: the
+      // screencast started before its page session existed failed on macOS,
+      // which closed the stream before its first frame and left the pane
+      // saying the page view was not available.
       // A first-use browser download reports its progress to the pane meanwhile.
-      const installing = (progress: HeadlessShellProgress | { phase: 'failed' }) => {
+      const early = (message: Record<string, unknown>) => {
         if (closed || session.grant.direction === 'write') return
         installSequence += 1n
-        const percent =
-          'totalBytes' in progress && progress.totalBytes > 0
-            ? Math.min(100, Math.floor((progress.receivedBytes / progress.totalBytes) * 100))
-            : 0
         try {
           session.send({
             type: 'data',
             sequence: installSequence.toString(10),
-            bytes: encodeCbor({
-              kind: 'install',
-              phase: progress.phase,
-              percent,
-            }),
+            bytes: encodeCbor(message),
           })
         } catch {
           // The socket is closing.
         }
       }
+      const installing = (progress: HeadlessShellProgress | { phase: 'failed' }) => {
+        const percent =
+          'totalBytes' in progress && progress.totalBytes > 0
+            ? Math.min(100, Math.floor((progress.receivedBytes / progress.totalBytes) * 100))
+            : 0
+        early({ kind: 'install', phase: progress.phase, percent })
+      }
+      // The browser is starting (a lane's first, or one resting after idleness): the pane keeps
+      // saying it is opening the page rather than offering a blank one, until `opened`.
+      early({ kind: 'opening' })
       void stateFor(lane, installing)
         .then((state) => {
           const current = options.laneLookup?.(laneId) ?? state.lane
@@ -2349,7 +2500,7 @@ export function createBunWebViewLaneEngine(
             return
           }
           state.lane = current
-          attachToState(state)
+          attachToState(state, true)
         })
         .catch((error) => {
           if (closed) return
@@ -2365,6 +2516,7 @@ export function createBunWebViewLaneEngine(
     },
 
     close(lane) {
+      idle.delete(lane.id)
       const state = lanes.get(lane.id)
       if (!state) return
       closeSubscribers(state, 'normal', 'browser lane closed')
@@ -2375,6 +2527,7 @@ export function createBunWebViewLaneEngine(
       }
       profileOwners.delete(directoryFor(lane))
       lanes.delete(lane.id)
+      watchIdle()
     },
 
     generationChanged(laneId, generation) {

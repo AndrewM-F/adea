@@ -12,10 +12,29 @@
 // `+[AVCaptureDevice requestAccessForMediaType:completionHandler:]`). The completion handler is a
 // hand-built global block whose invoke function is a thread-safe JS callback. Any call that cannot
 // run (not macOS, a framework that does not load) answers `undefined`, never a guessed state.
-import { dlopen, FFIType, JSCallback, ptr, read, type Pointer } from 'bun:ffi'
+//
+// Notifications are read from UserNotifications
+// (`-[UNUserNotificationCenter getNotificationSettingsWithCompletionHandler:]`), the center
+// Electrobun's `Utils.showNotification` asks and posts through. That handler receives an object
+// that macOS frees once the handler returns, and a thread-safe JS callback only runs after it has
+// returned, so its invoke function is a few lines of C compiled in process by Bun's own compiler
+// (`cc`, the one that builds every JSCallback): it reads `authorizationStatus` on macOS's thread
+// and leaves the number for the shell to collect.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cc, dlopen, FFIType, JSCallback, ptr, read, type Pointer } from 'bun:ffi'
 
 /** `AVAuthorizationStatus`, by name. */
 export type MicrophoneAuthorization = 'not_determined' | 'restricted' | 'denied' | 'authorized'
+
+/** `UNAuthorizationStatus`, by name. */
+export type NotificationAuthorization =
+  | 'not_determined'
+  | 'denied'
+  | 'authorized'
+  | 'provisional'
+  | 'ephemeral'
 
 export type NativeMacPermissions = Readonly<{
   /** Whether THIS process may capture the screen. macOS caches it per process until relaunch. */
@@ -27,16 +46,111 @@ export type NativeMacPermissions = Readonly<{
   hasMicrophone(): boolean | undefined
   /** Shows the macOS microphone prompt for ADEA; resolves with the answer, or undefined. */
   requestMicrophone(timeoutMs?: number): Promise<boolean | undefined>
+  /** What macOS lets ADEA's notifications do; undefined when it cannot be read in time. */
+  notificationStatus(timeoutMs?: number): Promise<NotificationAuthorization | undefined>
 }>
 
 const LIBOBJC = '/usr/lib/libobjc.A.dylib'
 const LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
 const CORE_GRAPHICS = '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
 const AV_FOUNDATION = '/System/Library/Frameworks/AVFoundation.framework/AVFoundation'
+const USER_NOTIFICATIONS =
+  '/System/Library/Frameworks/UserNotifications.framework/UserNotifications'
 const RTLD_NOW = 2
 /** Block_layout flag: a global block is never copied or freed. */
 const BLOCK_IS_GLOBAL = 1 << 28
 const MICROPHONE_REQUEST_TIMEOUT_MS = 120_000
+const NOTIFICATION_STATUS_TIMEOUT_MS = 2_000
+const NOTIFICATION_STATUS_POLL_MS = 15
+
+const NOTIFICATION_AUTHORIZATION: readonly NotificationAuthorization[] = [
+  'not_determined',
+  'denied',
+  'authorized',
+  'provisional',
+  'ephemeral',
+]
+
+/** Maps a raw `UNAuthorizationStatus` to its name; an unknown value is no answer. */
+export function notificationAuthorizationFrom(
+  value: number | bigint
+): NotificationAuthorization | undefined {
+  const index = Number(value)
+  return Number.isInteger(index) ? NOTIFICATION_AUTHORIZATION[index] : undefined
+}
+
+/**
+ * The settings handler's invoke function. `answer` is 0 while waiting, the status plus one once
+ * macOS has answered, and -1 when it answered with no settings. One aligned word, written once.
+ */
+const NOTIFICATION_SETTINGS_SOURCE = `
+typedef long (*adea_send_t)(void *, void *);
+struct adea_block_descriptor { unsigned long reserved; unsigned long size; };
+struct adea_block {
+  void *isa;
+  int flags;
+  int reserved;
+  void *invoke;
+  struct adea_block_descriptor *descriptor;
+};
+
+static adea_send_t adea_send;
+static void *adea_status_selector;
+static volatile long adea_answer;
+static struct adea_block_descriptor adea_descriptor = { 0, sizeof(struct adea_block) };
+static struct adea_block adea_block_value;
+
+static void adea_settings_invoke(struct adea_block *block, void *settings) {
+  adea_answer = settings ? adea_send(settings, adea_status_selector) + 1 : -1;
+}
+
+void *adea_settings_block(void *global_block_class, void *send, void *status_selector) {
+  adea_send = (adea_send_t)send;
+  adea_status_selector = status_selector;
+  adea_block_value.isa = global_block_class;
+  adea_block_value.flags = ${BLOCK_IS_GLOBAL};
+  adea_block_value.reserved = 0;
+  adea_block_value.invoke = (void *)adea_settings_invoke;
+  adea_block_value.descriptor = &adea_descriptor;
+  return &adea_block_value;
+}
+
+void adea_settings_reset(void) { adea_answer = 0; }
+
+long adea_settings_answer(void) { return adea_answer; }
+`
+
+/** The compiled settings handler. Its code and memory live as long as the returned library. */
+export function compileNotificationSettingsHelper() {
+  // `cc` reads a file; the source is fixed, written to a private folder and removed once built.
+  const folder = mkdtempSync(join(tmpdir(), 'adea-notification-settings-'))
+  try {
+    const source = join(folder, 'settings.c')
+    writeFileSync(source, NOTIFICATION_SETTINGS_SOURCE, { mode: 0o600 })
+    return cc({
+      source,
+      symbols: {
+        adea_settings_block: {
+          args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+          returns: FFIType.ptr,
+        },
+        adea_settings_reset: { args: [], returns: FFIType.void },
+        adea_settings_answer: { args: [], returns: FFIType.i64 },
+      },
+    })
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+/** Reads the settings handler's answer: a status name, null while waiting, undefined for none. */
+export function notificationAnswerFrom(
+  answer: number | bigint
+): NotificationAuthorization | null | undefined {
+  const value = Number(answer)
+  if (value === 0) return null
+  return value > 0 ? notificationAuthorizationFrom(value - 1) : undefined
+}
 
 const AUTHORIZATION: readonly MicrophoneAuthorization[] = [
   'not_determined',
@@ -143,6 +257,80 @@ function bindAvFoundation() {
   }
 }
 
+function bindUserNotifications() {
+  const system = dlopen(LIBSYSTEM, {
+    dlopen: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.ptr },
+    dlsym: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  }).symbols
+  need(system.dlopen(cString(USER_NOTIFICATIONS), RTLD_NOW), 'UserNotifications')
+  const libobjc = need(system.dlopen(cString(LIBOBJC), RTLD_NOW), 'libobjc')
+  const libSystem = need(system.dlopen(cString(LIBSYSTEM), RTLD_NOW), 'libSystem')
+  const send = need(system.dlsym(libobjc, cString('objc_msgSend')), 'objc_msgSend')
+  const globalBlockClass = need(
+    system.dlsym(libSystem, cString('_NSConcreteGlobalBlock')),
+    'the global block class'
+  )
+  const base = dlopen(LIBOBJC, {
+    objc_getClass: { args: [FFIType.ptr], returns: FFIType.ptr },
+    sel_registerName: { args: [FFIType.ptr], returns: FFIType.ptr },
+    objc_autoreleasePoolPush: { args: [], returns: FFIType.ptr },
+    objc_autoreleasePoolPop: { args: [FFIType.ptr], returns: FFIType.void },
+  }).symbols
+  const message = dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  }).symbols
+  const messageWithBlock = dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.void },
+  }).symbols
+  const selector = (name: string) => need(base.sel_registerName(cString(name)), name)
+  const pooled = <T>(body: () => T): T => {
+    const pool = base.objc_autoreleasePoolPush()
+    try {
+      return body()
+    } finally {
+      base.objc_autoreleasePoolPop(pool)
+    }
+  }
+  // `currentNotificationCenter` raises (and the process aborts) in a process with no bundle, such
+  // as a shell run from source; a packaged or dev app always has one.
+  const bundleClass = need(base.objc_getClass(cString('NSBundle')), 'NSBundle')
+  const identified = pooled(() => {
+    const bundle = pointer(message.objc_msgSend(bundleClass, selector('mainBundle')))
+    return (
+      bundle !== undefined && pointer(message.objc_msgSend(bundle, selector('bundleIdentifier')))
+    )
+  })
+  if (!identified) throw new Error('mac permissions: this process has no bundle identifier')
+  const centerClass = need(
+    base.objc_getClass(cString('UNUserNotificationCenter')),
+    'UNUserNotificationCenter'
+  )
+  const library = compileNotificationSettingsHelper()
+  const helper = library.symbols
+  const block = need(
+    helper.adea_settings_block(globalBlockClass, send, selector('authorizationStatus')),
+    'the settings handler'
+  )
+  return {
+    start: () => {
+      helper.adea_settings_reset()
+      pooled(() => {
+        const center = need(
+          message.objc_msgSend(centerClass, selector('currentNotificationCenter')),
+          'the notification center'
+        )
+        messageWithBlock.objc_msgSend(
+          center,
+          selector('getNotificationSettingsWithCompletionHandler:'),
+          block
+        )
+      })
+    },
+    answer: () => notificationAnswerFrom(helper.adea_settings_answer()),
+    library,
+  }
+}
+
 function attempt<T>(body: () => T): T | undefined {
   try {
     return body()
@@ -181,7 +369,47 @@ export function createNativeMacPermissions(
     }
     return av ?? undefined
   }
+  let notifications: ReturnType<typeof bindUserNotifications> | null | undefined
+  const un = () => {
+    if (notifications === undefined) {
+      try {
+        notifications = bindUserNotifications()
+      } catch {
+        notifications = null
+      }
+    }
+    return notifications ?? undefined
+  }
+  // One settings read at a time: the handler has one answer slot.
+  let notificationRead: Promise<NotificationAuthorization | undefined> | undefined
+  const readNotificationStatus = (timeoutMs: number) => {
+    const binding = attempt(un)
+    if (!binding) return Promise.resolve(undefined)
+    return new Promise<NotificationAuthorization | undefined>((resolve) => {
+      const deadline = Date.now() + timeoutMs
+      try {
+        binding.start()
+      } catch {
+        resolve(undefined)
+        return
+      }
+      const check = () => {
+        const answer = attempt(binding.answer)
+        if (answer !== null || Date.now() >= deadline) resolve(answer ?? undefined)
+        else setTimeout(check, NOTIFICATION_STATUS_POLL_MS)
+      }
+      check()
+    })
+  }
   return Object.freeze({
+    notificationStatus: (timeoutMs = NOTIFICATION_STATUS_TIMEOUT_MS) => {
+      if (notificationRead) return notificationRead
+      const pending = readNotificationStatus(timeoutMs).finally(() => {
+        if (notificationRead === pending) notificationRead = undefined
+      })
+      notificationRead = pending
+      return pending
+    },
     screenCaptureGranted: () => attempt(() => cg()?.CGPreflightScreenCaptureAccess()),
     requestScreenCapture: () => attempt(() => cg()?.CGRequestScreenCaptureAccess()),
     microphoneStatus: () =>

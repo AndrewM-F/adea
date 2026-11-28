@@ -510,6 +510,13 @@
   align-items: center;
   gap: 0.5rem;
 }
+.conventional-kanban__review {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
 .conventional-kanban__filter-result {
   color: var(--muted-foreground);
   font-size: var(--text-xs);

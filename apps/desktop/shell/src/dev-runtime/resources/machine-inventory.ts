@@ -25,7 +25,9 @@ import type {
   ResourcePreferences,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
+import { classifyAdeaTree, summarizeAdeaMemory } from './adea-memory'
 import { completed, type CappedCommandRunner } from './capped-command'
+import { macFootprintReader, type FootprintReader } from './process-footprint'
 import { parseCpuSeconds } from './sample-processes'
 
 /** Largest remaining Adea-user processes listed besides listeners and automation apps. */
@@ -64,6 +66,9 @@ export const HARNESS_EXECUTABLES: Readonly<Record<string, readonly string[]>> = 
   'Copilot CLI': ['copilot'],
   Auggie: ['auggie'],
 }
+
+/** Every shipped harness, for sorting Adea's own processes (display only, never policy). */
+const ALL_HARNESSES = Object.keys(HARNESS_EXECUTABLES)
 
 /** Executable path prefixes that belong to the operating system. */
 const SYSTEM_PATH_PREFIXES = [
@@ -375,6 +380,9 @@ export type MachineInventoryInput = Readonly<{
   selfUid?: number
   home?: string
   machineStats?: () => MachineStats
+  /** Per-process physical footprint (macOS `proc_pid_rusage`). Absent, or undefined for a PID,
+   * means that process is measured by its resident bytes. Defaults to the macOS reader. */
+  footprint?: FootprintReader | null
   now?: () => number
 }>
 
@@ -400,6 +408,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
   const selfUid = input.selfUid ?? process.getuid?.() ?? -1
   const home = input.home ?? homedir()
   const machineStats = input.machineStats ?? (() => defaultMachineStats(home))
+  const footprint = input.footprint === null ? undefined : (input.footprint ?? macFootprintReader())
 
   let pulls = 0
   const generations = new Map<string, number>()
@@ -554,12 +563,48 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       }
     }
     const adea = new Set<number>([...adeaTree].filter((pid) => !inAdeaTerminal.has(pid)))
+    // Each process's memory: its physical footprint where the OS reports it (RSS counts the pages
+    // every Chromium and Bun process shares once per process, so a sum of RSS over the tree reads
+    // high), its resident bytes otherwise. Read once per process per pull.
+    let measuredByFootprint = 0
+    let measuredByResident = 0
+    const memory = new Map<number, number>()
+    const memoryOf = (pid: number): number => {
+      const known = memory.get(pid)
+      if (known !== undefined) return known
+      const row = byPid.get(pid)
+      let bytes = 0
+      if (row) {
+        const measured = row.uid === selfUid ? footprint?.(pid) : undefined
+        if (measured !== undefined) measuredByFootprint += 1
+        else measuredByResident += 1
+        bytes = measured ?? row.residentBytes
+      }
+      memory.set(pid, bytes)
+      return bytes
+    }
     // What ADEA uses: its whole tree, terminals included (the overview counts
-    // what runs in an ADEA terminal as ADEA's), never its launcher ancestors.
-    const adeaResidentBytes = [...adeaTree].reduce(
-      (total, pid) => total + (byPid.get(pid)?.residentBytes ?? 0),
-      0
+    // what runs in an ADEA terminal as ADEA's), never its launcher ancestors,
+    // split by what each process is for.
+    const adeaMemory = summarizeAdeaMemory(
+      classifyAdeaTree({
+        selfPid,
+        tree: new Set([...adeaTree].filter((pid) => byPid.has(pid))),
+        byPid: new Map(
+          [...adeaTree].flatMap((pid) => {
+            const row = byPid.get(pid)
+            return row ? [[pid, { ...row, args: args.get(pid) }] as const] : []
+          })
+        ),
+        owned,
+        inTerminal: inAdeaTerminal,
+        shells: SHELL_NAMES,
+        isAgent: (process) => harnessFor(process, process.args, ALL_HARNESSES) !== undefined,
+      }),
+      memoryOf
     )
+    const adeaMemoryMeasure: MachineResourceSummary['adeaMemoryMeasure'] =
+      measuredByResident === 0 ? 'footprint' : measuredByFootprint === 0 ? 'resident' : 'mixed'
     for (
       let pid = byPid.get(selfPid)?.ppid, hops = 0;
       pid !== undefined && pid > 0 && hops < 64;
@@ -642,7 +687,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
         tree.push(child)
         stack.push(...(children.get(childPid) ?? []))
       }
-      const treeBytes = tree.reduce((sum, child) => sum + child.residentBytes, row.residentBytes)
+      const treeBytes = tree.reduce((sum, child) => sum + memoryOf(child.pid), memoryOf(row.pid))
 
       let cpuPercent: number | undefined
       const cpuSeconds = [row, ...tree].every((member) => member.cpuSeconds !== undefined)
@@ -738,7 +783,13 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
     })
     return {
       foreign: records,
-      machine: { ...machine, adeaResidentBytes: String(Math.floor(adeaResidentBytes)) },
+      machine: {
+        ...machine,
+        adeaResidentBytes: String(adeaMemory.totalBytes),
+        adeaAppBytes: String(adeaMemory.appBytes),
+        adeaComponents: adeaMemory.components,
+        adeaMemoryMeasure,
+      },
     }
   }
 
