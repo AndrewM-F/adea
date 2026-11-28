@@ -21,6 +21,20 @@ const STATES = new Set([
   'timed_out',
   'unknown',
 ])
+/**
+ * The Control Plane's fixed words for why the host left a run `unknown`. Only these cross to the
+ * product, and only on an `unknown` status; anything else is dropped.
+ */
+const UNKNOWN_CAUSES = new Set([
+  'sqlite_busy',
+  'sqlite_error',
+  'admission_changed',
+  'clock_regressed',
+  'provider_error',
+  'model_unanswered',
+  'aborted',
+  'other',
+])
 
 /** One decoded answer: the host's status and body. */
 type DecodedAnswer = Readonly<{ status: number; body: unknown; deviceId?: string }>
@@ -276,7 +290,14 @@ export function progressOf(answers: readonly RelayLeadAnswer[], afterSequence: n
       occurredAt: event.occurredAt,
       type: event.type,
       ...(event.type === 'status' && isRecord(event.data) && STATES.has(event.data.state as string)
-        ? { state: event.data.state }
+        ? {
+            state: event.data.state,
+            // Why an undecided run stopped (a model provider that could not be reached, say), so
+            // the turn can say so instead of only "Unknown" (Mac cert G1, Nov 28).
+            ...(event.data.state === 'unknown' && UNKNOWN_CAUSES.has(event.data.causeCode as string)
+              ? { causeCode: event.data.causeCode }
+              : {}),
+          }
         : {}),
     })
   }

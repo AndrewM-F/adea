@@ -154,6 +154,26 @@ export function leadTurnProviderUnreachable(
   return unreachable
 }
 
+/**
+ * The states a shown turn is re-read in, on the view's poll, because they still change on the
+ * machine. `unknown` is one: an undecided run ends at its deadline (or on recovery), and before it
+ * was left out, a turn that timed out kept reading "Unknown" until the chat was reopened (Mac
+ * re-check on main ac929bbf, Nov 28).
+ */
+const followed = new Set([
+  'dispatch_pending',
+  'starting',
+  'running',
+  'awaiting_input',
+  'cancelling',
+  'unknown',
+])
+
+/** Whether a turn in `state` is still re-read on the view's poll. */
+export function leadTurnFollowed(state: ApiLeadTurnStatus['state'] | undefined): boolean {
+  return state !== undefined && followed.has(state)
+}
+
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
 const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 

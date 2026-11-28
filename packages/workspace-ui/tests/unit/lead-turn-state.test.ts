@@ -11,6 +11,7 @@ import {
   leadTurnFunding,
   leadTurnRefusalState,
   leadTurnHostUnanswered,
+  leadTurnFollowed,
   leadTurnProviderUnreachable,
   type LeadTurnPort,
   type LeadTurnScope,
@@ -502,6 +503,50 @@ test('only a provider failure reads as the provider; another undecided run still
   await h.controller.refresh()
   expect(h.controller.view.providerUnreachable).toBe(false)
   expect(h.calls).toEqual(['status', 'progress', 'funding'])
+})
+
+test('an undecided turn stays followed, so its timeout shows within one refresh', async () => {
+  // Mac re-check on main ac929bbf (Nov 28): the turn went timed_out at 06:51:08, yet the open chat
+  // still read "Unknown" 46 s later and showed "Timed out" only after the chat was reopened. The
+  // view's poll re-read only live states, never an undecided one.
+  expect(leadTurnFollowed('unknown')).toBe(true)
+  for (const state of [
+    'dispatch_pending',
+    'starting',
+    'running',
+    'awaiting_input',
+    'cancelling',
+  ] as const)
+    expect(leadTurnFollowed(state)).toBe(true)
+  for (const state of [
+    'blocked',
+    'prepared',
+    'completed',
+    'failed',
+    'cancelled',
+    'timed_out',
+  ] as const)
+    expect(leadTurnFollowed(state)).toBe(false)
+  expect(leadTurnFollowed(undefined)).toBe(false)
+  // A refused payer read leaves the undecided turn reading "Status unavailable"; the next refresh
+  // still reads the turn, and the timeout replaces both.
+  const undecided = { ...running(), state: 'unknown' as const }
+  const h = fixture(undecided)
+  h.overrides.funding = async () => {
+    throw new Error('PI_PRODUCTION_PRODUCT_DENIED')
+  }
+  h.overrides.progress = async () => ({ leadTurn: undecided, events: [], nextSequence: 0 })
+  await h.controller.refresh()
+  expect(h.controller.view.turn?.state).toBe('unknown')
+  expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
+  expect(leadTurnFollowed(h.controller.view.turn?.state)).toBe(true)
+  const ended = { ...running(), state: 'timed_out' as const }
+  h.overrides.status = async () => ({ leadTurn: ended })
+  h.overrides.progress = async () => ({ leadTurn: ended, events: [], nextSequence: 0 })
+  await h.controller.refresh()
+  expect(h.controller.view.turn?.state).toBe('timed_out')
+  expect(h.controller.view.notice).toBeNull()
+  expect(leadTurnFollowed(h.controller.view.turn?.state)).toBe(false)
 })
 
 test('an ended turn shows no payer, while a turn waiting on its payer still says why', () => {
