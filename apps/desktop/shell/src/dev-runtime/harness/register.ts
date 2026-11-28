@@ -1000,6 +1000,96 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /**
+   * Records a structured run's harness updates on its stream and moves the run with them: a reply
+   * or tool call makes it `working`, a finished prompt leaves it `awaiting_input`. Every ACP run
+   * subscribes once, whether or not it is launched with a prompt, so follow-ups delivered later are
+   * recorded and move the run the same way. With `hold`, updates wait for `release()` (the
+   * delivery fact is recorded first). A driver without the seam subscribes nothing.
+   */
+  function observeAcpRun(params: {
+    session: RuntimeSession
+    run: HarnessRun
+    connection: AcpConnection
+    hold: boolean
+  }): Readonly<{
+    updates: ReturnType<typeof lane.subscribeUpdates>
+    release(): void
+  }> {
+    const held: unknown[] = []
+    let recorded = !params.hold
+    // A finished prompt leaves the run waiting for the next message, not still working.
+    const observeUpdate = (update: unknown): void => {
+      producer.observe(update)
+      const kind =
+        typeof update === 'object' && update !== null
+          ? (update as { sessionUpdate?: unknown }).sessionUpdate
+          : undefined
+      // The harness started on a turn (a reply or a tool call): the run is working again.
+      if (kind === 'agent_message_chunk' || kind === 'tool_call') {
+        const current = runs.get(params.run.id)
+        if (
+          current &&
+          !RUN_TERMINAL_STATES.includes(current.state) &&
+          current.state !== 'working'
+        ) {
+          try {
+            applyRunTransition(
+              input.resolveSession(params.session.id) ?? params.session,
+              current,
+              'working',
+              'acp'
+            )
+          } catch {
+            // The run may have moved on; that state stands.
+          }
+        }
+      }
+      if (
+        typeof update === 'object' &&
+        update !== null &&
+        (update as { sessionUpdate?: unknown }).sessionUpdate === 'prompt_response'
+      ) {
+        const current = runs.get(params.run.id)
+        if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
+        try {
+          applyRunTransition(
+            input.resolveSession(params.session.id) ?? params.session,
+            current,
+            'awaiting_input',
+            'acp'
+          )
+        } catch {
+          // The run may have moved on (cancelled, failed); that state stands.
+        }
+      }
+    }
+    const worktreeRoot = input.resolveWorktreeRoot?.(params.session.worktreeId)
+    // Usage is credited only to the provider the launch itself named.
+    const launchModel = providerQualifiedModel(params.run.modelId)
+    const producer = createAcpEventProducer({
+      events,
+      session: params.session,
+      harnessRunId: params.run.id,
+      ...(worktreeRoot ? { worktreeRoot } : {}),
+      ...(launchModel ? { model: launchModel } : {}),
+    })
+    const updates = lane.subscribeUpdates({
+      acpConnectionId: params.connection.id,
+      expectedGeneration: params.connection.generation,
+      runtimeSessionId: params.session.id,
+      harnessRunId: params.run.id,
+      onUpdate: (update) => (recorded ? observeUpdate(update) : held.push(update)),
+    })
+    return {
+      updates,
+      release() {
+        recorded = true
+        for (const update of held.splice(0)) observeUpdate(update)
+      },
+    }
+  }
+
+  /**
    * #400 residue: initial-prompt delivery for a launched run (launch
    * transaction steps 6-7). The transport split is explicit:
    * - a live ACP lane owns the session's structured transport, so the host
@@ -1044,74 +1134,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const content = params.userPrompt !== undefined ? transcriptPromptText(params.userPrompt) : {}
     const liveLane = params.connection
     if (liveLane) {
-      // Subscribed before delivery so no update the harness sends first is missed. A driver
-      // without the seam subscribes nothing, and then no structured event is recorded.
-      const held: unknown[] = []
-      let recorded = false
-      // A finished prompt leaves the run waiting for the next message, not still working.
-      const observeUpdate = (update: unknown): void => {
-        producer.observe(update)
-        const kind =
-          typeof update === 'object' && update !== null
-            ? (update as { sessionUpdate?: unknown }).sessionUpdate
-            : undefined
-        // The harness started on a turn (a reply or a tool call): the run is working again.
-        if (kind === 'agent_message_chunk' || kind === 'tool_call') {
-          const current = runs.get(params.run.id)
-          if (
-            current &&
-            !RUN_TERMINAL_STATES.includes(current.state) &&
-            current.state !== 'working'
-          ) {
-            try {
-              applyRunTransition(
-                input.resolveSession(params.session.id) ?? params.session,
-                current,
-                'working',
-                'acp'
-              )
-            } catch {
-              // The run may have moved on; that state stands.
-            }
-          }
-        }
-        if (
-          typeof update === 'object' &&
-          update !== null &&
-          (update as { sessionUpdate?: unknown }).sessionUpdate === 'prompt_response'
-        ) {
-          const current = runs.get(params.run.id)
-          if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
-          try {
-            applyRunTransition(
-              input.resolveSession(params.session.id) ?? params.session,
-              current,
-              'awaiting_input',
-              'acp'
-            )
-          } catch {
-            // The run may have moved on (cancelled, failed); that state stands.
-          }
-        }
-      }
-      const worktreeRoot = input.resolveWorktreeRoot?.(params.session.worktreeId)
-      // Usage is credited only to the provider the launch itself named.
-      const launchModel = providerQualifiedModel(params.run.modelId)
-      const producer = createAcpEventProducer({
-        events,
+      // Subscribed before delivery so no update the harness sends first is missed; held until the
+      // delivery is recorded, so the log reads user input first.
+      const observed = observeAcpRun({
         session: params.session,
-        harnessRunId: params.run.id,
-        ...(worktreeRoot ? { worktreeRoot } : {}),
-        ...(launchModel ? { model: launchModel } : {}),
+        run: params.run,
+        connection: liveLane,
+        hold: true,
       })
-      const updates = lane.subscribeUpdates({
-        acpConnectionId: liveLane.id,
-        expectedGeneration: liveLane.generation,
-        runtimeSessionId: params.session.id,
-        harnessRunId: params.run.id,
-        // Held until the delivery is recorded, so the log reads user input first.
-        onUpdate: (update) => (recorded ? observeUpdate(update) : held.push(update)),
-      })
+      const updates = observed.updates
       let result: Awaited<ReturnType<typeof lane.deliverPrompt>>
       try {
         result = await lane.deliverPrompt({
@@ -1147,8 +1178,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           },
           sourceEventId,
         })
-        recorded = true
-        for (const update of held.splice(0)) observeUpdate(update)
+        observed.release()
         return
       }
       appendEventFact({
@@ -1864,6 +1894,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ? { memory: { entries: memory.preamble.includedEntries, bytes: memory.preamble.bytes } }
           : {}),
       })
+    } else if (deliveryConnection) {
+      // Nothing to send (Start again, or a launch with no first message): the connection's
+      // handshake is done and no prompt is pending, so the harness is waiting for the person's
+      // first message. Its replies to that message are recorded as any prompt's are.
+      observeAcpRun({ session: nextSession, run, connection: deliveryConnection, hold: false })
+      try {
+        applyRunTransition(nextSession, run, 'awaiting_input', 'host')
+      } catch {
+        // The run may have moved on already (its harness ended meanwhile); that state stands.
+      }
     }
     publish('run.created', {
       harnessRunId: run.id,

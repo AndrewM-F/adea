@@ -48,6 +48,7 @@ import {
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
 import {
   sessionEndedRun,
+  sessionRunAwaitingFirstMessage,
   sessionRunEnded,
   sessionRunRelaunchInput,
   sessionTerminalRun,
@@ -329,6 +330,15 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       })
   )
   const busy = () => lifecycle() === 'active' && !runEnded()
+  // A structured run with no message handed to it yet (Start again) has nothing to work on: it
+  // is waiting for the person, so the transcript never says it is working or responding.
+  const awaitingFirstMessage = createMemo(() =>
+    sessionRunAwaitingFirstMessage(transcript().events, {
+      runtimeSessionId: sessionId(),
+      generation: generation(),
+    })
+  )
+  const responding = () => busy() && !runWaiting() && !awaitingFirstMessage()
   // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
   // stream is not a live session, so chat says the harness ended and offers to start it again, as
   // an ended terminal offers a new one.
@@ -948,7 +958,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               resetKey={scopeKey}
               projection={projection()}
               transcript={transcript()}
-              running={busy() && !runWaiting()}
+              running={responding()}
               awaitingApproval={props.awaitingApproval}
               onResolveApproval={props.onResolveApproval}
               onResolveQuestion={props.onResolveQuestion}
