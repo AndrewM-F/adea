@@ -234,7 +234,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
       version: string
     }
-    expect(version).toMatch(/^1\.0\.0-beta\.([2-9]\d)$/u)
+    expect(Bun.semver.order(version, '1.0.0-beta.20')).toBeGreaterThanOrEqual(0)
     // The comparator's chunk name changes between releases (containers-*.mjs through beta.26,
     // static-assets-*.mjs in beta.29), so search every emitted chunk for it.
     const dist = join(root, 'dist')
