@@ -36,6 +36,7 @@ import {
   type CloneRemoteInput,
 } from '../projects/clone-policy'
 import type { NewProjectFolder } from '../projects/create-new'
+import type { ProjectRootRefs } from '../project-roots'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -499,6 +500,17 @@ export function registerProjectSessionRuntime(input: {
    * instead of importing an unauthorized path.
    */
   authorizeRoot?: (absolutePath: string, label: string) => { id: string }
+  /**
+   * Remove project (`dev.project.unbind`) hands the composition the root
+   * bookmarks the removed project bound and the projects that remain, so
+   * it revokes each one no remaining project still uses. It runs before the
+   * binding goes: a failure leaves the project bound (and its root possibly
+   * revoked), never an unbound project whose folder access stays active.
+   */
+  releaseProjectRoots?: (released: {
+    removed: ProjectRootRefs
+    remaining: readonly ProjectRootRefs[]
+  }) => void
   /**
    * `dev.project.createNew` (the project picker's New project, ported from T3
    * Code): the composition creates a named folder under the owner's projects
@@ -1107,9 +1119,10 @@ export function registerProjectSessionRuntime(input: {
       requireProjectResource(command, projectId)
       const project = findBinding(projectId)
       requireExpectedVersion(project, body.expectedVersion as number)
-      // Unbinding removes only the local binding record — it never stops a
-      // process or touches repository files — so, like archive, it refuses
-      // while any session on the project is still live.
+      // Unbinding removes the local binding record and revokes the folder
+      // access no remaining project uses; it never stops a process or touches
+      // repository files, so, like archive, it refuses while any session on
+      // the project is still live.
       const refuseLive = () => {
         const live = liveSessionCount(project.projectId)
         if (live > 0)
@@ -1120,6 +1133,26 @@ export function registerProjectSessionRuntime(input: {
       }
       refuseLive()
       const removeBinding = (effect?: { commit(): void; rollback(): void }): Project => {
+        const rootsOf = (entry: ProjectBinding): ProjectRootRefs => ({
+          projectId: entry.projectId,
+          repoIds: entry.repoIds,
+          rootBookmarkIds: (entry.repos ?? []).flatMap((repo) =>
+            repo.layout === undefined ? [repo.rootBookmarkId] : []
+          ),
+        })
+        if (input.releaseProjectRoots) {
+          try {
+            input.releaseProjectRoots({
+              removed: rootsOf(project),
+              remaining: record.projects
+                .filter((entry) => entry.projectId !== projectId)
+                .map(rootsOf),
+            })
+          } catch (error) {
+            effect?.rollback()
+            throw error
+          }
+        }
         const previous = record
         record = {
           ...record,

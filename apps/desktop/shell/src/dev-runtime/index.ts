@@ -30,7 +30,7 @@ import {
 import type { ChannelAuthority } from './channel/authority'
 import type { ChannelGateway } from './channel/server'
 import type { DesktopIdentityAuthority } from './channel/identity'
-import type { OwnerApprovalVerifier } from './authority'
+import { sameScope, type OwnerApprovalVerifier } from './authority'
 import type { AuthorityAudit } from './audit'
 import {
   createControlPlaneGrantSync,
@@ -42,6 +42,8 @@ import {
   type ProjectGrantRecord,
 } from './grants'
 import { createRootBookmarkAuthority, type RootBookmarkAuthority } from './roots'
+import { createSessionRootCheck, revokeReleasedRoots } from './project-roots'
+import { createRepoRegistryStore } from './repos/registry-store'
 import type { SupervisionRecord } from '../supervision/records'
 import { registerBrowserDeviceRuntime, type BrowserDeviceRuntime } from './browser/register'
 import type { AdeaOwnedService } from './browser/navigation-policy'
@@ -501,6 +503,21 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       throw error
     }
   }
+  // Folder authority over a project's lifetime: Remove project revokes the
+  // root bookmarks no remaining project uses, and every harness start
+  // re-proves the session's root (revoked, missing, symlinked or replaced
+  // roots refuse before anything spawns).
+  const repoRegistry = createRepoRegistryStore(input.dataDir)
+  const scopedRepos = () =>
+    input.scope ? repoRegistry.load().filter((entry) => sameScope(entry.scope, input.scope!)) : []
+  const assertSessionRoot = input.scope
+    ? createSessionRootCheck({
+        roots,
+        scope: input.scope,
+        findWorktree: lookupWorktree,
+        listRepos: scopedRepos,
+      })
+    : undefined
   // Remote-only projects (ADR 0011): `dev.project.clone` places a managed
   // bare clone in owner-only app data, and unbinding such a project removes
   // it through the quarantine path once all of its worktrees are cleaned.
@@ -567,6 +584,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         authorizeRoot: (absolutePath, label) => {
           const minted = roots.authorize({ scope: input.scope!, absolutePath, label })
           return { id: minted.id }
+        },
+        releaseProjectRoots: ({ removed, remaining }) => {
+          revokeReleasedRoots({
+            roots,
+            scope: input.scope!,
+            removed,
+            remaining,
+            repoRecords: scopedRepos(),
+          })
         },
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
@@ -775,6 +801,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             }
           : {}),
         resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
+        ...(assertSessionRoot ? { assertSessionRoot } : {}),
         checkpointRestoreAdapter: input.checkpointRestoreAdapter,
         checkpointRestoreTimeoutMs: input.checkpointRestoreTimeoutMs,
         ...(input.discoverySources ? { discoverySources: input.discoverySources } : {}),

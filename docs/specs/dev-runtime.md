@@ -2162,7 +2162,10 @@ or `groupIds` key is an unknown key the body decoder refuses.
 `project` resource binding) removes the binding record and publishes
 `project.unbound`; it never stops a process and never touches repository or
 worktree files, and like project archive it refuses with `invalid_state` while
-any non-archived session on the project is still live. `dev.session.create`
+any non-archived session on the project is still live. Before the binding goes
+it revokes each root bookmark the project used (its bindings' bookmarks and its
+repository records' bookmarks) that no remaining project still uses through a
+binding, a shared repository id, or a repository record it owns. `dev.session.create`
 binds the session to an in-scope binding and rejects a `repoId` outside its
 bound repositories with `identity_mismatch`. Every mutation enforces the scope
 triple (`unauthorized`), the ownership epoch (`stale_generation`), and
@@ -5028,7 +5031,11 @@ starts a fresh instance for the selected session. A create the runtime refuses
 is shown as an error toast carrying the runtime's reason, never only announced.
 `dev.terminal.create` and a harness launch refuse a worktree whose root no
 longer exists on disk with `not_found` ("Project folder is missing: <path>")
-before Core is asked to spawn there.
+before Core is asked to spawn there. A harness launch, resume, or ACP connect
+also re-validates the root bookmark of the worktree's repository and refuses
+with `unauthorized_root` when the access was revoked ("Folder access was
+removed: <path>") or the root was swapped for a symlink or another folder
+("Project folder was replaced: <path>"); a managed bare clone has no bookmark.
 
 A terminal pane is renamed by double-clicking its title or with Rename pane in
 the title's context menu. The name is the leaf's optional `title` in the
@@ -5373,7 +5380,8 @@ workflow, default harness) under the expected version — names and grouping
 are not binding fields — and an archived project is frozen: `update` refuses
 with `invalid_state` until the project is unarchived. `unbind` removes the
 binding under the expected version and refuses with `invalid_state` while any
-non-archived session on the project is live, exactly like archive; it never
+non-archived session on the project is live, exactly like archive; it revokes
+the root bookmarks no remaining project uses; it never
 touches files — except that a remote-only project's managed bare clone is
 removed through the quarantine path once all of its worktrees are cleaned
 (see "Remote-only projects (managed bare clone)").

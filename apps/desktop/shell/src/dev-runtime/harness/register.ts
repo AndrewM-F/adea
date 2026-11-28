@@ -120,6 +120,12 @@ export type HarnessRuntimeInput = {
   /** The directory of a worktree, handed to an ACP harness as its working directory. */
   resolveWorktreeRoot?: (worktreeId: string) => string | undefined
   /**
+   * Re-proves the folder authority of a session's worktree before a harness starts: its root
+   * bookmark must still validate (not revoked, missing, symlinked or replaced). Throws a refusal
+   * with a short reason; absent, only the folder's existence is checked.
+   */
+  assertSessionRoot?: (worktreeId: string) => void
+  /**
    * Discovery sources the explicit rescan (`dev.harness.inventoryRefresh`)
    * runs. Absent, the inventory is read-only: a rescan reports the stored
    * observation and never probes the machine.
@@ -1418,6 +1424,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return true
   }
 
+  /** The folder a harness starts in must exist and still be authorized; returns that folder. */
+  function requireSessionWorkspace(worktreeId: string): string | undefined {
+    const root = input.resolveWorktreeRoot?.(worktreeId)
+    requireSessionFolder(root)
+    input.assertSessionRoot?.(worktreeId)
+    return root
+  }
+
   /** The shared launch transaction body for launchHarness/launchDefault:
    * idempotent on a live identical run, fenced to one active run, and
    * emitting the canonical created/starting facts. With the `attachTerminal`
@@ -1457,7 +1471,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const installation = requireLaunchInstallation(params.installationId)
-    requireSessionFolder(input.resolveWorktreeRoot?.(params.session.worktreeId))
+    requireSessionWorkspace(params.session.worktreeId)
     // The model and level are checked against this harness before anything starts, so a flag the
     // CLI would not take is a refusal, never a dropped or guessed argument.
     const options: { modelId?: string; effort?: string } = {
@@ -1932,8 +1946,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       requireLaunchableSession(session)
       const installation = requireLaunchInstallation(body.harnessInstallationId as string)
       const { account } = admitLaunch(installation, false, 'dev.harness.acpConnect')
-      const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
-      requireSessionFolder(cwd)
+      const cwd = requireSessionWorkspace(session.worktreeId)
       const connection = await lane.connect({
         runtimeSessionId: session.id,
         installation,
@@ -2292,6 +2305,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (!installation.capabilities.includes('resume')) {
         throw devError('capability_unavailable', 'this harness cannot resume a run')
       }
+      requireSessionWorkspace(session.worktreeId)
       // Explicit resume is a recovery path for incompatible retained usage.
       // Decide before changing the old run; its quarantined log stays intact.
       let priorGenerationRequiresRecovery = false
