@@ -167,6 +167,15 @@ export type TerminalRuntimeRegistration = {
    * resolving empty: a census that cannot observe cannot prove absence.
    */
   census(): Promise<readonly TerminalCensusEntry[]>
+  /** Every terminal of this scope Core holds right now, live or finished, with its binding. */
+  terminals(): readonly TerminalCensusEntry[]
+  /**
+   * Ends terminals for good (Remove project): their streams close with `reason`, each program ends
+   * through Core's kill (hangup, then terminate, then kill) with restart switched off, and each
+   * terminal is removed from Core, so a kept shell never comes back in the folder. Settles once
+   * every one was tried; one that cannot be ended never stops the others.
+   */
+  endTerminals(terminalIds: readonly string[], reason: string): Promise<void>
 }
 
 /** One census entry: a live terminal, cited by terminal id (the #424 provenance unit). */
@@ -1250,9 +1259,37 @@ export function registerTerminalRuntime(
     return entries
   }
 
+  function terminals(): readonly TerminalCensusEntry[] {
+    return backend.list().map((entry) => ({
+      terminalId: entry.terminalId,
+      runtimeSessionId: entry.runtimeSessionId,
+      worktreeId: entry.worktreeId,
+      generation: entry.generation,
+      state: stateOf(entry),
+    }))
+  }
+
+  async function endTerminals(terminalIds: readonly string[], reason: string): Promise<void> {
+    await Promise.all(
+      terminalIds.map(async (terminalId) => {
+        for (const state of readSessions.values()) {
+          if (state.terminalId === terminalId)
+            stopReadSession(state, { close: { code: 'normal', reason } })
+        }
+        closeWriteSessions(terminalId, reason)
+        inputAuthorities.delete(terminalId)
+        terminalCwds.delete(terminalId)
+        terminalShellState.delete(terminalId)
+        await backend.end(terminalId).catch(() => undefined)
+      })
+    )
+  }
+
   return {
     commands: Object.keys(handlers) as DevOperation[],
     deliverPrompt,
+    terminals,
+    endTerminals,
     spawnHarnessTerminal,
     onTerminalExited,
     onTerminalStatus,

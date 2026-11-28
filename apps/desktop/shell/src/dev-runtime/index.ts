@@ -635,6 +635,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           // records are read first: the prepared checkouts are found through them.
           const records = scopedRepos()
           const kept = new Set(remaining.flatMap((entry) => entry.repoIds))
+          // The project's terminals, found while its worktree records still name it: a terminal
+          // belongs to the project of its session (a shared repository's other project keeps its
+          // own), or, with no session record, to the project of its worktree.
+          const ending = (terminal?.terminals() ?? [])
+            .filter((entry) => {
+              const session = projectSession?.getSession(entry.runtimeSessionId)
+              if (session) return session.projectId === removed.projectId
+              return lookupWorktree(entry.worktreeId)?.projectId === removed.projectId
+            })
+            .map((entry) => entry.terminalId)
           const retired = worktreeService?.releaseProject({
             scope: input.scope!,
             removed,
@@ -645,6 +655,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             ...(retired?.retiredRepoIds ?? []),
           ])
           void discardPreparedOf(records.filter((record) => released.has(record.id)))
+          // Its shells and harnesses would otherwise keep running in a folder this device no
+          // longer uses, out of reach of the UI, until the app quits. Their runs end as cancelled
+          // first, so neither the kill's exit nor the start-up reconcile calls them disconnected.
+          if (!terminal || ending.length === 0) return
+          const endTerminals = terminal.endTerminals
+          return async () => {
+            harness?.endTerminalRuns(new Set(ending), PROJECT_REMOVED)
+            await endTerminals(ending, PROJECT_REMOVED)
+          }
         },
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
@@ -1432,6 +1451,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     },
   }
 }
+
+/** Why Remove project ended a run and closed its terminal's streams. */
+const PROJECT_REMOVED = 'project removed'
 
 /** One checkout per repository kept ready in the shipped shell, so New session skips
  *  `git worktree add`. Kept here, not in `bun/index.ts`, whose digest the acceptance entry pins. */

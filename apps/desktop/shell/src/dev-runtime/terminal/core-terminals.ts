@@ -135,6 +135,12 @@ export type TerminalBackend = {
   resize(terminalId: string, cols: number, rows: number): void
   interrupt(terminalId: string): Promise<void>
   kill(terminalId: string): Promise<void>
+  /**
+   * Ends the terminal for good: restart switched off, the program ended with Core's kill (hangup,
+   * then terminate, then kill), then the terminal removed from Core. A kept shell is never given a
+   * fresh one and nothing of it is left to adopt.
+   */
+  end(terminalId: string): Promise<void>
   /** The screen and up to `lines` lines of history, as text. */
   read(terminalId: string, lines: number): Promise<string>
   onExit(callback: (exit: TerminalExit) => void): () => void
@@ -448,6 +454,28 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     async kill(terminalId) {
       const terminal = requireTerminal(terminalId)
       await core.connection().request('terminal.kill', { terminal: terminal.core.address })
+    },
+    async end(terminalId) {
+      const terminal = backend.get(terminalId)
+      if (!terminal) return
+      const connection = core.connection()
+      const address = terminal.core.address
+      if (terminal.core.state === 'live') {
+        // Core closes a kept terminal on an explicit kill, but a program that dies of a signal first
+        // would get a shell in its place: restart goes off before the kill.
+        if (terminal.core.keep)
+          await connection.request('terminal.keep', { terminal: address, keep: false })
+        await connection.request('terminal.kill', { terminal: address }).catch((error: unknown) => {
+          // It finished on its own meanwhile; anything else is a kill that did not happen.
+          if (!(error instanceof CoreError && error.kind === 'finished')) throw error
+        })
+      }
+      await connection.request('terminal.rm', { terminal: address }).catch((error: unknown) => {
+        if (!(error instanceof CoreError && error.kind === 'not_found')) throw error
+      })
+      generations.delete(terminalId)
+      sizes.delete(terminalId)
+      pids.delete(terminalId)
     },
     async read(terminalId, lines) {
       const terminal = requireTerminal(terminalId)

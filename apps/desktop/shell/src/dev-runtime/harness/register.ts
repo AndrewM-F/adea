@@ -304,6 +304,12 @@ export type HarnessRuntimeRegistration = Readonly<{
   /** Bounded run history store (test/ops seam). */
   history: RunHistoryStore
   /**
+   * Ends the runs bound to terminals Adea is about to end itself (Remove project), as `cancelled`
+   * with `detail` as the reason, before the kill. The kill's exit and the start-up reconcile then
+   * find a run that already ended and leave it as it is, instead of calling it disconnected.
+   */
+  endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void
+  /**
    * Ingests shell-bus session facts (dev.session.updated) into the canonical
    * event log so the stream carries the register's session lifecycle too.
    * Harness publishes are emitted, never re-ingested.
@@ -2623,8 +2629,51 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
 
   const reconciled = reconcileTerminalRuns()
 
+  function endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void {
+    for (const run of runs.list()) {
+      if (run.terminalId === undefined || !terminalIds.has(run.terminalId)) continue
+      if (RUN_TERMINAL_STATES.includes(run.state)) continue
+      try {
+        runs.observe({ runId: run.id, to: 'cancelled', source: 'host', observedAt: iso(), detail })
+      } catch {
+        continue // one run that cannot be settled never stops the others
+      }
+      const session = input.resolveSession(run.runtimeSessionId)
+      if (session) {
+        appendEventFact({
+          session,
+          harnessRunId: run.id,
+          kind: 'run.cancelled',
+          payload: {
+            harnessRunId: run.id,
+            terminalId: run.terminalId,
+            ...(run.terminalGeneration !== undefined
+              ? { terminalGeneration: run.terminalGeneration }
+              : {}),
+            detail,
+          },
+          sourceEventId: `host:run-ended:${run.id}`,
+        })
+        appendEventFact({
+          session,
+          harnessRunId: run.id,
+          kind: 'session.cancelled',
+          payload: { harnessRunId: run.id },
+          sourceEventId: `host:session-ended:${run.id}`,
+        })
+      }
+      publish('run.status', {
+        harnessRunId: run.id,
+        runtimeSessionId: run.runtimeSessionId,
+        from: run.state,
+        to: 'cancelled',
+      })
+    }
+  }
+
   return {
     reconciled,
+    endTerminalRuns,
     commands: [...Object.keys(providers), 'dev.session.followUps'] as DevOperation[],
     checkpoints,
     installer,
