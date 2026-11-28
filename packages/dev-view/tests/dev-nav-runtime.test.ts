@@ -334,6 +334,83 @@ describe('Dev sidebar runtime mutations', () => {
   })
 })
 
+// Live evidence (Nov 28): "Remove project" deleted the cloud project and then tried the unbind, which
+// the runtime refuses while a session is live, so the folder stayed bound to a project nobody could
+// see and adding the folder again left the new project with no folder.
+const isListed = (id: string) => id === 'kept'
+
+describe('releasing a project and its folder', () => {
+  test('a session start answers the generation and worktree its first terminal needs', async () => {
+    const { startSessionOn } = await import('../src/sidebar/dev-nav-actions')
+    const service = runtime(() => ({ id: 'session-new', generation: 3 }))
+    expect(await startSessionOn(service, scope, 'p', record)).toEqual({
+      ok: true,
+      value: { id: 'session-new', generation: 3, worktreeId: 'wt-1', repoId: 'repo-1' },
+    })
+  })
+
+  test('removing a project archives its live sessions before the unbind that revokes its folder', async () => {
+    const { releaseProject } = await import('../src/sidebar/dev-nav-actions')
+    const service = runtime((command) =>
+      command.operation === 'dev.session.list'
+        ? {
+            items: [
+              { id: 's1', generation: 2 },
+              { id: 's2', generation: 1 },
+            ],
+          }
+        : {}
+    )
+    expect((await releaseProject(service, scope, 'p', 4)).ok).toBe(true)
+    expect(service.commands.map(({ operation, body }) => [operation, body])).toEqual([
+      ['dev.session.list', { projectId: 'p', archived: false, limit: 500 }],
+      ['dev.session.archive', { runtimeSessionId: 's1', expectedGeneration: 2 }],
+      ['dev.session.archive', { runtimeSessionId: 's2', expectedGeneration: 1 }],
+      ['dev.project.unbind', { projectId: 'p', expectedVersion: 4 }],
+    ])
+  })
+
+  test('a folder an unlisted project holds is released; a listed one keeps it', async () => {
+    const { releaseOrphanRoot } = await import('../src/sidebar/dev-nav-actions')
+    const projects = {
+      items: [
+        {
+          id: 'gone',
+          version: 2,
+          repos: [{ rootBookmarkId: 'root-1', canonicalRoot: '/code/app' }],
+        },
+        {
+          id: 'kept',
+          version: 1,
+          repos: [{ rootBookmarkId: 'root-9', canonicalRoot: '/code/lib' }],
+        },
+      ],
+    }
+    const service = runtime((command) =>
+      command.operation === 'dev.project.list'
+        ? projects
+        : command.operation === 'dev.session.list'
+          ? { items: [] }
+          : {}
+    )
+
+    expect(
+      await releaseOrphanRoot(service, scope, {
+        canonicalRoot: '/code/app',
+        rootBookmarkId: 'root-1',
+        isListed,
+      })
+    ).toEqual({ ok: true, value: undefined })
+    expect(service.commands.at(-1)?.body).toEqual({ projectId: 'gone', expectedVersion: 2 })
+    const held = await releaseOrphanRoot(service, scope, {
+      canonicalRoot: '/code/lib',
+      isListed,
+      nameOf: () => 'Lib',
+    })
+    expect(held).toMatchObject({ ok: false, message: 'That folder is already the project Lib.' })
+  })
+})
+
 describe('shared live worktree list', () => {
   test('the sidebar and both panes reading at once share one paged read', async () => {
     const { resolveWorktreeContext } = await import('../src/files/worktree-context')

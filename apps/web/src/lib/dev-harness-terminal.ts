@@ -7,13 +7,14 @@ import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { DevHarnessTerminalLaunch, DevSessionChatTarget } from '@adea-ai/dev-view'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { DevReply } from '@adea-ai/types/dev-runtime'
+import type { DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { launchSelectionMemory } from '@adea-ai/workspace-ui/launch-selection-memory'
 
 import {
   deviceLaunchChoice,
   preferredInstallation,
   readLaunchFacts,
+  rememberedLaunchFacts,
   type LaunchSelection,
 } from './dev-launch-decision'
 
@@ -65,21 +66,57 @@ function refusal(reply: DevReply, fallback: string): string {
   return !reply.ok && reply.error.message ? reply.error.message : fallback
 }
 
+type PrepareInput = Readonly<{
+  client: Pick<AgentHqApiClient, 'getWorkspace'>
+  runtime: DevRuntimeService
+  workspaceId: string
+  scope: Scope
+}>
+
+/** The facts read in flight per machine and workspace, so overlapping prepares read once. */
+const factReads = new Map<string, Promise<unknown>>()
+
+const readFacts = (input: PrepareInput) =>
+  readLaunchFacts({
+    client: input.client,
+    runtime: input.runtime,
+    scope: input.scope,
+    workspaceId: input.workspaceId,
+    readDefaultModel: async () => ({ kind: 'harness_default' }),
+  })
+
+/**
+ * Reads what a launch needs (the installed harnesses, the workspace's agent) ahead of it, so a
+ * new session's harness starts on the runtime call alone. The default harness itself is chosen at
+ * launch from Settings' order, never from this read.
+ */
+export function prepareDefaultHarnessTerminal(input: PrepareInput): Promise<unknown> {
+  const key = `${input.scope.accountId}\u0000${input.scope.workspaceId}\u0000${input.scope.runtimeNodeId}\u0000${input.workspaceId}`
+  const inFlight = factReads.get(key)
+  if (inFlight) return inFlight
+  const read = readFacts(input)
+    .catch(() => undefined)
+    .finally(() => factReads.delete(key))
+  factReads.set(key, read)
+  return read
+}
+
 export async function launchDefaultHarnessTerminal(
   input: Input
 ): Promise<DevHarnessTerminalLaunch> {
   const { runtime, target, signal } = input
   if (signal?.aborted) return TOO_LONG
-  const facts = await beforeAbort(
-    readLaunchFacts({
-      client: input.client,
-      runtime,
-      scope: target.scope,
-      workspaceId: input.workspaceId,
-      readDefaultModel: async () => ({ kind: 'harness_default' }),
-    }),
-    signal
-  )
+  // Facts read moments ago (a prepare as the session started, or the last launch) are used as
+  // they are and read again behind the launch; only a first launch waits for them.
+  const prepared = {
+    client: input.client,
+    runtime,
+    workspaceId: input.workspaceId,
+    scope: target.scope,
+  }
+  const known = rememberedLaunchFacts(target.scope, input.workspaceId)
+  if (known) void prepareDefaultHarnessTerminal(prepared)
+  const facts = known ?? (await beforeAbort(readFacts(prepared), signal))
   if (facts === aborted) return TOO_LONG
   const remembered = input.selection ?? launchSelectionMemory().last
   const preferred = preferredInstallation(facts.installations)

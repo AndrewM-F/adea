@@ -36,6 +36,26 @@ export type DevSelectionReason =
   | 'cross_scope'
   | 'project_empty'
 
+const RECOVERY_COPY: Record<Exclude<DevSelectionReason, 'project_empty'>, string> = {
+  project_missing: 'That project link is no longer available. The first live project is selected.',
+  session_missing: 'That session link is no longer available. A live session is selected.',
+  session_archived:
+    'That session is archived. A live session is selected — restore it from Archived sessions.',
+  session_revoked: 'That session is no longer active. A live session is selected.',
+  stale_generation:
+    'That link points to an older session generation. The current session is selected.',
+  cross_scope:
+    'That link belongs to a different account, workspace, or runtime node. The active scope is selected.',
+}
+
+/**
+ * What Dev view tells the person when a requested selection had to recover, or undefined for none.
+ * A project with no live sessions recovers silently: the project stays selected, with no notice.
+ */
+export function selectionRecoveryNotice(reason: DevSelectionReason): string | undefined {
+  return reason === 'project_empty' ? undefined : RECOVERY_COPY[reason]
+}
+
 export type DevSelection =
   | Readonly<{ status: 'resolved'; projectId: string; runtimeSessionId: string; stale?: boolean }>
   | Readonly<{
@@ -208,19 +228,4 @@ export function selectableDevProjects(
   if (!listedProjectIds) return bindings
   const byId = new Map(bindings.map((binding) => [binding.id, binding]))
   return listedProjectIds.map((id) => byId.get(id) ?? { id, sessions: [] })
-}
-
-/**
- * Whether a latched recovery notice no longer describes the selection. "This project has no live
- * sessions" is latched when a project is picked before its first session is listed (New session
- * on an empty project starts one at once); once the selection reaches a session, whatever its
- * harness or transport, the notice is out of date and comes down.
- */
-export function recoveryNoticeOutdated(
-  latched: DevSelectionReason | undefined,
-  current: DevSelection
-): boolean {
-  return (
-    latched === 'project_empty' && current.status !== 'empty' && current.runtimeSessionId !== ''
-  )
 }

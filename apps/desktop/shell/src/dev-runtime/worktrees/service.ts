@@ -30,6 +30,7 @@ import type { RootBookmarkAuthority } from '../roots'
 import { createRepoRegistryStore, type RepoRegistryRecord } from '../repos/registry-store'
 import {
   ensureManagedWorktreeBase,
+  MANAGED_WORKTREES_DIR,
   nonInteractiveTransportEnv,
   proveManagedBareRepo,
 } from '../repos/managed'
@@ -72,6 +73,7 @@ import { createMergeService, type MergeOutcome, type MergePlan } from './merge'
 import { createTemplateCache, type TemplateCache } from './templates'
 import { createCleanupJournal, runJournaledStep, type CleanupJournal } from './journal'
 import { createTrashSweeper } from './trash'
+import { createPreparedWorktreePool, type PoolRepo } from './prepared-pool'
 import {
   quarantineWorktree,
   worktreeTrashRoot,
@@ -241,6 +243,9 @@ export type WorktreeServiceOptions = {
   pruneRegistrations?: (repoPath: string) => Promise<{ exitCode: number; stderr: string }>
   /** Trash-sweep staleness policy (entries younger than this are kept). */
   sweepStaleAfterMs?: number
+  /** Prepared worktree pool (latency hedge for New session): how many ready
+   *  checkouts to keep per repository. Absent or 0 keeps the pool off. */
+  preparedWorktrees?: Readonly<{ size: number; indexSettleMs?: number }>
 }
 
 const FETCH_DEFAULT_TIMEOUT_MS = 60_000
@@ -483,6 +488,21 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   const bootstrapRunner = createBootstrapRunner({ clock })
   const mergeService = createMergeService({ dataDir, clock })
   const templates: TemplateCache = createTemplateCache({ dataDir, clock })
+  const preparedPool =
+    (options.preparedWorktrees?.size ?? 0) > 0
+      ? createPreparedWorktreePool({
+          size: options.preparedWorktrees!.size,
+          ...(options.preparedWorktrees!.indexSettleMs !== undefined
+            ? { indexSettleMs: options.preparedWorktrees!.indexSettleMs }
+            : {}),
+          onError: (stage, repoId) => log('worktree.prepared', repoId, 'failed', { stage }),
+        })
+      : undefined
+  const poolRepo = (repo: RepoRecord): PoolRepo => ({
+    id: repo.id,
+    canonicalRoot: repo.canonicalRoot,
+    commonDir: repoCommonDirFor(repo),
+  })
   const trashSweeper = createTrashSweeper({
     stateFile: join(storesDir, 'sweep-state.json'),
     clock,
@@ -897,6 +917,73 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     )
   }
 
+  /** The base directory a create would use for `repo`, authorized exactly as
+   *  the create authorizes it. */
+  function authorizedBaseDir(scope: DevScope, repo: RepoRecord, worktreeBaseDir: string): string {
+    const baseDir = resolveBaseDir({ worktreeBaseDir, repoCanonicalRoot: repo.canonicalRoot })
+    if (repo.layout === 'bare_managed') {
+      // No user bookmark sits above a managed clone: its worktrees live only
+      // under its own owner-only managed base.
+      if (baseDir !== ensureManagedWorktreeBase(dataDir, repo.id)) {
+        throw new WorktreeError(
+          'unauthorized_root',
+          'a managed clone creates worktrees only under its managed worktree root'
+        )
+      }
+    } else if (baseDir === appOwnedBaseFor(repo)) {
+      // No authorized folder sits above the repository (it was added on its own): its worktrees
+      // live in Adea's own owner-only folder, the way Orca and T3 Code keep theirs. The repository
+      // itself must still be under an active authorized root.
+      assertBaseDirAuthorized(scope, repo.canonicalRoot)
+    } else {
+      assertBaseDirAuthorized(scope, baseDir)
+    }
+    return baseDir
+  }
+
+  /** The app-owned worktree base of a repository, when it exists already (never created here). */
+  function appOwnedBaseFor(repo: RepoRecord): string | undefined {
+    try {
+      return realpathSync(join(dataDir, MANAGED_WORKTREES_DIR, repo.id))
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Prepare a checkout ahead of the next create (best effort, idempotent):
+   *  the refill runs in the background at the repository's default base. */
+  async function prepareWorktrees(input: {
+    scope: DevScope
+    repoId: string
+    worktreeBaseDir: string
+  }): Promise<{ scheduled: boolean }> {
+    if (!preparedPool) return { scheduled: false }
+    const repo = findRepo(input.scope, input.repoId)
+    if (repo.kind !== 'git') return { scheduled: false }
+    await proveRepoLayout(repo)
+    const baseDir = authorizedBaseDir(input.scope, repo, input.worktreeBaseDir)
+    preparedPool.schedule({
+      repo: poolRepo(repo),
+      baseDir,
+      baseSha: () => gitRevParse(repo.canonicalRoot, repo.defaultRef ?? 'HEAD'),
+    })
+    return { scheduled: true }
+  }
+
+  /** Remove every prepared checkout of a repository (project unbound, record
+   *  removed). Never touches a user worktree: only Adea-locked entries in an
+   *  `.adea-prepared` folder go. */
+  async function discardPreparedWorktrees(
+    repo: Pick<RepoRecord, 'id' | 'canonicalRoot' | 'layout'>
+  ): Promise<number> {
+    if (!preparedPool) return 0
+    return preparedPool.discardAll({
+      id: repo.id,
+      canonicalRoot: repo.canonicalRoot,
+      commonDir: repoCommonDirFor(repo),
+    })
+  }
+
   async function createWorktreeLocked(
     input: CreateWorktreeInput,
     repo: RepoRecord
@@ -970,22 +1057,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       throw new WorktreeError('base_not_found', `base ref not found: ${input.baseRef}`)
     })
 
-    const baseDir = resolveBaseDir({
-      worktreeBaseDir: input.worktreeBaseDir,
-      repoCanonicalRoot: repo.canonicalRoot,
-    })
-    if (repo.layout === 'bare_managed') {
-      // No user bookmark sits above a managed clone: its worktrees live only
-      // under its own owner-only managed base.
-      if (baseDir !== ensureManagedWorktreeBase(dataDir, repo.id)) {
-        throw new WorktreeError(
-          'unauthorized_root',
-          'a managed clone creates worktrees only under its managed worktree root'
-        )
-      }
-    } else {
-      assertBaseDirAuthorized(input.scope, baseDir)
-    }
+    const baseDir = authorizedBaseDir(input.scope, repo, input.worktreeBaseDir)
     const retired = retiredRegistryFor(repo.canonicalRoot)
     const name = allocateWorktreeName({ baseDir, requested: input.destinationName, retired })
     const branchName = input.branchName ?? `adea/${name}`
@@ -1003,10 +1075,24 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     }
 
     // 5. Create the worktree with argv only, then prove toplevel/gitdir/identity.
-    await runGitChecked(['worktree', 'add', '-b', branchName, worktreePath, baseSha], {
-      cwd: repo.canonicalRoot,
-      signal: input.signal,
-    })
+    //    A prepared checkout, when one is ready, is moved into place instead;
+    //    any miss runs the plain `git worktree add` exactly as before.
+    const claimed = preparedPool
+      ? await preparedPool.claim({
+          repo: poolRepo(repo),
+          baseDir,
+          worktreePath,
+          branchName,
+          baseSha,
+          ...(input.signal ? { signal: input.signal } : {}),
+        })
+      : false
+    if (!claimed) {
+      await runGitChecked(['worktree', 'add', '-b', branchName, worktreePath, baseSha], {
+        cwd: repo.canonicalRoot,
+        signal: input.signal,
+      })
+    }
     const canonicalWorktree = realpathSync(worktreePath)
     const toplevel = (
       await runGitChecked(['rev-parse', '--show-toplevel'], { cwd: canonicalWorktree })
@@ -1156,7 +1242,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       ownerKind: 'terminal',
       ownerId: 'terminal:startup',
     })
-    log('worktree.created', finalRecord.id, 'granted', { kind: 'managed' })
+    log('worktree.created', finalRecord.id, 'granted', {
+      kind: 'managed',
+      prepared: claimed ? 'claimed' : 'missed',
+    })
+    // Refill for the next New session, at the base this one used.
+    preparedPool?.schedule({ repo: poolRepo(repo), baseDir, baseSha })
     return {
       worktree: finalRecord,
       name,
@@ -1254,6 +1345,9 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       throw new WorktreeError('stale_generation', 'worktree generation moved')
     }
     if (!record.archived) return record
+    // A worktree retired with its removed project's repository stays archived: there is no
+    // repository record left to act in it through.
+    findRepo(input.scope, record.repoId)
     const next: WorktreeRecord = {
       ...record,
       archived: false,
@@ -1264,6 +1358,120 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     }
     putWorktree(next)
     return next
+  }
+
+  /**
+   * Remove project (`dev.project.unbind`): retire the records the removed project leaves behind so
+   * nothing still resolves through them, while every file on disk stays where it is. A repository
+   * record no remaining project uses is dropped from the registry (its root bookmark was just
+   * revoked, and a later re-add proves the folder again under its new bookmark); its primary
+   * checkout record goes with it, and its other worktrees are archived. A repository a remaining
+   * project still uses keeps its record and primary checkout (moved to a remaining project when the
+   * removed one held it); only the removed project's own worktrees are archived. Managed bare
+   * clones are left to the managed unbind path. Returns what it retired.
+   */
+  function releaseProject(input: {
+    scope: DevScope
+    removed: Readonly<{ projectId: string; repoIds: readonly string[] }>
+    remaining: ReadonlyArray<Readonly<{ projectId: string; repoIds: readonly string[] }>>
+  }): { retiredRepoIds: string[]; retiredWorktreeIds: string[] } {
+    const projectId = input.removed.projectId
+    const removedRepoIds = new Set(input.removed.repoIds)
+    const remainingIds = new Set(input.remaining.map((project) => project.projectId))
+    const retiredRepoIds = new Set<string>()
+    /** repoId -> the remaining project that now holds its primary checkout. */
+    const primaryOwner = new Map<string, string>()
+    let reposChanged = false
+    const nextRepos: RepoRegistryRecord[] = []
+    for (const repo of repoRegistry.load()) {
+      const affected =
+        sameScope(repo.scope, input.scope) &&
+        repo.layout !== 'bare_managed' &&
+        (removedRepoIds.has(repo.id) || repo.projectIds.includes(projectId))
+      if (!affected) {
+        nextRepos.push(repo)
+        continue
+      }
+      const users = [
+        ...new Set([
+          ...repo.projectIds.filter((id) => id !== projectId && remainingIds.has(id)),
+          ...input.remaining
+            .filter((project) => project.repoIds.includes(repo.id))
+            .map((project) => project.projectId),
+        ]),
+      ]
+      const owner = users[0]
+      if (owner === undefined) {
+        retiredRepoIds.add(repo.id)
+        reposChanged = true
+        log('repo.retired', repo.id, 'revoked')
+        continue
+      }
+      primaryOwner.set(repo.id, owner)
+      const projectIds = repo.projectIds.filter((id) => id !== projectId)
+      if (projectIds.length === repo.projectIds.length) {
+        nextRepos.push(repo)
+        continue
+      }
+      reposChanged = true
+      nextRepos.push({
+        ...repo,
+        projectIds: projectIds.length > 0 ? projectIds : users,
+        version: repo.version + 1,
+        updatedAt: nowIso(clock),
+      })
+    }
+    const retiredWorktreeIds: string[] = []
+    let worktreesChanged = false
+    const nextWorktrees: WorktreeRecord[] = []
+    for (const record of loadWorktrees()) {
+      const live =
+        sameScope(record.scope, input.scope) &&
+        record.lifecycle !== 'cleaned' &&
+        record.lifecycle !== 'quarantined'
+      const repoRetired = retiredRepoIds.has(record.repoId)
+      if (!live || (!repoRetired && record.projectId !== projectId)) {
+        nextWorktrees.push(record)
+        continue
+      }
+      if (record.kind === 'primary') {
+        const owner = repoRetired ? undefined : primaryOwner.get(record.repoId)
+        worktreesChanged = true
+        if (owner === undefined) {
+          // The repository's own checkout is not Adea's: only the record goes.
+          retiredWorktreeIds.push(record.id)
+          log('worktree.retired', record.id, 'revoked', { kind: 'primary' })
+          continue
+        }
+        nextWorktrees.push({
+          ...record,
+          projectId: owner,
+          version: record.version + 1,
+          updatedAt: nowIso(clock),
+        })
+        continue
+      }
+      if (record.archived && record.lifecycle === 'archived') {
+        nextWorktrees.push(record)
+        continue
+      }
+      worktreesChanged = true
+      retiredWorktreeIds.push(record.id)
+      log('worktree.retired', record.id, 'revoked', { kind: record.kind })
+      nextWorktrees.push({
+        ...record,
+        archived: true,
+        lifecycle: 'archived',
+        generation: record.generation + 1,
+        version: record.version + 1,
+        updatedAt: nowIso(clock),
+      })
+    }
+    // Worktrees first: a failure there leaves the repository records, and so the next attempt,
+    // exactly as they were.
+    if (worktreesChanged) saveWorktrees(nextWorktrees)
+    if (reposChanged) repoRegistry.save(nextRepos)
+    return { retiredRepoIds: [...retiredRepoIds], retiredWorktreeIds }
   }
 
   /** Retry a failed bootstrap from the durable workflow binding. */
@@ -2136,6 +2344,9 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     listRepos: (scope: DevScope) => loadRepos().filter((entry) => sameScope(entry.scope, scope)),
     ensurePrimaryWorktree,
     createWorktree,
+    prepareWorktrees,
+    discardPreparedWorktrees,
+    preparedIdle: () => preparedPool?.idle() ?? Promise.resolve(),
     adoptWorktree,
     listWorktrees,
     renameWorktree,
@@ -2143,6 +2354,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     getWorktree: (scope: DevScope, worktreeId: string) => findWorktree(scope, worktreeId),
     archiveWorktree,
     unarchiveWorktree,
+    releaseProject,
     retryBootstrap,
     bindBootstrap: bindBootstrapApi,
     leases: leaseApi,

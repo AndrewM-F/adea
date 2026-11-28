@@ -1,0 +1,14 @@
+/* Layout fixture: published tokens, app-ui's composer rules (pill folding, the searchable picker's
+   one scroll) and the real lead composer controls, without app asset discovery. */
+@import 'tailwindcss' source(none);
+@import '@adea-ai/ui/base.css';
+@import '@adea-ai/ui/theme.css';
+@import '@adea-ai/app-ui/base.css';
+@import '@adea-ai/app-ui/theme.css';
+@import '@adea-ai/ui/fonts.css';
+@source './lead-model-picker-fit-harness-app.tsx';
+@source '../../../../packages/workspace-ui/src';
+@source '../../../../node_modules/@adea-ai/ui/src';
+html {
+  font-size: 16px;
+}

@@ -1205,6 +1205,10 @@ export type WorktreeDiffSummary = Readonly<{
   filesChanged: number
 }>
 
+// `dev.worktree.prepare` reply: the background preparation was queued (best
+// effort; a create never depends on it).
+export type WorktreePrepareResult = Readonly<{ repoId: string; scheduled: boolean }>
+
 // `dev.summary.workspaces` reply (ADR 0011 "Counts-only cross-workspace
 // status"): per-workspace counts of non-terminal harness runs on this device,
 // for every scope sharing the active scope's account and runtime node. Counts
@@ -2816,6 +2820,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     name === 'RepoInspection' ||
     name === 'Worktree' ||
     name === 'WorktreeDiffSummary' ||
+    name === 'WorktreePrepareResult' ||
     name === 'WorkspaceConnections' ||
     name === 'HarnessAccountProfile'
   )
@@ -5424,6 +5429,7 @@ export function decodeRuntimeSession(
       'agentProfileVersion',
       'harnessInstallationId',
       'activeHarnessRunId',
+      'archivedAt',
       'kind',
     ],
     path
@@ -5458,6 +5464,9 @@ export function decodeRuntimeSession(
     stringValue(item.harnessInstallationId, `${path}.harnessInstallationId`, 1, 256)
   if (item.activeHarnessRunId !== undefined)
     stringValue(item.activeHarnessRunId, `${path}.activeHarnessRunId`, 1, 256)
+  // An archived session in a list reply says when it was archived. Refusing the key failed every
+  // dev.session.list after a Remove project, so the sidebar lost every project's folder.
+  if (item.archivedAt !== undefined) timestamp(item.archivedAt, `${path}.archivedAt`)
   return value as RuntimeSession
 }
 
@@ -5523,6 +5532,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.worktree.rename': (value) => namedType('Worktree', value, 'reply.value'),
   'dev.worktree.diffSummary': (value) =>
     validateType('WorktreeDiffSummary[]<=50', value, 'reply.value'),
+  'dev.worktree.prepare': (value) => namedType('WorktreePrepareResult', value, 'reply.value'),
   // Counts-only cross-workspace run summary (ADR 0011).
   'dev.summary.workspaces': (value) => decodeWorkspaceRunSummary(value, 'reply.value'),
   // Files/search slice (#399): strict DTO decoders installed by the

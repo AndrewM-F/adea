@@ -373,19 +373,10 @@
   flex-direction: column;
 }
 
-/* The bottom padding is the gap between the last project and the Files divider; the split reads
-   it (SIDEBAR_PROJECTS_PADDING_PX) when it fits Projects to its rows. */
+/* The bottom padding is the gap between the last project and the Files divider. */
 .dev-sidebar-split__section[data-sidebar-section='projects'] {
   overflow-y: auto;
   padding: 0.5rem 0.5rem 1rem;
-}
-
-/* The projects at their own height, never the panel's, so the split can measure what they need. */
-.dev-sidebar-split__content {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  flex-direction: column;
 }
 
 /* A project row's folder is the Files tree's folder icon, at the same size. */

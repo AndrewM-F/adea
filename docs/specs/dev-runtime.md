@@ -5756,6 +5756,28 @@ resource (a binding refuses with `identity_mismatch`) and requires both
 the whole call with `not_found`; a worktree whose checkout cannot be observed
 right now is omitted rather than reported clean.
 
+### Prepared worktrees
+
+`dev.worktree.prepare { repoId }` asks the host to keep one checkout of the
+repository ready ahead of the next `dev.worktree.create`, and replies
+`{ repoId, scheduled }` at once: the work runs in the background and is only a
+latency hedge. The prepared checkout is made in the Adea-owned
+`.adea-prepared` folder of the repository's worktree base directory, authorized
+exactly as a create authorizes it, with
+`git worktree add --detach --no-checkout --lock --reason adea-prepared` and
+`git reset --hard <default base>`, hooks and fsmonitor off. A create claims a
+ready one with `git worktree move -f -f`, `git worktree unlock` and
+`git checkout --no-track -b <branch> <base>` (a checkout prepared at an older
+base is reset to the resolved base first), then proves and records it like a
+fresh `git worktree add`; any miss or failure runs the plain create unchanged,
+and every create schedules a refill. The host also prepares when a repository
+is proven (adopt, authorize, refresh). Prepared checkouts have no worktree
+record, so `dev.worktree.list` never returns them; they stay locked, so git
+never prunes them; they are removed when the repository's project is unbound
+or its registry record is removed. The operation requires
+`dev.worktree.manage`, takes no envelope resource, and refuses an unknown
+repository with `not_found`.
+
 ### Creation
 
 1. authorize canonical repository/common-dir on an eligible runtime node;

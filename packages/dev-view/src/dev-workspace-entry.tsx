@@ -102,12 +102,11 @@ import {
   sameTerminalLeafView,
 } from './terminal/terminal-leaf-view'
 import {
-  recoveryNoticeOutdated,
   resolveDevSelection,
+  selectionRecoveryNotice,
   selectableDevProjects,
   sameDevSelection,
   type DevSelection,
-  type DevSelectionReason,
 } from './selection'
 import { archivedSessionsRevision } from './archived-sessions'
 import {
@@ -115,6 +114,12 @@ import {
   type DevNavBinding,
   type DevNavLocationTarget,
 } from './sidebar/dev-nav-model'
+import {
+  createDevPendingStarts,
+  selectableProjectIds,
+  withStartedSessions,
+} from './sidebar/pending-starts'
+import { TerminalAttaching } from './terminal/terminal-attaching'
 import type { FilesExternalOpen, FilesOpenRequest } from './files/files-pane'
 import {
   activateEditorTab,
@@ -144,7 +149,7 @@ import {
   type DevSessionTabsApi,
   type DevWorkspaceNavHost,
 } from './sidebar/dev-workspace-sidebar'
-import { filesSection, setFilesSection } from './sidebar/files-section'
+import { filesSection, filesSectionWorktreeId, setFilesSection } from './sidebar/files-section'
 import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
 import {
   AlertDialog,
@@ -291,6 +296,11 @@ export type DevWorkspaceEntryProps = Readonly<{
     options?: Readonly<{ signal?: AbortSignal }>
   ) => Promise<DevHarnessTerminalLaunch>
   /**
+   * Warms what `launchHarnessTerminal` reads (the installed harnesses, the workspace's agent) for
+   * a scope, so the launch a new session makes right after does not wait on those reads.
+   */
+  prepareHarnessTerminal?: (scope: Scope) => void
+  /**
    * The host's first run (identity, managed Pi, model access, first
    * conversation), shown in the center while the runtime has no session.
    * `fallback` is Dev view's own empty state.
@@ -360,20 +370,6 @@ const launchFailure = (error: unknown): DevHarnessTerminalLaunch => ({
   ok: false,
   message: error instanceof Error && error.message ? error.message : 'it did not start',
 })
-
-const RECOVERY_COPY: Record<DevSelectionReason, string> = {
-  project_missing: 'That project link is no longer available. The first live project is selected.',
-  session_missing: 'That session link is no longer available. A live session is selected.',
-  session_archived:
-    'That session is archived. A live session is selected — restore it from Archived sessions.',
-  session_revoked: 'That session is no longer active. A live session is selected.',
-  stale_generation:
-    'That link points to an older session generation. The current session is selected.',
-  cross_scope:
-    'That link belongs to a different account, workspace, or runtime node. The active scope is selected.',
-  project_empty:
-    'This project has no live sessions. Start one with New session, or restore one from Archived sessions.',
-}
 
 // The standalone fallback uses the same lazy host as the global shell without
 // downloading its right-side chrome when Dev is mounted inside that shell.
@@ -558,7 +554,29 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const current = projection()
     return current ? devBindingsFromProjection(current, projectNames()) : []
   })
-  const projects = () => props.projects ?? projectedProjects()
+  /** Projects being added and sessions just created, drawn and selectable before they are listed. */
+  const pendingStarts = createDevPendingStarts()
+  const startedProjects = createMemo(() =>
+    withStartedSessions(
+      projectedProjects(),
+      pendingStarts.sessions(),
+      (projectId) =>
+        projectNames()?.get(projectId) ??
+        pendingStarts.projects().find((project) => project.id === projectId)?.name ??
+        'Project'
+    )
+  )
+  createEffect(
+    projectedProjects,
+    (listed) => {
+      // Returns nothing: Solid keeps a returned function as the effect's cleanup.
+      pendingStarts.settleSessions(listed)
+    },
+    {
+      defer: true,
+    }
+  )
+  const projects = () => props.projects ?? startedProjects()
   const selectedProjectState = useWorkspaceState((state) => state.selectedDevProjectId)
   const selectedSessionState = useWorkspaceState((state) => state.selectedRuntimeSessionId)
   // The effective selection request: a present deep-link param wins over the
@@ -639,12 +657,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * when the user makes an explicit selection.
    */
   const [recoveryNotice, setRecoveryNotice] = createCurrentSignal('')
-  /** Why the latched notice was raised, so it can come down once it no longer holds. */
-  const [recoveryReason, setRecoveryReason] = createCurrentSignal<DevSelectionReason>()
   const clearRecoveryNotice = () => {
     if (recoveryNotice()) dismissNotice('dev-selection-recovery')
     setRecoveryNotice('')
-    setRecoveryReason(undefined)
   }
   // The right utility slot's panes share one bundled sidebar, so its single
   // top-bar toggle reopens the pane that was visible before the collapse.
@@ -772,7 +787,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               generation: session.generation,
             })),
           })),
-          fixtureMode() ? undefined : props.workspaceNav?.projects?.map((project) => project.id)
+          fixtureMode()
+            ? undefined
+            : selectableProjectIds(
+                props.workspaceNav?.projects?.map((project) => project.id),
+                pendingStarts.projects()
+              )
         ),
         requestedProjectId: requestedProjectId(),
         requestedSessionId: requestedSessionId(),
@@ -930,25 +950,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }),
     ({ hadRequest, result }) => {
       if (result.status !== 'recovered' || !hadRequest) return
+      const notice = selectionRecoveryNotice(result.reason)
+      if (!notice) return
       // Latch the visible notice before the reporting effect below records
       // the corrected selection, so the banner cannot unmount in the same
       // tick it appeared.
       if (!recoveryNotice()) {
-        setRecoveryNotice(RECOVERY_COPY[result.reason])
-        setRecoveryReason(result.reason)
+        setRecoveryNotice(notice)
         // A toast, not a bar over the panes: the panes keep their place and the whole sentence
         // shows at the toast's width. One per latched recovery.
-        notifyInfo(RECOVERY_COPY[result.reason], { key: 'dev-selection-recovery' })
+        notifyInfo(notice, { key: 'dev-selection-recovery' })
       }
-      setAnnouncement(RECOVERY_COPY[result.reason])
+      setAnnouncement(notice)
     }
   )
-  // "This project has no live sessions" stays up only while it is true: the project's first
-  // session (New session starts one at once, in a terminal) takes it down as soon as it is listed.
-  createEffect(selection, (result) => {
-    if (!recoveryNoticeOutdated(recoveryReason(), result)) return
-    clearRecoveryNotice()
-  })
 
   // The Dev selection family in the shared store is this surface's own record
   // of what it resolved; Dev View is its single writer (sidebar picks,
@@ -1226,6 +1241,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // going gives the button back.
   const firstTerminalStarting = (runtimeSessionId: string) =>
     firstTerminalFor() === runtimeSessionId || newTerminalPending()
+  // The launch's reads are warmed as the scope arrives and again as a session start begins, so
+  // the first terminal's harness launch is the runtime call alone.
+  createEffect(
+    () => ({
+      scope: activeScope(),
+      starting: pendingStarts.starting().size > 0,
+      fixture: fixtureMode(),
+    }),
+    ({ scope, starting, fixture }) => {
+      if (scope && !fixture) untrack(() => props.prepareHarnessTerminal?.(scope))
+      void starting
+    }
+  )
   createEffect(firstTerminalFor, (pending) => {
     if (!pending) return
     const timer = setTimeout(() => {
@@ -1757,9 +1785,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const selectSession = (
     projectId: string,
     sessionId: string | null,
-    options?: Readonly<{ created?: boolean }>
+    options?: Readonly<{
+      created?: boolean
+      session?: Readonly<{ worktreeId: string; repoId: string; generation: number }>
+    }>
   ) => {
     setSelectedLocation(undefined)
+    // A session just created is drawn and selected before the projection lists it, so its pane and
+    // its first terminal open now instead of after the next projection read.
+    if (sessionId && options?.session)
+      pendingStarts.addSession({
+        projectId,
+        sessionId,
+        ...options.session,
+        startedAt: Date.now(),
+      })
     if (options?.created && sessionId) {
       // New session opens straight into a terminal running the default harness, never the chat
       // launch page in between, whatever Session UI is set to; the pane's flip still shows chat.
@@ -1796,9 +1836,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * else the selected project's checkout.
    */
   const filesWorktreeId = () =>
-    browseCheckoutId() ??
-    selectedSessionWorktreeId() ??
-    (selectedSession() ? undefined : projectCheckoutId())
+    filesSectionWorktreeId({
+      browsedCheckoutId: browseCheckoutId(),
+      sessionWorktreeId: selectedSessionWorktreeId(),
+      projectCheckoutId: projectCheckoutId(),
+    })
 
   // No project or session to run in: the center is the one standard placeholder,
   // not a terminal pane with chrome around an empty state. A runtime that is
@@ -1846,7 +1888,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               return (
                 <Show
                   when={!firstTerminalStarting(selectedSession() ?? '')}
-                  fallback={<DevEmptyView circumstance="terminal-starting" />}
+                  fallback={<TerminalAttaching label={selectedProjectLabel()} />}
                 >
                   <DevEmptyView
                     circumstance={
@@ -1866,7 +1908,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               return (
                 <Show
                   when={!firstTerminalStarting(selectedSession() ?? '')}
-                  fallback={<DevEmptyView circumstance="terminal-starting" />}
+                  fallback={<TerminalAttaching label={selectedProjectLabel()} />}
                 >
                   <DevEmptyView
                     circumstance="no-terminal"
@@ -1933,7 +1975,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     )
   }
 
-  const centerPlaceholder = (): JSX.Element => {
+  // A project whose session is being started shows its terminal coming, not a "no session" page.
+  const sessionStartingHere = () =>
+    Boolean(selectedProject()) && pendingStarts.starting().has(selectedProject())
+  const centerPlaceholder = (): JSX.Element => (
+    <Show
+      when={!sessionStartingHere()}
+      fallback={<TerminalAttaching label={selectedProjectLabel()} />}
+    >
+      {centerEmpty()}
+    </Show>
+  )
+  const centerEmpty = (): JSX.Element => {
     const empty = (
       <DevEmptyView
         circumstance={selectedProject() ? 'no-session' : 'no-project'}
@@ -2375,6 +2428,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           openInEditor={props.openInEditor}
           openInTerminal={props.openInTerminal}
           onSelectSession={selectSession}
+          pendingStarts={fixtureMode() ? undefined : pendingStarts}
           selectedLocationId={selectedLocation()?.leafId}
           onSelectLocation={setSelectedLocation}
           onBindingsChanged={() => loadProjection()}

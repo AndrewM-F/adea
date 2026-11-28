@@ -8,14 +8,17 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
   devOperationMetadataFor_dev_project_authorizeRoot,
+  devOperationMetadataFor_dev_project_list,
   devOperationMetadataFor_dev_project_unbind,
   devOperationMetadataFor_dev_session_archive,
   devOperationMetadataFor_dev_session_create,
+  devOperationMetadataFor_dev_session_list,
   devOperationMetadataFor_dev_session_rename,
   devOperationMetadataFor_dev_worktree_archive,
   devOperationMetadataFor_dev_worktree_cleanupCommit,
   devOperationMetadataFor_dev_worktree_cleanupPlan,
   devOperationMetadataFor_dev_worktree_create,
+  devOperationMetadataFor_dev_worktree_prepare,
   devOperationMetadataFor_dev_worktree_rename,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
@@ -94,6 +97,18 @@ export function createWorktree(
     scope,
     body: { ...input },
     idempotencyKey: crypto.randomUUID(),
+  })
+}
+
+/** Best effort: the runtime readies a checkout for this repository's next New session. */
+export function prepareWorktree(
+  runtime: Execute,
+  scope: Scope,
+  repoId: string
+): Promise<DevNavActionResult<unknown>> {
+  return run(runtime, devOperationMetadataFor_dev_worktree_prepare, {
+    scope,
+    body: { repoId },
   })
 }
 
@@ -230,16 +245,48 @@ export async function createSessionOn(
   projectId: string,
   record: DevNavWorktreeRecord
 ): Promise<DevNavActionResult<string>> {
-  if (!record.repoId)
+  const created = await startSessionOn(runtime, scope, projectId, record)
+  return created.ok ? { ok: true, value: created.value.id } : created
+}
+
+/**
+ * `dev.session.create` on a worktree, answering the new session with what its first terminal
+ * needs (its generation and worktree), so it can be shown before the projection lists it.
+ */
+export async function startSessionOn(
+  runtime: Execute,
+  scope: Scope,
+  projectId: string,
+  record: Pick<DevNavWorktreeRecord, 'id' | 'repoId'>
+): Promise<
+  DevNavActionResult<
+    Readonly<{ id: string; generation: number; worktreeId: string; repoId: string }>
+  >
+> {
+  const repoId = record.repoId
+  if (!repoId)
     return { ok: false, message: 'This worktree is not linked to a registered repository.' }
-  const result = await run<{ id?: unknown }>(runtime, devOperationMetadataFor_dev_session_create, {
-    scope,
-    body: { projectId, repoId: record.repoId, worktreeId: record.id },
-    idempotencyKey: crypto.randomUUID(),
-  })
+  const result = await run<{ id?: unknown; generation?: unknown }>(
+    runtime,
+    devOperationMetadataFor_dev_session_create,
+    {
+      scope,
+      body: { projectId, repoId, worktreeId: record.id },
+      idempotencyKey: crypto.randomUUID(),
+    }
+  )
   if (!result.ok) return result
-  return typeof result.value?.id === 'string'
-    ? { ok: true, value: result.value.id }
+  const { id, generation } = result.value ?? {}
+  return typeof id === 'string'
+    ? {
+        ok: true,
+        value: {
+          id,
+          generation: typeof generation === 'number' ? generation : 1,
+          worktreeId: record.id,
+          repoId,
+        },
+      }
     : { ok: false, message: 'The runtime returned an unreadable session.' }
 }
 
@@ -296,4 +343,86 @@ export function unbindProject(
     body: { projectId, expectedVersion },
     resource: { kind: 'project', id: projectId, generation: expectedVersion },
   })
+}
+
+/**
+ * Archive a project's live sessions, then remove its local binding (`dev.project.unbind`), which
+ * also revokes the folder access no other project uses. The runtime refuses to unbind a project
+ * with a live session, so removing a project with one used to keep its binding, and its folder.
+ */
+export async function releaseProject(
+  runtime: Execute,
+  scope: Scope,
+  projectId: string,
+  expectedVersion: number
+): Promise<DevNavActionResult<unknown>> {
+  const listed = await run<{ items?: readonly { id?: unknown; generation?: unknown }[] }>(
+    runtime,
+    devOperationMetadataFor_dev_session_list,
+    { scope, body: { projectId, archived: false, limit: 500 } }
+  )
+  if (!listed.ok) return listed
+  for (const session of listed.value?.items ?? []) {
+    if (typeof session.id !== 'string') continue
+    // A session that cannot be archived (one that is not this device's own) is left to the
+    // unbind, which refuses only while a live local session remains.
+    await archiveSession(runtime, scope, {
+      id: session.id,
+      ...(typeof session.generation === 'number' ? { generation: session.generation } : {}),
+    })
+  }
+  return unbindProject(runtime, scope, projectId, expectedVersion)
+}
+
+/**
+ * Frees a folder for a new project when the project holding it on this device is one the
+ * workspace no longer lists: a project removed while its binding stayed (the runtime refused to
+ * unbind it while a session was live). Re-adding the folder then failed and the new project had
+ * no folder. A folder a listed project holds is never taken from it.
+ */
+export async function releaseOrphanRoot(
+  runtime: Execute,
+  scope: Scope,
+  input: Readonly<{
+    canonicalRoot: string
+    rootBookmarkId?: string
+    /** Whether the workspace lists the project; a listed project keeps its folder. */
+    isListed: (projectId: string) => boolean
+    nameOf?: (projectId: string) => string | undefined
+  }>
+): Promise<DevNavActionResult<undefined>> {
+  const listed = await run<{
+    items?: readonly {
+      id?: unknown
+      version?: unknown
+      repos?: readonly { rootBookmarkId?: unknown; canonicalRoot?: unknown }[]
+    }[]
+  }>(runtime, devOperationMetadataFor_dev_project_list, { scope, body: { limit: 500 } })
+  if (!listed.ok) return listed
+  const holder = (listed.value?.items ?? []).find((project) =>
+    project.repos?.some(
+      (repo) =>
+        (input.rootBookmarkId !== undefined && repo.rootBookmarkId === input.rootBookmarkId) ||
+        repo.canonicalRoot === input.canonicalRoot
+    )
+  )
+  if (typeof holder?.id !== 'string')
+    return { ok: false, message: 'No project on this device holds that folder.' }
+  if (input.isListed(holder.id)) {
+    const name = input.nameOf?.(holder.id)
+    return {
+      ok: false,
+      code: 'held',
+      message: name
+        ? `That folder is already the project ${name}.`
+        : 'That folder already belongs to another project.',
+    }
+  }
+  const released = await releaseProject(
+    runtime,
+    scope,
+    holder.id,
+    typeof holder.version === 'number' ? holder.version : 1
+  )
+  return released.ok ? { ok: true, value: undefined } : released
 }

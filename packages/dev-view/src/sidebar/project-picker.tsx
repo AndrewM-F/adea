@@ -72,6 +72,7 @@ import {
 import {
   clampProjectName,
   filterFolders,
+  isRootAlreadyBound,
   parseGitRemote,
   projectNameFromRemote,
   projectNameFromRepository,
@@ -97,8 +98,24 @@ export type ProjectPickerProps = Readonly<{
    * exists. Without it the picker creates the project, named after the pick.
    */
   project?: Readonly<{ id: string; name: string }>
-  /** Creates the workspace project with the client-minted id and answers its id. */
-  onCreateProject?: (name: string) => Promise<string>
+  /**
+   * Creates the workspace project and answers its id. With `id` the project takes that client id
+   * (the one its local binding is keyed by), so the create and the bind run side by side.
+   */
+  onCreateProject?: (name: string, options?: ProjectCreateOptions) => Promise<string>
+  /**
+   * The host takes the add over as soon as it is picked: the picker closes at once, and the host
+   * shows the project while it is created and bound (`ProjectAddStarted`). Without it the picker
+   * waits for the add and stays open on a failure.
+   */
+  onAddStarted?: (add: ProjectAddStarted) => void
+  /**
+   * Frees a folder a project the workspace no longer lists still holds on this device, so it can
+   * be added again. Answers why not when a listed project holds it.
+   */
+  releaseBoundRoot?: (
+    root: Readonly<{ canonicalRoot: string; rootBookmarkId?: string }>
+  ) => Promise<Readonly<{ ok: true } | { ok: false; message: string }>>
   /** A path to start in (a directory typed in project settings). */
   initialQuery?: string
   /** Code was bound to the project; its id when the picker knows it. */
@@ -106,6 +123,32 @@ export type ProjectPickerProps = Readonly<{
   /** A project was created without code. */
   onCreated?: (projectId: string) => void
   onClose(): void
+}>
+
+export type ProjectCreateOptions = Readonly<{
+  /** The client-minted project id; the host mints one without it. */
+  id?: string
+  sourceKind?: 'none' | 'repository'
+}>
+
+/** What the outcome of a project add carries back to its host. */
+export type ProjectAddOutcome = Readonly<
+  { ok: true; message: string } | { ok: false; message: string }
+>
+
+/** An add the host took over: shown at once, settled in the background. */
+export type ProjectAddStarted = Readonly<{
+  projectId: string
+  name: string
+  /** Code is being bound to a project that already exists; nothing is created. */
+  existing: boolean
+  /**
+   * The workspace project's create: `created`, `failed`, or `none` when there is nothing to create
+   * (an existing project, a retry, or a host without a workspace service).
+   */
+  created: Promise<'created' | 'failed' | 'none'>
+  /** The bind: the folder or repository joined to the project, or why it did not. */
+  bound: Promise<ProjectAddOutcome>
 }>
 
 type View = 'sources' | 'new' | HostedForge | 'url'
@@ -380,6 +423,39 @@ export function ProjectPicker(props: ProjectPickerProps) {
       setError('That source has no name to give the project.')
       return
     }
+    const describe = (value: unknown) => (typeof done === 'string' ? done : done(value))
+    if (props.onAddStarted) {
+      // Instant: the picker closes now and the host shows the project while the workspace
+      // project is created and the source bound, side by side (the binding is keyed by the
+      // client-minted id, so neither waits for the other).
+      const projectId = props.project?.id ?? createdProjectId ?? crypto.randomUUID()
+      const createProject = props.onCreateProject
+      const created: ProjectAddStarted['created'] =
+        props.project || createdProjectId || !createProject
+          ? Promise.resolve('none')
+          : createProject(projectName, { id: projectId, sourceKind: 'repository' }).then(
+              () => 'created' as const,
+              () => 'failed' as const
+            )
+      const bound = bind(projectId)
+        .catch(() =>
+          unavailable('dev.project.import', 'The runtime answered with something unexpected.')
+        )
+        .then((reply): ProjectAddOutcome =>
+          reply.ok
+            ? { ok: true, message: describe(reply.value) }
+            : { ok: false, message: `Could not add ${projectName}: ${reply.error.message}` }
+        )
+      props.onAddStarted({
+        projectId,
+        name: projectName,
+        existing: Boolean(props.project),
+        created,
+        bound,
+      })
+      props.onClose()
+      return
+    }
     setBusy(projectName)
     setError('')
     let projectId = props.project?.id ?? createdProjectId
@@ -416,25 +492,59 @@ export function ProjectPicker(props: ProjectPickerProps) {
     props.onClose()
   }
 
+  /**
+   * Binds a folder to the project: its authorized bookmark (minted now unless one is given), then
+   * `dev.project.import`. A folder a project the workspace no longer lists still holds (one that
+   * was removed while its binding stayed) is freed and authorized again, so adding it back binds
+   * it to the new project instead of leaving that project without a folder.
+   */
+  const bindFolder = async (
+    projectId: string,
+    absolutePath: string,
+    rootBookmarkId?: string
+  ): Promise<DevReply> => {
+    const attempt = async (
+      known?: string
+    ): Promise<Readonly<{ reply: DevReply; bookmarkId?: string; canonicalRoot: string }>> => {
+      let bookmarkId = known
+      let canonicalRoot = absolutePath
+      if (!bookmarkId) {
+        const authorized = await run('dev.project.authorizeRoot', { absolutePath })
+        if (!authorized.ok) return { reply: authorized, canonicalRoot }
+        const record = authorized.value as { id?: unknown; canonicalRoot?: unknown } | undefined
+        if (typeof record?.id !== 'string')
+          return { reply: unavailable('dev.project.authorizeRoot'), canonicalRoot }
+        bookmarkId = record.id
+        if (typeof record.canonicalRoot === 'string') canonicalRoot = record.canonicalRoot
+      }
+      return {
+        reply: await run('dev.project.import', importBodyFor(bookmarkId, projectId)),
+        bookmarkId,
+        canonicalRoot,
+      }
+    }
+    const first = await attempt(rootBookmarkId)
+    const failure = first.reply
+    const release = props.releaseBoundRoot
+    if (failure.ok || !release || !isRootAlreadyBound(failure.error)) return failure
+    const released = await release({
+      canonicalRoot: first.canonicalRoot,
+      ...(first.bookmarkId ? { rootBookmarkId: first.bookmarkId } : {}),
+    }).catch(() => ({ ok: false as const, message: failure.error.message }))
+    if (!released.ok) return { ...failure, error: { ...failure.error, message: released.message } }
+    // Freeing the folder revoked its old bookmark: authorize it again for the new project.
+    return (await attempt()).reply
+  }
+
   const addFolder = (absolutePath: string) => {
     const name = inferProjectTitleFromPath(absolutePath)
-    return add(
-      name,
-      async (projectId) => {
-        const authorized = await run('dev.project.authorizeRoot', { absolutePath })
-        if (!authorized.ok) return authorized
-        const record = authorized.value as { id?: unknown } | undefined
-        if (typeof record?.id !== 'string') return unavailable('dev.project.authorizeRoot')
-        return run('dev.project.import', importBodyFor(record.id, projectId))
-      },
-      `Added ${name}.`
-    )
+    return add(name, (projectId) => bindFolder(projectId, absolutePath), `Added ${name}.`)
   }
 
   const addAuthorizedFolder = (folder: ScanBookmarkRow) =>
     add(
       inferProjectTitleFromPath(folder.canonicalRoot) || folder.label,
-      (projectId) => run('dev.project.import', importBodyFor(folder.id, projectId)),
+      (projectId) => bindFolder(projectId, folder.canonicalRoot, folder.id),
       `Added ${folder.label}.`
     )
 

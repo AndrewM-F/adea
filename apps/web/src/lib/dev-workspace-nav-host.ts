@@ -102,15 +102,16 @@ export function createDevWorkspaceNavHost(
     get taskStates() {
       return taskStates()
     },
-    onCreateProject: async (name) => {
+    onCreateProject: async (name, createOptions) => {
       // A client id makes a replayed create idempotent and is the id the
-      // local repository binding is keyed by.
-      const id = requestId()
+      // local repository binding is keyed by; the picker mints it so the
+      // binding does not wait for this create.
+      const id = createOptions?.id ?? requestId()
       const result = await createProject.mutateAsync({
         id,
         name,
         iconKey: NEW_PROJECT_ICON_KEY,
-        sourceKind: 'none',
+        sourceKind: createOptions?.sourceKind ?? 'none',
       })
       return result.project.id
     },

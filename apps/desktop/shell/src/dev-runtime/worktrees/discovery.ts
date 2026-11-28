@@ -15,6 +15,8 @@ export type WorktreeListEntry = Readonly<{
   detached: boolean
   bare: boolean
   locked: boolean
+  /** The reason a locked worktree was locked with, when it has one. */
+  lockReason?: string
   prunable?: string
 }>
 
@@ -30,6 +32,7 @@ export function parseWorktreeList(stdout: string): WorktreeListEntry[] {
     detached: boolean
     bare: boolean
     locked: boolean
+    lockReason?: string
     prunable?: string
   } | null = null
   for (const line of stdout.split('\n')) {
@@ -54,8 +57,10 @@ export function parseWorktreeList(stdout: string): WorktreeListEntry[] {
     else if (line === 'detached') current.detached = true
     else if (line === 'bare') current.bare = true
     else if (line === 'locked') current.locked = true
-    else if (line.startsWith('locked ')) current.locked = true
-    else if (line.startsWith('prunable ')) current.prunable = line.slice('prunable '.length)
+    else if (line.startsWith('locked ')) {
+      current.locked = true
+      current.lockReason = line.slice('locked '.length)
+    } else if (line.startsWith('prunable ')) current.prunable = line.slice('prunable '.length)
   }
   if (current) entries.push(current)
   return entries

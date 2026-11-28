@@ -7,32 +7,20 @@ import { Show, createMemo, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 /** Where the Projects / Files split is kept, as the top half's share of the sidebar. */
-/** v2: v1 could hold the smallest share the group settled on while it had no height. */
+/**
+ * v2: v1 could hold the smallest share the group settled on while it had no height. v3 holds only
+ * a share the person chose on the divider (the fitted share it used by default was never written),
+ * so it carries over unchanged now that the default is an even split.
+ */
 export const SIDEBAR_SPLIT_STORAGE_KEY = 'adea.dev-sidebar.split.v3'
-/** The share Projects takes until its rows are measured, and the most it takes by itself. */
+/** The share Projects takes until the person moves the divider: half the sidebar. */
 export const SIDEBAR_SPLIT_DEFAULT = 0.5
 const MIN_SHARE = 0.15
 const MAX_SHARE = 0.85
-/**
- * The Projects section's own padding, top and bottom (dev-view.css): the room above the first
- * row and the gap left between the last project and the Files divider.
- */
-export const SIDEBAR_PROJECTS_PADDING_PX = 8 + 16
 
 export function clampSidebarSplit(share: number): number {
   if (!Number.isFinite(share)) return SIDEBAR_SPLIT_DEFAULT
   return Math.min(MAX_SHARE, Math.max(MIN_SHARE, share))
-}
-
-/**
- * The share Projects takes while the person has not moved the divider: enough to show every
- * project with its padding below, up to half the sidebar. Past half it is an even split, and
- * Projects scrolls. Unmeasured (no height yet) it is the even split.
- */
-export function autoSidebarSplit(contentPx: number, groupPx: number): number {
-  if (!(groupPx > 0) || !(contentPx > 0)) return SIDEBAR_SPLIT_DEFAULT
-  const needed = (contentPx + SIDEBAR_PROJECTS_PADDING_PX) / groupPx
-  return Math.min(SIDEBAR_SPLIT_DEFAULT, Math.max(MIN_SHARE, needed))
 }
 
 type SplitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -72,11 +60,10 @@ const sameSizes = (left: readonly number[], right: readonly number[]) =>
   left.length === right.length && left.every((size, index) => size === right[index])
 
 /**
- * The Dev sidebar's two stacked sections: Projects on top, Files / Source control below. Projects
- * takes the height its rows need (with room below the last one) up to half the sidebar; past that
- * the two share it evenly and each scrolls on its own. A drag or an arrow key on the divider is
- * kept per device instead, and a double click on it goes back to fitting the projects. Without a
- * bottom section the top fills the sidebar.
+ * The Dev sidebar's two stacked sections: Projects on top, Files / Source control below, sharing
+ * the sidebar evenly and each scrolling on its own. A drag or an arrow key on the divider is kept
+ * per device instead, and a double click on it goes back to the even split. Without a bottom
+ * section the top fills the sidebar.
  */
 export function SidebarSplit(props: {
   top: JSX.Element
@@ -91,12 +78,9 @@ export function SidebarSplit(props: {
   // Observed, and it has no height (hidden, or on a page without the app's styles). The split
   // cannot lay out yet, but the sidebar must not sit empty: Projects shows unsplit meanwhile.
   const [unsized, setUnsized] = createSignal(false)
-  // The frame's height and the projects' own height (their rows, not the panel around them).
-  const [groupHeight, setGroupHeight] = createSignal(0)
-  const [contentHeight, setContentHeight] = createSignal(0)
   const sizes = createMemo(
     () => {
-      const top = chosenShare() ?? autoSidebarSplit(contentHeight(), groupHeight())
+      const top = chosenShare() ?? SIDEBAR_SPLIT_DEFAULT
       return [top, 1 - top]
     },
     { equals: sameSizes }
@@ -113,11 +97,6 @@ export function SidebarSplit(props: {
     writeSidebarSplit(undefined)
     setChosenShare(undefined)
   }
-  let observer: ResizeObserver | undefined
-  let content: HTMLDivElement | undefined
-  const measureContent = () => {
-    if (content) setContentHeight(content.offsetHeight)
-  }
   // Returns what lets go of the frame. Solid 2 refuses cleanup registered inside a ref callback,
   // so the branch that renders the frame registers it.
   const observe = (element: HTMLDivElement): (() => void) => {
@@ -133,33 +112,18 @@ export function SidebarSplit(props: {
       setMeasured(true)
       return unlisten
     }
-    observer = new ResizeObserver(() => {
-      const height = element.clientHeight
-      setGroupHeight(height)
-      if (height > 0) setMeasured(true)
-      else if (!measured()) setUnsized(true)
-      measureContent()
+    const observer = new ResizeObserver(() => {
+      if (element.clientHeight > 0) {
+        setMeasured(true)
+        observer.disconnect()
+      } else setUnsized(true)
     })
     observer.observe(element)
     return () => {
       unlisten()
-      observer?.disconnect()
-      observer = undefined
+      observer.disconnect()
     }
   }
-  /** The projects' rows, at their own height, so the split can fit them. */
-  const projectsContent = () => (
-    <div
-      class="dev-sidebar-split__content"
-      ref={(element) => {
-        content = element
-        observer?.observe(element)
-        queueMicrotask(measureContent)
-      }}
-    >
-      {props.top}
-    </div>
-  )
   return (
     <Show
       when={props.bottom}
@@ -205,7 +169,7 @@ export function SidebarSplit(props: {
               >
                 <ResizablePanel minSize={MIN_SHARE}>
                   <div class="dev-sidebar-split__section" data-sidebar-section="projects">
-                    {projectsContent()}
+                    {props.top}
                   </div>
                 </ResizablePanel>
                 <ResizableHandle withHandle="rung" label="Resize Projects and Files" />

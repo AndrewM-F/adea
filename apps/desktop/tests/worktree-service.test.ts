@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ensureManagedWorktreeBase } from '../shell/src/dev-runtime/repos/managed'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import { WorktreeError } from '../shell/src/dev-runtime/worktrees/errors'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
@@ -125,6 +126,79 @@ describe('worktree base authorization', () => {
       })
       expect(existsSync(result.worktree.canonicalRoot)).toBe(true)
       expect(result.worktree.canonicalRoot.startsWith(realpathSync(baseDir))).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+// Mac check R11 (Nov 28): a repository added on its own has no authorized folder above it, so
+// `dev.worktree.create` refused and New session quietly used the main checkout. Its worktrees now
+// live in Adea's own owner-only folder; the repository itself still has to be authorized.
+describe('the app-owned worktree base', () => {
+  test('hosts the worktrees of a repository authorized on its own', async () => {
+    const f = fixture()
+    try {
+      const alone = realpathSync(initRepo(join(scratch('adea-alone-'), 'alone')))
+      const bookmark = f.roots.mint({
+        scope,
+        label: 'Alone',
+        kind: 'repository',
+        absolutePath: alone,
+        approval: approved(),
+      })
+      const repo = await f.service.registerRepo({
+        scope,
+        projectId: projectIdA,
+        absolutePath: alone,
+        bookmarkId: bookmark.id,
+      })
+      const baseDir = ensureManagedWorktreeBase(f.dataDir, repo.id)
+      const result = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: baseDir,
+      })
+      expect(result.worktree.canonicalRoot.startsWith(baseDir)).toBe(true)
+      expect(existsSync(join(result.worktree.canonicalRoot, '.git'))).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("is refused once the repository's own folder access is revoked", async () => {
+    const f = fixture()
+    try {
+      const alone = realpathSync(initRepo(join(scratch('adea-alone-'), 'alone')))
+      const bookmark = f.roots.mint({
+        scope,
+        label: 'Alone',
+        kind: 'repository',
+        absolutePath: alone,
+        approval: approved(),
+      })
+      const repo = await f.service.registerRepo({
+        scope,
+        projectId: projectIdA,
+        absolutePath: alone,
+        bookmarkId: bookmark.id,
+      })
+      const baseDir = ensureManagedWorktreeBase(f.dataDir, repo.id)
+      const current = f.roots.list({ scope }).items.find((entry) => entry.id === bookmark.id)!
+      f.roots.revoke({ scope, bookmarkId: bookmark.id, expectedVersion: current.version })
+      expect(
+        await codeOf(() =>
+          f.service.createWorktree({
+            scope,
+            repoId: repo.id,
+            projectId: projectIdA,
+            baseRef: 'main',
+            worktreeBaseDir: baseDir,
+          })
+        )
+      ).toBe('unauthorized_root')
     } finally {
       f.cleanup()
     }

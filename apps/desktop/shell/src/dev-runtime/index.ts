@@ -11,6 +11,7 @@ import { registerChatAttachmentRuntime } from './attachments/register'
 // Ownership: browser/device internals (#422), terminal internals (#396),
 // worktree internals (#397), and supervision (#185) are other slices' code —
 // this file only composes their existing registration seams.
+import { rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -43,7 +44,7 @@ import {
 } from './grants'
 import { createRootBookmarkAuthority, type RootBookmarkAuthority } from './roots'
 import { createSessionRootCheck, revokeReleasedRoots } from './project-roots'
-import { createRepoRegistryStore } from './repos/registry-store'
+import { createRepoRegistryStore, type RepoRegistryRecord } from './repos/registry-store'
 import type { SupervisionRecord } from '../supervision/records'
 import { registerBrowserDeviceRuntime, type BrowserDeviceRuntime } from './browser/register'
 import type { AdeaOwnedService } from './browser/navigation-policy'
@@ -127,6 +128,7 @@ import { runGitChecked } from './worktrees/git-run'
 import { registerProjectScanRuntime } from './projects/register'
 import { createManagedCloneAuthority } from './projects/clone'
 import { autoAdoptBindings } from './repos/auto-adopt'
+import { MANAGED_WORKTREES_DIR } from './repos/managed'
 import { registerRepoRuntime } from './repos/register'
 import { registerFilesRuntime } from './files/register'
 import { registerGitRuntime } from './git/register'
@@ -268,6 +270,11 @@ export type CreateDevRuntimeHostInput = {
    * accepts only https and ssh remotes.
    */
   allowLocalCloneRemotes?: boolean
+  /** Prepared worktree pool (latency hedge for New session with worktrees on):
+   *  ready checkouts kept per repository. 0 keeps it off. Absent, the shipped
+   *  shell (the composition that names its shipped resources, `ccusageShippedDir`)
+   *  keeps SHIPPED_PREPARED_WORKTREES and test compositions keep none. */
+  preparedWorktrees?: number
   /** Overrides the ACP lane driver (#32; tests inject scripted handshakes). */
   acpDriver?: AcpLaneDriver
   /** Test composition seams; the shipped shell supplies no restore adapter. */
@@ -491,6 +498,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           runtimeNodeId: input.scope.runtimeNodeId,
           roots,
           ...(input.audit ? { audit: input.audit } : {}),
+          ...(preparedWorktreesFor(input)
+            ? { preparedWorktrees: { size: preparedWorktreesFor(input) } }
+            : {}),
         })
       : undefined)
   // GitButler (Settings › Source control): the user's own `but`, the consent-gated installer and
@@ -543,6 +553,24 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // registry that composes below (the project register comes first, and the
   // hook must not delay or fail the command that just bound the project).
   let repos: ReturnType<typeof registerRepoRuntime> | undefined
+  // Late-bound the same way: the worktree registrar composes below and owns
+  // where a repository's worktrees (and its prepared checkouts) live.
+  let worktreeRuntime: ReturnType<typeof registerWorktreeRuntime> | undefined
+  /** A repository's prepared checkouts go with its last project (never blocks), then Adea's own
+   *  worktree folder for it once nothing is left in it (a user's managed worktree keeps it). */
+  const discardPreparedOf = async (records: readonly RepoRegistryRecord[]): Promise<void> => {
+    for (const record of records) {
+      await worktreeRuntime?.discardPrepared(record)
+      if (record.layout === 'bare_managed') continue
+      try {
+        rmdirSync(join(input.dataDir, MANAGED_WORKTREES_DIR, record.id))
+      } catch {
+        // Never created, or it still holds worktrees.
+      }
+    }
+  }
+  const discardPreparedFor = (repoIds: readonly string[]): Promise<void> =>
+    discardPreparedOf(scopedRepos().filter((entry) => repoIds.includes(entry.id)))
   const piSessions =
     input.scope && input.piHost
       ? createPiSessionResolver({ scope: input.scope, host: input.piHost })
@@ -602,13 +630,33 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             remaining,
             repoRecords: scopedRepos(),
           })
+          // The removed project's repository and worktree records go too (files stay on disk):
+          // left `ready`, they still resolved the folder through the bookmark just revoked. The
+          // records are read first: the prepared checkouts are found through them.
+          const records = scopedRepos()
+          const kept = new Set(remaining.flatMap((entry) => entry.repoIds))
+          const retired = worktreeService?.releaseProject({
+            scope: input.scope!,
+            removed,
+            remaining,
+          })
+          const released = new Set([
+            ...removed.repoIds.filter((repoId) => !kept.has(repoId)),
+            ...(retired?.retiredRepoIds ?? []),
+          ])
+          void discardPreparedOf(records.filter((record) => released.has(record.id)))
         },
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),
         ...(managedClones
           ? {
-              managedUnbind: managedClones.prepareUnbind,
+              // A managed clone is proven to have no other git worktrees
+              // before it goes, so its prepared checkouts are removed first.
+              managedUnbind: async (project) => {
+                await discardPreparedFor(project.repoIds)
+                return managedClones.prepareUnbind(project)
+              },
               // `dev.project.clone` with `mode: 'managed'`; the register owns
               // the operation and delegates the bare clone here.
               managedClone: (request): Promise<Project> =>
@@ -632,7 +680,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         onProjectBound: (project) => {
           const repoRuntime = repos
           if (!repoRuntime) return
-          autoAdoptBindings(project, (repoId) => repoRuntime.adoptUnadopted(repoId))
+          return autoAdoptBindings(project, (repoId) => repoRuntime.adoptUnadopted(repoId))
         },
         ...(input.allowLocalCloneRemotes === true ? { allowLocalCloneRemotes: true } : {}),
       })
@@ -677,7 +725,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ? {
               onRepoProven: async (repoId: string) => {
                 await worktreeService.ensurePrimaryWorktree({ scope: input.scope!, repoId })
+                // A proven repository gets a checkout ready for its first New session.
+                void worktreeRuntime?.prepare(repoId)
               },
+              onRepoRemoved: (record) => void worktreeRuntime?.discardPrepared(record),
             }
           : {}),
       })
@@ -888,6 +939,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         worktreeFolder: () => readWorktreeFolder(input.dataDir),
       })
     : undefined
+  worktreeRuntime = worktrees
 
   // Files/search + local git (#399): the providers consume the worktree
   // service's canonical roots through the same narrow resolution seam the
@@ -1346,7 +1398,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(harness ? { harness } : {}),
     ...(attachments ? { attachments } : {}),
     ...(connections ? { connections } : {}),
-    worktrees: worktrees ?? { commands: [] as DevOperation[], registeredCommands: 0 },
+    worktrees: worktrees ?? {
+      commands: [] as DevOperation[],
+      registeredCommands: 0,
+      prepare: async () => false,
+      discardPrepared: async () => undefined,
+    },
     ...(worktreeService ? { worktreeService } : {}),
     ...(files ? { files } : {}),
     ...(git ? { git } : {}),
@@ -1372,4 +1429,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       machineRoots?.askpass.close()
     },
   }
+}
+
+/** One checkout per repository kept ready in the shipped shell, so New session skips
+ *  `git worktree add`. Kept here, not in `bun/index.ts`, whose digest the acceptance entry pins. */
+const SHIPPED_PREPARED_WORKTREES = 1
+
+function preparedWorktreesFor(
+  input: Readonly<{ preparedWorktrees?: number; ccusageShippedDir?: string }>
+): number {
+  if (input.preparedWorktrees !== undefined) return input.preparedWorktrees
+  return input.ccusageShippedDir ? SHIPPED_PREPARED_WORKTREES : 0
 }

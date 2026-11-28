@@ -2087,6 +2087,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'worktree', idField: 'worktreeId' },
     stream: null,
   },
+  'dev.worktree.prepare': {
+    body: '{ repoId: string }',
+    capabilities: ['dev.worktree.manage'],
+    reply: 'WorktreePrepareResult',
+    resource: null,
+    stream: null,
+  },
   'dev.worktree.releaseLease': {
     body: '{ worktreeId: string; expectedGeneration: integer; leaseId: string }',
     capabilities: ['dev.worktree.manage'],
