@@ -595,6 +595,58 @@ describe('recording a lead turn from the host answers', () => {
     expect(published).toBe(1)
   })
 
+  test('names why the host left a run unknown, from the fixed cause list only', () => {
+    // Mac re-check on main ac929bbf (pi-host 10.1.23, Nov 28): the host recorded the cut provider
+    // as cause `provider_error`, but this projection kept only the state, so the turn still read
+    // "Unknown" and never "Model provider unreachable".
+    const events = [
+      { sequence: 1, occurredAt: now(), type: 'status', data: { state: 'running' } },
+      {
+        sequence: 2,
+        occurredAt: now(),
+        type: 'status',
+        data: {
+          state: 'unknown',
+          reasonCode: 'PI_INFERENCE_RECONCILIATION_REQUIRED',
+          causeCode: 'provider_error',
+        },
+      },
+      // A word outside the list, or a cause on any other state, is dropped.
+      {
+        sequence: 3,
+        occurredAt: now(),
+        type: 'status',
+        data: { state: 'unknown', causeCode: 'sk-x' },
+      },
+      {
+        sequence: 4,
+        occurredAt: now(),
+        type: 'status',
+        data: { state: 'timed_out', causeCode: 'provider_error' },
+      },
+    ]
+    const out = progressOf(
+      [answer('pi-durable.lead.progress', 200, { data: { events } })] as never,
+      0
+    )
+    expect(out).toEqual({
+      nextSequence: 4,
+      events: [
+        { sequence: 1, occurredAt: now(), type: 'status', state: 'running' },
+        {
+          sequence: 2,
+          occurredAt: now(),
+          type: 'status',
+          state: 'unknown',
+          causeCode: 'provider_error',
+        },
+        { sequence: 3, occurredAt: now(), type: 'status', state: 'unknown' },
+        { sequence: 4, occurredAt: now(), type: 'status', state: 'timed_out' },
+      ],
+    })
+    expect(JSON.stringify(out)).not.toContain('PI_INFERENCE_RECONCILIATION_REQUIRED')
+  })
+
   test('drops progress that is out of order instead of guessing', () => {
     const events = [
       { sequence: 2, occurredAt: now(), type: 'status', data: { state: 'running' } },

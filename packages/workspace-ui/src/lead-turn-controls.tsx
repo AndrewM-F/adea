@@ -11,6 +11,7 @@ import {
   leadChildAllowanceChip,
   leadPreparationCurrent,
   leadTurnCanCancel,
+  leadTurnFollowed,
   leadTurnFunding,
   type LeadTurnView,
 } from './lead-turn-state'
@@ -285,13 +286,8 @@ export function LeadTurnControls(props: {
   const tick = () => {
     if (!active() || document.visibilityState === 'hidden') return
     setNow(Date.now())
-    const state = view().turn?.state
     if (
-      state === 'starting' ||
-      state === 'running' ||
-      state === 'awaiting_input' ||
-      state === 'cancelling' ||
-      state === 'dispatch_pending' ||
+      leadTurnFollowed(view().turn?.state) ||
       settling() ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
