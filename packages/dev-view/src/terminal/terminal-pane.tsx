@@ -172,6 +172,11 @@ export type TerminalPaneProps = {
   onRunningCommand?: (running: string | undefined) => void
   /** Told each time the stream to the terminal closes for good, as it does when the terminal exits. */
   onConnectionClosed?: () => void
+  /**
+   * The host confirmed the terminal's process exited: the pane keeps its last output and says the
+   * terminal ended, instead of a closed stream's "Reconnecting…" that no reconnect follows.
+   */
+  ended?: boolean
   /** Reports the user's confirmed shell choice; never called automatically. */
   onShellProfileSelected?: (profileId: string) => void
   /** Per-worktree seed for the bottom editor's command history. */
@@ -237,6 +242,8 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [blocks, setBlocks] = createSignal(createBlocksState())
   const [editor] = createSignal(untrack(() => createEditorState(props.commandHistory ?? [])))
   const [connection, setConnection] = createSignal('connecting')
+  /** The process exited and the stream is gone: an ended terminal, not a reconnect to wait for. */
+  const ended = () => props.ended === true && connection() !== 'open'
   const [connectionError, setConnectionError] = createSignal<{
     code: DevErrorCode
     message: string
@@ -1317,10 +1324,12 @@ export function TerminalPane(props: TerminalPaneProps) {
           class={cn('dev-terminal-pane-status', {
             'dev-terminal-sr': connectionError() === null && connection() === 'open',
           })}
-          data-state={connection()}
-          data-error={connectionError()?.code}
+          data-state={ended() ? 'ended' : connection()}
+          data-error={ended() ? undefined : connectionError()?.code}
         >
-          {connectionError()?.message ?? CONNECTION_LABELS[connection()] ?? ''}
+          {ended()
+            ? 'This terminal has ended.'
+            : (connectionError()?.message ?? CONNECTION_LABELS[connection()] ?? '')}
         </span>
         <Show when={stickyBlock()}>
           {(block) => (

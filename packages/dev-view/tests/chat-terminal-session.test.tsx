@@ -12,7 +12,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
-const { sessionTerminalRun } = await import('../src/chat/model/terminal-run')
+const { sessionRunEnded, sessionTerminalRun } = await import('../src/chat/model/terminal-run')
 const { chatComposerDisabledReason } = await import('../src/chat/composer-availability')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -142,6 +142,69 @@ test('chat for a terminal-launched session points at the terminal instead of pre
   expect(button).toBeDefined()
   button!.click()
   expect(shown).toBe(1)
+  dispose()
+  host.remove()
+})
+
+// Live cert 2026-11-28 (main e1468baed): killing the claude CLI in its terminal ended the run, but
+// the session's lifecycle stays `active`, so chat drew "Session disconnected" next to a "Working"
+// line. Chat follows the run's end.
+const endedTerminalRun = [
+  ...terminalLaunch,
+  event(4, 'run.disconnected', { terminalId: 'terminal-a', exitCode: null }),
+  event(5, 'session.disconnected'),
+]
+
+test('the newest run ends with its run or session end fact', () => {
+  expect(sessionRunEnded(terminalLaunch, identity)).toBe(false)
+  expect(sessionRunEnded(endedTerminalRun, identity)).toBe(true)
+  expect(sessionRunEnded(endedTerminalRun, { ...identity, generation: 1 })).toBe(false)
+  // A newer run of the session is live again.
+  expect(
+    sessionRunEnded(
+      [...endedTerminalRun, event(6, 'run.created', { harnessRunId: 'run-b' })],
+      identity
+    )
+  ).toBe(false)
+  // Without its run.created in the window, the run of the newest event decides.
+  expect(sessionRunEnded(endedTerminalRun.slice(1), identity)).toBe(true)
+})
+
+test('chat for a session whose terminal run ended is not working', async () => {
+  const model = {
+    openTranscript: async () => ({
+      state: () =>
+        transcriptWindow(endedTerminalRun, { ...identity, fromSequence: '1', limit: 1_000 }),
+      subscribe: () => () => {},
+      deliveredThrough: () => undefined,
+      loadOlder: async () => {},
+      hasOlder: () => false,
+      close: () => {},
+    }),
+    send: async () => {},
+    cancel: async () => {
+      throw new Error('not used')
+    },
+    runState: async () => 'disconnected' as const,
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatView
+        // The lifecycle the session keeps after its harness exits on its own.
+        conversation={{ ...conversation(endedTerminalRun), status: 'active' } as never}
+        model={model as never}
+      />
+    ),
+    host
+  )
+  await flush()
+  await flush()
+  const text = host.textContent ?? ''
+  expect(text).toContain('Session disconnected')
+  expect(text).not.toContain('Working')
+  expect(host.querySelector('button[aria-label="Stop"]')).toBeNull()
   dispose()
   host.remove()
 })

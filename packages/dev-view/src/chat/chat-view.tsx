@@ -46,7 +46,7 @@ import {
   type HandoffActionState,
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
-import { sessionTerminalRun } from './model/terminal-run'
+import { sessionRunEnded, sessionTerminalRun } from './model/terminal-run'
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
 import { keepEqual } from '../source-control-app/model/keep-equal'
@@ -213,6 +213,14 @@ export type ChatViewProps = Readonly<{
 
 type StreamState = 'idle' | 'connecting' | 'connected' | 'disconnected'
 
+/** Run states after which nothing more happens in the run. */
+const ENDED_RUN_STATES: ReadonlySet<string> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'disconnected',
+])
+
 /** A state that ends the live view, which `observe` acts on at once. */
 const endsLiveView = (state: TranscriptAccumulator): boolean =>
   state.availability.status === 'stale_generation' ||
@@ -293,6 +301,19 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // The session's lifecycle stays `active` while its run waits for the next message, so the
   // host's own run state decides whether the "working" line shows.
   const [runWaiting, setRunWaiting] = createSignal(false)
+  // A run that ended on its own (its terminal's process exited, or went with the app) leaves the
+  // lifecycle `active`: chat follows the run's end, read from the session's own end facts or from
+  // the host's run state, not the lifecycle.
+  const [runStateEnded, setRunStateEnded] = createSignal(false)
+  const runEnded = createMemo(
+    () =>
+      runStateEnded() ||
+      sessionRunEnded(transcript().events, {
+        runtimeSessionId: sessionId(),
+        generation: generation(),
+      })
+  )
+  const busy = () => lifecycle() === 'active' && !runEnded()
   // Streamed tokens do not change the run's state; reading the window length
   // here asked the host for its runs on every token (and never again once the
   // window was full).
@@ -309,13 +330,16 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     ({ model, runtimeSessionId }) => {
       if (!model?.runState) {
         setRunWaiting(false)
+        setRunStateEnded(false)
         return
       }
       let current = true
       model
         .runState(runtimeSessionId)
         .then((state) => {
-          if (current) setRunWaiting(state === 'awaiting_input')
+          if (!current) return
+          setRunWaiting(state === 'awaiting_input')
+          setRunStateEnded(state !== undefined && ENDED_RUN_STATES.has(state))
         })
         .catch(() => undefined)
       return () => {
@@ -780,7 +804,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   connected={connected()}
                   awaitingApproval={props.awaitingApproval}
                   runsInTerminal={runsInTerminal()}
-                  busy={lifecycle() === 'active'}
+                  busy={busy()}
                   onSend={props.onSend || props.model ? send : undefined}
                   onSteer={props.onSteer}
                   onStop={props.onStop || props.model ? stop : undefined}
@@ -836,7 +860,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               resetKey={scopeKey}
               projection={projection()}
               transcript={transcript()}
-              running={lifecycle() === 'active' && !runWaiting()}
+              running={busy() && !runWaiting()}
               awaitingApproval={props.awaitingApproval}
               onResolveApproval={props.onResolveApproval}
               onResolveQuestion={props.onResolveQuestion}

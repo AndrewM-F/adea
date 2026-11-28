@@ -75,3 +75,38 @@ export function sessionTerminalRun(
   const terminalId = terminals.get(newest.harnessRunId)
   return { harnessRunId: newest.harnessRunId, ...(terminalId ? { terminalId } : {}) }
 }
+
+/**
+ * Whether the session's newest run in this generation has ended: a `run.*` or `session.*` end fact
+ * names it. The session's lifecycle stays `active` after its harness exits on its own (a CLI killed
+ * in its terminal, or gone with the app), so the lifecycle alone would keep chat "Working" next to
+ * the "Session disconnected" line. The newest `run.created` names the run; without one in the
+ * window, the run of the newest event that names any.
+ */
+export function sessionRunEnded(
+  events: readonly RuntimeEvent[],
+  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+): boolean {
+  let created: { harnessRunId: string; seq: bigint } | undefined
+  let latest: { harnessRunId: string; seq: bigint } | undefined
+  const ended = new Set<string>()
+  for (const event of events) {
+    if (
+      event.runtimeSessionId !== identity.runtimeSessionId ||
+      event.generation !== identity.generation
+    )
+      continue
+    const payload = payloadOf(event)
+    const harnessRunId =
+      typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
+    if (!harnessRunId) continue
+    const seq = sequenceOf(event)
+    if (event.kind === 'run.created' && (!created || seq > created.seq))
+      created = { harnessRunId, seq }
+    if (!latest || seq > latest.seq) latest = { harnessRunId, seq }
+    if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind))
+      ended.add(harnessRunId)
+  }
+  const run = created ?? latest
+  return run !== undefined && ended.has(run.harnessRunId)
+}

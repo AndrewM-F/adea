@@ -161,6 +161,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
    * the pane has attached again.
    */
   const [heldCommand, setHeldCommand] = createSignal<string>()
+  /** The terminal on show whose process the host confirmed exited after its stream closed. */
+  const [endedTerminal, setEndedTerminal] = createSignal<TerminalRecord>()
   /**
    * Attaches the pane to its terminal again with a fresh stream. The stream can close while the
    * terminal still runs (a dropped host stream); without this the pane read "closed" for good.
@@ -191,7 +193,11 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       })
         .then((result) => {
           if (expired()) return
-          if (result.status !== 'ready' && result.ended) props.onEnded?.(terminal.id)
+          if (result.status !== 'ready' && result.ended) {
+            // Said at once, not after a reload: the stream closed because the process exited.
+            setEndedTerminal(terminal)
+            props.onEnded?.(terminal.id)
+          }
           // The record can still read as running or stopping right after the stream closes.
           else if (attempt < ENDED_RECHECK_MS.length)
             setTimeout(() => checkEnded(terminal, attempt + 1), ENDED_RECHECK_MS[attempt])
@@ -396,6 +402,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             })}
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
             onConnectionClosed={() => checkEnded(ready().terminal)}
+            ended={endedTerminal() === ready().terminal}
             onReattach={reattach}
             {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}
             openExternal={props.openExternal}
