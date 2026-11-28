@@ -1,0 +1,117 @@
+// Live cert 2026-11-27 (dev session, main e1468baed): after the harness process in a terminal was
+// killed, the pane read "Disconnected. Reconnecting…" until the view was reloaded, and only then
+// "This terminal has ended.". The stream closing is followed by a read of the terminal's record;
+// once the host says the process exited the pane says so at once, keeping the last output. The DOM
+// is registered before the components load because Solid's browser build decides what it is when
+// it is imported.
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
+
+import type { DevRuntimeService } from '../src/platform'
+
+GlobalRegistrator.register()
+// happy-dom has no font loading; the terminal waits on it before measuring glyphs.
+if (!('fonts' in document))
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { check: () => true, load: async () => [] },
+  })
+
+const { render } = await import('@solidjs/web')
+const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const scope: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000011',
+  workspaceId: '00000000-0000-4000-8000-000000000012',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000013',
+}
+const session = '00000000-0000-4000-8000-000000000014'
+const worktree = '00000000-0000-4000-8000-000000000015'
+const terminalId = '00000000-0000-4000-8000-000000000016'
+const record = (state: TerminalRecord['state']): TerminalRecord => ({
+  id: terminalId,
+  scope,
+  runtimeSessionId: session,
+  worktreeId: worktree,
+  sidecarId: 'sidecar',
+  processRecordId: 'process',
+  state,
+  health: 'healthy',
+  generation: 1,
+  lastSeq: '0',
+})
+
+function reply(command: DevCommand, value: unknown): DevReply {
+  return {
+    schemaVersion: 1,
+    operation: command.operation,
+    requestId: command.requestId,
+    ok: true,
+    observedAt: '2026-11-28T00:00:00.000Z',
+    value,
+  } as DevReply
+}
+
+const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('a terminal whose process exited says it ended without a reload', async () => {
+  let lists = 0
+  let ended: string | undefined
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand) => {
+      if (command.operation === 'dev.terminal.list') {
+        lists += 1
+        // Running when the pane opens; exited when it reads the record again after the stream
+        // closes (the fake has no stream, so it closes at once, as a killed process's does).
+        return reply(command, {
+          items: [record(lists === 1 ? 'running' : 'exited')],
+          observedAt: '2026-11-28T00:00:00.000Z',
+        })
+      }
+      if (command.operation === 'dev.terminal.shellProfiles') return reply(command, { items: [] })
+      return {
+        ok: false,
+        error: { code: 'runtime_node_unavailable', retryable: false, message: command.operation },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <RuntimeTerminalPane
+        runtime={runtime}
+        scope={scope}
+        runtimeSessionId={session}
+        worktreeId={worktree}
+        terminalId={terminalId}
+        capabilityStatus="ready"
+        canAttach
+        canInput
+        onEnded={(id) => {
+          ended = id
+        }}
+      />
+    ),
+    container
+  )
+  const deadline = Date.now() + 2_000
+  while (
+    container.querySelector('.dev-terminal-pane-status')?.textContent !== 'This terminal has ended.'
+  ) {
+    if (Date.now() > deadline) break
+    await settle()
+  }
+  expect(ended).toBe(terminalId)
+  const status = container.querySelector('.dev-terminal-pane-status')
+  expect(status?.textContent).toBe('This terminal has ended.')
+  expect(container.textContent ?? '').not.toContain('Reconnecting')
+  dispose()
+  container.remove()
+})

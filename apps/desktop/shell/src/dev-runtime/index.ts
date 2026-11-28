@@ -825,6 +825,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               observeTerminalStatus: terminal.onTerminalStatus,
               readTerminalStatus: terminal.terminalStatus,
               terminalAlive: terminal.terminalAlive,
+              // Waits for Herdr Core, then settles the runs whose terminal did not outlive the app.
+              terminalCensus: terminal.census,
             }
           : {}),
       })

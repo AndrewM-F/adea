@@ -180,6 +180,13 @@ export type HarnessRuntimeInput = {
    */
   terminalAlive?: (terminalId: string, generation: number | undefined) => boolean | undefined
   /**
+   * The live terminals of this scope, once Herdr Core is ready (it rejects when Core cannot be
+   * asked: a census that cannot observe cannot prove absence). Given, the register reconciles the
+   * runs it holds as active on start: a run whose terminal no longer runs ends `disconnected` (an
+   * app quit took its exit with it), and one whose terminal outlived the app is observed again.
+   */
+  terminalCensus?: () => Promise<readonly Readonly<{ terminalId: string; generation: number }>[]>
+  /**
    * ADR 0012 workspace memory: compiles the bounded launch preamble for ONE
    * workspace's active entries (undefined when injection is off or there is
    * nothing to inject). The launch transaction always passes the session's
@@ -283,6 +290,8 @@ type PromptDeliverySeam = (
 ) => PromptDeliveryResult | Promise<PromptDeliveryResult>
 
 export type HarnessRuntimeRegistration = Readonly<{
+  /** Settles once the start-up reconcile of terminal-bound runs is done (test/ops seam). */
+  reconciled: Promise<void>
   checkpoints: ReturnType<typeof createConversationCheckpointRuntime>
   commands: readonly DevOperation[]
   /** One-click install of Pi as an ordinary user install, for a machine with no harness. */
@@ -404,6 +413,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }),
   })
   const runs = createRunHistoryStore({ dataDir: input.dataDir, scope: input.scope })
+  /** Runs whose bound terminal's exit and status this register observes. */
+  const observedTerminalRuns = new Set<string>()
+
   const events = createSessionEventLog({
     dataDir: input.dataDir,
     scope: input.scope,
@@ -1222,6 +1234,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    */
   function observeBoundRunExit(run: HarnessRun, session: RuntimeSession): void {
     if (!input.observeTerminalExit || run.terminalId === undefined) return
+    observedTerminalRuns.add(run.id)
     const unsubscribe = input.observeTerminalExit((notice: TerminalExitNotice) => {
       // A notice naming another terminal is not this run's process; keep
       // listening. The bound terminal exits exactly once, so the first
@@ -1387,7 +1400,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   function retireRunWithoutTerminal(run: HarnessRun, session: RuntimeSession): boolean {
     if (run.terminalId === undefined || !input.terminalAlive) return false
     if (input.terminalAlive(run.terminalId, run.terminalGeneration) !== false) return false
-    const detail = 'terminal no longer running (exit not observed)'
+    return endRunWithoutTerminal(run, session, 'terminal no longer running (exit not observed)')
+  }
+
+  /** Records the `disconnected` end of a run whose terminal is known to be gone. */
+  function endRunWithoutTerminal(
+    run: HarnessRun,
+    session: RuntimeSession | undefined,
+    detail: string
+  ): boolean {
+    if (run.terminalId === undefined) return false
     try {
       runs.observe({
         runId: run.id,
@@ -1399,29 +1421,82 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     } catch {
       return false
     }
-    const live = input.resolveSession(session.id) ?? session
-    appendEventFact({
-      session: live,
-      harnessRunId: run.id,
-      kind: 'run.disconnected',
-      payload: {
+    const live = input.resolveSession(run.runtimeSessionId) ?? session
+    if (live) {
+      appendEventFact({
+        session: live,
         harnessRunId: run.id,
-        terminalId: run.terminalId,
-        ...(run.terminalGeneration !== undefined
-          ? { terminalGeneration: run.terminalGeneration }
-          : {}),
-        exitCode: null,
-        detail,
-      },
-      sourceEventId: `host:run-exit:${run.id}:unobserved`,
-    })
+        kind: 'run.disconnected',
+        payload: {
+          harnessRunId: run.id,
+          terminalId: run.terminalId,
+          ...(run.terminalGeneration !== undefined
+            ? { terminalGeneration: run.terminalGeneration }
+            : {}),
+          exitCode: null,
+          detail,
+        },
+        sourceEventId: `host:run-exit:${run.id}:unobserved`,
+      })
+      // The session's stream says it ended too, as an observed exit does.
+      appendEventFact({
+        session: live,
+        harnessRunId: run.id,
+        kind: 'session.disconnected',
+        payload: { harnessRunId: run.id },
+        sourceEventId: `host:session-exit:${run.id}:unobserved`,
+      })
+    }
     publish('run.status', {
       harnessRunId: run.id,
-      runtimeSessionId: session.id,
+      runtimeSessionId: run.runtimeSessionId,
       from: run.state,
       to: 'disconnected',
     })
     return true
+  }
+
+  /**
+   * On start, settles every run held as active whose bound terminal Core does not run: the app quit
+   * (or the terminal ended while nothing listened), so its exit was never observed and the run
+   * would read as running forever. A run whose terminal survived in Core (it outlives the app) stays
+   * as it is and is observed again, so its later exit still ends it. Nothing changes when the
+   * census cannot be taken.
+   */
+  async function reconcileTerminalRuns(): Promise<void> {
+    if (!input.terminalCensus) return
+    let live: readonly Readonly<{ terminalId: string; generation: number }>[]
+    try {
+      live = await input.terminalCensus()
+    } catch {
+      return // Core could not be asked; absence is not proven
+    }
+    const running = new Map(live.map((entry) => [entry.terminalId, entry.generation]))
+    for (const run of runs.list()) {
+      if (run.terminalId === undefined || !RUN_ACTIVE_STATES.includes(run.state)) continue
+      if (observedTerminalRuns.has(run.id)) continue
+      const session = input.resolveSession(run.runtimeSessionId)
+      const generation = running.get(run.terminalId)
+      if (
+        generation !== undefined &&
+        (run.terminalGeneration === undefined || run.terminalGeneration === generation)
+      ) {
+        if (session) {
+          observeBoundRunExit(run, session)
+          observeBoundRunStatus(run, session)
+        }
+        continue
+      }
+      try {
+        endRunWithoutTerminal(
+          runs.get(run.id) ?? run,
+          session,
+          'terminal not running when the app started (exit not observed)'
+        )
+      } catch {
+        /* one run that cannot be settled never stops the others */
+      }
+    }
   }
 
   /** The folder a harness starts in must exist and still be authorized; returns that folder. */
@@ -2546,7 +2621,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  const reconciled = reconcileTerminalRuns()
+
   return {
+    reconciled,
     commands: [...Object.keys(providers), 'dev.session.followUps'] as DevOperation[],
     checkpoints,
     installer,

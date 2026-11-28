@@ -407,7 +407,9 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     }
   }, 60_000)
 
-  test('a launch never hands back a run whose terminal exited unobserved', async () => {
+  test('a run whose terminal ended while the app was closed reads ended after the restart', async () => {
+    // Live cert 2026-11-28 (main e1468baed): a Dev session whose claude ended when the app quit
+    // still read "Running" after relaunch, and its project kept "1 running".
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
@@ -417,17 +419,34 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string; terminalId: string }
 
-      // The app restarts: the old shell stops listening to Core, and a new shell on the same data
-      // and the same Core never bound an exit observer to the run. The harness then exits.
+      // The app quits: the old shell stops listening to Core, and the harness exits while nothing
+      // listens. The next start finds the run active and its terminal finished.
       shell.host().terminal!.dispose()
-      const restarted = await boot({ restartOf: { dataDir: shell.dataDir, core: shell.core } })
-      const restartedChannel = await restarted.openChannel()
-      expect(restarted.host().harness!.history.get(launched.id)?.state).toBe('starting')
       shell.exitHarnessWith(0)
       await waitFor(() => shell.coreTerminals().every((terminal) => terminal.state === 'finished'))
       rmSync(join(shell.dataDir, 'harness-exit'))
+      const restarted = await boot({ restartOf: { dataDir: shell.dataDir, core: shell.core } })
+      await restarted.host().harness!.reconciled
+      const restartedChannel = await restarted.openChannel()
 
-      // Launching again starts a fresh run on a fresh terminal, and the old run is ended.
+      const old = restarted.host().harness!.history.get(launched.id)!
+      expect(old.state).toBe('disconnected')
+      expect(old.finishedAt).toBeDefined()
+      const sourceIds = restarted
+        .host()
+        .harness!.events.read(session.id)
+        .map((event) => event.sourceEventId)
+      expect(sourceIds).toContain(`host:run-exit:${launched.id}:unobserved`)
+      expect(sourceIds).toContain(`host:session-exit:${launched.id}:unobserved`)
+      // Nothing of the session counts as running any more.
+      const listed = okValue(
+        await restartedChannel.execute(
+          commandFor('dev.harness.runs', SCOPE_A, { runtimeSessionId: session.id, limit: 20 })
+        )
+      ) as unknown as { items: Array<{ id: string; state: string }> }
+      expect(listed.items.find((run) => run.id === launched.id)?.state).toBe('disconnected')
+
+      // Launching again starts a fresh run on a fresh terminal.
       const live = await currentSession(restartedChannel, session.id)
       const relaunched = okValue(
         await restartedChannel.execute(
@@ -436,18 +455,43 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       ) as unknown as { id: string; terminalId: string; state: string }
       expect(relaunched.id).not.toBe(launched.id)
       expect(relaunched.terminalId).not.toBe(launched.terminalId)
-      const old = restarted.host().harness!.history.get(launched.id)!
-      expect(old.state).toBe('disconnected')
-      expect(
-        restarted
-          .host()
-          .harness!.events.read(session.id)
-          .some((event) => event.sourceEventId === `host:run-exit:${launched.id}:unobserved`)
-      ).toBe(true)
       expect(
         shell.coreTerminals().filter((terminal) => terminal.state !== 'finished')
       ).toHaveLength(1)
       shell.exitHarnessWith(0)
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a run whose terminal outlived the app stays live after the restart and its exit is observed', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const installationId = await installPi(channel, shell)
+      const launched = okValue(
+        await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
+      ) as unknown as { id: string; terminalId: string; terminalGeneration: number }
+
+      // The app restarts while the harness keeps running in Core: the run is not ended for it.
+      shell.host().terminal!.dispose()
+      const restarted = await boot({ restartOf: { dataDir: shell.dataDir, core: shell.core } })
+      await restarted.host().harness!.reconciled
+      expect(restarted.host().harness!.history.get(launched.id)?.state).toBe('starting')
+
+      // The new shell observes the surviving terminal, so its later exit ends the run.
+      shell.exitHarnessWith(0)
+      await waitFor(
+        () => restarted.host().harness!.history.get(launched.id)?.state === 'disconnected'
+      )
+      const sourceIds = restarted
+        .host()
+        .harness!.events.read(session.id)
+        .map((event) => event.sourceEventId)
+      expect(sourceIds).toContain(`host:run-exit:${launched.id}:${launched.terminalGeneration}`)
+      expect(sourceIds).not.toContain(`host:run-exit:${launched.id}:unobserved`)
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
@@ -684,9 +728,15 @@ function registerRig(
     spawnOk?: boolean
     /** What Core already holds as the program's last report when the run binds. */
     alreadyReported?: StatusNotice
+    /** Whether the bound terminal still runs, as the terminal runtime answers it. */
+    terminalAlive?: () => boolean | undefined
+    /** The live terminals at start; absent, no start-up reconcile runs. */
+    terminalCensus?: () => Promise<readonly { terminalId: string; generation: number }[]>
+    /** An earlier rig's data, as a restarted app finds it. */
+    dataDir?: string
   } = {}
 ) {
-  const dataDir = mkdtempSync(join(tmpdir(), 'adea-ptyspawn-rig-'))
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-ptyspawn-rig-'))
   let nowMs = 1_000_000
   const clock = () => nowMs
   const sessions = new Map<string, RuntimeSession>()
@@ -744,6 +794,8 @@ function registerRig(
       }
     },
     readTerminalStatus: () => options.alreadyReported,
+    ...(options.terminalAlive ? { terminalAlive: options.terminalAlive } : {}),
+    ...(options.terminalCensus ? { terminalCensus: options.terminalCensus } : {}),
     observeTerminalStatus: (cb) => {
       statusObservers.add(cb)
       return () => {
@@ -789,6 +841,7 @@ function registerRig(
   return {
     registration,
     session,
+    dataDir,
     /** The CURRENT persisted session (launch bumps the generation). */
     currentSession: () => {
       const found = sessions.get(session.id)
@@ -1018,3 +1071,98 @@ describe('program-reported status (OSC 7501) drives the bound run', () => {
     }
   })
 })
+
+describe('runs whose terminal is gone are not left running', () => {
+  test('a launch ends an active run whose terminal no longer runs and starts a fresh one', async () => {
+    let alive: boolean | undefined = true
+    const rig = registerRig({ terminalAlive: () => alive })
+    try {
+      const first = (await rig.launch(true)) as { id: string; installationId: string }
+      alive = false
+      const second = (await rig.call('dev.session.launchHarness', {
+        runtimeSessionId: rig.session.id,
+        expectedGeneration: rig.currentSession().generation,
+        harnessInstallationId: (first as { installationId: string }).installationId,
+        agentProfileId: 'profile-1',
+        agentProfileVersion: 1,
+        attachTerminal: true,
+      })) as { id: string }
+      expect(second.id).not.toBe(first.id)
+      expect(rig.registration.history.get(first.id)!.state).toBe('disconnected')
+      expect(
+        rig.registration.events
+          .read(rig.session.id)
+          .map((event) => event.sourceEventId)
+          .filter((id) => id.endsWith(`${first.id}:unobserved`))
+      ).toEqual([
+        `host:run-exit:${first.id}:unobserved`,
+        `host:session-exit:${first.id}:unobserved`,
+      ])
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('on start, a run whose terminal Core no longer runs ends; one that survived is observed again', async () => {
+    const before = registerRig()
+    const run = (await before.launch(true)) as { id: string }
+    before.drive('working')
+    try {
+      // Core cannot be asked: nothing proves the terminal gone, so the run is left as it is.
+      const unreachable = registerRig({
+        dataDir: dataDirOf(before),
+        terminalCensus: () => Promise.reject(new Error('Herdr Core is not connected')),
+      })
+      await unreachable.registration.reconciled
+      expect(unreachable.registration.history.get(run.id)!.state).toBe('working')
+
+      // The terminal outlived the app: the run stays and its later exit is still observed.
+      const survived = registerRig({
+        dataDir: dataDirOf(before),
+        terminalCensus: async () => [{ terminalId: 'term-rig-1', generation: 1 }],
+      })
+      await survived.registration.reconciled
+      expect(survived.registration.history.get(run.id)!.state).toBe('working')
+      survived.emitExit({ terminalId: 'term-rig-1', generation: 1, exitCode: 0 })
+      expect(survived.registration.history.get(run.id)!.state).toBe('completed')
+    } finally {
+      before.cleanup()
+    }
+  })
+
+  test('on start, a run whose terminal is gone, or holds a newer program, ends disconnected', async () => {
+    for (const census of [[], [{ terminalId: 'term-rig-1', generation: 2 }]]) {
+      const before = registerRig()
+      try {
+        const run = (await before.launch(true)) as { id: string }
+        before.drive('working')
+        const after = registerRig({
+          dataDir: dataDirOf(before),
+          terminalCensus: async () => census,
+        })
+        await after.registration.reconciled
+        const ended = after.registration.history.get(run.id)!
+        expect(ended.state).toBe('disconnected')
+        expect(ended.finishedAt).toBeDefined()
+        expect(after.registration.history.transitions(run.id).at(-1)?.detail).toContain(
+          'not running when the app started'
+        )
+        const kinds = after.registration.events
+          .read(after.session.id)
+          .filter((event) => event.sourceEventId.endsWith(`${run.id}:unobserved`))
+          .map((event) => event.kind)
+        expect(kinds).toEqual(['run.disconnected', 'session.disconnected'])
+        // An ended run is never reopened, and a second start changes nothing.
+        const again = registerRig({ dataDir: dataDirOf(before), terminalCensus: async () => [] })
+        await again.registration.reconciled
+        expect(again.registration.history.get(run.id)!.version).toBe(ended.version)
+      } finally {
+        before.cleanup()
+      }
+    }
+  })
+})
+
+function dataDirOf(rig: ReturnType<typeof registerRig>): string {
+  return rig.dataDir
+}
