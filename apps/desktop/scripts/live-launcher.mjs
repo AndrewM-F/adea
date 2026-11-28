@@ -46,22 +46,45 @@ export const LAUNCHER_PROCESS_MARKERS = [
 export const isLauncherProcess = (command) =>
   LAUNCHER_PROCESS_MARKERS.some((marker) => command.includes(marker))
 
+/** What a runner's command line has: `bun run desktop:live` or `desktop:main` from a terminal. */
+export const RUNNER_PATTERN = 'apps/desktop/scripts/live(-main)?[.]mjs'
+
 /**
  * The supervisor: `run-dev.sh` starts the runner and keeps it running; `--status`, `--stop`,
- * `--progress` and `--tail` are what the applet asks it.
+ * `--progress` and `--tail` are what the applet asks it. A runner counts only when it runs in this
+ * checkout (`runnerPattern` in its command line, the checkout its working directory): another
+ * checkout's app is not this one.
  */
-export function supervisorScript({ name, checkout, command, log, stateDir }) {
+export function supervisorScript({
+  name,
+  checkout,
+  command,
+  log,
+  stateDir,
+  runnerPattern = RUNNER_PATTERN,
+}) {
   const title = name.replaceAll('"', '')
   return `#!/bin/zsh -l
 # ${title}'s supervisor, written by \`bun run desktop:live:install\`; reinstall to change it.
 state=${shellQuote(stateDir)}
 log=${shellQuote(log)}
+checkout=${shellQuote(checkout)}
 pidfile="$state/supervisor.pid"
 mkdir -p "$state"
 
 supervising() { [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null }
-# A runner started from a terminal owns the app as much as this supervisor does.
-runner() { pgrep -f 'apps/desktop/scripts/live(-main)?[.]mjs' >/dev/null 2>&1 }
+# A runner started from a terminal in this checkout owns the app as much as this supervisor does.
+# Its command line has a relative path, so the checkout is its working directory.
+runner() {
+  local pid dir
+  for pid in $(pgrep -f ${shellQuote(runnerPattern)} 2>/dev/null); do
+    if [[ -d /proc/$pid ]]; then dir=$(readlink "/proc/$pid/cwd" 2>/dev/null)
+    else dir=$(lsof -a -p $pid -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'); fi
+    # Quoted: a checkout path is a literal, not a pattern ("Adea (Dev)").
+    [[ -n $dir && "\${dir:A}" == "\${checkout:A}" ]] && return 0
+  done
+  return 1
+}
 notify() {
   osascript -e "display notification \\"$1\\" with title \\"${title}\\"" >/dev/null 2>&1
 }
@@ -85,7 +108,7 @@ trap stop TERM INT HUP
 
 # One log per launch, the previous one kept beside it.
 [[ -f $log ]] && mv -f "$log" "$log.1"
-cd ${shellQuote(checkout)} || { notify "The checkout is missing: ${checkout.replaceAll('"', '')}"; rm -f "$pidfile"; exit 1 }
+cd "$checkout" || { notify "The checkout is missing: ${checkout.replaceAll('"', '')}"; rm -f "$pidfile"; exit 1 }
 
 crashes=()
 delay=2
