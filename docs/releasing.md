@@ -149,6 +149,20 @@ helpers left behind by a dead instance are stopped, and dependencies are install
 `bun.lock` changed since the last launch. While the app runs, the App Framework's
 workspace follower repeats the pull every few minutes and restarts on dependency changes.
 
+The launcher behaves like an ordinary app (`apps/desktop/scripts/live-launcher.mjs`).
+It shows in the Dock as soon as it is clicked, with a progress window that names the
+step the runner is on, and quits once the Adea (Dev) window is up. A click while the
+app runs brings the window forward. Pin the launcher, not the window's own icon. The
+window's bundle (`apps/desktop/shell/build.noindex/.../Adea (Dev).app`) has no dev
+server when it is started on its own, so it hands that launch to the launcher
+(`shell/src/developer-handoff.ts`). The launcher's supervisor starts the runner again
+when it asks (exit 75, after a dependency update) or crashes (exit 128 and above),
+with a backoff, and gives up after six crashes in ten minutes. Inside the runner, a
+crashed Vite dev server (exit 134 is an out-of-memory abort) or shell is restarted on
+its own and the window stays up: the page reloads once Vite answers again. The Vite
+heap is capped at 8 GB (`ADEA_LIVE_VITE_HEAP_MB`). Each launch writes a new log and
+keeps the previous one as `Adea (Dev).log.1`.
+
 If the app looks stale, refuses to launch, or a window shows old code, run
 `bun run desktop:doctor`: it checks remote/tracking, how far behind the workspace is,
 stale helpers, dependency drift, the two dev ports and the launcher log, and prints the

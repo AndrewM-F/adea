@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isLauncherProcess } from './live-launcher.mjs'
 
 /** Runs a command and returns its status and output; tests substitute their own. */
 export const defaultRun = (command, args, cwd) => {
@@ -107,7 +108,9 @@ export function parseProcessTable(text) {
  * helpers and shell alike, and a new launch has to reap it or it can never become the owner.
  */
 export function staleInstancePids(rows, { bundleFragment = 'Adea (Dev).app' } = {}) {
-  const inBundle = rows.filter((row) => row.command.includes(bundleFragment))
+  const inBundle = rows.filter(
+    (row) => row.command.includes(bundleFragment) && !isLauncherProcess(row.command)
+  )
   const runnerAlive = rows.some((row) => row.command.includes('apps/desktop/scripts/live.mjs'))
   if (runnerAlive) return []
   return inBundle.map((row) => row.pid)
@@ -149,8 +152,10 @@ export function liveInstanceRunning({ run, checkout, selfPid = process.pid }) {
 export function bundlePids({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
   if (result.status !== 0) return []
+  // The launcher app has the same name: its applet and supervisor are not the bundle's, and the
+  // runner's exit reap must not kill the supervisor that is about to start it again.
   return parseProcessTable(result.output)
-    .filter((row) => row.command.includes(bundleFragment))
+    .filter((row) => row.command.includes(bundleFragment) && !isLauncherProcess(row.command))
     .map((row) => row.pid)
 }
 

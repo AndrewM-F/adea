@@ -129,7 +129,13 @@ import { createUsageLimitsHost } from '../usage-limits'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
-import { installShellExit, stopDesktopOwnedProcesses } from '../shell-exit'
+import {
+  appLauncherPath,
+  installShellExit,
+  processCommand,
+  stopDesktopOwnedProcesses,
+} from '../shell-exit'
+import { developerLaunchHandoff } from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
@@ -155,6 +161,38 @@ function startupMark(phase: string): void {
     console.error(`desktop shell: startup ${phase} ${Math.round(performance.now())}ms`)
 }
 startupMark('modules-loaded')
+// The developer app's bundle started on its own (a pinned Dock icon, Finder) has no dev server to
+// load: hand the launch to the installed launcher, which starts the dev server and this bundle.
+const developerHandoff = developerLaunchHandoff({
+  platform: process.platform,
+  execPath: process.execPath,
+  env: process.env,
+})
+if (developerHandoff) {
+  // A runner that is already starting will start this bundle itself, with its dev server.
+  const starting = Bun.spawnSync(['pgrep', '-f', 'apps/desktop/scripts/live.mjs'], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  const opened =
+    starting.exitCode === 0
+      ? starting
+      : Bun.spawnSync(['open', '-b', developerHandoff], { stdout: 'ignore', stderr: 'ignore' })
+  console.error(
+    starting.exitCode === 0
+      ? 'desktop shell: started without its dev server while the developer app is starting; leaving it to the runner'
+      : opened.exitCode === 0
+        ? `desktop shell: started without its dev server; handed the launch to ${developerHandoff}`
+        : `desktop shell: started without its dev server and ${developerHandoff} is not installed; run \`bun run desktop:live:install --main\` in the checkout`
+  )
+  // Electrobun's native launcher does not exit with the shell; left running it keeps this bundle's
+  // Dock icon up with no window behind it.
+  if (process.ppid > 1 && processCommand(process.ppid) === appLauncherPath(process.execPath))
+    try {
+      process.kill(process.ppid, 'SIGTERM')
+    } catch {}
+  process.exit(opened.exitCode === 0 ? 0 : 1)
+}
 // The window's first document and handshake requests, as the client reaches them.
 const tracedRequests = new Set<string>()
 function startupRequest(pathname: string): void {

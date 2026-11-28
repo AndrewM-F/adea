@@ -342,6 +342,25 @@ describe('developer app preflight', () => {
       const orphaned = psTable([701, 1, SHELL], [702, 701, HELPER])
       expect(staleInstancePids(parseProcessTable(orphaned))).toEqual([701, 702])
     })
+
+    test("the launcher app, which shares the bundle's name, is never reaped", () => {
+      // The applet and its supervisor live in /Applications/ADEs/Adea (Dev).app too. Reaping them
+      // on the runner's exit killed the supervisor that should start the runner again.
+      const rows = psTable(
+        [600, 1, '/Applications/ADEs/Adea (Dev).app/Contents/MacOS/applet'],
+        [650, 1, '/bin/zsh -l /Applications/ADEs/Adea (Dev).app/Contents/Resources/run-dev.sh'],
+        [660, 1, '/bin/zsh -l /Applications/ADEs/Adea (Dev).app/Contents/MacOS/developer-app'],
+        [700, 650, '/repo/apps/desktop/scripts/live.mjs'],
+        [701, 700, SHELL],
+        [702, 701, HELPER]
+      )
+      expect(bundlePids({ run: fakeRun({ ps: rows }).run, checkout: '/repo' })).toEqual([701, 702])
+      const orphaned = psTable(
+        [650, 1, '/bin/zsh -l /Applications/ADEs/Adea (Dev).app/Contents/Resources/run-dev.sh'],
+        [701, 1, SHELL]
+      )
+      expect(staleInstancePids(parseProcessTable(orphaned))).toEqual([701])
+    })
   })
 
   describe('main worktree', () => {
