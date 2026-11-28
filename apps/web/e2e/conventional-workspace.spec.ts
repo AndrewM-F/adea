@@ -1958,7 +1958,38 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
   await expect(page).toHaveScreenshot('workspace-group.png', { animations: 'disabled' })
 
   await openProjectConversation(page, 'Product')
-  await page.getByRole('button', { name: 'Thread', exact: true }).first().click()
+  // The conversation opens at its latest message, and the thread starts on its first one. Where
+  // that message sits depends on text metrics: on macOS its Thread control is above the
+  // scrollport, so the click scrolls it into view. That is the reader scrolling up, and the
+  // transcript then rightly stays where they are, with "Jump to latest" offered. Read back to
+  // the first message by hand, open the thread there, and come back down to the latest message,
+  // so every platform takes the same path whatever the text measures.
+  const transcript = page.locator('[data-conventional-transcript]')
+  const threadControl = page.getByRole('button', { name: 'Thread', exact: true }).first()
+  // The transcript holds still: offsets unchanged between two polls.
+  const transcriptSettles = async () => {
+    let previousOffsets = ''
+    await expect
+      .poll(
+        async () => {
+          const offsets = await transcript.evaluate(
+            (node) => `${node.scrollTop},${node.scrollHeight},${node.clientHeight}`
+          )
+          const settled = offsets === previousOffsets
+          previousOffsets = offsets
+          return settled
+        },
+        { intervals: [100] }
+      )
+      .toBe(true)
+  }
+  const distanceFromLatest = () =>
+    transcript.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)
+  await transcriptSettles()
+  await threadControl.hover()
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(0)
+  await threadControl.click()
   // The shared thread panel titles itself through the aside's accessible name
   // ("Thread: <label>"); its visible "Thread" caption is a span, not a heading.
   await expect(
@@ -1984,27 +2015,23 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
       }))
     )
     .toEqual({ documentScroll: 0, workspaceScroll: 0 })
-  // Opening the panel narrows the transcript and reflows it taller; follow
-  // mode re-pins it to the latest message on a later frame. Capture the
-  // settled state (follow armed, offsets unchanged between two polls), not a
-  // frame where "Jump to latest" shows mid-reflow.
-  let previousOffsets = ''
-  await expect
-    .poll(
-      async () => {
-        const offsets = await page
-          .locator('[data-conventional-transcript]')
-          .evaluateAll((nodes) => nodes.map((node) => node.scrollTop).join(','))
-        const settled = offsets === previousOffsets
-        previousOffsets = offsets
-        return settled
-      },
-      { intervals: [100] }
-    )
-    .toBe(true)
+  // Opening the panel narrows the transcript and reflows it taller. Scrolling back down to the
+  // end re-arms follow, and the transcript stays at its latest message: no "Jump to latest" once
+  // it has settled.
+  await transcriptSettles()
+  await page.mouse.wheel(0, 2000)
+  await transcriptSettles()
+  expect(await distanceFromLatest()).toBeLessThanOrEqual(1)
   await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0)
   await expect(page).toHaveScreenshot('workspace-thread.png', { animations: 'disabled' })
   await page.getByRole('button', { name: 'Close thread' }).click()
+  // Closing the panel widens the transcript and reflows it shorter; a reader following the end
+  // stays at it.
+  await expect(page.getByRole('complementary', { name: 'Thread: Focused discussion' })).toHaveCount(
+    0
+  )
+  await expect.poll(distanceFromLatest).toBeLessThanOrEqual(1)
+  await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0)
 })
 
 test('restores a channel reading position without rearming transcript follow', async ({ page }) => {
