@@ -326,6 +326,8 @@ export type DevHarnessTerminalLaunch =
       message: string
       /** Nothing to launch: no harness is installed on this machine, so a shell opens instead. */
       noHarness?: true
+      /** The session's folder was refused (replaced, access removed, missing): no shell opens. */
+      folderRefused?: true
     }>
 
 /** The session a chat surface renders. */
@@ -1345,6 +1347,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 key: 'dev-new-terminal',
                 description: 'Install one from the terminal menu.',
               })
+            } else if (result.folderRefused) {
+              // A shell would be refused for the same folder: say why once, and open nothing.
+              reportTerminalFailure(`The session could not start: ${result.message}.`)
+              return
             } else
               reportTerminalFailure(
                 `The default harness did not start (${result.message}); opening a shell.`

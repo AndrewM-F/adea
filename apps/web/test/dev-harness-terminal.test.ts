@@ -184,3 +184,39 @@ test('a prepared launch dispatches without waiting on the workspace or inventory
   expect(result).toEqual({ ok: true, terminalId: 'term_1' })
   expect(dispatches(seen)).toBe(1)
 })
+
+/** A runtime whose harness launch is refused with this code and message. */
+const refusing = (code: string, message: string) => {
+  const { runtime } = runtimeWith()
+  const answer = runtime.execute.bind(runtime)
+  return {
+    ...runtime,
+    execute: async (command: DevCommand) =>
+      command.operation === 'dev.session.launchHarness'
+        ? ({
+            schemaVersion: 1,
+            operation: command.operation,
+            requestId: command.requestId,
+            ok: false,
+            error: { code, retryable: false, message },
+          } as unknown as DevReply)
+        : answer(command),
+  } as unknown as DevRuntimeService
+}
+
+// Mac check R10 (Nov 28): a replaced folder refused the harness, then a shell opened in it anyway.
+// A folder refusal is marked, so the view says why and opens nothing in its place.
+test('a refused folder is marked, and any other refusal is not', async () => {
+  expect(
+    await launch(refusing('unauthorized_root', 'Project folder was replaced: /work/app'))
+  ).toEqual({ ok: false, message: 'Project folder was replaced: /work/app', folderRefused: true })
+  expect(await launch(refusing('not_found', 'Project folder is missing: /work/app'))).toEqual({
+    ok: false,
+    message: 'Project folder is missing: /work/app',
+    folderRefused: true,
+  })
+  expect(await launch(refusing('not_found', 'harness installation not found'))).toEqual({
+    ok: false,
+    message: 'harness installation not found',
+  })
+})

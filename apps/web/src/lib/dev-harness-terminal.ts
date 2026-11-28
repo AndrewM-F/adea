@@ -66,6 +66,16 @@ function refusal(reply: DevReply, fallback: string): string {
   return !reply.ok && reply.error.message ? reply.error.message : fallback
 }
 
+/** The session's folder itself was refused (replaced, access removed, or missing on disk): no
+ *  terminal may open in it, so a shell is not offered in the harness's place. */
+function folderRefusal(reply: DevReply): boolean {
+  if (reply.ok) return false
+  if (reply.error.code === 'unauthorized_root') return true
+  return (
+    reply.error.code === 'not_found' && reply.error.message.startsWith('Project folder is missing')
+  )
+}
+
 type PrepareInput = Readonly<{
   client: Pick<AgentHqApiClient, 'getWorkspace'>
   runtime: DevRuntimeService
@@ -173,8 +183,12 @@ export async function launchDefaultHarnessTerminal(
       idempotencyKey: crypto.randomUUID(),
     })
   )
-  if (!launched.ok)
-    return { ok: false, message: refusal(launched, `${choice.installation.name} did not start`) }
+  if (!launched.ok) {
+    const message = refusal(launched, `${choice.installation.name} did not start`)
+    return folderRefusal(launched)
+      ? { ok: false, message, folderRefused: true }
+      : { ok: false, message }
+  }
   const terminalId = (launched.value as { terminalId?: unknown }).terminalId
   return typeof terminalId === 'string' && terminalId !== ''
     ? { ok: true, terminalId }
