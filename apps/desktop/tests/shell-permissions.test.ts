@@ -17,11 +17,16 @@ import {
   type HostCommandRunner,
 } from '../shell/src/desktop-permissions'
 import { createCommandSurface } from '../shell/src/commands'
+import { CFunction, FFIType, JSCallback, read, type Pointer } from 'bun:ffi'
 import {
+  compileNotificationSettingsHelper,
   createNativeMacPermissions,
   microphoneAuthorizationFrom,
+  notificationAnswerFrom,
+  notificationAuthorizationFrom,
   type MicrophoneAuthorization,
   type NativeMacPermissions,
+  type NotificationAuthorization,
 } from '../shell/src/mac-permissions-native'
 import {
   macPermissionIds,
@@ -442,6 +447,7 @@ function fakeNative(patch: Partial<NativeMacPermissions> = {}): NativeMacPermiss
       calls.push('requestMicrophone')
       return true
     },
+    notificationStatus: async () => undefined,
     ...patch,
   }
 }
@@ -561,6 +567,112 @@ describe('in-process permission answers (the Adea process asks for itself)', () 
     await unloaded.openSettings('screen_recording')
     expect(fallback.argvCalls[0]).toEqual(SCREEN_RECORDING_REQUEST_ARGV)
   })
+
+  test('the notifications row reads UNUserNotificationCenter for this app', async () => {
+    const cases: [NotificationAuthorization, MacPermissionReport['state']][] = [
+      ['authorized', 'granted'],
+      // Quiet delivery to Notification Center still lets notifications through.
+      ['provisional', 'granted'],
+      ['ephemeral', 'granted'],
+      ['denied', 'denied'],
+      ['not_determined', 'not_determined'],
+    ]
+    for (const [status, state] of cases) {
+      const service = createMacPermissionService({
+        run: scriptedRunner([]).run,
+        platform: 'darwin',
+        native: fakeNative({ notificationStatus: async () => status }),
+      })
+      const report = await service.probe('notifications')
+      expect(report.state).toBe(state)
+      expect(report.unavailableReason).toBeUndefined()
+    }
+  })
+
+  test('a notification status that cannot be read keeps the typed unavailable row', async () => {
+    const runner = scriptedRunner([])
+    const service = createMacPermissionService({
+      run: runner.run,
+      platform: 'darwin',
+      native: fakeNative({ notificationStatus: async () => undefined }),
+    })
+    const report = await service.probe('notifications')
+    expect(report).toMatchObject({
+      state: 'unavailable',
+      unavailableReason: 'capability_unavailable',
+    })
+    expect(runner.argvCalls).toEqual([])
+  })
+
+  test('maps UNAuthorizationStatus values and the settings handler answer', () => {
+    expect([0, 1, 2, 3, 4].map((value) => notificationAuthorizationFrom(value))).toEqual([
+      'not_determined',
+      'denied',
+      'authorized',
+      'provisional',
+      'ephemeral',
+    ])
+    expect(notificationAuthorizationFrom(9)).toBeUndefined()
+    expect(notificationAuthorizationFrom(2n)).toBe('authorized')
+    // 0 is still waiting, -1 is an answer with no settings, n + 1 is status n.
+    expect(notificationAnswerFrom(0)).toBeNull()
+    expect(notificationAnswerFrom(0n)).toBeNull()
+    expect(notificationAnswerFrom(-1)).toBeUndefined()
+    expect(notificationAnswerFrom(2)).toBe('denied')
+    expect(notificationAnswerFrom(3n)).toBe('authorized')
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'the compiled settings handler reads authorizationStatus on the calling thread',
+    () => {
+      const library = compileNotificationSettingsHelper()
+      try {
+        const helper = library.symbols
+        const statusSelector = 0x5e1ec7
+        const settingsObject = 0x5e771
+        const sent: [number, number][] = []
+        // Stands in for objc_msgSend: [settings authorizationStatus] answers denied.
+        const send = new JSCallback(
+          (receiver: number, selector: number) => {
+            sent.push([Number(receiver), Number(selector)])
+            return 1
+          },
+          { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i64 }
+        )
+        const globalBlockClass = 0xb10c
+        const block = helper.adea_settings_block(
+          globalBlockClass as unknown as Pointer,
+          send.ptr,
+          statusSelector as unknown as Pointer
+        )
+        expect(block).not.toBeNull()
+        // A global block: the class, the global flag, then invoke and a 32-byte descriptor.
+        expect(read.ptr(block!, 0)).toBe(globalBlockClass)
+        expect(read.i32(block!, 8)).toBe(1 << 28)
+        const descriptor = read.ptr(block!, 24) as Pointer
+        expect(read.u64(descriptor, 8)).toBe(32n)
+        const invoke = new CFunction({
+          ptr: read.ptr(block!, 16) as Pointer,
+          args: [FFIType.ptr, FFIType.ptr],
+          returns: FFIType.void,
+        })
+
+        helper.adea_settings_reset()
+        expect(notificationAnswerFrom(helper.adea_settings_answer())).toBeNull()
+        invoke(block, settingsObject as unknown as Pointer)
+        expect(sent).toEqual([[settingsObject, statusSelector]])
+        expect(notificationAnswerFrom(helper.adea_settings_answer())).toBe('denied')
+
+        helper.adea_settings_reset()
+        invoke(block, null)
+        expect(notificationAnswerFrom(helper.adea_settings_answer())).toBeUndefined()
+        expect(sent).toHaveLength(1)
+        send.close()
+      } finally {
+        library.close()
+      }
+    }
+  )
 
   test('maps AVAuthorizationStatus values by name and refuses unknown ones', () => {
     expect([0, 1, 2, 3].map((value) => microphoneAuthorizationFrom(value))).toEqual([

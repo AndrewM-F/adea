@@ -36,7 +36,7 @@ function harness(
 ) {
   const lanes = createBrowserLaneRegistry()
   const diagnosticsMap = new Map()
-  const { providers, diagnosticsFor, setEngine } = createBrowserProviders({
+  const { providers, diagnosticsFor, setEngine, restoreNavigation } = createBrowserProviders({
     lanes,
     diagnostics: diagnosticsMap,
     ...(overrides.cookieSourceHomeDir
@@ -66,7 +66,7 @@ function harness(
       },
     },
   })
-  return { lanes, providers, diagnosticsMap, diagnosticsFor, setEngine }
+  return { lanes, providers, diagnosticsMap, diagnosticsFor, setEngine, restoreNavigation }
 }
 
 /** Minimal engine seam: `dev.browser.annotate` only reaches `screenshot`. */
@@ -127,6 +127,44 @@ describe('browser providers', () => {
     )) as { items: unknown[] }
     expect(foreign.items).toEqual([])
     void lanes
+  })
+
+  test('a lane resting after idleness opens its page again only through the navigation gate', async () => {
+    const navigated: string[] = []
+    const { lanes, restoreNavigation } = harness({
+      engine: {
+        navigate: async (_lane: unknown, url: string) => {
+          navigated.push(url)
+          return { targetId: 'target-1', finalUrl: url }
+        },
+      },
+    })
+    const created = lanes.create({ scope, runtimeSessionId: sessionId, kind: 'task_owned' })
+    lanes.navigate(created.id)
+    lanes.markReady(created.id)
+    expect(lanes.markResting(created.id).state).toBe('suspended')
+    // The page it showed is admitted afresh: one that policy refuses now never reaches Chrome.
+    await expect(restoreNavigation(created.id, 'http://127.0.0.1:9999/')).rejects.toMatchObject({
+      code: 'ssrf_blocked',
+    })
+    expect(navigated).toEqual([])
+    await restoreNavigation(created.id, 'https://example.test/docs')
+    expect(navigated).toEqual(['https://example.test/docs'])
+    expect(lanes.get(created.id)).toMatchObject({ state: 'ready', generation: created.generation })
+  })
+
+  test('a takeover lane stays suspended when it wakes from its idle rest', () => {
+    const { lanes } = harness()
+    const created = lanes.create({ scope, runtimeSessionId: sessionId, kind: 'task_owned' })
+    lanes.navigate(created.id)
+    lanes.markReady(created.id)
+    const taken = lanes.takeover(created.id, created.generation)
+    expect(lanes.markResting(created.id)).toMatchObject({ state: 'suspended' })
+    expect(lanes.markAwake(created.id)).toMatchObject({
+      state: 'suspended',
+      automationOwner: 'human_takeover',
+      generation: taken.generation,
+    })
   })
 
   test('navigation runs the SSRF policy and records refusals as policy diagnostics', async () => {

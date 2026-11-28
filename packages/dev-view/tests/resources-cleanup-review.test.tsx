@@ -9,6 +9,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { CleanupReview } = await import('../src/resources/resources-cleanup')
+const model = await import('../src/resources/resources-view-model')
 type Candidate = import('../src/resources/resources-view-model').CleanupCandidate
 
 afterAll(async () => {
@@ -54,7 +55,7 @@ describe('Clean-up review', () => {
           run={run}
           mode="ask"
           onBack={() => undefined}
-          onStopForeign={() => undefined}
+          onStop={() => undefined}
           onFinished={() => undefined}
           onOpenSettings={() => undefined}
         />
@@ -66,6 +67,80 @@ describe('Clean-up review', () => {
     expect(container.textContent).toContain('worktree-24')
     expect(container.textContent).toContain('Clean up 25 items')
     expect(mostInFlight).toBeLessThanOrEqual(20)
+    dispose()
+  })
+
+  test('marks exactly the rows the banner counted, once each', async () => {
+    const big = String(3 * 1024 ** 3)
+    const foreign = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      observationGeneration: 1,
+      pid: 9000,
+      startIdentity: 'start',
+      executableIdentity: '/bin/node',
+      label: id,
+      attribution: { kind: 'unknown' },
+      listeningPorts: [],
+      childCount: 0,
+      residentBytes: big,
+      residentHistory: [big],
+      protection: 'none',
+      stoppable: true,
+      observedAt: new Date(0).toISOString(),
+      ...extra,
+    })
+    const groups = model.serverGroups({
+      snapshot: {
+        processes: [],
+        ports: [],
+        metrics: [],
+        retainedData: [],
+        observedAt: new Date(0).toISOString(),
+        foreign: [
+          foreign('f-big'),
+          foreign('f-port', { residentBytes: '1', residentHistory: ['1'], listeningPorts: [3000] }),
+          foreign('f-system', { protection: 'system', stoppable: false }),
+        ],
+      } as never,
+      worktrees: [],
+      alerts: model.FALLBACK_PREFERENCES.alerts,
+    })
+    const candidates = model.cleanupCandidates({
+      groups,
+      worktrees: [],
+      storage: [],
+      preferences: model.FALLBACK_PREFERENCES,
+    })
+    const banner = model.attentionSummary(candidates, groups)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <CleanupReview
+          candidates={candidates}
+          flagged={model.reviewFlags(groups)}
+          run={(async () => undefined) as never}
+          mode="ask"
+          onBack={() => undefined}
+          onStop={() => undefined}
+          onFinished={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      ),
+      container
+    )
+    await settle()
+    const marked = [...container.querySelectorAll('[data-flagged]')].map((row) =>
+      row.getAttribute('data-flagged')
+    )
+    expect(marked).toEqual(banner.leaking.map((row) => row.id))
+    expect(marked).toEqual(['f-big'])
+    expect(container.querySelector('[data-flagged]')?.textContent).toContain(
+      'Over your memory limit'
+    )
+    // Listed once: the flagged row is not repeated in the foreign section.
+    expect(container.textContent?.match(/f-big/g)).toHaveLength(1)
+    expect(container.textContent).toContain('f-port')
     dispose()
   })
 })

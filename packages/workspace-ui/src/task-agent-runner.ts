@@ -13,8 +13,8 @@ import { createClientRequestId } from './request-id'
 /**
  * The board and Octy, in step (#kanban-agents): a queued task the lead may take is picked up by this
  * machine's lead (Pi host), moved to In progress, run as a lead turn in its own conversation, and
- * moved to In review when the lead finishes. One task runs at a time per workspace, in priority
- * order. Everything goes through the routes the board and the Agent view already use, so it works
+ * moved to In review when the lead finishes (or straight to Done, when the person turned review
+ * off). One task runs at a time per workspace, in priority order. Everything goes through the routes the board and the Agent view already use, so it works
  * the same with no account (the machine's own store) and signed in (Adea, relayed to the machine).
  *
  * Queueing a task is the person's go-ahead for the lead to start it: the runner starts the turn
@@ -142,6 +142,11 @@ export function createTaskAgentRunner(options: {
   workspaceId: () => string | undefined
   tasks: () => readonly TaskSummary[] | undefined
   lead: () => AgentSummary | undefined
+  /**
+   * Whether a finished run waits in In review for the person (the default) or goes straight to
+   * Done.
+   */
+  review?: () => boolean
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
   sleep?: (ms: number) => Promise<void>
@@ -229,7 +234,10 @@ export function createTaskAgentRunner(options: {
       task.lifecycleState === 'in_progress' &&
       task.agentId === lead?.id
     ) {
-      await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
+      if (options.review?.() ?? true)
+        await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
+      else
+        await options.client.completeTask(workspaceId, task.id, command('complete', task.version))
       if (!live(epoch)) return
       note(run.taskId, undefined)
     } else if (turn.state !== 'completed')

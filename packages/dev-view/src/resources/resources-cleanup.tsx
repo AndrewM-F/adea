@@ -6,10 +6,12 @@
  * it runs. Worktree plans are fetched when the review opens so every blocker
  * the host reports is shown. Processes Adea did not start are listed
  * unchecked and each one opens its own confirmation; nothing here can stop
- * them in bulk.
+ * them in bulk. The rows the banner flagged (leaking or over the memory
+ * limit) come first, each marked with why, so Review shows exactly what the
+ * banner counted.
  */
 import type { DevError, MutationPlan, Worktree } from '@adea-ai/types/dev-runtime'
-import { ChevronLeft, Lock, Square } from '@lucide/solid'
+import { ChevronLeft, Lock, Square, TriangleAlert } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -19,7 +21,12 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
 import { commandError } from './resources-stop-dialog'
-import { formatSize, type CleanupCandidate, type ServerRow } from './resources-view-model'
+import {
+  formatSize,
+  type CleanupCandidate,
+  type ReviewFlag,
+  type ServerRow,
+} from './resources-view-model'
 
 export type CleanupRunner = <T>(
   operation:
@@ -57,10 +64,13 @@ async function planWorktree(run: CleanupRunner, worktree: Worktree): Promise<Mut
 
 export function CleanupReview(props: {
   candidates: readonly CleanupCandidate[]
+  /** The rows the banner counted; each is marked here with its reason. */
+  flagged?: readonly ReviewFlag[]
   run: CleanupRunner
   mode: 'off' | 'ask' | 'automatic'
   onBack(): void
-  onStopForeign(row: ServerRow): void
+  /** Opens the stop confirmation for one row. */
+  onStop(row: ServerRow): void
   onFinished(message: string): void
   onOpenSettings(): void
 }) {
@@ -120,8 +130,16 @@ export function CleanupReview(props: {
     }
   )
 
+  const flagged = () => props.flagged ?? []
+  const flaggedIds = createMemo(() => new Set(flagged().map((flag) => flag.row.id)))
+  // A flagged row is listed once, in its marked section, not again below.
+  const listed = createMemo(() =>
+    props.candidates.filter(
+      (candidate) => candidate.kind === 'worktree' || !flaggedIds().has(candidate.id)
+    )
+  )
   const actionable = createMemo(() =>
-    props.candidates.filter((candidate) => {
+    listed().filter((candidate) => {
       if (candidate.kind === 'foreign') return false
       if (candidate.kind === 'worktree') return checks().get(candidate.id)?.state === 'ready'
       return true
@@ -136,7 +154,7 @@ export function CleanupReview(props: {
       }
     )
   )
-  const foreign = () => props.candidates.filter((candidate) => candidate.kind === 'foreign')
+  const foreign = () => listed().filter((candidate) => candidate.kind === 'foreign')
   const chosen = () => actionable().filter((candidate) => selected().has(candidate.id))
   const freedDisk = () =>
     chosen().reduce(
@@ -225,9 +243,52 @@ export function CleanupReview(props: {
       </div>
 
       <Show
-        when={actionable().length > 0 || foreign().length > 0 || blocked().length > 0}
+        when={
+          flagged().length > 0 ||
+          actionable().length > 0 ||
+          foreign().length > 0 ||
+          blocked().length > 0
+        }
         fallback={<p class="dev-resources__note">Nothing needs cleaning up right now.</p>}
       >
+        <Show when={flagged().length > 0}>
+          <section class="dev-resources__group" aria-label="Needs a look">
+            <div class="dev-resources__group-header">
+              <Text as="h3" variant="overline">
+                Needs a look
+              </Text>
+            </div>
+            <ul class="dev-resources__list">
+              <For each={flagged()}>
+                {(flag) => (
+                  <li class="dev-resources__flagged-row" data-flagged={flag.row.id}>
+                    <TriangleAlert
+                      class="dev-resources__icon dev-resources__icon--warning"
+                      aria-hidden="true"
+                    />
+                    <span class="dev-resources__flagged-title" title={flag.row.title}>
+                      {flag.row.title}
+                    </span>
+                    <span class="dev-resources__flagged-reason" title={flag.reason}>
+                      {flag.reason}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={running()}
+                      onClick={() => props.onStop(flag.row)}
+                    >
+                      <Square aria-hidden="true" />
+                      Stop…
+                    </Button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        </Show>
+
         <Show when={actionable().length > 0}>
           <ul class="dev-resources__list">
             <For each={actionable()}>
@@ -295,7 +356,7 @@ export function CleanupReview(props: {
                           variant="outline"
                           size="sm"
                           disabled={running()}
-                          onClick={() => props.onStopForeign(item().row)}
+                          onClick={() => props.onStop(item().row)}
                         >
                           <Square aria-hidden="true" />
                           Stop…

@@ -39,6 +39,12 @@ import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { saveRendererStorageSnapshot } from './renderer-storage-carryover'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
+import {
+  createNotificationPermission,
+  type NotificationPermission,
+} from './notifications/notification-permission'
+import type { NativeNotificationApi } from './notifications/harness-run-notifications'
+import { readNotificationPreferences } from './notifications/notification-preferences'
 import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -338,6 +344,17 @@ export function createCommandSurface(
   dataDir: string,
   options?: {
     macPermissions?: MacPermissionService
+    /**
+     * Settings › Notifications (`notifications_status`, `notifications_open_settings`,
+     * `notifications_send_test`, notification-permission.ts). Defaults to one over
+     * `macPermissions` and `notificationApi`.
+     */
+    notificationPermission?: NotificationPermission
+    /**
+     * The native notification API Send test posts through (Electrobun's `Utils`). Absent, a test
+     * reports that it could not be sent.
+     */
+    notificationApi?: NativeNotificationApi
     onChatPresentation?: (focusedSessionId: string | undefined) => void
     /** The workspace memory store; production shares one instance with the
      *  Dev Runtime launch path. Defaults to a store over this data dir. */
@@ -524,6 +541,13 @@ export function createCommandSurface(
   // measures the real host through fixed-argv commands (see
   // desktop-permissions.ts).
   const macPermissions = options?.macPermissions ?? createMacPermissionService({})
+  const notificationPermission =
+    options?.notificationPermission ??
+    createNotificationPermission({
+      macPermissions,
+      ...(options?.notificationApi ? { api: options.notificationApi } : {}),
+      sound: () => readNotificationPreferences(dataDir).sound,
+    })
 
   const keyFile = join(stateDir, 'device.key')
   function deviceKey(): Buffer {
@@ -1146,6 +1170,11 @@ export function createCommandSurface(
       macPermissions.openSettings(String(args?.permissionId ?? '')),
     // The macOS prompt for one permission, asked from the shell process so it is ADEA's request.
     desktop_permissions_request: (args) => macPermissions.request(String(args?.permissionId ?? '')),
+    // Settings › Notifications: whether the OS lets ADEA's notifications through, its fixed
+    // notifications pane, and one fixed test notification on the normal path.
+    notifications_status: () => notificationPermission.status(),
+    notifications_open_settings: () => notificationPermission.openSettings(),
+    notifications_send_test: () => notificationPermission.sendTest(),
     desktop_permissions_relaunch: () => {
       if (!options?.relaunchApp) throw new Error('relaunch_unavailable')
       // Answer first: the quit that follows ends this command channel.

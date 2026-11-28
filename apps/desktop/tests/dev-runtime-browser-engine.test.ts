@@ -525,6 +525,72 @@ describe('live Bun WebView/CDP browser engine', () => {
     engine.close(browserLane)
   })
 
+  test('a stream that attaches while another call is still preparing the view waits for it', async () => {
+    // Measured on macOS: the pane's fit or first read provisions the view, and the screencast
+    // stream attaches while the view is still being prepared. Started before the page session
+    // exists, the screencast failed, the stream closed before its first frame, and the pane said
+    // the page view was not available until Dev view was reopened.
+    let releasePrepare!: () => void
+    const prepare = new Promise<void>((resolve) => {
+      releasePrepare = resolve
+    })
+    class PreparingWebView extends FakeWebView {
+      private pageEnabled = false
+      override async navigate(url: string): Promise<void> {
+        if (url === 'about:blank') await prepare
+        return super.navigate(url)
+      }
+      override async cdp<T = unknown>(
+        method: string,
+        params?: Record<string, unknown>
+      ): Promise<T> {
+        if (method === 'Page.enable') this.pageEnabled = true
+        if (method === 'Page.startScreencast' && !this.pageEnabled)
+          throw new Error("'Page.startScreencast' wasn't found")
+        return super.cdp<T>(method, params)
+      }
+    }
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: (options) => {
+        const view = new PreparingWebView(options)
+        views.push(view)
+        return view
+      },
+    })
+    const browserLane = lane()
+    const shot = engine.screenshot(browserLane, { format: 'png' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(views).toHaveLength(1)
+
+    const frames: DevStreamFrame[] = []
+    const closes: string[] = []
+    const session = {
+      grant: {
+        direction: 'read' as const,
+        maxFrameBytes: 8 * 1024 * 1024,
+        resource: { id: browserLane.id, generation: browserLane.generation },
+      },
+      send: (frame: DevStreamFrame) => frames.push(frame),
+      close: (code: string) => closes.push(code),
+      onFrame: undefined as ((frame: DevStreamFrame) => void) | undefined,
+      onClose: undefined as (() => void) | undefined,
+    }
+    engine.attachStream(session)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releasePrepare()
+    await shot
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(closes).toEqual([])
+    views[0]?.screencast([4, 5, 6])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(frames.find((frame) => frame.type === 'video')).toMatchObject({
+      type: 'video',
+      keyframe: true,
+    })
+    engine.close(browserLane)
+  })
+
   test('does not attach a stream after its socket closes during first-view provisioning', async () => {
     const views: FakeWebView[] = []
     let releasePrepare!: () => void
@@ -792,6 +858,42 @@ describe('browser engine rendering and input', () => {
       maxWidth: 1800,
       maxHeight: 1200,
     })
+  })
+
+  test('the screencast stops when the last pane detaches and starts again for the next', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    const calls = (method: string) =>
+      views[0]?.cdpCalls.filter((call) => call.method === method).length ?? 0
+    const first = streamSession(browserLane, 'read', [])
+    const second = streamSession(browserLane, 'read', [])
+    engine.attachStream(first)
+    engine.attachStream(second)
+    await tick()
+    expect(calls('Page.startScreencast')).toBe(1)
+    first.onClose?.()
+    await tick()
+    // Another pane still watches.
+    expect(calls('Page.stopScreencast')).toBe(0)
+    second.onClose?.()
+    await tick()
+    expect(calls('Page.stopScreencast')).toBe(1)
+    // A resize with nobody watching does not start it again.
+    await engine.applyViewport?.(browserLane, {
+      width: 900,
+      height: 600,
+      deviceScaleFactor: 2,
+      mobile: false,
+    })
+    expect(calls('Page.startScreencast')).toBe(1)
+    engine.attachStream(streamSession(browserLane, 'read', []))
+    await tick()
+    expect(calls('Page.startScreencast')).toBe(2)
+    expect(
+      views[0]?.cdpCalls.findLast((call) => call.method === 'Page.startScreencast')
+    ).toMatchObject({ params: { maxWidth: 1800, maxHeight: 1200 } })
   })
 
   test('screencast bounds are device pixels within the 4096 limit', () => {
@@ -1527,7 +1629,10 @@ describe('the lane fast path', () => {
     await tick()
     const installs = () =>
       read.flatMap((frame) => (frame.type === 'data' ? [decodeCbor(frame.bytes).value] : []))
-    expect(installs()).toEqual([{ kind: 'install', phase: 'downloading', percent: 25 }])
+    expect(installs()).toEqual([
+      { kind: 'opening' },
+      { kind: 'install', phase: 'downloading', percent: 25 },
+    ])
     finish?.()
     await tick()
     await tick()
@@ -1665,5 +1770,203 @@ describe('the lane profile root', () => {
       if (saved === undefined) delete process.env.ADEA_DATA_DIR
       else process.env.ADEA_DATA_DIR = saved
     }
+  })
+})
+
+describe('idle lanes', () => {
+  class ClosableWebView extends FakeWebView {
+    closed = false
+    override close(): void {
+      this.closed = true
+    }
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const IDLE = 10 * 60_000
+
+  function idleHarness() {
+    const registry = createBrowserLaneRegistry()
+    const views: ClosableWebView[] = []
+    let clock = 1_000
+    const timers: { run: () => void; ms: number; stopped: boolean }[] = []
+    const restored: { laneId: string; url: string }[] = []
+    const events: string[] = []
+    const engine: ReturnType<typeof createBunWebViewLaneEngine> = createBunWebViewLaneEngine({
+      webViewFactory: (options) => {
+        const view = new ClosableWebView(options)
+        views.push(view)
+        return view
+      },
+      now: () => clock,
+      laneLookup: (id) => {
+        try {
+          return registry.get(id)
+        } catch {
+          return undefined
+        }
+      },
+      idleTimer: (run, ms) => {
+        const timer = { run, ms, stopped: false }
+        timers.push(timer)
+        return () => {
+          timer.stopped = true
+        }
+      },
+      onIdleSuspend: (laneId) => {
+        events.push(`suspend:${laneId}`)
+        registry.markResting(laneId)
+      },
+      onIdleResume: (laneId) => {
+        events.push(`resume:${laneId}`)
+        registry.markAwake(laneId)
+      },
+      // The provider's gate in production; here the engine's own navigation with an admission.
+      restoreNavigation: async (browserLane, url) => {
+        restored.push({ laneId: browserLane.id, url })
+        await engine.navigate(browserLane, url, { admitHop: admission })
+      },
+    })
+    // Each lane in its own session, so each has its own profile.
+    let sessions = 0
+    const create = () =>
+      registry.create({ scope, runtimeSessionId: `idle-session-${++sessions}`, kind: 'task_owned' })
+    const open = async (url: string) => {
+      const browserLane = create()
+      registry.navigate(browserLane.id)
+      await engine.navigate(browserLane, url, { admitHop: admission })
+      registry.markReady(browserLane.id)
+      return registry.get(browserLane.id)
+    }
+    /** The idle checks still running. */
+    const running = () => timers.filter((timer) => !timer.stopped)
+    const check = () => {
+      for (const timer of running()) timer.run()
+    }
+    const advance = (ms: number) => {
+      clock += ms
+    }
+    const stream = (browserLane: BrowserLaneRecord) => {
+      const frames: DevStreamFrame[] = []
+      const session = {
+        grant: {
+          direction: 'read' as const,
+          maxFrameBytes: 8 * 1024 * 1024,
+          resource: { id: browserLane.id, generation: browserLane.generation },
+        },
+        send: (frame: DevStreamFrame) => frames.push(frame),
+        close: () => {},
+        onFrame: undefined as ((frame: DevStreamFrame) => void) | undefined,
+        onClose: undefined as (() => void) | undefined,
+      }
+      const controls = () =>
+        frames.flatMap((frame) => (frame.type === 'data' ? [decodeCbor(frame.bytes).value] : []))
+      return { session, frames, controls }
+    }
+    return { registry, engine, views, restored, events, open, running, check, advance, stream }
+  }
+
+  test("closes an unwatched browserLane's Chrome after ten idle minutes and keeps the browserLane suspended", async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/docs')
+    expect(h.running()).toHaveLength(1)
+    expect(h.running()[0]!.ms).toBeLessThanOrEqual(60_000)
+
+    h.advance(IDLE - 1)
+    h.check()
+    expect(h.views[0]!.closed).toBe(false)
+    h.advance(1)
+    h.check()
+    expect(h.views[0]!.closed).toBe(true)
+    expect(h.registry.get(browserLane.id)).toMatchObject({
+      state: 'suspended',
+      generation: browserLane.generation,
+      automationOwner: 'agent',
+    })
+    // The resting browserLane still names the page it showed.
+    expect(h.engine.targets(browserLane)[0]?.url).toBe('https://example.test/docs')
+    // The last Chrome is gone, and so is the idle check.
+    expect(h.running()).toHaveLength(0)
+  })
+
+  test('the next attach starts Chrome again and opens the page it showed, saying so meanwhile', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/docs')
+    h.advance(IDLE)
+    h.check()
+    expect(h.views[0]!.closed).toBe(true)
+
+    const watcher = h.stream(h.registry.get(browserLane.id))
+    h.engine.attachStream(watcher.session)
+    expect(watcher.controls()).toEqual([{ kind: 'opening' }])
+    await tick()
+    await tick()
+    await tick()
+    expect(h.views).toHaveLength(2)
+    expect(h.restored).toEqual([{ laneId: browserLane.id, url: 'https://example.test/docs' }])
+    expect(h.views[1]!.url).toBe('https://example.test/docs')
+    expect(h.events).toEqual([`suspend:${browserLane.id}`, `resume:${browserLane.id}`])
+    expect(h.registry.get(browserLane.id).state).toBe('ready')
+    expect(watcher.controls()).toContainEqual({ kind: 'opened' })
+    h.views[1]!.screencast([7, 8, 9])
+    await tick()
+    expect(watcher.frames.some((frame) => frame.type === 'video')).toBe(true)
+    // Chrome runs again, so the idle check does too.
+    expect(h.running()).toHaveLength(1)
+  })
+
+  test('a watched browserLane is never idle; its clock starts when the last pane leaves', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/')
+    const watcher = h.stream(browserLane)
+    h.engine.attachStream(watcher.session)
+    await tick()
+    h.advance(IDLE * 3)
+    h.check()
+    expect(h.views[0]!.closed).toBe(false)
+    watcher.session.onClose?.()
+    h.advance(IDLE - 1)
+    h.check()
+    expect(h.views[0]!.closed).toBe(false)
+    h.advance(1)
+    h.check()
+    expect(h.views[0]!.closed).toBe(true)
+  })
+
+  test('an engine call keeps a browserLane awake', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/')
+    h.advance(IDLE - 1)
+    await h.engine.screenshot(browserLane, { format: 'png' })
+    h.advance(IDLE - 1)
+    h.check()
+    expect(h.views[0]!.closed).toBe(false)
+  })
+
+  test('every Chrome exits once all lanes rest, and a navigation of its own wins over the old page', async () => {
+    const h = idleHarness()
+    const first = await h.open('https://one.test/')
+    const second = await h.open('https://two.test/')
+    h.advance(IDLE)
+    h.check()
+    expect(h.views.map((view) => view.closed)).toEqual([true, true])
+    expect(h.running()).toHaveLength(0)
+
+    h.registry.navigate(second.id)
+    await h.engine.navigate(h.registry.get(second.id), 'https://three.test/', {
+      admitHop: admission,
+    })
+    h.registry.markReady(second.id)
+    expect(h.restored).toEqual([])
+    expect(h.views[2]!.url).toBe('https://three.test/')
+    expect(h.registry.get(second.id).state).toBe('ready')
+    expect(h.registry.get(first.id).state).toBe('suspended')
+  })
+
+  test('closing a resting browserLane forgets it', async () => {
+    const h = idleHarness()
+    const browserLane = await h.open('https://example.test/')
+    h.advance(IDLE)
+    h.check()
+    h.engine.close(h.registry.close(browserLane.id, browserLane.generation))
+    expect(h.engine.targets(browserLane)[0]?.url).toBe('about:blank')
   })
 })

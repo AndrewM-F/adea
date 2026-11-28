@@ -10,6 +10,9 @@ import type {
   DeviceSyncStatus,
   LoginItemService,
   LoginItemStatus,
+  NotificationPermissionService,
+  NotificationPermissionStatus,
+  NotificationTestResult,
   SyncedBridge,
   SyncedBridgeContent,
 } from '@adea-ai/workspace-ui/platform'
@@ -44,6 +47,13 @@ export const desktopAppIconService: AppIconService = Object.freeze({
 export const desktopLoginItemService: LoginItemService = Object.freeze({
   status: () => invoke<LoginItemStatus>('login_item_status'),
   setEnabled: (enabled: boolean) => invoke<LoginItemStatus>('login_item_set', { enabled }),
+})
+
+/** Settings › Notifications: the OS permission, its pane and Send test, over `notifications_*`. */
+export const desktopNotificationPermissionService: NotificationPermissionService = Object.freeze({
+  status: () => invoke<NotificationPermissionStatus>('notifications_status'),
+  openSettings: () => invoke('notifications_open_settings'),
+  sendTest: () => invoke<NotificationTestResult>('notifications_send_test'),
 })
 
 /**

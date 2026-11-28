@@ -764,6 +764,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   voice: shellVoice,
   // Permissions › Screen Recording › Relaunch: macOS applies a new capture grant on next launch.
   relaunchApp: createAppRelaunch({ quit: () => Utils.quit() }),
+  // Settings › Notifications › Send test posts the way every other notification does.
+  notificationApi: Utils,
   pickFolder,
   pickFiles,
   deviceSync: deviceSyncSettings,

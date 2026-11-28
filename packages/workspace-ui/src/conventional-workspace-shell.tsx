@@ -25,6 +25,7 @@ import { settingForResultId } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
+import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -128,12 +129,18 @@ export function ConventionalWorkspaceShell(props: {
   const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
   // On the desktop, this machine's lead takes the board's queued tasks (task-agent-runner.ts).
+  const taskRunnerEnabled = () =>
+    services()?.app?.platform === 'desktop' && Boolean(services()?.client)
+  // Review before Done is the runner's to apply, so the board offers it only beside the runner.
+  const taskReview = { required: taskReviewRequired, onChange: setTaskReviewRequired }
+  const boardReview = createMemo(() => (taskRunnerEnabled() ? taskReview : undefined))
   const taskRunner = createTaskAgentRunner({
     client: services()?.client ?? createApiClient(),
-    enabled: () => services()?.app?.platform === 'desktop' && Boolean(services()?.client),
+    enabled: taskRunnerEnabled,
     workspaceId: () => controller.workspaceId,
     tasks: () => controller.tasks,
     lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
+    review: taskReviewRequired,
     refresh: controller.refreshTasks,
   })
   const prefetchChannelMessages = usePrefetchChannelMessages(
@@ -542,6 +549,7 @@ export function ConventionalWorkspaceShell(props: {
       onStart={controller.taskActions.start}
       privateContent={services()?.privateContent}
       projects={controller.projects}
+      review={boardReview()}
       runNote={taskRunner.note}
       selectedTaskId={selectedTaskId()}
       tasks={controller.tasks}

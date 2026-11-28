@@ -30,7 +30,11 @@ import {
   type MacPermissionState,
   type MacPermissionUnavailableReason,
 } from '../../../../packages/types/src/desktop-permissions'
-import { createNativeMacPermissions, type NativeMacPermissions } from './mac-permissions-native'
+import {
+  createNativeMacPermissions,
+  type NativeMacPermissions,
+  type NotificationAuthorization,
+} from './mac-permissions-native'
 
 /** A fixed-argv host command runner. Production uses Bun.spawn; tests script it. */
 export type HostCommandRunner = (argv: readonly string[]) => Promise<HostCommandOutcome>
@@ -148,9 +152,9 @@ const SCREEN_RECORDING_REQUEST_ARGV = [
  *   `false` answer reports the fail-closed `denied` state and never claims
  *   to know whether a prompt was answered; the Settings pane is the repair
  *   path for a refusal and for a never-asked prompt alike.
- * Notifications have no probe in this lane and report typed unavailability.
- * The microphone is read in-process through AVFoundation (classifyMicrophone);
- * the entry below only answers when that cannot load. Screen Recording also
+ * Notifications are read in-process through UserNotifications
+ * (classifyNotifications), and the microphone through AVFoundation
+ * (classifyMicrophone); their entries below only answer when that cannot load. Screen Recording also
  * reads the in-process preflight, which is what says "relaunch to apply".
  */
 const PROBES: Readonly<Record<MacPermissionId, PermissionProbe>> = Object.freeze({
@@ -200,9 +204,11 @@ const PROBES: Readonly<Record<MacPermissionId, PermissionProbe>> = Object.freeze
     },
   },
   notifications: {
+    // Read in-process through UNUserNotificationCenter (mac-permissions-native.ts) when the shell
+    // can load it; this entry only answers when it cannot.
     noProbeReason:
       'the notification authorization is readable only through the app bundle’s own ' +
-      'UNUserNotificationCenter, which this lane does not host yet',
+      'UNUserNotificationCenter, which could not be read in this process',
     classify: (): ProbeResult => ({
       state: 'unavailable',
       unavailableReason: 'capability_unavailable',
@@ -261,6 +267,28 @@ function classifyMicrophone(native: NativeMacPermissions): ProbeResult | undefin
       return { state: 'denied', note: 'restricted' }
     case 'not_determined':
       return { state: 'not_determined', ...(noDevice ? { note: 'no_input_device' as const } : {}) }
+  }
+}
+
+/**
+ * The notifications row from UserNotifications' answer for THIS app, the center Electrobun's
+ * `Utils.showNotification` posts through. Provisional (quiet, to Notification Center only) and
+ * ephemeral (an App Clip's) both let notifications through, so both are granted.
+ */
+function classifyNotifications(
+  status: NotificationAuthorization | undefined
+): ProbeResult | undefined {
+  switch (status) {
+    case 'authorized':
+    case 'provisional':
+    case 'ephemeral':
+      return { state: 'granted' }
+    case 'denied':
+      return { state: 'denied' }
+    case 'not_determined':
+      return { state: 'not_determined' }
+    case undefined:
+      return undefined
   }
 }
 
@@ -383,6 +411,10 @@ export function createMacPermissionService(input: {
     if (id === 'microphone' && native) {
       const microphone = classifyMicrophone(native)
       if (microphone) return toReport(id, microphone, probedAt)
+    }
+    if (id === 'notifications' && native) {
+      const notifications = classifyNotifications(await native.notificationStatus())
+      if (notifications) return toReport(id, notifications, probedAt)
     }
     if (!probe.argv) {
       return {

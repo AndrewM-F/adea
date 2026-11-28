@@ -376,6 +376,17 @@ describe('Synced section', () => {
     await waitFor(() => text().includes('Device sync is off'), 'the off note')
     expect(text()).toContain('Turn on Device sync in Settings')
     expect(text()).not.toContain('Could not read the log')
+    // One compact row: the reason sits inline and truncates, with its full text in the tooltip,
+    // and Try again is part of the same row.
+    const note = document.querySelector<HTMLElement>('[data-synced-unavailable]')!
+    const row = note.querySelector<HTMLElement>(':scope > div')!
+    expect(note.children).toHaveLength(1)
+    expect(row.className).toContain('flex')
+    expect(row.className).toContain('items-center')
+    const detail = row.querySelector<HTMLElement>('[data-synced-reason]')!
+    expect(detail.className).toContain('truncate')
+    expect(detail.title).toBe('Turn on Device sync in Settings.')
+    expect(row.querySelector('button')?.textContent).toBe('Try again')
     reason = 'starting'
     button('Try again')!.click()
     await waitFor(() => text().includes('Device sync is starting'), 'the starting note')

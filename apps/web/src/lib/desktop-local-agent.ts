@@ -15,3 +15,15 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
     call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
   }
 }
+
+/**
+ * Whether this machine serves a workspace's routes (its conversations and its task board). Signed
+ * out, it always does. Signed in, it does for the Home that lives only on this machine (the cloud
+ * was unreachable and the desktop works on its own): Adea has no such workspace, so a write sent
+ * there could only be refused.
+ */
+export function localAgentServesWorkspace(
+  state: Readonly<{ signedIn: boolean; deviceLocal: boolean }>
+): boolean {
+  return !state.signedIn || state.deviceLocal
+}

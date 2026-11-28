@@ -159,6 +159,28 @@
   font-family: var(--font-code, var(--font-mono));
 }
 
+/* ADEA's memory by part: one line each, the process count muted beside the
+   name and the size at the end edge. */
+.dev-resources__adea-memory {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.dev-resources__memory-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  padding: 0.125rem 0;
+  white-space: nowrap;
+}
+
+.dev-resources__memory-label {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+}
+
 .dev-resources__swatch {
   display: inline-block;
   width: 0.5rem;
@@ -600,6 +622,37 @@
   gap: 0.75rem;
   padding: 0.375rem 0.5rem;
   border-radius: var(--radius-md);
+}
+
+/* A row the banner flagged: one line, the reason muted and truncated beside
+   the title (its full text in the tooltip), the action at the end. */
+.dev-resources__flagged-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+}
+
+.dev-resources__flagged-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-resources__flagged-reason {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dev-resources__blocked-row {

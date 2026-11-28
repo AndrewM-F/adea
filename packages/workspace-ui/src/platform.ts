@@ -464,6 +464,11 @@ export type WorkspacePlatformServices = Readonly<{
    */
   loginItem?: LoginItemService
   /**
+   * Desktop-only notification permission and Send test (Settings › Notifications); omitted on
+   * the web, whose notifications are the desktop app's.
+   */
+  notifications?: NotificationPermissionService
+  /**
    * Desktop-only choice of the code editor a worktree opens in; omitted on the web, which cannot
    * open a folder on the machine.
    */
@@ -683,6 +688,26 @@ export type LoginItemService = Readonly<{
   status(): Promise<LoginItemStatus>
   /** Resolves the status after the change; rejects when the shell cannot change it. */
   setEnabled(enabled: boolean): Promise<LoginItemStatus>
+}>
+
+/** Whether the OS lets the desktop app's notifications through; `unknown` shows no status. */
+export type NotificationPermissionState = 'granted' | 'denied' | 'not_determined' | 'unknown'
+
+export type NotificationPermissionStatus = Readonly<{
+  state: NotificationPermissionState
+  /** Whether the shell can open this platform's notifications pane. */
+  canOpenSettings: boolean
+}>
+
+export type NotificationTestResult =
+  | Readonly<{ sent: true }>
+  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' }>
+
+export type NotificationPermissionService = Readonly<{
+  status(): Promise<NotificationPermissionStatus>
+  openSettings(): Promise<unknown>
+  /** Sends one test notification the way the app sends every other one. */
+  sendTest(): Promise<NotificationTestResult>
 }>
 
 /** Asks the desktop shell to show an app icon colourway in the Dock. */

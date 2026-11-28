@@ -71,6 +71,51 @@ function inputOffset(fromSequence: string | undefined): bigint {
   }
 }
 
+/**
+ * How long the pane waits before each new try while the browser host is still starting: about
+ * fifteen seconds in all, then the view says it is not available (with a way to try again).
+ */
+export const VIEWPORT_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1000, 2000, 4000, 8000]
+
+/**
+ * Refusals another try cannot change: this device or this person cannot have the page view, or
+ * the lane is gone or has moved to a generation this view does not show.
+ */
+const DEFINITIVE_REFUSALS: ReadonlySet<string> = new Set([
+  'unsupported_capability',
+  'capability_denied',
+  'unauthorized',
+  'unauthenticated',
+  'permission_denied',
+  'not_found',
+  'stale_generation',
+])
+
+/** The typed failure an attach rejected with or a stream ended on, when it carries one. */
+function refusalOf(value: unknown): { code?: string; retryable?: boolean } | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as { error?: unknown; code?: unknown }
+  const error = record.error as { code?: unknown; retryable?: unknown } | undefined
+  if (error && typeof error === 'object')
+    return {
+      ...(typeof error.code === 'string' ? { code: error.code } : {}),
+      ...(typeof error.retryable === 'boolean' ? { retryable: error.retryable } : {}),
+    }
+  return typeof record.code === 'string' ? { code: record.code } : undefined
+}
+
+/**
+ * Whether a failure before the first frame is final. Anything else (a host still starting, a
+ * screencast that could not start yet, a dropped relay) is tried again within the bounded waits.
+ */
+function definitive(value: unknown): boolean {
+  const refusal = refusalOf(value)
+  if (!refusal?.code || refusal.retryable === true) return false
+  // The lane was closed: its stream ends normally.
+  if (refusal.code === 'normal') return true
+  return DEFINITIVE_REFUSALS.has(refusal.code)
+}
+
 export function connectBrowserViewportStream(options: {
   laneId: string
   generation: number
@@ -82,10 +127,19 @@ export function connectBrowserViewportStream(options: {
   /** The lane's control messages, in the order they came. */
   onControl?: (message: ViewportControl) => void
   schedule?: (run: () => void, ms: number) => unknown
+  /** The waits between tries while the host is starting; VIEWPORT_RETRY_DELAYS_MS by default. */
+  retryDelaysMs?: readonly number[]
 }): BrowserViewportStream {
   const schedule = options.schedule ?? ((run, ms) => setTimeout(run, ms))
+  const retryDelays = options.retryDelaysMs ?? VIEWPORT_RETRY_DELAYS_MS
   let state: ViewportState = 'connecting'
+  /** The view is done: disposed, disconnected, or finally unavailable. */
   let ended = false
+  /** Bumped by each try: a socket, frame or timer from an earlier try changes nothing. */
+  let tries = 0
+  let retries = 0
+  /** The host said its browser download failed: the pane's own Retry starts it again. */
+  let installFailed = false
   let read: DevStreamTransportSocket | undefined
   let write: DevStreamTransportSocket | undefined
   // The write grant sequences input by byte offset (the shell's inbound validator): the first
@@ -107,27 +161,58 @@ export function connectBrowserViewportStream(options: {
     socket?.close(1000, 'browser viewport closed')
   }
 
-  /** The screencast ended: the page on screen is stale, so it and its input go. */
+  const retireRead = () => {
+    const socket = read
+    read = undefined
+    if (socket?.open) socket.close(1000, 'browser viewport closed')
+  }
+
+  /** The view is over: the page on screen is stale, so it and its input go. */
   const lose = (next: 'disconnected' | 'unavailable') => {
     if (ended) return
     ended = true
     retireInput()
-    const socket = read
-    read = undefined
-    if (socket?.open) socket.close(1000, 'browser viewport closed')
+    retireRead()
     set(next)
   }
 
-  const draw = (frame: VideoFrame, grant: DevStreamGrant) => {
+  /**
+   * This try ended. After a frame the page is lost (Reconnect brings it back). Before one, the
+   * host may still be starting the browser: the view keeps opening and tries again after a
+   * growing wait, and says it is unavailable only on a final refusal or once the waits run out.
+   */
+  const lost = (attempt: number, reason?: unknown) => {
+    if (ended || attempt !== tries) return
+    if (state === 'live') {
+      lose('disconnected')
+      return
+    }
+    const delay = retryDelays[retries]
+    if (installFailed || definitive(reason) || delay === undefined) {
+      lose('unavailable')
+      return
+    }
+    retries += 1
+    tries += 1
+    retireInput()
+    retireRead()
+    if (state !== 'connecting') set('connecting')
+    const next = tries
+    schedule(() => {
+      if (!ended && next === tries) open(next)
+    }, delay)
+  }
+
+  const draw = (attempt: number, frame: VideoFrame, grant: DevStreamGrant) => {
     drawing = drawing.then(async () => {
-      if (ended) return
+      if (ended || attempt !== tries) return
       let shown = false
       try {
         shown = await options.draw(frame)
       } catch {
         // A frame that does not decode is skipped; the next keyframe repaints the page.
       }
-      if (ended) return
+      if (ended || attempt !== tries) return
       if (shown) set('live')
       // Credit back: the lane sends the next frame once this one is drawn.
       if (read?.open)
@@ -139,53 +224,66 @@ export function connectBrowserViewportStream(options: {
     })
   }
 
-  // Before any frame, a stream that cannot open is an unavailable view; after one, a lost page.
-  const lost = () => lose(state === 'live' ? 'disconnected' : 'unavailable')
-
-  void options
-    .attach('dev.browser.attach', { ...body, direction: 'read' })
-    .then((grant) => {
-      if (ended) return
-      read = options.streams.connect(grant, {
-        onFrame: (frame) => {
-          if (frame.type === 'video') draw(frame, grant)
-          else if (frame.type === 'data') {
-            const message = controlMessage(frame.bytes)
-            if (message) options.onControl?.(message)
-          } else if (frame.type === 'close' || frame.type === 'error') lost()
-        },
-        onClose: () => lost(),
+  function open(attempt: number): void {
+    void options
+      .attach('dev.browser.attach', { ...body, direction: 'read' })
+      .then((grant) => {
+        if (ended || attempt !== tries) return
+        // The host is starting the lane's browser (its first, or one closed while idle) until it
+        // says `opened`: meanwhile the view keeps opening the page instead of offering a blank one.
+        let hostOpening = false
+        // A lane with nothing loaded sends no frames: show the blank page, not a spinner.
+        const blankLater = () =>
+          schedule(() => {
+            if (!ended && attempt === tries && !hostOpening && state === 'connecting') set('blank')
+          }, BLANK_AFTER_MS)
+        read = options.streams.connect(grant, {
+          onFrame: (frame) => {
+            if (attempt !== tries) return
+            if (frame.type === 'video') draw(attempt, frame, grant)
+            else if (frame.type === 'data') {
+              const message = controlMessage(frame.bytes)
+              if (message?.kind === 'install' && message.phase === 'failed') installFailed = true
+              if (message?.kind === 'opening') hostOpening = true
+              else if (message?.kind === 'opened' && hostOpening) {
+                hostOpening = false
+                blankLater()
+              }
+              if (message) options.onControl?.(message)
+            } else if (frame.type === 'close' || frame.type === 'error') lost(attempt, frame)
+          },
+          onClose: () => lost(attempt),
+        })
+        blankLater()
       })
-      // A lane with nothing loaded sends no frames: show the blank page, not a spinner.
-      schedule(() => {
-        if (!ended && state === 'connecting') set('blank')
-      }, BLANK_AFTER_MS)
-    })
-    .catch(() => lose('unavailable'))
+      .catch((error: unknown) => lost(attempt, error))
 
-  void options
-    .attach('dev.browser.input', { ...body, direction: 'write' })
-    .then((grant) => {
-      if (ended) return
-      const socket = options.streams.connect(grant, {
-        onFrame: (frame) => {
-          if ((frame.type === 'close' || frame.type === 'error') && write === socket) {
-            // A refused input stream left the page silently unclickable; say why.
-            console.warn(`[dev-browser] page input stream ended: ${streamEndReason(frame)}`)
-            retireInput()
-          }
-        },
-        onClose: () => {
-          if (write === socket) retireInput()
-        },
+    void options
+      .attach('dev.browser.input', { ...body, direction: 'write' })
+      .then((grant) => {
+        if (ended || attempt !== tries) return
+        const socket = options.streams.connect(grant, {
+          onFrame: (frame) => {
+            if ((frame.type === 'close' || frame.type === 'error') && write === socket) {
+              // A refused input stream left the page silently unclickable; say why.
+              console.warn(`[dev-browser] page input stream ended: ${streamEndReason(frame)}`)
+              retireInput()
+            }
+          },
+          onClose: () => {
+            if (write === socket) retireInput()
+          },
+        })
+        write = socket
+        input = { generation: options.generation, offset: inputOffset(grant.fromSequence) }
       })
-      write = socket
-      input = { generation: options.generation, offset: inputOffset(grant.fromSequence) }
-    })
-    .catch((error: unknown) => {
-      // Without an input stream the page still shows; it just does not take clicks.
-      console.warn('[dev-browser] page input stream unavailable', error)
-    })
+      .catch((error: unknown) => {
+        // Without an input stream the page still shows; it just does not take clicks.
+        if (attempt === tries) console.warn('[dev-browser] page input stream unavailable', error)
+      })
+  }
+
+  open(tries)
 
   return {
     send(value) {

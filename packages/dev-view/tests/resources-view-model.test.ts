@@ -10,6 +10,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 
 import {
+  adeaMemory,
   attentionIssues,
   attentionSummary,
   barSegments,
@@ -22,6 +23,7 @@ import {
   leakText,
   memoryBreakdown,
   parseStartIdentity,
+  reviewFlags,
   serverGroups,
   sparklinePoints,
   startedLabel,
@@ -557,6 +559,69 @@ describe('attention issues', () => {
   })
 })
 
+// Owner report: "2 things need a look", then Review marked nothing. The banner
+// counted every leaking or over-limit row, protected ones included, while
+// Review listed only clean-up candidates, so a busy Adea server that was
+// neither idle nor orphaned (and any protected process) never showed.
+function flaggedGroups() {
+  const big = String(3 * GiB)
+  return serverGroups({
+    snapshot: snapshot({
+      processes: [process('p-busy', { pid: 4002 })],
+      metrics: [metric('p-busy', 0, 1 * GiB, 50), metric('p-busy', 60_000, 2 * GiB, 50)],
+      foreign: [
+        foreign('f-big', { residentBytes: big, residentHistory: [big] }),
+        foreign('f-system', {
+          residentBytes: big,
+          residentHistory: [big],
+          protection: 'system',
+          stoppable: false,
+        }),
+        foreign('f-listed', {
+          residentBytes: big,
+          residentHistory: [big],
+          protection: 'protected_list',
+          stoppable: false,
+        }),
+      ],
+    }),
+    worktrees: [],
+    alerts,
+  })
+}
+
+describe('banner and review agree', () => {
+  test('the banner count equals the rows Review marks, each with a reason', () => {
+    const groups = flaggedGroups()
+    for (const mode of ['ask', 'off'] as const) {
+      const preferences = {
+        ...FALLBACK_PREFERENCES,
+        cleanup: { ...FALLBACK_PREFERENCES.cleanup, mode },
+      }
+      const candidates =
+        mode === 'off' ? [] : cleanupCandidates({ groups, worktrees: [], storage: [], preferences })
+      const summary = attentionSummary(candidates, groups)
+      const flags = reviewFlags(groups)
+      expect(summary.count).toBe(0)
+      expect(flags.map((flag) => flag.row.id)).toEqual(summary.leaking.map((row) => row.id))
+      expect(flags.map((flag) => flag.row.id).toSorted()).toEqual(['f-big', 'p-busy'])
+      expect(flags.find((flag) => flag.row.id === 'p-busy')?.reason).toStartWith('Leaking · +')
+      expect(flags.find((flag) => flag.row.id === 'f-big')?.reason).toBe('Over your memory limit')
+    }
+  })
+
+  test('a process this sheet cannot stop never raises the banner', () => {
+    const groups = flaggedGroups()
+    const ids = attentionSummary([], groups).leaking.map((row) => row.id)
+    expect(ids).not.toContain('f-system')
+    expect(ids).not.toContain('f-listed')
+    expect(attentionIssues([], groups)).toEqual([
+      '1 server leaking memory',
+      '1 server over your memory limit',
+    ])
+  })
+})
+
 describe('time and charts', () => {
   test('start identities read as local time and format relative plus locale', () => {
     const at = new Date(2026, 9, 6, 9, 14, 3).getTime()
@@ -620,5 +685,57 @@ describe('server grouping cost', () => {
     expect(groups.flatMap((group) => group.rows)).toHaveLength(40)
     expect(groups[0]!.rows.every((row) => row.history.length === 30)).toBe(true)
     expect(ownerReads).toBeLessThanOrEqual(metrics.length * 3)
+  })
+})
+
+describe('ADEA memory by part', () => {
+  const MB = 1_000_000
+  const machine = {
+    adeaResidentBytes: String(1500 * MB),
+    adeaAppBytes: String(900 * MB),
+    adeaMemoryMeasure: 'footprint' as const,
+    adeaComponents: [
+      { component: 'app' as const, processCount: 1, bytes: String(300 * MB) },
+      { component: 'window' as const, processCount: 3, bytes: String(420 * MB) },
+      { component: 'browser' as const, processCount: 0, bytes: '0' },
+      { component: 'terminal_core' as const, processCount: 1, bytes: String(80 * MB) },
+      { component: 'helpers' as const, processCount: 2, bytes: String(100 * MB) },
+      { component: 'terminals' as const, processCount: 2, bytes: String(200 * MB) },
+      { component: 'agents' as const, processCount: 1, bytes: String(400 * MB) },
+      { component: 'launches' as const, processCount: 1, bytes: '0' },
+    ],
+  }
+
+  test('the headline is the app total, with what ADEA runs beside it', () => {
+    const memory = adeaMemory(machine)
+    expect(memory.appBytes).toBe(900 * MB)
+    expect(memory.runsBytes).toBe(600 * MB)
+    expect(memory.note).toBeUndefined()
+  })
+
+  test('app parts come first, then what ADEA runs, in display order, empty ones hidden', () => {
+    const memory = adeaMemory(machine)
+    expect(memory.app.map((row) => [row.label, row.count, row.bytes])).toEqual([
+      ['ADEA app', '1 process', 300 * MB],
+      ['Window', '3 processes', 420 * MB],
+      ['Herdr Core', '1 process', 80 * MB],
+      ['Other helpers', '2 processes', 100 * MB],
+    ])
+    expect(memory.runs.map((row) => row.label)).toEqual(['Agents', 'Terminal programs'])
+  })
+
+  test('resident or mixed measures say they include shared memory', () => {
+    expect(adeaMemory({ ...machine, adeaMemoryMeasure: 'mixed' }).note).toBe(
+      'Includes shared memory'
+    )
+    expect(adeaMemory({ ...machine, adeaMemoryMeasure: 'resident' }).note).toBe(
+      'Includes shared memory'
+    )
+  })
+
+  test('a host without the split keeps the one total and shows no rows', () => {
+    const memory = adeaMemory({ adeaResidentBytes: String(1500 * MB) })
+    expect(memory).toEqual({ app: [], runs: [] })
+    expect(adeaMemory(undefined)).toEqual({ app: [], runs: [] })
   })
 })

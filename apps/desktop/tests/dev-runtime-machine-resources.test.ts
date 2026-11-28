@@ -24,6 +24,11 @@ import {
   createForeignStopAuthority,
   createLiveIdentityObserver,
 } from '../shell/src/dev-runtime/resources/foreign-stop'
+import { classifyAdeaTree } from '../shell/src/dev-runtime/resources/adea-memory'
+import {
+  macFootprintReader,
+  physFootprintFrom,
+} from '../shell/src/dev-runtime/resources/process-footprint'
 import {
   automationLabel,
   createMachineInventory,
@@ -146,12 +151,20 @@ function prefs(overrides: Partial<ResourcePreferences> = {}): ResourcePreference
 
 function inventoryOver(
   fake: ReturnType<typeof machine>,
-  options: { preferences?: ResourcePreferences; owned?: number[]; now?: () => number } = {}
+  options: {
+    preferences?: ResourcePreferences
+    owned?: number[]
+    now?: () => number
+    footprint?: Record<number, number>
+  } = {}
 ) {
+  const footprint = options.footprint
   return createMachineInventory({
     run: fake.run,
     preferences: () => options.preferences ?? prefs(),
     ownedPids: () => new Set(options.owned ?? []),
+    // The fake PIDs may be real processes on a Mac: never read the host's footprints.
+    footprint: footprint ? (pid) => footprint[pid] : null,
     selfPid: SELF_PID,
     selfUid: SELF_UID,
     home: HOME,
@@ -515,6 +528,181 @@ describe('machine inventory', () => {
     await inventory.observe()
     const scans = fake.calls.filter((argv) => argv.includes('-sTCP:LISTEN'))
     expect(scans).toHaveLength(2)
+  })
+})
+
+describe("Adea's memory", () => {
+  const APP = '/Applications/Adea.app/Contents'
+  const MiB = 1024 * 1024
+  // The shell (100) under its launcher (99); the window's CEF helpers; a browser pane's headless
+  // shell with a renderer; the Herdr Core helper; the Pi host on the app's Bun; a chat agent with a
+  // tool process; a proven launch with a child; a shell in a terminal running an agent and a server.
+  const TREE: Proc[] = [
+    { pid: 1, ppid: 0, uid: 0, comm: '/sbin/launchd' },
+    { pid: 99, ppid: 1, rssKiB: 5 * 1024, comm: `${APP}/MacOS/launcher` },
+    { pid: 100, ppid: 99, rssKiB: 400 * 1024, comm: `${APP}/MacOS/bun` },
+    {
+      pid: 110,
+      ppid: 100,
+      rssKiB: 350 * 1024,
+      comm: `${APP}/Frameworks/bun Helper (Renderer).app/Contents/MacOS/bun Helper (Renderer)`,
+    },
+    {
+      pid: 111,
+      ppid: 100,
+      rssKiB: 200 * 1024,
+      comm: `${APP}/Frameworks/bun Helper (GPU).app/Contents/MacOS/bun Helper (GPU)`,
+    },
+    {
+      pid: 120,
+      ppid: 100,
+      rssKiB: 250 * 1024,
+      comm: `${HOME}/Library/Application Support/Adea/chrome-headless-shell-mac-arm64/chrome-headless-shell`,
+      args: 'chrome-headless-shell --headless --remote-debugging-pipe',
+    },
+    {
+      pid: 121,
+      ppid: 120,
+      rssKiB: 300 * 1024,
+      comm: `${HOME}/Library/Application Support/Adea/chrome-headless-shell-mac-arm64/chrome-headless-shell`,
+      args: 'chrome-headless-shell --type=renderer',
+    },
+    {
+      pid: 130,
+      ppid: 100,
+      rssKiB: 20 * 1024,
+      comm: `${APP}/Resources/app/herdr-core/herdr-core`,
+      args: 'herdr-core connect',
+    },
+    {
+      pid: 131,
+      ppid: 100,
+      rssKiB: 20 * 1024,
+      comm: `${APP}/Resources/app/herdr-core/herdr-core`,
+      args: 'herdr-core connect',
+    },
+    {
+      pid: 140,
+      ppid: 100,
+      rssKiB: 150 * 1024,
+      comm: `${APP}/MacOS/bun`,
+      args: `${APP}/MacOS/bun ${APP}/Resources/app/pi-host/pi-host.js`,
+    },
+    { pid: 150, ppid: 100, rssKiB: 10 * 1024, comm: '/usr/bin/git' },
+    {
+      pid: 160,
+      ppid: 100,
+      rssKiB: 300 * 1024,
+      comm: '/opt/homebrew/bin/node',
+      args: 'node /opt/homebrew/bin/claude -p',
+    },
+    { pid: 161, ppid: 160, rssKiB: 40 * 1024, comm: '/opt/homebrew/bin/rg' },
+    { pid: 170, ppid: 1, rssKiB: 500 * 1024, comm: '/opt/homebrew/bin/node', args: 'node vite' },
+    { pid: 171, ppid: 170, rssKiB: 60 * 1024, comm: '/opt/homebrew/bin/esbuild' },
+    { pid: 180, ppid: 100, rssKiB: 5 * 1024, comm: '/bin/zsh' },
+    {
+      pid: 181,
+      ppid: 180,
+      rssKiB: 280 * 1024,
+      comm: '/opt/homebrew/bin/node',
+      args: 'node /opt/homebrew/bin/codex',
+    },
+    { pid: 182, ppid: 180, rssKiB: 90 * 1024, comm: '/opt/homebrew/bin/node', args: 'node serve' },
+  ]
+
+  test('splits the tree into the app and what it runs, and never counts the launcher', async () => {
+    const inventory = inventoryOver(machine(TREE), { owned: [170] })
+    const { machine: summary } = await inventory.observe()
+    const parts = Object.fromEntries(
+      (summary.adeaComponents ?? []).map((entry) => [
+        entry.component,
+        [entry.processCount, Number(entry.bytes) / MiB],
+      ])
+    )
+    expect(parts).toEqual({
+      app: [1, 400],
+      window: [2, 550],
+      browser: [2, 550],
+      terminal_core: [2, 40],
+      pi_host: [1, 150],
+      helpers: [1, 10],
+      agents: [3, 620],
+      launches: [2, 560],
+      terminals: [2, 95],
+    })
+    // Display order: the app's own components, then what it runs.
+    expect(summary.adeaComponents?.map((entry) => entry.component)).toEqual([
+      'app',
+      'window',
+      'browser',
+      'terminal_core',
+      'pi_host',
+      'helpers',
+      'agents',
+      'launches',
+      'terminals',
+    ])
+    expect(Number(summary.adeaAppBytes) / MiB).toBe(400 + 550 + 550 + 40 + 150 + 10)
+    expect(Number(summary.adeaResidentBytes) / MiB).toBe(1700 + 620 + 560 + 95)
+    expect(summary.adeaMemoryMeasure).toBe('resident')
+  })
+
+  test("counts each process's physical footprint where the OS reports it, RSS otherwise", async () => {
+    // Shared Chromium and Bun pages inflate RSS: the footprints are far smaller.
+    const footprint: Record<number, number> = {
+      100: 180 * MiB,
+      110: 120 * MiB,
+      111: 40 * MiB,
+      120: 60 * MiB,
+      121: 90 * MiB,
+    }
+    const inventory = inventoryOver(machine(TREE.filter((proc) => proc.pid < 130)), { footprint })
+    const { machine: summary } = await inventory.observe()
+    expect(Number(summary.adeaResidentBytes) / MiB).toBe(180 + 120 + 40 + 60 + 90)
+    expect(summary.adeaMemoryMeasure).toBe('footprint')
+
+    const mixed = inventoryOver(machine(TREE.filter((proc) => proc.pid < 140)), { footprint })
+    const { machine: partly } = await mixed.observe()
+    expect(Number(partly.adeaResidentBytes) / MiB).toBe(490 + 40)
+    expect(partly.adeaMemoryMeasure).toBe('mixed')
+  })
+
+  test('a foreign row is measured the same way as Adea', async () => {
+    const fake = machine(BASE, { listeners: LISTENERS })
+    const inventory = inventoryOver(fake, { footprint: { 600: 200 * MiB, 601: 100 * MiB } })
+    const { foreign } = await inventory.observe()
+    expect(foreign.find((record) => record.pid === 600)?.residentBytes).toBe(String(300 * MiB))
+  })
+
+  test('an agent started in a terminal is an agent; a process gone from the listing is skipped', () => {
+    const byPid = new Map(
+      TREE.map((proc) => [proc.pid, { ...proc, executableIdentity: proc.comm }])
+    )
+    const classified = classifyAdeaTree({
+      selfPid: 100,
+      tree: new Set([100, 180, 181, 182, 999]),
+      byPid,
+      owned: new Set(),
+      inTerminal: new Set([181, 182]),
+      shells: new Set(['zsh']),
+      isAgent: (proc) => proc.args?.includes('codex') === true,
+    })
+    expect(Object.fromEntries(classified)).toEqual({
+      100: 'app',
+      180: 'terminals',
+      181: 'agents',
+      182: 'terminals',
+      999: 'helpers',
+    })
+  })
+
+  test('reads ri_phys_footprint from a rusage_info buffer and never binds off macOS', () => {
+    const buffer = new Uint8Array(96)
+    new DataView(buffer.buffer).setBigUint64(72, 123_456_789n, true)
+    expect(physFootprintFrom(buffer)).toBe(123_456_789)
+    expect(physFootprintFrom(new Uint8Array(96))).toBeUndefined()
+    expect(physFootprintFrom(new Uint8Array(40))).toBeUndefined()
+    expect(macFootprintReader('linux')).toBeUndefined()
   })
 })
 
