@@ -1,5 +1,7 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
+import type { ConversationLaunchInput } from './types'
+
 /**
  * A session whose harness was launched into a terminal (New session and ⌘⌥T start the CLI as the
  * program of a PTY, `attachTerminal`) has no structured driver: nothing streams its replies and
@@ -109,4 +111,107 @@ export function sessionRunEnded(
   }
   const run = created ?? latest
   return run !== undefined && ended.has(run.harnessRunId)
+}
+
+/** How to start the harness of an ended run again in the same session, from its `run.created`. */
+type SessionRunRelaunch = Readonly<{
+  harnessInstallationId: string
+  agentProfileId: string
+  agentProfileVersion: number
+  modelId?: string
+  effort?: string
+}>
+
+/**
+ * A structured run (its harness ran as its own process, over ACP or a stream, not in a terminal)
+ * that ended: its process exited or crashed, it was stopped, or it was live when an earlier app
+ * process quit. A terminal run's end is the terminal's to show ("This terminal has ended."), so it
+ * is not one of these.
+ */
+export type SessionEndedRun = Readonly<{
+  harnessRunId: string
+  /** What the host saw end it, in its own words, when the end fact says. */
+  detail?: string
+  /** The same harness and profile, when the window still holds the run's `run.created`. */
+  relaunch?: SessionRunRelaunch
+}>
+
+/**
+ * The session's newest run in this generation when it is a structured run that has ended, else
+ * undefined (no run yet, a live run, or one that ran in a terminal). The newest `run.created`
+ * names the run, as in `sessionRunEnded`.
+ */
+export function sessionEndedRun(
+  events: readonly RuntimeEvent[],
+  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+): SessionEndedRun | undefined {
+  let created: { harnessRunId: string; seq: bigint; payload?: Record<string, unknown> } | undefined
+  let latest: { harnessRunId: string; seq: bigint } | undefined
+  const terminal = new Set<string>()
+  const ended = new Map<string, { detail?: string }>()
+  for (const event of events) {
+    if (
+      event.runtimeSessionId !== identity.runtimeSessionId ||
+      event.generation !== identity.generation
+    )
+      continue
+    const payload = payloadOf(event)
+    const harnessRunId =
+      typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
+    if (!harnessRunId) continue
+    const seq = sequenceOf(event)
+    if (event.kind === 'run.created' && (!created || seq > created.seq))
+      created = { harnessRunId, seq, ...(payload ? { payload } : {}) }
+    if (!latest || seq > latest.seq) latest = { harnessRunId, seq }
+    if (
+      (event.kind === 'run.created' || event.kind === 'run.starting') &&
+      (payload?.transport === 'pty_process' || typeof payload?.terminalId === 'string')
+    )
+      terminal.add(harnessRunId)
+    if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind)) {
+      const detail =
+        typeof payload?.detail === 'string'
+          ? payload.detail
+          : typeof payload?.reason === 'string'
+            ? payload.reason
+            : undefined
+      // The run's own end fact says why; the session's end fact after it says nothing more.
+      const said = detail ?? ended.get(harnessRunId)?.detail
+      ended.set(harnessRunId, said !== undefined ? { detail: said } : {})
+    }
+  }
+  const run = created ?? latest
+  if (!run || terminal.has(run.harnessRunId)) return undefined
+  const end = ended.get(run.harnessRunId)
+  if (!end) return undefined
+  const facts = created?.harnessRunId === run.harnessRunId ? created.payload : undefined
+  const relaunch: SessionRunRelaunch | undefined =
+    typeof facts?.installationId === 'string' &&
+    typeof facts.agentProfileId === 'string' &&
+    typeof facts.agentProfileVersion === 'number'
+      ? {
+          harnessInstallationId: facts.installationId,
+          agentProfileId: facts.agentProfileId,
+          agentProfileVersion: facts.agentProfileVersion,
+          ...(typeof facts.modelId === 'string' ? { modelId: facts.modelId } : {}),
+          ...(typeof facts.effort === 'string' ? { effort: facts.effort } : {}),
+        }
+      : undefined
+  return {
+    harnessRunId: run.harnessRunId,
+    ...(end.detail !== undefined ? { detail: end.detail } : {}),
+    ...(relaunch ? { relaunch } : {}),
+  }
+}
+
+/**
+ * The launch that starts an ended run's harness again: the same installation, profile, model and
+ * level. A run that named no model ran on the harness's own default, and so does its restart.
+ */
+export function sessionRunRelaunchInput(run: SessionEndedRun): ConversationLaunchInput | undefined {
+  if (!run.relaunch) return undefined
+  return {
+    ...run.relaunch,
+    ...(run.relaunch.modelId === undefined ? { harnessDefaultModel: true } : {}),
+  }
 }

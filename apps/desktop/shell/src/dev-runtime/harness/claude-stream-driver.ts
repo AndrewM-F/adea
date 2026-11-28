@@ -24,7 +24,7 @@
 // folder. Elsewhere it loads only the person's user settings (`--setting-sources user`): print mode
 // skips Claude's workspace trust dialog, so the project's `.mcp.json` servers and settings hooks
 // would otherwise start in a folder nobody trusted (adea-ai/adea#293).
-import { ACP_PROMPT_IMAGE, awaitHarnessExit, type AcpLaneDriver } from './acp-lane'
+import { ACP_PROMPT_IMAGE, awaitHarnessExit, watchHarnessEnd, type AcpLaneDriver } from './acp-lane'
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessLaunchArgs } from './launch-options'
 
@@ -36,6 +36,8 @@ type Connection = {
   /** Prompts sent whose `result` has not arrived. */
   turnsOpen: number
   closed: boolean
+  /** The host asked for this close: the end is not reported as unexpected. */
+  closing: boolean
 }
 
 const ARGV = [
@@ -278,9 +280,18 @@ export function createClaudeStreamDriver(
         subscribers: new Set(),
         turnsOpen: 0,
         closed: false,
+        closing: false,
       }
-      void pump(connection)
-      void child.exited.then(() => ended(connection))
+      watchHarnessEnd({
+        child,
+        outputClosed: pump(connection),
+        closing: () => connection.closing,
+        onEnded: () => ended(connection),
+        report: (detail) => {
+          connections.delete(input.connectionId)
+          input.onExit?.(detail)
+        },
+      })
       connections.set(input.connectionId, connection)
       return {
         ok: true,
@@ -298,6 +309,7 @@ export function createClaudeStreamDriver(
       const connection = connections.get(input.connectionId)
       connections.delete(input.connectionId)
       if (!connection) return
+      connection.closing = true
       connection.subscribers.clear()
       try {
         connection.process.kill()

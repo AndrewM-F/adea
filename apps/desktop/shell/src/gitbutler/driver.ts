@@ -28,7 +28,17 @@ export function withGitButlerSessions(
   return {
     ...driver,
     async spawn(spawnInput) {
-      const result = await driver.spawn(spawnInput)
+      const onExit = spawnInput.onExit
+      const result = await driver.spawn({
+        ...spawnInput,
+        // A harness that ended on its own ends its GitButler session as a close does.
+        onExit: (detail) => {
+          const bound = connections.get(spawnInput.connectionId)
+          connections.delete(spawnInput.connectionId)
+          if (bound) input.host.sessions.end(bound.sessionId)
+          onExit?.(detail)
+        },
+      })
       if (spawnInput.cwd && input.host.gitButlerMode())
         connections.set(spawnInput.connectionId, {
           sessionId: spawnInput.runtimeSessionId,
