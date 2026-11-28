@@ -700,6 +700,13 @@ export function DevSessionChat(
                   conversation={active()}
                   model={model()!}
                   onJumpToTerminal={props.onShowTerminal}
+                  // A structured run whose harness ended starts again here; chat follows the
+                  // session the host now has.
+                  onRestarted={(launched) => {
+                    if (!lifecycle.isCurrent(request)) return
+                    if (launched.runtimeSessionId !== active().runtimeSessionId) return
+                    setConversation(launched)
+                  }}
                   // #1177 production handoff supply: the view derives from the
                   // live conversation plus canonical workspace-lead facts
                   // resolved above; session-stop and reconnect stay

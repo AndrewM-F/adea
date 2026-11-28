@@ -20,6 +20,7 @@ import { defaultPathProbe } from '../discovery/source'
 import {
   ACP_PROMPT_IMAGE,
   awaitHarnessExit,
+  watchHarnessEnd,
   type AcpLaneDriver,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
@@ -94,6 +95,8 @@ type Connection = {
   pending: Map<JsonRpcId, (message: Json) => void>
   subscribers: Set<(update: unknown) => void>
   closed: boolean
+  /** The host asked for this close (or a failed start): the end is not reported as unexpected. */
+  closing: boolean
 }
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
@@ -241,10 +244,24 @@ export function createStdioAcpDriver(
         pending: new Map(),
         subscribers: new Set(),
         closed: false,
+        closing: false,
       }
-      void pump(connection)
-      void child.exited.then(() => ended(connection))
+      // An end nobody asked for is reported only once the start succeeded; before that the start
+      // itself fails.
+      let started = false
+      watchHarnessEnd({
+        child,
+        outputClosed: pump(connection),
+        closing: () => connection.closing,
+        onEnded: () => ended(connection),
+        report: (detail) => {
+          if (!started) return
+          connections.delete(input.connectionId)
+          input.onExit?.(detail)
+        },
+      })
       const fail = (message: string) => {
+        connection.closing = true
         child.kill()
         ended(connection)
         return { ok: false as const, code: 'spawn_failed' as const, message }
@@ -293,6 +310,7 @@ export function createStdioAcpDriver(
         if (set['error']) return fail(`the harness did not take the ${label} ${value}`)
       }
       connections.set(input.connectionId, connection)
+      started = true
       return {
         ok: true,
         handshake: {
@@ -308,6 +326,7 @@ export function createStdioAcpDriver(
       const connection = connections.get(input.connectionId)
       connections.delete(input.connectionId)
       if (!connection) return
+      connection.closing = true
       connection.subscribers.clear()
       try {
         connection.process.kill()

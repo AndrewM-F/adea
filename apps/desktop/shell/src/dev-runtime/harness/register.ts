@@ -61,6 +61,8 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime'
 import type { PiSessionResolver } from '../pi-sessions/resolver'
 import {
+  ACP_HARNESS_ENDED,
+  ACP_HARNESS_NOT_RUNNING_AT_START,
   createAcpLane,
   type AcpLane,
   type AcpLaneDriver,
@@ -384,6 +386,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     dataDir: input.dataDir,
     driver: input.acpDriver ?? fallbackAcpDriver(),
     ...(input.audit ? { audit: input.audit } : {}),
+    // The lane already refuses the connection; the run it served ends here.
+    onConnectionEnded: (connection) => endAcpRuns(connection, connection.closeReason),
   })
   // The M10 #30 inventory read is store-backed: read() never probes; only the
   // explicit rescan (`dev.harness.inventoryRefresh`) runs the sources.
@@ -1503,6 +1507,73 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         /* one run that cannot be settled never stops the others */
       }
     }
+  }
+
+  /**
+   * Ends, as `disconnected`, the active structured run a closed ACP connection served: its harness
+   * process ended on its own (crashed, killed), or it was live when an earlier app process quit.
+   * No exit status is claimed for the run beyond what `detail` says was seen. The run's transcript
+   * stays as it is; the session's stream records the end as an observed PTY exit does.
+   */
+  function endAcpRuns(connection: AcpConnection, detail = ACP_HARNESS_ENDED): void {
+    for (const run of runs.list()) {
+      if (
+        run.runtimeSessionId !== connection.runtimeSessionId ||
+        run.terminalId !== undefined ||
+        run.installationId !== connection.harnessInstallationId ||
+        !RUN_ACTIVE_STATES.includes(run.state)
+      )
+        continue
+      try {
+        runs.observe({
+          runId: run.id,
+          to: 'disconnected',
+          source: 'host',
+          observedAt: iso(),
+          detail,
+        })
+      } catch {
+        continue // one run that cannot be settled never stops the others
+      }
+      const session = input.resolveSession(run.runtimeSessionId)
+      if (session) {
+        try {
+          appendEventFact({
+            session,
+            harnessRunId: run.id,
+            kind: 'run.disconnected',
+            payload: {
+              harnessRunId: run.id,
+              transport: 'acp',
+              acpConnectionId: connection.id,
+              exitCode: null,
+              detail,
+            },
+            sourceEventId: `host:run-exit:${run.id}:acp:${connection.id}`,
+          })
+          appendEventFact({
+            session,
+            harnessRunId: run.id,
+            kind: 'session.disconnected',
+            payload: { harnessRunId: run.id },
+            sourceEventId: `host:session-exit:${run.id}:acp:${connection.id}`,
+          })
+        } catch {
+          // A quarantined event log keeps the run's end in the run record alone.
+        }
+      }
+      publish('run.status', {
+        harnessRunId: run.id,
+        runtimeSessionId: run.runtimeSessionId,
+        from: run.state,
+        to: 'disconnected',
+      })
+    }
+    publish('acpConnection.closed', {
+      acpConnectionId: connection.id,
+      runtimeSessionId: connection.runtimeSessionId,
+      reason: detail,
+    })
   }
 
   /** The folder a harness starts in must exist and still be authorized; returns that folder. */
@@ -2627,6 +2698,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  // ACP connections an earlier app process left live have no harness here: each closes, and the
+  // run it served ends, before anything reads them (mirrors the terminal census below).
+  for (const connection of lane.retireStale()) {
+    try {
+      endAcpRuns(connection, ACP_HARNESS_NOT_RUNNING_AT_START)
+    } catch {
+      /* one connection that cannot be settled never stops the others */
+    }
+  }
   const reconciled = reconcileTerminalRuns()
 
   function endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void {

@@ -124,6 +124,85 @@ export async function awaitHarnessExit(
   if (!stopped) throw new Error('the harness did not stop')
 }
 
+/** The parts of a spawned harness process the end watch reads. */
+type HarnessChild = Readonly<{
+  exited: Promise<unknown>
+  exitCode: number | null
+  signalCode?: string | number | null
+  kill(signal?: number | NodeJS.Signals): void
+}>
+
+/** How long a harness whose output closed gets to exit on its own before it is stopped. */
+const OUTPUT_CLOSED_GRACE_MS = 250
+/** How long a stopped harness whose output closed gets before it is killed outright. */
+const OUTPUT_CLOSED_KILL_MS = 2_000
+
+/** What was seen of a harness process that ended on its own, in the words a run's detail uses. */
+function harnessEndedDetail(
+  child: Readonly<{ exitCode: number | null; signalCode?: string | number | null }>
+): string {
+  if (child.signalCode !== undefined && child.signalCode !== null)
+    return `the harness process ended (signal ${child.signalCode})`
+  if (child.exitCode !== null) return `the harness process ended (exit ${child.exitCode})`
+  return 'the harness process ended (its output closed)'
+}
+
+/**
+ * Watches a spawned harness for an end nobody asked for: the process exiting, or its stdout
+ * closing (then it is stopped after a short grace). `onEnded` runs first and at once, so a turn
+ * still waiting is answered; `report` runs once, a tick later, after that answer was handed on.
+ */
+export function watchHarnessEnd(
+  input: Readonly<{
+    child: HarnessChild
+    outputClosed: Promise<unknown>
+    closing: () => boolean
+    onEnded: () => void
+    report?: (detail: string) => void
+  }>
+): void {
+  let reported = false
+  const report = () => {
+    if (reported || input.closing()) return
+    reported = true
+    const detail = harnessEndedDetail(input.child)
+    setTimeout(() => input.report?.(detail), 0)
+  }
+  void input.child.exited.then(() => {
+    input.onEnded()
+    report()
+  })
+  void input.outputClosed.then(async () => {
+    if (input.closing()) return
+    input.onEnded()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      input.child.exited,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, OUTPUT_CLOSED_GRACE_MS)
+      }),
+    ]).finally(() => clearTimeout(timer))
+    const running = () => input.child.exitCode === null && (input.child.signalCode ?? null) === null
+    if (running()) {
+      try {
+        input.child.kill()
+      } catch {
+        // Already gone.
+      }
+      // Nothing reads it any more: one that will not stop is not left running.
+      setTimeout(() => {
+        if (!running()) return
+        try {
+          input.child.kill('SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }, OUTPUT_CLOSED_KILL_MS).unref?.()
+    }
+    report()
+  })
+}
+
 export type AcpLaneDriver = Readonly<{
   driverId: string
   driverVersion: string
@@ -144,6 +223,12 @@ export type AcpLaneDriver = Readonly<{
      * reach it (adea-ai/adea#293).
      */
     nativeSettings?: boolean
+    /**
+     * Called at most once, after a successful spawn, when the harness process exits or its stdio
+     * closes without the host closing it (it crashed or was killed). `detail` says what was seen,
+     * starting with "the harness process ended". A close the host asked for never calls it.
+     */
+    onExit?: (detail: string) => void
   }): Promise<AcpSpawnSuccess | AcpSpawnFailure>
   /** Resolves once the harness process has exited; rejects when it did not stop in time. */
   close(input: { connectionId: string; processIdentity: string }): Promise<void>
@@ -192,6 +277,11 @@ type StoredAcpConnection = Readonly<{
 
 export type AcpLaneInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
+  /**
+   * A ready connection's harness process ended on its own: the lane has already recorded the
+   * connection `closed` (with the reason) and refuses it every prompt; the host ends the run.
+   */
+  onConnectionEnded?: (connection: AcpConnection) => void
   scope: DevScope
   dataDir: string
   driver: AcpLaneDriver
@@ -224,6 +314,12 @@ export type AcpLane = Readonly<{
   readyFor(runtimeSessionId: string): AcpConnection | undefined
   connect(input: AcpLaneConnectInput): Promise<AcpConnection>
   close(input: { acpConnectionId: string; expectedGeneration: number }): Promise<AcpConnection>
+  /**
+   * Closes every connection the store still holds as live from an earlier app process: this
+   * process never spawned them, so their harness is not running here (it ended with the app, or
+   * nothing is left to observe it). Returns what it closed. Called once, at start.
+   */
+  retireStale(): readonly AcpConnection[]
   /**
    * #400: the typed prompt-delivery handoff. The host hands the prompt to
    * the lane adapter, which delivers through its structured transport or
@@ -280,6 +376,12 @@ function isLive(record: StoredAcpConnection): boolean {
   return record.state === 'connecting' || record.state === 'ready'
 }
 
+/** The close reason of a connection whose harness process ended without being closed. */
+export const ACP_HARNESS_ENDED = 'the harness process ended'
+/** The close reason of a live connection a restarted app found in its store. */
+export const ACP_HARNESS_NOT_RUNNING_AT_START =
+  'the harness process was not running when the app started (exit not observed)'
+
 export function createAcpLane(input: AcpLaneInput): AcpLane {
   const now = input.now ?? Date.now
   const required = input.requiredCapabilities ?? ACP_REQUIRED_CAPABILITIES
@@ -289,6 +391,10 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     label: 'ACP lane connections',
   })
   const limit = 500
+  /** Connections whose harness ended before the lane recorded them ready. */
+  const endedBeforeReady = new Set<string>()
+  /** Connections this process spawned; the store's other live records are from an earlier one. */
+  const spawnedHere = new Set<string>()
 
   function load(): StoredAcpConnection[] {
     const records = store.load().records
@@ -314,6 +420,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     }
     const connectionId = randomUUID()
     const observedAt = nowIso(() => new Date(now()))
+    spawnedHere.add(connectionId)
     const spawned = await input.driver.spawn({
       connectionId,
       runtimeSessionId: connectInput.runtimeSessionId,
@@ -322,6 +429,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       ...(connectInput.modelId !== undefined ? { modelId: connectInput.modelId } : {}),
       ...(connectInput.effort !== undefined ? { effort: connectInput.effort } : {}),
       ...(connectInput.nativeSettings === true ? { nativeSettings: true } : {}),
+      onExit: (detail) => harnessEnded(connectionId, detail),
     })
     if (!spawned.ok) {
       const failed: StoredAcpConnection = {
@@ -431,7 +539,68 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       outcome: 'granted',
       detail: { runtimeSessionId: connectInput.runtimeSessionId },
     })
+    // The harness may already have gone in the moment between its handshake and this record.
+    const endedEarly = endedBeforeReady.has(connectionId)
+    endedBeforeReady.delete(connectionId)
+    if (endedEarly) {
+      const closed = closeEnded(ready, ACP_HARNESS_ENDED)
+      throw {
+        code: 'spawn_failed',
+        retryable: true,
+        message: closed.closeReason ?? ACP_HARNESS_ENDED,
+      }
+    }
     return projectConnection(ready)
+  }
+
+  /** Records a live connection whose harness is gone as `closed`, ending its update subscriptions. */
+  function closeEnded(record: StoredAcpConnection, reason: string): StoredAcpConnection {
+    for (const subscription of updateSubscriptions.get(record.id) ?? []) subscription.close()
+    const closed: StoredAcpConnection = {
+      ...record,
+      state: 'closed',
+      closeReason: reason.slice(0, 512),
+      generation: record.generation + 1,
+      observedAt: nowIso(() => new Date(now())),
+    }
+    upsert(closed)
+    input.audit?.append({
+      action: 'harness.acp.ended',
+      subjectId: record.id,
+      outcome: 'failed',
+      detail: { runtimeSessionId: record.runtimeSessionId },
+    })
+    return closed
+  }
+
+  /**
+   * The driver saw the harness process end (or its stdio close) without a close being asked for.
+   * The connection stops being ready at once, so no prompt is handed to it again, and the host is
+   * told so it can end the run.
+   */
+  function harnessEnded(connectionId: string, detail: string): void {
+    const record = load().find((entry) => entry.id === connectionId)
+    if (!record) {
+      // Still starting: connect records it, then sees this and refuses the start.
+      endedBeforeReady.add(connectionId)
+      return
+    }
+    if (!isLive(record)) return
+    const closed = closeEnded(record, detail)
+    try {
+      input.onConnectionEnded?.(projectConnection(closed))
+    } catch {
+      // The connection is closed either way; the host's own record is its concern.
+    }
+  }
+
+  function retireStale(): AcpConnection[] {
+    const retired: AcpConnection[] = []
+    for (const record of load()) {
+      if (!isLive(record) || spawnedHere.has(record.id)) continue
+      retired.push(projectConnection(closeEnded(record, ACP_HARNESS_NOT_RUNNING_AT_START)))
+    }
+    return retired
   }
 
   /** Live structured-update subscriptions by connection; all end when it closes. */
@@ -534,7 +703,9 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       return {
         ok: false,
         code: 'invalid_state',
-        message: `ACP connection is ${record.state}; only a ready lane delivers prompts`,
+        message: `ACP connection is ${record.state}${
+          record.closeReason ? ` (${record.closeReason})` : ''
+        }; only a ready lane delivers prompts`,
       }
     }
     if (record.generation !== deliverInput.expectedGeneration) {
@@ -651,5 +822,13 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     }
   }
 
-  return Object.freeze({ list, readyFor, connect, close, deliverPrompt, subscribeUpdates })
+  return Object.freeze({
+    list,
+    readyFor,
+    connect,
+    close,
+    retireStale,
+    deliverPrompt,
+    subscribeUpdates,
+  })
 }

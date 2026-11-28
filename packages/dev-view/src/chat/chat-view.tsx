@@ -46,7 +46,13 @@ import {
   type HandoffActionState,
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
-import { sessionRunEnded, sessionTerminalRun } from './model/terminal-run'
+import {
+  sessionEndedRun,
+  sessionRunEnded,
+  sessionRunRelaunchInput,
+  sessionTerminalRun,
+  type SessionEndedRun,
+} from './model/terminal-run'
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
 import { keepEqual } from '../source-control-app/model/keep-equal'
@@ -127,6 +133,7 @@ export type ChatViewProps = Readonly<{
         | 'runState'
         | 'checkpointRestore'
         | 'attachments'
+        | 'launch'
       >
     >
   /**
@@ -161,6 +168,14 @@ export type ChatViewProps = Readonly<{
   onResolveApproval?: ChatTranscriptProps['onResolveApproval']
   onResolveQuestion?: ChatTranscriptProps['onResolveQuestion']
   onJumpToTerminal?: () => void
+  /**
+   * Starts the harness of a structured run that ended (its process exited or crashed) again in
+   * this session. Without it, the model's `launch` starts the same harness and profile; with
+   * neither, the ended notice offers no restart.
+   */
+  onRestart?: (run: SessionEndedRun) => void | Promise<void>
+  /** The model's restart launched: the conversation as the host now has it, for the parent. */
+  onRestarted?: (conversation: ChatConversation) => void
   autoAttach?: boolean
   /** The model this conversation runs, when the host knows it. Without one, context figures
    *  are drawn only if the generation reported a single model. */
@@ -314,6 +329,43 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       })
   )
   const busy = () => lifecycle() === 'active' && !runEnded()
+  // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
+  // stream is not a live session, so chat says the harness ended and offers to start it again, as
+  // an ended terminal offers a new one.
+  const endedRun = createMemo(
+    () =>
+      sessionEndedRun(transcript().events, {
+        runtimeSessionId: sessionId(),
+        generation: generation(),
+      }),
+    { equals: (left, right) => JSON.stringify(left) === JSON.stringify(right) }
+  )
+  const [restarting, setRestarting] = createSignal(false)
+  const [restartError, setRestartError] = createSignal<string | undefined>()
+  const canRestart = () =>
+    !conversation().archived &&
+    (props.onRestart !== undefined ||
+      (props.model?.launch !== undefined && endedRun()?.relaunch !== undefined))
+  const restart = async () => {
+    const run = endedRun()
+    if (!run || restarting()) return
+    setRestarting(true)
+    setRestartError(undefined)
+    try {
+      if (props.onRestart) await props.onRestart(run)
+      else {
+        const launch = sessionRunRelaunchInput(run)
+        if (props.model?.launch && launch) {
+          const launched = await props.model.launch(sessionId(), launch)
+          props.onRestarted?.(launched)
+        }
+      }
+    } catch (error) {
+      setRestartError(error instanceof Error ? error.message : 'The harness did not start.')
+    } finally {
+      setRestarting(false)
+    }
+  }
   // Streamed tokens do not change the run's state; reading the window length
   // here asked the host for its runs on every token (and never again once the
   // window was full).
@@ -654,7 +706,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       : undefined)
 
   const streamLabel = () =>
-    streamState() === 'connecting' ? 'Connecting' : connected() ? 'Live' : 'Disconnected'
+    streamState() === 'connecting'
+      ? 'Connecting'
+      : connected()
+        ? endedRun()
+          ? 'Ended'
+          : 'Live'
+        : 'Disconnected'
 
   return (
     <Chat
@@ -668,7 +726,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               data-chat-status=""
               role="status"
               tone={
-                streamState() === 'connecting' ? 'pending' : connected() ? 'success' : 'warning'
+                streamState() === 'connecting'
+                  ? 'pending'
+                  : connected()
+                    ? endedRun()
+                      ? 'neutral'
+                      : 'success'
+                    : 'warning'
               }
               label={streamLabel()}
             />
@@ -713,6 +777,30 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 </Show>
               }
             />
+          </Show>
+          <Show when={endedRun()}>
+            {(run) => (
+              <ChatNotice
+                data-chat-run-ended=""
+                tone="warning"
+                live="polite"
+                title="This session's harness has ended."
+                description={restartError() ?? run().detail}
+                action={
+                  <Show when={canRestart()}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={restarting()}
+                      onClick={() => void restart()}
+                    >
+                      {restarting() ? 'Starting…' : 'Start again'}
+                    </Button>
+                  </Show>
+                }
+              />
+            )}
           </Show>
           <ChatTranscriptNotices
             transcript={transcript()}
