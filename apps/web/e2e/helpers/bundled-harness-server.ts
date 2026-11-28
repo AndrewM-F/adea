@@ -24,6 +24,7 @@ import solid from '@solidjs/vite-plugin'
 
 import { PUBLIC_ENV_NAMES } from '../../start/client-policy.mjs'
 import { solidPlugins } from '../../start/solid-compile'
+import { adeaTailwindSources } from '../../start/tailwind-sources'
 
 export interface BundledHarnessServer {
   /** The server origin, such as http://127.0.0.1:41234 */
@@ -80,7 +81,8 @@ function appConfig(root: string, tailwindBase: string): InlineConfig {
   }
   return {
     envPrefix: [],
-    plugins: [...solidPlugins(), betterAuthBrowserEnv],
+    // A clean CI shard has no stylesheet left by the app build in another job.
+    plugins: [...solidPlugins(), betterAuthBrowserEnv, adeaTailwindSources(root)],
     css: { postcss: { plugins: [tailwindcss({ base: tailwindBase, optimize: false })] } },
     resolve: {
       dedupe: ['solid-js'],
