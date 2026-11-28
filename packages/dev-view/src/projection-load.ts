@@ -41,10 +41,12 @@ export function createProjectionLoad<P>(input: {
       } catch (error) {
         // Said on every build: a failing read otherwise leaves the last projection (or none) on
         // screen with nothing to show why a listed project has no folder.
-        console.warn(
-          `[dev-projection] read failed${shownScope === key ? ', keeping the last one' : ''}:`,
-          error instanceof Error ? error.message : String(error)
-        )
+        const detail = error instanceof Error ? error.message : String(error)
+        if (shownScope === key) {
+          console.warn('[dev-projection] read failed, keeping the last one:', detail)
+        } else {
+          console.warn('[dev-projection] read failed:', detail)
+        }
         if (!current() || shownScope === key) return
         shownScope = undefined
         input.apply(undefined)
