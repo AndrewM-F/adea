@@ -1086,6 +1086,59 @@ describe('dev runtime composition', () => {
     }
   })
 
+  test('removing a project revokes its folder access once no remaining project uses it', async () => {
+    const shell = await boot({ verifier: fakeCloudVerifier({ workspaces: [SCOPE_A.workspaceId] }) })
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'adea-composition-unbind-')))
+    try {
+      const host = shell.currentHost()
+      const channel = await shell.openChannel()
+      const bookmark = host.roots.authorize({ scope: SCOPE_A, absolutePath: workspace })
+      const stateOf = () =>
+        host.roots.list({ scope: SCOPE_A }).items.find((entry) => entry.id === bookmark.id)?.state
+      const first = randomUUID()
+      const imported = await channel.execute(
+        commandFor('dev.project.import', SCOPE_A, { projectId: first, rootBookmarkId: bookmark.id })
+      )
+      if (!imported.ok) throw new Error('import failed')
+      const repoId = (imported.value as Project).repoIds[0]!
+      // A second project bound to the same root.
+      const second: Project = {
+        id: randomUUID(),
+        scope: SCOPE_A,
+        repoIds: [repoId],
+        repos: [{ repoId, rootBookmarkId: bookmark.id, canonicalRoot: workspace }],
+        lifecycle: 'ready',
+        version: 1,
+      }
+      host.projectSession!.upsertProject(second)
+      const unbind = (projectId: string) =>
+        channel.execute(
+          commandFor('dev.project.unbind', SCOPE_A, { projectId, expectedVersion: 1 }, {
+            resource: { kind: 'project', id: projectId, generation: 1 },
+          } as Partial<DevCommand>)
+        )
+
+      expect(await unbind(first)).toMatchObject({ ok: true })
+      expect(stateOf()).toBe('active')
+      expect(host.roots.validate({ scope: SCOPE_A, bookmarkId: bookmark.id }).state).toBe('active')
+
+      expect(await unbind(second.id)).toMatchObject({ ok: true })
+      expect(stateOf()).toBe('revoked')
+      // The removed folder cannot be imported again under its old bookmark.
+      expect(
+        await channel.execute(
+          commandFor('dev.project.import', SCOPE_A, {
+            projectId: randomUUID(),
+            rootBookmarkId: bookmark.id,
+          })
+        )
+      ).toMatchObject({ ok: false, error: { code: 'unauthorized_root' } })
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   test('the production composition refuses local clone remotes', async () => {
     // No `allowLocalCloneRemotes`: exactly what bun/index.ts composes.
     const shell = await boot({ verifier: fakeCloudVerifier({ workspaces: [SCOPE_A.workspaceId] }) })

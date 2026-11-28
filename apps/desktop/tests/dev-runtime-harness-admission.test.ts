@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,6 +18,12 @@ import {
   type HarnessRuntimeInput,
 } from '../shell/src/dev-runtime/harness/register'
 import { VaultSecret } from '../shell/src/dev-runtime/vault'
+import { createOwnerApprovalVerifier } from '../shell/src/dev-runtime/authority'
+import { createSessionRootCheck } from '../shell/src/dev-runtime/project-roots'
+import {
+  createRootBookmarkAuthority,
+  type RootBookmarkRecord,
+} from '../shell/src/dev-runtime/roots'
 
 // Exercise the real registered handlers after channel admission, with only the
 // process seams replaced. No cloud account, native login, or actual key is used.
@@ -29,6 +35,7 @@ function fixture(
     account?: HarnessRuntimeInput['resolveHarnessAccount']
     beforeSpawn?: () => Promise<void>
     beforeTerminal?: () => Promise<void>
+    assertSessionRoot?: HarnessRuntimeInput['assertSessionRoot']
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-harness-admission-'))
@@ -118,6 +125,7 @@ function fixture(
       session = next
     },
     resolveWorktreeRoot: () => dataDir,
+    ...(options.assertSessionRoot ? { assertSessionRoot: options.assertSessionRoot } : {}),
     ...(options.account ? { resolveHarnessAccount: options.account } : {}),
     acpDriver: {
       driverId: 'fixture',
@@ -201,6 +209,7 @@ function fixture(
   })
   return {
     runtime,
+    scope,
     state,
     execute,
     archive: () => {
@@ -221,6 +230,85 @@ const operations = [
 
 describe('harness pre-spawn admission', () => {
   for (const operation of operations) {
+    test(`${operation} refuses a session whose folder access was revoked or replaced`, async () => {
+      const rootsDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-harness-root-')))
+      const folder = join(rootsDir, 'checkout')
+      mkdirSync(folder)
+      const roots = createRootBookmarkAuthority({
+        dataDir: rootsDir,
+        approvalVerifier: createOwnerApprovalVerifier({ dataDir: rootsDir }),
+      })
+      let bookmark: RootBookmarkRecord | undefined
+      let checkScope: Scope | undefined
+      const repoId = randomUUID()
+      const check = (worktreeId: string) =>
+        createSessionRootCheck({
+          roots,
+          scope: checkScope!,
+          findWorktree: () => ({ repoId }),
+          listRepos: () => [
+            {
+              id: repoId,
+              scope: checkScope!,
+              kind: 'folder',
+              lifecycle: 'ready',
+              canonicalRoot: folder,
+              rootIdentity: { mtimeNs: '0', size: '0' },
+              rootBookmarkId: bookmark!.id,
+              projectIds: [],
+              version: 1,
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+        })(worktreeId)
+      const f = fixture({ assertSessionRoot: check })
+      checkScope = f.scope
+      bookmark = roots.authorize({ scope: f.scope, absolutePath: folder })
+      const extra = operation === 'dev.harness.acpConnect' ? {} : { initialPrompt: 'hello' }
+      try {
+        // A valid root still launches.
+        await f.execute(operation, extra)
+        expect(f.state.structuredSpawns).toBe(1)
+        const g = fixture({ assertSessionRoot: check })
+        try {
+          checkScope = g.scope
+          bookmark = roots.authorize({ scope: g.scope, absolutePath: folder })
+          renameSync(folder, `${folder}-old`)
+          mkdirSync(folder)
+          await expect(g.execute(operation, extra)).rejects.toMatchObject({
+            code: 'unauthorized_root',
+            message: `Project folder was replaced: ${folder}`,
+          })
+          expect(g.state.structuredSpawns).toBe(0)
+          expect(g.state.terminalSpawns).toBe(0)
+          expect(g.runtime.lane.list()).toEqual([])
+        } finally {
+          g.cleanup()
+        }
+        const h = fixture({ assertSessionRoot: check })
+        try {
+          checkScope = h.scope
+          bookmark = roots.authorize({ scope: h.scope, absolutePath: folder })
+          roots.revoke({
+            scope: h.scope,
+            bookmarkId: bookmark.id,
+            expectedVersion: bookmark.version,
+          })
+          await expect(h.execute(operation, extra)).rejects.toMatchObject({
+            code: 'unauthorized_root',
+            message: `Folder access was removed: ${folder}`,
+          })
+          expect(h.state.structuredSpawns).toBe(0)
+          expect(h.state.terminalSpawns).toBe(0)
+          expect(h.runtime.lane.list()).toEqual([])
+        } finally {
+          h.cleanup()
+        }
+      } finally {
+        f.cleanup()
+        rmSync(rootsDir, { recursive: true, force: true })
+      }
+    })
     test(`${operation} rejects a revoked account before any child starts`, async () => {
       const f = fixture({
         account: () => {
