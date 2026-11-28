@@ -156,6 +156,7 @@ import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 import { idleUpdateCheckAllowed } from '../network-policy'
+import { createSystemThemeHost } from '../system-theme'
 
 // Opt-in boot timing (ADEA_STARTUP_TRACE=1): one stderr line per boot phase, in milliseconds
 // since the process started, so a slow cold start can be attributed on the machine that has it.
@@ -762,6 +763,15 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // selection, default start folder. The picked path is only a suggestion —
   // the Dev Runtime still proves it through `dev.project.authorizeRoot`.
   setAppIcon: applyAppIcon,
+  // Appearance › Follow system theme: the Omarchy theme or the GNOME dark/light key, on Linux. A
+  // change is published once the gateway exists; nothing listens before the window loads.
+  systemTheme: createSystemThemeHost({
+    platform: process.platform,
+    env: process.env,
+    home: homedir(),
+    publish: (event, payload) => gateway.publish(event, payload),
+    log: (line) => console.error(`desktop shell: ${line}`),
+  }),
   loginItem: createLoginItem({
     platform: process.platform,
     home: homedir(),

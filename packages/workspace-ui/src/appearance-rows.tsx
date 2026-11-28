@@ -11,8 +11,14 @@ import {
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
-import { createSignal, onCleanup } from 'solid-js'
+import { Highlighter, ListOrdered, MonitorCog, PanelsTopLeft, WrapText } from '@lucide/solid'
+import { Show, createSignal, onCleanup } from 'solid-js'
+import {
+  followSystemTheme,
+  setFollowSystemTheme,
+  systemTheme,
+  systemThemeLabel,
+} from './system-theme'
 
 export { TerminalAppearanceRows } from './terminal-settings'
 
@@ -22,19 +28,39 @@ const SESSION_LAYOUT_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
 
 /**
- * The app's rows closing Appearance › Global. Tabs: Horizontal (the default) lists projects only
+ * The app's rows closing Appearance › Global. Follow system theme shows only on a desktop that
+ * reports a theme (Linux: Omarchy, or the GNOME dark/light key); on, the desktop's theme selects
+ * the mode and that mode's theme as it changes. Tabs: Horizontal (the default) lists projects only
  * in the Dev sidebar and shows sessions as tabs; Vertical lists each project's sessions under it.
  */
 export function GlobalAppearanceRows() {
   return (
-    <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
-      <ChoiceGroup
-        aria-label="Tabs"
-        value={devSessionLayout()}
-        options={SESSION_LAYOUT_OPTIONS}
-        onChange={setDevSessionLayout}
-      />
-    </AppearanceSettingsRow>
+    <>
+      <Show when={systemTheme()}>
+        {(theme) => (
+          <AppearanceSettingsRow
+            title="Follow system theme"
+            icon={<MonitorCog />}
+            description={systemThemeLabel(theme())}
+          >
+            <Switch
+              checked={followSystemTheme()}
+              onChange={(checked: boolean) => setFollowSystemTheme(checked)}
+              aria-label="Follow system theme"
+              children={false}
+            />
+          </AppearanceSettingsRow>
+        )}
+      </Show>
+      <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
+        <ChoiceGroup
+          aria-label="Tabs"
+          value={devSessionLayout()}
+          options={SESSION_LAYOUT_OPTIONS}
+          onChange={setDevSessionLayout}
+        />
+      </AppearanceSettingsRow>
+    </>
   )
 }
 

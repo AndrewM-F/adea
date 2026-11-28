@@ -165,6 +165,13 @@
       "import": "./dist/device-local-workspace.js",
       "default": "./dist/device-local-workspace.js"
     },
+    "./system-theme": {
+      "types": "./dist/system-theme.d.ts",
+      "solid": "./src/system-theme.ts",
+      "development": "./src/system-theme.ts",
+      "import": "./dist/system-theme.js",
+      "default": "./dist/system-theme.js"
+    },
     "./appearance-rows": {
       "types": "./dist/appearance-rows.d.ts",
       "solid": "./src/appearance-rows.tsx",
@@ -351,7 +358,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.63.4",
+    "@adea-ai/app-framework": "0.64.1",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",

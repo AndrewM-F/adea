@@ -1,0 +1,257 @@
+/**
+ * Appearance › Follow system theme, the renderer's half. The desktop shell reports the desktop's
+ * theme on Linux (`system_theme_snapshot`, `system-theme-changed`): the active Omarchy theme with
+ * its palette, or only dark or light from the GNOME colour-scheme key. This module keeps that
+ * report and the device-local "follow" switch, and decides what following means: an Omarchy theme
+ * the catalogue has is selected by id (Omarchy's Catppuccin is the catalogue's Catppuccin Mocha),
+ * one it lacks is imported from its own colours, and a plain freedesktop session sets only the
+ * mode. The web lane never receives a report, so the switch never shows there.
+ */
+import { themeById } from '@adea-ai/ui/lib/themes'
+import { createSignal } from 'solid-js'
+
+export type SystemThemeAppearance = 'light' | 'dark'
+
+export type SystemThemePalette = Readonly<{
+  background: string
+  foreground: string
+  accent?: string
+  cursor?: string
+  selection?: string
+  ansi: readonly string[]
+}>
+
+/** The shell's report, as `apps/desktop/shell/src/system-theme.ts` sends it. */
+export type SystemThemeSnapshot = Readonly<{
+  source: 'omarchy' | 'freedesktop' | 'none'
+  name: string | null
+  appearance: SystemThemeAppearance | null
+  palette: SystemThemePalette | null
+}>
+
+/** The imported-theme id an Omarchy theme the catalogue lacks is mirrored under; one entry, rewritten. */
+export const SYSTEM_THEME_IMPORT_ID = 'custom-system-theme'
+
+export const FOLLOW_SYSTEM_THEME_STORAGE_KEY = 'adea.appearance.follow-system.v1'
+
+const HEX = /^#[0-9a-f]{6}$/
+
+function isPalette(value: unknown): value is SystemThemePalette {
+  if (typeof value !== 'object' || value === null) return false
+  const palette = value as Record<string, unknown>
+  const optional = (key: string) => palette[key] === undefined || HEX.test(String(palette[key]))
+  return (
+    HEX.test(String(palette.background)) &&
+    HEX.test(String(palette.foreground)) &&
+    optional('accent') &&
+    optional('cursor') &&
+    optional('selection') &&
+    Array.isArray(palette.ansi) &&
+    palette.ansi.length === 16 &&
+    palette.ansi.every((color) => HEX.test(String(color)))
+  )
+}
+
+/** A shell report, checked field by field; anything malformed reads as no system theme. */
+export function parseSystemThemeSnapshot(value: unknown): SystemThemeSnapshot | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  const source = record.source
+  if (source !== 'omarchy' && source !== 'freedesktop' && source !== 'none') return undefined
+  const appearance =
+    record.appearance === 'light' || record.appearance === 'dark' ? record.appearance : null
+  const name =
+    typeof record.name === 'string' && /^[a-z0-9][a-z0-9._ -]{0,63}$/.test(record.name)
+      ? record.name
+      : null
+  if (source === 'none') return { source, name: null, appearance: null, palette: null }
+  if (appearance === null) return undefined
+  if (source === 'omarchy' && name === null) return undefined
+  return {
+    source,
+    name: source === 'omarchy' ? name : null,
+    appearance,
+    palette: source === 'omarchy' && isPalette(record.palette) ? record.palette : null,
+  }
+}
+
+/**
+ * Omarchy theme names whose catalogue id differs from the name, by appearance. Every other name is
+ * tried as an id as it is, so a community theme named like a catalogue one (`dracula`, `nord`)
+ * matches without an entry here.
+ */
+const OMARCHY_CATALOGUE_IDS: Readonly<
+  Record<string, Partial<Record<SystemThemeAppearance, string>>>
+> = {
+  catppuccin: { dark: 'catppuccin-mocha', light: 'catppuccin-latte' },
+  'catppuccin-mocha': { dark: 'catppuccin-mocha' },
+  'catppuccin-macchiato': { dark: 'catppuccin-macchiato' },
+  'catppuccin-frappe': { dark: 'catppuccin-frappe' },
+  'tokyo-night': { dark: 'tokyonight-night', light: 'tokyonight-day' },
+  'tokyo-night-storm': { dark: 'tokyonight-storm' },
+  'tokyo-night-day': { light: 'tokyonight-day' },
+  everforest: { dark: 'everforest-dark', light: 'everforest-light' },
+  gruvbox: { dark: 'gruvbox-dark', light: 'gruvbox-light' },
+  'gruvbox-light': { light: 'gruvbox-light' },
+  nord: { dark: 'nord', light: 'nord-light' },
+  // Omarchy's Rosé Pine is the light Dawn variant.
+  'rose-pine': { dark: 'rosepine', light: 'rosepine-dawn' },
+  'rose-pine-dawn': { light: 'rosepine-dawn' },
+  'rose-pine-moon': { dark: 'rosepine-moon' },
+  'one-dark': { dark: 'one-dark' },
+  onedark: { dark: 'one-dark' },
+  solarized: { dark: 'solarized-dark', light: 'solarized-light' },
+  ayu: { dark: 'ayu', light: 'ayu-light' },
+  flexoki: { light: 'flexoki-light', dark: 'flexoki-dark' },
+}
+
+/** The catalogue theme an Omarchy theme is, for its appearance, or undefined when there is none. */
+export function catalogueThemeForSystem(
+  name: string,
+  appearance: SystemThemeAppearance
+): string | undefined {
+  const mapped = OMARCHY_CATALOGUE_IDS[name]?.[appearance]
+  for (const id of [mapped, name, name.replaceAll('-', '')]) {
+    if (id === undefined) continue
+    const theme = themeById(id)
+    if (theme && theme.appearance === appearance) return id
+  }
+  return undefined
+}
+
+/** `tokyo-night` as `Tokyo Night`. */
+function titleCase(name: string): string {
+  return name
+    .split(/[-_ ]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+function channel(color: string, offset: number): number {
+  return Number.parseInt(color.slice(offset, offset + 2), 16)
+}
+
+/** `a` moved `amount` of the way to `b`, in sRGB. Enough for surface steps off a terminal canvas. */
+function mix(a: string, b: string, amount: number): string {
+  const step = (offset: number) =>
+    Math.round(channel(a, offset) + (channel(b, offset) - channel(a, offset)) * amount)
+      .toString(16)
+      .padStart(2, '0')
+  return `#${step(1)}${step(3)}${step(5)}`
+}
+
+const ANSI_KEYS = [
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const
+
+/**
+ * A system palette as the theme importer's canonical document. A terminal palette names only a
+ * canvas, text and sixteen hues, so the surface steps are mixed from the canvas toward the text,
+ * the way the catalogue's own themes step their surfaces, and the status roles take the ANSI hues.
+ * The importer still holds every role to its contrast floor.
+ */
+export function systemThemeDocument(
+  name: string,
+  appearance: SystemThemeAppearance,
+  palette: SystemThemePalette
+): string {
+  const { background: bg, foreground: fg, ansi } = palette
+  const accent = palette.accent ?? ansi[4]!
+  return JSON.stringify({
+    name: titleCase(name),
+    appearance,
+    colors: {
+      background: bg,
+      foreground: fg,
+      surface: mix(bg, fg, 0.04),
+      surfaceElevated: mix(bg, fg, 0.07),
+      surfaceHover: mix(bg, fg, 0.1),
+      surfaceActive: mix(bg, fg, 0.14),
+      border: mix(bg, fg, 0.18),
+      borderMuted: mix(bg, fg, 0.11),
+      text: fg,
+      textMuted: mix(fg, bg, 0.3),
+      textSubtle: mix(fg, bg, 0.45),
+      accent,
+      accentForeground: bg,
+      success: ansi[2],
+      warning: ansi[3],
+      error: ansi[1],
+      info: ansi[6],
+    },
+    ansi: Object.fromEntries(ANSI_KEYS.map((key, index) => [key, ansi[index]])),
+    ...(palette.cursor ? { cursor: palette.cursor } : {}),
+    ...(palette.selection ? { selection: palette.selection } : {}),
+  })
+}
+
+/*
+ * The shell's latest report and the follow switch. The switch is device-local: a theme followed on
+ * a Linux desktop says nothing about another machine.
+ */
+
+function storage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+function readFollow(): boolean {
+  try {
+    return storage()?.getItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
+const [follow, setFollow] = createSignal(readFollow())
+
+/** The desktop's theme, once the shell reported one Adea can follow. */
+export function systemTheme(): SystemThemeSnapshot | undefined {
+  const current = snapshot()
+  return current && current.source !== 'none' ? current : undefined
+}
+
+/** Records the shell's report; a malformed one clears it. */
+export function reportSystemTheme(value: unknown): void {
+  setSnapshot(parseSystemThemeSnapshot(value))
+}
+
+export function followSystemTheme(): boolean {
+  return follow()
+}
+
+export function setFollowSystemTheme(next: boolean): void {
+  setFollow(next)
+  try {
+    if (next) storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, '1')
+    else storage()?.removeItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY)
+  } catch {
+    // The switch still holds for this session.
+  }
+}
+
+/** What the Follow row says it follows: `Omarchy: Catppuccin`, or the desktop's dark or light. */
+export function systemThemeLabel(theme: SystemThemeSnapshot): string {
+  if (theme.source === 'omarchy' && theme.name) return `Omarchy: ${titleCase(theme.name)}`
+  return theme.appearance === 'light' ? 'System: Light' : 'System: Dark'
+}
