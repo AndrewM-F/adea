@@ -1272,13 +1272,32 @@ describe('the transport', () => {
 })
 
 describe('the answer to a fetch', () => {
-  test('holds the fields the client reads', () => {
+  test('encodes a single bounded entry in the Vite+ 1.7 wire form', () => {
+    const entry = syntheticEntry('new answer')
+    const blobId = sha256(entry.blob)
+    const answer = fetchResponse({
+      key: entry.key,
+      secondaryKey: entry.secondaryKey,
+      value: entry.value,
+      blobId,
+      client: '1.7.0',
+    })
+    expect(answer.status).toBe(200)
+    expect(answer.headers['content-type']).toBe(CLIENT_PROTOCOL.contentType)
+    expect(cborDecode(answer.body)).toEqual({
+      kind: 'exact',
+      entries: [{ value: entry.value, blob_id: blobId }],
+    })
+  })
+
+  test('keeps the earlier client wire form', () => {
     const entry = syntheticEntry('answer')
     const answer = fetchResponse({
       key: entry.key,
       secondaryKey: entry.secondaryKey,
       value: entry.value,
       blobId: sha256(entry.blob),
+      client: '1.5.1',
     })
     expect(answer.status).toBe(200)
     expect(answer.headers['content-type']).toBe(CLIENT_PROTOCOL.contentType)
