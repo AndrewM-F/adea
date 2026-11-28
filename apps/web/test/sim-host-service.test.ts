@@ -284,6 +284,17 @@ test('the frame and configuration routes consult no session and read nothing', a
   expect(f.reads).toEqual([])
 })
 
+test('the frame document follows the host theme through color-scheme', async () => {
+  const f = fixture()
+  const html = await (await f.get('/frame', null)).text()
+  expect(html).toContain('<meta name="color-scheme" content="light dark">')
+  const css = await (await f.get('/frame.css', null)).text()
+  expect(css).toContain(':root{color-scheme:light dark}')
+  expect(css).toContain(':root[data-theme=dark]{color-scheme:dark}')
+  expect(css).toContain(':root[data-theme=light]{color-scheme:light}')
+  expect(css).toContain('html,body,#sim{width:100%;height:100%;margin:0;overflow:hidden}')
+})
+
 test('the service refuses to start from a malformed configuration', () => {
   expect(() =>
     createSimHostService({

@@ -12,6 +12,7 @@ import {
   type SimSceneFeed,
   type SimScenePerf,
   type SimSurface,
+  type SimTheme,
 } from '@adea-ai/spatial/sim-bridge'
 import {
   createHostedSimController,
@@ -35,6 +36,29 @@ const SIGN_IN_TITLE: Record<SimSurface, string> = {
   hq: 'Sign in to use HQ',
   'room-designer': 'Sign in to use the room designer',
   'character-designer': 'Sign in to use the character designer',
+}
+
+/** The host document's resolved appearance: the app marks dark mode with `.dark` on the root. */
+export function documentSimTheme(doc: Document | undefined = globalThis.document): SimTheme {
+  return doc?.documentElement.classList.contains('dark') ? 'dark' : 'light'
+}
+
+/** Calls `onChange` with the root's appearance whenever its class changes; returns a stop. */
+export function observeDocumentSimTheme(
+  onChange: (theme: SimTheme) => void,
+  doc: Document | undefined = globalThis.document
+): () => void {
+  const root = doc?.documentElement
+  if (!root || typeof MutationObserver === 'undefined') return () => {}
+  let last = documentSimTheme(doc)
+  const observer = new MutationObserver(() => {
+    const next = documentSimTheme(doc)
+    if (next === last) return
+    last = next
+    onChange(next)
+  })
+  observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+  return () => observer.disconnect()
 }
 
 /**
@@ -76,9 +100,17 @@ export function HostedAgentSim(props: {
   onScenePerf?(perf: SimScenePerf): void
   /** Starts sign-in; with it, the signed-out notice offers a Sign in action. */
   onSignIn?(): void
+  /**
+   * The appearance to hand the frame. Absent, the host document's `.dark` class is followed. The
+   * frame hears it when it is ready and again on every change; it is never part of the launch
+   * configuration, so a theme change does not relaunch the frame.
+   */
+  theme?: SimTheme
   class?: string
 }) {
   const [snapshot, setSnapshot] = createSignal<HostedSimSnapshot | null>(null)
+  const [documentTheme, setDocumentTheme] = createSignal<SimTheme>(documentSimTheme())
+  const theme = () => props.theme ?? documentTheme()
   /** The launch ended because nobody is signed in: the notice offers Sign in. */
   const signedOut = () => {
     const state = snapshot()?.state
@@ -109,6 +141,7 @@ export function HostedAgentSim(props: {
       const { requestGrant, onNavigate, onCharacterSave } = props
       const instance = createHostedSimController({
         ...config,
+        theme: untrack(theme),
         // Read when the launch is posted, not tracked: a saved character must not relaunch the
         // frame that is waiting for its acknowledgement.
         character: () => props.character,
@@ -187,6 +220,9 @@ export function HostedAgentSim(props: {
     }
   )
 
+  // A theme change reaches the running frame without a relaunch.
+  createEffect(theme, (next) => controller?.setTheme(next))
+
   const onMessage = (event: MessageEvent) =>
     controller?.handleMessage({ origin: event.origin, source: event.source, data: event.data })
   const onOffline = () => controller?.setOffline()
@@ -197,7 +233,9 @@ export function HostedAgentSim(props: {
     window.addEventListener('message', onMessage)
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)
+    const stopTheme = observeDocumentSimTheme(setDocumentTheme)
     return () => {
+      stopTheme()
       window.removeEventListener('message', onMessage)
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('online', onOnline)

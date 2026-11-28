@@ -996,3 +996,41 @@ describe('hosted Agent Sim save fencing', () => {
     expect(payloadOf(typed(w, 'host.launch')[0]!)).toMatchObject({ character: SERIALIZED })
   })
 })
+
+const postedTypes = (w: ReturnType<typeof setup>) => w.posted.map((post) => post.message.type)
+
+describe('hosted Agent Sim theme', () => {
+  test('the theme goes to the frame just before host.launch', async () => {
+    const w = setup({ theme: 'dark' })
+    await launched(w)
+    expect(postedTypes(w)).toEqual(['host.theme', 'host.launch'])
+    expect(w.posted[0]).toEqual({
+      message: expect.objectContaining({ type: 'host.theme', payload: { theme: 'dark' } }),
+      targetOrigin: SIM,
+    })
+  })
+
+  test('without a theme nothing extra is posted', async () => {
+    const w = setup()
+    await launched(w)
+    expect(postedTypes(w)).toEqual(['host.launch'])
+  })
+
+  test('a change reaches a launched or running frame once, and nothing after the attempt', async () => {
+    const w = setup({ theme: 'light' })
+    // Before a grant there is no frame to tell; the launch carries the newest theme.
+    w.controller.setTheme('dark')
+    expect(w.posted).toEqual([])
+    await launched(w)
+    expect(w.posted[0]!.message.payload).toEqual({ theme: 'dark' })
+    w.controller.handleMessage(w.fromFrame({ type: 'frame.state', payload: { state: 'running' } }))
+    w.controller.setTheme('light')
+    w.controller.setTheme('light')
+    expect(postedTypes(w)).toEqual(['host.theme', 'host.launch', 'host.theme'])
+    expect(w.posted[2]!.message.payload).toEqual({ theme: 'light' })
+    w.controller.dispose()
+    const count = w.posted.length
+    w.controller.setTheme('dark')
+    expect(w.posted).toHaveLength(count)
+  })
+})

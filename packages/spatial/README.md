@@ -32,8 +32,10 @@ own: callers pass `MessageEvent`-shaped values in and post through `postToFrame`
 
 - **Messages** (`messages.ts`): a closed, versioned set. Frame to host: `frame.ready`,
   `frame.state`, `frame.close`, `frame.error`. Host to frame: `host.launch`,
-  `host.dispose`. There is no generic call, eval, filesystem, native-RPC or credential
-  message, and the strict payload shapes reject any extra key (a `token` field included).
+  `host.dispose`, and `host.theme` (`light` or `dark`, sent once the frame is ready and again
+  on every change, because the cross-origin frame cannot read the host's theme). There is no
+  generic call, eval, filesystem, native-RPC or credential message, and the strict payload
+  shapes reject any extra key (a `token` field included).
   Each message is accepted only when its sender origin is on the exact allowlist, its
   `event.source` is the exact frame (or parent) window, its envelope carries the
   per-mount `bridgeId` the host issued (`createBridgeId`), the version is supported, and

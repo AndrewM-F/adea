@@ -18,7 +18,12 @@ import {
   proxyCloudRequest,
   resolveCloudOrigin as resolveShellCloudOrigin_,
 } from '../shell/src/cloud-proxy'
-import { createCommandSurface, isAuthorizationUrlOn } from '../shell/src/commands'
+import {
+  createCommandSurface,
+  isAuthorizationUrlOn,
+  openInSystemBrowser,
+  type SystemBrowserOpenResult,
+} from '../shell/src/commands'
 
 // A development run must never reach the hosted cloud by default. Reaching it
 // takes two deliberate acts (naming the origin and allowing it), and only a
@@ -267,5 +272,98 @@ describe('desktop sign-in origin', () => {
       isAuthorizationUrlOn(`http://u:p@127.0.0.1:3210/api/auth/desktop/authorize`, origin)
     ).toBe(false)
     expect(isAuthorizationUrlOn(`${origin}/api/auth/desktop/authorize#x`, origin)).toBe(false)
+  })
+})
+
+describe('desktop sign-in browser handoff', () => {
+  const origin = 'http://127.0.0.1:3210'
+  const url = `${origin}/api/auth/desktop/authorize?state=s`
+
+  async function start(result: SystemBrowserOpenResult) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-sign-in-open-'))
+    const opened: string[] = []
+    try {
+      const invoke = createCommandSurface(dataDir, {
+        cloudOrigin: origin,
+        openBrowser: async (link) => {
+          opened.push(link)
+          return result
+        },
+      })
+      return { reply: await invoke('desktop_auth_start', { authorizationUrl: url }), opened }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }
+
+  test('answers ok once the browser took the link', async () => {
+    expect(await start({ opened: true })).toEqual({
+      reply: { ok: true, value: null },
+      opened: [url],
+    })
+  })
+
+  test('a browser that did not open is an error the window can show', async () => {
+    expect(await start({ opened: false, command: 'open', exitCode: 1 })).toEqual({
+      reply: { ok: false, error: 'browser_open_failed' },
+      opened: [url],
+    })
+  })
+})
+
+describe('openInSystemBrowser', () => {
+  const url = 'https://adea.example/api/auth/desktop/authorize?state=secret'
+  function run(
+    platform: NodeJS.Platform,
+    exited: Promise<number> | (() => never),
+    waitMs?: number
+  ) {
+    const lines: string[] = []
+    const spawned: string[][] = []
+    const result = openInSystemBrowser(url, {
+      platform,
+      waitMs,
+      log: (line) => lines.push(line),
+      spawn: (command) => {
+        spawned.push(command)
+        if (typeof exited === 'function') exited()
+        return { exited: exited as Promise<number> }
+      },
+    })
+    return { result, lines, spawned }
+  }
+
+  test('uses the platform opener and reports a zero exit as opened, without logging', async () => {
+    const mac = run('darwin', Promise.resolve(0))
+    expect(await mac.result).toEqual({ opened: true })
+    expect(mac.spawned).toEqual([['open', url]])
+    expect(mac.lines).toEqual([])
+    expect(run('linux', Promise.resolve(0)).spawned).toEqual([['xdg-open', url]])
+    expect(run('win32', Promise.resolve(0)).spawned).toEqual([
+      ['rundll32', 'url.dll,FileProtocolHandler', url],
+    ])
+  })
+
+  test('a non-zero exit is a failure, logged with the code and never the link', async () => {
+    const failed = run('darwin', Promise.resolve(1))
+    expect(await failed.result).toEqual({ opened: false, command: 'open', exitCode: 1 })
+    expect(failed.lines).toEqual([
+      '[system-browser] open exited with code 1; the browser did not open',
+    ])
+    expect(failed.lines.join('\n')).not.toContain('secret')
+  })
+
+  test('an opener that cannot start is a failure', async () => {
+    const missing = run('linux', () => {
+      throw Object.assign(new Error('spawn xdg-open ENOENT'), { code: 'ENOENT' })
+    })
+    expect(await missing.result).toEqual({ opened: false, command: 'xdg-open', error: 'ENOENT' })
+    expect(missing.lines).toEqual(['[system-browser] xdg-open could not start: ENOENT'])
+  })
+
+  test('an opener still running after the wait has handed the link over', async () => {
+    const waiting = run('linux', new Promise<number>(() => {}), 5)
+    expect(await waiting.result).toEqual({ opened: true })
+    expect(waiting.lines).toEqual([])
   })
 })

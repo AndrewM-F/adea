@@ -71,6 +71,8 @@ import {
 registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
+import { startDesktopBrowserSignIn } from '../lib/desktop-sign-in-start'
+import { DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
   bootstrapDesktopWorkspace,
@@ -160,6 +162,8 @@ export function DesktopWorkspaceEntry(props: {
   const runtime = desktopRuntime()
   const [status, setStatus] = createSignal<AppStatus>('loading')
   const [message, setMessage] = createSignal('Opening your workspace…')
+  // The sign-in link to copy when the system browser did not open; cleared when the attempt ends.
+  const [signInLink, setSignInLink] = createSignal<string | undefined>()
   const [workspaceState, setWorkspaceState] = createSignal<DesktopWorkspaceBootstrap | null>(null)
   const [session, setSession] = createSignal<DesktopSession | undefined>()
   const [nativeInventoryAuthorizationContext, setNativeInventoryAuthorizationContext] =
@@ -230,6 +234,7 @@ export function DesktopWorkspaceEntry(props: {
   // with the reason (#267).
   const signInWait = createDesktopSignInWait<AppStatus>({
     onAbandon(previous, sentence) {
+      setSignInLink(undefined)
       if (status() !== 'waiting' && status() !== 'opening') return
       void runtime.cancelAuthorization().catch(() => undefined)
       setStatus(previous)
@@ -436,6 +441,7 @@ export function DesktopWorkspaceEntry(props: {
       }
       if (!callbackUrl || disposed) return
       signInWait.settle()
+      setSignInLink(undefined)
       authCallbackObserved = true
       workspaceRequestGuard.invalidate()
       try {
@@ -503,17 +509,25 @@ export function DesktopWorkspaceEntry(props: {
     // Signing in again while waiting starts a fresh attempt and keeps the status to go back to.
     const previous = signInWait.previous() ?? status()
     signInWait.settle()
+    setSignInLink(undefined)
     setStatus('opening')
     setMessage('Opening your system browser…')
     try {
       const nextAttempt = await runtime.beginAuthorization()
-      await invoke('desktop_auth_start', {
-        authorizationUrl: runtime.authorizationUrl(nextAttempt),
-      })
-      setStatus('waiting')
-      setMessage(
-        'Finish signing in in your browser. ADEA reopens on its own. Not working? Sign in again.'
+      const started = await startDesktopBrowserSignIn(
+        runtime.authorizationUrl(nextAttempt),
+        (command, args) => invoke(command, args)
       )
+      setStatus('waiting')
+      if (started.opened) {
+        setMessage(
+          'Finish signing in in your browser. ADEA reopens on its own. Not working? Sign in again.'
+        )
+      } else {
+        // The attempt is still good: opening the link anywhere finishes it through adea://.
+        setSignInLink(started.link)
+        setMessage('Your browser didn’t open. Copy the sign-in link and open it in your browser.')
+      }
       signInWait.start(previous)
     } catch {
       await runtime.cancelAuthorization().catch(() => undefined)
@@ -559,6 +573,11 @@ export function DesktopWorkspaceEntry(props: {
             </Button>
           </AlertDescription>
         </Alert>
+      </Show>
+      <Show when={signInLink()}>
+        {(link) => (
+          <DesktopSignInLinkNotice link={link()} onDismiss={() => setSignInLink(undefined)} />
+        )}
       </Show>
       <Show when={accountGoneNotice()}>
         <Alert role="status" data-desktop-account-gone-notice>

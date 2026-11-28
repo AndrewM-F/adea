@@ -12,7 +12,11 @@ import {
 } from '@adea-ai/spatial/sim-bridge'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { TriangleAlert } from '@lucide/solid'
-import { HostedAgentSim, type HostedSimFrame } from '@adea-ai/workspace-ui/hosted-agent-sim'
+import {
+  documentSimTheme,
+  HostedAgentSim,
+  type HostedSimFrame,
+} from '@adea-ai/workspace-ui/hosted-agent-sim'
 import { useViewActive } from '@adea-ai/workspace-ui/view-active'
 import { commitSimCharacter, navigateSimDesigner } from '../lib/sim-route'
 
@@ -257,6 +261,8 @@ export function HostedSimEntry(props: {
                         parentOrigin: window.location.origin,
                         bridgeId: next.bridgeId,
                         scene,
+                        // A first-paint hint only; `host.theme` follows every change.
+                        theme: documentSimTheme(),
                       }).toString()
                       return url.toString()
                     }}

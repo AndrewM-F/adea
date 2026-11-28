@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { startSimFrame } from '../src/lib/sim-frame'
+import { applySimFrameTheme, startSimFrame } from '../src/lib/sim-frame'
 
 const parentOrigin = 'https://app.example'
 const bridgeId = 'bridge_nonce_123456789'
@@ -13,8 +13,11 @@ function fixture(
   options: {
     exchange?: () => Promise<boolean>
     mount?: Parameters<typeof startSimFrame>[0]['mount']
+    theme?: string
+    prefersDark?: boolean
   } = {}
 ) {
+  const themes: string[] = []
   const listeners = new Map<string, (event: unknown) => unknown>()
   const posts: unknown[] = []
   let mounted = 0
@@ -27,9 +30,19 @@ function fixture(
   const window = {
     parent,
     location: {
-      hash: '#' + new URLSearchParams({ parentOrigin, bridgeId, scene: 'work' }),
+      hash:
+        '#' +
+        new URLSearchParams({
+          parentOrigin,
+          bridgeId,
+          scene: 'work',
+          ...(options.theme === undefined ? {} : { theme: options.theme }),
+        }),
       pathname: '/frame',
     },
+    matchMedia: (query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)' && options.prefersDark === true,
+    }),
     history: { replaceState() {} },
     addEventListener(type: string, listener: (event: unknown) => unknown) {
       listeners.set(type, listener)
@@ -42,6 +55,7 @@ function fixture(
     window,
     parentOrigins: [parentOrigin],
     exchange: options.exchange ?? (async () => true),
+    applyTheme: (theme) => themes.push(theme),
     mount:
       options.mount ??
       (async (_, scene) => {
@@ -65,8 +79,51 @@ function fixture(
       source,
       data: { channel: 'adea.agent-sim.bridge', version: 1, bridgeId, type, payload },
     })
-  return { message, stop, posts, mounted: () => mounted, unmounted: () => unmounted }
+  return { message, stop, posts, themes, mounted: () => mounted, unmounted: () => unmounted }
 }
+
+test('frame starts in the fragment theme, else the system preference', () => {
+  expect(fixture({ theme: 'dark' }).themes).toEqual(['dark'])
+  expect(fixture({ theme: 'light', prefersDark: true }).themes).toEqual(['light'])
+  expect(fixture({ prefersDark: true }).themes).toEqual(['dark'])
+  expect(fixture({ theme: 'sepia' }).themes).toEqual(['light'])
+})
+
+test('frame applies host.theme before and after launch, from the exact host only', async () => {
+  const f = fixture({ theme: 'light' })
+  await f.message('host.theme', { theme: 'dark' })
+  expect(f.themes).toEqual(['light', 'dark'])
+  await f.message('host.launch', launch)
+  expect(f.mounted()).toBe(1)
+  await f.message('host.theme', { theme: 'light' })
+  await f.message('host.theme', { theme: 'dark' }, 'https://foreign.example')
+  await f.message('host.theme', { theme: 'dark' }, parentOrigin, {})
+  await f.message('host.theme', { theme: 'blue' })
+  expect(f.themes).toEqual(['light', 'dark', 'light'])
+  f.stop()
+  await f.message('host.theme', { theme: 'dark' })
+  expect(f.themes).toEqual(['light', 'dark', 'light'])
+})
+
+test('applySimFrameTheme sets the dark class, data-theme and color-scheme', () => {
+  const classes = new Set<string>()
+  const root = {
+    classList: {
+      toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
+    },
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+  }
+  const doc = { documentElement: root } as unknown as Document
+  applySimFrameTheme(doc, 'dark')
+  expect([...classes]).toEqual(['dark'])
+  expect(root.dataset.theme).toBe('dark')
+  expect(root.style.colorScheme).toBe('dark')
+  applySimFrameTheme(doc, 'light')
+  expect([...classes]).toEqual([])
+  expect(root.dataset.theme).toBe('light')
+  expect(root.style.colorScheme).toBe('light')
+})
 
 test('frame ignores foreign hosts and duplicates; successful mount is disposed once', async () => {
   const f = fixture()

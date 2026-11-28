@@ -30,6 +30,12 @@ launch state. A failed Sim launch does not revoke their workspace identity.
 - The frame captures its parent origin, nonce, and home/work scene from a fragment,
   then clears it. No launch code or session goes in a URL. The frame accepts only
   the configured parent window/origin/nonce and the closed existing bridge schema.
+- The frame is a different origin and cannot read the app's theme, so the host
+  sends it: a `theme` hint in the fragment for the first paint, `host.theme`
+  (`light` or `dark`) just before `host.launch`, and `host.theme` again whenever
+  the app's `.dark` class changes. The frame sets `.dark`, `data-theme` and
+  `color-scheme` on its root, so the engine's design tokens and the frame's
+  system colours match the app. Without a theme it follows the system preference.
 - `host.launch` is exchanged once at `/session`. The merged exchange service sets
   the existing Secure, HttpOnly, SameSite=None, Partitioned `__Host-adea-sim` cookie.
   The frame imports private engine code only after that exchange succeeds.

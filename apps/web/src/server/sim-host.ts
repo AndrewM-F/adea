@@ -27,6 +27,10 @@ export type SimAssetContext = Readonly<{ workspaceId: string; surface: SimSurfac
  * Separately hosted HTTP boundary. Asset storage never has a public bypass. The configuration is validated
  * before anything is served; a missing or malformed value throws instead of falling back to a default.
  */
+/** The public frame document's stylesheet: layout, plus a colour scheme that follows the host. */
+const SIM_FRAME_CSS =
+  ':root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}html,body,#sim{width:100%;height:100%;margin:0;overflow:hidden}body{color:var(--foreground,CanvasText)}'
+
 export function createSimHost(
   options: SimHostConfigurationInput & {
     frameScript: string
@@ -77,11 +81,14 @@ export function createSimHost(
     if (request.method !== 'GET') return new Response(null, { status: 405, headers })
     if (url.pathname === '/frame')
       return new Response(
-        '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Sim</title><link rel="stylesheet" href="/frame.css"></head><body><div id="sim"></div><script type="module" src="/frame.js"></script></body></html>',
+        '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Agent Sim</title><link rel="stylesheet" href="/frame.css"></head><body><div id="sim"></div><script type="module" src="/frame.js"></script></body></html>',
         { headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } }
       )
     if (url.pathname === '/frame.css')
-      return new Response('html,body,#sim{width:100%;height:100%;margin:0;overflow:hidden}', {
+      // The frame bootstrap sets the host's theme (`.dark`, `data-theme`, `color-scheme`) on the
+      // root; until it does, the system preference decides. The engine's own stylesheet carries
+      // the design tokens that key on `.dark`.
+      return new Response(SIM_FRAME_CSS, {
         headers: { ...headers, 'content-type': 'text/css' },
       })
     if (url.pathname === '/frame.js')
