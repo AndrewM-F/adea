@@ -166,6 +166,8 @@ const AUTHORITY_STORE_PREFIX = 'authority-v2-'
 const AUTHORITY_SCHEMA_VERSION = 3
 const AUTHORITY_SCHEMA_VERSIONS_READ = [2] as const
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** How long a bound project's reply waits for its repository to be proven and its checkout listed. */
+const ADOPTION_WAIT_MS = 5_000
 
 /** The bounded clone window: a shallow clone of a normal repository is
  *  seconds of work; a loaded host or a large default branch gets a full
@@ -503,7 +505,9 @@ export function registerProjectSessionRuntime(input: {
   /**
    * Remove project (`dev.project.unbind`) hands the composition the root
    * bookmarks the removed project bound and the projects that remain, so
-   * it revokes each one no remaining project still uses. It runs before the
+   * it revokes each one no remaining project still uses and retires the
+   * repository and worktree records only the removed project used (files
+   * on disk stay). It runs before the
    * binding goes: a failure leaves the project bound (and its root possibly
    * revoked), never an unbound project whose folder access stays active.
    */
@@ -561,14 +565,17 @@ export function registerProjectSessionRuntime(input: {
    * Bound-project notification (auto-adopt): the register fires it once,
    * after a binding is durably written by `dev.project.import`,
    * `dev.project.create`, or the checkout-clone import path. The hook is
-   * never awaited — a command reply must not wait on adoption — and the
-   * register contains a synchronous throw, so the binding always stands
-   * even when the hook fails. It never runs for `bindManagedClone` (the
+   * never awaited past a short bound — `dev.project.import` and
+   * `dev.project.clone` wait up to ADOPTION_WAIT_MS for a promise the hook
+   * returns, so the reply lands with the project's checkout already listed
+   * and a session can start on it at once — and the register contains a
+   * synchronous throw, so the binding always stands even when the hook
+   * fails. It never runs for `bindManagedClone` (the
    * managed path writes the registry record itself) and never runs again
    * on load: auto-adopt is an import/creation side effect, not a
    * reconciler, so removing a registry record is never silently undone.
    */
-  onProjectBound?: (project: Project) => void
+  onProjectBound?: (project: Project) => void | Promise<unknown>
 }): ProjectSessionRuntime {
   const store = createDurableSqliteStore<AuthorityRecord>({
     file: authorityStoreFile(input.dataDir, input.scope),
@@ -806,10 +813,38 @@ export function registerProjectSessionRuntime(input: {
    */
   function notifyBound(project: Project): void {
     try {
-      input.onProjectBound?.(project)
+      const adopting = input.onProjectBound?.(project)
+      if (adopting && typeof (adopting as Promise<unknown>).then === 'function')
+        adoptions.set(project.id, adopting as Promise<unknown>)
     } catch {
       // Best-effort by contract; the binding stands.
     }
+  }
+
+  /** Adoptions a bound project's reply may still wait for, by project id. */
+  const adoptions = new Map<string, Promise<unknown>>()
+  /**
+   * The reply for a project just bound, once its adoption settled or ADOPTION_WAIT_MS passed:
+   * New session reads the project's checkout right after the add, and the checkout is listed
+   * only once the repository is proven. Adoption never fails the reply.
+   */
+  function afterAdoption<T>(projectId: string, value: T): T | Promise<T> {
+    const adopting = adoptions.get(projectId)
+    adoptions.delete(projectId)
+    if (!adopting) return value
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return Promise.race([
+      adopting.then(
+        () => undefined,
+        () => undefined
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ADOPTION_WAIT_MS)
+      }),
+    ]).then(() => {
+      clearTimeout(timer)
+      return value
+    })
   }
 
   const providers: Partial<Record<DevOperation, DevCommandHandler>> = {
@@ -837,11 +872,14 @@ export function registerProjectSessionRuntime(input: {
         )
       }
       const root = input.resolveImportRoot(body.rootBookmarkId as string)
-      return importAuthorizedRoot(
+      return afterAdoption(
         projectId,
-        body.rootBookmarkId as string,
-        body.preferredRuntimeNodeId as string | undefined,
-        root.canonicalRoot
+        importAuthorizedRoot(
+          projectId,
+          body.rootBookmarkId as string,
+          body.preferredRuntimeNodeId as string | undefined,
+          root.canonicalRoot
+        )
       )
     },
     'dev.project.clone': async (command) => {
@@ -976,7 +1014,10 @@ export function registerProjectSessionRuntime(input: {
       // Re-check after the await: a concurrent bind of the same cloud
       // project id must not produce a second binding.
       requireUnboundProjectId(projectId)
-      return importAuthorizedRoot(projectId, minted.id, undefined, targetDir)
+      return afterAdoption(
+        projectId,
+        importAuthorizedRoot(projectId, minted.id, undefined, targetDir)
+      )
     },
     'dev.project.createNew': async (command) => {
       requireScope(command, input.scope)
@@ -1001,11 +1042,11 @@ export function registerProjectSessionRuntime(input: {
         requireUnboundProjectId(projectId)
         const root = input.resolveImportRoot(minted.id)
         const project = importAuthorizedRoot(projectId, minted.id, undefined, root.canonicalRoot)
-        return {
+        return await afterAdoption(projectId, {
           project,
           workspaceRoot: root.canonicalRoot,
           ...(folder.commitError !== undefined ? { commitError: folder.commitError } : {}),
-        }
+        })
       } catch (error) {
         folder.discard()
         throw error

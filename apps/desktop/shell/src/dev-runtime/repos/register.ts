@@ -117,6 +117,9 @@ export function registerRepoRuntime(input: {
    *  primary checkout worktree record through the one worktree service:
    *  created once for a git repository, its inspected head refreshed after. */
   onRepoProven?: (repoId: string) => Promise<void>
+  /** After `dev.repo.remove` drops a record: the composition removes the
+   *  repository's prepared checkouts (Adea's own; never a user worktree). */
+  onRepoRemoved?: (record: RepoRecord) => void
 }): RepoRuntime {
   const git = input.runGit ?? runGit
   const registry = createRepoRegistryStore(input.dataDir)
@@ -678,6 +681,7 @@ export function registerRepoRuntime(input: {
         )
       requireRepoResource(command, repoId, stored.version)
       registry.remove(repoId)
+      input.onRepoRemoved?.(stored)
       return toRepoDto(stored)
     },
   }

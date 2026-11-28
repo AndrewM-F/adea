@@ -1039,6 +1039,15 @@ function DesktopWorkspace(props: {
                 signal: options?.signal,
               })
             ),
+          prepareHarnessTerminal: (scope) =>
+            void import('../lib/dev-harness-terminal').then(({ prepareDefaultHarnessTerminal }) =>
+              prepareDefaultHarnessTerminal({
+                client: props.client,
+                runtime: devRuntime,
+                workspaceId: props.activeWorkspace.id,
+                scope,
+              })
+            ),
           renderSessionChat: (target) => (
             <Loading>
               <WithChatModel>

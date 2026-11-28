@@ -7,7 +7,16 @@
 // rebinds, workspace switches, and unbinds must fail closed.
 import { describe, expect, test } from 'bun:test'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -150,6 +159,8 @@ async function boot(
     retainedData?: () => readonly RetainedDataRecord[]
     /** Test-only clone of local `file://` fixture origins. */
     allowLocalCloneRemotes?: boolean
+    /** The prepared worktree pool size the shipped shell sets. */
+    preparedWorktrees?: number
   } = {}
 ): Promise<Boot> {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-composition-'))
@@ -219,6 +230,7 @@ async function boot(
     ...(options.sampleProcesses ? { sampleProcesses: options.sampleProcesses } : {}),
     ...(options.retainedData ? { retainedData: options.retainedData } : {}),
     ...(options.allowLocalCloneRemotes ? { allowLocalCloneRemotes: true } : {}),
+    ...(options.preparedWorktrees ? { preparedWorktrees: options.preparedWorktrees } : {}),
   }
   let host = createDevRuntimeHost(compositionInput)
   // Mirror bun/index.ts: a re-bind under a new scope recomposes the host
@@ -1373,6 +1385,103 @@ describe('dev runtime composition', () => {
 })
 
 describe('production worktrees (ADR 0011)', () => {
+  test('a prepared checkout is made on request, never listed, and goes with its project', async () => {
+    const shell = await boot({ preparedWorktrees: 1 })
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'adea-composition-pool-')))
+    try {
+      const host = shell.currentHost()
+      const repoPath = join(workspace, 'app')
+      mkdirSync(repoPath)
+      const git = (args: string[]) =>
+        Bun.spawnSync(['git', ...args], {
+          cwd: repoPath,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 'Adea Tests',
+            GIT_AUTHOR_EMAIL: 'adea@example.com',
+            GIT_COMMITTER_NAME: 'Adea Tests',
+            GIT_COMMITTER_EMAIL: 'adea@example.com',
+          },
+          timeout: 60_000,
+        }).stdout.toString()
+      git(['init', '-q', '-b', 'main'])
+      git(['config', 'core.hooksPath', '/dev/null'])
+      writeFileSync(join(repoPath, 'README.md'), '# app\n')
+      git(['add', '.'])
+      git(['commit', '-qm', 'initial'])
+      const approval = {
+        method: 'owner_dialog' as const,
+        reference: `composition-pool-${randomUUID()}`,
+        scope: SCOPE_A,
+        issuedAt: new Date(Date.now() - 1_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      createOwnerApprovalVerifier({ dataDir: shell.dataDir }).recordIssuance(
+        approval,
+        SCOPE_A,
+        'authorize a root bookmark'
+      )
+      const bookmark = host.roots.mint({
+        scope: SCOPE_A,
+        label: 'Workspace',
+        kind: 'repository',
+        absolutePath: workspace,
+        approval,
+      })
+      const projectId = randomUUID()
+      const repoId = randomUUID()
+      host.projectSession!.upsertProject({
+        id: projectId,
+        scope: SCOPE_A,
+        repoIds: [repoId],
+        repos: [{ repoId, rootBookmarkId: bookmark.id, canonicalRoot: repoPath }],
+        lifecycle: 'ready',
+        version: 1,
+      })
+      const channel = await shell.openChannel()
+      expect(
+        await channel.execute(
+          commandFor(
+            'dev.repo.adopt',
+            SCOPE_A,
+            { repoId, rootBookmarkId: bookmark.id, expectedVersion: 1 },
+            { resource: { kind: 'repository', id: repoId, generation: 1 } }
+          )
+        )
+      ).toMatchObject({ ok: true })
+      const prepared = await channel.execute(
+        commandFor('dev.worktree.prepare', SCOPE_A, { repoId })
+      )
+      expect(prepared).toMatchObject({ ok: true, value: { repoId, scheduled: true } })
+      await host.worktreeService!.preparedIdle()
+      const preparedDir = join(workspace, 'adea-worktrees', 'app', '.adea-prepared')
+      expect(readdirSync(preparedDir)).toHaveLength(1)
+      expect(git(['worktree', 'list', '--porcelain'])).toContain('locked adea-prepared')
+
+      const listed = await channel.execute(commandFor('dev.worktree.list', SCOPE_A, { repoId }))
+      if (!listed.ok) throw new Error('list failed')
+      expect((listed.value as { items: Worktree[] }).items.map((item) => item.kind)).toEqual([
+        'primary',
+      ])
+
+      const unbound = await channel.execute(
+        commandFor('dev.project.unbind', SCOPE_A, { projectId, expectedVersion: 1 }, {
+          resource: { kind: 'project', id: projectId, generation: 1 },
+        } as Partial<DevCommand>)
+      )
+      expect(unbound).toMatchObject({ ok: true })
+      // The removal runs behind the reply; it never blocks the unbind.
+      for (let attempt = 0; attempt < 100 && existsSync(preparedDir); attempt += 1)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(existsSync(preparedDir)).toBe(false)
+      expect(git(['worktree', 'list', '--porcelain'])).not.toContain('adea-prepared')
+    } finally {
+      await shell.currentHost().worktreeService?.preparedIdle()
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('one composed worktree service: adopt yields a primary record sessions bind to', async () => {
     const shell = await boot()
     const workspace = mkdtempSync(join(tmpdir(), 'adea-composition-ws-'))
@@ -1384,6 +1493,8 @@ describe('production worktrees (ADR 0011)', () => {
       expect(host.worktrees.commands).toContain('dev.worktree.diffSummary')
       expect(host.registration.providers).toContain('dev.worktree.rename')
       expect(host.registration.providers).toContain('dev.worktree.diffSummary')
+      expect(host.worktrees.commands).toContain('dev.worktree.prepare')
+      expect(host.registration.providers).toContain('dev.worktree.prepare')
 
       // A real checkout on a non-main branch under an authorized root.
       const repoPath = join(realpathSync(workspace), 'app')
@@ -1471,6 +1582,18 @@ describe('production worktrees (ADR 0011)', () => {
         })
       )
       expect(session).toMatchObject({ ok: true })
+
+      // Preparing is best effort: the pool is off in this composition, so nothing is queued; an
+      // unknown repository refuses typed.
+      const prepared = await channel.execute(
+        commandFor('dev.worktree.prepare', SCOPE_A, { repoId })
+      )
+      expect(devOperationDecoders['dev.worktree.prepare'].reply(prepared)).toBeTruthy()
+      expect(prepared).toMatchObject({ ok: true, value: { repoId, scheduled: false } })
+      const unknownRepo = await channel.execute(
+        commandFor('dev.worktree.prepare', SCOPE_A, { repoId: randomUUID() })
+      )
+      expect(unknownRepo).toMatchObject({ ok: false, error: { code: 'not_found' } })
 
       const resource = { kind: 'worktree', id: primary.id, generation: primary.generation }
       // Rename refuses the primary (typed) and an unbound command.

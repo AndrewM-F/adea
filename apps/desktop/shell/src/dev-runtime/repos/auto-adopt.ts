@@ -26,18 +26,19 @@ export type AutoAdoptProject = Readonly<{
 type ProjectLifecycle = 'importing' | 'cloning' | 'scanning' | 'ready' | 'archived' | 'failed'
 
 /**
- * Fire-and-forget adoption of every repository binding a project just
+ * Adoption of every repository binding a project just
  * received, in binding order. `adopt` is the composition's seam onto the
  * repository registry's own `dev.repo.adopt` proof path — this module never
- * re-proves anything itself.
+ * re-proves anything itself. The answer settles (never rejects) once every
+ * binding was tried; a caller may wait on it for a bounded time or not at all.
  */
 export function autoAdoptBindings(
   project: AutoAdoptProject,
   adopt: (repoId: string) => Promise<unknown>
-): void {
+): Promise<void> {
   // Owner requirement: archived projects are excluded from auto-adoption.
-  if (project.lifecycle === 'archived') return
-  void (async () => {
+  if (project.lifecycle === 'archived') return Promise.resolve()
+  return (async () => {
     for (const repoId of project.repoIds) {
       try {
         await adopt(repoId)

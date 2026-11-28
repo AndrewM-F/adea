@@ -66,6 +66,9 @@ import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible, createPoll } from '../polling'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { DevCleanupPlan } from './dev-nav-actions'
+import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
+import { withPendingProjects, type DevPendingStarts } from './pending-starts'
+import { startDevTiming } from './start-timing'
 import {
   buildDevNavSource,
   fixtureRuns,
@@ -122,6 +125,8 @@ const GitButlerConsentCard = lazy(() =>
   import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
 )
 const loadActions = () => import('./dev-nav-actions')
+/** How long a project's worktree preparation ask stands before selecting it asks again. */
+const PREPARE_AGAIN_MS = 60_000
 // The GitButler client decodes with the runtime type module; it loads on the first status read so
 // the eager sidebar does not carry it.
 const loadGitButlerClient = () => import('../gitbutler/client')
@@ -167,6 +172,9 @@ const DEV_NAV_POLL_MS = 30_000
 const DIFF_INVALIDATION_DEBOUNCE_MS = 500
 /** How long a project's first session start blocks a second one before its session lists. */
 const FIRST_SESSION_GUARD_MS = 10_000
+/** How often a session start reads the worktree list for a checkout that is not listed yet. */
+const CHECKOUT_READS = 6
+const CHECKOUT_RETRY_MS = 250
 
 /**
  * What the host that owns the cloud workspace hands the Dev sidebar: the
@@ -182,8 +190,11 @@ export type DevWorkspaceNavHost = Readonly<{
   projects?: readonly DevNavCloudProject[]
   /** Linked cloud task lifecycles by task id (in review shows on the leaf). */
   taskStates?: ReadonlyMap<string, TaskLifecycleState>
-  /** Create a cloud project and resolve its id; the repository step binds it. */
-  onCreateProject?: (name: string) => Promise<string>
+  /**
+   * Create a cloud project and resolve its id; the repository step binds it. With `options.id`
+   * the project takes that client-minted id, so the local bind runs beside the create.
+   */
+  onCreateProject?: (name: string, options?: ProjectCreateOptions) => Promise<string>
   /** Save a project's shared identity: its name, icon and icon colour. */
   onUpdateProject?: (
     projectId: string,
@@ -248,8 +259,17 @@ export type DevWorkspaceSidebarProps = Readonly<{
   onSelectSession: (
     projectId: string,
     sessionId: string | null,
-    options?: Readonly<{ created?: boolean }>
+    options?: Readonly<{
+      created?: boolean
+      /** A session just created: what its pane and first terminal need before it is listed. */
+      session?: Readonly<{ worktreeId: string; repoId: string; generation: number }>
+    }>
   ) => void
+  /**
+   * The entry's record of projects being added and sessions being started, which it draws and
+   * selects before the runtime and the workspace service list them. Absent in fixtures.
+   */
+  pendingStarts?: DevPendingStarts
   /** The approved folder on a machine the person opened instead of a session; undefined clears it. */
   selectedLocationId?: string | undefined
   onSelectLocation?: (target: DevNavLocationTarget | undefined) => void
@@ -473,7 +493,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       activeWorkspaceName: props.host?.activeWorkspaceName,
       workspaces: props.host?.workspaces ?? [],
       // Fixtures are not cloud projects, so they are never joined against one.
-      cloudProjects: props.fixture ? undefined : props.host?.projects,
+      // A project being added shows (named after its folder) until the cloud list carries it.
+      cloudProjects: props.fixture
+        ? undefined
+        : withPendingProjects(props.host?.projects, props.pendingStarts?.projects() ?? []),
       bindings: props.bindings,
       worktrees: worktrees(),
       runs: effectiveRuns(),
@@ -1075,27 +1098,71 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return { kind: 'new-worktree', project, repoId, baseRef, baseRefs }
   }
 
+  /** Reads the register and the worktree list side by side: what a session start looks at. */
+  const readBindingsAndWorktrees = () =>
+    Promise.all([Promise.resolve(props.onBindingsChanged()), refresh()]).then(
+      () => undefined,
+      () => undefined
+    )
+
+  /** Marks a project's session start in flight until `work` settles: its center shows the
+   *  terminal coming instead of a "no session" page. */
+  const whileStarting = (projectId: string, work: () => Promise<unknown>): void => {
+    const end = props.pendingStarts?.beginStart(projectId)
+    void work()
+      .catch((error: unknown) => fail(message(error, 'The session could not start.')))
+      .finally(() => end?.())
+  }
+
+  /**
+   * Shows a session the sidebar just created at once, with what its first terminal needs: the
+   * projection and the worktree list catch up behind it rather than in front of it.
+   */
+  const openCreatedSession = (
+    projectId: string,
+    created: Readonly<{ id: string; generation: number; worktreeId: string; repoId: string }>,
+    mark?: (phase: string) => void
+  ) => {
+    props.onSelectSession(projectId, created.id, {
+      created: true,
+      session: {
+        worktreeId: created.worktreeId,
+        repoId: created.repoId,
+        generation: created.generation,
+      },
+    })
+    mark?.('session shown')
+    void props.onBindingsChanged()
+    void refresh()
+    void readGitButler()
+  }
+
   const createLeaf = (project: NavProject, afterReload = false) => {
     const next = newWorktreeFor(project)
     if (!next) {
       // Before the register is read (or just after a project was added, before the read that
       // lists its folder comes back) the project looks like one without code: read it, then decide.
       if (production() && !afterReload) {
-        props.announce(`Loading ${project.name}…`)
-        const retry = () => {
+        whileStarting(project.id, async () => {
+          await readBindingsAndWorktrees()
           const current = activeProjects().find((candidate) => candidate.id === project.id)
           createLeaf(current ?? project, true)
-        }
-        void Promise.resolve(props.onBindingsChanged()).then(retry, retry)
+        })
         return
       }
-      // A session is always in its project's folder, so New session never asks for one. A project
-      // with no folder on this device gets it from Project settings.
-      fail(
-        production()
-          ? `${project.name} has no folder on this device yet. Choose one in Project settings.`
-          : `${project.name} has no local repository on this device.`
-      )
+      // A session is always in its project's folder. A project with no folder on this device gets
+      // one now: the picker opens for it.
+      if (production()) {
+        const binding = source().projects.get(project.id)?.binding
+        console.warn(
+          `[dev-sidebar] no folder for project ${project.id}: ` +
+            (binding
+              ? `binding source ${binding.source ?? 'local_repo'}, ${binding.repoIds?.length ?? 0} repo(s)`
+              : `no binding among ${props.bindings.length} listed (${props.bindings.map(({ id }) => id).join(', ')})`)
+        )
+        fail(`${project.name} has no folder on this device yet. Choose its folder to start.`)
+        setDialog({ kind: 'add-repository', projectId: project.id, name: project.name })
+      } else fail(`${project.name} has no local repository on this device.`)
       return
     }
     if ('error' in next) {
@@ -1104,13 +1171,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     // A remote-only project has no checkout to share; it keeps its worktrees.
     if (worktreesOff() && source().projects.get(project.id)?.binding?.source !== 'remote_only') {
-      startSessionInCheckout(project)
+      whileStarting(project.id, () => startSessionInCheckout(project))
       return
     }
     // Worktrees ON: New session starts at once on a fresh worktree with a suggested branch name,
     // and its first terminal opens into the default harness. Naming a branch first is what the
     // New worktree row is for.
-    startSessionInNewWorktree(next)
+    whileStarting(project.id, () => startSessionInNewWorktree(next))
   }
 
   const takenBranchNames = (projectId: string) =>
@@ -1119,50 +1186,64 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .flatMap((record) => [record.branchRef, record.headRef])
       .filter((ref): ref is string => typeof ref === 'string')
 
-  const startSessionInNewWorktree = (state: Extract<DialogState, { kind: 'new-worktree' }>) => {
+  const startSessionInNewWorktree = async (
+    state: Extract<DialogState, { kind: 'new-worktree' }>
+  ): Promise<void> => {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
+    const mark = startDevTiming('new session (worktree)')
     props.announce(`Starting a session in ${state.project.name}…`)
-    void (async () => {
-      const problem = await createWorktreeSession(state, branchName)
-      if (!problem) return
-      // New session never asks for a folder. A worktree that needs one (no authorized folder above
-      // the repository) or that the project cannot have (a plain folder) is skipped: the session
-      // starts in the project's own checkout, as it does with worktrees off.
-      if (sessionFallsBackToCheckout(problem.code) && primaryCheckout(state.project.id)) {
-        setWorktreeNeedsRoot(false)
-        startSessionInCheckout(state.project)
-        return
-      }
-      fail(`A session could not start in ${state.project.name}: ${problem.message}`)
-    })()
+    const problem = await createWorktreeSession(state, branchName, true, mark)
+    if (!problem) return
+    // New session never asks for a folder. A worktree that needs one (no authorized folder above
+    // the repository) or that the project cannot have (a plain folder) is skipped: the session
+    // starts in the project's own checkout, as it does with worktrees off.
+    if (sessionFallsBackToCheckout(problem.code) && primaryCheckout(state.project.id)) {
+      setWorktreeNeedsRoot(false)
+      await startSessionInCheckout(state.project)
+      return
+    }
+    fail(`A session could not start in ${state.project.name}: ${problem.message}`)
+  }
+
+  /**
+   * The project's main checkout, read again a few times while it is not listed: the runtime lists
+   * a just-added folder's checkout once it has proven the repository, which can land a moment
+   * after the project itself.
+   */
+  const awaitPrimaryCheckout = async (projectId: string) => {
+    let checkout = primaryCheckout(projectId)
+    for (let attempt = 0; !checkout && attempt < CHECKOUT_READS; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CHECKOUT_RETRY_MS))
+      await refresh()
+      checkout = primaryCheckout(projectId)
+    }
+    return checkout
   }
 
   /** Worktrees OFF: "New session" starts a session in the main checkout; the runtime branches it. */
-  const startSessionInCheckout = (project: NavProject, afterRead = false) => {
-    const checkout = primaryCheckout(project.id)
+  const startSessionInCheckout = async (project: NavProject): Promise<void> => {
+    const mark = startDevTiming('new session (checkout)')
+    const scope = props.scope
+    if (!scope) {
+      fail('Dev Runtime isn’t ready yet.')
+      return
+    }
+    const checkout = await awaitPrimaryCheckout(project.id)
     if (!checkout) {
-      // A project added a moment ago is listed before the runtime's worktree read comes back:
-      // read it now and go on, rather than calling a checkout that is on its way missing.
-      if (!afterRead) {
-        props.announce(`Loading ${project.name}…`)
-        const retry = () => startSessionInCheckout(project, true)
-        void refresh().then(retry, retry)
-        return
-      }
-      fail(`${project.name}'s main checkout is not listed by the runtime yet.`)
+      fail(
+        `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
+      )
       return
     }
     props.announce(`Starting a session in ${project.name}…`)
-    void runAction(async (actions, scope) => {
-      const created = await actions.createSessionOn(props.runtime, scope, project.id, checkout)
-      if (!created.ok) {
-        fail(`A session could not start in ${project.name}: ${created.message}`)
-        return
-      }
-      await props.onBindingsChanged()
-      void readGitButler()
-      props.onSelectSession(project.id, created.value, { created: true })
-    })
+    const actions = await loadActions()
+    const created = await actions.startSessionOn(props.runtime, scope, project.id, checkout)
+    mark('session created')
+    if (!created.ok) {
+      fail(`A session could not start in ${project.name}: ${created.message}`)
+      return
+    }
+    openCreatedSession(project.id, created.value, mark)
   }
 
   // ─── New worktree popover (Worktrees ON) ──────────────────────────────────
@@ -1362,18 +1443,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!production() || !record) return
     const label = leafLabel(leaf, project)
     props.announce(`Starting a session on ${label}…`)
-    void runAction(async (actions, scope) => {
-      const created = await actions.createSessionOn(props.runtime, scope, project.id, record)
-      if (!created.ok) {
-        fail(`A session could not start on ${label}: ${created.message}`)
-        return
-      }
-      await props.onBindingsChanged()
-      if (pendingLeafId() === leaf.id) {
-        setPendingLeafId(undefined)
-        props.onSelectSession(project.id, created.value, { created: true })
-      }
-    })
+    whileStarting(project.id, () =>
+      runAction(async (actions, scope) => {
+        const created = await actions.startSessionOn(props.runtime, scope, project.id, record)
+        if (!created.ok) {
+          fail(`A session could not start on ${label}: ${created.message}`)
+          return
+        }
+        if (pendingLeafId() === leaf.id) {
+          setPendingLeafId(undefined)
+          openCreatedSession(project.id, created.value)
+        } else void props.onBindingsChanged()
+      })
+    )
   }
 
   // ─── Dialog submissions ───────────────────────────────────────────────────
@@ -1392,7 +1474,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const createWorktreeSession = async (
     state: Extract<DialogState, { kind: 'new-worktree' }>,
     branchName: string,
-    startSession = true
+    startSession = true,
+    mark?: (phase: string) => void
   ): Promise<Readonly<{ message: string; code?: string }> | undefined> => {
     const scope = props.scope
     if (!scope) return { message: 'Dev Runtime is unavailable.' }
@@ -1410,26 +1493,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       return { message: result.message, ...(result.code ? { code: result.code } : {}) }
     }
+    mark?.('worktree created')
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
-    await afterWorktreeChange()
     // "New session" is how a person asks for a terminal: start the session on the worktree just
-    // made instead of leaving a session-less worktree to find and click.
+    // made instead of leaving a session-less worktree to find and click. The worktree list is
+    // read beside it, not before it: the session names its worktree by id.
     const worktreeId = (result.value as { worktree?: { id?: unknown } } | undefined)?.worktree?.id
-    if (startSession && typeof worktreeId === 'string') {
-      props.announce(`Starting a session on ${branchName}…`)
-      const created = await actions.createSessionOn(props.runtime, scope, state.project.id, {
-        id: worktreeId,
-        projectId: state.project.id,
-        kind: 'managed',
-        repoId: state.repoId,
-      })
-      if (created.ok) {
-        await props.onBindingsChanged()
-        props.onSelectSession(state.project.id, created.value, { created: true })
-      } else {
-        fail(`A session could not start on ${branchName}: ${created.message}`)
-      }
+    if (!startSession || typeof worktreeId !== 'string') {
+      await afterWorktreeChange()
+      return undefined
     }
+    void afterWorktreeChange()
+    props.announce(`Starting a session on ${branchName}…`)
+    const created = await actions.startSessionOn(props.runtime, scope, state.project.id, {
+      id: worktreeId,
+      repoId: state.repoId,
+    })
+    mark?.('session created')
+    if (created.ok) openCreatedSession(state.project.id, created.value, mark)
+    else fail(`A session could not start on ${branchName}: ${created.message}`)
     return undefined
   }
 
@@ -1456,34 +1538,38 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     state: Extract<DialogState, { kind: 'archive-project' | 'delete-project' }>
   ): Promise<string | undefined> => {
     const host = props.host
-    const run = state.kind === 'archive-project' ? host?.onArchiveProject : host?.onDeleteProject
+    const archive = state.kind === 'archive-project'
+    const run = archive ? host?.onArchiveProject : host?.onDeleteProject
     if (!run) return 'This project cannot be changed here.'
     // Read the binding first: the cloud list drops the project as soon as it is gone, and the
-    // joined source drops its binding with it, which used to leave the binding (and the main pane)
-    // behind.
+    // joined source drops its binding with it.
     const binding = source().projects.get(state.projectId)?.binding
-    try {
-      await run(state.projectId)
-    } catch (error) {
-      return message(
-        error,
-        `${state.name} could not be ${state.kind === 'archive-project' ? 'archived' : 'deleted'}.`
-      )
-    }
-    // The cloud project is gone from the list; its local binding goes with it.
+    // This device lets go of the project first: its sessions are archived and its binding removed,
+    // which revokes the folder access no other project uses. Done after the cloud change, the
+    // runtime refused the unbind while a session was live, so the binding (and the folder) stayed
+    // behind and adding the folder again left the new project with no folder.
     const scope = props.scope
     if (binding && scope) {
       const actions = await loadActions()
-      const unbound = await actions.unbindProject(
+      const released = await actions.releaseProject(
         props.runtime,
         scope,
         state.projectId,
         binding.version ?? 1
       )
-      if (!unbound.ok) fail(`${state.name}'s local repository binding was kept: ${unbound.message}`)
-      await props.onBindingsChanged()
+      if (!released.ok) {
+        await props.onBindingsChanged()
+        return `${state.name} could not be removed from this device: ${released.message}`
+      }
     }
-    props.announce(`${state.name} ${state.kind === 'archive-project' ? 'archived' : 'deleted'}.`)
+    try {
+      await run(state.projectId)
+    } catch (error) {
+      await props.onBindingsChanged()
+      return message(error, `${state.name} could not be ${archive ? 'archived' : 'removed'}.`)
+    }
+    await props.onBindingsChanged()
+    props.announce(`${state.name} ${archive ? 'archived' : 'removed'}.`)
     return undefined
   }
 
@@ -1496,17 +1582,92 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     ...(props.pickFolder ? { pickFolder: props.pickFolder } : {}),
   })
 
+  /** Frees a folder a project this workspace no longer lists still holds, for the picker. */
+  const releaseBoundRoot = async (
+    root: Readonly<{ canonicalRoot: string; rootBookmarkId?: string }>
+  ): Promise<Readonly<{ ok: true } | { ok: false; message: string }>> => {
+    const scope = props.scope
+    if (!scope) return { ok: false, message: 'Dev Runtime isn’t ready yet.' }
+    const listed = props.host?.projects
+    const actions = await loadActions()
+    const released = await actions.releaseOrphanRoot(props.runtime, scope, {
+      ...root,
+      // Without the workspace's list nothing is known to be orphaned: every project keeps its folder.
+      isListed: (projectId) =>
+        !listed ||
+        listed.some((project) => project.id === projectId) ||
+        (props.pendingStarts?.projects().some((project) => project.id === projectId) ?? false),
+      nameOf: (projectId) => listed?.find((project) => project.id === projectId)?.name,
+    })
+    return released.ok ? { ok: true } : { ok: false, message: released.message }
+  }
+
+  /**
+   * A project add the picker handed over as it closed: the project shows and is selected now,
+   * named after what was picked, while the workspace project is created and the source bound side
+   * by side. Once bound, its first session starts straight into the default harness; a failed
+   * add takes the row away again and says why.
+   */
+  const projectAddStarted = (add: ProjectAddStarted) => {
+    const mark = startDevTiming('project add')
+    const pending = props.pendingStarts
+    const first = !props.bindings.some((binding) => (binding.source ?? 'local_repo') !== 'none')
+    if (!add.existing) pending?.addProject({ id: add.projectId, name: add.name })
+    setPendingLeafId(undefined)
+    setBrowsedProjectId(undefined)
+    props.onSelectLocation?.(undefined)
+    props.onSelectSession(add.projectId, null)
+    mark('row shown and selected')
+    whileStarting(add.projectId, async () => {
+      const outcome = await add.bound
+      mark('bound')
+      if (!outcome.ok) {
+        pending?.removeProject(add.projectId)
+        fail(outcome.message)
+        // A workspace project made for a source that never bound goes with it.
+        void add.created.then((created) => {
+          if (created === 'created')
+            void props.host?.onDeleteProject?.(add.projectId).catch(() => undefined)
+        })
+        return
+      }
+      props.announce(outcome.message)
+      if (add.existing)
+        void props.host?.onSetProjectSource?.(add.projectId, 'repository').catch(() => undefined)
+      void add.created.then((created) => {
+        mark(`workspace project ${created}`)
+        if (created !== 'failed') return
+        pending?.removeProject(add.projectId)
+        fail(`${add.name} could not be saved to the workspace. Add it again once it is reachable.`)
+      })
+      await readBindingsAndWorktrees()
+      mark('listed')
+      const project = activeProjects().find((candidate) => candidate.id === add.projectId)
+      if (project) startFirstSessionIfEmpty(project, true)
+      if (first) void offerGitButler()
+    })
+  }
+
+  // The rows the cloud list now carries stop being drawn from the pending record.
+  createEffect(
+    () => props.host?.projects,
+    (listed) => {
+      const pending = props.pendingStarts
+      if (!listed || !pending) return
+      for (const project of untrack(pending.projects))
+        if (listed.some(({ id }) => id === project.id)) pending.removeProject(project.id)
+    }
+  )
+
+  /** A host without `onAddStarted` support (fixtures): the picker waited for the add. */
   const onRepositoryImported = async (projectId: string | undefined) => {
-    // Whether this is the device's first repository is read before the projection reloads.
-    const first = !props.bindings.some(
-      (binding) => binding.id !== projectId && (binding.source ?? 'local_repo') !== 'none'
-    )
-    if (projectId) await props.host?.onSetProjectSource?.(projectId, 'repository').catch(() => {})
-    await props.onBindingsChanged()
-    // The project just added opens. The device's first repository keeps first-run onboarding
-    // (and its harness picker) on screen; a later project starts its first session at once.
-    if (projectId) await openAddedProject(projectId, !first)
-    if (first) await offerGitButler()
+    if (projectId) void props.host?.onSetProjectSource?.(projectId, 'repository').catch(() => {})
+    await readBindingsAndWorktrees()
+    if (!projectId) return
+    props.onSelectLocation?.(undefined)
+    props.onSelectSession(projectId, null)
+    const project = activeProjects().find((candidate) => candidate.id === projectId)
+    if (project) startFirstSessionIfEmpty(project, true)
   }
 
   /** Projects whose first session is being started, so a second open does not start another. */
@@ -1514,16 +1675,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   /**
    * After a project becomes selected with no live session, start one the way New session does:
    * its terminal opens into the default harness. A project without code on this device is only
-   * selected, and a project whose start is in flight is left to finish.
+   * selected (unless it was just added, which reads its folder again first), and a project whose
+   * start is in flight is left to finish.
    */
-  const startFirstSessionIfEmpty = (project: NavProject) => {
+  const startFirstSessionIfEmpty = (project: NavProject, justAdded = false) => {
     if (!production() || firstSessionsStarting.has(project.id)) return
     // What the person sees decides: a session whose worktree is gone is still in the binding
     // but shows no tab or row, so the project reads "no session yet" and gets its first one.
     if (sessionLeavesOf(project).length > 0) return
     const next = newWorktreeFor(project)
-    if (!next) return
-    if ('error' in next) {
+    if (!next && !justAdded) return
+    if (next && 'error' in next) {
       toast.error(next.error)
       return
     }
@@ -1531,20 +1693,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // The new session lists within a projection read; until then a repeat open is ignored.
     setTimeout(() => firstSessionsStarting.delete(project.id), FIRST_SESSION_GUARD_MS)
     createLeaf(project)
-  }
-
-  /** Opens a project that was just added, starting its first session unless it is the first run. */
-  const openAddedProject = async (projectId: string, startFirstSession: boolean) => {
-    const find = () => activeProjects().find((candidate) => candidate.id === projectId)
-    // The projection can list the new project a read later than the import answered.
-    let project = find()
-    if (!project) {
-      await refresh()
-      project = find()
-    }
-    props.onSelectLocation?.(undefined)
-    props.onSelectSession(projectId, null)
-    if (project && startFirstSession) startFirstSessionIfEmpty(project)
   }
 
   /**
@@ -1597,6 +1745,30 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       if (selected) lastLeafByProject.set(selected.projectId, selected.leafId)
     }
   )
+  /** When each project last asked the runtime to prepare a worktree (one ask per minute). */
+  const preparedAt = new Map<string, number>()
+  /**
+   * Worktrees ON: ask the runtime to have a checkout ready for this project's next New session,
+   * so it skips `git worktree add`. Fire and forget: a miss only means the usual create runs.
+   */
+  const prepareNewSession = (project: NavProject) => {
+    const scope = props.scope
+    if (!production() || !scope) return
+    // A project with no session starts its first one as it opens: nothing to get ahead of.
+    if (sessionLeavesOf(project).length === 0) return
+    // A remote-only project keeps its worktrees with worktrees off, as New session does.
+    if (worktreesOff() && source().projects.get(project.id)?.binding?.source !== 'remote_only')
+      return
+    const last = preparedAt.get(project.id)
+    if (last !== undefined && Date.now() - last < PREPARE_AGAIN_MS) return
+    const next = newWorktreeFor(project)
+    if (!next || 'error' in next) return
+    preparedAt.set(project.id, Date.now())
+    void loadActions()
+      .then((actions) => actions.prepareWorktree(props.runtime, scope, next.repoId))
+      .catch(() => undefined)
+  }
+
   /** Selecting a project opens its last (or first) session; with none it selects the project. */
   const selectProject = (project: NavProject, closeSheet: () => void) => {
     const leaves = sessionLeavesOf(project)
@@ -1727,7 +1899,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     projectsOnly={horizontal()}
                     selectedProjectId={props.selectedProjectId || null}
                     onSelectProject={(project) => selectProject(project, closeSheet)}
-                    onProjectActivate={(project) => setBrowsedProjectId(project.id)}
+                    onProjectActivate={(project) => {
+                      setBrowsedProjectId(project.id)
+                      prepareNewSession(project)
+                    }}
                     onCreateProject={props.fixture ? undefined : () => openNewProject()}
                     createDisabled={!production()}
                     createDisabledReason="Start the runtime to add projects."
@@ -1946,13 +2121,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               const archive = state.kind === 'archive-project'
               return (
                 <DevConfirmDialog
-                  title={`${archive ? 'Archive' : 'Delete'} ${state.name}?`}
+                  title={`${archive ? 'Archive' : 'Remove'} ${state.name}?`}
                   description={
                     archive
-                      ? 'Hidden for everyone. Restore it in Settings. Files aren’t touched.'
-                      : 'Removed for everyone. Can’t be undone. Files aren’t touched.'
+                      ? 'Hidden for everyone. Its sessions are archived and this device stops using its folder. Restore it in Settings. Files aren’t touched.'
+                      : 'Removed for everyone in this workspace. Its sessions are archived and this device stops using its folder. Can’t be undone. Files aren’t touched.'
                   }
-                  confirmLabel={archive ? 'Archive project' : 'Delete project'}
+                  confirmLabel={archive ? 'Archive project' : 'Remove project'}
                   destructive={!archive}
                   onConfirm={() => confirmProject(state)}
                   onClose={close}
@@ -2026,6 +2201,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 {...(state.kind === 'add-repository' && state.path
                   ? { initialQuery: state.path }
                   : {})}
+                onAddStarted={projectAddStarted}
+                releaseBoundRoot={releaseBoundRoot}
                 onImported={(projectId) => void onRepositoryImported(projectId)}
                 onCreated={() => void props.onBindingsChanged()}
                 onClose={close}

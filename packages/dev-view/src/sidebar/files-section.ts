@@ -53,3 +53,23 @@ export function setFilesSection(change: Partial<FilesSectionState>): void {
     // Blocked or full storage: the section holds for this page load.
   }
 }
+
+/** What decides the folder the Files section (and Source control) shows. */
+export type FilesSectionRootInput = Readonly<{
+  /** The checkout of a project row the person just clicked, while that click stands. */
+  browsedCheckoutId?: string | undefined
+  /** The selected session's own worktree, when one is selected and its worktree is known. */
+  sessionWorktreeId?: string | undefined
+  /** The selected project's main checkout. */
+  projectCheckoutId?: string | undefined
+}>
+
+/**
+ * The worktree Files and Source control show. A project is a folder, so a clicked project row
+ * shows its checkout at once, whatever is selected; else the selected session's worktree; else
+ * the selected project's checkout, also while the selected session's worktree is not known, so
+ * Files never falls back to whichever worktree on the node is ready first (another project's).
+ */
+export function filesSectionWorktreeId(input: FilesSectionRootInput): string | undefined {
+  return input.browsedCheckoutId ?? input.sessionWorktreeId ?? input.projectCheckoutId
+}

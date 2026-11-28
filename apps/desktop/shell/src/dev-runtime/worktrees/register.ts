@@ -230,6 +230,12 @@ function requireWorktreeResource(command: DevCommand, body: { worktreeId: string
 export function registerWorktreeRuntime(input: RegistrarInput): {
   commands: readonly DevOperation[]
   registeredCommands: number
+  /** Prepare a checkout ahead of the next New session; never throws. */
+  prepare: (repoId: string) => Promise<boolean>
+  /** Remove a repository's prepared checkouts; never throws. */
+  discardPrepared: (
+    repo: Parameters<WorktreeService['discardPreparedWorktrees']>[0]
+  ) => Promise<void>
 } {
   const service =
     input.service ??
@@ -271,6 +277,46 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
       repoCanonicalRoot,
       ...(preferredFolder ? { preferredFolder } : {}),
     })
+  }
+
+  /** Where `dev.worktree.create` puts this repository's worktrees. */
+  function createBaseDir(repo: { id: string; canonicalRoot: string; layout?: string }): string {
+    // A managed bare clone (remote-only project) has no user bookmark
+    // above it: its worktrees live under its owner-only managed base.
+    if (repo.layout === 'bare_managed') return ensureManagedWorktreeBase(input.dataDir, repo.id)
+    try {
+      return worktreeBaseDir(repo.canonicalRoot)
+    } catch (error) {
+      // A repository added on its own has no authorized folder above it for `adea-worktrees`:
+      // its worktrees go to Adea's own owner-only folder instead of New session falling back to
+      // the main checkout (Mac check R11, Nov 28).
+      if ((error as { code?: unknown } | undefined)?.code !== 'unauthorized_root') throw error
+      return ensureManagedWorktreeBase(input.dataDir, repo.id)
+    }
+  }
+
+  /** Best effort and idempotent: a prepared checkout is only a latency hedge.
+   *  With GitButler owning the main checkout (worktrees off) nothing is made. */
+  async function prepare(repoId: string): Promise<boolean> {
+    try {
+      const repo = service.listRepos(input.scope).find((entry) => entry.id === repoId)
+      if (!repo || repo.kind !== 'git') return false
+      input.gitButlerGuard?.('checkout', repo.canonicalRoot)
+      const result = await service.prepareWorktrees({
+        scope: input.scope,
+        repoId,
+        worktreeBaseDir: createBaseDir(repo),
+      })
+      return result.scheduled
+    } catch {
+      return false
+    }
+  }
+
+  async function discardPrepared(
+    repo: Parameters<WorktreeService['discardPreparedWorktrees']>[0]
+  ): Promise<void> {
+    await service.discardPreparedWorktrees(repo).catch(() => undefined)
   }
 
   function currentGeneration(worktreeId: string): number {
@@ -334,16 +380,24 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         ...(body.destinationName !== undefined
           ? { destinationName: body.destinationName as string }
           : {}),
-        // A managed bare clone (remote-only project) has no user bookmark
-        // above it: its worktrees live under its owner-only managed base.
-        worktreeBaseDir:
-          repo.layout === 'bare_managed'
-            ? ensureManagedWorktreeBase(input.dataDir, repo.id)
-            : worktreeBaseDir(repo.canonicalRoot),
+        worktreeBaseDir: createBaseDir(repo),
         idempotencyKey: command.idempotencyKey,
         ...(input.copyEnvFiles?.() ? { copyEnvFiles: true } : {}),
       })
       return worktreeOperation(result, 'ready')
+    },
+
+    // Fire and forget from the sidebar when a project is selected or added:
+    // the reply says only whether a background preparation was queued.
+    'dev.worktree.prepare': async (command) => {
+      const body = devOperationDecoders['dev.worktree.prepare'].request(command.body)
+      if (command.resource !== undefined) {
+        throw devError('identity_mismatch', 'dev.worktree.prepare carries no resource binding')
+      }
+      const repoId = body.repoId as string
+      if (!service.listRepos(input.scope).some((entry) => entry.id === repoId))
+        throw devError('not_found', 'repository is not registered on this runtime node')
+      return { repoId, scheduled: await prepare(repoId) }
     },
 
     'dev.worktree.retryBootstrap': async (command) => {
@@ -743,5 +797,10 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     })
     registeredCommands += 1
   }
-  return { commands: Object.keys(handlers) as DevOperation[], registeredCommands }
+  return {
+    commands: Object.keys(handlers) as DevOperation[],
+    registeredCommands,
+    prepare,
+    discardPrepared,
+  }
 }

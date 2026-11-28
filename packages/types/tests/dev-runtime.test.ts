@@ -143,7 +143,8 @@ describe('Dev Runtime operation registry', () => {
     // Direct pairing adds dev.machine.directList, directPair, directCheck and directRemove.
     // Running turns on a directly paired machine adds dev.machine.directUse.
     // SSH password and passphrase prompts add dev.machine.askpassList and askpassAnswer.
-    expect(devOperations).toHaveLength(297)
+    // The prepared worktree pool adds dev.worktree.prepare.
+    expect(devOperations).toHaveLength(298)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -756,6 +757,40 @@ describe('Dev Runtime reply envelope', () => {
         },
       })
     ).toThrow('page exceeds 500 items')
+  })
+
+  // Mac check Nov 28: after Remove project the list carried the archived sessions with
+  // `archivedAt`, the decoder refused the key, and every projection read failed from then on.
+  test('decodes an archived session that says when it was archived', () => {
+    const observedAt = '2026-11-28T03:16:41.600Z'
+    const archived = {
+      id: '7dec84c5-0000-4000-8000-000000000041',
+      scope,
+      projectId: '00000000-0000-4000-8000-000000000020',
+      repoId: '00000000-0000-4000-8000-000000000030',
+      worktreeId: '00000000-0000-4000-8000-000000000050',
+      lifecycle: 'active',
+      archived: true,
+      archivedAt: '2026-11-28T03:16:41.493Z',
+      projection: 'terminal_fallback',
+      generation: 1,
+      version: 3,
+    }
+    const reply = {
+      schemaVersion: 1,
+      operation: 'dev.session.list',
+      requestId: '00000000-0000-4000-8000-000000000004',
+      ok: true,
+      value: { items: [archived], observedAt },
+      observedAt,
+    }
+    expect(decodeDevReply(reply)).toEqual(reply)
+    expect(() =>
+      decodeDevReply({
+        ...reply,
+        value: { items: [{ ...archived, archivedAt: 'yesterday' }], observedAt },
+      })
+    ).toThrow('archivedAt')
   })
 
   test('rejects unknown versions and unknown operations', () => {
@@ -1835,6 +1870,20 @@ describe('worktree DTOs (ADR 0011)', () => {
         reply('dev.worktree.diffSummary', [summary])
       )
     ).toBeTruthy()
+
+    const prepare = devOperationDecoders['dev.worktree.prepare']
+    expect(prepare.request({ repoId: worktree.repoId })).toEqual({ repoId: worktree.repoId })
+    expect(() => prepare.request({})).toThrow()
+    expect(devOperationDefinitions['dev.worktree.prepare']).toMatchObject({
+      capabilities: ['dev.worktree.manage'],
+      resource: null,
+    })
+    expect(
+      prepare.reply(reply('dev.worktree.prepare', { repoId: worktree.repoId, scheduled: true }))
+    ).toBeTruthy()
+    expect(() =>
+      prepare.reply(reply('dev.worktree.prepare', { repoId: worktree.repoId, scheduled: 'yes' }))
+    ).toThrow('expected boolean')
   })
 })
 

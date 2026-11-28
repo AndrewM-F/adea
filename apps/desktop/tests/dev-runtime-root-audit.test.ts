@@ -113,11 +113,12 @@ describe('root bookmark audit in the shipped composition', () => {
       mkdirSync(folder)
       const bookmark = host.roots.authorize({ scope: SCOPE, absolutePath: folder })
 
+      // The import answers once its repository is adopted (bounded), so it is awaited.
       const importProject = projectSession.providers['dev.project.import']! as (
         command: DevCommand
-      ) => Project
+      ) => Promise<Project>
       const projectId = randomUUID()
-      const project = importProject(
+      const project = await importProject(
         commandFor('dev.project.import', SCOPE, { projectId, rootBookmarkId: bookmark.id })
       )
 

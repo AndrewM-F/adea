@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
-  recoveryNoticeOutdated,
   resolveDevSelection,
   selectableDevProjects,
+  selectionRecoveryNotice,
 } from '../src/selection'
 
 const projects = [
@@ -261,34 +261,16 @@ describe('selectableDevProjects', () => {
   })
 })
 
-// Live cert 2026-11-27 (dev session): "This project has no live sessions…" stayed up while the
-// project's first session, started by New session in a terminal, was running.
-describe('recoveryNoticeOutdated', () => {
-  test('"no live sessions" comes down once the project lists a session', () => {
-    const empty = resolveDevSelection({
-      projects: [{ id: 'project-c', sessions: [] }],
-      requestedProjectId: 'project-c',
-      requestedSessionId: null,
-    })
-    expect(empty).toMatchObject({ status: 'recovered', reason: 'project_empty' })
-    expect(recoveryNoticeOutdated('project_empty', empty)).toBe(false)
-    // New session starts one at once; once listed the project has a live session.
-    const started = resolveDevSelection({
-      projects: [{ id: 'project-c', sessions: [{ id: 'session-c1', archived: false }] }],
-      requestedProjectId: 'project-c',
-      requestedSessionId: 'session-c1',
-    })
-    expect(recoveryNoticeOutdated('project_empty', started)).toBe(true)
+describe('selectionRecoveryNotice', () => {
+  // Owner feedback 2026-11-28: the "This project has no live sessions" toast is unnecessary.
+  test('a project with no live sessions recovers with no notice', () => {
+    expect(selectionRecoveryNotice('project_empty')).toBeUndefined()
   })
 
-  test('other notices, and no notice, are left as they are', () => {
-    const resolved = resolveDevSelection({
-      projects,
-      requestedProjectId: 'project-b',
-      requestedSessionId: 'session-b1',
-    })
-    expect(recoveryNoticeOutdated('session_missing', resolved)).toBe(false)
-    expect(recoveryNoticeOutdated(undefined, resolved)).toBe(false)
-    expect(recoveryNoticeOutdated('project_empty', { status: 'empty' })).toBe(false)
+  test('a link that no longer resolves still says what was selected instead', () => {
+    expect(selectionRecoveryNotice('session_missing')).toBe(
+      'That session link is no longer available. A live session is selected.'
+    )
+    expect(selectionRecoveryNotice('project_missing')).toContain('first live project')
   })
 })

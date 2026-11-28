@@ -18,6 +18,14 @@ import type { ScanBookmarkRow } from './scan-preview-model'
 /** The longest project name the workspace service stores. */
 const PROJECT_NAME_MAX_LENGTH = 80
 
+/** Whether an import refusal is the runtime saying another project already holds this folder. */
+export function isRootAlreadyBound(failure: Readonly<{ code?: string; message: string }>): boolean {
+  return (
+    failure.code === 'identity_mismatch' &&
+    /already bound to this authorized root/i.test(failure.message)
+  )
+}
+
 /** Trim a candidate name to what the workspace service accepts. */
 export function clampProjectName(name: string): string {
   const trimmed = name.trim()

@@ -39,7 +39,23 @@ test('a keyboard move of the divider is kept', async () => {
   host.remove()
 })
 
-test('a double click on the divider forgets the kept split and fits the projects again', async () => {
+// Owner feedback 2026-11-28: the Files view starts at 50-50 on the sidebar by default.
+test('with no kept split, Projects and Files share the sidebar evenly', async () => {
+  localStorage.removeItem(SIDEBAR_SPLIT_STORAGE_KEY)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <SidebarSplit top={<p>Projects</p>} bottom={<p>Files</p>} bottomId="files" />,
+    host
+  )
+  await settle()
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
+  dispose()
+  host.remove()
+})
+
+test('a double click on the divider forgets the kept split and goes back to even', async () => {
   localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.7')
   const host = document.createElement('div')
   document.body.append(host)
@@ -55,7 +71,6 @@ test('a double click on the divider forgets the kept split and fits the projects
   handle!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   await settle()
   expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).toBeNull()
-  // Unmeasured (no layout here) the fitted split is the even one.
   expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
   dispose()
   host.remove()

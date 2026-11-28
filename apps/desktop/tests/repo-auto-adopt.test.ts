@@ -248,7 +248,7 @@ describe('adoptUnadopted seam (the exact dev.repo.adopt proof, no fork)', () => 
 })
 
 describe('onProjectBound hook (one fire per binding event, never blocking)', () => {
-  function hookFixture(onProjectBound: (project: Project) => void) {
+  function hookFixture(onProjectBound: (project: Project) => void | Promise<unknown>) {
     const root = mkdtempSync(join(tmpdir(), 'adea-auto-adopt-hook-'))
     const dataDir = join(root, 'data')
     const workspace = realpathSync(mkdtempSync(join(root, 'ws-')))
@@ -304,6 +304,53 @@ describe('onProjectBound hook (one fire per binding event, never blocking)', () 
       expect(seen).toEqual([imported])
       expect(seen[0]?.repoIds).toHaveLength(1)
       expect(seen[0]?.lifecycle).toBe('ready')
+    } finally {
+      fix.cleanup()
+    }
+  })
+
+  test('import answers once the adoption the hook started has settled', async () => {
+    const adopted = Promise.withResolvers<void>()
+    const fix = hookFixture(() => adopted.promise)
+    try {
+      const project = fix.projectSession.providers['dev.project.import']! as (
+        command: DevCommand
+      ) => Project | Promise<Project>
+      let answered = false
+      const reply = Promise.resolve(
+        project(
+          command('dev.project.import', {
+            projectId: '00000000-0000-4000-8000-0000000000b4',
+            rootBookmarkId: fix.bookmarkId,
+          })
+        )
+      ).then((value) => {
+        answered = true
+        return value
+      })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      // The checkout is listed once the repository is proven: the reply waits for that.
+      expect(answered).toBe(false)
+      adopted.resolve()
+      expect((await reply).id).toBe('00000000-0000-4000-8000-0000000000b4')
+    } finally {
+      fix.cleanup()
+    }
+  })
+
+  test('a failed adoption still answers the import with its binding', async () => {
+    const fix = hookFixture(() => Promise.reject(new Error('proof refused')))
+    try {
+      const project = fix.projectSession.providers['dev.project.import']! as (
+        command: DevCommand
+      ) => Project | Promise<Project>
+      const imported = await project(
+        command('dev.project.import', {
+          projectId: '00000000-0000-4000-8000-0000000000b5',
+          rootBookmarkId: fix.bookmarkId,
+        })
+      )
+      expect(fix.projectSession.findRepoBindings(imported.repoIds[0]!)).toHaveLength(1)
     } finally {
       fix.cleanup()
     }

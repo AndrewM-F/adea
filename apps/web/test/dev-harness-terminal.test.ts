@@ -1,7 +1,14 @@
-import { expect, test } from 'bun:test'
+import { beforeEach, expect, test } from 'bun:test'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import { launchDefaultHarnessTerminal } from '../src/lib/dev-harness-terminal'
+import {
+  launchDefaultHarnessTerminal,
+  prepareDefaultHarnessTerminal,
+} from '../src/lib/dev-harness-terminal'
+import { forgetLaunchFacts } from '../src/lib/dev-launch-decision'
+
+// The facts a launch reads are remembered while the app runs; every test starts without them.
+beforeEach(() => forgetLaunchFacts())
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -153,4 +160,27 @@ test('a model last picked for the default harness rides along', async () => {
   })
   expect(launched[0]?.['harnessInstallationId']).toBe('inst-pi')
   expect(launched[0]?.['modelId']).toBe('pi-model')
+})
+
+test('a prepared launch dispatches without waiting on the workspace or inventory reads again', async () => {
+  const client = { getWorkspace: async () => ({ agents: [] }) as never }
+  const ready = runtimeWith()
+  await prepareDefaultHarnessTerminal({
+    client,
+    runtime: ready.runtime,
+    workspaceId: scope.workspaceId,
+    scope,
+  })
+  // The reads now hang: a launch that waited on them would never dispatch.
+  const never = new Promise<void>(() => undefined)
+  const { runtime, seen } = runtimeWith({ 'dev.harness.inventory': never })
+  const result = await launchDefaultHarnessTerminal({
+    client: { getWorkspace: () => never as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: {},
+  })
+  expect(result).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(dispatches(seen)).toBe(1)
 })

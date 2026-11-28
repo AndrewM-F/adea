@@ -40,8 +40,6 @@ type DevEmptyCircumstance =
   | 'no-worktree'
   /** A project and session are selected but this pane has no terminal. */
   | 'no-terminal'
-  /** A new session's first terminal is starting its default harness. */
-  | 'terminal-starting'
   /** The pane was just closed and its runtime instance was ended. */
   | 'terminal-freed'
   /** The pane was just closed but the runtime kept the instance running. */
@@ -77,11 +75,6 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
     icon: () => <TerminalSquare aria-hidden="true" />,
     title: 'ADEA',
     detail: 'No terminal open. Start a new session.',
-  },
-  'terminal-starting': {
-    icon: () => <TerminalSquare aria-hidden="true" />,
-    title: 'Starting terminal',
-    detail: 'Opening your default harness.',
   },
   'terminal-freed': {
     icon: () => <TerminalSquare aria-hidden="true" />,

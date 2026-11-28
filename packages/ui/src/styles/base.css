@@ -57,6 +57,39 @@
   }
 }
 
+/* The send control never gives way to the pills. A composer's footer row is two tool groups that
+   may both shrink; when the row ran out of room just above the fold breakpoint, the trailing
+   group (dictation, voice, send) took its share of the shortfall and the send button was cut off
+   at the composer's edge. The trailing group keeps its size, so the leading one (attach and the
+   control pills) truncates and, below 28rem, folds instead. @adea-ai/ui's MessageComposer keeps
+   it from the release after 0.162.15; this stays harmless beside it. */
+[data-slot='prompt-input-footer'] > [data-slot='prompt-input-tools']:last-child:not(:first-child) {
+  flex-shrink: 0;
+}
+
+/* A searchable picker (a command palette in a popover laid out as a column: the composer's model
+   selector) has one scroll, its list. The panel is no taller than the room on its side of the
+   trigger (`--available-height`, which the positioning writes), the search box, provider tabs and
+   footer keep their size, and the list shrinks to what is left. Without it a short window kept
+   the panel's full height and pushed the search box off-screen. @adea-ai/ui's model selector
+   carries the same bounds from the release after 0.162.15; this stays harmless beside them. */
+[data-slot='popover-content'].flex-col:has([data-slot='command-list']) {
+  max-height: var(--available-height);
+
+  :is([data-slot='command'], [data-slot='tabs'], [data-slot='tabs-content']):has(
+    [data-slot='command-list']
+  ),
+  [data-slot='command-list'] {
+    min-height: 0;
+  }
+
+  [data-slot='command-input-wrapper'],
+  [data-slot='tabs-list'],
+  [data-slot='model-selector-footer'] {
+    flex-shrink: 0;
+  }
+}
+
 /* Alert copy reads beside its icon, wherever a centred dialog hosts the alert
    (the shared About dialog centres its identity block around the mark). The
    alert is a grid whose glyph column stays on the start edge, so an inherited

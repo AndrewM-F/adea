@@ -34,6 +34,29 @@ describe('createProjectionLoad', () => {
     expect(applied).toEqual(['new'])
   })
 
+  test('a load a newer one superseded resolves only once the newer projection is applied', async () => {
+    const applied: (string | undefined)[] = []
+    const reads = [deferred<string>(), deferred<string>()]
+    let call = 0
+    const load = createProjectionLoad({
+      read: () => reads[call++]!.promise,
+      apply: (value) => applied.push(value),
+    })
+    let firstDone = false
+    const first = load(scope).then(() => {
+      firstDone = true
+    })
+    const second = load(scope)
+    reads[0]!.resolve('old')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Its caller reads what it changed next; the superseded answer is not that.
+    expect(firstDone).toBe(false)
+    reads[1]!.resolve('new')
+    await Promise.all([first, second])
+    expect(firstDone).toBe(true)
+    expect(applied).toEqual(['new'])
+  })
+
   test('a transient failure keeps the projection already shown for that scope', async () => {
     const applied: (string | undefined)[] = []
     let fail = false

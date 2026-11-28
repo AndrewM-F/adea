@@ -313,6 +313,13 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
     integerValue(item.filesChanged, `${path}.filesChanged`, 0)
     return value
   }
+  if (name === 'WorktreePrepareResult') {
+    const item = record(value, path)
+    exactKeys(item, ['repoId', 'scheduled'], [], path)
+    stringValue(item.repoId, `${path}.repoId`, 1, 256)
+    if (typeof item.scheduled !== 'boolean') fail(`${path}.scheduled`, 'expected boolean')
+    return value
+  }
   if (name === 'WorkspaceConnections') {
     const item = record(value, path)
     exactKeys(

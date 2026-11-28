@@ -1839,6 +1839,12 @@
       "body": "{ worktreeId: string; expectedGeneration: integer; targetRef: string; expectedTargetSha?: sha }",
       "reply": "MutationPlan"
     },
+    "dev.worktree.prepare": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": null,
+      "body": "{ repoId: string }",
+      "reply": "WorktreePrepareResult"
+    },
     "dev.worktree.releaseLease": {
       "capabilities": ["dev.worktree.manage"],
       "resource": "worktree:required",

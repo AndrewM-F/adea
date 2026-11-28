@@ -350,6 +350,7 @@ const DevWorkspace = lazyComponent(
               openExternalUrl={entryProps.openExternalUrl}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
               launchHarnessTerminal={entryProps.sessionChat?.launchHarnessTerminal}
+              prepareHarnessTerminal={entryProps.sessionChat?.prepareHarnessTerminal}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
             />
           )
@@ -678,6 +679,8 @@ type DevSessionChatSlots = Readonly<{
     session: DevSessionChatTarget,
     options?: Readonly<{ signal?: AbortSignal }>
   ) => Promise<DevHarnessTerminalLaunch>
+  /** Reads what that launch needs ahead of it, so a new session's harness starts at once. */
+  prepareHarnessTerminal?: (scope: DevSessionChatTarget['scope']) => void
   renderFirstRun: (context: {
     fallback: JSX.Element
     onAddProject: () => void

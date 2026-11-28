@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { DEV_SESSION_LAYOUT_STORAGE_KEY, readDevSessionLayout } from '../src/layout/session-layout'
 import {
-  SIDEBAR_PROJECTS_PADDING_PX,
-  autoSidebarSplit,
+  SIDEBAR_SPLIT_DEFAULT,
   clampSidebarSplit,
   readSidebarSplit,
 } from '../src/sidebar/sidebar-split'
@@ -38,23 +37,11 @@ test('the old Tabs switch, when on, carries over once as the horizontal layout',
   expect(storage.map.has('adea.dev-tabs.enabled.v1')).toBe(false)
 })
 
-test('a kept sidebar split stays between 15% and 85%; none kept fits the projects', () => {
+test('a kept sidebar split stays between 15% and 85%; none kept is an even split', () => {
+  expect(SIDEBAR_SPLIT_DEFAULT).toBe(0.5)
   expect(readSidebarSplit(memoryStorage())).toBeUndefined()
   expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v3': '0.3' }))).toBe(0.3)
   expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v3': 'nope' }))).toBeUndefined()
   expect(clampSidebarSplit(0.02)).toBe(0.15)
   expect(clampSidebarSplit(0.99)).toBe(0.85)
-})
-
-test('the projects take the height their rows need, with room below, up to half', () => {
-  // Three rows (3 x 36px) in an 800px sidebar: the rows and their 24px of padding.
-  expect(autoSidebarSplit(108, 800)).toBeCloseTo((108 + SIDEBAR_PROJECTS_PADDING_PX) / 800)
-  // Never smaller than the divider allows.
-  expect(autoSidebarSplit(10, 800)).toBe(0.15)
-  // More projects than half the sidebar holds: an even split, and Projects scrolls.
-  expect(autoSidebarSplit(900, 800)).toBe(0.5)
-  expect(autoSidebarSplit(390, 800)).toBe(0.5)
-  // Not measured yet: an even split.
-  expect(autoSidebarSplit(108, 0)).toBe(0.5)
-  expect(autoSidebarSplit(0, 800)).toBe(0.5)
 })
