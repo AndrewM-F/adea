@@ -296,24 +296,41 @@ describe('the licence backstop', () => {
     expect(await reader('packages/other/assets/x.js')).toEqual(object)
   })
 
-  test('flattened export models are withheld before storage reads', async () => {
-    const store = createSyntheticPrivateStore({ objects: {} })
-    const reader = createSimPrivateAssetReader({ location: 'agent-sim-export', read: store.read })
-    for (const key of [
+  test('purchased models in the flattened export are read for the gated session', async () => {
+    const keys = [
       'models/characters.glb',
-      'models/foliage/tree.glb',
+      'models/foliage/trees/mansion-tree-2.glb',
       'models/animals/cat.glb',
       'models/tables/table.glb',
-      'export/MODELS/characters.glb',
-      '%6dodels/characters.glb',
-      '%256dodels/characters.glb',
+      'models/backgrounds-extra/x.glb',
+    ]
+    const store = createSyntheticPrivateStore({
+      objects: Object.fromEntries(keys.map((key) => [key, object])),
+    })
+    const reader = createSimPrivateAssetReader({ location: 'agent-sim-export', read: store.read })
+    for (const key of keys) expect(await reader(key)).toEqual(object)
+    expect(store.calls).toBe(keys.length)
+  })
+
+  test('horizon photos of unknown source are withheld before storage reads', async () => {
+    const store = createSyntheticPrivateStore({
+      objects: { 'models/backgrounds/background_seasons_3.jpg': object },
+    })
+    const reader = createSimPrivateAssetReader({ location: 'agent-sim-export', read: store.read })
+    for (const key of [
+      'models/backgrounds/background_seasons_3.jpg',
+      'models/backgrounds/background_urban_4.jpg',
+      'export/MODELS/BACKGROUNDS/background_urban_1.jpg',
+      '%6dodels/backgrounds/background_seasons_1.jpg',
+      '%256dodels/backgrounds/background_seasons_1.jpg',
+      'models/%62ackgrounds/background_seasons_1.jpg',
     ]) {
       expect(await reader(key)).toBeNull()
     }
     expect(store.calls).toBe(0)
-    expect(simAssetKeyWithheld('models-extra/characters.glb', SIM_LICENCE_WITHHELD_PREFIXES)).toBe(
-      false
-    )
+    expect(
+      simAssetKeyWithheld('models/backgrounds-extra/x.glb', SIM_LICENCE_WITHHELD_PREFIXES)
+    ).toBe(false)
   })
 
   test('flattened denial does not classify unrelated export paths as models', async () => {
@@ -335,7 +352,7 @@ describe('the licence backstop', () => {
     )
   })
 
-  test('a caller can narrow the list once counsel clears a pack', async () => {
+  test('a caller can narrow the list to release a prefix', async () => {
     const store = createSyntheticPrivateStore({
       objects: { 'packages/pets/assets/cat.glb': object },
     })
