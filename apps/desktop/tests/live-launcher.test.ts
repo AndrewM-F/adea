@@ -73,8 +73,12 @@ describe('developer app launcher', () => {
       const compiled = spawnSync('osacompile', ['-o', join(root, 'Launcher.app'), source], {
         encoding: 'utf8',
       })
-      expect(compiled.stderr).toBe('')
       expect(compiled.status).toBe(0)
+      // osacompile signs the applet ad hoc and says so on stderr; anything else is a problem.
+      const complaints = compiled.stderr
+        .split('\n')
+        .filter((line) => line.trim() && !line.includes('replacing existing signature'))
+      expect(complaints).toEqual([])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -186,6 +190,57 @@ describe('developer app launcher', () => {
         expect(readFileSync(counter, 'utf8').trim().split('\n')).toEqual(['x'])
         expect(readFileSync(log, 'utf8')).toContain('launcher: the app stopped (exit 1)')
       } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
+
+  test.if(hasZsh)(
+    "a terminal runner counts only in the supervisor's own checkout",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+      const runners: ReturnType<typeof Bun.spawn>[] = []
+      try {
+        const checkout = join(root, 'Adea (Dev) [checkout]')
+        const elsewhere = join(root, 'another checkout')
+        mkdirSync(checkout)
+        mkdirSync(elsewhere)
+        const script = join(root, 'run-dev.sh')
+        writeFileSync(
+          script,
+          supervisorScript({
+            name: 'Adea (Dev)',
+            checkout,
+            command: ['true'],
+            log: join(root, 'Adea (Dev).log'),
+            stateDir: join(root, 'state'),
+          })
+        )
+        const status = () =>
+          spawnSync('zsh', [script, '--status'], { encoding: 'utf8' }).stdout.trim()
+        // What `bun run desktop:live` looks like to pgrep: the runner's relative path, run from
+        // the checkout. `; true` keeps sh from exec'ing sleep, so the command line keeps the path.
+        const startRunner = (cwd: string) => {
+          const runner = Bun.spawn(
+            ['sh', '-c', 'sleep 30; true', 'apps/desktop/scripts/live.mjs'],
+            {
+              cwd,
+              stdout: 'ignore',
+              stderr: 'ignore',
+            }
+          )
+          runners.push(runner)
+          return Bun.sleep(200)
+        }
+
+        // Another checkout's app (the developer's real Adea (Dev), say) is not this one.
+        await startRunner(elsewhere)
+        expect(status()).toBe('stopped')
+        await startRunner(checkout)
+        expect(status()).toBe('running')
+      } finally {
+        for (const runner of runners) runner.kill()
         rmSync(root, { recursive: true, force: true })
       }
     },
