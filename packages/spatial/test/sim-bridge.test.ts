@@ -399,7 +399,32 @@ describe('host to frame messages', () => {
       })
   })
 
-  test('has no message other than launch and dispose', () => {
+  test('accepts a theme from the exact parent, light or dark only', () => {
+    for (const theme of ['light', 'dark'] as const)
+      expect(parseHostMessage(fromHost(envelope('host.theme', { theme })), frameContext)).toEqual({
+        ok: true,
+        message: { type: 'host.theme', payload: { theme } },
+      })
+    for (const payload of [
+      {},
+      { theme: 'system' },
+      { theme: 'DARK' },
+      { theme: 1 },
+      { theme: 'dark', css: 'body{}' },
+    ])
+      expect(parseHostMessage(fromHost(envelope('host.theme', payload)), frameContext)).toEqual({
+        ok: false,
+        reason: 'invalid_payload',
+      })
+    expect(
+      parseHostMessage(
+        fromHost(envelope('host.theme', { theme: 'dark' }), { origin: 'https://evil.example' }),
+        frameContext
+      )
+    ).toEqual({ ok: false, reason: 'origin_refused' })
+  })
+
+  test('has no message other than launch, dispose, theme and save results', () => {
     for (const type of ['host.call', 'host.rpc', 'host.token', 'host.fs', 'frame.ready'])
       expect(parseHostMessage(fromHost(envelope(type, {})), frameContext)).toEqual({
         ok: false,

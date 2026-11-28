@@ -169,14 +169,61 @@ export function isExternalOpenableUrl(url: string): boolean {
   }
 }
 
-function openInSystemBrowser(url: string): void {
+/** Whether the system browser took a link. A failure names how, never the link itself. */
+export type SystemBrowserOpenResult =
+  | { opened: true }
+  | { opened: false; command: string; exitCode?: number; error?: string }
+
+/** How long an opener may run before it counts as having handed the link over. */
+const SYSTEM_BROWSER_OPEN_WAIT_MS = 10_000
+
+type SystemBrowserSpawn = (command: string[]) => { exited: Promise<number> }
+
+/**
+ * Hands a link to the system browser and reports whether that worked. `open`, `xdg-open` and
+ * `rundll32` exit 0 once the link is handed over, and non-zero when there is no browser or handler
+ * for it; an opener still running after a while (some `xdg-open` handlers wait) counts as opened.
+ * A failure is logged with the command and its exit code only: the URL carries the sign-in state.
+ */
+export async function openInSystemBrowser(
+  url: string,
+  options: {
+    platform?: NodeJS.Platform
+    spawn?: SystemBrowserSpawn
+    waitMs?: number
+    log?: (line: string) => void
+  } = {}
+): Promise<SystemBrowserOpenResult> {
+  const platform = options.platform ?? process.platform
   const command =
-    process.platform === 'darwin'
+    platform === 'darwin'
       ? ['open', url]
-      : process.platform === 'linux'
+      : platform === 'linux'
         ? ['xdg-open', url]
         : ['rundll32', 'url.dll,FileProtocolHandler', url]
-  Bun.spawn(command)
+  const spawn =
+    options.spawn ?? ((argv: string[]) => Bun.spawn(argv, { stdout: 'ignore', stderr: 'ignore' }))
+  const log = options.log ?? ((line: string) => console.warn(line))
+  const name = command[0]!
+  let exitCode: number | 'running'
+  try {
+    const child = spawn(command)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    exitCode = await Promise.race([
+      child.exited,
+      new Promise<'running'>((resolve) => {
+        timer = setTimeout(() => resolve('running'), options.waitMs ?? SYSTEM_BROWSER_OPEN_WAIT_MS)
+      }),
+    ]).finally(() => clearTimeout(timer))
+  } catch (error) {
+    const reason =
+      error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : 'error'
+    log(`[system-browser] ${name} could not start: ${reason}`)
+    return { opened: false, command: name, error: reason }
+  }
+  if (exitCode === 'running' || exitCode === 0) return { opened: true }
+  log(`[system-browser] ${name} exited with code ${exitCode}; the browser did not open`)
+  return { opened: false, command: name, exitCode }
 }
 
 /**
@@ -324,6 +371,8 @@ export function createCommandSurface(
      * `desktop_auth_start` refuses every URL rather than guessing an origin.
      */
     cloudOrigin?: string
+    /** Hands a link to the system browser; tests inject one. Defaults to `openInSystemBrowser`. */
+    openBrowser?: (url: string) => Promise<SystemBrowserOpenResult>
     /**
      * The OS credential store behind the auth vault entries
      * (`desktop_auth_attempt_*`, `desktop_user_session_*`,
@@ -451,6 +500,7 @@ export function createCommandSurface(
 
   const desktopPreferences = createDesktopPreferencesStore(stateDir)
 
+  const openBrowser = options?.openBrowser ?? ((url: string) => openInSystemBrowser(url))
   // The three auth vault entries live in the OS credential store; a legacy
   // `*.sealed` value is migrated on first read (see desktop-auth-store.ts).
   const authStore =
@@ -758,8 +808,12 @@ export function createCommandSurface(
       if (!isAcceptableAuthorizationUrl(url)) throw new Error('untrusted authorization url')
       // Open the trusted sign-in page in the system browser; the callback
       // arrives through the URL-scheme handler (release-pipeline registration).
-      openInSystemBrowser(url)
-      return null
+      // A browser that did not open is an error the window shows with the link
+      // to copy, rather than a wait for a callback that can never come.
+      return openBrowser(url).then((result) => {
+        if (!result.opened) throw new Error('browser_open_failed')
+        return null
+      })
     },
     // The window's `localStorage`, saved by a CEF window on a platform moving to the system
     // webview (renderer-storage-carryover.ts). `wanted: false` tells the renderer to stop sending.
@@ -779,7 +833,8 @@ export function createCommandSurface(
     shell_open_external: (args) => {
       const url = String(args?.url ?? '')
       if (!isExternalOpenableUrl(url)) throw new Error('untrusted external url')
-      openInSystemBrowser(url)
+      // Fire and forget as before; a failure is logged by the opener.
+      void openBrowser(url)
       return null
     },
     // The add-project surface's native folder picker. The shell only opens

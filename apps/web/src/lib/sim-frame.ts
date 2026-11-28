@@ -5,11 +5,13 @@ import {
   parseHostSceneMessage,
   SIM_BRIDGE_CHANNEL,
   SIM_BRIDGE_VERSION,
+  SIM_THEMES,
   type SimFrameMessage,
   type SimFrameSceneMessage,
   type SimHostMessage,
   type SimHostSceneMessage,
   type SimNavigateTarget,
+  type SimTheme,
 } from '@adea-ai/spatial/sim-bridge'
 
 /** `scene` takes validated workspace scene messages; an engine without it refuses them. */
@@ -24,6 +26,29 @@ function sceneRevision(data: unknown): number | null {
   return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
     ? revision
     : null
+}
+
+/**
+ * Applies the host's appearance to the frame document: the `.dark` class the design tokens key on
+ * (the engine stylesheet and its HUD veil follow it), `data-theme`, and `color-scheme`, so form
+ * controls, scrollbars and system colours match too.
+ */
+export function applySimFrameTheme(doc: Document, theme: SimTheme): void {
+  const root = doc.documentElement
+  root.classList.toggle('dark', theme === 'dark')
+  root.dataset.theme = theme
+  root.style.colorScheme = theme
+}
+
+/** The look before the host says: the fragment's hint, else the system preference, else light. */
+function initialSimFrameTheme(win: Window, hint: string | null): SimTheme {
+  const named = SIM_THEMES.find((theme) => theme === hint)
+  if (named) return named
+  try {
+    return win.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
 }
 
 /** Hosted-frame lifecycle. Private engine bytes are loaded only after session exchange. */
@@ -43,8 +68,13 @@ export function startSimFrame(options: {
       scene(message: SimFrameSceneMessage): void
     }
   ) => Promise<Mount>
+  /** Applies a theme to the frame. Defaults to `applySimFrameTheme` on the frame's document. */
+  applyTheme?: (theme: SimTheme) => void
 }) {
   const win = options.window
+  const applyTheme =
+    options.applyTheme ??
+    ((theme: SimTheme) => win.document && applySimFrameTheme(win.document, theme))
   const fragment = new URLSearchParams(win.location.hash.slice(1))
   const parentOrigin = canonicalBridgeOrigin(fragment.get('parentOrigin'), options)
   const bridgeId = fragment.get('bridgeId') ?? ''
@@ -58,6 +88,8 @@ export function startSimFrame(options: {
   }
   // The fragment has no code or session, and is cleared once its context is captured.
   win.history.replaceState(null, '', win.location.pathname)
+  // The first paint already matches the host; `host.theme` confirms it and follows every change.
+  applyTheme(initialSimFrameTheme(win, fragment.get('theme')))
   let stopped = false
   let launched = false
   let handle: Mount | undefined
@@ -116,6 +148,10 @@ export function startSimFrame(options: {
     saves.receive(parsed.message)
     if (parsed.message.type === 'host.dispose') {
       stop()
+      return
+    }
+    if (parsed.message.type === 'host.theme') {
+      applyTheme(parsed.message.payload.theme)
       return
     }
     if (parsed.message.type !== 'host.launch') return

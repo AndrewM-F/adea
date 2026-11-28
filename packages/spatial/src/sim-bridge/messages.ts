@@ -39,6 +39,14 @@ export type SimNavigateTarget = (typeof SIM_NAVIGATE_TARGETS)[number]
 export const SIM_SAVE_FAILURES = ['refused', 'failed', 'timeout'] as const
 export type SimSaveFailure = (typeof SIM_SAVE_FAILURES)[number]
 
+/**
+ * The host's resolved appearance. The frame is a different origin, so it cannot read the host's
+ * theme class or preference; the host sends it with `host.theme`, once when the frame is ready and
+ * again on every change, and the frame applies it to its own document.
+ */
+export const SIM_THEMES = ['light', 'dark'] as const
+export type SimTheme = (typeof SIM_THEMES)[number]
+
 /** What the frame reports about its own launch; the pure launch reducer consumes only these. */
 export type SimFrameStatusMessage =
   | Readonly<{ type: 'frame.ready'; payload: Readonly<Record<string, never>> }>
@@ -80,6 +88,7 @@ export type SimHostMessage =
       }>
     }>
   | Readonly<{ type: 'host.dispose'; payload: Readonly<Record<string, never>> }>
+  | Readonly<{ type: 'host.theme'; payload: Readonly<{ theme: SimTheme }> }>
   | Readonly<{
       type: 'host.character.save.result'
       payload: Readonly<{ requestId: string; saved: boolean; reason?: SimSaveFailure }>
@@ -264,6 +273,11 @@ export function parseHostMessage(
       return strictRecord(payload, [])
         ? { ok: true, message: { type, payload: {} } }
         : fail('invalid_payload')
+    case 'host.theme': {
+      const body = strictRecord(payload, ['theme'])
+      const theme = SIM_THEMES.find((item) => item === body?.theme)
+      return theme ? { ok: true, message: { type, payload: { theme } } } : fail('invalid_payload')
+    }
     case 'host.launch': {
       const body = strictRecord(payload, ['code', 'expiresAt', 'surface'], ['character'])
       const code = boundedString(body?.code, LAUNCH_CODE)

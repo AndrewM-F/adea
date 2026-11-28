@@ -78,9 +78,16 @@ describe('desktop shell auth commands', () => {
     expect(source).toContain(
       "if (!isAcceptableAuthorizationUrl(url)) throw new Error('untrusted authorization url')"
     )
-    // The sign-in page opens in the system browser, never in the shell window.
-    expect(source).toMatch(/desktop_auth_start:[\s\S]*?openInSystemBrowser\(url\)/)
-    expect(source).toContain("process.platform === 'darwin'")
+    // The sign-in page opens in the system browser, never in the shell window, and a browser that
+    // did not open is an error the window shows rather than a silent wait.
+    expect(source).toContain(
+      'const openBrowser = options?.openBrowser ?? ((url: string) => openInSystemBrowser(url))'
+    )
+    expect(source).toMatch(
+      /desktop_auth_start:[\s\S]*?openBrowser\(url\)[\s\S]*?throw new Error\('browser_open_failed'\)/
+    )
+    expect(source).toContain('const platform = options.platform ?? process.platform')
+    expect(source).toContain("platform === 'darwin'")
     // The callback is read once and cleared in the same handler.
     expect(source.match(/clear\('auth-callback\.json'\)/g)).toHaveLength(1)
   })

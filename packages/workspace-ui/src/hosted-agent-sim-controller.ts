@@ -24,6 +24,7 @@ import {
   type SimPlatform,
   type SimSaveFailure,
   type SimSurface,
+  type SimTheme,
 } from '@adea-ai/spatial/sim-bridge'
 
 /**
@@ -88,6 +89,12 @@ export type HostedSimControllerOptions = Readonly<{
    * app's canonical character can change (a save) without relaunching a running frame.
    */
   character?: string | (() => string | undefined)
+  /**
+   * The host's resolved appearance. The frame cannot read it across origins, so it is posted as
+   * `host.theme` when the frame is ready (just before `host.launch`) and again by `setTheme`.
+   * Absent sends nothing, and the frame follows the system preference.
+   */
+  theme?: SimTheme
   /** Asks the Adea backend for a launch. The reply is unvalidated and checked here. */
   requestGrant(request: SimLaunchRequest, signal: AbortSignal): Promise<unknown>
   /**
@@ -142,6 +149,8 @@ export type HostedSimController = Readonly<{
   setOffline(): void
   /** The host came back online: an offline surface starts a new attempt on its own. */
   setOnline(): void
+  /** The host's appearance changed: a launched frame is told at once, a later one when ready. */
+  setTheme(theme: SimTheme): void
   dispose(): void
 }>
 
@@ -203,6 +212,7 @@ export function createHostedSimController(
   let runningSave: object | null = null
   // The newest revision this attempt's frame has had committed; a new attempt starts over.
   let committedRevision: { attempt: number; revision: number } | null = null
+  let theme: SimTheme | undefined = options.theme
   let current: HostedSimSnapshot = build()
 
   function build(): HostedSimSnapshot {
@@ -339,6 +349,12 @@ export function createHostedSimController(
     const character = typeof wanted === 'function' ? wanted() : wanted
     try {
       if (!origins || !target) throw new Error('no frame to launch')
+      // The theme goes first, so the frame's own notices and the engine mount in the right look.
+      if (theme)
+        postToFrame(target, grant.frameOrigin, origins, bridgeId, {
+          type: 'host.theme',
+          payload: { theme },
+        })
       postToFrame(target, grant.frameOrigin, origins, bridgeId, {
         type: 'host.launch',
         payload: {
@@ -372,6 +388,22 @@ export function createHostedSimController(
       postToFrame(target, frame.origin, origins, bridgeId, { type: 'host.dispose', payload: {} })
     } catch {
       // The frame is going away either way.
+    }
+  }
+
+  function postTheme() {
+    const phase = phaseNow()
+    // Before launch the frame gets the theme with `host.launch`; after the attempt there is no frame.
+    if (!theme || disposed || navigated || (phase !== 'launching' && phase !== 'running')) return
+    const target = options.frameWindow()
+    if (!origins || !frame || !target) return
+    try {
+      postToFrame(target, frame.origin, origins, bridgeId, {
+        type: 'host.theme',
+        payload: { theme },
+      })
+    } catch {
+      // A frame that is going away keeps whatever look it had.
     }
   }
 
@@ -487,6 +519,11 @@ export function createHostedSimController(
     setOffline: () => apply({ type: 'offline' }),
     setOnline() {
       if (phaseNow() === 'offline') apply({ type: 'start', online: online() })
+    },
+    setTheme(next) {
+      if (next === theme) return
+      theme = next
+      postTheme()
     },
     dispose() {
       if (disposed) return
