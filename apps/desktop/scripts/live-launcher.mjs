@@ -15,7 +15,15 @@
 // The pure parts (the supervisor script and the applet source) are exported for the tests;
 // `installLauncher` does the macOS-only file work.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -116,6 +124,50 @@ rm -f "$pidfile"
 `
 }
 
+/**
+ * Words AppleScript already means something by: its reserved words, its built-in constants and the
+ * Standard Additions terms an applet sees. A handler or variable named one of them does not compile
+ * (`ask` is the `saving ask` constant: "Expected function name ... but found application constant").
+ */
+export const APPLESCRIPT_RESERVED = new Set(
+  `about above after against and anything apart around as aside ask at back before beginning behind
+  below beneath beside between but by case considering contain contains continue copy current
+  diacriticals div does eighth else end equal equals error every exit expansion false fifth first for
+  fourth from front get given global hyphens id if ignoring in instead into is it its last linefeed
+  local me middle missing mod my ninth no not of on onto or out over pi prop property punctuation
+  put quote ref reference repeat result return returning script second set seventh since sixth some
+  space tab tell tenth text that the then third through thru timeout times to transaction true try
+  until version where while whose with without yes
+  activate beep choose close count delay display do exists launch load log make offset open path
+  print quit random read reopen round run save say store summarize write`.split(/\s+/)
+)
+
+/** The handler events an applet may define with a reserved name: `on run`, `on open` and so on. */
+const APPLESCRIPT_EVENT_HANDLERS = new Set(['run', 'open', 'reopen', 'quit', 'idle'])
+
+/** The names a script defines (handlers, properties, variables) that clash with AppleScript's own. */
+export function appleScriptNameClashes(source) {
+  const clashes = new Set()
+  const definitions = [
+    [/^\s*on\s+([A-Za-z_]\w*)/gm, true],
+    [/^\s*to\s+([A-Za-z_]\w*)\s*\(/gm, true],
+    [/^\s*property\s+([A-Za-z_]\w*)\s*:/gm, false],
+    [/\bset\s+([A-Za-z_]\w*)\s+to\b/g, false],
+    [/\brepeat\s+with\s+([A-Za-z_]\w*)\b/g, false],
+  ]
+  for (const [pattern, handler] of definitions)
+    for (const [, name] of source.matchAll(pattern)) {
+      const word = name.toLowerCase()
+      if (handler && (word === 'error' || APPLESCRIPT_EVENT_HANDLERS.has(word))) continue
+      if (APPLESCRIPT_RESERVED.has(word)) clashes.add(name)
+    }
+  // A handler's parameters are names too.
+  for (const [, list] of source.matchAll(/^\s*(?:on|to)\s+[A-Za-z_]\w*\s*\(([^)]*)\)/gm))
+    for (const name of list.split(',').map((part) => part.trim()))
+      if (name && APPLESCRIPT_RESERVED.has(name.toLowerCase())) clashes.add(name)
+  return [...clashes]
+}
+
 /** The applet: start (or find) the supervisor, show progress until the window is up, then quit. */
 export function appletSource({ name, windowIdentifier, log }) {
   const title = appleScriptString(name)
@@ -126,14 +178,14 @@ on supervisor()
 	return quoted form of (POSIX path of (path to me) & "Contents/Resources/run-dev.sh")
 end supervisor
 
-on ask(question)
+on askSupervisor(question)
 	try
 		-- Questions need no login shell; only the start does (bun on the terminal's PATH).
 		return do shell script "/bin/zsh " & my supervisor() & " " & question
 	on error
 		return ""
 	end try
-end ask
+end askSupervisor
 
 on windowUp()
 	try
@@ -148,7 +200,7 @@ on run
 		tell application id windowId to activate
 		return
 	end if
-	if my ask("--status") is not "running" then
+	if my askSupervisor("--status") is not "running" then
 		do shell script "/usr/bin/nohup /bin/zsh -l " & my supervisor() & " >/dev/null 2>&1 &"
 	end if
 	set progress total steps to -1
@@ -164,21 +216,21 @@ on run
 			delay 1
 			set waited to waited + 1
 			if my windowUp() then exit repeat
-			set supervising to (my ask("--status") is "running")
+			set supervising to (my askSupervisor("--status") is "running")
 			if supervising then set seenRunning to true
 			if not supervising and (seenRunning or waited > 30) then
-				set lastLines to my ask("--tail")
+				set lastLines to my askSupervisor("--tail")
 				display alert (${title} & " did not start") message lastLines as critical buttons {"Open Log", "OK"} default button "OK"
 				if button returned of result is "Open Log" then do shell script "/usr/bin/open -a Console " & quoted form of ${appleScriptString(log)}
 				return
 			end if
-			set stepLine to my ask("--progress")
+			set stepLine to my askSupervisor("--progress")
 			if stepLine is not "" then set progress additional description to stepLine
 		end repeat
 		tell application id windowId to activate
 	on error number -128
 		-- Stop in the progress window: stop the app that was starting.
-		my ask("--stop")
+		my askSupervisor("--stop")
 	end try
 end run
 `
@@ -204,8 +256,28 @@ function must(result, what) {
 }
 
 /**
+ * Move `staged` to `target`, replacing what is there. Until the new bundle is in place the old one
+ * stays where it was (renamed aside for a moment), and if the move fails it goes back.
+ */
+export function swapInto(staged, target) {
+  const aside = `${target}.replaced-${process.pid}`
+  const hadOld = statSync(target, { throwIfNoEntry: false }) !== undefined
+  rmSync(aside, { recursive: true, force: true })
+  if (hadOld) renameSync(target, aside)
+  try {
+    renameSync(staged, target)
+  } catch (error) {
+    if (hadOld) renameSync(aside, target)
+    throw error
+  }
+  rmSync(aside, { recursive: true, force: true })
+}
+
+/**
  * Install the launcher app (macOS): an applet named `name`, identifier `identifier`, that runs
- * `command` from `checkout`. Replaces whatever is at the path, so a Dock icon pinned to it stays.
+ * `command` from `checkout`. It is built beside the installed one and replaces it only once it
+ * compiled and was signed, so a failed install keeps the launcher that was there, and a Dock icon
+ * pinned to the path stays.
  */
 export function installLauncher({
   name,
@@ -219,19 +291,21 @@ export function installLauncher({
   if (process.platform !== 'darwin') throw new Error('The developer app launcher is macOS-only')
   const { app, log, stateDir } = launcherPaths({ name, directory })
   const work = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+  // Beside the target, so the final move is a rename on the same volume.
+  mkdirSync(dirname(app), { recursive: true })
+  const staged = join(dirname(app), `.${name}.installing-${process.pid}.app`)
   try {
+    rmSync(staged, { recursive: true, force: true })
     const source = join(work, 'launcher.applescript')
     writeFileSync(source, appletSource({ name, windowIdentifier, log }))
-    rmSync(app, { recursive: true, force: true })
-    mkdirSync(dirname(app), { recursive: true })
-    must(spawnSync('osacompile', ['-o', app, source], { encoding: 'utf8' }), 'osacompile')
+    must(spawnSync('osacompile', ['-o', staged, source], { encoding: 'utf8' }), 'osacompile')
 
-    const resources = join(app, 'Contents', 'Resources')
+    const resources = join(staged, 'Contents', 'Resources')
     const script = join(resources, 'run-dev.sh')
     writeFileSync(script, supervisorScript({ name, checkout, command, log, stateDir }))
     chmodSync(script, 0o755)
 
-    const plist = join(app, 'Contents', 'Info.plist')
+    const plist = join(staged, 'Contents', 'Info.plist')
     for (const [key, value] of [
       ['CFBundleIdentifier', identifier],
       ['CFBundleName', name],
@@ -280,12 +354,14 @@ export function installLauncher({
     // The edits above break osacompile's ad-hoc signature, and Apple silicon will not run an app
     // whose signature does not match: sign it again, ad hoc.
     must(
-      spawnSync('codesign', ['--force', '--deep', '--sign', '-', app], { encoding: 'utf8' }),
+      spawnSync('codesign', ['--force', '--deep', '--sign', '-', staged], { encoding: 'utf8' }),
       'codesign'
     )
+    swapInto(staged, app)
     spawnSync(LSREGISTER, ['-f', app], { stdio: 'ignore' })
     mkdirSync(stateDir, { recursive: true })
   } finally {
+    rmSync(staged, { recursive: true, force: true })
     rmSync(work, { recursive: true, force: true })
   }
   return { app, log }
