@@ -34,7 +34,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime-registry-dto'
 import { createDurableJsonStore } from '../host-store'
 
-export const CONNECTIONS_STORE_DIRECTORY = join('dev-runtime', 'connections')
+const CONNECTIONS_STORE_DIRECTORY = join('dev-runtime', 'connections')
 const SCHEMA_VERSION = 1
 /** Bounded like every store: profiles per device and binders per profile. */
 export const MAX_ACCOUNT_PROFILES = 256
@@ -113,6 +113,11 @@ export type WorkspaceConnectionsStore = Readonly<{
 
 export function workspaceConnectionsFile(dataDir: string, scope: Scope): string {
   return join(dataDir, CONNECTIONS_STORE_DIRECTORY, `workspace-${scopeDigest(scope)}.json`)
+}
+
+/** The scope's secret-free, path-free audit trail (connections and root bookmarks). */
+export function workspaceAuditFile(dataDir: string, scope: Scope): string {
+  return join(dataDir, CONNECTIONS_STORE_DIRECTORY, `audit-${scopeDigest(scope)}.jsonl`)
 }
 
 function decodeStoredConnections(value: unknown, scope: Scope): StoredWorkspaceConnections {
@@ -323,7 +328,7 @@ export function detachWorkspaceConnections(input: { dataDir: string; scope: Scop
   )
   profiles.save(next)
   rmSync(workspaceConnectionsFile(input.dataDir, input.scope), { force: true })
-  rmSync(join(input.dataDir, CONNECTIONS_STORE_DIRECTORY, `audit-${digest}.jsonl`), { force: true })
+  rmSync(workspaceAuditFile(input.dataDir, input.scope), { force: true })
 }
 
 export function isHarnessAccountFamily(value: unknown): value is HarnessAccountFamily {

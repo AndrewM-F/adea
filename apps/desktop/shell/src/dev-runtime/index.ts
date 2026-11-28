@@ -31,7 +31,7 @@ import type { ChannelAuthority } from './channel/authority'
 import type { ChannelGateway } from './channel/server'
 import type { DesktopIdentityAuthority } from './channel/identity'
 import { sameScope, type OwnerApprovalVerifier } from './authority'
-import type { AuthorityAudit } from './audit'
+import { createAuthorityAudit, type AuthorityAudit } from './audit'
 import {
   createControlPlaneGrantSync,
   type ControlPlaneProjectIdResolver,
@@ -134,6 +134,7 @@ import { registerGithubRuntime, type GhRunner, type GithubRepoContext } from './
 import { registerGitlabRuntime, type GlabRunner } from './gitlab/register'
 import { createCredentialVault, type CredentialVault } from './vault'
 import { registerConnectionsRuntime, type ConnectionsRuntime } from './connections/register'
+import { workspaceAuditFile } from './connections/store'
 import { harnessFamilySpec } from './discovery/families'
 import { createLatestVersionCache, resolveHarnessUpdate, runHarnessUpdate } from './harness/update'
 import { createGitRemoteEnvResolver } from './connections/transport-env'
@@ -368,9 +369,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
   // M10 #34 grant authorities. A missing verifier fails construction, so the
   // shell can never boot into a state where owner consent is structural only.
+  // The workspace's one audit trail: the connections audit file the shell
+  // writes without an injected sink. Root bookmark grants and revocations
+  // (Remove project) land there too, so they are never silent.
+  const workspaceAudit =
+    input.audit ??
+    (input.scope
+      ? createAuthorityAudit({ file: workspaceAuditFile(input.dataDir, input.scope) })
+      : undefined)
   const roots = createRootBookmarkAuthority({
     dataDir: input.dataDir,
-    ...(input.audit ? { audit: input.audit } : {}),
+    ...(workspaceAudit ? { audit: workspaceAudit } : {}),
     approvalVerifier: input.approvalVerifier,
   })
   const vault = createCredentialVault({
@@ -427,7 +436,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         dataDir: input.dataDir,
         scope: input.scope,
         vault,
-        ...(input.audit ? { audit: input.audit } : {}),
+        ...(workspaceAudit ? { audit: workspaceAudit } : {}),
         ...(input.publish ? { publish: input.publish } : {}),
         // Every discovered family is listed; one that takes no account simply has none to pick.
         discoveredHarnesses: () => harness?.discoveredFamilies() ?? [],
