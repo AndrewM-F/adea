@@ -19,7 +19,6 @@
 //   used (revoked, expired, unreadable) fails closed — it never falls back.
 // - Every resolution is recorded in the owner-only, secret-free audit trail
 //   with the resolved reference id, never the secret.
-import { join } from 'node:path'
 
 import type {
   ConnectableHarness,
@@ -38,7 +37,6 @@ import { newRecordId, nowIso } from '../authority'
 import type { ChannelAuthority } from '../channel/authority'
 import type { CredentialRefRecord, CredentialVault, VaultSecret } from '../vault'
 import {
-  CONNECTIONS_STORE_DIRECTORY,
   MAX_ACCOUNT_PROFILES,
   createHarnessAccountProfileStore,
   createWorkspaceConnectionsStore,
@@ -48,6 +46,7 @@ import {
   scopeDigest,
   type StoredHarnessAccountProfile,
   type StoredWorkspaceConnections,
+  workspaceAuditFile,
 } from './store'
 import type { GitHostingResolution } from './transport-env'
 import type { ResolvedHarnessUpdate } from '../harness/update'
@@ -172,10 +171,7 @@ export function registerConnectionsRuntime(input: {
   const owner = profileOwnerOf(input.scope)
   const digest = scopeDigest(input.scope)
   const audit =
-    input.audit ??
-    createAuthorityAudit({
-      file: join(input.dataDir, CONNECTIONS_STORE_DIRECTORY, `audit-${digest}.jsonl`),
-    })
+    input.audit ?? createAuthorityAudit({ file: workspaceAuditFile(input.dataDir, input.scope) })
   const recentAudit = new Map<string, number>()
 
   function iso(): string {
