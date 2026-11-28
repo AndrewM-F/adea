@@ -209,3 +209,18 @@ export function selectableDevProjects(
   const byId = new Map(bindings.map((binding) => [binding.id, binding]))
   return listedProjectIds.map((id) => byId.get(id) ?? { id, sessions: [] })
 }
+
+/**
+ * Whether a latched recovery notice no longer describes the selection. "This project has no live
+ * sessions" is latched when a project is picked before its first session is listed (New session
+ * on an empty project starts one at once); once the selection reaches a session, whatever its
+ * harness or transport, the notice is out of date and comes down.
+ */
+export function recoveryNoticeOutdated(
+  latched: DevSelectionReason | undefined,
+  current: DevSelection
+): boolean {
+  return (
+    latched === 'project_empty' && current.status !== 'empty' && current.runtimeSessionId !== ''
+  )
+}

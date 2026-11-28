@@ -30,4 +30,36 @@ describe('leafActivity', () => {
     expect(leafActivity([run('session-z', 'awaiting_input')], sessions)).toBe('idle')
     expect(leafActivity([run('session-a', 'awaiting_input')], [])).toBe('idle')
   })
+
+  // Live cert 2026-11-27 (dev session): a closed Pi session showed "Session completed" and a
+  // "Needs you" badge. Its latest run had ended; an older run of it was still listed as waiting.
+  test('a session whose latest run ended does not need you, whatever an older run says', () => {
+    // The host lists runs newest first.
+    expect(
+      leafActivity([run('session-a', 'completed'), run('session-a', 'awaiting_input')], sessions)
+    ).toBe('idle')
+    expect(
+      leafActivity(
+        [
+          { ...run('session-a', 'awaiting_input'), startedAt: '2026-11-28T00:00:00.000Z' },
+          { ...run('session-a', 'completed'), startedAt: '2026-11-28T00:05:00.000Z' },
+        ],
+        sessions
+      )
+    ).toBe('idle')
+    // A newer run that waits still needs you.
+    expect(
+      leafActivity([run('session-a', 'awaiting_input'), run('session-a', 'completed')], sessions)
+    ).toBe('needs_you')
+  })
+
+  test('a completed, failed, cancelled or archived session never needs you', () => {
+    for (const state of ['completed', 'failed', 'cancelled', 'archived'])
+      expect(leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a', state }])).toBe(
+        'idle'
+      )
+    expect(
+      leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a', state: 'active' }])
+    ).toBe('needs_you')
+  })
 })

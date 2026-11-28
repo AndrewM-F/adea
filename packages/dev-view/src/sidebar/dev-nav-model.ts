@@ -126,7 +126,9 @@ export type DevNavBinding = Readonly<{
   worktrees?: readonly DevNavWorktreeRecord[]
 }>
 
-export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'>
+/** A run as leaf status reads it; `startedAt` orders a session's runs when the host gives it. */
+export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
+  Partial<Pick<HarnessRun, 'startedAt'>>
 
 export type DevNavMachineConnection = 'connected' | 'connecting' | 'needs_login' | 'unreachable'
 
