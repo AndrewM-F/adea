@@ -982,15 +982,34 @@ export function flaggedRows(groups: readonly ServerGroup[]): ServerRow[] {
     .filter((row) => row.leak.kind !== 'normal' && row.stoppable)
 }
 
-export type ReviewFlag = Readonly<{ row: ServerRow; reason: string }>
+export type ReviewFlag = Readonly<{
+  row: ServerRow
+  reason: string
+  /** What tells same-named rows apart: its first port and its memory. */
+  detail?: string
+}>
+
+function flagDetail(row: ServerRow): string | undefined {
+  const first = row.ports[0]
+  const port = first === undefined ? undefined : typeof first === 'number' ? first : first.port
+  const parts = [
+    port === undefined ? undefined : `:${port}`,
+    row.residentBytes === undefined ? undefined : formatSize(row.residentBytes),
+  ].filter((part): part is string => part !== undefined)
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
 
 /** What Review marks: each flagged row with the one short reason it was
  * flagged for, in banner order. */
 export function reviewFlags(groups: readonly ServerGroup[]): ReviewFlag[] {
-  return flaggedRows(groups).map((row) => ({
-    row,
-    reason: leakText(row.leak) ?? 'Over your memory limit',
-  }))
+  return flaggedRows(groups).map((row) => {
+    const detail = flagDetail(row)
+    return {
+      row,
+      reason: leakText(row.leak) ?? 'Over your memory limit',
+      ...(detail ? { detail } : {}),
+    }
+  })
 }
 
 /**

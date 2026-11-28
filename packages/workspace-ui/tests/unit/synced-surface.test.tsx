@@ -387,6 +387,8 @@ describe('Synced section', () => {
     expect(detail.className).toContain('truncate')
     expect(detail.title).toBe('Turn on Device sync in Settings.')
     expect(row.querySelector('button')?.textContent).toBe('Try again')
+    // The surface fills the pane; its rows pack at the top so the note keeps its own height.
+    expect(note.closest('section')!.className).toContain('content-start')
     reason = 'starting'
     button('Try again')!.click()
     await waitFor(() => text().includes('Device sync is starting'), 'the starting note')

@@ -501,6 +501,81 @@ describe('the task runner', () => {
     })
   }
 
+  test('a retry after a blocked start reads the task again instead of rewriting its conversation', async () => {
+    // The board's row is never re-read here: it keeps the version from before the conversation
+    // was written, as a list that does not poll does.
+    const stale = task({ id: 't6' })
+    let stored = stale
+    let clock = 0
+    let prepares = 0
+    const writes: number[] = []
+    const started = Promise.withResolvers<void>()
+    const [rows, setRows] = createSignal<TaskSummary[]>([stale])
+    const client = {
+      getTask: async () => ({ task: stored }),
+      createDirectAgentTopic: async () => ({ channel: { id: 'c6' } }),
+      setTaskConversationReferences: async (
+        _w: string,
+        _t: string,
+        refs: { channelId: string },
+        cmd: { expectedVersion: number }
+      ) => {
+        writes.push(cmd.expectedVersion)
+        if (cmd.expectedVersion !== stored.version) throw new Error('version_conflict')
+        stored = { ...stored, conversation: refs, version: stored.version + 1 }
+        return { task: stored }
+      },
+      createMessage: async () => ({ message: { id: 'm6' }, leadTurn: { intentId: 'i6' } }),
+      getLeadTurnStatus: async () => ({ leadTurn: { state: 'blocked' } }),
+      prepareLeadTurn: async () => {
+        prepares += 1
+        return {
+          leadTurn:
+            prepares === 1
+              ? { state: 'blocked' }
+              : {
+                  state: 'prepared',
+                  executionId: 'e',
+                  attemptId: 'a',
+                  selectionRef: 's',
+                  selectionRevision: 1,
+                },
+        }
+      },
+      getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+      assignTask: async () => ({ task: stored }),
+      startTask: async () => {
+        started.resolve()
+        throw new Error('stop here')
+      },
+    }
+    const refreshed: number[] = []
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: rows,
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => refreshed.push(prepares),
+        now: () => clock,
+        sleep: async () => {},
+      })
+      return stop
+    })
+    flush()
+    for (let i = 0; i < 25; i++) await new Promise((r) => setTimeout(r, 0))
+    expect(prepares).toBe(1)
+    expect(refreshed).toContain(1)
+    clock += 60_000
+    setRows([stale])
+    flush()
+    await started.promise
+    dispose()
+    expect(writes).toEqual([1])
+    expect(prepares).toBe(2)
+  })
+
   test('leaves a task queued, with the reason on its card, when no model is ready', async () => {
     const current = task({ id: 't2', conversation: { channelId: 'c2' } })
     const blocked = Promise.withResolvers<void>()

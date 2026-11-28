@@ -29,7 +29,10 @@ export function notificationStatusText(
 export function notificationTestText(result: NotificationTestResult | 'failed'): string {
   if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
     return 'Could not send.'
-  return result.sent ? 'Sent.' : 'Not sent: notifications are off.'
+  if (result.sent) return 'Sent.'
+  return result.reason === 'not_allowed'
+    ? 'Not shown: macOS has not allowed ADEA yet.'
+    : 'Not sent: notifications are off.'
 }
 
 /** A first test may show the OS prompt; read the answer again once it has had a moment. */
@@ -45,6 +48,8 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
   const [status, setStatus] = createSignal<NotificationPermissionStatus | undefined>()
   const [sending, setSending] = createSignal(false)
   const [result, setResult] = createSignal<string | undefined>()
+  // A test macOS neither showed nor asked about: System Settings is the one place left to allow it.
+  const [asked, setAsked] = createSignal(false)
   let disposed = false
   let rereadTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -87,6 +92,7 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
     if (disposed) return
     setSending(false)
     setResult(notificationTestText(outcome))
+    setAsked(outcome !== 'failed' && !outcome.sent && outcome.reason === 'not_allowed')
     refresh()
     clearTimeout(rereadTimer)
     rereadTimer = setTimeout(refresh, AFTER_TEST_MS)
@@ -122,7 +128,12 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
             </span>
           )}
         </Show>
-        <Show when={status()?.state === 'denied' && status()?.canOpenSettings}>
+        <Show
+          when={
+            status()?.canOpenSettings &&
+            (status()?.state === 'denied' || (status()?.state === 'not_determined' && asked()))
+          }
+        >
           <Button type="button" variant="outline" size="sm" onClick={openSettings}>
             Open System Settings
           </Button>
