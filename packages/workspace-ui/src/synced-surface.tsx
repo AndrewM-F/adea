@@ -545,7 +545,10 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   })
 
   return (
-    <section class="conventional-synced grid gap-4 p-4" aria-labelledby="synced-title">
+    <section
+      class="conventional-synced grid content-start gap-4 p-4"
+      aria-labelledby="synced-title"
+    >
       <header class="flex flex-wrap items-start justify-between gap-3">
         <div class="grid gap-1">
           <Heading as="h1" size="title" id="synced-title">

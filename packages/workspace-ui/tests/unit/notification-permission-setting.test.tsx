@@ -81,6 +81,7 @@ describe('notification permission wording', () => {
     const results: [NotificationTestResult | 'failed', string][] = [
       [{ sent: true }, 'Sent.'],
       [{ sent: false, reason: 'denied' }, 'Not sent: notifications are off.'],
+      [{ sent: false, reason: 'not_allowed' }, 'Not shown: macOS has not allowed ADEA yet.'],
       [{ sent: false, reason: 'unavailable' }, 'Could not send.'],
       ['failed', 'Could not send.'],
     ]

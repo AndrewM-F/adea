@@ -254,6 +254,14 @@ export function createTaskAgentRunner(options: {
     let channelId = task.conversation.channelId
     let current = task
     if (!channelId) {
+      // A retry may hold the row from before the last attempt wrote its conversation (the board
+      // has not re-read since), so read the task again before writing to it: writing with the
+      // old version is refused and the task would never get past this step.
+      current = await latest(workspaceId, task.id)
+      channelId = current.conversation.channelId
+    }
+    if (!live(epoch)) return
+    if (!channelId) {
       channelId = (
         await options.client.createDirectAgentTopic(workspaceId, {
           agentId: lead.id,
@@ -287,12 +295,14 @@ export function createTaskAgentRunner(options: {
       if (turn.state !== 'prepared' || !binding) {
         note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
         retryAt.set(task.id, now() + RETRY_MS)
+        options.refresh()
         return
       }
       const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
       if (funding.state !== 'ready') {
         note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
         retryAt.set(task.id, now() + RETRY_MS)
+        options.refresh()
         return
       }
     }

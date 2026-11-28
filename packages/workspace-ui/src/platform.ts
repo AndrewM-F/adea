@@ -701,7 +701,8 @@ export type NotificationPermissionStatus = Readonly<{
 
 export type NotificationTestResult =
   | Readonly<{ sent: true }>
-  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' }>
+  /** `not_allowed`: macOS neither showed it nor asked (an app it will not let ask stays unasked). */
+  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
 
 export type NotificationPermissionService = Readonly<{
   status(): Promise<NotificationPermissionStatus>

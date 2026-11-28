@@ -610,6 +610,11 @@ describe('banner and review agree', () => {
     }
   })
 
+  test('each marked row carries its memory, so two of the same command read apart', () => {
+    for (const flag of reviewFlags(flaggedGroups()))
+      expect(flag.detail).toContain(formatSize(flag.row.residentBytes))
+  })
+
   test('a process this sheet cannot stop never raises the banner', () => {
     const groups = flaggedGroups()
     const ids = attentionSummary([], groups).leaking.map((row) => row.id)

@@ -26,7 +26,7 @@ type NotificationPermissionStatus = Readonly<{
 
 type NotificationTestResult =
   | Readonly<{ sent: true }>
-  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' }>
+  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
 
 /** The one notifications pane per platform; nothing from the renderer reaches the opener. */
 export const NOTIFICATION_SETTINGS_PANES: Readonly<Partial<Record<NodeJS.Platform, string>>> =
@@ -43,6 +43,9 @@ export const WINDOWS_TOAST_QUERY = Object.freeze([
   '/v',
   'ToastEnabled',
 ])
+
+const ANSWER_WAIT_MS = 4_000
+const ANSWER_POLL_MS = 250
 
 export const TEST_NOTIFICATION_BODY = 'This is a test notification.'
 
@@ -98,6 +101,9 @@ export function createNotificationPermission(input: {
   /** Whether the person wants the system sound (Play a sound). */
   sound?: () => boolean
   run?: HostCommandRunner
+  /** How long Send test waits for macOS to answer a first request (tests shorten it). */
+  answerWaitMs?: number
+  sleep?: (ms: number) => Promise<void>
 }): NotificationPermission {
   const platform = input.platform ?? process.platform
   const run = input.run ?? createHostCommandRunner()
@@ -134,11 +140,23 @@ export function createNotificationPermission(input: {
     },
     async sendTest() {
       // macOS drops a denied app's notifications without a word, so say so instead of sending.
-      if ((await state()) === 'denied') return { sent: false, reason: 'denied' }
+      const before = await state()
+      if (before === 'denied') return { sent: false, reason: 'denied' }
       const request = requestNativeTestNotification(input.api, { sound: input.sound?.() ?? true })
-      return request.status === 'requested'
-        ? { sent: true }
-        : { sent: false, reason: 'unavailable' }
+      if (request.status !== 'requested') return { sent: false, reason: 'unavailable' }
+      if (platform !== 'darwin' || before === 'granted') return { sent: true }
+      // A first notification makes macOS ask. Only its answer says whether anything was shown: an
+      // app macOS will not let ask (an unsigned or ad-hoc build) stays not determined and shows
+      // nothing, so it must not read as sent.
+      const sleep = input.sleep ?? ((ms: number) => Bun.sleep(ms))
+      const deadline = Date.now() + (input.answerWaitMs ?? ANSWER_WAIT_MS)
+      for (;;) {
+        const after = await state()
+        if (after === 'granted') return { sent: true }
+        if (after === 'denied') return { sent: false, reason: 'denied' }
+        if (Date.now() >= deadline) return { sent: false, reason: 'not_allowed' }
+        await sleep(ANSWER_POLL_MS)
+      }
     },
   })
 }

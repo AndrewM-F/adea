@@ -167,7 +167,7 @@ describe('notification permission service', () => {
     let sound = true
     const service = createNotificationPermission({
       platform: 'darwin',
-      macPermissions: macPermissions('not_determined'),
+      macPermissions: macPermissions('granted'),
       api,
       sound: () => sound,
       run: unusedRunner,
@@ -179,6 +179,41 @@ describe('notification permission service', () => {
       { title: 'ADEA', body: TEST_NOTIFICATION_BODY },
       { title: 'ADEA', body: TEST_NOTIFICATION_BODY, silent: true },
     ])
+  })
+
+  test('a first Send test is sent only once macOS answers allowed', async () => {
+    const { api, shown } = recordingApi()
+    const answers: MacPermissionState[] = ['not_determined', 'not_determined', 'granted']
+    const permissions = macPermissions('not_determined')
+    const service = createNotificationPermission({
+      platform: 'darwin',
+      macPermissions: {
+        ...permissions,
+        probe: async (id: string) => ({
+          ...(await permissions.probe(id)),
+          state: answers.shift() ?? 'granted',
+        }),
+      },
+      api,
+      sleep: async () => {},
+      run: unusedRunner,
+    })
+    expect(await service.sendTest()).toEqual({ sent: true })
+    expect(shown).toHaveLength(1)
+  })
+
+  test('a first Send test macOS never asks about is not reported as sent', async () => {
+    const { api, shown } = recordingApi()
+    const service = createNotificationPermission({
+      platform: 'darwin',
+      macPermissions: macPermissions('not_determined'),
+      api,
+      answerWaitMs: 0,
+      sleep: async () => {},
+      run: unusedRunner,
+    })
+    expect(await service.sendTest()).toEqual({ sent: false, reason: 'not_allowed' })
+    expect(shown).toHaveLength(1)
   })
 
   test('Send test says denied instead of posting into a switched-off app', async () => {

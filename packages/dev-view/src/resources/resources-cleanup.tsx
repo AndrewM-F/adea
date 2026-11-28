@@ -270,7 +270,7 @@ export function CleanupReview(props: {
                       {flag.row.title}
                     </span>
                     <span class="dev-resources__flagged-reason" title={flag.reason}>
-                      {flag.reason}
+                      {flag.detail ? `${flag.reason} · ${flag.detail}` : flag.reason}
                     </span>
                     <Button
                       type="button"
