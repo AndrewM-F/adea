@@ -29,6 +29,18 @@ describe('the Omarchy default themes the catalogue has', () => {
     ['kanagawa', 'dark', 'kanagawa'],
     ['nord', 'dark', 'nord'],
     ['rose-pine', 'light', 'rosepine-dawn'],
+    ['flexoki', 'light', 'flexoki-light'],
+    ['last-horizon', 'dark', 'last-horizon'],
+    ['matte-black', 'dark', 'matte-black'],
+    ['miasma', 'dark', 'miasma'],
+    ['anduril-bluechip', 'dark', 'omarchy-anduril-bluechip'],
+    ['ethereal', 'dark', 'omarchy-ethereal'],
+    ['hackerman', 'dark', 'omarchy-hackerman'],
+    ['jade-horse', 'dark', 'omarchy-jade-horse'],
+    ['lumon', 'dark', 'omarchy-lumon'],
+    ['lupine', 'light', 'omarchy-lupine'],
+    ['retro-82', 'dark', 'omarchy-retro-82'],
+    ['starship', 'dark', 'starship'],
   ] as const)('%s (%s) is %s', (name, appearance, id) => {
     expect(catalogueThemeForSystem(name, appearance)).toBe(id)
   })
@@ -45,8 +57,8 @@ describe('the Omarchy default themes the catalogue has', () => {
     expect(catalogueThemeForSystem('hackerman', 'light', lookup)).toBeUndefined()
   })
 
-  test('a theme only in Omarchy, or the wrong appearance, has no catalogue match', () => {
-    expect(catalogueThemeForSystem('hackerman', 'dark')).toBeUndefined()
+  test('an uncatalogued Omarchy theme, or the wrong appearance, has no catalogue match', () => {
+    expect(catalogueThemeForSystem('ristretto', 'dark')).toBeUndefined()
     expect(catalogueThemeForSystem('catppuccin-latte', 'dark')).toBeUndefined()
   })
 })
@@ -96,8 +108,8 @@ describe('the shell report', () => {
 
 describe('an Omarchy palette the catalogue lacks', () => {
   test('becomes an importer document with surfaces stepped from the canvas', () => {
-    const document = JSON.parse(systemThemeDocument('matte-black', 'dark', palette))
-    expect(document.name).toBe('Matte Black')
+    const document = JSON.parse(systemThemeDocument('community-custom', 'dark', palette))
+    expect(document.name).toBe('Community Custom')
     expect(document.appearance).toBe('dark')
     expect(document.colors.background).toBe('#1e1e2e')
     expect(document.colors.accent).toBe('#89b4fa')
