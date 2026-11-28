@@ -135,7 +135,11 @@ import {
   processCommand,
   stopDesktopOwnedProcesses,
 } from '../shell-exit'
-import { developerLaunchHandoff } from '../developer-handoff'
+import {
+  DEVELOPER_WINDOW_UP_LINE,
+  developerLaunchHandoff,
+  requestDeveloperStart,
+} from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
@@ -174,6 +178,9 @@ if (developerHandoff) {
     stdout: 'ignore',
     stderr: 'ignore',
   })
+  // The launcher is told to start the app: by the time it looks, this process may still be
+  // exiting, and a launcher that took it for the app's window would focus it and start nothing.
+  if (starting.exitCode !== 0) requestDeveloperStart()
   const opened =
     starting.exitCode === 0
       ? starting
@@ -418,6 +425,8 @@ nativeWindow.on('blur', () => {
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
 startupMark('window-created')
+// The developer app's launcher keeps its progress window up until this line reaches its log.
+if (process.env.ADEA_CLIENT_DEV_URL) console.error(DEVELOPER_WINDOW_UP_LINE)
 // This shell owns the port now: later launches show this window instead of starting again.
 const instanceActivation = instanceSocket
   ? serveInstanceActivation(instanceSocket, { activate: presentDesktopShellWindow, log: shellLog })

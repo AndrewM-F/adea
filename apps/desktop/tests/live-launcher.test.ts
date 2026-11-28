@@ -13,6 +13,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  DEVELOPER_WINDOW_UP_LINE,
+  developerHandoffRequestPath,
+} from '../shell/src/developer-handoff'
+import {
   appleScriptNameClashes,
   appleScriptString,
   appletSource,
@@ -247,6 +251,123 @@ describe('developer app launcher', () => {
     30_000
   )
 
+  test('the applet trusts the supervisor for the window and never activates outside a try', () => {
+    const source = applet()
+    // A running process is not a window: the bundle that handed its launch over is still exiting.
+    expect(source).toContain('if supervisorState is "ready" then return true')
+    expect(source).toContain('return supervisorState is "running" and my appRunning()')
+    // A handoff starts the app, it does not focus what is there.
+    expect(source).toContain('set handedOff to (my askSupervisor("--take-handoff") is "start")')
+    expect(source).toContain('if not handedOff and my windowUp(supervisorState) then')
+    // One activate, inside focusWindow's try, with a timeout, catching -600 and -609.
+    expect(source.match(/to activate/g)).toHaveLength(1)
+    const focus = source.slice(
+      source.indexOf('on focusWindow()'),
+      source.indexOf('end focusWindow')
+    )
+    expect(focus).toContain('tell application id windowId to activate')
+    expect(focus).toContain('with timeout of 5 seconds')
+    expect(focus).toContain('{-600, -609, -1712}')
+    expect(focus.indexOf('try')).toBeLessThan(focus.indexOf('activate'))
+  })
+
+  test("the handoff's start request and window line are the ones the supervisor reads", () => {
+    const { stateDir } = launcherPaths({ name: 'Adea (Dev)', home: '/Users/me' })
+    expect(developerHandoffRequestPath('/Users/me')).toBe(join(stateDir, 'start-requested'))
+    const script = supervisorScript({
+      name: 'Adea (Dev)',
+      checkout: '/x',
+      command: ['true'],
+      log: '/l',
+      stateDir,
+    })
+    expect(script).toContain(`/${DEVELOPER_WINDOW_UP_LINE}/`)
+    expect(script).toContain('handoff="$state/start-requested"')
+  })
+
+  test.if(hasZsh)(
+    'the supervisor reports ready only once the shell said its window is up',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+      try {
+        const log = join(root, 'Adea (Dev).log')
+        const gate = join(root, 'gate')
+        const script = join(root, 'run-dev.sh')
+        // The runner starts, waits for the gate, then logs the shell's window line and stays up.
+        const run = `echo 'desktop live: starting the Vite dev server…'; while [ ! -f '${gate}' ]; do sleep 0.1; done; echo '${DEVELOPER_WINDOW_UP_LINE}' >&2; exec sleep 30`
+        writeFileSync(
+          script,
+          supervisorScript({
+            name: 'Adea (Dev)',
+            checkout: root,
+            command: ['sh', '-c', run],
+            log,
+            stateDir: join(root, 'state'),
+          })
+        )
+        const status = () =>
+          spawnSync('zsh', [script, '--status'], { encoding: 'utf8' }).stdout.trim()
+        expect(status()).toBe('stopped')
+        const supervisor = Bun.spawn(['zsh', script], { stdout: 'ignore', stderr: 'ignore' })
+        for (let i = 0; i < 100 && status() !== 'starting'; i++) await Bun.sleep(50)
+        // Supervised and its process may well be up, but no window yet.
+        expect(status()).toBe('starting')
+        writeFileSync(gate, '')
+        for (let i = 0; i < 100 && status() !== 'ready'; i++) await Bun.sleep(50)
+        expect(status()).toBe('ready')
+        spawnSync('zsh', [script, '--stop'])
+        expect(await supervisor.exited).toBe(0)
+        expect(status()).toBe('stopped')
+
+        // A window line from before the latest start does not count for this one.
+        writeFileSync(
+          log,
+          `launcher: starting\n${DEVELOPER_WINDOW_UP_LINE}\nlauncher: the app exited (134); starting it again in 2s\n`
+        )
+        writeFileSync(join(root, 'state', 'supervisor.pid'), `${process.pid}\n`)
+        expect(status()).toBe('starting')
+        rmSync(join(root, 'state', 'supervisor.pid'))
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
+
+  test.if(hasZsh)('a start request is taken once, and only while it is fresh', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-dev-launcher-'))
+    try {
+      const stateDir = join(root, 'state')
+      const script = join(root, 'run-dev.sh')
+      writeFileSync(
+        script,
+        supervisorScript({
+          name: 'Adea (Dev)',
+          checkout: root,
+          command: ['true'],
+          log: join(root, 'Adea (Dev).log'),
+          stateDir,
+        })
+      )
+      const take = () =>
+        spawnSync('zsh', [script, '--take-handoff'], { encoding: 'utf8' }).stdout.trim()
+      mkdirSync(stateDir, { recursive: true })
+      const request = join(stateDir, 'start-requested')
+      expect(take()).toBe('')
+      writeFileSync(request, '')
+      expect(take()).toBe('start')
+      expect(existsSync(request)).toBe(false)
+      expect(take()).toBe('')
+      // A request left by a launch long ago is not this launch's.
+      writeFileSync(request, '')
+      spawnSync('touch', ['-t', '202001010000', request])
+      expect(take()).toBe('')
+      expect(existsSync(request)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test.if(hasZsh)(
     'a second start finds the running supervisor, and --stop stops it and its runner',
     async () => {
@@ -270,7 +391,7 @@ describe('developer app launcher', () => {
         for (let i = 0; i < 100 && !existsSync(marker); i++) await Bun.sleep(50)
         const status = () =>
           spawnSync('zsh', [script, '--status'], { encoding: 'utf8' }).stdout.trim()
-        expect(status()).toBe('running')
+        expect(status()).toBe('starting')
         // A second start while it runs returns at once and starts nothing.
         expect(spawnSync('zsh', [script], { encoding: 'utf8', timeout: 5_000 }).status).toBe(0)
 
