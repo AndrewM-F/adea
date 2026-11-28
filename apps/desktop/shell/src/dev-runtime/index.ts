@@ -816,6 +816,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           scope: input.scope,
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
+          // A shell (New terminal, or the fallback when a harness is refused) re-proves the root too.
+          ...(assertSessionRoot ? { assertWorktreeRoot: assertSessionRoot } : {}),
           ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
           ...(input.shellDetection ? { shellDetection: input.shellDetection } : {}),
         })
