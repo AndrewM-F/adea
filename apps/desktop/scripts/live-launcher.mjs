@@ -89,8 +89,27 @@ notify() {
   osascript -e "display notification \\"$1\\" with title \\"${title}\\"" >/dev/null 2>&1
 }
 
+# The window is up once the shell said so (\`desktop shell: window up\`) since this launch's last start.
+window_up() {
+  [[ -f $log ]] && awk '/^launcher: (starting|the app exited)|desktop live: the shell exited/ { up = 0 } /desktop shell: window up/ { up = 1 } END { exit !up }' "$log"
+}
+# A developer bundle opened on its own asks for a start (shell/src/developer-handoff.ts); the ask
+# is good for a minute and for one launch.
+handoff="$state/start-requested"
+
 case "$1" in
-  --status) if supervising || runner; then print running; else print stopped; fi; exit 0 ;;
+  # ready: the window is up. starting: this supervisor runs the app, no window yet. running: a
+  # runner from a terminal runs it (its log is not ours to read). stopped: nothing runs it.
+  --status)
+    if supervising; then if window_up; then print ready; else print starting; fi
+    elif runner; then print running
+    else print stopped; fi
+    exit 0 ;;
+  --take-handoff)
+    fresh=($handoff(Nms-61))
+    rm -f "$handoff"
+    (( \${#fresh} )) && print start
+    exit 0 ;;
   --stop) supervising && kill -TERM "$(<"$pidfile")"; exit 0 ;;
   --progress) grep -E '^(desktop (live|main):|installing)' "$log" 2>/dev/null | tail -n 1 | cut -c1-140; exit 0 ;;
   --tail) tail -n 12 "$log" 2>/dev/null; exit 0 ;;
@@ -210,20 +229,47 @@ on askSupervisor(question)
 	end try
 end askSupervisor
 
-on windowUp()
+on appRunning()
 	try
 		return application id windowId is running
 	on error
 		return false
 	end try
+end appRunning
+
+-- The window is up when the supervisor saw the shell report it, or when a runner from a terminal
+-- runs the app. A process alone is not a window: the bundle that handed its launch here is still
+-- exiting when this opens, and activating it fails (-609) or hangs.
+on windowUp(supervisorState)
+	if supervisorState is "ready" then return true
+	return supervisorState is "running" and my appRunning()
 end windowUp
 
+on isSupervised(supervisorState)
+	return supervisorState is in {"ready", "starting", "running"}
+end isSupervised
+
+on focusWindow()
+	try
+		with timeout of 5 seconds
+			tell application id windowId to activate
+		end timeout
+	on error number errorNumber
+		-- -600 (not running), -609 (connection invalid), -1712 (timed out): an app that is exiting
+		-- or not up yet. Nothing to bring forward, and nothing worth an alert.
+		if errorNumber is not in {-600, -609, -1712} then log "focus failed: " & errorNumber
+	end try
+end focusWindow
+
 on run
-	if my windowUp() then
-		tell application id windowId to activate
+	-- A developer bundle opened on its own handed its launch here: start, whatever is running.
+	set handedOff to (my askSupervisor("--take-handoff") is "start")
+	set supervisorState to my askSupervisor("--status")
+	if not handedOff and my windowUp(supervisorState) then
+		my focusWindow()
 		return
 	end if
-	if my askSupervisor("--status") is not "running" then
+	if not my isSupervised(supervisorState) then
 		do shell script "/usr/bin/nohup /bin/zsh -l " & my supervisor() & " >/dev/null 2>&1 &"
 	end if
 	set progress total steps to -1
@@ -234,12 +280,21 @@ on run
 	-- failure only once it was seen running, or after 30 seconds.
 	set seenRunning to false
 	set waited to 0
+	-- Polls in a row that found the app's process: the fallback when no "window up" line comes.
+	set upPolls to 0
 	try
 		repeat
 			delay 1
 			set waited to waited + 1
-			if my windowUp() then exit repeat
-			set supervising to (my askSupervisor("--status") is "running")
+			set supervisorState to my askSupervisor("--status")
+			if my windowUp(supervisorState) then exit repeat
+			if supervisorState is "starting" and my appRunning() then
+				set upPolls to upPolls + 1
+				if upPolls > 4 then exit repeat
+			else
+				set upPolls to 0
+			end if
+			set supervising to my isSupervised(supervisorState)
 			if supervising then set seenRunning to true
 			if not supervising and (seenRunning or waited > 30) then
 				set lastLines to my askSupervisor("--tail")
@@ -250,7 +305,7 @@ on run
 			set stepLine to my askSupervisor("--progress")
 			if stepLine is not "" then set progress additional description to stepLine
 		end repeat
-		tell application id windowId to activate
+		my focusWindow()
 	on error number -128
 		-- Stop in the progress window: stop the app that was starting.
 		my askSupervisor("--stop")

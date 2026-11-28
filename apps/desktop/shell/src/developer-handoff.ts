@@ -8,13 +8,36 @@
 // ("Adea (Dev)" in /Applications, `bun run desktop:live:install`), which starts the runner and
 // with it this bundle again, and exits. A launcher that is already starting or running the app
 // brings its window forward instead.
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { appBundleFromExecutable } from './login-item'
 
 /** The launcher's bundle identifier: the developer app's own identifier plus `.launcher`. */
 export const developerLauncherIdentifier = (identifier: string): string => `${identifier}.launcher`
+
+/**
+ * The file a handoff leaves for the launcher: "start the app", not "bring its window forward".
+ * The launcher's supervisor (`--take-handoff`, apps/desktop/scripts/live-launcher.mjs) reads it from
+ * its state folder, which is this one.
+ */
+export const developerHandoffRequestPath = (home: string = homedir()): string =>
+  join(home, 'Library', 'Application Support', 'Adea Live', 'launcher', 'start-requested')
+
+/** Ask the launcher to start the app; false when the request could not be written. */
+export function requestDeveloperStart(path: string = developerHandoffRequestPath()): boolean {
+  try {
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, `${Date.now()}\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The line the developer app's shell logs once its window exists; the launcher waits for it. */
+export const DEVELOPER_WINDOW_UP_LINE = 'desktop shell: window up'
 
 type HandoffInput = Readonly<{
   platform: NodeJS.Platform

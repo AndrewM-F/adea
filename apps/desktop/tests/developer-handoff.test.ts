@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
+  developerHandoffRequestPath,
   developerLaunchHandoff,
   developerLauncherIdentifier,
   plistBundleIdentifier,
+  requestDeveloperStart,
 } from '../shell/src/developer-handoff'
 
 const BUNDLE = '/Users/me/Adea/apps/desktop/shell/build.noindex/dev-macos-arm64/Adea (Dev).app'
@@ -51,5 +56,20 @@ describe('developer bundle started without its runner', () => {
   test('reads the identifier from an Info.plist', () => {
     expect(plistBundleIdentifier(plist('dev.adea.desktop.live'))).toBe('dev.adea.desktop.live')
     expect(plistBundleIdentifier('<dict></dict>')).toBeUndefined()
+  })
+
+  test('a handoff leaves the launcher a start request in its state folder', () => {
+    expect(developerHandoffRequestPath('/Users/me')).toBe(
+      '/Users/me/Library/Application Support/Adea Live/launcher/start-requested'
+    )
+    const root = mkdtempSync(join(tmpdir(), 'adea-dev-handoff-'))
+    try {
+      const path = join(root, 'Adea Live', 'launcher', 'start-requested')
+      expect(requestDeveloperStart(path)).toBe(true)
+      expect(Number(readFileSync(path, 'utf8'))).toBeGreaterThan(0)
+      expect(requestDeveloperStart(join('/dev/null', 'start-requested'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
