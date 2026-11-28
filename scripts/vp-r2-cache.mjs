@@ -980,7 +980,16 @@ const refuse = (status, category) => ({ status, headers: {}, body: Buffer.alloc(
  * The answer to the client's `POST /fetch`. The fields are the ones the client reads: the kind of the answer, the
  * entry key, the task fingerprint key, the entry value and the id of the archive the client then downloads.
  */
-export function fetchResponse({ key, secondaryKey, value, blobId }) {
+export function fetchResponse({ key, secondaryKey, value, blobId, client }) {
+  // Vite+ 1.7 reads a nonempty entries array. Choose the wire form using the
+  // already validated transport scope, not a request header or an extra copy.
+  const [major, minor] = (client ?? '').split('.').map(Number)
+  if (major === 1 && minor >= 7) {
+    return cborResponse({
+      kind: CLIENT_PROTOCOL.kind,
+      entries: [{ value: Buffer.from(value), blob_id: blobId }],
+    })
+  }
   return cborResponse({
     kind: CLIENT_PROTOCOL.kind,
     key: Buffer.from(key),
@@ -1068,6 +1077,7 @@ export async function handleRemoteCache(request, transport, options = {}) {
         secondaryKey: envelope.secondaryKeyBytes,
         value: envelope.valueBytes,
         blobId: envelope.blob_id,
+        client: scope.client,
       })
     }
     if (method === 'POST' && path === CLIENT_PROTOCOL.storePath) {

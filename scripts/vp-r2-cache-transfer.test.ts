@@ -660,7 +660,7 @@ describe('the qualification helpers', () => {
   })
 
   test('the fixture clients and namespaces are the ones the qualification names', () => {
-    expect(PINNED_CLIENT).toBe('1.5.1')
+    expect(PINNED_CLIENT).toBe('1.7.0')
     expect(OTHER_CLIENT).not.toBe(PINNED_CLIENT)
     expect(OTHER_NAMESPACE).not.toBe(NAMESPACE)
   })
