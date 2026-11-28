@@ -38,6 +38,15 @@ export type RootBookmarkRecord = Readonly<{
   kind: 'directory' | 'repository'
   canonicalRoot: string
   rootIdentity: FileIdentityValue
+  /**
+   * The root directory's creation time, recorded only when the platform reports a real one
+   * (see `trustedBirthtimeNs`). Device + inode alone do not prove the folder was not replaced:
+   * ext4 hands a freed inode straight back to the next mkdir, so `rm -rf root && mkdir root`
+   * keeps both. A recreated folder always has a new creation time. Absent on bookmarks minted
+   * before this field existed and on file systems without a creation time; a successful
+   * validate fills it in.
+   */
+  rootBirthtimeNs?: string
   state: 'active' | 'stale' | 'revoked'
   generation: number
   version: number
@@ -73,21 +82,64 @@ function findBookmark(
 }
 const RELATIVE_PATH_MAX = 4096
 
+type RootIdentity = Readonly<{ identity: FileIdentityValue; birthtimeNs?: string }>
+
 function identityOf(absolutePath: string): FileIdentityValue {
+  return rootIdentityOf(absolutePath).identity
+}
+
+function rootIdentityOf(absolutePath: string): RootIdentity {
   const stats = statSync(absolutePath, { bigint: true })
+  const birthtimeNs = trustedBirthtimeNs(stats)
   return {
-    device: String(stats.dev),
-    inode: String(stats.ino),
-    birthtimeNs: String(stats.birthtimeNs),
-    mtimeNs: String(stats.mtimeNs),
-    size: String(stats.size),
+    identity: {
+      device: String(stats.dev),
+      inode: String(stats.ino),
+      birthtimeNs: String(stats.birthtimeNs),
+      mtimeNs: String(stats.mtimeNs),
+      size: String(stats.size),
+    },
+    ...(birthtimeNs === undefined ? {} : { birthtimeNs }),
   }
 }
 
+/**
+ * The creation time, only when it is provably a real one. macOS (APFS/HFS+), Windows (NTFS
+ * creation time) and Linux statx btime (ext4, xfs, btrfs, tmpfs) report one; where a file
+ * system has none, Node and Bun report 0, and older stat fallbacks report ctime instead. A
+ * stand-in that tracks ctime or mtime would change while the folder lives and refuse a folder
+ * that was never replaced, so the value counts only when it is non-zero and strictly earlier
+ * than both: a real creation time precedes every later change, and a project folder has had
+ * entries added since it was made. A folder still untouched since mkdir is recorded on a later
+ * validate, once its entries change.
+ */
+function trustedBirthtimeNs(stats: {
+  birthtimeNs: bigint
+  ctimeNs: bigint
+  mtimeNs: bigint
+}): string | undefined {
+  const { birthtimeNs, ctimeNs, mtimeNs } = stats
+  if (birthtimeNs <= 0n || birthtimeNs >= ctimeNs || birthtimeNs >= mtimeNs) return undefined
+  return String(birthtimeNs)
+}
+
 /** Stable identity comparison: only the replacement-proof fields, never the
- * mutable directory metadata (mtime/size change with content). */
-function sameRootIdentity(a: FileIdentityValue, b: FileIdentityValue): boolean {
-  return a.device === b.device && a.inode === b.inode
+ * mutable directory metadata (mtime/size change with content). Device + inode must match;
+ * the creation time must match too once the bookmark has one, because an inode-reusing file
+ * system (ext4) gives a folder recreated at the same path the old device + inode. */
+function sameRootIdentity(record: RootBookmarkRecord, fresh: RootIdentity): boolean {
+  if (record.rootIdentity.device !== fresh.identity.device) return false
+  if (record.rootIdentity.inode !== fresh.identity.inode) return false
+  // Compared against the raw value: the trust test only decides whether to record one, and a
+  // recorded creation time never changes while the folder lives (even if its mtime is reset).
+  return (
+    record.rootBirthtimeNs === undefined || record.rootBirthtimeNs === fresh.identity.birthtimeNs
+  )
+}
+
+/** The creation-time field a record carries for this identity (omitted when unknown). */
+function birthtimeField(fresh: RootIdentity): { rootBirthtimeNs?: string } {
+  return fresh.birthtimeNs === undefined ? {} : { rootBirthtimeNs: fresh.birthtimeNs }
 }
 
 function pageOf(
@@ -223,7 +275,8 @@ export function createRootBookmarkAuthority(options: {
     if (!canonical.isDirectory()) {
       throw new DevAuthorityError('special_file_rejected', 'root path must be a directory')
     }
-    const rootIdentity = identityOf(canonicalRoot)
+    const fresh = rootIdentityOf(canonicalRoot)
+    const rootIdentity = fresh.identity
 
     const all = loadRecords()
     const existing = all.find(
@@ -242,9 +295,11 @@ export function createRootBookmarkAuthority(options: {
     if (existing && existing.state === 'stale') {
       approvalVerifier.consume(approval, input.scope, AUTHORIZE_ROOT_ACTION)
       // Owner re-authorization of the same canonical root refreshes identity.
+      const { rootBirthtimeNs: _previous, ...rest } = existing
       const refreshed: RootBookmarkRecord = {
-        ...existing,
+        ...rest,
         rootIdentity,
+        ...birthtimeField(fresh),
         state: 'active',
         generation: existing.generation + 1,
         version: existing.version + 1,
@@ -262,6 +317,7 @@ export function createRootBookmarkAuthority(options: {
       kind: input.kind,
       canonicalRoot,
       rootIdentity,
+      ...birthtimeField(fresh),
       state: 'active',
       generation: 1,
       version: 1,
@@ -388,8 +444,8 @@ export function createRootBookmarkAuthority(options: {
         'authorized root is no longer a directory'
       )
     }
-    const freshIdentity = identityOf(record.canonicalRoot)
-    if (!sameRootIdentity(freshIdentity, record.rootIdentity)) {
+    const fresh = rootIdentityOf(record.canonicalRoot)
+    if (!sameRootIdentity(record, fresh)) {
       markDrifted(record, all)
       throw new DevAuthorityError('identity_mismatch', 'authorized root was replaced on disk')
     }
@@ -397,7 +453,8 @@ export function createRootBookmarkAuthority(options: {
       // Identity re-proven: bring the bookmark back without re-prompting.
       const restored: RootBookmarkRecord = {
         ...record,
-        rootIdentity: freshIdentity,
+        rootIdentity: fresh.identity,
+        ...(record.rootBirthtimeNs === undefined ? birthtimeField(fresh) : {}),
         state: 'active',
         generation: record.generation + 1,
         version: record.version + 1,
@@ -405,6 +462,14 @@ export function createRootBookmarkAuthority(options: {
       replace(record, all, restored)
       log('root.restored', record.id, 'recovered')
       return restored
+    }
+    if (record.rootBirthtimeNs === undefined && fresh.birthtimeNs !== undefined) {
+      // A bookmark minted before creation times were recorded (or while the folder was still
+      // untouched since mkdir) gains one on its first successful check, with no re-prompt. It is
+      // bookkeeping, not an owner-visible change, so version and generation stay as they are.
+      const upgraded: RootBookmarkRecord = { ...record, rootBirthtimeNs: fresh.birthtimeNs }
+      replace(record, all, upgraded)
+      return upgraded
     }
     return record
   }

@@ -17,6 +17,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -280,6 +281,34 @@ describe('a shell in a project folder re-proves the folder authority', () => {
         (await shell.run(commandFor('dev.terminal.list', SCOPE, { runtimeSessionId: session.id })))
           .items
       ).toEqual([])
+    } finally {
+      await shell.dispose()
+    }
+  })
+
+  test('a folder deleted first, then recreated at the same path, refuses and nothing spawns', async () => {
+    const shell = await boot()
+    try {
+      const { folder, bookmark, primary, session } = await projectSession(shell)
+      // `rm -rf app && git init app`: on ext4 the new folder usually gets the old inode back, so
+      // device + inode match the bookmark; its creation time does not.
+      rmSync(folder, { recursive: true, force: true })
+      gitFolder(shell.dataDir, 'app')
+      if (statSync(folder, { bigint: true }).ino === BigInt(bookmark.rootIdentity.inode!)) {
+        expect(String(statSync(folder, { bigint: true }).dev)).toBe(bookmark.rootIdentity.device!)
+      }
+      const refusal = {
+        code: 'unauthorized_root',
+        message: `Project folder was replaced: ${folder}`,
+      }
+
+      expect(errorOf(await launchHarness(shell, session))).toMatchObject(refusal)
+      expect(errorOf(await createTerminal(shell, session, primary))).toMatchObject(refusal)
+
+      await settle()
+      expect(shell.spawned()).toEqual([])
+      expect(existsSync(shell.shell.started)).toBe(false)
+      expect(existsSync(shell.harness.started)).toBe(false)
     } finally {
       await shell.dispose()
     }
