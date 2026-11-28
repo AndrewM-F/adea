@@ -77,8 +77,8 @@ export function parseSystemThemeSnapshot(value: unknown): SystemThemeSnapshot | 
 
 /**
  * Omarchy theme names whose catalogue id differs from the name, by appearance. Every other name is
- * tried as an id as it is, so a community theme named like a catalogue one (`dracula`, `nord`)
- * matches without an entry here.
+ * tried as-is and under the catalogue's `omarchy-` prefix, so catalogue additions and community
+ * themes named like an existing theme match without an alias.
  */
 const OMARCHY_CATALOGUE_IDS: Readonly<
   Record<string, Partial<Record<SystemThemeAppearance, string>>>
@@ -108,12 +108,13 @@ const OMARCHY_CATALOGUE_IDS: Readonly<
 /** The catalogue theme an Omarchy theme is, for its appearance, or undefined when there is none. */
 export function catalogueThemeForSystem(
   name: string,
-  appearance: SystemThemeAppearance
+  appearance: SystemThemeAppearance,
+  lookup: (id: string) => { appearance: SystemThemeAppearance } | undefined = themeById
 ): string | undefined {
   const mapped = OMARCHY_CATALOGUE_IDS[name]?.[appearance]
-  for (const id of [mapped, name, name.replaceAll('-', '')]) {
+  for (const id of [mapped, name, `omarchy-${name}`, name.replaceAll('-', '')]) {
     if (id === undefined) continue
-    const theme = themeById(id)
+    const theme = lookup(id)
     if (theme && theme.appearance === appearance) return id
   }
   return undefined
