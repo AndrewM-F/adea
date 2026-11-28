@@ -22,6 +22,7 @@ import {
   type DesktopAuthStore,
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
+import { NO_SYSTEM_THEME, type SystemThemeHost } from './system-theme'
 import {
   installedExternalEditors,
   MAX_FILE_OPENERS,
@@ -438,6 +439,11 @@ export function createCommandSurface(
      * status answers unsupported and a change is refused with `login_item_unavailable`.
      */
     loginItem?: LoginItem
+    /**
+     * Appearance › Follow system theme (`system_theme_snapshot`, system-theme.ts): the desktop's
+     * theme on Linux. Absent, the command answers that there is none to follow.
+     */
+    systemTheme?: SystemThemeHost
     /**
      * Dictation and read aloud (`voice`, voice.ts): the framework voice host over the pinned
      * Voice helpers. Absent, every voice service answers `unavailable`.
@@ -961,6 +967,7 @@ export function createCommandSurface(
       writeJson('default-editor.json', { ...stored, byExtension })
       return defaultEditorReply()
     },
+    system_theme_snapshot: () => options?.systemTheme?.snapshot() ?? NO_SYSTEM_THEME,
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
     login_item_set: (args) => {
       if (typeof args?.enabled !== 'boolean') throw new Error('invalid login item')

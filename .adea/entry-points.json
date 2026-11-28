@@ -241,6 +241,7 @@
         "./harness-order": "client",
         "./harness-mark": "client",
         "./device-local-workspace": "client",
+        "./system-theme": "client",
         "./appearance-rows": "client",
         "./workspace-settings-sections": "client",
         "./start-surface-settings": "client",

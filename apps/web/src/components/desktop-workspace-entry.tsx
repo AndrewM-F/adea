@@ -74,6 +74,7 @@ import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
 import { startDesktopBrowserSignIn } from '../lib/desktop-sign-in-start'
 import { DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
+import { SystemThemeSync } from './system-theme-sync'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
   bootstrapDesktopWorkspace,
@@ -565,6 +566,7 @@ export function DesktopWorkspaceEntry(props: {
 
   return (
     <>
+      <SystemThemeSync />
       <Show when={pendingCleanup().length}>
         <Alert>
           <AlertDescription>
