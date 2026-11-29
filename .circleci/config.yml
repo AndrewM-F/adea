@@ -32,15 +32,9 @@
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
 #   the files on the GitLab release).
 #
-# Runners: release, publish, desktop-daily-linux, its catch-up and desktop-stable run on the
-# self-hosted adea-ai/linux machine runner (a persistent LXC host, so each job keeps its scratch
-# files under its own $ADEA_JOB_TMP and the toolchains it installs in the host's ~/.cache). The host
-# has no passwordless sudo: the C toolchain, pkg-config and docker are host prerequisites, and
-# linux-desktop-packages provides any missing desktop build package from a per-host user cache
-# (scripts/linux-user-packages.sh: pinned static jq, hash-checked .debs unpacked). desktop-qualify-linux,
-# desktop-daily-linux-formats and desktop-daily-advance stay on CircleCI cloud VMs: qualification
-# runs the real installer, which needs a disposable machine, and the formats job needs xvfb and
-# dbus-x11, which the host does not carry. The macOS and Windows desktop jobs use hosted VMs.
+# Runners: desktop builds, qualification and promotion run on disposable hosted CircleCI VMs.
+# The release metadata and npm publish jobs still use the persistent adea-ai/linux runner; their
+# scratch files stay in a per-job directory until those jobs move to hosted VMs as well.
 version: 2.1
 
 parameters:
@@ -454,12 +448,13 @@ jobs:
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
-    machine: true
-    resource_class: adea-ai/linux
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
     steps:
-      - checkout
-      - runner-setup
-      - linux-desktop-packages
+      - checkout-release-tag
+      - linux-desktop-packages:
+          extra: build-essential pkg-config zstd
       - release-tools
       - daily-hold-dirs
       - run:
@@ -467,6 +462,7 @@ jobs:
           no_output_timeout: 60m
           environment: *hold-live
           command: |
+            test "$(uname -m)" = x86_64
             bash scripts/desktop-release.sh daily
             # The run id the Linux descriptors are signed with, for the package candidates.
             printf '{"tag":"%s","runId":"%s"}\n' "$CIRCLE_TAG" "$CIRCLE_BUILD_NUM" \
@@ -478,11 +474,6 @@ jobs:
           key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
           paths:
             - ~/.bun/install/cache
-      - runner-cleanup
-      - run:
-          name: Remove this pipeline's held-pointer and evidence folders from the host
-          when: always
-          command: rm -rf "/tmp/adea-desktop-daily/<< pipeline.id >>"
 
   # Linux x64 .deb and AppImage (adea#290), built with the shared release tools from the tag's
   # published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json, then
@@ -529,18 +520,20 @@ jobs:
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
   # missing linux-x64 app and CLI for the release before it, from that release's own commit.
   desktop-daily-linux-catch-up:
-    machine: true
-    resource_class: adea-ai/linux
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
     steps:
-      - checkout
-      - runner-setup
-      - linux-desktop-packages
+      - checkout-release-tag
+      - linux-desktop-packages:
+          extra: build-essential pkg-config zstd
       - release-tools
       - run:
           name: Publish linux-x64 for the previous release when its own run never did
           no_output_timeout: 60m
-          command: bash scripts/desktop-release-catch-up.sh
-      - runner-cleanup
+          command: |
+            test "$(uname -m)" = x86_64
+            bash scripts/desktop-release-catch-up.sh
 
   # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
   # from the feed, runs the real installer on this disposable VM, observes the installed app with
@@ -619,15 +612,15 @@ jobs:
   # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
   # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
   desktop-stable:
-    machine: true
-    resource_class: adea-ai/linux
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
     steps:
       - run:
           name: Stop when promotion is held
           command: |
             if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; circleci-agent step halt; fi
-      - checkout
-      - runner-setup
+      - checkout-release-tag
       - release-tools
       - run:
           name: Promote to stable
@@ -648,11 +641,6 @@ jobs:
       - store_artifacts:
           path: /tmp/adea-desktop-channels/<< pipeline.id >>
           destination: channels
-      - run:
-          name: Remove the staged channels
-          when: always
-          command: rm -rf "/tmp/adea-desktop-channels/<< pipeline.id >>"
-      - runner-cleanup
 
 # The release lane, serialized as one unit by the serial-group on its workflow invocation: one
 # tag's jobs finish before the next tag's start, and inside a tag the jobs that write the feed's

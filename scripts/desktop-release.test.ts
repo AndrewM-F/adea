@@ -99,8 +99,6 @@ describe('CircleCI desktop release', () => {
     expect(mac.macos).toEqual({ xcode: '27.2' })
     expect(mac.resource_class).toBe('m4pro.medium')
     expect(mac.steps[0]).toBe('checkout-release-tag')
-    expect(selfHostedLinux(config.jobs['desktop-daily-linux']!)).toBe(true)
-    expect(selfHostedLinux(config.jobs['desktop-stable']!)).toBe(true)
     for (const name of ['desktop-daily-macos', 'desktop-daily-windows', 'desktop-daily-linux'])
       expect(
         commands(config.jobs[name]!).some((c) =>
@@ -112,15 +110,29 @@ describe('CircleCI desktop release', () => {
     )
   })
 
+  test('Linux desktop writers use native hosted Ubuntu without persistent-runner setup', () => {
+    for (const name of ['desktop-daily-linux', 'desktop-daily-linux-catch-up', 'desktop-stable']) {
+      const job = config.jobs[name]!
+      expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
+      expect(job.resource_class).toBe(name === 'desktop-stable' ? 'medium' : 'large')
+      const steps = job.steps.map((step) =>
+        typeof step === 'string' ? step : Object.keys(step)[0]
+      )
+      expect(steps).toContain('checkout-release-tag')
+      expect(steps).not.toContain('checkout')
+      expect(steps).not.toContain('runner-setup')
+      expect(steps).not.toContain('runner-cleanup')
+      expect(steps.indexOf('checkout-release-tag')).toBeLessThan(steps.indexOf('release-tools'))
+      if (name !== 'desktop-stable') {
+        expect(commands(job).join('\n')).toContain('test "$(uname -m)" = x86_64')
+        expect(steps.indexOf('linux-desktop-packages')).toBeLessThan(steps.indexOf('release-tools'))
+      }
+    }
+  })
+
   test('every self-hosted Linux job pins the gitlab.com host key right after checkout', () => {
     const selfHosted = Object.entries(config.jobs).filter(([, job]) => selfHostedLinux(job))
-    expect(selfHosted.map(([name]) => name).toSorted()).toEqual([
-      'desktop-daily-linux',
-      'desktop-daily-linux-catch-up',
-      'desktop-stable',
-      'publish',
-      'release',
-    ])
+    expect(selfHosted.map(([name]) => name).toSorted()).toEqual(['publish', 'release'])
     for (const [, job] of selfHosted) {
       const names = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
@@ -248,8 +260,7 @@ describe('CircleCI desktop release', () => {
 
   test('a cancelled Linux daily is published by the next tag on the native x86-64 runner (adea#17)', () => {
     const job = config.jobs['desktop-daily-linux-catch-up']!
-    expect(selfHostedLinux(job)).toBe(true)
-    expect(commands(job)).toContain('bash scripts/desktop-release-catch-up.sh')
+    expect(commands(job).join('\n')).toContain('bash scripts/desktop-release-catch-up.sh')
     const script = read('scripts/desktop-release-catch-up.sh')
     expect(
       spawnSync('bash', ['-n', resolve(root, 'scripts/desktop-release-catch-up.sh')]).status
