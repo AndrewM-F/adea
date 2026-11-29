@@ -210,19 +210,26 @@ describe('CircleCI desktop release', () => {
 
   test('the ARM64 rehearsal runs alone on protected main, without release contexts', () => {
     const flag = '<< pipeline.parameters.linux_arm64_candidate >>'
+    const first = {
+      equal: [
+        "Merge branch 'ci/verify-adea-arm64-package-output' into 'main'",
+        '<< pipeline.git.commit.subject >>',
+      ],
+    }
     expect(config.parameters.linux_arm64_candidate?.default).toBe(false)
     expect(config.workflows['linux-arm64-candidate']).toEqual({
       when: {
         and: [
-          flag,
           { equal: ['main', '<< pipeline.git.branch >>'] },
           { equal: ['', '<< pipeline.git.tag >>'] },
+          '<< pipeline.git.branch.is_default >>',
+          { or: [flag, first] },
         ],
       },
       jobs: ['desktop-linux-arm64-candidate'],
     })
     expect(config.workflows.release!.when).toEqual({
-      and: [{ not: flag }, { equal: ['main', '<< pipeline.git.branch >>'] }],
+      and: [{ not: flag }, { not: first }, { equal: ['main', '<< pipeline.git.branch >>'] }],
     })
     const candidate = config.jobs['desktop-linux-arm64-candidate']!
     expect(candidate.machine).toEqual({ image: 'ubuntu-2404:current' })
@@ -242,6 +249,11 @@ describe('CircleCI desktop release', () => {
     expect(read('scripts/desktop-linux-arm64-candidate.sh')).toContain(
       'private-linux-format-producer.js'
     )
+    const scriptText = read('scripts/desktop-linux-arm64-candidate.sh')
+    expect(scriptText).toContain('dpkg-deb -f "$deb" Architecture')
+    expect(scriptText).toContain('readelf -h "$image"')
+    expect(scriptText).toContain('sha256sum "$f"')
+    expect(scriptText).toContain('.releaseAuthorized == false')
   })
 
   test('without passwordless sudo the desktop packages come from a hash-checked user cache', () => {
