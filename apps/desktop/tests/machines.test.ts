@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 
 import { createSshAskpass, type SshAskpass } from '../shell/src/herdr-core/askpass'
 import {
@@ -1029,34 +1029,28 @@ suite('password and passphrase prompts through Herdr Core', () => {
 })
 
 describe('known hosts location', () => {
-  test.if(process.platform !== 'win32')(
-    'uses the data directory when its path has no whitespace',
-    () => {
-      expect(chooseKnownHostsPath('/var/lib/adea', '/home/me')).toBe(
-        '/var/lib/adea/dev-runtime/ssh/known_hosts'
-      )
-    }
-  )
-
-  test.if(process.platform !== 'win32')(
-    'falls back to the home directory when the data directory path has a space',
-    () => {
-      expect(chooseKnownHostsPath('/Users/me/Library/Application Support/Adea', '/Users/me')).toBe(
-        '/Users/me/.adea/ssh/known_hosts'
-      )
-    }
-  )
-
-  test.if(process.platform === 'win32')('takes a Windows drive path free of spaces', () => {
-    expect(chooseKnownHostsPath('C:\\Users\\me\\AppData\\Roaming\\Adea', 'C:\\Users\\me')).toBe(
-      'C:\\Users\\me\\AppData\\Roaming\\Adea\\dev-runtime\\ssh\\known_hosts'
+  test('uses the data directory when its path has no whitespace', () => {
+    expect(chooseKnownHostsPath('/var/lib/adea', '/home/me', posix)).toBe(
+      '/var/lib/adea/dev-runtime/ssh/known_hosts'
     )
-    expect(chooseKnownHostsPath('C:\\Users\\A B\\Adea', 'C:\\Users\\A B')).toBeUndefined()
+  })
+
+  test('falls back to the home directory when the data directory path has a space', () => {
+    expect(
+      chooseKnownHostsPath('/Users/me/Library/Application Support/Adea', '/Users/me', posix)
+    ).toBe('/Users/me/.adea/ssh/known_hosts')
+  })
+
+  test('takes a Windows drive path free of spaces', () => {
+    expect(
+      chooseKnownHostsPath('C:\\Users\\me\\AppData\\Roaming\\Adea', 'C:\\Users\\me', win32)
+    ).toBe('C:\\Users\\me\\AppData\\Roaming\\Adea\\dev-runtime\\ssh\\known_hosts')
+    expect(chooseKnownHostsPath('C:\\Users\\A B\\Adea', 'C:\\Users\\A B', win32)).toBeUndefined()
   })
 
   test('turns SSH machines off when neither location is free of whitespace', () => {
     expect(
-      chooseKnownHostsPath('/Users/a b/Application Support/Adea', '/Users/a b')
+      chooseKnownHostsPath('/Users/a b/Application Support/Adea', '/Users/a b', posix)
     ).toBeUndefined()
   })
 })

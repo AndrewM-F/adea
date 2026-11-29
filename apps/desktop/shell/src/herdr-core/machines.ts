@@ -211,11 +211,16 @@ function isSshSafePath(path: string): boolean {
  * whitespace, so the file must sit at a path with none: the data directory
  * when it qualifies, otherwise `~/.adea/ssh` (macOS "Application Support"
  * has a space). Undefined when neither qualifies; SSH machines are then off.
+ * `paths` is the host's path module; tests pass `win32` or `posix`.
  */
-export function chooseKnownHostsPath(dataDir: string, home: string): string | undefined {
-  const inDataDir = join(dataDir, 'dev-runtime', 'ssh', 'known_hosts')
+export function chooseKnownHostsPath(
+  dataDir: string,
+  home: string,
+  paths: Readonly<{ join(...parts: string[]): string }> = { join }
+): string | undefined {
+  const inDataDir = paths.join(dataDir, 'dev-runtime', 'ssh', 'known_hosts')
   if (isSshSafePath(inDataDir)) return inDataDir
-  const fallback = join(home, '.adea', 'ssh', 'known_hosts')
+  const fallback = paths.join(home, '.adea', 'ssh', 'known_hosts')
   return isSshSafePath(fallback) ? fallback : undefined
 }
 
