@@ -45,6 +45,7 @@ type WorkflowJob = Record<
 
 describe('CircleCI desktop release', () => {
   const config = Bun.YAML.parse(read('.circleci/config.yml')) as {
+    parameters: Record<string, { default: boolean }>
     commands: Record<string, { steps: Step[] }>
     jobs: Record<string, Job>
     'job-groups': Record<string, { jobs: WorkflowJob[] }>
@@ -69,6 +70,7 @@ describe('CircleCI desktop release', () => {
   test('requires release tags, one release job at a time', () => {
     expect(workflow.when).toEqual({
       and: [
+        { not: '<< pipeline.parameters.linux_arm64_candidate >>' },
         { matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' } },
       ],
     })
@@ -204,6 +206,42 @@ describe('CircleCI desktop release', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('the ARM64 rehearsal runs alone on protected main, without release contexts', () => {
+    const flag = '<< pipeline.parameters.linux_arm64_candidate >>'
+    expect(config.parameters.linux_arm64_candidate?.default).toBe(false)
+    expect(config.workflows['linux-arm64-candidate']).toEqual({
+      when: {
+        and: [
+          flag,
+          { equal: ['main', '<< pipeline.git.branch >>'] },
+          { equal: ['', '<< pipeline.git.tag >>'] },
+        ],
+      },
+      jobs: ['desktop-linux-arm64-candidate'],
+    })
+    expect(config.workflows.release!.when).toEqual({
+      and: [{ not: flag }, { equal: ['main', '<< pipeline.git.branch >>'] }],
+    })
+    const candidate = config.jobs['desktop-linux-arm64-candidate']!
+    expect(candidate.machine).toEqual({ image: 'ubuntu-2404:current' })
+    expect(candidate.resource_class).toBe('arm.large')
+    expect(candidate.steps[0]).toBe('checkout-release-main')
+    expect(commands(candidate)).toEqual(['bash scripts/desktop-linux-arm64-candidate.sh'])
+    expect(JSON.stringify(candidate.steps)).not.toMatch(/publish|release-tools|attach_workspace/)
+    const script = resolve(root, 'scripts/desktop-linux-arm64-candidate.sh')
+    expect(spawnSync('bash', ['-n', script]).status).toBe(0)
+    const refused = spawnSync('bash', [script], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH },
+    })
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain('requires native CircleCI on protected main')
+    expect(read('scripts/desktop-linux-arm64-candidate.sh')).toContain('Linux/aarch64')
+    expect(read('scripts/desktop-linux-arm64-candidate.sh')).toContain(
+      'private-linux-format-producer.js'
+    )
   })
 
   test('without passwordless sudo the desktop packages come from a hash-checked user cache', () => {
