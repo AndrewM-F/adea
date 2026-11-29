@@ -175,6 +175,12 @@ export function createPiDeviceManager(
      */
     confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<boolean>
     /**
+     * Whether the person is at the app window, where they answer those prompts. While they are not,
+     * an idle approval round waits longer (relay-approval-poll.ts); `wakeRelayApprovals` runs one
+     * at once when they come back. Always, when there is no window.
+     */
+    relayAttended?: () => boolean
+    /**
      * The encrypted synced folder (adea-ai/adea#1866); off unless a folder is named. A function is
      * read on every reconcile, so turning sync on or off, or moving the folder, takes effect on the
      * next reconcile without restarting the host or the relay.
@@ -228,6 +234,8 @@ export function createPiDeviceManager(
    * otherwise, or while no relay runs.
    */
   approvedOwnSession(sessionFingerprint: string): Promise<string | null>
+  /** The person came back to the app window: the primary device looks for waiting sessions now. */
+  wakeRelayApprovals(): void
   stop(): Promise<boolean>
 } {
   // The preferred port is taken by something else (another app's dev server, or a host a crashed
@@ -269,6 +277,7 @@ export function createPiDeviceManager(
   }
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
   let lastStatus: PiDeviceStatus | undefined
+  let wakeApprovals: (() => void) | undefined
   let spendAlert: PiHostSpendAlert | undefined
 
   const hostStatus = (entry: NonNullable<typeof running>): PiDeviceStatus =>
@@ -529,6 +538,7 @@ export function createPiDeviceManager(
     const approvalPoll = createRelayApprovalPoll({
       now,
       blocked: () => revoking,
+      ...(options.relayAttended ? { attended: options.relayAttended } : {}),
       run: async () => {
         answering = true
         try {
@@ -544,6 +554,8 @@ export function createPiDeviceManager(
             void approvalPoll.tick()
           }, RELAY_APPROVAL_POLL_MS)
         : undefined
+    const wake = approvals ? () => void approvalPoll.wake() : undefined
+    wakeApprovals = wake
     // It also revokes the keys of members who left, which rotates the content key.
     const departures =
       pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
@@ -617,6 +629,7 @@ export function createPiDeviceManager(
           stopped = true
           clearInterval(enrollment)
           approvalPoll.stop()
+          if (wakeApprovals === wake) wakeApprovals = undefined
           if (approvals) clearInterval(approvals)
           if (departures) clearInterval(departures)
           if (wrapsKeeper) clearInterval(wrapsKeeper)
@@ -798,6 +811,9 @@ export function createPiDeviceManager(
       const input = running?.keyringInput
       if (!input) return null
       return ownSession(input, sessionFingerprint).catch(() => null)
+    },
+    wakeRelayApprovals() {
+      wakeApprovals?.()
     },
     stop() {
       managerStopped = true

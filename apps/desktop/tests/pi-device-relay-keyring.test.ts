@@ -691,3 +691,135 @@ describe("approving another of the member's machines", () => {
     }
   })
 })
+
+// adea#292: the primary device's background rounds were most of the members route's traffic. The
+// roster decides only another member's key, so rounds that cannot touch one never read it.
+describe('primary device rounds read the roster only for another member', () => {
+  const input = (statePath: string, fetchImpl: typeof fetch) => ({
+    cloudOrigin: 'https://octy.ink',
+    shellOrigin: 'http://127.0.0.1:4789',
+    session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+    workspaceId: WORKSPACE,
+    pairing,
+    identity,
+    statePath,
+    now: () => new Date('2026-10-30T22:00:00.000Z'),
+    fetchImpl,
+  })
+  const vouched = async () => {
+    const signing = await generateRelaySigningKeyPair('session')
+    const encryption = await generateRelayEncryptionKeyPair()
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        'Ed25519',
+        signing.privateKey,
+        piRelayEncryptionKeySigningInput(signing.publicKey, encryption.publicKey)
+      )
+    )
+    return {
+      signingPublicKey: signing.publicKey,
+      encryptionPublicKey: encryption.publicKey,
+      encryptionKeySignature: encodeBase64Url(signature),
+    }
+  }
+  const approval = async (id: string, principalId: string) => ({
+    requestId: id.repeat(32),
+    principalId,
+    label: 'Phone',
+    ...(await vouched()),
+    requestedAt: '2026-10-30T21:59:00.000Z',
+    expiresAt: '2026-10-30T22:09:00.000Z',
+  })
+  const roster = {
+    members: [
+      { displayName: 'Andrew', role: 'owner', userId: 'user-1' },
+      { displayName: 'Dana', role: 'member', userId: 'member-2' },
+    ],
+  }
+
+  test("a keyring of the person's own keys never reads the roster for departures", async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-departures-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const calls: string[] = []
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        calls.push(`${init.method} ${new URL(url).pathname}`)
+        if (url.endsWith('/members')) return Response.json(roster)
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      // The first revision lists this device alone, then the person's own phone is approved.
+      const own = await approval('a', 'user:user-1')
+      const ownFetch = (async (url: string, init: RequestInit) => {
+        if (init.method === 'GET' && url.includes('/session-approvals'))
+          return Response.json({ approvals: [own] })
+        return fetchImpl(url, init)
+      }) as unknown as typeof fetch
+      expect(
+        await answerRelaySessionApprovals({
+          ...input(statePath, ownFetch),
+          confirm: async () => true,
+        })
+      ).toEqual({ approved: 1, declined: 0 })
+      // Only the person's own request was waiting, so the round never read the roster.
+      expect(calls.filter((call) => call.endsWith('/members'))).toEqual([])
+      expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 0 })
+      expect(calls.filter((call) => call.endsWith('/members'))).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("another member's request or key still reads the roster every round", async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-departures-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      let members = roster
+      const calls: string[] = []
+      const colleague = await approval('e', 'user:member-2')
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        calls.push(`${init.method} ${new URL(url).pathname}`)
+        if (url.endsWith('/members')) return Response.json(members)
+        if (init.method === 'GET' && url.includes('/session-approvals'))
+          return Response.json({ approvals: [colleague] })
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      const prompts: RelaySessionApprovalPrompt[] = []
+      expect(
+        await answerRelaySessionApprovals({
+          ...input(statePath, fetchImpl),
+          confirm: async (prompt) => {
+            prompts.push(prompt)
+            return true
+          },
+        })
+      ).toEqual({ approved: 1, declined: 0 })
+      // The colleague's role decides their access, so it came from the roster.
+      expect(prompts.map((prompt) => [prompt.memberName, prompt.access])).toEqual([
+        ['Dana', 'content'],
+      ])
+      expect(calls.filter((call) => call.endsWith('/members'))).toHaveLength(1)
+      // The colleague's key is on the keyring, so each departures round reads the roster, and
+      // revokes the key once they leave.
+      expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 0 })
+      expect(calls.filter((call) => call.endsWith('/members'))).toHaveLength(2)
+      members = { members: [roster.members[0]!] }
+      expect(await revokeDepartedMembers(input(statePath, fetchImpl))).toEqual({ revoked: 1 })
+      expect(calls.filter((call) => call.endsWith('/members'))).toHaveLength(3)
+      // A roster that cannot be read refuses the round, as before.
+      const fresh = await approval('f', 'user:member-2')
+      const offline = (async (url: string, init: RequestInit) => {
+        if (url.endsWith('/members')) return Response.json({}, { status: 503 })
+        if (init.method === 'GET') return Response.json({ approvals: [fresh] })
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      expect(
+        await answerRelaySessionApprovals({
+          ...input(statePath, offline),
+          confirm: async () => true,
+        })
+      ).toBe('refused')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})

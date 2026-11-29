@@ -151,6 +151,7 @@ export {
 } from './artifact-reference-grants'
 export {
   createDatabase,
+  prepareDatabaseMetadata,
   type AgentHqDatabase,
   type AgentHqTransaction,
   type DatabaseConnection,

@@ -34,6 +34,17 @@ function sharedRelationalSchema(): AppRelationalSchema {
   return relationalSchema
 }
 
+/**
+ * Derives the shared relational schema config now instead of on the first `createDatabase`
+ * (adea#292). A Worker calls it in its global scope, which runs when the isolate starts, under
+ * the startup limit, so the first request in a fresh isolate no longer spends several
+ * milliseconds of its own CPU budget on it. It derives the same static description the first
+ * client would; calling it again does nothing.
+ */
+export function prepareDatabaseMetadata(): void {
+  sharedRelationalSchema()
+}
+
 const transparentParser = (value: unknown) => value
 
 type StatementOptions = postgres.UnsafeQueryOptions

@@ -1,5 +1,8 @@
 import { ServiceCredentialClaimsSchema, type ServiceCredentialClaims } from '@adea-ai/contracts'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
+import { runtimeNodeServiceIssuer } from './runtime-node-service-issuer'
+
+export { runtimeNodeServiceIssuer }
 
 export type LeadProductServiceVerifier = (
   request: Request,
@@ -148,11 +151,6 @@ export function runtimeNodeServiceTrust(
       revokedCredentialIds: [],
     }
   }
-}
-
-/** The issuer a machine's Pi host names in its assertions (`PI_HOST_ASSERTION_ISSUER`). */
-export function runtimeNodeServiceIssuer(runtimeNodeRefId: string): string {
-  return `https://runtime-nodes.adea.invalid/${runtimeNodeRefId}`
 }
 
 function authorized(
