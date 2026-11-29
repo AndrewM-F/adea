@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 const root = resolve(import.meta.dir, '..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
 
-type Step = string | Record<string, { command?: string; name?: string } | undefined>
+type Step = string | Record<string, { command?: string; name?: string; extra?: string } | undefined>
 type Job = {
   macos?: { xcode: string }
   machine?: { image: string } | true
@@ -264,9 +264,15 @@ describe('CircleCI desktop release', () => {
   })
 
   test('installer qualification runs on CircleCI under the names the framework accepts (adea#36)', () => {
-    const qualify = commands(config.jobs['desktop-qualify-linux']!).join('\n')
+    const job = config.jobs['desktop-qualify-linux']!
+    const qualify = commands(job).join('\n')
+    const packages = job.steps.flatMap((step) =>
+      typeof step === 'string' ? [] : (step['linux-desktop-packages']?.extra ?? '').split(/\s+/)
+    )
+    expect(packages).toContain('libwebkit2gtk-4.1-0')
+    expect(packages).toContain('libayatana-appindicator3-1')
     // A disposable cloud VM, never the persistent self-hosted host: qualify runs the real installer.
-    const qualifyMachine = config.jobs['desktop-qualify-linux']!.machine
+    const qualifyMachine = job.machine
     expect(qualifyMachine !== true && qualifyMachine?.image).toStartWith('ubuntu-')
     expect(qualify).toContain(
       'export GITLAB_CI=true CI_COMMIT_TAG="$CIRCLE_TAG" CI_COMMIT_SHA="$CIRCLE_SHA1"'
