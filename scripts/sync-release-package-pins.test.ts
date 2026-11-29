@@ -1,0 +1,169 @@
+import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+import {
+  declaredVersion,
+  formatReceipt,
+  parseReceipt,
+  RECEIPT_PATH,
+  readTarEntry,
+  REGISTRY,
+  syncReceipt,
+  tarballUrl,
+  verifyPublished,
+  type Fetch,
+} from './sync-release-package-pins'
+
+const TOOLS = '@adea-ai/app-framework-release-tools'
+
+function tar(files: Record<string, string>): Uint8Array {
+  const blocks: Uint8Array[] = []
+  const encoder = new TextEncoder()
+  for (const [path, text] of Object.entries(files)) {
+    const body = encoder.encode(text)
+    const header = new Uint8Array(512)
+    header.set(encoder.encode(path), 0)
+    header.set(encoder.encode('0000644\0'), 100)
+    header.set(encoder.encode(`${body.length.toString(8).padStart(11, '0')}\0`), 124)
+    header.set(encoder.encode('0'), 156)
+    header.set(encoder.encode('ustar\0'), 257)
+    blocks.push(header)
+    const padded = new Uint8Array(Math.ceil(body.length / 512) * 512)
+    padded.set(body)
+    blocks.push(padded)
+  }
+  blocks.push(new Uint8Array(1024))
+  const out = new Uint8Array(blocks.reduce((sum, block) => sum + block.length, 0))
+  let offset = 0
+  for (const block of blocks) {
+    out.set(block, offset)
+    offset += block.length
+  }
+  return out
+}
+
+function tarball(name: string, version: string): Uint8Array {
+  return Bun.gzipSync(
+    tar({ 'package/package.json': JSON.stringify({ name, version }), 'package/index.js': '' })
+  )
+}
+
+const sri = (bytes: Uint8Array) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+
+function registry(
+  entries: { name: string; version: string; bytes: Uint8Array; integrity?: string; url?: string }[]
+): { fetch: Fetch; urls: string[] } {
+  const urls: string[] = []
+  const fetchImpl: Fetch = async (url) => {
+    urls.push(url)
+    for (const entry of entries) {
+      if (url === `${REGISTRY}/${entry.name.replace('/', '%2f')}`) {
+        const versions = Object.fromEntries(
+          entries
+            .filter((other) => other.name === entry.name)
+            .map((other) => [
+              other.version,
+              {
+                dist: {
+                  tarball: other.url ?? tarballUrl(other.name, other.version),
+                  integrity: other.integrity ?? sri(other.bytes),
+                },
+              },
+            ])
+        )
+        return Response.json({ name: entry.name, versions })
+      }
+      if (url === (entry.url ?? tarballUrl(entry.name, entry.version)))
+        return new Response(entry.bytes)
+    }
+    return new Response('not found', { status: 404 })
+  }
+  return { fetch: fetchImpl, urls }
+}
+
+const manifests = (version: string) => ({
+  'apps/desktop': { devDependencies: { [TOOLS]: version } },
+})
+
+describe('sync-release-package-pins', () => {
+  test('writes the receipt from verified registry bytes for the declared version', async () => {
+    const bytes = tarball(TOOLS, '0.11.4')
+    const { fetch, urls } = registry([{ name: TOOLS, version: '0.11.4', bytes }])
+    const next = await syncReceipt(
+      { [TOOLS]: { version: '0.11.3', integrity: `sha512-${'A'.repeat(86)}==` } },
+      manifests('0.11.4'),
+      fetch
+    )
+    expect(next).toEqual({ [TOOLS]: { version: '0.11.4', integrity: sri(bytes) } })
+    expect(urls).toContain(tarballUrl(TOOLS, '0.11.4'))
+    expect(urls.some((url) => url.includes('bun.lock'))).toBe(false)
+  })
+
+  test('is idempotent and refuses a hand-edited digest for an unchanged version', async () => {
+    const bytes = tarball(TOOLS, '0.11.4')
+    const { fetch } = registry([{ name: TOOLS, version: '0.11.4', bytes }])
+    const good = { [TOOLS]: { version: '0.11.4', integrity: sri(bytes) } }
+    expect(await syncReceipt(good, manifests('0.11.4'), fetch)).toEqual(good)
+    const forged = { [TOOLS]: { version: '0.11.4', integrity: `sha512-${'B'.repeat(86)}==` } }
+    await expect(syncReceipt(forged, manifests('0.11.4'), fetch)).rejects.toThrow(
+      'does not match the registry'
+    )
+  })
+
+  test('refuses bytes that do not match the registry integrity', async () => {
+    const bytes = tarball(TOOLS, '0.11.4')
+    const other = tarball(TOOLS, '0.11.5')
+    const { fetch } = registry([{ name: TOOLS, version: '0.11.4', bytes, integrity: sri(other) }])
+    await expect(verifyPublished(TOOLS, '0.11.4', fetch)).rejects.toThrow(
+      'do not match the registry'
+    )
+  })
+
+  test('refuses an archive whose package.json names another version', async () => {
+    const bytes = tarball(TOOLS, '0.11.5')
+    const { fetch } = registry([{ name: TOOLS, version: '0.11.4', bytes }])
+    await expect(verifyPublished(TOOLS, '0.11.4', fetch)).rejects.toThrow(
+      'names another package or version'
+    )
+  })
+
+  test('refuses a tarball served from a non-canonical URL', async () => {
+    const bytes = tarball(TOOLS, '0.11.4')
+    const { fetch } = registry([
+      { name: TOOLS, version: '0.11.4', bytes, url: 'https://example.invalid/x.tgz' },
+    ])
+    await expect(verifyPublished(TOOLS, '0.11.4', fetch)).rejects.toThrow('is not served from')
+  })
+
+  test('refuses a version the registry does not publish', async () => {
+    const bytes = tarball(TOOLS, '0.11.4')
+    const { fetch } = registry([{ name: TOOLS, version: '0.11.4', bytes }])
+    await expect(verifyPublished(TOOLS, '9.9.9', fetch)).rejects.toThrow('is not published')
+  })
+
+  test('requires one exact declared version across manifests', () => {
+    expect(() => declaredVersion(TOOLS, {})).toThrow('No workspace manifest declares')
+    expect(() => declaredVersion(TOOLS, manifests('^0.11.4'))).toThrow(
+      'not pinned to an exact version'
+    )
+    expect(() =>
+      declaredVersion(TOOLS, {
+        a: { dependencies: { [TOOLS]: '0.11.4' } },
+        b: { devDependencies: { [TOOLS]: '0.11.5' } },
+      })
+    ).toThrow('disagree')
+    expect(declaredVersion(TOOLS, manifests('0.11.4'))).toBe('0.11.4')
+  })
+
+  test('reads a file from a tar archive and stops at the end marker', () => {
+    const archive = tar({ 'package/a.txt': 'a', 'package/package.json': '{"x":1}' })
+    expect(readTarEntry(archive, 'package/package.json')).toBe('{"x":1}')
+    expect(readTarEntry(archive, 'package/missing')).toBeUndefined()
+  })
+
+  test('the committed receipt round-trips through the formatter unchanged', () => {
+    const text = readFileSync(RECEIPT_PATH, 'utf8')
+    expect(formatReceipt(parseReceipt(text))).toBe(text)
+  })
+})
