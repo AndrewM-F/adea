@@ -37,6 +37,10 @@
 version: 2.1
 
 parameters:
+  linux_arm64_candidate:
+    type: boolean
+    default: false
+    description: Build artifact-only Adea Linux ARM64 packages from protected main.
   release_tooling_ref:
     type: string
     # ci-templates commit that last changed circleci/release-please-gitlab.mjs (there is no v1 branch).
@@ -68,23 +72,40 @@ commands:
             test "$(source_git rev-parse HEAD)" = "$CIRCLE_SHA1"
   hosted-release-node:
     description: Install the pinned Node release toolchain in a fresh hosted VM
+    parameters:
+      native-arch:
+        type: enum
+        enum: [x86_64, aarch64]
+        default: x86_64
+      install-bun:
+        type: boolean
+        default: false
     steps:
       - run:
           name: Install the exact Node toolchain and create release scratch space
           command: |
             set -euo pipefail
-            test "$(uname -m)" = x86_64
+            test "$(uname -m)" = "<< parameters.native-arch >>"
             job_tmp="$(mktemp -d)"
+            tools_to_install=(node)
             export MISE_DISABLE_TOOLS=java,bun
+            if << parameters.install-bun >>; then
+              tools_to_install+=(bun)
+              export MISE_DISABLE_TOOLS=java
+            fi
             export MISE_INSTALL_PATH="$HOME/.local/bin/mise"
             curl -fsSL https://mise.run | MISE_VERSION=v2026.11.5 sh
             "$MISE_INSTALL_PATH" trust --yes "$PWD/.mise.toml"
-            "$MISE_INSTALL_PATH" install --yes node
+            "$MISE_INSTALL_PATH" install --yes "${tools_to_install[@]}"
             tools="$("$MISE_INSTALL_PATH" bin-paths | paste -sd: -)"
             test -n "$tools"
             export PATH="$tools:$PATH"
             expected="$(node -p 'require("./package.json").engines.node')"
             test "$(node --version)" = "v$expected"
+            if << parameters.install-bun >>; then
+              expected_bun="$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+              test "$(bun --version)" = "$expected_bun"
+            fi
             printf 'export ADEA_JOB_TMP=%q\n' "$job_tmp" >> "$BASH_ENV"
             printf 'export PATH=%q:$PATH\n' "$tools" >> "$BASH_ENV"
   daily-hold-dirs:
@@ -459,6 +480,26 @@ jobs:
           paths:
             - ~/.bun/install/cache
 
+  # Artifact-only native rehearsal. It receives no release/signing context and never touches the feed.
+  desktop-linux-arm64-candidate:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: arm.large
+    steps:
+      - checkout-release-main
+      - linux-desktop-packages:
+          extra: build-essential pkg-config cmake ninja-build zstd libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev squashfs-tools
+      - hosted-release-node:
+          native-arch: aarch64
+          install-bun: true
+      - run:
+          name: Build and inspect native Adea ARM64 Debian and AppImage candidates
+          no_output_timeout: 60m
+          command: bash scripts/desktop-linux-arm64-candidate.sh
+      - store_artifacts:
+          path: /tmp/adea-linux-arm64-candidate
+          destination: linux-arm64-candidate
+
   # Linux x64 .deb and AppImage (adea#290), built with the shared release tools from the tag's
   # published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json, then
   # smoke-checked on this VM. desktop-release.sh formats adds them to the tag's release as raw,
@@ -695,6 +736,15 @@ job-groups:
           filters: *release-tags
 
 workflows:
+  linux-arm64-candidate:
+    when:
+      and:
+        - << pipeline.parameters.linux_arm64_candidate >>
+        - equal: [main, << pipeline.git.branch >>]
+        - equal: ['', << pipeline.git.tag >>]
+    jobs:
+      - desktop-linux-arm64-candidate
+
   # Daily release: the release merge request is a draft until test-suite's nightly fleet-release
   # step merges it, and the release job creates the release only for a commit the nightly fleet run
   # qualified (requireFleetQualification in ci-templates' release script). A release tag then runs
@@ -702,6 +752,7 @@ workflows:
   release:
     when:
       and:
+        - not: << pipeline.parameters.linux_arm64_candidate >>
         - equal: [main, << pipeline.git.branch >>]
     jobs:
       - release:
@@ -713,6 +764,7 @@ workflows:
   desktop-release:
     when:
       and:
+        - not: << pipeline.parameters.linux_arm64_candidate >>
         - matches:
             pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
             value: << pipeline.git.tag >>
