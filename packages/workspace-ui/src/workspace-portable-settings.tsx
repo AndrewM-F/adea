@@ -320,7 +320,8 @@ export function WorkspaceRestoreSettings(props: {
         ref={setPicker}
         type="file"
         accept=".json,application/json"
-        class="sr-only"
+        // `w-px` beats the Input's own `w-full`, so the hidden picker cannot widen the scroll area.
+        class="sr-only w-px"
         tabindex={-1}
         aria-label="Export file to restore"
         onChange={(event) => {

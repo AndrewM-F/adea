@@ -461,7 +461,9 @@ function AgentCustomizationForm(props: {
             ref={setFileInput}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
-            class="sr-only"
+            // `w-px` beats the Input's own `w-full`. Without it this absolutely positioned picker
+            // spans the dialog and overflows its scrollport, so a focus scroll shifts the form.
+            class="sr-only w-px"
             tabindex={-1}
             aria-label="Agent image file"
             onChange={(event) => {

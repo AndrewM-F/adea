@@ -226,7 +226,8 @@ export function HomeCustomizeSheet(props: {
               <Input
                 ref={setInput}
                 type="file"
-                class="sr-only"
+                // `w-px` beats the Input's own `w-full`, so the hidden picker cannot widen the sheet.
+                class="sr-only w-px"
                 tabindex={-1}
                 aria-label="Background file"
                 accept={HOME_UPLOAD_ACCEPT}
