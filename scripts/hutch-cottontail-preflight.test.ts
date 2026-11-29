@@ -507,7 +507,7 @@ test('paired resolution rejects unsupported platforms and release versions', asy
       platform: 'darwin',
       arch: 'x64',
     })
-  ).rejects.toThrow('Cottontail preflight requires Linux x64')
+  ).rejects.toThrow('Cottontail preflight requires native Linux x64 or ARM64')
   await expect(
     resolvePairedHutch({
       resolver: pairedResolver({ ELECTROBUN_VERSION: '2.0.4' }),
@@ -634,7 +634,7 @@ test('resolveHutchForProcess rejects wrong platforms, invalid owned homes, and p
         arch: 'x64',
         resolver: pairedResolver(),
       })
-    ).rejects.toThrow('This preflight is only valid on Linux x64')
+    ).rejects.toThrow('Cottontail preflight requires native Linux x64 or ARM64')
     await expect(
       resolveHutchForProcess({
         cwd: directory,
@@ -643,7 +643,7 @@ test('resolveHutchForProcess rejects wrong platforms, invalid owned homes, and p
         arch: 'arm64',
         resolver: pairedResolver(),
       })
-    ).rejects.toThrow('This preflight is only valid on Linux x64')
+    ).rejects.toThrow('Resolved Hutch executable is outside the run-owned paired cache')
     await expect(
       resolveHutchForProcess({
         cwd: directory,
@@ -837,7 +837,7 @@ test('runCottontailPreflight validates hosts, resolves only within the run cache
         runPreflight,
         writeLog: () => {},
       })
-    ).rejects.toThrow('This preflight is only valid on Linux x64')
+    ).rejects.toThrow('Cottontail preflight requires native Linux x64 or ARM64')
     await expect(
       runCottontailPreflight({
         environment,
@@ -848,7 +848,7 @@ test('runCottontailPreflight validates hosts, resolves only within the run cache
         runPreflight,
         writeLog: () => {},
       })
-    ).rejects.toThrow('This preflight is only valid on Linux x64')
+    ).rejects.toThrow('Paired Hutch resolution returned a path outside the run-owned cache')
     await expect(
       runCottontailPreflight({
         environment: { ...environment, DASH_ARTIFACTS_BASE_URL: 'https://invalid.example' },
@@ -998,15 +998,15 @@ test('CLI entrypoint dispatches only when invoked as this module', async () => {
   expect(received).toEqual([['bun', modulePath, '--resolve-paired-hutch']])
 })
 
-test('default process entrypoints enforce Linux x64 and map that failure to exit 1', async () => {
+test('default process entrypoints enforce supported native Linux and map failure to exit 1', async () => {
   const previousRunnerTemp = process.env.RUNNER_TEMP
   const previousHutchHome = process.env.HUTCH_HOME
   delete process.env.RUNNER_TEMP
   delete process.env.HUTCH_HOME
   const processError =
-    process.platform === 'linux' && process.arch === 'x64'
+    process.platform === 'linux' && (process.arch === 'x64' || process.arch === 'arm64')
       ? 'RUNNER_TEMP and run-owned HUTCH_HOME must be absolute paths'
-      : 'This preflight is only valid on Linux x64'
+      : 'Cottontail preflight requires native Linux x64 or ARM64'
   const previousExitCode = process.exitCode
   const errors: string[] = []
   const exitCodes: number[] = []
@@ -1033,5 +1033,50 @@ test('default process entrypoints enforce Linux x64 and map that failure to exit
     else process.env.RUNNER_TEMP = previousRunnerTemp
     if (previousHutchHome === undefined) delete process.env.HUTCH_HOME
     else process.env.HUTCH_HOME = previousHutchHome
+  }
+})
+
+test('ARM64 uses only the pinned native Hutch slot through both preflight checks', async () => {
+  const directory = scratch()
+  const environment = ownedEnvironment(directory)
+  const root = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-arm64')
+  const armBinary = join(root, 'bin', 'hutch')
+  const signals = new EventEmitter()
+  try {
+    const resolved = await resolveHutchForProcess({
+      cwd: directory,
+      environment,
+      platform: 'linux',
+      arch: 'arm64',
+      resolver: pairedResolver({
+        downloadedHutchRoot: (_env: unknown, platform: string, _home: string, target: string) => {
+          expect(platform).toBe('linux')
+          expect(target).toBe('linux-arm64')
+          return root
+        },
+        resolveHutchBinary: async ({ arch }: { arch: string }) => {
+          expect(arch).toBe('arm64')
+          return armBinary
+        },
+      }),
+      writeStdout: (line) => expect(line).toBe(`ADEA_HUTCH_BINARY=${armBinary}\n`),
+    })
+    const result = await runCottontailPreflight({
+      cwd: directory,
+      environment,
+      platform: 'linux',
+      arch: 'arm64',
+      signalSource: signals,
+      resolveHutch: async () => resolved,
+      runPreflight: async ({ binary }: { binary: string }) => {
+        expect(binary).toBe(armBinary)
+        return { attempts: 1, status: 0 }
+      },
+      writeLog: () => {},
+    })
+    expect(result.status).toBe(0)
+    expect(signals.listenerCount('SIGINT')).toBe(0)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
 })
