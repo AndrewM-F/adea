@@ -195,6 +195,25 @@ export async function readWorkspaceRosterForMember(
       )
     )
     .orderBy(asc(workspaceMemberships.createdAt), asc(workspaceMemberships.userId))
+  return rosterFromRows(rows, workspaceId, principal)
+}
+
+/**
+ * The roster read from its rows (each member joined with its user and the live workspace, in
+ * roster order), decided by the asking principal's own row. Shared by
+ * {@link readWorkspaceRosterForMember} and the desktop read that fetches the same rows with the
+ * session (adea#292).
+ */
+export function rosterFromRows(
+  rows: readonly Readonly<{
+    deletionRequestedAt: Date | null
+    displayName: string | null
+    role: WorkspaceMemberRole
+    userId: string
+  }>[],
+  workspaceId: string,
+  principal: UserPrincipalRef
+): WorkspaceRosterRead {
   const self = rows.find((row) => row.userId === principal.userId)
   if (!self) return Object.freeze({ membership: null, members: Object.freeze([]) })
   return Object.freeze({

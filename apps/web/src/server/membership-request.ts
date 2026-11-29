@@ -6,6 +6,7 @@ import type { AgentHqDatabase, WorkspaceMembershipRecord } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { Effect } from 'effect'
 
+import type { DesktopSessionRead } from './desktop-auth'
 import { sharingErrorResponse } from './sharing-request'
 import { type WorkspacePrincipalResolution } from './workspace-principal'
 import { settledStep } from './effect/boundary'
@@ -42,6 +43,12 @@ export const admitMembershipRoute = (
       principal: UserPrincipalRef,
       database: AgentHqDatabase
     ) => Promise<WorkspaceMembershipRecord | null>
+    /**
+     * The route's own desktop session lookup, for a route that reads its data in the same statement
+     * as the session (adea#292). The principal is still resolved, and the allowlist still applied,
+     * by the authority; only the store read is the route's.
+     */
+    desktopSessionRead?: DesktopSessionRead
   }> = {}
 ) =>
   Effect.gen(function* () {
@@ -49,7 +56,13 @@ export const admitMembershipRoute = (
     const rejected = authority.guardDesktop(request)
     if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
     const database = yield* requestDatabaseClient
-    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    const { desktopSessionRead } = options
+    const resolution = yield* settledStep(() =>
+      authority.resolvePrincipal(request, {
+        database,
+        ...(desktopSessionRead ? { desktopSessionRead } : {}),
+      })
+    )
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     const { readMembership } = options
     const membership = readMembership

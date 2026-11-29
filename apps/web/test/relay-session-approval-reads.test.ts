@@ -25,6 +25,8 @@ const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const USER = { kind: 'user' as const, userId: 'user-real' }
 const CREDENTIAL = `adea_tmp_${'A'.repeat(43)}`
+const DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
+const DESKTOP_SESSION_ID = '00000000-0000-4000-8000-0000000000d1'
 const FAKE_DATABASE = { label: 'request-database' } as unknown as AgentHqDatabase
 
 const state = {
@@ -33,7 +35,24 @@ const state = {
   deletionPending: false,
   role: 'owner' as 'owner' | 'admin' | 'member' | null,
   relayPaths: [] as string[],
+  // adea#292 round 4: the desktop session read together with the membership and scope.
+  desktopReads: 0,
+  desktopSessionUser: USER.userId as string | null,
+  sessionLookups: 0,
 }
+
+const membershipAndScope = () =>
+  state.role
+    ? {
+        membership: {
+          role: state.role,
+          userId: USER.userId,
+          workspaceId: WORKSPACE_ID,
+          ...(state.deletionPending ? { deletionPending: true } : {}),
+        },
+        scope: state.deletionPending ? null : { workspaceId: CP_WORKSPACE },
+      }
+    : { membership: null, scope: null }
 
 const actualDb = await import('@adea-ai/db')
 mock.module('@adea-ai/db', () => ({
@@ -41,17 +60,29 @@ mock.module('@adea-ai/db', () => ({
   resolveTemporaryUserSession: async () => USER,
   findWorkspaceMembershipAndScope: async () => {
     state.membershipReads += 1
-    return state.role
+    return membershipAndScope()
+  },
+  resolveDesktopSessionRecord: async () => {
+    state.sessionLookups += 1
+    return null
+  },
+  resolveDesktopSessionWithMembershipAndScope: async (
+    _database: unknown,
+    _lookup: unknown,
+    workspaceId: string
+  ) => {
+    state.desktopReads += 1
+    expect(workspaceId).toBe(WORKSPACE_ID)
+    return state.desktopSessionUser
       ? {
-          membership: {
-            role: state.role,
-            userId: USER.userId,
-            workspaceId: WORKSPACE_ID,
-            ...(state.deletionPending ? { deletionPending: true } : {}),
+          data: membershipAndScope(),
+          session: {
+            email: 'person@example.test',
+            userId: state.desktopSessionUser,
+            sessionId: DESKTOP_SESSION_ID,
           },
-          scope: state.deletionPending ? null : { workspaceId: CP_WORKSPACE },
         }
-      : { membership: null, scope: null }
+      : { data: { membership: null, scope: null }, session: null }
   },
   findWorkspaceMembership: async () => {
     state.separateReads += 1
@@ -98,7 +129,20 @@ const guest = (path: string, method = 'GET') =>
 const approvals = `/api/v1/workspaces/${WORKSPACE_ID}/relay/session-approvals`
 const REQUEST_ID = 'b'.repeat(32)
 
+const desktop = (path: string, method = 'GET') =>
+  new Request(`https://adea.test${path}`, {
+    method,
+    headers: {
+      authorization: `Desktop ${'d'.repeat(43)}`,
+      origin: DESKTOP_ORIGIN,
+      'x-adea-desktop-session': DESKTOP_SESSION_ID,
+    },
+  })
+
 beforeEach(() => {
+  state.desktopReads = 0
+  state.desktopSessionUser = USER.userId
+  state.sessionLookups = 0
   state.membershipReads = 0
   state.separateReads = 0
   state.deletionPending = false
@@ -201,6 +245,86 @@ describe('relay session approvals read the membership and scope in one statement
     expect(response.status).toBe(404)
     expect(state.membershipReads).toBe(1)
     expect(state.separateReads).toBe(0)
+    expect(state.relayPaths).toEqual([])
+  })
+})
+
+describe('a desktop session is resolved in the same statement as the membership and scope', () => {
+  test("a manager's full list is one statement in all", async () => {
+    const response = await handlePiDeviceRelaySessionApprovals(
+      desktop(`${approvals}?members=all`),
+      { workspaceId: WORKSPACE_ID },
+      { namespace }
+    )
+    expect(response.status).toBe(200)
+    // Was 2: the session lookup, then the membership and scope.
+    expect(state.desktopReads).toBe(1)
+    expect(state.sessionLookups).toBe(0)
+    expect(state.membershipReads).toBe(0)
+    expect(state.separateReads).toBe(0)
+    expect(state.relayPaths).toEqual(['GET /session-approvals?all=1'])
+  })
+
+  test('a member who cannot manage is still refused the full list, from the same row', async () => {
+    state.role = 'member'
+    const response = await handlePiDeviceRelaySessionApprovals(
+      desktop(`${approvals}?members=all`),
+      { workspaceId: WORKSPACE_ID },
+      { namespace }
+    )
+    expect(response.status).toBe(404)
+    expect(state.desktopReads).toBe(1)
+    expect(state.membershipReads).toBe(0)
+    expect(state.relayPaths).toEqual([])
+  })
+
+  test('a refused session is 401 and nothing else is read', async () => {
+    state.desktopSessionUser = null
+    const response = await handlePiDeviceRelaySessionApprovals(
+      desktop(approvals),
+      { workspaceId: WORKSPACE_ID },
+      { namespace }
+    )
+    expect(response.status).toBe(401)
+    expect(state.desktopReads).toBe(1)
+    expect(state.sessionLookups).toBe(0)
+    expect(state.membershipReads).toBe(0)
+    expect(state.relayPaths).toEqual([])
+  })
+
+  test('the allowlist still refuses a live session, and its row is not used', async () => {
+    process.env.ADEA_ALLOWED_EMAILS = 'someone.else@example.test'
+    try {
+      const response = await handlePiDeviceRelaySessionApprovals(
+        desktop(approvals),
+        { workspaceId: WORKSPACE_ID },
+        { namespace }
+      )
+      expect(response.status).toBe(401)
+      expect(state.desktopReads).toBe(1)
+      expect(state.membershipReads).toBe(0)
+      expect(state.relayPaths).toEqual([])
+    } finally {
+      delete process.env.ADEA_ALLOWED_EMAILS
+    }
+  })
+
+  test('an untrusted origin is refused before any read', async () => {
+    const request = new Request(`https://adea.test${approvals}`, {
+      headers: {
+        authorization: `Desktop ${'d'.repeat(43)}`,
+        origin: 'https://evil.example.test',
+        'x-adea-desktop-session': DESKTOP_SESSION_ID,
+      },
+    })
+    const response = await handlePiDeviceRelaySessionApprovals(
+      request,
+      { workspaceId: WORKSPACE_ID },
+      { namespace }
+    )
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect(state.desktopReads).toBe(0)
+    expect(state.membershipReads).toBe(0)
     expect(state.relayPaths).toEqual([])
   })
 })

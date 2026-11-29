@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import { desktopAuthorizationCodes, desktopSessions, users } from './schema'
@@ -56,7 +56,7 @@ function authorizationCodeFromRow(
   })
 }
 
-function sessionFromRow(row: typeof desktopSessions.$inferSelect): StoredDesktopSession {
+export function sessionFromRow(row: typeof desktopSessions.$inferSelect): StoredDesktopSession {
   return Object.freeze({
     credentialDigest: row.credentialDigest,
     email: row.email,
@@ -137,27 +137,45 @@ export async function rotateDesktopSessionRecord(
   return row ? sessionFromRow(row) : null
 }
 
-export async function resolveDesktopSessionRecord(
+/** What a desktop session lookup is keyed on: the presented session id and credential digest. */
+export type DesktopSessionLookup = Readonly<{
+  credentialDigest: string
+  now: number
+  sessionId: string
+}>
+
+/**
+ * The one definition of a live desktop session (adea#292): this id, this credential digest, not
+ * revoked, not expired at `now`, and owned by a user that is neither temporary nor disabled. The
+ * caller's statement must inner join `users` on `desktop_sessions.user_id`. Every read that resolves
+ * a desktop session uses this condition, so a read that also fetches route data refuses exactly the
+ * sessions {@link resolveDesktopSessionRecord} refuses.
+ */
+export function liveDesktopSessionCondition(
   database: AgentHqDatabase,
-  input: Readonly<{ credentialDigest: string; now: number; sessionId: string }>
-): Promise<StoredDesktopSession | null> {
-  const now = new Date(input.now)
+  input: DesktopSessionLookup
+): SQL {
   // Every desktop request runs this lookup: typed parameters send it in one round trip.
   const typed = statementParameters(database)
+  return and(
+    eq(desktopSessions.sessionId, typed.uuid(input.sessionId)),
+    eq(desktopSessions.credentialDigest, typed.text(input.credentialDigest)),
+    isNull(desktopSessions.revokedAt),
+    gt(desktopSessions.expiresAt, typed.timestamptz(new Date(input.now))),
+    eq(users.isTemporary, typed.boolean(false)),
+    isNull(users.disabledAt)
+  ) as SQL
+}
+
+export async function resolveDesktopSessionRecord(
+  database: AgentHqDatabase,
+  input: DesktopSessionLookup
+): Promise<StoredDesktopSession | null> {
   const [row] = await database
     .select({ session: desktopSessions })
     .from(desktopSessions)
     .innerJoin(users, eq(desktopSessions.userId, users.id))
-    .where(
-      and(
-        eq(desktopSessions.sessionId, typed.uuid(input.sessionId)),
-        eq(desktopSessions.credentialDigest, typed.text(input.credentialDigest)),
-        isNull(desktopSessions.revokedAt),
-        gt(desktopSessions.expiresAt, typed.timestamptz(now)),
-        eq(users.isTemporary, typed.boolean(false)),
-        isNull(users.disabledAt)
-      )
-    )
+    .where(liveDesktopSessionCondition(database, input))
     .limit(1)
   return row ? sessionFromRow(row.session) : null
 }

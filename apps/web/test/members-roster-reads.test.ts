@@ -23,6 +23,7 @@ mock.module('@tanstack/solid-router', () => ({
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const USER = { kind: 'user' as const, userId: 'user-real' }
 const CREDENTIAL = `adea_tmp_${'A'.repeat(43)}`
+const DESKTOP_SESSION_ID = '00000000-0000-4000-8000-0000000000d1'
 const FAKE_DATABASE = { label: 'request-database' } as unknown as AgentHqDatabase
 const MEMBERS = [
   { displayName: 'Ada', role: 'owner', userId: USER.userId },
@@ -35,7 +36,24 @@ const state = {
   deletionPending: false,
   role: 'owner' as 'owner' | 'admin' | 'member' | null,
   databases: [] as unknown[],
+  // adea#292 round 4: the desktop session read together with the roster.
+  desktopReads: 0,
+  desktopSessionUser: USER.userId as string | null,
+  sessionLookups: 0,
 }
+
+const roster = () =>
+  state.role
+    ? {
+        membership: {
+          role: state.role,
+          userId: USER.userId,
+          workspaceId: WORKSPACE_ID,
+          ...(state.deletionPending ? { deletionPending: true } : {}),
+        },
+        members: MEMBERS,
+      }
+    : { membership: null, members: [] }
 
 const actualDb = await import('@adea-ai/db')
 mock.module('@adea-ai/db', () => ({
@@ -44,17 +62,30 @@ mock.module('@adea-ai/db', () => ({
   readWorkspaceRosterForMember: async (database: unknown) => {
     state.rosterReads += 1
     state.databases.push(database)
-    return state.role
+    return roster()
+  },
+  resolveDesktopSessionRecord: async () => {
+    state.sessionLookups += 1
+    return null
+  },
+  resolveDesktopSessionWithRoster: async (
+    database: unknown,
+    _lookup: unknown,
+    workspaceId: string
+  ) => {
+    state.desktopReads += 1
+    state.databases.push(database)
+    expect(workspaceId).toBe(WORKSPACE_ID)
+    return state.desktopSessionUser
       ? {
-          membership: {
-            role: state.role,
-            userId: USER.userId,
-            workspaceId: WORKSPACE_ID,
-            ...(state.deletionPending ? { deletionPending: true } : {}),
+          data: roster(),
+          session: {
+            email: 'person@example.test',
+            userId: state.desktopSessionUser,
+            sessionId: DESKTOP_SESSION_ID,
           },
-          members: MEMBERS,
         }
-      : { membership: null, members: [] }
+      : { data: { membership: null, members: [] }, session: null }
   },
   findWorkspaceMembership: async () => {
     state.separateReads += 1
@@ -92,7 +123,19 @@ const guest = () =>
     headers: { authorization: `Temporary ${CREDENTIAL}` },
   })
 
+const desktop = (workspaceId = WORKSPACE_ID) =>
+  new Request(`https://adea.test/api/v1/workspaces/${workspaceId}/members`, {
+    headers: {
+      authorization: `Desktop ${'d'.repeat(43)}`,
+      origin: 'http://127.0.0.1:1420',
+      'x-adea-desktop-session': DESKTOP_SESSION_ID,
+    },
+  })
+
 beforeEach(() => {
+  state.desktopReads = 0
+  state.desktopSessionUser = USER.userId
+  state.sessionLookups = 0
   state.rosterReads = 0
   state.separateReads = 0
   state.deletionPending = false
@@ -136,5 +179,59 @@ describe('the workspace members route reads the roster and membership in one sta
     expect(response.status).toBe(200)
     expect(state.rosterReads).toBe(1)
     expect(state.separateReads).toBe(0)
+  })
+})
+
+describe('a desktop session is resolved in the same statement as the roster', () => {
+  test('a member gets the roster from one statement in all', async () => {
+    const response = await members(desktop())
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ members: MEMBERS })
+    // Was 2: the session lookup, then the roster.
+    expect(state.desktopReads).toBe(1)
+    expect(state.sessionLookups).toBe(0)
+    expect(state.rosterReads).toBe(0)
+    expect(state.separateReads).toBe(0)
+    expect(state.databases).toEqual([FAKE_DATABASE])
+  })
+
+  test('a live session with no membership is refused and sees no member', async () => {
+    state.role = null
+    const response = await members(desktop())
+    expect(response.status).toBe(404)
+    expect(JSON.stringify(await response.json())).not.toContain('Grace')
+    expect(state.desktopReads).toBe(1)
+    expect(state.rosterReads).toBe(0)
+  })
+
+  test('a refused session is 401 and nothing else is read', async () => {
+    state.desktopSessionUser = null
+    const response = await members(desktop())
+    expect(response.status).toBe(401)
+    expect(state.desktopReads).toBe(1)
+    expect(state.sessionLookups).toBe(0)
+    expect(state.rosterReads).toBe(0)
+  })
+
+  test('the allowlist still refuses a live session, and its rows are not used', async () => {
+    process.env.ADEA_ALLOWED_EMAILS = 'someone.else@example.test'
+    try {
+      const response = await members(desktop())
+      expect(response.status).toBe(401)
+      expect(state.desktopReads).toBe(1)
+      expect(state.rosterReads).toBe(0)
+    } finally {
+      delete process.env.ADEA_ALLOWED_EMAILS
+    }
+  })
+
+  test('a malformed workspace id keeps the separate session lookup', async () => {
+    const request = desktop('not-a-uuid')
+    await runRequest(memberListProgram(request, 'not-a-uuid'), {
+      request,
+      mapping: membershipRouteMapping(request),
+    })
+    expect(state.desktopReads).toBe(0)
+    expect(state.sessionLookups).toBe(1)
   })
 })

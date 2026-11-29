@@ -197,9 +197,15 @@ export {
   resolveDesktopSessionRecord,
   rotateDesktopSessionRecord,
   saveDesktopAuthorizationCode,
+  type DesktopSessionLookup,
   type StoredDesktopAuthorizationCode,
   type StoredDesktopSession,
 } from './desktop-auth'
+export {
+  resolveDesktopSessionWithMembershipAndScope,
+  resolveDesktopSessionWithRoster,
+  type DesktopSessionWith,
+} from './desktop-session-reads'
 export {
   accountDeletionRefusal,
   AccountDeletionRefusedError,

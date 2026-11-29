@@ -4,6 +4,7 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   controlPlaneScopeIds,
   findWorkspaceMembershipAndScope,
+  resolveDesktopSessionWithMembershipAndScope,
   retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
   readLeadTurnRuntime,
@@ -20,6 +21,7 @@ import {
 import { Data, Effect } from 'effect'
 
 import { provideRequestDatabase } from './database'
+import { desktopSessionCompanion } from './desktop-session-companion'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { runRequest, runWriteRequest } from './effect/boundary'
 import { RequestAuthority } from './effect/request-authority'
@@ -389,17 +391,25 @@ export async function relayAccess(
   if (rejected) return rejected
   if (!UUID.test(workspaceId)) return workspaceUnavailableResponse(request)
   const database = openDatabase()
-  const resolution = await resolveWorkspacePrincipalAtEdge(request, { database, environment })
+  // A desktop session is resolved in the same statement as the membership and scope below
+  // (adea#292); the session is refused under the same condition as its own lookup.
+  const companion = desktopSessionCompanion((db, lookup) =>
+    resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+  )
+  const resolution = await resolveWorkspacePrincipalAtEdge(request, {
+    database,
+    desktopSessionRead: companion.desktopSessionRead,
+    environment,
+  })
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   // One statement reads the membership this check and any later one in the same request decide
   // from, and the workspace's Control Plane scope from the same row (adea#292). They used to be
   // two reads of that row on every relay request. The permission is still checked first, and the
-  // scope is used only once it allows.
-  const { membership, scope } = await findWorkspaceMembershipAndScope(
-    database,
-    workspaceId,
-    resolution.principal
-  )
+  // scope is used only once it allows. A desktop session already read them for this principal;
+  // any other principal reads them here.
+  const { membership, scope } =
+    companion.for(resolution.principal) ??
+    (await findWorkspaceMembershipAndScope(database, workspaceId, resolution.principal))
   if (
     !(
       await authorizeWorkspace(resolution.principal, permission, workspaceId, {
