@@ -3821,7 +3821,9 @@ test.describe('touch workspace sidebar actions', () => {
       return route.fallback()
     })
 
-    await page.goto('/?view=agent')
+    // The held chunk keeps load from firing in WebKit, so go on once the document commits; the
+    // assertions below wait for the boot fallback.
+    await page.goto('/?view=agent', { waitUntil: 'commit' })
     const toolbar = page.getByLabel('ADEA toolbar')
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
