@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.144.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.144.0...v0.144.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **release:** pin the verified desktop release tools ([cac2c52](https://gitlab.com/adea-ai/ade/adea/commit/cac2c5278d88488be242992293574000a8ea7afd))
+* **release:** use hosted macOS and public tag checkout for desktop ([253e342](https://gitlab.com/adea-ai/ade/adea/commit/253e3428df77e48d8bc2c5df4f963bfe637b06f4))
+* **workspace-ui:** keep focus in the manage group dialog while a save is pending ([db1f387](https://gitlab.com/adea-ai/ade/adea/commit/db1f387133a3db1af261edd84613cc9608836aa3))
+
+
+### Tests
+
+* **auth:** give the backup-restore database drops their own bound ([9cc8280](https://gitlab.com/adea-ai/ade/adea/commit/9cc82802cce090d17d670654462217d0e974da7d))
+* **desktop:** leave the live Pi host file out of the unit run ([abe7a8e](https://gitlab.com/adea-ai/ade/adea/commit/abe7a8e3826aa415d0659fcfd7f712bd0e0e73a2))
+* **desktop:** wait for reconnect subscription acknowledgement ([73e223b](https://gitlab.com/adea-ai/ade/adea/commit/73e223b6d0f2c93db2f8136b13fa304edfdadbb4))
+
 ## [0.144.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.143.1...v0.144.0) (2026-11-29)
 
 
