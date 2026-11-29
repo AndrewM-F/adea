@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import type { Sql } from 'postgres'
 
 import { createDatabase } from '../../src/connection'
-import { listWorkspaceMembersForUser } from '../../src/workspace-invitations'
+import {
+  listWorkspaceMembersForUser,
+  readWorkspaceRosterForMember,
+} from '../../src/workspace-invitations'
 
 // adea#292: the member roster behind the Share dialog and the sharing hint was one of the two
 // routes behind most Worker CPU-limit errors. Each statement a request sends costs Worker CPU
@@ -78,6 +81,75 @@ describe('listWorkspaceMembersForUser', () => {
       )
       expect(statement!.params).toContain(PRINCIPAL.userId)
       expect(statement!.params.filter((value) => value === WORKSPACE_ID)).toHaveLength(2)
+    } finally {
+      await close()
+    }
+  })
+})
+
+// The members route reads the roster and the asking principal's membership together (adea#292):
+// one statement in place of the membership read and the roster read the route used to send.
+const rosterRow = (
+  userId: string,
+  name: string,
+  role: string,
+  deletionRequestedAt: string | null
+) => ['2026-11-01T00:00:00.000Z', deletionRequestedAt, name, role, userId]
+
+describe('readWorkspaceRosterForMember', () => {
+  test('one statement answers the membership and the roster', async () => {
+    const { db, statements, close } = recording(() => [
+      rosterRow(PRINCIPAL.userId, 'Ada', 'member', null),
+      rosterRow('00000000-0000-4000-8000-0000000000a2', 'Grace', 'owner', null),
+    ])
+    try {
+      const read = await readWorkspaceRosterForMember(db, WORKSPACE_ID, PRINCIPAL)
+      expect(read).toEqual({
+        membership: { role: 'member', userId: PRINCIPAL.userId, workspaceId: WORKSPACE_ID },
+        members: [
+          { displayName: 'Ada', role: 'member', userId: PRINCIPAL.userId },
+          { displayName: 'Grace', role: 'owner', userId: '00000000-0000-4000-8000-0000000000a2' },
+        ],
+      })
+      expect(statements).toHaveLength(1)
+      // Archived workspaces are excluded as the membership read excludes them, and the asking
+      // principal's membership is still a condition of the query.
+      expect(statements[0]!.sql).toMatch(/"app"\."workspaces"\."deleted_at" is null/)
+      expect(statements[0]!.sql).toMatch(
+        /exists \(select .* from "app"\."workspace_memberships" "own_membership" where/
+      )
+      expect(statements[0]!.params).toContain(PRINCIPAL.userId)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a requested deletion marks the membership pending, as the membership read does', async () => {
+    const { db, close } = recording(() => [
+      rosterRow(PRINCIPAL.userId, 'Ada', 'owner', '2026-11-20T00:00:00.000Z'),
+    ])
+    try {
+      const read = await readWorkspaceRosterForMember(db, WORKSPACE_ID, PRINCIPAL)
+      expect(read.membership).toEqual({
+        role: 'owner',
+        userId: PRINCIPAL.userId,
+        workspaceId: WORKSPACE_ID,
+        deletionPending: true,
+      })
+      expect(read.members).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  })
+
+  test('no rows is no membership and no roster', async () => {
+    const { db, statements, close } = recording(() => [])
+    try {
+      expect(await readWorkspaceRosterForMember(db, WORKSPACE_ID, PRINCIPAL)).toEqual({
+        membership: null,
+        members: [],
+      })
+      expect(statements).toHaveLength(1)
     } finally {
       await close()
     }

@@ -50,6 +50,11 @@ mock.module('@adea-ai/db', () => ({
     state.handles.add(database)
     return { role: 'owner' }
   },
+  // The relay routes read the membership and the Control Plane scope in one statement (adea#292).
+  findWorkspaceMembershipAndScope: async (database: unknown) => {
+    state.handles.add(database)
+    return { membership: { role: 'owner' }, scope: { workspaceId: CP_WORKSPACE } }
+  },
   recordWorkspaceAuthorizationDecision: async () => undefined,
   controlPlaneScopeIds: async () => ({ workspaceId: CP_WORKSPACE }),
   markWorkspaceControlPlaneUsed: async () => undefined,

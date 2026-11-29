@@ -100,6 +100,20 @@ mock.module('@adea-ai/db', () => ({
     failing('scopeBoom')
     return has('noScope') ? null : { workspaceId: CP_WORKSPACE }
   }),
+  // The relay access check reads the membership and the scope in one statement (adea#292). The
+  // permission seam below decides on its own, so only the scope part of this read matters here.
+  findWorkspaceMembershipAndScope: through(
+    realDb,
+    'findWorkspaceMembershipAndScope',
+    async (...args: unknown[]) => {
+      record('findWorkspaceMembershipAndScope', [args[1]])
+      failing('scopeBoom')
+      return {
+        membership: { role: 'owner', userId: PRINCIPAL.userId, workspaceId: WORKSPACE_ID },
+        scope: has('noScope') ? null : { workspaceId: CP_WORKSPACE },
+      }
+    }
+  ),
   listRuntimeNodesForUser: through(
     realDb,
     'listRuntimeNodesForUser',

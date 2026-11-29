@@ -50,6 +50,17 @@ mock.module('@adea-ai/db', () => ({
     if (failures.has('listMembers')) throw failures.get('listMembers')
     return MEMBERS
   },
+  // The members route reads the roster and the asking principal's membership in one statement
+  // (adea#292); the permission seam below decides on its own.
+  readWorkspaceRosterForMember: async (...args: unknown[]) => {
+    calls.push({ args, name: 'readWorkspaceRosterForMember' })
+    if (failures.has('listMembers')) throw failures.get('listMembers')
+    if (failures.has('noMembership')) return { membership: null, members: [] }
+    return {
+      membership: { role: 'owner', userId: PRINCIPAL.userId, workspaceId: args[1] },
+      members: MEMBERS,
+    }
+  },
   readRetentionStatus: async (...args: unknown[]) => {
     calls.push({ args, name: 'readRetentionStatus' })
     if (failures.has('readRetention')) throw failures.get('readRetention')
@@ -494,14 +505,22 @@ describe('workspace members GET', () => {
     expect(await snapshot(response)).toMatchObject({ body: unavailable, status: 404 })
   })
 
-  test('answers 404 when the store reports the workspace unavailable', async () => {
+  test('answers 404 and lists no one when the roster read finds no membership', async () => {
     const response = await membersRoute.GET!({
-      request: send('GET', membersPath, {
-        fail: { listMembers: new Error('workspace unavailable') },
-      }),
+      request: send('GET', membersPath, { fail: { noMembership: true } }),
       params,
     })
     expect(await snapshot(response)).toMatchObject({ body: unavailable, status: 404 })
+  })
+
+  test('reads the roster and the membership in one store call, before the permission check', async () => {
+    await membersRoute.GET!({ request: send('GET', membersPath), params })
+    const names = calls.map((call) => call.name)
+    expect(names.filter((name) => name === 'readWorkspaceRosterForMember')).toHaveLength(1)
+    expect(names).not.toContain('listWorkspaceMembersForUser')
+    expect(names.indexOf('readWorkspaceRosterForMember')).toBeLessThan(
+      names.indexOf('authorizeWorkspace')
+    )
   })
 
   test('lets an unexpected store failure escape as the original error', async () => {

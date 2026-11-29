@@ -37,6 +37,7 @@ import {
   workspaceEvents,
   workspaceInvitations,
   workspaceMemberships,
+  workspaces,
 } from '../../src/schema'
 import { searchWorkspaceForUser } from '../../src/search'
 import { createTask, getTaskForUser, listTasksForUser, updateTask } from '../../src/tasks'
@@ -47,12 +48,14 @@ import {
   listWorkspaceInvitationsForUser,
   listWorkspaceMembersForUser,
   previewWorkspaceInvitation,
+  readWorkspaceRosterForMember,
   revokeWorkspaceInvitation,
 } from '../../src/workspace-invitations'
 import {
   addWorkspaceMembership,
   archiveWorkspace,
   createWorkspaceWithOwner,
+  findWorkspaceMembership,
   removeWorkspaceMembership,
   reopenWorkspace,
   updateWorkspace,
@@ -85,6 +88,55 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
         owner,
       })
     ).workspace
+
+  // adea#292: the members route reads the roster and the asking principal's membership in one
+  // statement. It must answer what the two reads it replaces answer.
+  test('the combined roster read answers what the membership and roster reads answer', async () => {
+    const owner = await user('roster-owner')
+    const member = await user('roster-member')
+    const stranger = await user('roster-stranger')
+    const workspace = await workspaceFor(owner, 'Roster HQ')
+    await addWorkspaceMembership(connection.db, workspace.id, member, 'member')
+    const separate = async (principal: typeof owner) => {
+      const membership = await findWorkspaceMembership(connection.db, workspace.id, principal)
+      return {
+        membership,
+        members: membership
+          ? await listWorkspaceMembersForUser(connection.db, workspace.id, principal)
+          : [],
+      }
+    }
+
+    for (const principal of [owner, member]) {
+      const combined = await readWorkspaceRosterForMember(connection.db, workspace.id, principal)
+      expect(combined).toEqual(await separate(principal))
+      expect(combined.members.map((row) => row.userId)).toEqual([owner.userId, member.userId])
+    }
+    expect(await readWorkspaceRosterForMember(connection.db, workspace.id, stranger)).toEqual({
+      membership: null,
+      members: [],
+    })
+    expect(await separate(stranger)).toEqual({ membership: null, members: [] })
+
+    await connection.db
+      .update(workspaces)
+      .set({ deletionRequestedAt: new Date() })
+      .where(eq(workspaces.id, workspace.id))
+    const pending = await readWorkspaceRosterForMember(connection.db, workspace.id, member)
+    expect(pending).toEqual(await separate(member))
+    expect(pending.membership?.deletionPending).toBe(true)
+    expect(pending.members).toHaveLength(2)
+
+    await connection.db
+      .update(workspaces)
+      .set({ deletedAt: new Date() })
+      .where(eq(workspaces.id, workspace.id))
+    expect(await readWorkspaceRosterForMember(connection.db, workspace.id, owner)).toEqual({
+      membership: null,
+      members: [],
+    })
+    expect(await findWorkspaceMembership(connection.db, workspace.id, owner)).toBeNull()
+  })
 
   test('an archive committed before invitation acceptance prevents a new membership', async () => {
     const owner = await user('archive-invitation-owner')
