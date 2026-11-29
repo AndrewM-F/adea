@@ -204,7 +204,9 @@ describe('test suite boundaries', () => {
     expect(packageJson.scripts['test:e2e:visual']).toContain('conventional-workspace.spec.ts')
     const visualLane = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
     expect(visualLane).toContain('bun run test:e2e:visual')
-    expect(visualLane).toContain('mcr.microsoft.com/playwright:v1.65.0-noble')
+    expect(visualLane).toContain(
+      'mcr.microsoft.com/playwright:v' + packageJson.devDependencies['@playwright/test'] + '-noble'
+    )
     const startHostLane = readFileSync(
       resolve(root, '.github/workflows/tanstack-start.yml'),
       'utf8'
@@ -967,16 +969,26 @@ test('the exact Playwright dependency, lock and browser images stay aligned', ()
   }
   expect(lock.packages['@playwright/test'][2].dependencies.playwright).toBe(version)
   expect(lock.packages.playwright[2].dependencies['playwright-core']).toBe(version)
-  for (const path of [
-    '.gitlab-ci.yml',
-    '.github/workflows/visual-lane.yml',
-    'scripts/e2e-browser-server.mjs',
-  ]) {
+  const digests = new Set<string>()
+  for (const [path, count] of [
+    ['.gitlab-ci.yml', 1],
+    ['.github/workflows/visual-lane.yml', 2],
+    ['scripts/e2e-browser-server.mjs', 1],
+  ] as const) {
     const source = readFileSync(resolve(root, path), 'utf8')
-    const images = [...source.matchAll(/mcr\.microsoft\.com\/playwright:v([^\s'"@]+)-noble/g)]
-    expect(images.length).toBeGreaterThan(0)
-    for (const image of images) expect(image[1]).toBe(version)
+    const images = [
+      ...source.matchAll(
+        /mcr\.microsoft\.com\/playwright:v([^\s'"@]+)-noble(?:@sha256:([a-f0-9]{64}))?/g
+      ),
+    ]
+    expect(images).toHaveLength(count)
+    for (const [, tag, digest] of images) {
+      expect(tag).toBe(version)
+      expect(digest).toMatch(/^[a-f0-9]{64}$/)
+      digests.add(digest)
+    }
   }
+  expect(digests.size).toBe(1)
   const browserServer = readFileSync(resolve(root, 'scripts/e2e-browser-server.mjs'), 'utf8')
   expect(browserServer).toContain("installed.version !== '" + version + "'")
 })
