@@ -15,6 +15,7 @@ import { TriangleAlert } from '@lucide/solid'
 import {
   documentSimTheme,
   HostedAgentSim,
+  observeDocumentSimTheme,
   type HostedSimFrame,
 } from '@adea-ai/workspace-ui/hosted-agent-sim'
 import { useViewActive } from '@adea-ai/workspace-ui/view-active'
@@ -70,6 +71,7 @@ export function HostedSimEntry(props: {
   const [frameGeneration, setFrameGeneration] = createSignal(1)
   const [frameReloadFailed, setFrameReloadFailed] = createSignal(false)
   const [fallbackClient] = createSignal(createApiClient())
+  const [simTheme, setSimTheme] = createSignal(documentSimTheme())
   const client = () => props.client ?? fallbackClient()
   // A sim kept behind another view holds what it launched with: a workspace, scene or character
   // chosen meanwhile relaunches it when the view shows again, not while it is hidden. A character
@@ -183,10 +185,12 @@ export function HostedSimEntry(props: {
     const observer = new MutationObserver(watchFrames)
     if (container) observer.observe(container, { childList: true, subtree: true })
     watchFrames()
+    const stopTheme = observeDocumentSimTheme(setSimTheme)
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
     return () => {
       observer.disconnect()
+      stopTheme()
       for (const [element, loaded] of frames) element.removeEventListener('load', loaded)
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
@@ -243,6 +247,7 @@ export function HostedSimEntry(props: {
                     }
                     character={props.character}
                     scene={props.workspaceScene}
+                    theme={simTheme()}
                     {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
                     requestGrant={(request, signal) => client().requestSimLaunch(request, signal)}
                     onNavigate={({ target }) => navigateSimDesigner(window, target)}
@@ -262,7 +267,7 @@ export function HostedSimEntry(props: {
                         bridgeId: next.bridgeId,
                         scene,
                         // A first-paint hint only; `host.theme` follows every change.
-                        theme: documentSimTheme(),
+                        theme: simTheme(),
                       }).toString()
                       return url.toString()
                     }}
