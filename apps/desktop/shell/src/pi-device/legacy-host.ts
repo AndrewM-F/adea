@@ -2,7 +2,7 @@
 // Inspection is deliberately three-state: an incomplete process listing must not look like an
 // empty store, because a host from an older build may still be attached to its shell.
 import { statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, win32 } from 'node:path'
 
 /** The SQLite file a Local Control Plane keeps under its data directory. */
 export const PI_HOST_STORE_FILE = 'control-plane.sqlite'
@@ -25,6 +25,8 @@ export type LegacyStoreInspection =
         | 'store_inspection_failed'
         | 'lsof_unavailable'
         | 'lsof_failed'
+        | 'restart_manager_unavailable'
+        | 'restart_manager_failed'
     }>
 
 type CommandResult = Readonly<{ code: number; stdout: string; stderr?: string }>
@@ -46,6 +48,7 @@ async function defaultCommand(argv: string[]): Promise<CommandResult> {
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: COMMAND_TIMEOUT_MS,
+    ...(process.platform === 'win32' ? { windowsHide: true } : {}),
   })
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
@@ -122,6 +125,8 @@ type InspectionInput = Readonly<{
   command?: LegacyHostCommand
   storePresence?: LegacyStorePresence
   platform?: NodeJS.Platform
+  /** Windows only: %SystemRoot%, where the inbox PowerShell that lists the holders lives. */
+  systemRoot?: string
 }>
 
 /**
@@ -148,9 +153,155 @@ export function findLegacyPiHostCandidates(
   if (presence === 'absent') return { status: 'clear' }
 
   const platform = input.platform ?? process.platform
+  if (platform === 'win32') return listWindowsStoreHolders(input, store)
   if (platform !== 'darwin' && platform !== 'linux') return unavailable('unsupported_platform')
   if (!basename(input.bundlePath)) return unavailable('store_inspection_failed')
   return listStoreHolders(input, store)
+}
+
+/**
+ * Windows has no lsof. The Restart Manager (rstrtmgr.dll, in every Windows since Vista) answers
+ * the same question for one file: which processes have it open. It runs in the inbox Windows
+ * PowerShell from System32 (never a PATH lookup), as a child process like lsof, so the listing
+ * never blocks the shell and a fault in it cannot take the shell down.
+ *
+ * The whole script goes to PowerShell as -EncodedCommand (base64 of its UTF-16 text), and the
+ * store path inside it as base64 too, so no character in a profile or workspace path, and no
+ * command-line quoting rule, can change what runs.
+ *
+ * Output is lsof's `-F p` record format (`p<pid>` per line); an empty listing with exit 0 is the
+ * only clear answer. Any diagnostic, other exit code or malformed output is unavailable, never
+ * clear.
+ */
+export function windowsStoreHoldersScript(store: string): string {
+  const encoded = Buffer.from(store, 'utf16le').toString('base64')
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    `$store = [System.Text.Encoding]::Unicode.GetString([System.Convert]::FromBase64String('${encoded}'))`,
+    `Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AdeaPiHostStoreHolders {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RM_UNIQUE_PROCESS { public uint dwProcessId; public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct RM_PROCESS_INFO {
+    public RM_UNIQUE_PROCESS Process;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+    public int ApplicationType;
+    public uint AppStatus;
+    public uint TSSessionId;
+    [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+  }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmStartSession(out uint session, int flags, StringBuilder key);
+  [DllImport("rstrtmgr.dll")]
+  static extern int RmEndSession(uint session);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmRegisterResources(uint session, uint files, string[] names, uint apps, RM_UNIQUE_PROCESS[] processes, uint services, string[] serviceNames);
+  [DllImport("rstrtmgr.dll")]
+  static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] RM_PROCESS_INFO[] info, ref uint reasons);
+  public static uint[] List(string path) {
+    uint session;
+    int rc = RmStartSession(out session, 0, new StringBuilder(64));
+    if (rc != 0) throw new InvalidOperationException("RmStartSession " + rc);
+    try {
+      rc = RmRegisterResources(session, 1, new string[] { path }, 0, null, 0, null);
+      if (rc != 0) throw new InvalidOperationException("RmRegisterResources " + rc);
+      for (int attempt = 0; attempt < 5; attempt++) {
+        uint needed = 0, count = 0, reasons = 0;
+        rc = RmGetList(session, out needed, ref count, null, ref reasons);
+        if (rc == 0) return new uint[0];
+        if (rc != 234) throw new InvalidOperationException("RmGetList " + rc);
+        RM_PROCESS_INFO[] info = new RM_PROCESS_INFO[needed];
+        count = needed;
+        rc = RmGetList(session, out needed, ref count, info, ref reasons);
+        if (rc == 234) continue;
+        if (rc != 0) throw new InvalidOperationException("RmGetList " + rc);
+        List<uint> pids = new List<uint>();
+        for (int i = 0; i < count; i++) pids.Add(info[i].Process.dwProcessId);
+        return pids.ToArray();
+      }
+      throw new InvalidOperationException("RmGetList kept growing");
+    } finally {
+      RmEndSession(session);
+    }
+  }
+}
+'@`,
+    "foreach ($id in [AdeaPiHostStoreHolders]::List($store)) { [Console]::Write('p' + $id + [char]10) }",
+    'exit 0',
+  ].join('\n')
+}
+
+/**
+ * PowerShell's stderr without progress-only CLIXML: with stderr redirected, Windows PowerShell can
+ * serialize progress records (such as its first-use module preparation) there, which says nothing
+ * about the listing. An error record, or any other text, stays a diagnostic.
+ */
+export function windowsDiagnostics(stderr: string | undefined): string {
+  const text = (stderr ?? '').trim()
+  if (!text.startsWith('#< CLIXML')) return text
+  const objects = text.slice('#< CLIXML'.length).trim()
+  if (objects === '') return ''
+  const progressOnly =
+    /^<Objs\b[\s\S]*<\/Objs>$/.test(objects) &&
+    // Every stream tag is progress: an error, warning or verbose record names its own stream.
+    !/\bS="(?!progress")[^"]*"/.test(objects)
+  return progressOnly ? '' : text
+}
+
+/** System32's Windows PowerShell; undefined unless SystemRoot is an absolute drive path. */
+export function windowsPowerShell(systemRoot: string | undefined): string | undefined {
+  if (!systemRoot || !/^[A-Za-z]:\\/.test(systemRoot) || /[\0\r\n]/.test(systemRoot))
+    return undefined
+  return win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+}
+
+/**
+ * Every process with the store open, from the Restart Manager. Each holder stays unknown and is
+ * never signalled: Windows does not reparent an orphan to pid 1, so the POSIX orphan test has no
+ * equivalent here. A held store waits for its holder (store_held), as an unknown holder does on
+ * macOS and Linux; only an empty listing lets the host start.
+ */
+async function listWindowsStoreHolders(
+  input: InspectionInput,
+  store: string
+): Promise<LegacyStoreInspection> {
+  const powershell = windowsPowerShell(
+    input.systemRoot ?? process.env.SystemRoot ?? process.env.SYSTEMROOT
+  )
+  if (!powershell) return unavailable('restart_manager_unavailable')
+  const command = input.command ?? defaultCommand
+  let result: CommandResult
+  try {
+    result = await command([
+      powershell,
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      Buffer.from(windowsStoreHoldersScript(store), 'utf16le').toString('base64'),
+    ])
+  } catch {
+    return unavailable('restart_manager_unavailable')
+  }
+  if (result.code !== 0 || windowsDiagnostics(result.stderr))
+    return unavailable('restart_manager_failed')
+  if (result.stdout === '') return { status: 'clear' }
+  const pids = parseLsofPids(result.stdout.replace(/\r\n/g, '\n'))
+  if (!pids) return unavailable('restart_manager_failed')
+  return {
+    status: 'holders',
+    holders: pids.map((pid) => ({ pid, relation: 'unknown' as const, ports: [] })),
+  }
 }
 
 /**

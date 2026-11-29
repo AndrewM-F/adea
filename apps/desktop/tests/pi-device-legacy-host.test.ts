@@ -8,6 +8,9 @@ import { join } from 'node:path'
 import {
   confirmLegacyPiHosts,
   findLegacyPiHostCandidates,
+  windowsDiagnostics,
+  windowsPowerShell,
+  windowsStoreHoldersScript,
   parseLoopbackPorts,
   lsofDiagnostics,
   parseLsofPids,
@@ -190,7 +193,7 @@ describe('legacy Pi host store inspection', () => {
       await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
-        platform: 'win32',
+        platform: 'freebsd',
         storePresence: presentStore,
         command: fakeCommand({}, calls),
       })
@@ -309,6 +312,131 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'clear' })
     expect(calls).toEqual([])
+  })
+})
+
+const WIN_DATA_DIR = String.raw`C:\Users\me\AppData\Local\Adea CLI\components\pi-host\wsp_X`
+const WIN_BUNDLE = String.raw`C:\Program Files\Adea\pi-host\pi-host.js`
+const WIN_POWERSHELL = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+
+type WindowsAnswer = Readonly<{ code: number; stdout: string; stderr?: string }> | 'throw'
+
+function windowsInspection(
+  answer: WindowsAnswer,
+  calls: string[][] = [],
+  systemRoot = 'C:\\Windows'
+) {
+  return findLegacyPiHostCandidates({
+    dataDir: WIN_DATA_DIR,
+    bundlePath: WIN_BUNDLE,
+    platform: 'win32',
+    systemRoot,
+    storePresence: presentStore,
+    command: (argv) => {
+      calls.push(argv)
+      if (answer === 'throw') throw new Error('spawn ENOENT')
+      return answer
+    },
+  })
+}
+
+const decodedScript = (argv: string[]) =>
+  Buffer.from(argv[argv.indexOf('-EncodedCommand') + 1]!, 'base64').toString('utf16le')
+
+describe('Pi host store inspection on Windows', () => {
+  test('an existing store nobody holds is clear, listed by the Restart Manager from System32', async () => {
+    const calls: string[][] = []
+    expect(await windowsInspection({ code: 0, stdout: '' }, calls)).toEqual({ status: 'clear' })
+    expect(calls).toHaveLength(1)
+    const argv = calls[0]!
+    expect(argv.slice(0, 7)).toEqual([
+      WIN_POWERSHELL,
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+    ])
+    expect(argv).toHaveLength(8)
+    const script = decodedScript(argv)
+    expect(script).toBe(windowsStoreHoldersScript(join(WIN_DATA_DIR, 'control-plane.sqlite')))
+    expect(script).toContain('rstrtmgr.dll')
+    expect(script).toContain('RmGetList')
+  })
+
+  test('every process holding the store blocks launch as an unknown, never-signalled holder', async () => {
+    expect(await windowsInspection({ code: 0, stdout: 'p4242\r\np77\r\n' })).toEqual({
+      status: 'holders',
+      holders: [
+        { pid: 4242, relation: 'unknown', ports: [] },
+        { pid: 77, relation: 'unknown', ports: [] },
+      ],
+    })
+    // The shell itself holding its store is a holder too, never clear.
+    expect(await windowsInspection({ code: 0, stdout: `p${process.pid}\n` })).toEqual({
+      status: 'holders',
+      holders: [{ pid: process.pid, relation: 'unknown', ports: [] }],
+    })
+  })
+
+  test('a failed, noisy, malformed or missing listing is unavailable, never clear', async () => {
+    const failed = { status: 'unavailable', reason: 'restart_manager_failed' }
+    expect(await windowsInspection({ code: 1, stdout: '' })).toEqual(failed)
+    expect(await windowsInspection({ code: 0, stdout: '', stderr: 'Add-Type : blocked' })).toEqual(
+      failed
+    )
+    expect(await windowsInspection({ code: 0, stdout: 'p4242' })).toEqual(failed)
+    expect(await windowsInspection({ code: 0, stdout: 'clear\n' })).toEqual(failed)
+    expect(await windowsInspection({ code: 0, stdout: 'p0\n' })).toEqual(failed)
+    expect(await windowsInspection('throw')).toEqual({
+      status: 'unavailable',
+      reason: 'restart_manager_unavailable',
+    })
+  })
+
+  test('progress-only CLIXML on stderr is not a diagnostic; an error record is', async () => {
+    const progress =
+      '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV></PR></MS></Obj></Objs>'
+    const error =
+      '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Add-Type : blocked_x000D__x000A_</S></Objs>'
+    expect(windowsDiagnostics(progress)).toBe('')
+    expect(windowsDiagnostics('#< CLIXML\r\n')).toBe('')
+    expect(windowsDiagnostics(error)).not.toBe('')
+    expect(windowsDiagnostics('#< CLIXML\r\n<Objs>')).not.toBe('')
+    expect(windowsDiagnostics('Access is denied.')).toBe('Access is denied.')
+    expect(await windowsInspection({ code: 0, stdout: '', stderr: progress })).toEqual({
+      status: 'clear',
+    })
+    expect(await windowsInspection({ code: 0, stdout: '', stderr: error })).toEqual({
+      status: 'unavailable',
+      reason: 'restart_manager_failed',
+    })
+  })
+
+  test('without an absolute SystemRoot nothing runs and the store is not clear', async () => {
+    for (const root of ['', 'Windows', '\\\\server\\share', 'C:\\Windows\nX']) {
+      const calls: string[][] = []
+      expect(await windowsInspection({ code: 0, stdout: '' }, calls, root)).toEqual({
+        status: 'unavailable',
+        reason: 'restart_manager_unavailable',
+      })
+      expect(calls).toEqual([])
+    }
+    expect(windowsPowerShell('D:\\WINNT')).toBe(
+      String.raw`D:\WINNT\System32\WindowsPowerShell\v1.0\powershell.exe`
+    )
+  })
+
+  test('the store path reaches PowerShell only as base64, whatever characters it holds', () => {
+    const store = 'C:\\Users\\o\'brien "$(calc)" `n; & del\\control-plane.sqlite'
+    const script = windowsStoreHoldersScript(store)
+    expect(script).not.toContain(store)
+    expect(script).not.toContain("o'brien")
+    expect(script).not.toContain('$(calc)')
+    expect(script).toContain(Buffer.from(store, 'utf16le').toString('base64'))
+    // The here-string that carries the C# must close on its own line.
+    expect(script).toMatch(/\n'@\n/)
   })
 })
 
