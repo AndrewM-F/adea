@@ -212,7 +212,7 @@ describe('CircleCI desktop release', () => {
     const flag = '<< pipeline.parameters.linux_arm64_candidate >>'
     const first = {
       equal: [
-        "Merge branch 'fix/native-arm64-hutch-preflight' into 'main'",
+        "Merge branch 'test/native-arm64-package-smoke' into 'main'",
         '<< pipeline.git.commit.subject >>',
       ],
     }
@@ -226,7 +226,16 @@ describe('CircleCI desktop release', () => {
           { or: [flag, first] },
         ],
       },
-      jobs: ['desktop-linux-arm64-candidate'],
+      jobs: [
+        'desktop-linux-arm64-candidate',
+        ...['deb', 'appimage'].map((format) => ({
+          'desktop-linux-arm64-install-smoke': {
+            name: `desktop-linux-arm64-smoke-${format}`,
+            format,
+            requires: ['desktop-linux-arm64-candidate'],
+          },
+        })),
+      ],
     })
     expect(config.workflows.release!.when).toEqual({
       and: [{ not: flag }, { not: first }, { equal: ['main', '<< pipeline.git.branch >>'] }],
@@ -254,6 +263,30 @@ describe('CircleCI desktop release', () => {
     expect(scriptText).toContain('readelf -h "$image"')
     expect(scriptText).toContain('sha256sum "$f"')
     expect(scriptText).toContain('.releaseAuthorized == false')
+  })
+
+  test('ARM64 package observations are independent, inert and renderer-backed', () => {
+    const smoke = config.jobs['desktop-linux-arm64-install-smoke']!
+    expect(smoke.resource_class).toBe('arm.medium')
+    expect(smoke.steps[0]).toBe('checkout-release-main')
+    expect(JSON.stringify(smoke.steps)).not.toMatch(/publish|release-tools/)
+    for (const format of ['deb', 'appimage']) {
+      const script = resolve(root, 'scripts/desktop-linux-arm64-install-smoke.sh')
+      const refused = spawnSync('bash', [script, format], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH },
+      })
+      expect(refused.status).toBe(1)
+      expect(refused.stderr).toContain('requires untagged protected native ARM64 CircleCI')
+    }
+    const script = read('scripts/desktop-linux-arm64-install-smoke.sh')
+    expect(script).toContain('sudo apt-get satisfy -y --no-install-recommends "$depends"')
+    expect(script).toContain('releaseAuthorized:false')
+    expect(script).toContain('workflowId:$workflow')
+    expect(script).toContain('appImageFuseVerified:false, upgradeVerified:false')
+    const launcher = read('scripts/desktop-linux-arm64-smoke-launch.sh')
+    expect(launcher).toContain('xdotool search --onlyvisible')
+    expect(launcher).toContain('renderer-bridge-ready')
   })
 
   test('without passwordless sudo the desktop packages come from a hash-checked user cache', () => {

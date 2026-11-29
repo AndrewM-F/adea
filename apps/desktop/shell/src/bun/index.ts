@@ -344,6 +344,21 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             const response = await gateway.handle(request, (req, data) =>
               bunServer.upgrade(req, { data })
             )
+            // The opt-in startup trace records the real renderer reaching the authorized bridge,
+            // not just requesting its route. Never look at or log the returned credentials.
+            if (
+              STARTUP_TRACE &&
+              url.pathname === '/__adea/handshake' &&
+              request.method === 'POST' &&
+              request.headers.get('sec-fetch-site') === 'same-origin' &&
+              response.ok &&
+              !tracedRequests.has('renderer-bridge-ready')
+            ) {
+              tracedRequests.add('renderer-bridge-ready')
+              shellLog(
+                `desktop shell: startup renderer-bridge-ready ${Math.round(performance.now())}ms`
+              )
+            }
             // After a successful upgrade Bun discards any response; a 101
             // Response is only the fallthrough for a failed upgrade.
             return response

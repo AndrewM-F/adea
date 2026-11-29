@@ -499,6 +499,31 @@ jobs:
       - store_artifacts:
           path: /tmp/adea-linux-arm64-candidate
           destination: linux-arm64-candidate
+      - persist_to_workspace:
+          root: /tmp
+          paths: [adea-linux-arm64-candidate]
+
+  # Both installers are observed independently on a fresh native machine, never in the build VM.
+  desktop-linux-arm64-install-smoke:
+    parameters:
+      format:
+        type: enum
+        enum: [deb, appimage]
+    machine:
+      image: ubuntu-2404:current
+    resource_class: arm.medium
+    steps:
+      - checkout-release-main
+      - hosted-release-node:
+          native-arch: aarch64
+      - attach_workspace:
+          at: /tmp
+      - run:
+          name: Observe the installed Adea desktop via << parameters.format >>
+          command: bash scripts/desktop-linux-arm64-install-smoke.sh << parameters.format >>
+      - store_artifacts:
+          path: /tmp/adea-linux-arm64-smoke
+          destination: linux-arm64-install-smoke
 
   # Linux x64 .deb and AppImage (adea#290), built with the shared release tools from the tag's
   # published, signed linux-x64 archive and the policy in packaging/linux-candidate/x64.json, then
@@ -745,13 +770,21 @@ workflows:
         - or:
             - << pipeline.parameters.linux_arm64_candidate >>
             # GitLab-integrated CircleCI has no manual API. Run once on the protected
-            # merge fixing the native preflight; normal main pushes still do not build.
+            # merge introducing the install checks; normal main pushes still do not build.
             - &first-arm64-verified-build
               equal:
-                - "Merge branch 'fix/native-arm64-hutch-preflight' into 'main'"
+                - "Merge branch 'test/native-arm64-package-smoke' into 'main'"
                 - << pipeline.git.commit.subject >>
     jobs:
       - desktop-linux-arm64-candidate
+      - desktop-linux-arm64-install-smoke:
+          name: desktop-linux-arm64-smoke-deb
+          format: deb
+          requires: [desktop-linux-arm64-candidate]
+      - desktop-linux-arm64-install-smoke:
+          name: desktop-linux-arm64-smoke-appimage
+          format: appimage
+          requires: [desktop-linux-arm64-candidate]
 
   # Daily release: the release merge request is a draft until test-suite's nightly fleet-release
   # step merges it, and the release job creates the release only for a commit the nightly fleet run
