@@ -206,6 +206,8 @@ export const rotationBridge: DesktopShell = {
         return []
       case 'adea_app_version':
         return '0.0.0-fixture'
+      case 'system_theme_snapshot':
+        return { source: 'none', name: null, appearance: null, palette: null }
       case 'desktop_update_status':
         // Production catches an unavailable updater; no updater is constructed.
         throw new Error('fixture updater unavailable')
