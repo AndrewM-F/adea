@@ -1210,9 +1210,16 @@ describe('channel gateway', () => {
     ws.close()
   })
 
-  const evaluate = (EventSourceClass: unknown) => {
+  const evaluate = (
+    EventSourceClass: unknown,
+    request: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch> = fetch
+  ) => {
     const window: Record<string, unknown> = { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap() }
-    new Function('window', 'EventSource', gateway.bridgeScript())(window, EventSourceClass)
+    new Function('window', 'EventSource', 'fetch', gateway.bridgeScript())(
+      window,
+      EventSourceClass,
+      request
+    )
     return window.__adeaDesktop as {
       listen: (event: string, handler: (payload: unknown) => void) => Promise<() => void>
     }
@@ -1397,24 +1404,39 @@ describe('channel gateway', () => {
 
   test('a dropped event stream is opened again for every event still listened for', async () => {
     const { sources, Source } = liveSources()
-    const bridge = evaluate(Source)
-    await bridge.listen('git.statusInvalidated', () => {})
-    await bridge.listen('desktop_file_stream', () => {})
-    expect(sources).toHaveLength(1)
-    await sources[0]!.reader!.cancel()
-    sources[0]!.onerror?.()
-    expect(sources[0]!.closed).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 1300))
-    expect(sources).toHaveLength(2)
-    const reader = sources[1]!.reader!
-    // Both events are back, the second one re-added with a signed request.
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    gateway.publish('desktop_file_stream', { n: 1 })
-    gateway.publish('git.statusInvalidated', { n: 2 })
-    expect(
-      (await readFrames(reader, 2)).map((frame) => (frame as { event: string }).event).toSorted()
-    ).toEqual(['desktop_file_stream', 'git.statusInvalidated'])
-    await reader.cancel()
+    const resubscribed = Promise.withResolvers<void>()
+    let dropped = false
+    const request = async (...args: Parameters<typeof fetch>) => {
+      const response = await fetch(...args)
+      if (dropped && args[0] === `${origin}/__adea/events-subscribe`) {
+        if (response.ok) resubscribed.resolve()
+        else resubscribed.reject(new Error(`event resubscription failed: ${response.status}`))
+      }
+      return response
+    }
+    const bridge = evaluate(Source, request)
+    const disposeGit = await bridge.listen('git.statusInvalidated', () => {})
+    const disposeStream = await bridge.listen('desktop_file_stream', () => {})
+    try {
+      expect(sources).toHaveLength(1)
+      await sources[0]!.reader!.cancel()
+      dropped = true
+      sources[0]!.onerror?.()
+      expect(sources[0]!.closed).toBe(true)
+
+      // The signed second subscription can only complete after the new stream opens.
+      await resubscribed.promise
+      expect(sources).toHaveLength(2)
+      const reader = sources[1]!.reader!
+      gateway.publish('desktop_file_stream', { n: 1 })
+      gateway.publish('git.statusInvalidated', { n: 2 })
+      expect(
+        (await readFrames(reader, 2)).map((frame) => (frame as { event: string }).event).toSorted()
+      ).toEqual(['desktop_file_stream', 'git.statusInvalidated'])
+    } finally {
+      disposeGit()
+      disposeStream()
+    }
   })
 
   test('an event is added only to the stream of the channel that signed for it', async () => {
