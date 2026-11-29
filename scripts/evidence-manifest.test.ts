@@ -208,6 +208,11 @@ function completeA01({ overrides = {}, run = runFor('artifacts/a01-run'), extra 
 }
 
 const statusOf = (report, id) => report.results.find((result) => result.id === id)
+const withRemote = (remote) =>
+  validateEvidenceManifest(
+    manifest([], { repositories: { adea: { ...ADEA, remote } } }),
+    fixtureIo()
+  ).schemaErrors
 
 describe('evidence manifest id universe', () => {
   test('covers the 24 requirements and A01–A40 named by #1225', () => {
@@ -295,6 +300,24 @@ describe('schema and repository identity', () => {
         fixtureIo()
       ).ok
     ).toBe(false)
+  })
+
+  test('a declared remote must be an HTTPS .git URL on gitlab.com or github.com', () => {
+    expect(withRemote('https://gitlab.com/adea-ai/ade/control-plane.git')).toEqual([])
+    expect(withRemote('https://github.com/adea-ai/adea.git')).toEqual([])
+    for (const remote of [
+      'http://gitlab.com/adea-ai/ade/control-plane.git',
+      'https://example.com/adea-ai/adea.git',
+      'https://gitlab.com.example.com/adea-ai/adea.git',
+      'https://gitlab.com/adea-ai/adea',
+      'file:///tmp/adea.git',
+      'git@gitlab.com:adea-ai/adea.git',
+      7,
+    ]) {
+      expect(withRemote(remote)).toEqual([
+        'adea.remote must be an https://gitlab.com/… or https://github.com/… .git URL',
+      ])
+    }
   })
 })
 
@@ -744,6 +767,29 @@ const failureOf = (run) => {
   throw new Error('expected the command to fail')
 }
 
+/**
+ * The committed manifest narrowed to the adea repository, for a test whose fake or
+ * file-served git can only serve adea. Every reference to another repository goes with it.
+ */
+const ownedByAdea = (reference) => reference.repository === 'adea'
+const adeaOnly = (declared) => ({
+  ...declared,
+  repositories: { adea: declared.repositories.adea },
+  entries: declared.entries.map((entry) => ({
+    ...entry,
+    ...(entry.repoEvidence && { repoEvidence: entry.repoEvidence.filter(ownedByAdea) }),
+    ...(entry.candidateEvidence && {
+      candidateEvidence: entry.candidateEvidence.filter(ownedByAdea),
+    }),
+    ...(entry.sourceReferences && { sourceReferences: entry.sourceReferences.filter(ownedByAdea) }),
+    ...(entry.criteria && {
+      criteria: entry.criteria
+        .map((criterion) => ({ ...criterion, tests: criterion.tests.filter(ownedByAdea) }))
+        .filter((criterion) => criterion.tests.length > 0),
+    }),
+  })),
+})
+
 describe('bounded git subprocesses (fail closed)', () => {
   const fakeDirs = []
   // A stand-in git: a shell script with the given body. Every fake is removed after the block.
@@ -853,7 +899,7 @@ describe('bounded git subprocesses (fail closed)', () => {
       `case "$1" in\n  cat-file) if [ "$2" = "-e" ]; then exit 0; fi; echo "fatal: could not fetch blob" >&2; exit 2 ;;\n  rev-list) echo ${rootCommit} ;;\n  ls-tree) ${LISTING} ;;\n  *) exit 2 ;;\nesac`
     )
     const io = { ...repositoryIo({ adea: root }), checkout: () => gitCheckout(root, { git }) }
-    const report = validateEvidenceManifest(committed, io)
+    const report = validateEvidenceManifest(adeaOnly(committed), io)
     expect(report.ok).toBe(false)
     expect(report.results).toEqual([])
     expect(report.schemaErrors[0]).toMatch(/^git read failed \(nonzero\)/)
@@ -949,9 +995,10 @@ describePinned('committed manifest at its pinned commit (authorized read)', () =
 
   test('a different immutable root is refused by the identity check', () => {
     const wrongRoot = '7'.repeat(40)
+    const adea = adeaOnly(committed)
     const mutated = {
-      ...committed,
-      repositories: { adea: { ...committed.repositories.adea, rootCommit: wrongRoot } },
+      ...adea,
+      repositories: { adea: { ...adea.repositories.adea, rootCommit: wrongRoot } },
     }
     // The local checkout cannot prove a wrong root, so the reader falls back to an authorized
     // read. Serve that read from this repository's own history (a shared bare clone under the
@@ -1026,7 +1073,10 @@ describePinned('committed manifest at its pinned commit (authorized read)', () =
     const older = '8bfe7092cc306141503354f48bdaccf816cbec3b'
     const mutated = {
       ...committed,
-      repositories: { adea: { ...committed.repositories.adea, sourceSha: older } },
+      repositories: {
+        ...committed.repositories,
+        adea: { ...committed.repositories.adea, sourceSha: older },
+      },
     }
     const io = openIo(mutated)
     try {
@@ -1160,6 +1210,27 @@ describe('shallow checkout with the pinned root absent', () => {
         io.close()
       }
     }
+  })
+
+  test('the authorized read fetches from the declared remote when no remote base is given', () => {
+    const src = source()
+    const remote = `${src.remoteBase}fixture/adea.git`
+    const session = openAuthorizedCheckout(
+      declaration(src.commits, { name: 'elsewhere/not-this', remote }),
+      {}
+    )
+    try {
+      expect(session.found).toBe(true)
+      expect(session.checkout.rootCommits(src.commits[2])).toEqual([src.commits[0]])
+    } finally {
+      session.close()
+    }
+    // An explicit remote base still wins over the declared remote.
+    expect(() =>
+      openAuthorizedCheckout(declaration(src.commits, { name: 'elsewhere/not-this', remote }), {
+        remoteBase: src.remoteBase,
+      })
+    ).toThrow('cannot read')
   })
 
   test('an unknown pinned commit fails the authorized read explicitly', () => {
