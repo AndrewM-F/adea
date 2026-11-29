@@ -95,9 +95,10 @@ describe('CircleCI desktop release', () => {
   })
 
   test('builds macOS on Apple silicon and linux-x64 natively, never emulated', () => {
-    // The self-hosted Apple silicon runner, with the Xcode its host selected (no image pin).
-    expect(config.jobs['desktop-daily-macos']!.machine).toBe(true)
-    expect(config.jobs['desktop-daily-macos']!.resource_class).toBe('adea-ai/macos')
+    const mac = config.jobs['desktop-daily-macos']!
+    expect(mac.macos).toEqual({ xcode: '27.2' })
+    expect(mac.resource_class).toBe('m4pro.medium')
+    expect(mac.steps[0]).toBe('checkout-release-tag')
     expect(selfHostedLinux(config.jobs['desktop-daily-linux']!)).toBe(true)
     expect(selfHostedLinux(config.jobs['desktop-stable']!)).toBe(true)
     for (const name of ['desktop-daily-macos', 'desktop-daily-windows', 'desktop-daily-linux'])
@@ -206,7 +207,7 @@ describe('CircleCI desktop release', () => {
     // The Windows daily is armed on every tag: no context switch and no early halt. It stays on
     // the cloud Windows VM for its first builds, and nothing waits on its success.
     const windows = config.jobs['desktop-daily-windows']!
-    expect(windows.steps[0]).toBe('checkout')
+    expect(windows.steps[0]).toBe('checkout-release-tag')
     expect(commands(windows).join('\n')).not.toContain('DESKTOP_WINDOWS_DAILY')
     expect(commands(windows).join('\n')).not.toContain('step halt')
     expect(windows.resource_class).toBe('windows.medium')
