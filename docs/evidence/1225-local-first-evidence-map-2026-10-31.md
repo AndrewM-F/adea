@@ -71,6 +71,51 @@ dispositions: {"repo-evidence":28,"needs-live-run":17,"needs-packaged-candidate"
 certification: incomplete (0 of 64 candidate-compatible)
 ```
 
+## Live runs on main builds, 2026-11-27 and 2026-11-28
+
+The live acceptance thread ran the Local profile on the owner's Mac against scratch builds of
+`main`, not the signed candidate. They certify nothing here: a candidate envelope counts only when
+its `sources` equal the pin (`13e103ad…`), so no receipt, status or disposition moves. They do show
+which rows the product now passes, and they change which build the candidate runs should use.
+
+- **Builds:** adea `main` at `436661a82` (pi-host `workspace-v10.1.11`), `37338731b`
+  (`workspace-v10.1.20`), `a9ddffb49` (`workspace-v10.1.21`) and `80182f07` (`workspace-v10.1.23`),
+  each with a bundled `pi-host.js` matching its pin. App version 0.143.1, scratch identifier
+  `dev.adea.desktop.livecert`, a fresh data directory, OpenCode Go (`mimo-v2.6-flash`) on the
+  owner's key. control-plane.sqlite schema 11.
+- **Records:** [adea#4](https://gitlab.com/adea-ai/ade/adea/-/work_items/4),
+  [adea#15](https://gitlab.com/adea-ai/ade/adea/-/work_items/15),
+  [control-plane#14](https://gitlab.com/adea-ai/ade/control-plane/-/work_items/14) and
+  [control-plane#16](https://gitlab.com/adea-ai/ade/control-plane/-/work_items/16), all closed on
+  these runs. The run files are on the owner's Mac (`~/Developer/adea-evidence/livecert-2026-11-27/`
+  and `livecert-2026-11-28/`). None of it is committed here.
+
+| Step or id                                         | Result on `main`  | What the runs showed                                                                                                                                                                                                                                                          |
+| -------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lead-turn`                                        | passed, partly    | A triple submit made one execution. A provider outage failed closed with one reconnect and no failover ("Model provider unreachable · Nothing more will run.", then "Timed out"). Keys revoked. Not recorded: blocked before a key, and the A33 management call.              |
+| `child-session` (A08, A15)                         | passed, one child | One funded child ran on the real provider and its full 11,329-character result reached the lead once (control-plane !202; before it, results over 1 KB were dropped). Two children while the person types: not recorded.                                                      |
+| `child-cancel` (REQ-132, A17, A18)                 | passed            | Cancel job ended the child `cancelled` in 15 ms and the lead completed. Stopping the lead with a child running ended the lead `cancelled`; the child completed and kept its result, with one `delegation.completed`. A hung child ended at its deadline (control-plane !200). |
+| `cap-and-alert`                                    | passed, partly    | Budget exhaustion was refused before anything ran ("Spend limit reached · Nothing ran."), with no reservation and no charge. Not recorded: the alert before the refusal, and the refusal with two children running.                                                           |
+| `relay-approval` (A23, A36)                        | not run           | No second device in these runs.                                                                                                                                                                                                                                               |
+| A12 (Open in Dev)                                  | passed            | Open in Dev shows the same RuntimeSession, and reads stay 200 after the 30-minute intent expiry.                                                                                                                                                                              |
+| A16 (crash mid-turn)                               | passed            | pi-host kill and app SIGKILL with a child running; relaunch reconciles PTY and ACP runs; the final ledger has 0 running executions.                                                                                                                                           |
+| REQ-134, A24 (reconnect)                           | passed, partly    | Host offline: "Not responding · … Nothing ran." in 10 s, the picker shows offline, Retry works after it returns. SSE and event-stream reconnect pass. Two tabs plus a throttled client: not recorded.                                                                         |
+| REQ-135, REQ-136, A25 (accessibility)              | passed            | Keyboard, screen reader, 200% zoom and reduced motion pass; axe-core finds 0 violations on the Agent conversation and Dev view, also at 200%.                                                                                                                                 |
+| A29 (upgrade with work open)                       | passed            | A profile made by the `workspace-v10.1.11` build opens on the `workspace-v10.1.20` build with nothing to migrate; all 25 executions and the encrypted transcript read back, and a new turn completes. The rollback direction also opens.                                      |
+| REQ-059, A03, A19, A20, A22, A32, REQ-153, REQ-174 | not run           | Vault lane, persona isolation, restart with a pending approval, kill after an external write, native subscription, full workflow pass, device instrumentation and a migration report were not part of these runs.                                                             |
+
+### Which build the candidate runs use
+
+The signed daily `v0.143.1` bundles `workspace-v10.1.11`. Several fixes the runs above depended on
+landed after it: control-plane !200 (a hung child ends at its deadline), !202 (child results over
+1 KB reach the lead; budgets settle), !204 (the children read no longer serves `dispatched` for up
+to 20 s) and !208 (a provider outage fails closed), and adea !687, !691, !699, !711, !716, !718 to !721,
+!723, !725, !727, !729 and !732. `main` now pins `workspace-v10.1.23`. On `v0.143.1` the
+child-session, child-cancel and offline rows would fail for reasons already fixed, so the
+[runs left](#runs-left) move to the next signed daily. Before they run, the manifest is re-pinned at
+that daily's `sourceSha` (from its `daily-macos-arm64.json`), with every receipt regenerated there.
+Until then the pin stays at `13e103ad…`.
+
 ## Re-pin on GitLab main, 2026-11-20
 
 Re-pinned to `2de0a369c7439373d12c5a696ac3332676a0949b`, GitLab `main` on 2026-11-20
@@ -486,17 +531,20 @@ commit the candidate envelopes from the run.
 
 ### Runs left
 
-On the signed macOS arm64 daily `v0.143.1` (the pin above), isolated profile on the owner's Mac (`ADEA_PROFILE`,
-its own `ADEA_DATA_DIR`, `ADEA_SHELL_PORT=4791`, OpenCode Go `mimo-v2.6-flash`):
+On the next signed macOS arm64 daily after `v0.143.1`, once the manifest is re-pinned at its source
+(see [Which build the candidate runs use](#which-build-the-candidate-runs-use)), isolated profile on
+the owner's Mac (`ADEA_PROFILE`, its own `ADEA_DATA_DIR`, `ADEA_SHELL_PORT=4791`, OpenCode Go
+`mimo-v2.6-flash`):
 
 1. `lead-turn`: blocked before a key, one completed turn after it, a double Start making one
    execution, revoke then "Setup blocked · Nothing ran". Also a forced provider failure keeping the
    draft, transcript and receipts (REQ-133) and one lead-management call with its confirmation (A33).
 2. `child-session`: two children admitted while the person keeps typing and while a lead question
    waits (A08, A15), each result published once.
-3. `child-cancel`: cancel one running child, then Stop the lead while another child runs. Expect
-   `cancelled` for both, the lead execution ended, and the $5 reservation released (REQ-132, A17,
-   A18). Then retry the lead and check no late event from the old attempt lands (A18).
+3. `child-cancel`: cancel one running child (expect `cancelled`), then Stop the lead while another
+   child runs. Expect the lead to end `cancelled` while that child completes and keeps its result,
+   the lead execution ended, and the $5 reservation released (REQ-132, A17, A18). Then retry the
+   lead and check no late event from the old attempt lands (A18).
 4. `cap-and-alert`: `ADEA_TEST_SPEND_CAP_USD=0.0055` and `ADEA_TEST_SPEND_ALERT_USD=0.005`. Expect
    the alert, then "Spend limit reached" with nothing run, including with two children running
    (REQ-118, REQ-119, REQ-150, REQ-151, A26, A40).
