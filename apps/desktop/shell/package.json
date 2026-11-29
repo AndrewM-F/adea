@@ -2,7 +2,7 @@
   "name": "@adea-ai/desktop-shell",
   "version": "0.1.0",
   "private": true,
-  "description": "Adea desktop shell — Electrobun (Bun main process, bundled CEF)",
+  "description": "Adea desktop shell — Electrobun (Bun main process; system webview on macOS and Windows, CEF on Linux)",
   "scripts": {
     "dev": "electrobun dev",
     "build": "electrobun build"

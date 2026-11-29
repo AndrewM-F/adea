@@ -730,7 +730,7 @@ jobs:
       - run:
           name: Qualify the installer
           command: |
-            # The adea app ships the CEF renderer (scripts/desktop-release.sh); qualify reads it.
+            # The adea app ships the CEF renderer on Linux (scripts/desktop-release.sh); qualify reads it.
             export RELEASE_TAG="$CIRCLE_TAG" SOURCE_SHA="$CIRCLE_SHA1" ADEA_APP_RENDERER=cef
             # The framework qualifies only on a GitHub-hosted runner or in a GitLab tag pipeline on a
             # disposable executor, and refused every CircleCI run with "Installer execution requires a

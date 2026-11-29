@@ -1,4 +1,5 @@
-// Builds and runs the desktop shell (Electrobun 2.x: Bun main process + CEF).
+// Builds and runs the desktop shell (Electrobun 2.x: Bun main process; the system
+// webview on macOS and Windows, CEF on Linux).
 // The single-UI client is built first (apps/web's TanStack Start SPA output),
 // then the shell bundles it.
 import { spawnSync } from 'node:child_process'

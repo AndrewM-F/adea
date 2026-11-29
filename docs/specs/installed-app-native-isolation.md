@@ -75,9 +75,13 @@ validation on a separately reviewed artifact. The nonredirecting cloud proxy
 accepts only the owned numeric-loopback target; it cannot control other native
 or OS network activity.
 
-The native acceptance build retains its unconditional pre-CEF stop by default.
+The native acceptance build retains its unconditional stop, after the lease
+check and before any view exists, by default. Since the 2026-11-25 renderer
+change it runs only on a macOS bundle without CEF (ABI 2): a bundle with CEF
+and any CEF initialization are refused, and the lease is the run root and its
+lock file, with no CEF directory or descriptor.
 A separately compiled canary can opt in with `ADEA_ISOLATED_CANARY_BUILD=1`,
-but still refuses before CEF unless the trusted runner supplies the non-secret
+but still refuses before any view unless the trusted runner supplies the non-secret
 `ADEA_INSTALLED_CANARY_ADMITTED=1` marker and a canonical shell port. The marker
 is a cooperative gate, not authentication or protection against a same-UID
 adversary. The direct runner requires a separately reviewed one-use record;
@@ -101,7 +105,8 @@ in-memory code or prevent a same-UID path race; start a fresh runner from the
 reviewed clean checkout. No record is provided by default, and ordinary
 installed admission remains closed.
 
-Acceptance native initialization disables CEF remote debugging before
+CEF never initializes in the acceptance binary. The CEF debugging controls stay
+as defence in depth: acceptance native initialization disables CEF remote debugging before
 `CefInitialize`, suppresses browser-process command-line configuration, and
 removes remote-debugging port, pipe, and address switches after configured flags
 are applied. These are source-level controls, not an observed runtime network

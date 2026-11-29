@@ -1,12 +1,13 @@
 # Adea Desktop
 
-The desktop target is an **Electrobun (Bun + CEF) shell around the single web
-UI**. There is no desktop-only client: the shell serves the web app's own
-TanStack Start SPA build on loopback and injects the `window.__adeaDesktop`
-bridge before the app boots.
+The desktop target is an **Electrobun (Bun) shell around the single web UI**,
+drawn by the system webview on macOS (WKWebView) and by the bundled CEF on
+Windows and Linux (`shell/src/desktop-renderer.ts`). There is no
+desktop-only client: the shell serves the web app's own TanStack Start SPA build
+on loopback and injects the `window.__adeaDesktop` bridge before the app boots.
 
 ```
-apps/desktop/shell          Electrobun shell (Bun main process, CEF view)
+apps/desktop/shell          Electrobun shell (Bun main process, system webview or CEF view)
 apps/desktop/scripts        build orchestration (client.mjs, shell.mjs, cloud-config.mjs)
 apps/web                    the one UI source (desktop-only surfaces are flag-guarded)
 apps/web/dist-desktop       the SPA output the shell serves (built, not committed)

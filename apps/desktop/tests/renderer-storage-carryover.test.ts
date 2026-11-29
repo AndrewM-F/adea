@@ -8,6 +8,7 @@ import {
   RENDERER_STORAGE_SNAPSHOT_FILE,
   parseRendererStorageEntries,
   rendererStorageCarryOverPreload,
+  rendererStorageCarryOverWindowOptions,
   saveRendererStorageSnapshot,
   wantsRendererStorageSnapshot,
 } from '../shell/src/renderer-storage-carryover'
@@ -142,5 +143,20 @@ describe('renderer storage carry-over', () => {
     withStateDir((stateDir) => {
       writeFileSync(join(stateDir, RENDERER_STORAGE_SNAPSHOT_FILE), '{"version":1')
       expect(rendererStorageCarryOverPreload({ stateDir, renderer: 'native' })).toBeNull()
+      expect(rendererStorageCarryOverWindowOptions({ stateDir, renderer: 'native' })).toEqual({})
+    }))
+
+  test('the window options carry the preload only when there is one', () =>
+    withStateDir((stateDir) => {
+      saveRendererStorageSnapshot({
+        stateDir,
+        platform: 'darwin',
+        renderer: 'cef',
+        origin: ORIGIN,
+        entries: { rail: 'wide' },
+      })
+      expect(rendererStorageCarryOverWindowOptions({ stateDir, renderer: 'cef' })).toEqual({})
+      const options = rendererStorageCarryOverWindowOptions({ stateDir, renderer: 'native' })
+      expect(typeof options.preload).toBe('string')
     }))
 })

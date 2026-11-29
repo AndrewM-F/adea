@@ -1,6 +1,8 @@
 // Acceptance runner only: verify inherited directory descriptors before
 // forwarding them to a child. The native wrapper rechecks and the actual
-// installed-app admission registry remains closed.
+// installed-app admission registry remains closed. The lease is the native-only
+// layout: a private run root holding the lease file and nothing else (the bundle
+// has no CEF, so there is no CEF profile directory to lease).
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -18,12 +20,13 @@ import { join, resolve } from 'node:path'
 const KEYS = [
   'ADEA_INSTALLED_ACCEPTANCE_PARENT_FD',
   'ADEA_INSTALLED_ACCEPTANCE_ROOT_FD',
-  'ADEA_INSTALLED_ACCEPTANCE_CEF_FD',
   'ADEA_INSTALLED_ACCEPTANCE_LEASE_FD',
 ] as const
+/** The retired CEF layout's descriptor; a binding that still carries it is refused. */
+const RETIRED_CEF_KEY = 'ADEA_INSTALLED_ACCEPTANCE_CEF_FD'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export type NativeDescriptorBinding = Readonly<{
-  descriptors: readonly [number, number, number, number]
+  descriptors: readonly [number, number, number]
   environment: Readonly<Record<string, string>>
 }>
 
@@ -61,7 +64,9 @@ export function readInheritedNativeLease(env: NodeJS.ProcessEnv): NativeDescript
     'ADEA_INSTALLED_ACCEPTANCE_ROOT',
     'ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID',
   ]
-  if (names.every((key) => env[key] === undefined)) return null
+  if (names.every((key) => env[key] === undefined) && env[RETIRED_CEF_KEY] === undefined)
+    return null
+  if (env[RETIRED_CEF_KEY] !== undefined) throw new Error('retired CEF native lease layout')
   if (names.some((key) => !env[key])) throw new Error('incomplete native acceptance lease')
   const descriptors = KEYS.map((key) => {
     const raw = env[key]!
@@ -70,9 +75,9 @@ export function readInheritedNativeLease(env: NodeJS.ProcessEnv): NativeDescript
     if (!Number.isSafeInteger(value) || value < 3)
       throw new Error('invalid native lease descriptor')
     return value
-  }) as [number, number, number, number]
-  if (new Set(descriptors).size !== 4) throw new Error('duplicate native lease descriptors')
-  const [parentFd, rootFd, cefFd, lockFd] = descriptors
+  }) as [number, number, number]
+  if (new Set(descriptors).size !== 3) throw new Error('duplicate native lease descriptors')
+  const [parentFd, rootFd, lockFd] = descriptors
   const parent = env.ADEA_INSTALLED_ACCEPTANCE_PARENT!
   const root = env.ADEA_INSTALLED_ACCEPTANCE_ROOT!
   const profile = env.ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID!
@@ -82,23 +87,13 @@ export function readInheritedNativeLease(env: NodeJS.ProcessEnv): NativeDescript
     root !== join(parent, `adea-acceptance-${profile}`)
   )
     throw new Error('invalid native lease path or profile')
-  if (
-    realpathSync(parent) !== parent ||
-    realpathSync(root) !== root ||
-    realpathSync(join(root, 'cef')) !== join(root, 'cef')
-  )
+  if (realpathSync(parent) !== parent || realpathSync(root) !== root)
     throw new Error('native lease path is not canonical')
   compare(parentFd, parent, 0o700, true)
   compare(rootFd, root, 0o700, true)
-  compare(cefFd, join(root, 'cef'), 0o700, true)
   compare(lockFd, join(root, '.native-lease'), 0o600, false)
-  const entries = readdirSync(root).toSorted()
-  if (
-    entries.length !== 2 ||
-    entries[0] !== '.native-lease' ||
-    entries[1] !== 'cef' ||
-    readdirSync(join(root, 'cef')).length !== 0
-  )
+  const entries = readdirSync(root)
+  if (entries.length !== 1 || entries[0] !== '.native-lease')
     throw new Error('native lease root contains unexpected data')
   return {
     descriptors,
@@ -108,8 +103,7 @@ export function readInheritedNativeLease(env: NodeJS.ProcessEnv): NativeDescript
       ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID: profile,
       ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: '3',
       ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: '4',
-      ADEA_INSTALLED_ACCEPTANCE_CEF_FD: '5',
-      ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '6',
+      ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '5',
     },
   }
 }

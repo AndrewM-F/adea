@@ -948,7 +948,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // Send Feedback opens GitLab's prefilled issue form. The browser gives no
   // success signal (noopener returns null even on success), so only a thrown
   // error surfaces a toast. On the desktop shell window.open cannot
-  // leave the CEF webview, so the link hands off to the system browser
+  // leave the app's webview, so the link hands off to the system browser
   // through the shell's external-link command.
   const openFeedback = (opener: HTMLButtonElement | undefined) => {
     void opener

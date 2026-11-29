@@ -505,21 +505,20 @@ describe('desktop shell command surface', () => {
     }
   })
 
-  test('renderer_storage_snapshot refuses a foreign origin and is wanted only where the renderer will change', async () => {
+  test('renderer_storage_snapshot refuses a foreign origin and is unwanted off CEF', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const invoke = createCommandSurface(dataDir)
       expect(
         await invoke('renderer_storage_snapshot', { origin: 'https://example.com', entries: {} })
       ).toEqual({ error: 'invalid renderer storage', ok: false })
-      // Linux keeps CEF for good; macOS and Windows move to the system webview.
-      const wanted = process.platform === 'darwin' || process.platform === 'win32'
+      // macOS and Windows now draw with the system webview, and Linux keeps CEF for good.
       expect(
         await invoke('renderer_storage_snapshot', {
           origin: 'http://127.0.0.1:4789',
           entries: { rail: 'wide' },
         })
-      ).toEqual({ ok: true, value: { wanted } })
+      ).toEqual({ ok: true, value: { wanted: false } })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

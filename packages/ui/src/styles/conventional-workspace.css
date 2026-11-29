@@ -159,6 +159,14 @@
   clip-path: inset(50%);
 }
 
+/* WebKit before Safari 18 has no `content-visibility`: the clip alone would leave the kept view
+ * focusable and exposed, so hide it from both. */
+@supports not (content-visibility: hidden) {
+  [data-kept-hidden] {
+    visibility: hidden;
+  }
+}
+
 /* A visited view the frame keeps mounted, hidden, behind the one showing, so
  * switching back to it does not rebuild it. It covers the frame either way. */
 .workspace-view-keepalive {

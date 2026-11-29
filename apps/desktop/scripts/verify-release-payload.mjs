@@ -4,14 +4,24 @@
 // what only Adea knows the bundle must carry.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
 import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
+import { machoCodeDigest } from './macho-code-digest.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
 const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
+
+// The window renderer each platform ships (shell/src/desktop-renderer.ts): the system webview on
+// macOS, so its archive must not carry CEF at all, and CEF on Windows and Linux.
+export const PLATFORM_RENDERER = Object.freeze({
+  'macos-arm64': 'native',
+  'windows-x64': 'cef',
+  'linux-x64': 'cef',
+})
 
 // The CEF render-process helpers (#1834). Stock Electrobun 2.0.5 helpers install
 // its native bridges in every frame, so a cross-origin iframe such as the hosted
@@ -20,9 +30,6 @@ const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
 // build before signing; this gate refuses an archive that still ships the stock
 // bytes. The digests are the framework's pins (`stockHelperSha256` in
 // @adea-ai/app-framework/dist/native/cef-helper.js; a test keeps them equal).
-// macOS signs the helpers after the hook, so their file digest never equals the
-// stock pin there; the installed-app frame probe covers macOS
-// (scripts/installed_app_frame_bridge_probe.py).
 export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
   'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
   'windows-x64': '32e58abf3a83fb09f2d784a69a8aa49907ca19291d204b4cafeb0a01fb61552a',
@@ -30,6 +37,19 @@ export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
 /** The framework's helper names: `<name> Helper`, its role variants, `.exe` on Windows. */
 const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
 const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
+/** Any bundled CEF runtime, on any platform. */
+const ANY_CEF_RUNTIME =
+  /(?:^|\/)(?:Chromium Embedded Framework\.framework|libcef\.so|libcef\.dll)(?:\/|$)/i
+
+// The same gap on WKWebView (#1834): stock Electrobun 2.0.5's macOS native wrapper injects its
+// preload, with the RPC transport key, into every frame and takes bridge messages from any
+// frame. The framework's build hook replaces it with the main-frame-only build (Electrobun
+// 2.0.6's guard, backported); this refuses an archive that still ships the stock 2.0.5 code.
+// The app build signs the library again, so this is the signature-independent code digest
+// (macho-code-digest.mjs) of electrobun-core-darwin-arm64's libNativeWrapper.dylib at v2.0.5.
+export const STOCK_NATIVE_WRAPPER_CODE_DIGEST =
+  'daf31d69916da4735742bc5953f4084d88809e58502fd3aee2200692942ff328'
+const NATIVE_WRAPPER = 'Adea.app/Contents/MacOS/libNativeWrapper.dylib'
 
 // The single-instance Linux launcher. Stock Electrobun's Resources/main.js starts CEF with no
 // instance check, so a second launch fails CefInitialize on the shared profile and the running
@@ -53,9 +73,9 @@ function tar(args, encoding = 'utf8', maxBuffer = 512 * 1024 * 1024) {
   return result.stdout
 }
 
-/** Throws when the Linux or Windows archive lacks CEF helpers or ships a stock one. */
+/** Throws when a CEF (Linux) archive lacks CEF helpers or ships a stock one. */
 function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
-  if (!stock) return 0
+  if (PLATFORM_RENDERER[platform] !== 'cef' || !stock) return 0
   if (!entries.some((entry) => entry.endsWith(CEF_RUNTIME[platform])))
     throw new Error(
       `The app archive is missing the bundled CEF runtime (${CEF_RUNTIME[platform].slice(1)})`
@@ -72,6 +92,54 @@ function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
       )
   }
   return helpers.length
+}
+
+/** Throws when a system webview archive (macOS, Windows) still bundles CEF. */
+function assertNoCef(platform, paths) {
+  if (PLATFORM_RENDERER[platform] !== 'native') return
+  const cef = paths.find((path) => ANY_CEF_RUNTIME.test(path))
+  if (cef)
+    throw new Error(
+      `The ${platform} app renders with the system webview, but its archive bundles CEF (${cef})`
+    )
+}
+
+/** Throws unless the macOS archive's WKWebView wrapper is the main-frame-only build. */
+/** The environment variable the framework's patched macOS wrapper gates developer extras on. */
+const WEBKIT_DEVELOPER_EXTRAS_VARIABLE = 'ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
+
+function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
+  const entry = entries.find((path) => path.replace(/^\.\//, '') === NATIVE_WRAPPER)
+  if (!entry) throw new Error(`The app archive is missing ${NATIVE_WRAPPER}`)
+  const bytes = tar(['-xOf', archive, entry], 'buffer')
+  // A wrapper this digest cannot read (universal, 32-bit, not Mach-O) is not the arm64 build the
+  // framework produces, so it fails here rather than falling back to the file's own sha256.
+  const digest = machoCodeDigest(bytes)
+  if (!digest)
+    throw new Error('The app archive ships a WKWebView wrapper that is not a thin arm64 Mach-O')
+  if (digest === stock)
+    throw new Error(
+      'The app archive ships the stock Electrobun 2.0.5 WKWebView wrapper, which exposes the native bridges to every frame'
+    )
+  // The framework's patched wrapper reads this variable to offer the Web Inspector in a developer
+  // build only; a wrapper without it has WebKit's developer extras on in every build.
+  if (!bytes.includes(Buffer.from(WEBKIT_DEVELOPER_EXTRAS_VARIABLE)))
+    throw new Error(
+      'The app archive ships a WKWebView wrapper that offers the Web Inspector in release builds'
+    )
+  // Provenance: the shipped library must be the one the framework's build hook compiled from its
+  // pinned Electrobun sources and reviewed patches on this machine (patchedNativeWrapperProvenance),
+  // re-signed by the app build but otherwise byte-identical.
+  if (!patched)
+    throw new Error(
+      "The macOS release check needs the framework's patched WKWebView wrapper to compare against"
+    )
+  const expected = machoCodeDigest(patched)
+  if (!expected || digest !== expected)
+    throw new Error(
+      "The app archive's WKWebView wrapper is not the framework's patched build for this release"
+    )
+  return true
 }
 
 /** Throws unless the Linux archive's launcher takes the single-instance lock before it starts. */
@@ -107,7 +175,9 @@ function assertPinnedVoiceHelpers(archive, entries, resources, options) {
 
 /**
  * Throws unless `archive` is a release-built Adea app with every bundled component.
- * `stockCefHelperSha256` replaces the pinned stock helper digest (tests only).
+ * `stockCefHelperSha256` and `stockNativeWrapperDigest` replace the pinned stock digests
+ * (tests only). `patchedNativeWrapper` (macOS, required) holds the bytes of the framework's patched
+ * WKWebView wrapper from this machine's build (nativeWrapperProvenanceBytes below).
  */
 export function verifyReleasePayload(platform, archive, options = {}) {
   if (!PLATFORMS.includes(platform)) throw new Error('Unsupported release platform')
@@ -132,14 +202,8 @@ export function verifyReleasePayload(platform, archive, options = {}) {
     `${resources}/app/update-helper.js`,
     // The launcher, which on Linux must carry the single-instance lock.
     ...(platform === 'linux-x64' ? [`${resources}/main.js`] : []),
-    ...(mac
-      ? [
-          // The bundled CEF renderer, and the icon Hutch converts from
-          // shell/icon.iconset while packing.
-          'Adea.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework',
-          `${resources}/AppIcon.icns`,
-        ]
-      : []),
+    // The icon Hutch converts from shell/icon.iconset while packing.
+    ...(mac ? [`${resources}/AppIcon.icns`] : []),
   ]
   // Entry names as stored (to extract by) and without a leading `./` (to match).
   const entries = tar(['-tf', archive]).split(/\r?\n/).filter(Boolean)
@@ -147,6 +211,15 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   const listing = new Set(paths)
   const missing = required.filter((path) => !listing.has(path))
   if (missing.length) throw new Error(`The app archive is missing ${missing.join(', ')}`)
+  assertNoCef(platform, paths)
+  const nativeWrapper = mac
+    ? assertMainFrameOnlyNativeWrapper(
+        archive,
+        entries,
+        options.stockNativeWrapperDigest ?? STOCK_NATIVE_WRAPPER_CODE_DIGEST,
+        options.patchedNativeWrapper
+      )
+    : false
   const cefHelpers = assertMainFrameOnlyHelpers(
     platform,
     archive,
@@ -164,15 +237,33 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   return {
     files: listing.size,
     cloudOrigin: clientTarget.cloudOrigin,
+    renderer: PLATFORM_RENDERER[platform],
     cefHelpers,
+    nativeWrapper,
     voiceHelpers,
     singleInstance,
   }
+}
+
+/**
+ * The bytes of the patched WKWebView wrapper the framework's build hook built on this machine for
+ * the current pinned recipe, or undefined off macOS. Throws when the build has not produced it.
+ */
+export async function nativeWrapperProvenanceBytes(platform, env = process.env) {
+  if (platform !== 'macos-arm64') return undefined
+  const { patchedNativeWrapperProvenance } =
+    await import('@adea-ai/app-framework/desktop-build-hook')
+  const { path, sha256 } = await patchedNativeWrapperProvenance(env)
+  const bytes = await readFile(path)
+  if (createHash('sha256').update(bytes).digest('hex') !== sha256)
+    throw new Error('The framework changed its patched WKWebView wrapper while it was read')
+  return bytes
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [platform, archive, ...extra] = process.argv.slice(2)
   if (!platform || !archive || extra.length)
     throw new Error('usage: verify-release-payload.mjs PLATFORM ARCHIVE')
-  console.log(JSON.stringify(verifyReleasePayload(platform, archive)))
+  const patchedNativeWrapper = await nativeWrapperProvenanceBytes(platform)
+  console.log(JSON.stringify(verifyReleasePayload(platform, archive, { patchedNativeWrapper })))
 }

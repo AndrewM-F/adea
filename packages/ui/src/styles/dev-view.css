@@ -215,6 +215,11 @@
   scrollbar-width: none;
 }
 
+/* WebKit before Safari 18.2 ignores `scrollbar-width`. */
+.dev-session-tabs > [data-slot='tabs']::-webkit-scrollbar {
+  display: none;
+}
+
 .dev-session-tabs [data-slot='tabs-trigger'] {
   max-width: 14rem;
 }

@@ -311,6 +311,34 @@ describe('older transcript loading', () => {
     expect(state.events[0]!.seq).toBe('2')
     expect(reader.hasOlder()).toBe(false)
   })
+  test('cancels a load without AbortSignal.any, as on the macOS 14 WebKit', async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')
+    Reflect.deleteProperty(AbortSignal, 'any')
+    try {
+      let state = initial()
+      let deliver!: (value: RuntimeEventHistoryPage) => void
+      const reader = createRuntimeHistoryLoader({
+        state: () => state,
+        commit: (next) => {
+          state = next
+        },
+        read: () =>
+          new Promise((resolve) => {
+            deliver = resolve
+          }),
+      })
+      const controller = new AbortController()
+      const cancelled = reader.loadOlder({ signal: controller.signal })
+      controller.abort()
+      await expect(cancelled).rejects.toThrow()
+      deliver(page())
+      await Promise.resolve()
+      expect(state.events.map((e) => e.seq)).toEqual(initial().events.map((e) => e.seq))
+    } finally {
+      if (any) Object.defineProperty(AbortSignal, 'any', any)
+    }
+  })
+
   test('failed reads retry the same anchor and a stale generation cannot install its response', async () => {
     let state = initial()
     const requests: unknown[] = []

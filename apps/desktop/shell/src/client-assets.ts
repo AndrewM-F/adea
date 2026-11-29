@@ -85,7 +85,7 @@ export function insertHeadScripts(html: string, scripts: string): string {
  * a null `nextSibling`, and the window stays blank:
  * - CEF: Electrobun's response filter inserts its preload `<script>` straight after the opening
  *   head tag, and the preload prepends its `<style>` elements while the head is being parsed.
- * - WKWebView (the native renderer): the preload is a document-start user script, which runs
+ * - WKWebView and WebView2 (the native renderers): the preload is a document-start user script, which runs
  *   before there is a head. It defers its `<style>` elements to `DOMContentLoaded` and puts them
  *   first in the head then, after this script has run. Hydration starts later still, once the
  *   router has loaded its route chunks, so the window stayed black and the client never reached

@@ -8,7 +8,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const WAIT_MS = 15_000
 
 type NativeSnapshot = Readonly<{
-  cef: number
+  /** The native side's readiness: lease verified and CEF confirmed absent (ABI 2). */
+  ready: number
   root: string | null
   wk: number
   profile: string | null
@@ -23,7 +24,8 @@ function expectedIdentity() {
   if (!profile || !UUID.test(profile) || !root || root !== root.trim() || !root.startsWith('/')) {
     throw new Error('native acceptance identity is missing or invalid')
   }
-  return { root: `${root}/cef`, profile }
+  // The native-only layout has no CEF directory: the native side reports the run root itself.
+  return { root, profile }
 }
 
 function ffiText(pointer: Pointer | bigint | null) {
@@ -34,11 +36,18 @@ function ffiText(pointer: Pointer | bigint | null) {
   return new CString(value as Pointer).toString()
 }
 
+/** The acceptance native ABI this guard speaks: 2 is the native-only (no CEF root) layout. */
+const NATIVE_ACCEPTANCE_ABI = 2
+
 export function assertNativeImage(
   observed: { abi: number; pid: number; path: string | null },
   expected: { pid: number; path: string }
 ) {
-  if (observed.abi !== 1 || observed.pid !== expected.pid || observed.path !== expected.path)
+  if (
+    observed.abi !== NATIVE_ACCEPTANCE_ABI ||
+    observed.pid !== expected.pid ||
+    observed.path !== expected.path
+  )
     throw new Error('native acceptance library identity mismatch')
 }
 
@@ -90,8 +99,8 @@ function openNativePort(): NativePort {
     adeaAcceptanceABI: { args: [], returns: FFIType.i32 },
     adeaAcceptancePID: { args: [], returns: FFIType.i32 },
     adeaAcceptanceImagePath: { args: [], returns: FFIType.ptr },
-    adeaAcceptanceCEFState: { args: [], returns: FFIType.i32 },
-    adeaAcceptanceCEFRoot: { args: [], returns: FFIType.ptr },
+    adeaAcceptanceReadyState: { args: [], returns: FFIType.i32 },
+    adeaAcceptanceRoot: { args: [], returns: FFIType.ptr },
     adeaAcceptanceWKState: { args: [], returns: FFIType.i32 },
     adeaAcceptanceWKProfile: { args: [], returns: FFIType.ptr },
     adeaAcceptanceWKView: { args: [], returns: FFIType.u32 },
@@ -111,11 +120,11 @@ function openNativePort(): NativePort {
   }
   return {
     read: () => {
-      const cef = native.symbols.adeaAcceptanceCEFState()
+      const ready = native.symbols.adeaAcceptanceReadyState()
       const wk = native.symbols.adeaAcceptanceWKState()
       const snapshot = {
-        cef,
-        root: ffiText(native.symbols.adeaAcceptanceCEFRoot()),
+        ready,
+        root: ffiText(native.symbols.adeaAcceptanceRoot()),
         wk,
         profile: ffiText(native.symbols.adeaAcceptanceWKProfile()),
         view: native.symbols.adeaAcceptanceWKView(),
@@ -123,7 +132,7 @@ function openNativePort(): NativePort {
       // Native phases advance concurrently. Retry a torn observation instead
       // of accepting it or treating an ordinary transition as a refusal.
       if (
-        cef !== native.symbols.adeaAcceptanceCEFState() ||
+        ready !== native.symbols.adeaAcceptanceReadyState() ||
         wk !== native.symbols.adeaAcceptanceWKState()
       )
         return null
@@ -138,7 +147,7 @@ function openNativePort(): NativePort {
 export async function waitForNativeState(
   port: NativePort,
   expected: { root: string; profile: string; view?: number },
-  phase: 'cef' | 'wk',
+  phase: 'ready' | 'wk',
   clock: { now(): number; wait(): Promise<void> } = {
     now: () => performance.now(),
     wait: () => new Promise((resolve) => setTimeout(resolve, 25)),
@@ -152,14 +161,14 @@ export async function waitForNativeState(
         await clock.wait()
         continue
       }
-      if (![0, 1].includes(actual.cef) || ![0, 1].includes(actual.wk)) {
+      if (![0, 1].includes(actual.ready) || ![0, 1].includes(actual.wk)) {
         throw new Error('native acceptance reported refusal or invalid state')
       }
-      if (actual.cef === 0) {
+      if (actual.ready === 0) {
         if (actual.root !== null || actual.wk !== 0 || actual.profile !== null || actual.view !== 0)
           throw new Error('native acceptance returned an inconsistent pending state')
       } else {
-        if (actual.root !== expected.root) throw new Error('native CEF root mismatch')
+        if (actual.root !== expected.root) throw new Error('native acceptance root mismatch')
         if (actual.wk === 0 && (actual.profile !== null || actual.view !== 0))
           throw new Error('native WK store returned an inconsistent pending state')
         if (
@@ -169,7 +178,7 @@ export async function waitForNativeState(
             (phase === 'wk' && actual.view !== expected.view))
         )
           throw new Error('native WK store mismatch')
-        if (phase === 'cef' || actual.wk === 1) return
+        if (phase === 'ready' || actual.wk === 1) return
       }
       await clock.wait()
     }
@@ -182,7 +191,7 @@ export async function waitForNativeState(
 /** @public The generated acceptance bootstrap (scripts/acceptance-entry.mjs) imports this. */
 export async function requireNativeAcceptanceCapability() {
   const expected = expectedIdentity()
-  await waitForNativeState(openNativePort(), expected, 'cef')
+  await waitForNativeState(openNativePort(), expected, 'ready')
 }
 
 /** @public The generated acceptance Worker (scripts/acceptance-entry.mjs) imports this. */

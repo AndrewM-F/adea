@@ -66,7 +66,7 @@ if (tracking.tracked) {
   else ok('workspace current', 'but pull --check reports nothing to do')
 }
 
-// 3. Helpers left behind by an instance that died: they hold the lease and the CEF profile,
+// 3. Helpers left behind by an instance that died: they hold the lease and the window's web data,
 //    so the next launch never becomes the owner.
 const stale = devBundlePids({ run, checkout: repositoryRoot })
 if (stale.length)

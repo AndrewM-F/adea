@@ -6,7 +6,7 @@ contract to read before touching
 [ADR 0003](https://adea.dev/docs/reference/adea/).
 
 > **Implementation note (2026-09-12):** the desktop shell is now Electrobun
-> (Bun + CEF); see [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md).
+> (Bun; the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md).
 > Rust module paths below refer to the previous shell. The shell implements the
 > `local_content_*` commands in `apps/desktop/shell/src/commands.ts` over a
 > file-backed AES-GCM store; the client reaches them through

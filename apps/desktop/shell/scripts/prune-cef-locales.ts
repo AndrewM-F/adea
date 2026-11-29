@@ -2,6 +2,8 @@
 // CEF ships one locale pack per language (and grammatical gender): about 50 MB of the macOS
 // bundle. Chromium falls back to English when the system language has no pack, so only the
 // browser's own strings (context menus, permission prompts) were ever translated.
+// Only the Linux build bundles CEF now (src/desktop-renderer.ts); the macOS and Windows bundles
+// render with the system webview and have no CEF packs, so there this finds nothing and frees 0.
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
