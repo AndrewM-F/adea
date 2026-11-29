@@ -132,6 +132,8 @@ export type TerminalRuntimeRegistration = {
     shell: string
     /** Flags the host built from a validated model and reasoning level; never renderer argv. */
     args?: readonly string[]
+    /** Non-secret environment the host built for the harness (its config isolation, A37). */
+    env?: Readonly<Record<string, string>>
     cols?: number
     rows?: number
     /** A workspace harness account (ADR 0012), delivered only to this one child. */
@@ -1143,6 +1145,7 @@ export function registerTerminalRuntime(
     worktreeId: string
     shell: string
     args?: readonly string[]
+    env?: Readonly<Record<string, string>>
     cols?: number
     rows?: number
     launchCredential?: Readonly<{ envKey: string; secret: VaultSecret }>
@@ -1192,6 +1195,7 @@ export function registerTerminalRuntime(
         },
         cwd,
         argv: credential ? credential.argv : [request.shell, ...(request.args ?? [])],
+        ...(request.env ? { env: request.env } : {}),
         cols: request.cols ?? 80,
         rows: request.rows ?? 24,
         // A harness run is not restarted as a shell: its exit ends the run.

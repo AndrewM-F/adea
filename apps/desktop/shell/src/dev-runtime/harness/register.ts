@@ -83,6 +83,7 @@ import {
 import { transcriptEvent, transcriptPromptText } from './transcript-content'
 import { createConversationCheckpointRuntime, type CheckpointRestoreAdapter } from './checkpoints'
 import { checkLaunchOptions, harnessLaunchArgs } from './launch-options'
+import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
@@ -158,6 +159,13 @@ export type HarnessRuntimeInput = {
    * refuses typed before any run record exists.
    */
   spawnHarnessTerminal?: HarnessPtySpawnSeam
+  /**
+   * What keeps the person's own hooks, plugins and MCP servers out of a terminal launch (A37).
+   * Production reads them with the harness's own config listing (`nativeConfigIsolation`).
+   */
+  isolateNativeConfig?: (
+    input: Parameters<typeof nativeConfigIsolation>[0]
+  ) => Promise<NativeConfigIsolation>
   /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
   runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
   /**
@@ -233,6 +241,8 @@ type HarnessPtySpawnSeam = (request: {
   shell: string
   /** Flags the host built from a validated model and reasoning level; never renderer argv. */
   args?: readonly string[]
+  /** Non-secret environment the host built for the harness (its config isolation, A37). */
+  env?: Readonly<Record<string, string>>
   /**
    * A workspace-bound harness account (ADR 0012): the sanitized-env key and
    * the just-unsealed vault secret, delivered only into this PTY child's
@@ -1733,11 +1743,24 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           'no terminal runtime is composed on this host; the harness cannot launch into a terminal'
         )
       }
+      // Codex and OpenCode load the person's own hooks, plugins and MCP servers unless each is
+      // turned off for this launch; a refusal to read them refuses the launch (A37).
+      const isolationCwd = input.resolveWorktreeRoot?.(params.session.worktreeId)
+      const isolation = await (input.isolateNativeConfig ?? nativeConfigIsolation)({
+        family: installation.family,
+        executable: installation.executableIdentity,
+        cwd: isolationCwd ?? process.cwd(),
+        env: process.env,
+        ...nativeSettingsFor(installation.id),
+      })
+      if (!isolation.ok)
+        throw devError('spawn_failed', `the harness did not start: ${isolation.message}`)
       const spawn = await input.spawnHarnessTerminal({
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
-        args: harnessLaunchArgs(installation.family, options),
+        args: [...isolation.args, ...harnessLaunchArgs(installation.family, options)],
+        ...(Object.keys(isolation.env).length > 0 ? { env: isolation.env } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
           : {}),
