@@ -3189,6 +3189,15 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
         })
       )
   )
+  // Nothing in the customization panel may overflow it sideways: a horizontal scrollport lets
+  // a focus change scroll the form, which shifts every control in the capture.
+  await expect
+    .poll(() =>
+      page
+        .getByRole('dialog', { name: 'Customize Research Agent' })
+        .evaluate((panel) => panel.scrollWidth - panel.clientWidth)
+    )
+    .toBe(0)
   await expect(page).toHaveScreenshot('workspace-agent-customization.png', {
     animations: 'disabled',
   })

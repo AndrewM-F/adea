@@ -69,7 +69,8 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
             ref={setFileInput}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
-            class="sr-only"
+            // `w-px` beats the Input's own `w-full`, so the hidden picker cannot widen the scroll area.
+            class="sr-only w-px"
             tabindex={-1}
             aria-label="Profile photo file"
             onChange={(event) => {
