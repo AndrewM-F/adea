@@ -347,8 +347,13 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
           ? buildsOf([...closure(byName, web)]).map((dep) => taskName(dep, 'build'))
           : []
         const desktopBuilds = [...new Set([...selfBuild, ...webBuilds])]
+        // tests/local-agent-live.test.ts runs only against a real Pi host bundle (ADEA_PI_HOST_BUNDLE),
+        // which no unit run has, so here it could only skip. The test-suite adea:desktop-tools lane
+        // builds that bundle and runs the file, and that is where it is proven.
         tasks[name] = {
-          command: `${runTests(workspace)} --path-ignore-patterns="**/git-status-watcher.test.ts"`,
+          command:
+            `${runTests(workspace)} --path-ignore-patterns="**/git-status-watcher.test.ts"` +
+            ' --path-ignore-patterns="**/local-agent-live.test.ts"',
           dependsOn: ['orch:toolchain', ...desktopBuilds, 'orch:desktop-watcher'],
           cache: false,
         }
