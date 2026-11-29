@@ -2800,14 +2800,11 @@
     },
     {
       "id": "A13",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Handoff moves routing only, retains one run, and fences stale bindings. The controller audit lives in control-plane: control-plane#194 writes one append-only audit row per hand-off and one return row per ended hand-off (apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts). Control-plane is mapped by this manifest at the candidate's pi-host revision."
+        "note": "Handoff moves routing only, retains one run, and fences stale bindings. The controller audit lives in control-plane: control-plane#194 writes one append-only audit row per hand-off and one return row per ended hand-off (apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts). Control-plane is mapped by this manifest at the candidate's pi-host revision. Lead decision 2026-11-29 (for the owner): attach and review are presentation-only states with no durable effect, so they need no audit row; A13 is met when every state-changing action writes an audit row with a passing test. The controller's state-changing actions are the hand-off and its return; each writes its row, the row commits with the receipt or not at all, and the audit has no update or delete path."
       },
-      "gaps": [
-        "attach and review are presentation states with no controller transition, so they write no audit row; the owner confirms that this meets A13"
-      ],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -2834,6 +2831,30 @@
           "name": "194: a user stop writes no return row while cancelling, and one once it is cancelled"
         },
         {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: redelivery, a fresh-key retry, concurrent duplicates and a lead stop add no row"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: the audit row and the receipt commit together or not at all"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: the audit has no update or delete path"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: a recorded outcome never changes, and a return needs its audit context"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__project-session-handoff-journey.test.execution.json",
@@ -2846,7 +2867,69 @@
           "sha256": "2cbdc4520e4996f20b74af28627cef0617b53359807f4b36db67d8f65c2ec78e"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "criteria": [
+        {
+          "text": "A hand-off moves routing only, keeps one run across reload, and fences stale generations, versions and foreign bindings.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/project-session-handoff-journey.test.ts",
+              "name": "view transfer moves routing only and retains one run across reload"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/project-session-handoff-journey.test.ts",
+              "name": "stale generations, versions, and foreign bindings are fenced, not applied"
+            }
+          ]
+        },
+        {
+          "text": "Each hand-off writes exactly one audit row with actor, controller, target and generation, and that row commits with the receipt or not at all.",
+          "tests": [
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: a hand-off dispatch writes one audit row with actor, controller, target and generation"
+            },
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: redelivery, a fresh-key retry, concurrent duplicates and a lead stop add no row"
+            },
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: the audit row and the receipt commit together or not at all"
+            }
+          ]
+        },
+        {
+          "text": "Each ended hand-off writes one return row, a user stop only once it is cancelled, and a recorded outcome never changes.",
+          "tests": [
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: a user stop writes no return row while cancelling, and one once it is cancelled"
+            },
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: a recorded outcome never changes, and a return needs its audit context"
+            }
+          ]
+        },
+        {
+          "text": "The controller audit is append-only: it has no update or delete path.",
+          "tests": [
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+              "name": "194: the audit has no update or delete path"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "A14",
@@ -4462,10 +4545,11 @@
       "coverage": "partial",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts. Pi-host tool authority is tested in control-plane: authority cannot create an approval, a pending approval cannot reach an effect, and revocation denies every guarded boundary."
+        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts. Pi-host tool authority is tested in control-plane: authority cannot create an approval, a pending approval cannot reach an effect, and revocation denies every guarded boundary. Lead decision 2026-11-29 (for the owner): MVP scope is that a harness Adea launches picks up none of the person's own hooks or MCP config unless Adea passes it; Claude is proven, and OpenCode and Codex each need a test that launches them with a planted user hook and MCP config and shows it is not loaded, confirmed live on the Mac. Both leaked at the pin and are fixed by adea !755, whose tests (apps/desktop/tests/harness-native-config-isolation.test.ts, and the real-binary harness-native-config-isolation.real.test.ts) are not at the pin."
       },
       "gaps": [
-        "native harnesses other than Claude (OpenCode over ACP, Codex in a terminal) are not shown to ignore their own hooks and MCP configuration; that needs a product decision and a live Mac check"
+        "OpenCode and Codex isolation (adea !755: each launch turns off the person's own hooks, plugins, notify program and MCP servers, fail closed) is after the pin; its tests become receipts at the next re-pin",
+        "the live Mac check that Codex and OpenCode launched from the app run no planted user or project hook, plugin or MCP server is queued with the S1 device run"
       ],
       "repoEvidence": [
         {

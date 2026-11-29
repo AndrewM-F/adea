@@ -32,11 +32,12 @@ pi-host (root `f4deb08e…`), read from its declared GitLab `remote`. Five contr
 there carry the cross-repo evidence for REQ-108, A13, A37 and A38 (2026-11-29; see the map's
 [owner rulings and control-plane mapping](../evidence/1225-local-first-evidence-map-2026-10-31.md#owner-rulings-and-control-plane-mapping-2026-11-29)).
 
-Twenty-five ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-108`, `REQ-130`,
+Twenty-six ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-108`, `REQ-130`,
 `REQ-131`, `REQ-154`, `REQ-176`, `A01`, `A02`, `A04`, `A05`, `A06`, `A07`, `A09`, `A10`, `A11`,
-`A14`, `A21`, `A27`, `A30`, `A31`, `A34`, `A35` and `A38`. The other 39 ids are `partial` and list
-their gaps: 3 `repo-evidence` (A13 and A37 on gaps outside the rulings; REQ-177, accepted by the
-owner ruling but a document the validator cannot receipt), 17 `needs-live-run`, 16
+`A13`, `A14`, `A21`, `A27`, `A30`, `A31`, `A34`, `A35` and `A38`. The other 38 ids are `partial`
+and list their gaps: 2 `repo-evidence` (A37, whose Codex and OpenCode isolation tests land after
+the pin; REQ-177, accepted by the owner ruling but a document the validator cannot receipt), 17
+`needs-live-run`, 16
 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map).
 Nothing is certified: `certification: incomplete (0 of 64 candidate-compatible)`.
 
