@@ -14,11 +14,13 @@ import {
   normalizeInvitationEmail,
   revokeWorkspaceInvitation,
   readWorkspaceRosterForMember,
+  resolveDesktopSessionWithRoster,
   type WorkspaceRosterRead,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
+import { desktopSessionCompanion } from './desktop-session-companion'
 import { admitMembershipRoute, membershipCommandStep } from './membership-request'
 import { invitationAcceptPath, isUuid } from './sharing-request'
 import { workspaceJsonResponse } from './workspace-response'
@@ -122,12 +124,24 @@ export function memberListProgram(
       // One statement reads the roster and the asking principal's membership, which the
       // `membership.read` check decides from before any member is returned (adea#292). It used to
       // be a membership read for the check, then the roster.
+      //
+      // A desktop session is resolved in that same statement too, under the same condition as its
+      // own lookup. Only for a well-formed workspace id: a malformed one keeps failing in the route's
+      // read, as before, and never in the session lookup.
       const read: { roster?: WorkspaceRosterRead } = {}
+      const companion = isUuid(workspaceId)
+        ? desktopSessionCompanion((db, lookup) =>
+            resolveDesktopSessionWithRoster(db, lookup, workspaceId)
+          )
+        : null
       const resolution = yield* admitMembershipRoute(request, 'membership.read', workspaceId, {
         readMembership: async (principal, database) => {
-          read.roster = await readWorkspaceRosterForMember(database, workspaceId, principal)
+          read.roster =
+            companion?.for(principal) ??
+            (await readWorkspaceRosterForMember(database, workspaceId, principal))
           return read.roster.membership
         },
+        ...(companion ? { desktopSessionRead: companion.desktopSessionRead } : {}),
       })
       return yield* membershipCommandStep(resolution, () => {
         // The check allowed only a principal the read found a membership for.

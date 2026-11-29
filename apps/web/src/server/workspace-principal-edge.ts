@@ -3,6 +3,7 @@ import 'server-only'
 import type { AgentHqDatabase } from '@adea-ai/db'
 
 import { readAuthConnectionString } from './effect/auth-database'
+import type { DesktopSessionRead } from './desktop-auth'
 import type { RuntimeEnvironment } from './effect/runtime-config'
 import type { EntryAccessDependencies } from './workspace-entry-access'
 import {
@@ -36,11 +37,13 @@ export function resolveWorkspacePrincipalAtEdge(
   options: Readonly<{
     createTemporary?: boolean
     database: AgentHqDatabase
+    desktopSessionRead?: DesktopSessionRead
     environment: RuntimeEnvironment
   }>
 ): Promise<WorkspacePrincipalResolution | null> {
   return resolveWorkspacePrincipal(request, {
     createTemporary: options.createTemporary,
+    desktopSessionRead: options.desktopSessionRead,
     dependencies: productionWorkspacePrincipalDependencies({
       database: () => options.database,
       environment: options.environment,

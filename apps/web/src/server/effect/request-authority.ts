@@ -4,6 +4,7 @@ import { guardDesktopWorkspaceRequest } from '../desktop-workspace'
 import type { authorizeWorkspace } from '../workspace-authorization'
 import type { AgentHqDatabase } from '@adea-ai/db'
 
+import type { DesktopSessionRead } from '../desktop-auth'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
 import type { RuntimeEnvironment } from './runtime-config'
 
@@ -24,7 +25,15 @@ export interface RequestAuthorityShape {
   readonly guardDesktop: typeof guardDesktopWorkspaceRequest
   readonly resolvePrincipal: (
     request: Request,
-    options: Readonly<{ createTemporary?: boolean; database: AgentHqDatabase }>
+    options: Readonly<{
+      createTemporary?: boolean
+      database: AgentHqDatabase
+      /**
+       * The route's own desktop session lookup (adea#292); an implementation that does not use it
+       * resolves the session with its own read, and the route then reads its data separately.
+       */
+      desktopSessionRead?: DesktopSessionRead
+    }>
   ) => Promise<WorkspacePrincipalResolution | null>
   readonly authorize: typeof authorizeWorkspace
 }

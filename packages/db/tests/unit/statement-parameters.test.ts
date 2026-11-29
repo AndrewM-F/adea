@@ -6,6 +6,10 @@ import postgres, { type Sql } from 'postgres'
 import { createDatabase } from '../../src/connection'
 import { findWorkspaceMembershipAndScope } from '../../src/control-plane-identifiers'
 import { resolveDesktopSessionRecord } from '../../src/desktop-auth'
+import {
+  resolveDesktopSessionWithMembershipAndScope,
+  resolveDesktopSessionWithRoster,
+} from '../../src/desktop-session-reads'
 import { workspaces } from '../../src/schema'
 import { statementParameters } from '../../src/statement-parameters'
 import { readWorkspaceRosterForMember } from '../../src/workspace-invitations'
@@ -110,6 +114,36 @@ describe('statements a desktop request runs on every request', () => {
     const { db, statement, close } = recordingDatabase()
     try {
       void readWorkspaceRosterForMember(db, WORKSPACE_ID, PRINCIPAL).catch(() => {})
+      expect(await statement()).toEqual(ONE_ROUND_TRIP)
+    } finally {
+      await close()
+    }
+  })
+})
+
+// adea#292 round 4: a hot desktop route resolves the session and reads its data in one statement,
+// so the request runs that one statement after the connection's startup and nothing else.
+describe('a hot desktop route sends one statement in one round trip', () => {
+  const LOOKUP = {
+    credentialDigest: 'digest',
+    now: Date.UTC(2026, 10, 29),
+    sessionId: '00000000-0000-4000-8000-0000000000c1',
+  }
+
+  test('the session with the relay membership and scope', async () => {
+    const { db, statement, close } = recordingDatabase()
+    try {
+      void resolveDesktopSessionWithMembershipAndScope(db, LOOKUP, WORKSPACE_ID).catch(() => {})
+      expect(await statement()).toEqual(ONE_ROUND_TRIP)
+    } finally {
+      await close()
+    }
+  })
+
+  test('the session with the members roster', async () => {
+    const { db, statement, close } = recordingDatabase()
+    try {
+      void resolveDesktopSessionWithRoster(db, LOOKUP, WORKSPACE_ID).catch(() => {})
       expect(await statement()).toEqual(ONE_ROUND_TRIP)
     } finally {
       await close()

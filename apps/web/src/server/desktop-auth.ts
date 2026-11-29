@@ -22,7 +22,7 @@ import {
   type DesktopSessionStore,
 } from '@adea-ai/auth/server'
 
-import type { AgentHqDatabase } from '@adea-ai/db'
+import type { AgentHqDatabase, DesktopSessionLookup, StoredDesktopSession } from '@adea-ai/db'
 
 import { provideRequestDatabase } from './database'
 import { desktopTrustedOrigins } from './desktop-workspace'
@@ -70,27 +70,40 @@ function codeStore(database: AgentHqDatabase): DesktopAuthorizationCodeStore {
   }
 }
 
-function sessionStore(database: AgentHqDatabase): DesktopSessionStore {
+/**
+ * A route's own desktop session lookup (adea#292): it resolves the session under the same condition
+ * as `resolveDesktopSessionRecord` (`liveDesktopSessionCondition`) and may read the route's data in
+ * the same statement. It runs only inside the session service, after the credential is parsed and
+ * digested, and only for the request it was made for.
+ */
+export type DesktopSessionRead = (
+  database: AgentHqDatabase,
+  lookup: DesktopSessionLookup
+) => Promise<StoredDesktopSession | null>
+
+function sessionStore(database: AgentHqDatabase, read?: DesktopSessionRead): DesktopSessionStore {
   return {
     create: (record) => createDesktopSessionRecord(database, record),
     revoke: (input) => revokeDesktopSessionRecord(database, input),
-    resolve: (input) => resolveDesktopSessionRecord(database, input),
+    resolve: (input) =>
+      read ? read(database, input) : resolveDesktopSessionRecord(database, input),
     rotate: (input) => rotateDesktopSessionRecord(database, input),
   }
 }
 
 /** The desktop session service over `database`, the request's client. */
-export function desktopSessionService(database: AgentHqDatabase) {
-  return createDesktopSessionService({ store: sessionStore(database) })
+export function desktopSessionService(database: AgentHqDatabase, read?: DesktopSessionRead) {
+  return createDesktopSessionService({ store: sessionStore(database, read) })
 }
 
 export async function resolveDesktopSessionPrincipal(
   request: Request,
   database: AgentHqDatabase,
-  environment: RuntimeEnvironment
+  environment: RuntimeEnvironment,
+  read?: DesktopSessionRead
 ) {
   const credential = parseDesktopSessionRequest(request, desktopTrustedOrigins(environment))
-  const principal = await desktopSessionService(database).resolve(credential)
+  const principal = await desktopSessionService(database, read).resolve(credential)
   return principal
     ? Object.freeze({
         email: principal.email,

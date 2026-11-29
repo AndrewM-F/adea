@@ -160,6 +160,25 @@ export async function findWorkspaceMembershipAndScope(
       )
     )
     .limit(1)
+  return membershipAndScopeFromRow(row)
+}
+
+/**
+ * The membership and scope of the asking principal from its membership row joined with its live
+ * workspace, or neither without one. Shared by {@link findWorkspaceMembershipAndScope} and the
+ * desktop read that fetches the same row with the session (adea#292).
+ */
+export function membershipAndScopeFromRow(
+  row:
+    | Readonly<{
+        controlPlaneWorkspaceId: string
+        deletionRequestedAt: Date | null
+        role: WorkspaceMembershipRecord['role']
+        userId: string
+        workspaceId: string
+      }>
+    | undefined
+): WorkspaceMembershipAndScope {
   if (!row) return Object.freeze({ membership: null, scope: null })
   const { deletionRequestedAt, controlPlaneWorkspaceId, ...record } = row
   return Object.freeze({

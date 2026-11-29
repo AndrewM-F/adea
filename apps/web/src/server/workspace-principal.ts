@@ -12,7 +12,11 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 
 import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'
 import type { RuntimeEnvironment } from './effect/runtime-config'
-import { desktopPrincipalMapping, resolveDesktopSessionPrincipal } from './desktop-auth'
+import {
+  desktopPrincipalMapping,
+  resolveDesktopSessionPrincipal,
+  type DesktopSessionRead,
+} from './desktop-auth'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { resolveOrProvisionDesktopPrincipal } from './desktop-principal'
 import { registerRequestCleanup, RequestAnsweredError } from './request-scope'
@@ -88,6 +92,12 @@ export async function resolveWorkspacePrincipal(
   options: Readonly<{
     createTemporary?: boolean
     dependencies?: WorkspacePrincipalDependencies
+    /**
+     * The route's own desktop session lookup, which may read the route's data in the same
+     * statement (adea#292). It replaces only the store read: the credential parsing, the session
+     * service and the allowlist below are the same either way.
+     */
+    desktopSessionRead?: DesktopSessionRead
   }> = {}
 ): Promise<WorkspacePrincipalResolution | null> {
   try {
@@ -107,7 +117,11 @@ export async function resolveWorkspacePrincipal(
 
 async function resolvePrincipal(
   request: Request,
-  options: Readonly<{ createTemporary?: boolean; dependencies: WorkspacePrincipalDependencies }>
+  options: Readonly<{
+    createTemporary?: boolean
+    dependencies: WorkspacePrincipalDependencies
+    desktopSessionRead?: DesktopSessionRead
+  }>
 ): Promise<WorkspacePrincipalResolution | null> {
   const { dependencies } = options
   const environment = dependencies.environment
@@ -116,7 +130,12 @@ async function resolvePrincipal(
   const database = dependencies.database()
   if (request.headers.get('authorization')?.startsWith('Desktop ')) {
     try {
-      const principal = await resolveDesktopSessionPrincipal(request, database, environment)
+      const principal = await resolveDesktopSessionPrincipal(
+        request,
+        database,
+        environment,
+        options.desktopSessionRead
+      )
       // The allowlist gates DESKTOP sessions too, not just cookie sessions. It
       // used to be checked only at issuance, so tightening ADEA_ALLOWED_EMAILS
       // left every already-issued desktop session working until it expired. A

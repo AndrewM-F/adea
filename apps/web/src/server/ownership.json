@@ -38,6 +38,7 @@
   "database.ts": "promise-legacy",
   "desktop-auth.ts": "promise-legacy",
   "desktop-principal.ts": "promise-legacy",
+  "desktop-session-companion.ts": "promise-legacy",
   "desktop-workspace.ts": "promise-legacy",
   "device-sync-authorization.ts": "promise-legacy",
   "device-sync-rate-limit.ts": "promise-legacy",
