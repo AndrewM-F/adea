@@ -66,6 +66,28 @@ const DENIED_DIRECTORY_SUFFIXES: readonly string[] = [
   'Library/Keychains',
 ]
 
+/** Coarse exclusions for supervised recursive search, before it opens any
+ *  managed checkout file. Apply after caller globs; the per-path deny and
+ *  identity checks still decide what can leave the provider. */
+export const MANAGED_SEARCH_EXCLUSIONS: readonly string[] = [
+  '!**/.git',
+  '!**/.git/**',
+  '!**/.adea-prepared',
+  '!**/.adea-prepared/**',
+  ...DENIED_DIRECTORY_SUFFIXES.flatMap((dir) => [`!**/${dir}`, `!**/${dir}/**`]),
+  ...[
+    '*.p12',
+    '*.pfx',
+    '*.keystore',
+    '*.jks',
+    '*.key',
+    'id_rsa',
+    'id_ed25519',
+    'id_ecdsa',
+    'id_dsa',
+  ].map((name) => `!**/${name}`),
+]
+
 function toPosix(value: string): string {
   return value.replaceAll('\\', '/')
 }

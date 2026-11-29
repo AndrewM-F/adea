@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
@@ -78,6 +78,7 @@ function runtime(
     lifecycle?: string
     resolve?: (id: string) => boolean
     protectedRoots?: readonly string[]
+    managedSourceAuthorityRoot?: string
     rgPath?: string
     openPath?: (
       absolutePath: string,
@@ -106,6 +107,9 @@ function runtime(
         rootIdentity: { ...roots.identity.identity },
         generation,
         lifecycle: options.lifecycle ?? 'ready',
+        ...(options.managedSourceAuthorityRoot
+          ? { managedSourceAuthorityRoot: options.managedSourceAuthorityRoot }
+          : {}),
       }
     },
     rgPath: () => options.rgPath ?? 'rg',
@@ -1288,6 +1292,90 @@ describe('default-deny policy (#622)', () => {
     )
     expect(viaSymlink.ok).toBe(false)
     if (!viaSymlink.ok) expect(['path_denied', 'symlink_rejected']).toContain(viaSymlink.error.code)
+  })
+
+  test('a second registrar does not change the first registrar’s protected roots', async () => {
+    const privateDir = join(fixtureRoot(), 'isolated-authority-root')
+    mkdirSync(privateDir, { recursive: true })
+    writeFileSync(join(privateDir, 'marker.txt'), 'synthetic protected state')
+    const { authority } = runtime({ protectedRoots: [privateDir] })
+    runtime()
+    const result = await execute(
+      handshakeChannel(authority),
+      authority,
+      makeCommand(
+        'dev.files.read',
+        { worktreeId: WORKTREE_ID, path: wsPath('isolated-authority-root/marker.txt') },
+        filesResource()
+      )
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.code).toBe('path_denied')
+  })
+
+  test('only a proven managed source can read its own ordinary project files', async () => {
+    const root = fixtureRoot()
+    const authorityRoot = dirname(root)
+    const otherProtectedRoot = join(root, 'private-runtime')
+    mkdirSync(otherProtectedRoot, { recursive: true })
+    writeFileSync(join(root, 'managed-source.txt'), 'synthetic project')
+    writeFileSync(join(otherProtectedRoot, 'state.txt'), 'synthetic private state')
+    mkdirSync(join(root, '.adea-prepared'), { recursive: true })
+    writeFileSync(join(root, '.adea-prepared', 'marker.txt'), 'synthetic administration')
+    const options = { protectedRoots: [authorityRoot, otherProtectedRoot] }
+    const requested = (relative: string) =>
+      makeCommand(
+        'dev.files.read',
+        { worktreeId: WORKTREE_ID, path: wsPath(relative) },
+        filesResource()
+      )
+    const normal = runtime(options).authority
+    const ordinary = await execute(
+      handshakeChannel(normal),
+      normal,
+      requested('managed-source.txt')
+    )
+    expect(ordinary.ok).toBe(false)
+    if (!ordinary.ok) expect(ordinary.error.code).toBe('path_denied')
+
+    const scoped = runtime({ ...options, managedSourceAuthorityRoot: authorityRoot }).authority
+    const channel = handshakeChannel(scoped)
+    expect((await execute(channel, scoped, requested('managed-source.txt'))).ok).toBe(true)
+    for (const target of ['private-runtime/state.txt', '.adea-prepared/marker.txt']) {
+      const result = await execute(channel, scoped, requested(target))
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('path_denied')
+    }
+  })
+
+  test('managed search returns ordinary matches and excludes private search input', async () => {
+    const root = fixtureRoot()
+    const authorityRoot = dirname(root)
+    writeFileSync(join(root, 'scoped-search.txt'), 'fixture_search_marker public\n')
+    writeFileSync(join(root, 'nonpublic.key'), 'fixture_search_marker private\n')
+    const scoped = runtime({
+      protectedRoots: [authorityRoot],
+      managedSourceAuthorityRoot: authorityRoot,
+    }).authority
+    const result = await execute(
+      handshakeChannel(scoped),
+      scoped,
+      makeCommand(
+        'dev.files.search',
+        { worktreeId: WORKTREE_ID, query: 'fixture_search_marker', globs: ['*'] },
+        filesResource()
+      )
+    )
+    if (!Bun.which('rg')) {
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('capability_unavailable')
+      return
+    }
+    expect(result.ok).toBe(true)
+    if (result.ok)
+      expect(result.value.items.map((item) => item.path.relativePath)).toEqual([
+        'scoped-search.txt',
+      ])
   })
 
   test('an Adea authority root is never exposed, and ordinary project files are unaffected', async () => {

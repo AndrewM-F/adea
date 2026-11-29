@@ -979,7 +979,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         resolveWorktree: (worktreeId) => {
           const record = lookupWorktree(worktreeId)
           if (!record) return undefined
+          const managedSourceAuthorityRoot = worktreeService?.managedSourceAuthorityRoot(
+            input.scope!,
+            worktreeId
+          )
           return {
+            ...(managedSourceAuthorityRoot ? { managedSourceAuthorityRoot } : {}),
             canonicalRoot: record.canonicalRoot,
             rootIdentity: record.rootIdentity,
             generation: record.generation,
