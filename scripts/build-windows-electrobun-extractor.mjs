@@ -252,6 +252,7 @@ export async function buildPatchedWindowsInstaller({
     )
   }
 
+  const bunExecutable = process.execPath
   const scratch = mkdtempSync(join(runnerTemp, 'adea-electrobun-shortcut-'))
   let hutchHome
   const shellRoot = join(repositoryRoot, 'apps', 'desktop', 'shell')
@@ -270,7 +271,10 @@ export async function buildPatchedWindowsInstaller({
     startStage('hutch-prepare')
     hutchHome = mkdtempSync(join(runnerTemp, 'adea-hutch-'))
     const childEnv = { ...env, HUTCH_HOME: hutchHome }
-    runCommand('bun', ['x', '--bun', 'electrobun', 'prepare'], { cwd: shellRoot, env: childEnv })
+    runCommand(bunExecutable, ['x', '--bun', 'electrobun', 'prepare'], {
+      cwd: shellRoot,
+      env: childEnv,
+    })
 
     startStage('source-and-patch')
     const sourceRoot = join(scratch, 'electrobun-source')
@@ -281,7 +285,7 @@ export async function buildPatchedWindowsInstaller({
 
     // The framework's command (linked by the desktop package) verifies the checkout,
     // the patch and every patched file against their pinned digests.
-    runCommand('bun', ['x', 'adea-patch-electrobun-shortcuts', sourceRoot], {
+    runCommand(bunExecutable, ['x', 'adea-patch-electrobun-shortcuts', sourceRoot], {
       cwd: join(repositoryRoot, 'apps', 'desktop'),
       env: childEnv,
     })
@@ -363,7 +367,7 @@ export async function buildPatchedWindowsInstaller({
     })
     startStage('installer-package')
     const buildEnv = { ...childEnv, HUTCH_ELECTROBUN_DEVKIT_ROOT: patchedCoreRoot }
-    runCommand('bun', ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
+    runCommand(bunExecutable, ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
       cwd: shellRoot,
       env: buildEnv,
     })
@@ -385,5 +389,8 @@ export async function buildPatchedWindowsInstaller({
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  if (process.platform === 'win32' && !process.versions.bun) {
+    throw new Error('Run the Windows Electrobun installer builder with the pinned Bun executable')
+  }
   await buildPatchedWindowsInstaller()
 }

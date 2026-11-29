@@ -99,7 +99,7 @@ function makeBuildRunner(
     const label = `${command} ${args.join(' ')}`
     if (failAt && label.includes(failAt)) throw new Error(`injected command failure: ${failAt}`)
 
-    if (command === 'bun' && args[0] === 'x' && args[3] === 'prepare') {
+    if (command === process.execPath && args[0] === 'x' && args[3] === 'prepare') {
       const core = join(
         options.env.HUTCH_HOME,
         'releases',
@@ -136,7 +136,7 @@ function makeBuildRunner(
       writeFileSync(join(extractor, 'extractor.exe'), makePeGuiExecutable(10))
       return ''
     }
-    if (command === 'bun' && args.includes('--env=stable')) {
+    if (command === process.execPath && args.includes('--env=stable')) {
       if (produceInstaller) {
         const artifactDir = join(options.cwd, 'artifacts')
         mkdirSync(artifactDir, { recursive: true })
@@ -350,12 +350,16 @@ describe('Windows Electrobun extractor source build', () => {
     expect(existsSync(join(shellRoot, 'artifacts', 'win-x64-Adea-Setup.zip'))).toBe(true)
     expect(readdirSync(runnerTemp)).toEqual([])
     expect(
+      fake.commands.filter(({ args }) => args[0] === 'x').map(({ command }) => command)
+    ).toEqual(Array(3).fill(process.execPath))
+    expect(
       fake.commands.some(
         ({ command, args }) => command === 'git' && args.includes(ELECTROBUN_SOURCE_COMMIT)
       )
     ).toBe(true)
     const patchStep = fake.commands.find(
-      ({ command, args }) => command === 'bun' && args[1] === 'adea-patch-electrobun-shortcuts'
+      ({ command, args }) =>
+        command === process.execPath && args[1] === 'adea-patch-electrobun-shortcuts'
     )
     expect(patchStep?.args).toEqual([
       'x',
@@ -388,7 +392,9 @@ describe('Windows Electrobun extractor source build', () => {
     for (const { args } of zigBuilds)
       expect(args).toEqual(expect.arrayContaining(ZIG_WINDOWS_TARGET))
     expect(
-      fake.commands.some(({ command, args }) => command === 'bun' && args.includes('--env=stable'))
+      fake.commands.some(
+        ({ command, args }) => command === process.execPath && args.includes('--env=stable')
+      )
     ).toBe(true)
   })
 
@@ -497,7 +503,9 @@ describe('Windows Electrobun extractor source build', () => {
       logStage: () => {},
     })
     expect(
-      fake.commands.some(({ command, args }) => command === 'bun' && args.includes('--env=stable'))
+      fake.commands.some(
+        ({ command, args }) => command === process.execPath && args.includes('--env=stable')
+      )
     ).toBe(true)
     expect(readdirSync(runnerTemp)).toEqual([])
   })
