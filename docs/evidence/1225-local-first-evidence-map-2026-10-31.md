@@ -172,6 +172,49 @@ certification: incomplete (0 of 64 candidate-compatible)
 At the next re-pin the `control-plane` pin moves with `adea`: to the commit of the pi-host tag in
 `pi-host-pin.json` at the new `adea` pin, with these five receipts regenerated there.
 
+## Rulings on A13 and A37, 2026-11-29
+
+The lead ruled on the two ids the earlier rulings left open
+([adea#11](https://gitlab.com/adea-ai/ade/adea/-/work_items/11)).
+
+- **A13 is `complete`, `repo-verified`.** The ruling: attach and review are presentation-only
+  states with no durable effect, so they need no audit row. A13 is met when every state-changing
+  action writes an audit row with a passing test. The controller's state-changing actions are the
+  hand-off and its return, and the control-plane receipt at the pin covers both:
+  - "194: a hand-off dispatch writes one audit row with actor, controller, target and generation"
+  - "194: redelivery, a fresh-key retry, concurrent duplicates and a lead stop add no row"
+  - "194: the audit row and the receipt commit together or not at all"
+  - "194: a user stop writes no return row while cancelling, and one once it is cancelled"
+  - "194: a recorded outcome never changes, and a return needs its audit context"
+  - "194: the audit has no update or delete path"
+
+  The entry now lists criteria for these, plus the two adea hand-off journey tests.
+
+- **A37 stays `partial`.** The ruling sets the MVP scope: a harness Adea launches picks up none of
+  the person's own hooks or MCP config unless Adea passes it. Claude is proven. OpenCode and Codex
+  each need a test that launches them with a planted user hook and MCP config and shows that it is
+  not loaded. The live Mac check confirms it.
+
+  At the pin both leaked. On Linux with codex-cli 0.172.0 and opencode 1.19.6, the following ran
+  in a launch from Adea:
+  - a planted user MCP server and a trusted project MCP server
+  - Codex hooks and its notify program
+  - an OpenCode plugin
+
+  adea !755 fixes both launchers, over ACP and in a terminal. Each launch lists what the harness
+  would load with its own config command and turns each item off. A launch whose listing cannot
+  be read is refused. Its tests, `apps/desktop/tests/harness-native-config-isolation.test.ts` and
+  the real-binary `harness-native-config-isolation.real.test.ts`, are after the pin. They become
+  receipts at the next re-pin. The live Mac check is queued with the S1 device run.
+
+`node scripts/evidence-manifest.mjs`:
+
+```text
+{"pending":38,"invalid":0,"repo-verified":26,"candidate-compatible":0}
+dispositions: {"repo-evidence":28,"needs-live-run":17,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
 ## Re-pin on GitLab main, 2026-11-20
 
 Re-pinned to `2de0a369c7439373d12c5a696ac3332676a0949b`, GitLab `main` on 2026-11-20
