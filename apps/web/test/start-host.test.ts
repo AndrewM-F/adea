@@ -160,6 +160,39 @@ describe('dynamic response policy', () => {
     const response = await finalizeDynamicResponse(new Response(stream), request('/api/events'))
     assert.equal(await response.text(), 'first')
   })
+  // adea#292: copying every dynamic response into a new one cost Worker CPU on each request.
+  it('sets the policy headers on a response the Worker built and returns it as it is', async () => {
+    const built = Response.json({ members: [] }, { headers: { 'X-Route': 'members' } })
+    const response = await finalizeDynamicResponse(built, request('/api/v1/workspaces/w/members'))
+    assert.equal(response, built)
+    noStore(response)
+    assert.equal(response.headers.get('x-route'), 'members')
+    assert.deepEqual(await response.json(), { members: [] })
+  })
+  it('copies a response whose headers cannot change, as one from fetch', async () => {
+    const upstream = new Response('proxied', { status: 202, statusText: 'Accepted' })
+    const frozen = new Headers(upstream.headers)
+    Object.defineProperty(frozen, 'set', {
+      value: () => {
+        throw new TypeError("Can't modify immutable headers.")
+      },
+    })
+    Object.defineProperty(upstream, 'headers', { value: frozen })
+    const response = await finalizeDynamicResponse(upstream, request('/api/proxy'))
+    assert.notEqual(response, upstream)
+    noStore(response)
+    assert.equal(response.status, 202)
+    assert.equal(response.statusText, 'Accepted')
+    assert.equal(await response.text(), 'proxied')
+  })
+  it('answers HEAD with no body', async () => {
+    const response = await finalizeDynamicResponse(
+      new Response('body', { headers: { 'Content-Type': 'text/plain' } }),
+      request('/', { method: 'HEAD' })
+    )
+    noStore(response)
+    assert.equal(response.body, null)
+  })
   it('rejects root mutations with the migration-era 405 contract', () => {
     const rejected = rootDocumentPolicy(request('/', { method: 'POST' }))
     assert.ok(rejected)

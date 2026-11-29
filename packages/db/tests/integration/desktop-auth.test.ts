@@ -6,6 +6,7 @@ import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   consumeDesktopAuthorizationCode,
   createDesktopSessionRecord,
+  resolveDesktopSessionRecord,
   revokeDesktopSessionRecord,
   rotateDesktopSessionRecord,
   saveDesktopAuthorizationCode,
@@ -94,6 +95,64 @@ describe.skipIf(!connectionUrl)('desktop auth persistence', () => {
         sessionId: session.sessionId,
       })
     ).toBeNull()
+
+    await connection.db.delete(users).where(eq(users.id, principal.userId))
+  })
+
+  // adea#292: the lookup binds its parameters with their column types (uuid, text, timestamptz,
+  // boolean) so it is sent in one round trip. Each refusal condition still holds against Postgres.
+  test('resolves a live session and refuses every other one', async () => {
+    const principal = await createUserWithAuthIdentity(connection.db, {
+      identity: { provider: 'better-auth', subject: `desktop-${crypto.randomUUID()}` },
+    })
+    const now = Date.now()
+    const session = {
+      credentialDigest: crypto.randomUUID(),
+      email: 'person.two@example.test',
+      expiresAt: now + 900_000,
+      providerExpiresAt: now + 900_000,
+      providerSessionId: 'provider-session',
+      revokedAt: null,
+      sessionId: crypto.randomUUID(),
+      userId: principal.userId,
+    }
+    await createDesktopSessionRecord(connection.db, session)
+    const resolve = (
+      input: Partial<{ credentialDigest: string; now: number; sessionId: string }>
+    ) =>
+      resolveDesktopSessionRecord(connection.db, {
+        credentialDigest: session.credentialDigest,
+        now,
+        sessionId: session.sessionId,
+        ...input,
+      })
+
+    expect(await resolve({})).toMatchObject({
+      sessionId: session.sessionId,
+      userId: principal.userId,
+    })
+    expect(await resolve({ credentialDigest: crypto.randomUUID() })).toBeNull()
+    expect(await resolve({ sessionId: crypto.randomUUID() })).toBeNull()
+    expect(await resolve({ now: session.expiresAt })).toBeNull()
+
+    await connection.db
+      .update(users)
+      .set({ isTemporary: true })
+      .where(eq(users.id, principal.userId))
+    expect(await resolve({})).toBeNull()
+    await connection.db
+      .update(users)
+      .set({ isTemporary: false, disabledAt: new Date() })
+      .where(eq(users.id, principal.userId))
+    expect(await resolve({})).toBeNull()
+    await connection.db
+      .update(users)
+      .set({ disabledAt: null })
+      .where(eq(users.id, principal.userId))
+    expect(await resolve({})).not.toBeNull()
+
+    await revokeDesktopSessionRecord(connection.db, session)
+    expect(await resolve({})).toBeNull()
 
     await connection.db.delete(users).where(eq(users.id, principal.userId))
   })
