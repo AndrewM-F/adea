@@ -104,7 +104,10 @@ for (const name of CONTRACT_PACKAGES) {
 const RELEASE_PACKAGES = ['@adea-ai/app-framework', RELEASE_TOOLS] as const
 const RELEASE_INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/
 
-/** A separate receipt for published bytes, never an expectation derived from bun.lock. */
+/**
+ * A separate receipt for published bytes, never an expectation derived from bun.lock. After a
+ * dependency upgrade, regenerate it from verified registry bytes with `bun run release:pins`.
+ */
 function readReleasePins() {
   const pins: unknown = JSON.parse(
     readFileSync(new URL('./release-package-pins.json', import.meta.url), 'utf8')
