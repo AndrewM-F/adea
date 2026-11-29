@@ -1,5 +1,6 @@
-import { existsSync, readdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { basename, dirname, join, sep } from 'node:path'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
@@ -33,60 +34,17 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('adea.dev-sessions.layout.v1', 'vertical'))
 })
 
-type HarnessInventoryObservation = Readonly<{
-  replied: boolean
-  hasHarness: boolean | null
-}>
-type HarnessPickerObservation = {
-  inventory?: HarnessInventoryObservation
-  inventoryRefresh?: HarnessInventoryObservation
-}
-const pickerObservations = new WeakMap<Page, HarnessPickerObservation>()
-
-/** Observe only the two synthetic loopback inventory operations; never retain payloads or paths. */
-function observeHarnessPicker(page: Page, origin: string): void {
-  const observation: HarnessPickerObservation = {}
-  pickerObservations.set(page, observation)
-  page.on('response', async (response) => {
-    if (response.url() !== `${origin}/__adea/invoke`) return
-    try {
-      const command = response.request().postDataJSON()
-      if (command?.cmd !== 'dev.runtime.execute.v1') return
-      const operation = command.args?.command?.operation
-      const field =
-        operation === 'dev.harness.inventoryRefresh'
-          ? 'inventoryRefresh'
-          : operation === 'dev.harness.inventory'
-            ? 'inventory'
-            : null
-      if (!field) return
-      const pending = { replied: false, hasHarness: null }
-      observation[field] = pending
-      const payload = await response.json()
-      if (observation[field] !== pending) return
-      const items = payload?.ok === true ? payload.value?.items : undefined
-      observation[field] = {
-        replied: true,
-        hasHarness: Array.isArray(items) ? items.length > 0 : null,
-      }
-    } catch {
-      // Observation must not alter the test's browser traffic or assertion.
-    }
-  })
-}
-
 /**
  * Each test in the calling block gets its own shell with the Worktrees switch set, so the flow under
  * test does not depend on whether this computer has GitButler (the app's Auto mode would turn
  * worktrees off where it does). The mode and the GitButler found are kept on the test's report.
  */
 function onShell(worktrees: HeadlessWorktrees, options: { gitButlerVersion?: string } = {}) {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async () => {
     const missing = headlessShellUnavailable()
     if (missing) throw new Error(`the real-runtime lane cannot start: ${missing}`)
     port += 1
     shell = await startHeadlessShell(port, { ...options, worktrees })
-    observeHarnessPicker(page, shell.origin)
     const found = shell.gitButler
     test.info().annotations.push({
       type: 'shell',
@@ -123,7 +81,7 @@ async function addProjectWithRepository(page: Page) {
   await input.press('Enter')
   await expect(dialog).toBeHidden()
   await answerGitButlerOffer(page)
-  await answerHarnessPicker(page)
+  await expectFirstProjectTerminal(page)
 }
 
 /**
@@ -139,7 +97,7 @@ async function answerGitButlerOffer(page: Page) {
   await expect(offer.or(inUse).or(outdated).first()).toBeVisible()
   if (!(await offer.isVisible())) return
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
-  // A device with no harness also has the harness picker to show; it waits for this card.
+  // No competing harness dialog should cover the repository's GitButler offer.
   await expect(harnessPicker(page)).toHaveCount(0)
   await offer.getByRole('button', { name: 'Skip' }).click()
   await expect(offer).toBeHidden()
@@ -149,46 +107,21 @@ const harnessPicker = (page: Page) =>
   page.getByRole('dialog', { name: 'Install a harness to start' })
 
 /**
- * A device with no harness (the CI image has none; a developer's computer often has one) opens the
- * harness picker by itself once, after the GitButler offer has closed. Not now closes it for good.
+ * Adding the first repository starts its session immediately. With no harness the session still
+ * has a real shell, and installations are offered in its launch menu, not a blocking modal.
  */
-async function answerHarnessPicker(page: Page) {
-  const picker = harnessPicker(page)
-  if (shell.harnesses.length > 0) {
-    await expect(picker).toHaveCount(0)
-    return
-  }
-  try {
-    await expect(picker).toBeVisible()
-  } catch (error) {
-    const dom = await page
-      .evaluate(() => {
-        const host = document.querySelector('.dev-onboarding')
-        return {
-          firstRunMounted: host !== null,
-          firstRunBusy: host?.getAttribute('aria-busy') === 'true',
-          desktopBridgePresent: Reflect.has(window, '__adeaDesktop'),
-        }
-      })
-      .catch(() => null)
-    const gitButlerOfferVisible = await page
-      .getByRole('alertdialog', { name: /Hate worktrees\?/ })
-      .isVisible()
-      .catch(() => null)
-    console.warn(
-      'real-runtime harness picker state:',
-      JSON.stringify({
-        fixtureScanHasHarness: shell.harnesses.length > 0,
-        ...pickerObservations.get(page),
-        dom,
-        gitButlerOfferVisible,
-      })
-    )
-    throw error
-  }
-  await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
-  await picker.getByRole('button', { name: 'Not now' }).click()
-  await expect(picker).toBeHidden()
+async function expectFirstProjectTerminal(page: Page, checkInstallMenu = false) {
+  await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+  await expect(harnessPicker(page)).toHaveCount(0)
+  if (!checkInstallMenu || shell.harnesses.length > 0) return
+  await page.getByRole('button', { name: /Launch an agent/ }).click()
+  const menu = page.getByRole('menu')
+  await expect(
+    menu.getByRole('menuitem', { name: 'No agents found on this machine' })
+  ).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Install Claude Code' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
 }
 
 /**
@@ -221,11 +154,28 @@ async function openSessionTerminal(page: Page, branch: string) {
   await expect(page.locator('.xterm-screen')).toBeVisible()
 }
 
-/** Polls for a file in any worktree the runtime made for the shell's repository. */
-async function worktreeHas(file: string): Promise<boolean> {
-  const base = join(dirname(shell.repository), 'adea-worktrees', 'repo')
-  if (!existsSync(base)) return false
-  return readdirSync(base).some((entry) => existsSync(join(base, entry, file)))
+/** Finds the exact synthetic checkout registered by Git for this branch. */
+function managedWorktreeFor(branch: string): string | undefined {
+  const storage = join(realpathSync(shell.dataDir), 'dev-runtime', 'managed-worktrees')
+  const list = execFileSync(
+    'git',
+    ['-C', shell.repository, 'worktree', 'list', '--porcelain', '-z'],
+    {
+      encoding: 'utf8',
+    }
+  )
+  for (const entry of list.split('\0\0')) {
+    const [root, ...fields] = entry.split('\0')
+    if (!root?.startsWith('worktree ') || !fields.includes(`branch refs/heads/${branch}`)) continue
+    const checkout = root.slice('worktree '.length)
+    if (checkout.startsWith(storage + sep) && existsSync(checkout)) return checkout
+  }
+  return undefined
+}
+
+function worktreeHas(branch: string, file: string): boolean {
+  const checkout = managedWorktreeFor(branch)
+  return checkout !== undefined && existsSync(join(checkout, file))
 }
 
 for (const window of MAC_WINDOWS) {
@@ -246,7 +196,7 @@ for (const window of MAC_WINDOWS) {
       await input.press('Enter')
       await expect(dialog).toBeHidden()
       await answerGitButlerOffer(page)
-      await answerHarnessPicker(page)
+      await expectFirstProjectTerminal(page, true)
 
       const tree = page.getByRole('tree')
       await expect(tree.getByText(project())).toBeVisible()
@@ -255,7 +205,7 @@ for (const window of MAC_WINDOWS) {
       await expect(page.locator('body')).not.toContainText('runtime is not running yet')
     })
 
-    test('a session on a repository with no authorized folder above it offers to authorize one', async ({
+    test('a repository with no authorized parent uses a managed worktree without asking for a folder', async ({
       page,
     }) => {
       await openDev(page)
@@ -272,13 +222,9 @@ for (const window of MAC_WINDOWS) {
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
       await worktree.getByRole('button', { name: 'Create worktree' }).click()
 
-      // Not a dead end: the refusal says what is needed and offers it.
-      await expect(worktree).toContainText('Choose the folder ADEA keeps worktrees in')
-      await expect(worktree).not.toContainText('authorized parent root')
-      await expectInsideWindow(page, worktree, 8)
-      await worktree.getByRole('button', { name: 'Choose the folder…' }).click()
       await expect(worktree).toBeHidden()
       await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
+      await expect.poll(() => worktreeHas('feature/hello', 'README.md')).toBe(true)
     })
 
     test('the Browser pane keeps a usable address field beside Files', async ({ page }) => {
@@ -418,14 +364,18 @@ for (const window of MAC_WINDOWS) {
         .fill('touch sent-from-the-box')
       // The command input sends on Enter (Adea view; Shell view types straight into the terminal).
       await page.getByRole('textbox', { name: 'Command input' }).last().press('Enter')
-      await expect.poll(() => worktreeHas('sent-from-the-box'), { timeout: 20_000 }).toBe(true)
+      await expect
+        .poll(() => worktreeHas('feature/compose', 'sent-from-the-box'), { timeout: 20_000 })
+        .toBe(true)
 
       // The terminal belongs to Herdr Core, not to the page: after a reload the same shell is
       // still there, so a variable set before the reload is still set.
       await page.locator('.xterm-screen').click()
       await page.keyboard.type('export KEPT=still-here; touch before-reload')
       await page.keyboard.press('Enter')
-      await expect.poll(() => worktreeHas('before-reload'), { timeout: 20_000 }).toBe(true)
+      await expect
+        .poll(() => worktreeHas('feature/compose', 'before-reload'), { timeout: 20_000 })
+        .toBe(true)
       await page.reload()
       await expect(page.getByRole('button', { name: 'Add project' }).first()).toBeEnabled({
         timeout: 60_000,
@@ -435,7 +385,9 @@ for (const window of MAC_WINDOWS) {
       await page.locator('.xterm-screen').click()
       await page.keyboard.type('touch "$KEPT"')
       await page.keyboard.press('Enter')
-      await expect.poll(() => worktreeHas('still-here'), { timeout: 20_000 }).toBe(true)
+      await expect
+        .poll(() => worktreeHas('feature/compose', 'still-here'), { timeout: 20_000 })
+        .toBe(true)
     })
 
     test('a person starts a session on a new branch and the terminal runs their commands', async ({
@@ -463,7 +415,9 @@ for (const window of MAC_WINDOWS) {
       await page.locator('.xterm-screen').click()
       await page.keyboard.type('touch typed-in-the-terminal')
       await page.keyboard.press('Enter')
-      await expect.poll(() => worktreeHas('typed-in-the-terminal'), { timeout: 20_000 }).toBe(true)
+      await expect
+        .poll(() => worktreeHas('feature/hello', 'typed-in-the-terminal'), { timeout: 20_000 })
+        .toBe(true)
     })
   })
 }
@@ -479,7 +433,7 @@ for (const window of MAC_WINDOWS) {
     test.use({ viewport: { width: window.width, height: window.height } })
     onShell('off')
 
-    test('New session opens a terminal in the main checkout', async ({ page }) => {
+    test('adding the repository opens a terminal in the main checkout', async ({ page }) => {
       await openDev(page)
       await addProjectWithRepository(page)
       const row = page.getByRole('treeitem', { name: new RegExp(project()) }).first()
@@ -488,7 +442,7 @@ for (const window of MAC_WINDOWS) {
       await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(
         0
       )
-      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      await expect(page.getByRole('button', { name: `New session in ${project()}` })).toBeVisible()
 
       // Nothing asks for a worktree folder, and nothing says the checkout is missing.
       await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
@@ -513,12 +467,8 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await create.click()
-      await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
-      await page
-        .getByRole('treeitem', { name: new RegExp(project()) })
-        .first()
-        .hover()
+      // The first session already opened when the repository was added.
+      await expect(page.getByRole('tree').getByRole('treeitem', { level: 2 })).toHaveCount(1)
       await create.click()
       // One row per live session under the project row, and no "main" row.
       await expect(page.getByRole('tree').getByRole('treeitem', { level: 2 })).toHaveCount(2)
