@@ -5,7 +5,7 @@
     "": {
       "name": "adea",
       "devDependencies": {
-        "@adea-ai/app-framework": "0.65.0",
+        "@adea-ai/app-framework": "0.65.4",
         "@adea-ai/ui": "0.162.22",
         "@babel/core": "^8.1.0",
         "@babel/parser": "^8.1.0",
@@ -31,24 +31,24 @@
     },
     "apps/desktop": {
       "name": "@adea-ai/desktop",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
-        "@adea-ai/app-framework": "0.65.0",
+        "@adea-ai/app-framework": "0.65.4",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.18.2",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/voice": "0.7.2",
+        "@adea-ai/voice": "0.7.3",
         "skills": "1.9.0",
       },
       "devDependencies": {
-        "@adea-ai/app-framework-release-tools": "0.11.3",
+        "@adea-ai/app-framework-release-tools": "0.11.4",
       },
     },
     "apps/mobile": {
       "name": "@adea-ai/mobile",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@capacitor/android": "8.6.2",
         "@capacitor/core": "8.6.2",
@@ -61,11 +61,11 @@
     },
     "apps/web": {
       "name": "@adea-ai/web",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
-        "@adea-ai/app-framework": "0.65.0",
+        "@adea-ai/app-framework": "0.65.4",
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/auth": "workspace:*",
@@ -79,7 +79,7 @@
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
         "@adea-ai/ui": "0.162.22",
-        "@adea-ai/voice": "0.7.2",
+        "@adea-ai/voice": "0.7.3",
         "@adea-ai/workspace-nav": "workspace:*",
         "@adea-ai/workspace-ui": "workspace:*",
         "@lucide/solid": "1.77.0",
@@ -108,7 +108,7 @@
     },
     "packages/api-client": {
       "name": "@adea-ai/api-client",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/runtime-gateway-protocol": "1.18.2",
         "@adea-ai/types": "workspace:*",
@@ -119,7 +119,7 @@
     },
     "packages/app-core": {
       "name": "@adea-ai/app-core",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -127,7 +127,7 @@
     },
     "packages/audio": {
       "name": "@adea-ai/audio",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/ui": "0.162.22",
         "@lucide/solid": "1.77.0",
@@ -141,7 +141,7 @@
     },
     "packages/auth": {
       "name": "@adea-ai/auth",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "better-auth": "1.7.27",
@@ -154,11 +154,11 @@
     },
     "packages/config": {
       "name": "@adea-ai/config",
-      "version": "0.143.1",
+      "version": "0.144.0",
     },
     "packages/data": {
       "name": "@adea-ai/data",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -174,7 +174,7 @@
     },
     "packages/db": {
       "name": "@adea-ai/db",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -188,7 +188,7 @@
     },
     "packages/dev-view": {
       "name": "@adea-ai/dev-view",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -229,11 +229,11 @@
     },
     "packages/spatial": {
       "name": "@adea-ai/spatial",
-      "version": "0.143.1",
+      "version": "0.144.0",
     },
     "packages/state": {
       "name": "@adea-ai/state",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "solid-js": "2.0.3",
@@ -241,7 +241,7 @@
     },
     "packages/types": {
       "name": "@adea-ai/types",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@noble/curves": "2.4.0",
         "@noble/hashes": "2.4.0",
@@ -249,7 +249,7 @@
     },
     "packages/ui": {
       "name": "@adea-ai/app-ui",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/ui": "0.162.22",
         "@lucide/solid": "1.77.0",
@@ -257,14 +257,14 @@
         "solid-js": "2.0.3",
       },
       "devDependencies": {
-        "@adea-ai/app-framework": "0.65.0",
+        "@adea-ai/app-framework": "0.65.4",
         "@solidjs/vite-plugin": "3.0.1",
         "vite": "^8.3.7",
       },
     },
     "packages/workspace-nav": {
       "name": "@adea-ai/workspace-nav",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -280,11 +280,11 @@
     },
     "packages/workspace-ui": {
       "name": "@adea-ai/workspace-ui",
-      "version": "0.143.1",
+      "version": "0.144.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
-        "@adea-ai/app-framework": "0.65.0",
+        "@adea-ai/app-framework": "0.65.4",
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/data": "workspace:*",
@@ -334,9 +334,9 @@
 
     "@adea-ai/app-core": ["@adea-ai/app-core@workspace:packages/app-core"],
 
-    "@adea-ai/app-framework": ["@adea-ai/app-framework@0.65.0", "", { "dependencies": { "@adea-ai/voice": "0.7.2", "tar": "^7.5.22" }, "peerDependencies": { "@adea-ai/ui": "^0.161.0 || ^0.162.1", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-ykg8hWmHiz4zSJasC/8RVLXqeLfUjVPh9LsP83scF7LsgFol03SniK8DI5H9tGDYVuB5UfONGvbOQONvs1z6nA=="],
+    "@adea-ai/app-framework": ["@adea-ai/app-framework@0.65.4", "", { "dependencies": { "@adea-ai/voice": "0.7.3", "tar": "^7.5.22" }, "peerDependencies": { "@adea-ai/ui": "^0.161.0 || ^0.162.1", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-yLZ9vXIOQvH/4PW2XGK7/gsgSvlKVLQAQKkGkVbP1/f2HWZDc75omU+n1fN8fMuBwzmoIscuErLLzmctK7vqUw=="],
 
-    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.11.3", "", { "dependencies": { "@aws-sdk/client-s3": "3.1178.0", "effect": "4.1.5", "tar": "^7.5.22" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-SihFot9QVjnPIUvav3/w8TwhJzVm6ope1SUMhY1rLdHere7xo9U4gP5FHR/NWdS4x5zgGRb71wOzpIgz/IXV9w=="],
+    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.11.4", "", { "dependencies": { "@aws-sdk/client-s3": "3.1178.0", "effect": "4.1.5", "tar": "^7.5.22" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-MYriOQQ4Xqn+HIKNOt8xm0/eWFcXptr35/Toc8EkavkdDTZPHNVLDCXfzZOw2/faMWuCNJPdrNVkPN/1ubN9iA=="],
 
     "@adea-ai/app-ui": ["@adea-ai/app-ui@workspace:packages/ui"],
 
@@ -374,7 +374,7 @@
 
     "@adea-ai/ui": ["@adea-ai/ui@0.162.22", "", { "dependencies": { "@adea-ai/themes": "^0.13.1", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.77.0", "@ui-sdk/core": "0.1.0-beta.13", "@ui-sdk/solid": "0.1.0-beta.13", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.3", "@babel/parser": "^8.1.3", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.3", "chart.js": "^4.6.1", "embla-carousel": "^8.6.0", "solid-js": "^2.0.3", "vite": "^8.3.8" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "embla-carousel", "vite"] }, "sha512-UzRQVTSDEsXL6mMTi/GhhLPu0cyYz+WXkujrs8WYFQmelGH8z+xUX3RcRE7pbCEB6mQTcRGBCp/23gTJ8i4Xjg=="],
 
-    "@adea-ai/voice": ["@adea-ai/voice@0.7.2", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-omoSYcf8XU9xUVuDT+S9KN/5HFPPH/iZrwQ9WiDVTMCbbz8pBmv03PDRYM+u6E31Hq4OTYkyp7LVlfo0fssWLw=="],
+    "@adea-ai/voice": ["@adea-ai/voice@0.7.3", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-talhSosC9xX4FLrkUefe4HWJdO28U4U9+2q6UgoY8o3+ga/VJU5eDQYjoRlmEoHWH+IfLsD1xoXQuMT60JWoyQ=="],
 
     "@adea-ai/web": ["@adea-ai/web@workspace:apps/web"],
 
