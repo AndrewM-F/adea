@@ -34,9 +34,9 @@ import {
   fsyncSync,
   type Stats,
 } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
-import { evaluateDenyPolicy } from './deny-policy'
+import { evaluateDenyPolicy, MANAGED_SEARCH_EXCLUSIONS } from './deny-policy'
 import { FIND_RESULT_CAP, createPathIndex, ripgrepPathLister } from './path-find'
 import { runGit } from '../worktrees/git-run'
 
@@ -68,7 +68,7 @@ import {
 } from '../../external-editors'
 import { externalTerminalBundle, installedExternalTerminals } from '../../external-terminals'
 import type { ChannelAuthority } from '../channel/authority'
-import type { FileIdentityValue } from '../worktrees/identity'
+import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 
 /** The narrow worktree-service seam the composition root populates from
  *  `service.getWorktree(scope, id)`; the provider consumes canonical roots —
@@ -78,6 +78,16 @@ type WorktreeRootContext = Readonly<{
   rootIdentity: FileIdentityValue
   generation: number
   lifecycle: string
+  /** Canonical authority ancestor proven by the scoped worktree service.
+   *  Not supplied by grants or client requests. */
+  managedSourceAuthorityRoot?: string
+}>
+
+type GuardedWorktreeRoot = Readonly<{
+  canonicalRoot: string
+  rootIdentity: FileIdentityValue
+  managedSource: boolean
+  guardPath(target: string): void
 }>
 
 export type FilesRegistrarInput = {
@@ -219,47 +229,12 @@ function safeSegments(relativePath: string): string[] {
   return segments
 }
 
-/** The default-deny policy with this register's protected roots bound in. */
-function denyPolicy(path: string): ReturnType<typeof evaluateDenyPolicy> {
-  return evaluateDenyPolicy(path, { protectedRoots: denyProtectedRoots })
-}
-
-let denyProtectedRoots: readonly string[] = []
-
 function containsPath(parentPath: string, childPath: string): boolean {
   const rel = relative(parentPath, childPath)
-  return rel === '' || (rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'))
-}
-
-/** Re-prove containment immediately before a system call: realpath the
- *  deepest existing ancestor of the target and require it to stay inside the
- *  canonical root. Catches symlink swaps that happened after listing. */
-function proveContainment(canonicalRoot: string, target: string): void {
-  // Sensitivity first (#622): a denied NAME must refuse even when the file does
-  // not exist yet (a create), and a denied LOCATION must refuse once resolved —
-  // which is why both the target and its deepest existing ancestor are checked.
-  const targetVerdict = denyPolicy(target)
-  if (targetVerdict.denied)
-    throw devError('path_denied', `${targetVerdict.reason} (${targetVerdict.rule})`)
-  let probe = target
-  for (;;) {
-    let resolved: string
-    try {
-      resolved = realpathSync(probe)
-    } catch {
-      const parent = dirname(probe)
-      if (parent === probe)
-        throw devError('path_escape', 'target escaped the worktree canonical root')
-      probe = parent
-      continue
-    }
-    if (!containsPath(canonicalRoot, resolved))
-      throw devError('path_escape', 'resolved path escapes the worktree canonical root')
-    const resolvedVerdict = denyPolicy(resolved)
-    if (resolvedVerdict.denied)
-      throw devError('path_denied', `${resolvedVerdict.reason} (${resolvedVerdict.rule})`)
-    return
-  }
+  return (
+    rel === '' ||
+    (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'))
+  )
 }
 
 /** Extract and re-prove the WorkspacePath body field: its worktreeId must
@@ -592,6 +567,7 @@ async function runRipgrep(input: {
   worktreeId: string
   query: string
   globs: readonly string[]
+  managedSource: boolean
   matchCap: number
   observedAt: string
 }): Promise<SearchMatch[]> {
@@ -599,6 +575,7 @@ async function runRipgrep(input: {
     '--json',
     '--no-config',
     ...(input.globs.length > 0 ? input.globs.flatMap((glob) => ['-g', glob]) : []),
+    ...(input.managedSource ? MANAGED_SEARCH_EXCLUSIONS.flatMap((glob) => ['--iglob', glob]) : []),
     '-e',
     input.query,
     '.',
@@ -823,13 +800,65 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
   // Canonicalize: the policy compares against RESOLVED paths, so an unresolved
   // root (macOS /tmp -> /private/tmp) would never match and the guard would
   // silently not apply.
-  denyProtectedRoots = (input.protectedRoots ?? []).map((root) => {
+  const denyProtectedRoots = (input.protectedRoots ?? []).map((root) => {
     try {
       return realpathSync(root)
     } catch {
       return root
     }
   })
+  /** Re-prove containment immediately before a system call: realpath the
+   *  deepest existing ancestor of the target and require it to stay inside the
+   *  canonical root. Catches symlink swaps that happened after listing. */
+  function proveContainment(
+    canonicalRoot: string,
+    target: string,
+    managedSourceAuthorityRoot?: string
+  ): void {
+    if (!containsPath(canonicalRoot, target))
+      throw devError('path_escape', 'requested path escapes the worktree canonical root')
+    const protectedRoots =
+      managedSourceAuthorityRoot === undefined
+        ? denyProtectedRoots
+        : denyProtectedRoots.filter((root) => root !== managedSourceAuthorityRoot)
+    const checkPolicy = (path: string) => {
+      if (managedSourceAuthorityRoot !== undefined) {
+        const segments = relative(canonicalRoot, path).split(sep)
+        if (segments.some((segment) => ['.git', '.adea-prepared'].includes(segment.toLowerCase())))
+          throw devError('path_denied', 'worktree administration is private')
+        const stat = lstatSync(path, { throwIfNoEntry: false })
+        if (stat?.isFile() && stat.nlink > 1)
+          throw devError(
+            'path_denied',
+            'linked file is not proven to belong to the managed worktree'
+          )
+      }
+      const verdict = evaluateDenyPolicy(path, { protectedRoots })
+      if (verdict.denied) throw devError('path_denied', `${verdict.reason} (${verdict.rule})`)
+    }
+    // Sensitivity first (#622): a denied NAME must refuse even when the file does
+    // not exist yet (a create), and a denied LOCATION must refuse once resolved —
+    // which is why both the target and its deepest existing ancestor are checked.
+    checkPolicy(target)
+    let probe = target
+    for (;;) {
+      let resolved: string
+      try {
+        resolved = realpathSync(probe)
+      } catch {
+        const parent = dirname(probe)
+        if (parent === probe)
+          throw devError('path_escape', 'target escaped the worktree canonical root')
+        probe = parent
+        continue
+      }
+      if (!containsPath(canonicalRoot, resolved))
+        throw devError('path_escape', 'resolved path escapes the worktree canonical root')
+      checkPolicy(resolved)
+      return
+    }
+  }
+
   const now = input.now ?? Date.now
   const plans = new Map<string, FilePlanEntry>()
   const pendingReads = new Map<string, PendingReadRecord>()
@@ -847,11 +876,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
   /** Gate re-check shared by every operation: scope, resource binding, live
    *  generation, ready lifecycle, and the canonical root snapshot. */
-  function requireLiveWorktree(command: DevCommand): {
-    worktreeId: string
-    canonicalRoot: string
-    rootIdentity: FileIdentityValue
-  } {
+  function requireLiveWorktree(command: DevCommand): GuardedWorktreeRoot & { worktreeId: string } {
     const body = command.body as { worktreeId?: unknown }
     const worktreeId = typeof body.worktreeId === 'string' ? body.worktreeId : ''
     const resource = command.resource
@@ -861,29 +886,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       throw devError('identity_mismatch', 'resource kind must be workspace_root')
     if (resource.id !== worktreeId)
       throw devError('identity_mismatch', 'resource id does not match the request body')
-    if (
-      command.scope.accountId !== input.scope.accountId ||
-      command.scope.workspaceId !== input.scope.workspaceId ||
-      command.scope.runtimeNodeId !== input.scope.runtimeNodeId
-    )
-      throw devError('unauthorized', 'files scope is not authorized on this runtime node')
-    const record = input.resolveWorktree(worktreeId)
-    if (!record)
-      throw devError('not_found', 'no worktree context exists for this operation on this node')
-    if (resource.generation !== record.generation)
-      throw devError('stale_generation', 'resource generation does not match the worktree record')
-    if (record.lifecycle !== 'ready')
-      throw devError('invalid_state', 'files operations require a ready worktree')
-    // Canonical root re-proof: the service root must itself be a real
-    // directory (no symlinked spelling) on every operation.
-    const stats = lstatSync(record.canonicalRoot, { throwIfNoEntry: false })
-    if (!stats || stats.isSymbolicLink() || !stats.isDirectory())
-      throw devError('unauthorized_root', 'worktree canonical root is not a real directory')
-    return {
-      worktreeId,
-      canonicalRoot: realpathSync(record.canonicalRoot),
-      rootIdentity: record.rootIdentity,
-    }
+    return { worktreeId, ...requireWorktreeContextAt(command, worktreeId, resource.generation) }
   }
 
   /** Re-proves the gate at stream-attach time: the worktree the grant was
@@ -899,11 +902,13 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         'the worktree moved to a new generation after the grant was minted'
       )
     // Compare real paths: the mint stored the canonical (realpath) spelling.
-    if (realpathSync(live.canonicalRoot) !== record.canonicalRoot)
+    const context = guardedWorktree(live)
+    if (context.canonicalRoot !== record.canonicalRoot)
       throw devError(
         'unauthorized_root',
         'the worktree canonical root changed after the grant was minted'
       )
+    context.guardPath(record.absolute)
   }
 
   /** Plan halves resolve their worktree by the plan's binding, not the body:
@@ -913,7 +918,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     command: DevCommand,
     worktreeId: string,
     generation: number
-  ): { canonicalRoot: string; rootIdentity: FileIdentityValue } {
+  ): GuardedWorktreeRoot {
     if (
       command.scope.accountId !== input.scope.accountId ||
       command.scope.workspaceId !== input.scope.workspaceId ||
@@ -930,19 +935,42 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     const stats = lstatSync(record.canonicalRoot, { throwIfNoEntry: false })
     if (!stats || stats.isSymbolicLink() || !stats.isDirectory())
       throw devError('unauthorized_root', 'worktree canonical root is not a real directory')
+    return guardedWorktree(record)
+  }
+
+  function guardedWorktree(record: WorktreeRootContext): GuardedWorktreeRoot {
+    const canonicalRoot = realpathSync(record.canonicalRoot)
+    const ancestor = record.managedSourceAuthorityRoot
+    const managedSource =
+      ancestor !== undefined &&
+      denyProtectedRoots.includes(ancestor) &&
+      canonicalRoot !== ancestor &&
+      containsPath(ancestor, canonicalRoot)
     return {
-      canonicalRoot: realpathSync(record.canonicalRoot),
+      canonicalRoot,
       rootIdentity: record.rootIdentity,
+      managedSource,
+      guardPath: (target) => {
+        if (managedSource) {
+          const current = directoryIdentity(record.canonicalRoot)
+          if (
+            current.path !== canonicalRoot ||
+            !sameIdentity(current.identity, record.rootIdentity)
+          )
+            throw devError(
+              'unauthorized_root',
+              'managed worktree root is no longer the registered checkout'
+            )
+        }
+        proveContainment(canonicalRoot, target, managedSource ? ancestor : undefined)
+      },
     }
   }
 
   /** requireLiveWorktree plus the live generation, for plan halves. */
-  function requireLiveWorktreeExtended(command: DevCommand): {
-    worktreeId: string
-    canonicalRoot: string
-    rootIdentity: FileIdentityValue
-    generation: number
-  } {
+  function requireLiveWorktreeExtended(
+    command: DevCommand
+  ): GuardedWorktreeRoot & { worktreeId: string; generation: number } {
     const base = requireLiveWorktree(command)
     const record = input.resolveWorktree(base.worktreeId)
     if (!record) throw devError('not_found', 'no worktree context exists for this operation')
@@ -955,10 +983,12 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
   function enumerateTree(
     canonicalRoot: string,
     relativePath: string,
+    guardPath: GuardedWorktreeRoot['guardPath'],
     options: { maxItems?: number } = {}
   ): { items: PlannedTreeItem[]; totalBytes: bigint } {
     const maxItems = options.maxItems ?? TREE_ITEM_MAX
     const rootAbsolute = resolveTargetPath(canonicalRoot, relativePath)
+    guardPath(rootAbsolute)
     const rootStats = bigintLstat(rootAbsolute)
     if (!rootStats) throw devError('not_found', 'path does not exist inside the worktree')
     if (rootStats.isSymbolicLink())
@@ -989,6 +1019,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
             'symlink_rejected',
             `refusing to descend through symlink ${relativeChild}/${entry}`
           )
+        guardPath(childAbsolute)
         const childRelative = `${relativeChild}/${entry}`
         if (childStats.isDirectory()) {
           items.push(plannedItemOf(childRelative, childStats))
@@ -1036,9 +1067,13 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
   /** Re-proves every planned tree row against the live tree: same path set,
    *  same order, same mtime/size facts. Any drift refuses the commit. */
-  function reprovePlannedTree(canonicalRoot: string, entry: FilePlanEntry): void {
+  function reprovePlannedTree(
+    canonicalRoot: string,
+    entry: FilePlanEntry,
+    guardPath: GuardedWorktreeRoot['guardPath']
+  ): void {
     const items = entry.items ?? []
-    const fresh = enumerateTree(canonicalRoot, entry.rootRelative as string)
+    const fresh = enumerateTree(canonicalRoot, entry.rootRelative as string, guardPath)
     if (
       fresh.items.length !== items.length ||
       fresh.items.some((item, index) => {
@@ -1071,19 +1106,20 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
   > = {
     'dev.files.stat': (command) => {
       const body = devOperationDecoders['dev.files.stat'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       return toFileEntry(worktreeId, rootIdentity, relativePath, absolute, nowIso(now))
     },
 
     'dev.files.list': async (command) => {
       const body = devOperationDecoders['dev.files.list'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath, managedSource } =
+        requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       const stats = lstatSync(absolute, { throwIfNoEntry: false })
       if (!stats) throw devError('not_found', 'directory does not exist inside the worktree')
       if (stats.isSymbolicLink())
@@ -1119,6 +1155,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
           // './README.md' fails the runtime's own normalized-path rule when the editor reads it).
           const childRelative =
             relativePath.length === 0 || relativePath === '.' ? name : `${relativePath}/${name}`
+          if (managedSource) guardPath(join(absolute, name))
           items.push(
             toFileEntry(worktreeId, rootIdentity, childRelative, join(absolute, name), observedAt)
           )
@@ -1137,10 +1174,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.read': (command) => {
       const body = devOperationDecoders['dev.files.read'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       const stats = lstatSync(absolute, { throwIfNoEntry: false })
       if (!stats) throw devError('not_found', 'file does not exist inside the worktree')
       if (stats.isSymbolicLink())
@@ -1169,10 +1206,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.write': (command) => {
       const body = devOperationDecoders['dev.files.write'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       requireRegularFileTarget(absolute, true)
       // CAS first: a mismatch throws file_changed and performs no write.
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
@@ -1214,10 +1251,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const body = devOperationDecoders['dev.files.readStream'].request(command.body)
       if (body.direction !== 'read')
         throw devError('identity_mismatch', 'readStream requests the read direction')
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       const stats = lstatSync(absolute, { throwIfNoEntry: false })
       if (!stats) throw devError('not_found', 'file does not exist inside the worktree')
       if (stats.isSymbolicLink())
@@ -1275,10 +1312,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
           'invalid_state',
           'bulk stream writes are byte-exact; explicit eol policies apply on the control path'
         )
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       requireRegularFileTarget(absolute, true)
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
       const declaredByteLength = BigInt(String(body.byteLength))
@@ -1317,10 +1354,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.create': (command) => {
       const body = devOperationDecoders['dev.files.create'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       if (body.kind === 'directory') {
         try {
           mkdirSync(absolute, { recursive: false, mode: 0o755 })
@@ -1339,14 +1376,14 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.rename': (command) => {
       const body = devOperationDecoders['dev.files.rename'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const fromRelative = workspaceRelativePath(worktreeId, body.from, rootIdentity)
       const fromAbsolute = resolveTargetPath(canonicalRoot, fromRelative)
-      proveContainment(canonicalRoot, fromAbsolute)
+      guardPath(fromAbsolute)
       assertExpectedIdentity(fromAbsolute, body.expectedIdentity as FileIdentity)
       const toRelative = workspaceRelativePath(worktreeId, body.to, rootIdentity)
       const toAbsolute = resolveTargetPath(canonicalRoot, toRelative)
-      proveContainment(canonicalRoot, toAbsolute)
+      guardPath(toAbsolute)
       if (lstatSync(toAbsolute, { throwIfNoEntry: false }))
         throw devError('path_collision', `destination already exists: ${toRelative}`)
       // link + unlink gives failIfExists semantics atomically (rename would
@@ -1377,11 +1414,11 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     // rename over the destination.
     'dev.files.renameOverwritePlan': (command) => {
       const body = devOperationDecoders['dev.files.renameOverwritePlan'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity, ...gate } =
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath, ...gate } =
         requireLiveWorktreeExtended(command)
       const fromRelative = workspaceRelativePath(worktreeId, body.from, rootIdentity)
       const fromAbsolute = resolveTargetPath(canonicalRoot, fromRelative)
-      proveContainment(canonicalRoot, fromAbsolute)
+      guardPath(fromAbsolute)
       if (!bigintLstat(fromAbsolute))
         throw devError('not_found', 'rename source does not exist inside the worktree')
       assertExpectedIdentity(fromAbsolute, body.expectedFromIdentity as FileIdentity)
@@ -1389,7 +1426,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       if (fromRelative === toRelative)
         throw devError('invalid_state', 'rename source and destination are identical')
       const toAbsolute = resolveTargetPath(canonicalRoot, toRelative)
-      proveContainment(canonicalRoot, toAbsolute)
+      guardPath(toAbsolute)
       const toStats = lstatSync(toAbsolute, { throwIfNoEntry: false })
       if (!toStats)
         throw devError(
@@ -1469,7 +1506,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       )
         throw devError('plan_stale', 'the plan is not an overwrite rename')
       const generation = command.resource?.generation ?? entry.generation
-      const { canonicalRoot, rootIdentity } = requireWorktreeContextAt(
+      const { canonicalRoot, rootIdentity, guardPath } = requireWorktreeContextAt(
         command,
         entry.worktreeId,
         generation
@@ -1480,8 +1517,8 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('unauthorized_root', 'the plan is bound to another canonical root')
       const fromAbsolute = resolveTargetPath(canonicalRoot, entry.fromRelative)
       const toAbsolute = resolveTargetPath(canonicalRoot, entry.toRelative)
-      proveContainment(canonicalRoot, fromAbsolute)
-      proveContainment(canonicalRoot, toAbsolute)
+      guardPath(fromAbsolute)
+      guardPath(toAbsolute)
       // Both pins re-proven immediately before the atomic rename.
       assertExpectedIdentity(fromAbsolute, entry.expectedFromIdentity)
       assertExpectedIdentity(toAbsolute, entry.expectedToIdentity)
@@ -1493,10 +1530,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.delete': (command) => {
       const body = devOperationDecoders['dev.files.delete'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       const stats = bigintLstat(absolute)
       if (!stats) throw devError('not_found', 'path does not exist inside the worktree')
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
@@ -1520,14 +1557,14 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     // re-proves the whole tree before deleting anything.
     'dev.files.deleteTreePlan': (command) => {
       const body = devOperationDecoders['dev.files.deleteTreePlan'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity, ...gate } =
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath, ...gate } =
         requireLiveWorktreeExtended(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       if (relativePath.length === 0 || relativePath === '.')
         throw devError('invalid_state', 'the worktree root itself is not a delete target')
       if (typeof body.confirmationId !== 'string' || body.confirmationId.length < 6)
         throw devError('invalid_state', 'recursive delete requires an explicit confirmation id')
-      const { items } = enumerateTree(canonicalRoot, relativePath)
+      const { items } = enumerateTree(canonicalRoot, relativePath, guardPath)
       const digest = sha256Text(
         JSON.stringify({ kind: 'delete_tree', worktreeId, generation: gate.generation, items })
       )
@@ -1575,7 +1612,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       if (entry.rootRelative === undefined || entry.items === undefined)
         throw devError('plan_stale', 'the plan is not a recursive delete')
       const generation = command.resource?.generation ?? entry.generation
-      const { canonicalRoot, rootIdentity } = requireWorktreeContextAt(
+      const { canonicalRoot, rootIdentity, guardPath } = requireWorktreeContextAt(
         command,
         entry.worktreeId,
         generation
@@ -1584,12 +1621,12 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('stale_generation', 'the plan is bound to another worktree generation')
       if (entry.canonicalRoot !== canonicalRoot)
         throw devError('unauthorized_root', 'the plan is bound to another canonical root')
-      reprovePlannedTree(canonicalRoot, entry)
+      reprovePlannedTree(canonicalRoot, entry, guardPath)
       // Pre-order enumeration reversed: children always delete before their
       // parent directories.
       for (const item of entry.items.toReversed()) {
         const absolute = join(canonicalRoot, item.relativePath)
-        proveContainment(canonicalRoot, absolute)
+        guardPath(absolute)
         if (item.kind === 'directory') rmdirSync(absolute)
         else unlinkSync(absolute)
       }
@@ -1611,10 +1648,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.copy': (command) => {
       const body = devOperationDecoders['dev.files.copy'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const fromRelative = workspaceRelativePath(worktreeId, body.from, rootIdentity)
       const fromAbsolute = resolveTargetPath(canonicalRoot, fromRelative)
-      proveContainment(canonicalRoot, fromAbsolute)
+      guardPath(fromAbsolute)
       const sourceStats = lstatSync(fromAbsolute, { throwIfNoEntry: false })
       if (!sourceStats) throw devError('not_found', 'source does not exist inside the worktree')
       if (sourceStats.isSymbolicLink())
@@ -1626,7 +1663,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('limit_exceeded', 'source exceeds the copy budget')
       const toRelative = workspaceRelativePath(worktreeId, body.to, rootIdentity)
       const toAbsolute = resolveTargetPath(canonicalRoot, toRelative)
-      proveContainment(canonicalRoot, toAbsolute)
+      guardPath(toAbsolute)
       if (lstatSync(toAbsolute, { throwIfNoEntry: false }))
         throw devError('path_collision', 'destination exists and failIfExists is true')
       atomicCreateNew(toAbsolute, readFileSync(fromAbsolute), sourceStats.mode & 0o777)
@@ -1639,11 +1676,11 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     // source tree and the free destination before copying anything.
     'dev.files.copyTreePlan': (command) => {
       const body = devOperationDecoders['dev.files.copyTreePlan'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity, ...gate } =
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath, ...gate } =
         requireLiveWorktreeExtended(command)
       const fromRelative = workspaceRelativePath(worktreeId, body.from, rootIdentity)
       const fromAbsolute = resolveTargetPath(canonicalRoot, fromRelative)
-      proveContainment(canonicalRoot, fromAbsolute)
+      guardPath(fromAbsolute)
       if (!bigintLstat(fromAbsolute))
         throw devError('not_found', 'source does not exist inside the worktree')
       assertExpectedIdentity(fromAbsolute, body.expectedIdentity as FileIdentity)
@@ -1651,12 +1688,12 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       if (fromRelative === toRelative)
         throw devError('invalid_state', 'copy source and destination are identical')
       const toAbsolute = resolveTargetPath(canonicalRoot, toRelative)
-      proveContainment(canonicalRoot, toAbsolute)
+      guardPath(toAbsolute)
       if (lstatSync(toAbsolute, { throwIfNoEntry: false }))
         throw devError('path_collision', `destination already exists: ${toRelative}`)
       if (containsPath(fromAbsolute, toAbsolute))
         throw devError('invalid_state', 'destination sits inside the source directory')
-      const { items, totalBytes } = enumerateTree(canonicalRoot, fromRelative)
+      const { items, totalBytes } = enumerateTree(canonicalRoot, fromRelative, guardPath)
       if (totalBytes > BigInt(TREE_COPY_TOTAL_MAX))
         throw devError(
           'limit_exceeded',
@@ -1730,7 +1767,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       )
         throw devError('plan_stale', 'the plan is not a recursive copy')
       const generation = command.resource?.generation ?? entry.generation
-      const { canonicalRoot, rootIdentity } = requireWorktreeContextAt(
+      const { canonicalRoot, rootIdentity, guardPath } = requireWorktreeContextAt(
         command,
         entry.worktreeId,
         generation
@@ -1741,7 +1778,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('unauthorized_root', 'the plan is bound to another canonical root')
       // The source tree must be exactly what the plan enumerated and the
       // destination must still be free before anything is written.
-      reprovePlannedTree(canonicalRoot, entry)
+      reprovePlannedTree(canonicalRoot, entry, guardPath)
       const destinationRoot = join(canonicalRoot, entry.destinationRelative)
       if (lstatSync(destinationRoot, { throwIfNoEntry: false }))
         throw devError('path_collision', `destination already exists: ${entry.destinationRelative}`)
@@ -1749,7 +1786,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       for (const item of entry.items) {
         const destinationRelative = `${entry.destinationRelative}${item.relativePath.slice(sourcePrefixLength)}`
         const destinationAbsolute = join(canonicalRoot, destinationRelative)
-        proveContainment(canonicalRoot, destinationAbsolute)
+        guardPath(destinationAbsolute)
         if (item.kind === 'directory') {
           try {
             mkdirSync(destinationAbsolute, { recursive: false, mode: 0o755 })
@@ -1784,10 +1821,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.openExternal': async (command) => {
       const body = devOperationDecoders['dev.files.openExternal'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      proveContainment(canonicalRoot, absolute)
+      guardPath(absolute)
       assertSameObject(absolute, body.expectedIdentity as FileIdentity)
       const applicationId = typeof body.applicationId === 'string' ? body.applicationId : undefined
       const installed = (
@@ -1827,7 +1864,8 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.find': async (command) => {
       const body = devOperationDecoders['dev.files.find'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
+      guardPath(canonicalRoot)
       const rgPath = input.rgPath?.() ?? 'rg'
       if (!(await probeRipgrep(rgPath)))
         throw devError(
@@ -1847,11 +1885,14 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         rootIdentity: FileIdentityValue
         relativePath: string
       }> = {
-        items: paths.map((relativePath) => ({
-          worktreeId,
-          rootIdentity: { ...rootIdentity },
-          relativePath,
-        })),
+        items: paths.flatMap((relativePath) => {
+          try {
+            guardPath(resolveTargetPath(canonicalRoot, relativePath))
+            return [{ worktreeId, rootIdentity: { ...rootIdentity }, relativePath }]
+          } catch {
+            return []
+          }
+        }),
         observedAt: nowIso(now),
       }
       return page
@@ -1859,7 +1900,9 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
     'dev.files.search': async (command) => {
       const body = devOperationDecoders['dev.files.search'].request(command.body)
-      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity, guardPath, managedSource } =
+        requireLiveWorktree(command)
+      guardPath(canonicalRoot)
       const rgPath = input.rgPath?.() ?? 'rg'
       if (!(await probeRipgrep(rgPath)))
         throw devError(
@@ -1880,6 +1923,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         worktreeId,
         query: String(body.query),
         globs: (body.globs as readonly string[] | undefined) ?? [],
+        managedSource,
         matchCap,
         observedAt: nowIso(now),
       }).catch((error: unknown) => {
@@ -1893,6 +1937,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       for (const match of matches) {
         try {
           const absolute = resolveTargetPath(canonicalRoot, match.path.relativePath)
+          guardPath(absolute)
           const stats = bigintLstat(absolute)
           resolved.push({
             ...match,
@@ -1969,8 +2014,8 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     function pump(): void {
       if (finished) return
       try {
-        // Re-prove identity between credit windows: a file rewritten mid-read
-        // ends the stream instead of serving torn bytes.
+        // Re-prove scope and identity before each credit window.
+        requireAttachableWorktree(record, grant.resource.generation)
         assertExpectedIdentity(record.absolute, record.expectedIdentity)
         if (fd === undefined) fd = openSync(record.absolute, 'r')
         while (outstanding < STREAM_CREDIT_HIGH_WATER) {
@@ -2086,6 +2131,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         return
       }
       try {
+        requireAttachableWorktree(record, grant.resource.generation)
         if (fd === undefined) fd = openSync(temp, 'wx', 0o600)
         writeSync(fd, frame.bytes)
         digest.update(frame.bytes)
@@ -2115,6 +2161,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
             'file_changed',
             'received bytes do not match the declared sha256; the write was discarded'
           )
+        requireAttachableWorktree(record, grant.resource.generation)
         assertExpectedIdentity(record.absolute, record.expectedIdentity)
         const existing = bigintLstat(record.absolute)
         const mode = existing ? Number(existing.mode & 0o777n) || 0o644 : 0o644

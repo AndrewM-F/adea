@@ -30,9 +30,12 @@ import type { RootBookmarkAuthority } from '../roots'
 import { createRepoRegistryStore, type RepoRegistryRecord } from '../repos/registry-store'
 import {
   ensureManagedWorktreeBase,
+  managedClonePath,
   MANAGED_WORKTREES_DIR,
   nonInteractiveTransportEnv,
   proveManagedBareRepo,
+  proveManagedWorktreeRoot,
+  provenManagedReposRoot,
 } from '../repos/managed'
 import { WorktreeError, type WorktreeErrorCode } from './errors'
 import { runGit, runGitChecked, gitRevParse } from './git-run'
@@ -939,6 +942,45 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       assertBaseDirAuthorized(scope, baseDir)
     }
     return baseDir
+  }
+
+  /** A scoped proof for the Files runtime; no client path is accepted. */
+  function managedSourceAuthorityRoot(scope: DevScope, worktreeId: string): string | undefined {
+    const tree = findWorktree(scope, worktreeId)
+    if (
+      tree.kind !== 'managed' ||
+      tree.provenance !== 'adea' ||
+      tree.archived ||
+      tree.lifecycle !== 'ready'
+    )
+      return undefined
+    try {
+      const repo = findRepo(scope, tree.repoId)
+      const currentRepo = directoryIdentity(repo.canonicalRoot)
+      if (
+        currentRepo.path !== repo.canonicalRoot ||
+        !sameIdentity(currentRepo.identity, repo.rootIdentity)
+      )
+        return undefined
+      if (repo.layout === 'bare_managed') {
+        if (currentRepo.path !== managedClonePath(provenManagedReposRoot(dataDir), repo.id))
+          return undefined
+      } else {
+        assertBaseDirAuthorized(scope, currentRepo.path)
+      }
+      proveManagedWorktreeRoot({
+        dataDir,
+        repoId: repo.id,
+        name: tree.name,
+        canonicalRoot: tree.canonicalRoot,
+        rootIdentity: tree.rootIdentity,
+      })
+      return realpathSync(join(dataDir, 'dev-runtime'))
+    } catch {
+      // Projects in separately authorized user folders use the ordinary policy.
+      // A failed proof never relaxes the app-data protection.
+      return undefined
+    }
   }
 
   /** The app-owned worktree base of a repository, when it exists already (never created here). */
@@ -2352,6 +2394,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     renameWorktree,
     diffSummary,
     getWorktree: (scope: DevScope, worktreeId: string) => findWorktree(scope, worktreeId),
+    managedSourceAuthorityRoot,
     archiveWorktree,
     unarchiveWorktree,
     releaseProject,

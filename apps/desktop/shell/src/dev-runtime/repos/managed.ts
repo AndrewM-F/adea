@@ -108,6 +108,37 @@ export function ensureManagedWorktreeBase(dataDir: string, repoId: string): stri
   return managedDir(dataDir, join(MANAGED_WORKTREES_DIR, repoId), true)
 }
 
+/** Prove the directory of a registered source checkout without creating or
+ *  touching any other app data. The caller must supply a live, scope-checked
+ *  managed worktree record, never a caller-provided path or name. */
+export function proveManagedWorktreeRoot(input: {
+  dataDir: string
+  repoId: string
+  name: string
+  canonicalRoot: string
+  rootIdentity: FileIdentityValue
+}): string {
+  requireRepoId(input.repoId)
+  const { canonicalRoot, name, rootIdentity } = input
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name) || !rootIdentity.device || !rootIdentity.inode)
+    throw new WorktreeError('identity_mismatch', 'managed worktree has no provable identity')
+  const base = managedDir(input.dataDir, join(MANAGED_WORKTREES_DIR, input.repoId), false)
+  if (canonicalRoot !== join(base, name))
+    throw new WorktreeError('unauthorized_root', 'worktree does not belong to this managed base')
+  const stat = lstatSync(canonicalRoot, { throwIfNoEntry: false })
+  if (
+    !stat?.isDirectory() ||
+    stat.isSymbolicLink() ||
+    realpathSync(canonicalRoot) !== canonicalRoot
+  )
+    throw new WorktreeError('dangerous_path', 'managed worktree root is not a real directory')
+  if (!lstatSync(join(canonicalRoot, '.git'), { throwIfNoEntry: false })?.isFile())
+    throw new WorktreeError('not_git_repo', 'managed worktree has no linked checkout')
+  if (!sameIdentity(identityOfPath(canonicalRoot), rootIdentity))
+    throw new WorktreeError('identity_mismatch', 'managed worktree root was replaced')
+  return canonicalRoot
+}
+
 /**
  * The child environment for every network git child of a managed clone
  * (clone, its fetch, and later base fetches). Nothing may prompt: git's own
