@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const config = Bun.YAML.parse(readFileSync('.circleci/config.yml', 'utf8')) as {
-  jobs: Record<string, { steps: Array<string | { run?: { name: string; command: string } }> }>
+  commands: Record<string, { steps: Array<string | { run?: { name: string; command: string } }> }>
 }
-const job = config.jobs['desktop-daily-macos']!
+const job = config.commands['checkout-release-tag']!
 const source = job.steps.find(
   (step) => typeof step === 'object' && step.run?.name.startsWith('Fetch the exact public')
 )
