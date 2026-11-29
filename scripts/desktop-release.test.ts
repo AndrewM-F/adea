@@ -212,7 +212,7 @@ describe('CircleCI desktop release', () => {
     const flag = '<< pipeline.parameters.linux_arm64_candidate >>'
     const first = {
       equal: [
-        "Merge branch 'ci/verify-adea-arm64-package-output' into 'main'",
+        "Merge branch 'fix/native-arm64-hutch-preflight' into 'main'",
         '<< pipeline.git.commit.subject >>',
       ],
     }

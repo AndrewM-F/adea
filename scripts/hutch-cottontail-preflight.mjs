@@ -14,6 +14,24 @@ const expectedElectrobunVersion = '2.0.5'
 const expectedHutchVersion = '0.28.2'
 const resolverMarker = 'ADEA_HUTCH_BINARY='
 
+function nativeLinuxTarget(platform, arch) {
+  if (platform !== 'linux' || (arch !== 'x64' && arch !== 'arm64'))
+    throw new Error('Cottontail preflight requires native Linux x64 or ARM64')
+  return `linux-${arch}`
+}
+
+function ownedPairedBinary(environment, target) {
+  return join(
+    resolve(environment.HUTCH_HOME),
+    'npm',
+    'electrobun',
+    expectedElectrobunVersion,
+    target,
+    'bin',
+    'hutch'
+  )
+}
+
 function isWithin(parent, candidate) {
   const path = relative(parent, candidate)
   return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
@@ -26,8 +44,7 @@ export async function resolvePairedHutch({
   arch = process.arch,
   userHome = homedir(),
 }) {
-  if (platform !== 'linux' || arch !== 'x64')
-    throw new Error('Cottontail preflight requires Linux x64')
+  const target = nativeLinuxTarget(platform, arch)
   if (resolver.ELECTROBUN_VERSION !== expectedElectrobunVersion)
     throw new Error(`Release requires Electrobun ${expectedElectrobunVersion}`)
   if (resolver.PAIRED_HUTCH_VERSION !== expectedHutchVersion)
@@ -53,7 +70,7 @@ export async function resolvePairedHutch({
     HUTCH_DEFAULT_CLI: expectedHutchVersion,
     HUTCH_DEFAULT_ELECTROBUN: expectedElectrobunVersion,
   }
-  const cacheRoot = resolver.downloadedHutchRoot(pairedEnvironment, platform, userHome, 'linux-x64')
+  const cacheRoot = resolver.downloadedHutchRoot(pairedEnvironment, platform, userHome, target)
   const binary = await resolver.resolveHutchBinary({
     environment: pairedEnvironment,
     platform,
@@ -225,8 +242,7 @@ export async function resolveHutchForProcess({
   resolver,
   writeStdout = (output) => process.stdout.write(output),
 } = {}) {
-  if (platform !== 'linux' || arch !== 'x64')
-    throw new Error('This preflight is only valid on Linux x64')
+  const target = nativeLinuxTarget(platform, arch)
   validateRunOwnedHome(environment)
   const pairedResolver = resolver ?? resolverFromProject(cwd)
   const resolved = await resolvePairedHutch({
@@ -236,15 +252,7 @@ export async function resolveHutchForProcess({
     arch,
     userHome,
   })
-  const expectedBinary = join(
-    resolve(environment.HUTCH_HOME),
-    'npm',
-    'electrobun',
-    expectedElectrobunVersion,
-    'linux-x64',
-    'bin',
-    'hutch'
-  )
+  const expectedBinary = ownedPairedBinary(environment, target)
   if (resolve(resolved.binary) !== resolve(expectedBinary))
     throw new Error('Resolved Hutch executable is outside the run-owned paired cache')
   writeStdout(`${resolverMarker}${resolved.binary}\n`)
@@ -261,8 +269,7 @@ export async function runCottontailPreflight({
   runPreflight = runHutchCottontailPreflight,
   writeLog = (message) => console.log(message),
 } = {}) {
-  if (platform !== 'linux' || arch !== 'x64')
-    throw new Error('This preflight is only valid on Linux x64')
+  const target = nativeLinuxTarget(platform, arch)
   validateRunOwnedHome(environment)
   if (environment.DASH_ARTIFACTS_BASE_URL !== canonicalArtifactsBaseUrl)
     throw new Error(`Expected canonical artifact host ${canonicalArtifactsBaseUrl}`)
@@ -289,15 +296,7 @@ export async function runCottontailPreflight({
       env: environment,
       signal: controller.signal,
     })
-    const expectedBinary = join(
-      resolve(environment.HUTCH_HOME),
-      'npm',
-      'electrobun',
-      expectedElectrobunVersion,
-      'linux-x64',
-      'bin',
-      'hutch'
-    )
+    const expectedBinary = ownedPairedBinary(environment, target)
     if (resolve(resolution.binary) !== resolve(expectedBinary))
       throw new Error('Paired Hutch resolution returned a path outside the run-owned cache')
     const result = await runPreflight({

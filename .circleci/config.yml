@@ -745,10 +745,10 @@ workflows:
         - or:
             - << pipeline.parameters.linux_arm64_candidate >>
             # GitLab-integrated CircleCI has no manual API. Run once on the protected
-            # merge adding the output check; normal main pushes still do not build.
+            # merge fixing the native preflight; normal main pushes still do not build.
             - &first-arm64-verified-build
               equal:
-                - "Merge branch 'ci/verify-adea-arm64-package-output' into 'main'"
+                - "Merge branch 'fix/native-arm64-hutch-preflight' into 'main'"
                 - << pipeline.git.commit.subject >>
     jobs:
       - desktop-linux-arm64-candidate
