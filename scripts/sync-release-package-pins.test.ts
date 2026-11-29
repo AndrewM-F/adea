@@ -8,6 +8,7 @@ import {
   parseReceipt,
   RECEIPT_PATH,
   readTarEntry,
+  readWorkspaceManifests,
   REGISTRY,
   syncReceipt,
   tarballUrl,
@@ -16,6 +17,7 @@ import {
 } from './sync-release-package-pins'
 
 const TOOLS = '@adea-ai/app-framework-release-tools'
+const unavailableRegistry: Fetch = async () => new Response('unavailable', { status: 503 })
 
 function tar(files: Record<string, string>): Uint8Array {
   const blocks: Uint8Array[] = []
@@ -162,8 +164,43 @@ describe('sync-release-package-pins', () => {
     expect(readTarEntry(archive, 'package/missing')).toBeUndefined()
   })
 
-  test('the committed receipt round-trips through the formatter unchanged', () => {
+  test('reports registry and archive errors without accepting an unverifiable receipt', async () => {
+    const version = '0.11.4'
+    await expect(verifyPublished(TOOLS, version, unavailableRegistry)).rejects.toThrow(
+      'metadata returned HTTP 503'
+    )
+    const bytes = tarball(TOOLS, version)
+    const { fetch } = registry([{ name: TOOLS, version, bytes }])
+    const fetchWithoutArchive: Fetch = (url) =>
+      url.endsWith('.tgz') ? unavailableRegistry(url) : fetch(url)
+    await expect(verifyPublished(TOOLS, version, fetchWithoutArchive)).rejects.toThrow('HTTP 503')
+    for (const [archive, message] of [
+      [new Uint8Array(), 'unexpected tarball size'],
+      [Bun.gzipSync(tar({ 'package/package.json': 'not JSON' })), 'unreadable tarball'],
+    ] as const) {
+      const bad = registry([{ name: TOOLS, version, bytes: archive }])
+      await expect(verifyPublished(TOOLS, version, bad.fetch)).rejects.toThrow(message)
+    }
+    const missingIntegrity = registry([{ name: TOOLS, version, bytes, integrity: '' }])
+    await expect(verifyPublished(TOOLS, version, missingIntegrity.fetch)).rejects.toThrow(
+      'no sha512 integrity'
+    )
+  })
+
+  test('rejects a non-object receipt and accepts declarations from the root dependencies', () => {
+    for (const text of ['null', '[]', '42']) {
+      expect(() => parseReceipt(text)).toThrow('receipt must be an object')
+    }
+    expect(
+      declaredVersion(TOOLS, { bad: null, root: { dependencies: { [TOOLS]: '0.11.4' } } })
+    ).toBe('0.11.4')
+    expect(tarballUrl('unscoped', '0.1.0')).toBe(`${REGISTRY}/unscoped/-/unscoped-0.1.0.tgz`)
+  })
+
+  test('the committed receipt round-trips and declares the workspace version', () => {
     const text = readFileSync(RECEIPT_PATH, 'utf8')
-    expect(formatReceipt(parseReceipt(text))).toBe(text)
+    const receipt = parseReceipt(text)
+    expect(formatReceipt(receipt)).toBe(text)
+    expect(declaredVersion(TOOLS, readWorkspaceManifests())).toBe(receipt[TOOLS]?.version)
   })
 })
