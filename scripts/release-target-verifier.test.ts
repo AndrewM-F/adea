@@ -1,7 +1,7 @@
 // Adea's contents gate for the staged app archive (`release:inspect` in the
 // shared release-assets workflow): every bundled component, no Agent Sim
-// payload, a client built for the release cloud origin, no CEF on macOS and
-// Windows, no stock CEF helper on Linux and no stock WKWebView wrapper on macOS (#1834).
+// payload, a client built for the release cloud origin, no CEF on macOS,
+// no stock CEF helper on Linux or Windows and no stock WKWebView wrapper on macOS (#1834).
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -48,7 +48,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const LOCAL = '{"mode":"local","cloudOrigin":"http://localhost:3000"}'
 const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
-type Platform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
+type Platform = 'macos-arm64' | 'linux-x64' | 'linux-arm64' | 'windows-x64'
 
 // The macOS archive carries the Voice helpers its lock pins: a stand-in executable that answers
 // the version handshake with the pinned release, the staged record, and a lock (in its own app
@@ -125,7 +125,7 @@ function archive(
       : {}),
     [`${resources}/app/update-helper.js`]: '//',
     // Linux and Windows bundle CEF; macOS renders with the system webview.
-    ...(platform === 'linux-x64'
+    ...(platform.startsWith('linux-')
       ? {
           'bin/libcef.so': 'cef',
           'bin/bun Helper': PATCHED_HELPER,
@@ -185,7 +185,7 @@ function withArchive<T>(
 }
 
 describe('verifyReleasePayload', () => {
-  for (const platform of ['macos-arm64', 'linux-x64', 'windows-x64'] as const) {
+  for (const platform of ['macos-arm64', 'linux-x64', 'linux-arm64', 'windows-x64'] as const) {
     test(`passes a release-built ${platform} archive`, () => {
       const result = withArchive(platform, {}, (path) => verify(platform, path))
       expect(result.cloudOrigin).toBe('https://octy.ink')
@@ -221,6 +221,7 @@ describe('verifyReleasePayload', () => {
       'macos-arm64': DESKTOP_RENDERERS.mac,
       'windows-x64': DESKTOP_RENDERERS.win,
       'linux-x64': DESKTOP_RENDERERS.linux,
+      'linux-arm64': DESKTOP_RENDERERS.linux,
     })
   })
 
@@ -323,7 +324,7 @@ describe('verifyReleasePayload', () => {
     )
   })
 
-  for (const platform of ['linux-x64', 'windows-x64'] as const) {
+  for (const platform of ['linux-x64', 'linux-arm64', 'windows-x64'] as const) {
     const exe = platform === 'windows-x64' ? '.exe' : ''
     const stockCefHelperSha256 = sha256(STOCK_HELPER)
 
@@ -357,21 +358,26 @@ describe('verifyReleasePayload', () => {
     })
   }
 
-  test('passes a Linux launcher that takes the single-instance lock', () => {
-    const result = withArchive('linux-x64', {}, (path) => verify('linux-x64', path))
-    expect(result.singleInstance).toBe(true)
+  for (const platform of ['linux-x64', 'linux-arm64'] as const) {
+    test(`passes the ${platform} launcher with the single-instance lock`, () => {
+      const result = withArchive(platform, {}, (path) => verify(platform, path))
+      expect(result.singleInstance).toBe(true)
+    })
+
+    test(`rejects a ${platform} archive with the stock launcher or none`, () => {
+      withArchive(platform, { replace: { 'Resources/main.js': STOCK_LAUNCHER } }, (path) =>
+        expect(() => verify(platform, path)).toThrow('stock Linux launcher')
+      )
+      withArchive(platform, { omit: 'main.js' }, (path) =>
+        expect(() => verify(platform, path)).toThrow('missing Adea/Resources/main.js')
+      )
+    })
+  }
+
+  test('does not require a Linux launcher on Windows', () => {
     expect(
       withArchive('windows-x64', {}, (path) => verify('windows-x64', path)).singleInstance
     ).toBe(false)
-  })
-
-  test('rejects a Linux archive with the stock launcher or none', () => {
-    withArchive('linux-x64', { replace: { 'Resources/main.js': STOCK_LAUNCHER } }, (path) =>
-      expect(() => verify('linux-x64', path)).toThrow('stock Linux launcher')
-    )
-    withArchive('linux-x64', { omit: 'main.js' }, (path) =>
-      expect(() => verify('linux-x64', path)).toThrow('missing Adea/Resources/main.js')
-    )
   })
 
   test('checks for the guard the framework build hook installs', () => {
@@ -396,12 +402,13 @@ describe('verifyReleasePayload', () => {
     const pins = Object.fromEntries(
       [
         ...hook.matchAll(
-          /"(linux-x64|win-x64|macos-arm64)": \{[^}]*stockHelperSha256: "([0-9a-f]{64})"/g
+          /"(linux-x64|linux-arm64|win-x64|macos-arm64)": \{[^}]*stockHelperSha256: "([0-9a-f]{64})"/g
         ),
       ].map((match) => [match[1], match[2]])
     )
     expect(STOCK_CEF_HELPER_SHA256).toEqual({
       'linux-x64': pins['linux-x64'],
+      'linux-arm64': pins['linux-arm64'],
       'windows-x64': pins['win-x64'],
     })
   })

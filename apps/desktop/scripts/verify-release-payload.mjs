@@ -13,7 +13,7 @@ import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.
 import { machoCodeDigest } from './macho-code-digest.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
-const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
+const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64', 'linux-arm64']
 
 // The window renderer each platform ships (shell/src/desktop-renderer.ts): the system webview on
 // macOS, so its archive must not carry CEF at all, and CEF on Windows and Linux.
@@ -21,6 +21,7 @@ export const PLATFORM_RENDERER = Object.freeze({
   'macos-arm64': 'native',
   'windows-x64': 'cef',
   'linux-x64': 'cef',
+  'linux-arm64': 'cef',
 })
 
 // The CEF render-process helpers (#1834). Stock Electrobun 2.0.5 helpers install
@@ -32,11 +33,16 @@ export const PLATFORM_RENDERER = Object.freeze({
 // @adea-ai/app-framework/dist/native/cef-helper.js; a test keeps them equal).
 export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
   'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
+  'linux-arm64': 'c7c10536a9c23229bd063856acdf64680a726dd307242c1486840a5f1c47c679',
   'windows-x64': '32e58abf3a83fb09f2d784a69a8aa49907ca19291d204b4cafeb0a01fb61552a',
 })
 /** The framework's helper names: `<name> Helper`, its role variants, `.exe` on Windows. */
 const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
-const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
+const CEF_RUNTIME = {
+  'linux-x64': '/libcef.so',
+  'linux-arm64': '/libcef.so',
+  'windows-x64': '/libcef.dll',
+}
 /** Any bundled CEF runtime, on any platform. */
 const ANY_CEF_RUNTIME =
   /(?:^|\/)(?:Chromium Embedded Framework\.framework|libcef\.so|libcef\.dll)(?:\/|$)/i
@@ -75,11 +81,11 @@ function tar(args, encoding = 'utf8', maxBuffer = 512 * 1024 * 1024) {
 
 /** Throws when a CEF (Linux) archive lacks CEF helpers or ships a stock one. */
 function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
-  if (PLATFORM_RENDERER[platform] !== 'cef' || !stock) return 0
-  if (!entries.some((entry) => entry.endsWith(CEF_RUNTIME[platform])))
-    throw new Error(
-      `The app archive is missing the bundled CEF runtime (${CEF_RUNTIME[platform].slice(1)})`
-    )
+  if (PLATFORM_RENDERER[platform] !== 'cef') return 0
+  const runtime = CEF_RUNTIME[platform]
+  if (!stock || !runtime) throw new Error(`No CEF payload policy for ${platform}`)
+  if (!entries.some((entry) => entry.endsWith(runtime)))
+    throw new Error(`The app archive is missing the bundled CEF runtime (${runtime.slice(1)})`)
   const helpers = entries.filter((entry) => CEF_HELPER.test(entry))
   if (!helpers.length) throw new Error('The app archive is missing the CEF helpers')
   for (const helper of helpers) {
@@ -144,7 +150,7 @@ function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
 
 /** Throws unless the Linux archive's launcher takes the single-instance lock before it starts. */
 function assertSingleInstanceLauncher(platform, archive, resources) {
-  if (platform !== 'linux-x64') return false
+  if (!platform.startsWith('linux-')) return false
   const launcher = tar(['-xOf', archive, `${resources}/main.js`])
   if (!launcher.includes(LINUX_INSTANCE_LOCK_GUARD))
     throw new Error(
@@ -201,7 +207,7 @@ export function verifyReleasePayload(platform, archive, options = {}) {
     // The framework's post-exit update helper; in-app updates cannot apply without it.
     `${resources}/app/update-helper.js`,
     // The launcher, which on Linux must carry the single-instance lock.
-    ...(platform === 'linux-x64' ? [`${resources}/main.js`] : []),
+    ...(platform.startsWith('linux-') ? [`${resources}/main.js`] : []),
     // The icon Hutch converts from shell/icon.iconset while packing.
     ...(mac ? [`${resources}/AppIcon.icns`] : []),
   ]
