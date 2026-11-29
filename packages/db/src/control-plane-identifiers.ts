@@ -1,7 +1,9 @@
+import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, eq, isNull } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { projects, workspaces } from './schema'
+import { projects, workspaceMemberships, workspaces } from './schema'
+import type { WorkspaceMembershipRecord } from './workspaces'
 
 /**
  * Control Plane scope identifiers (ADR 0013). Adea mints one opaque, prefixed
@@ -113,6 +115,60 @@ export async function controlPlaneScopeIds(
   return Object.freeze({
     projectId: project.controlPlaneProjectId as ControlPlaneProjectId,
     workspaceId,
+  })
+}
+
+export type WorkspaceMembershipAndScope = Readonly<{
+  /** What `findWorkspaceMembership` returns for the same principal and workspace. */
+  membership: WorkspaceMembershipRecord | null
+  /** What `controlPlaneScopeIds` returns for the workspace, or null when there is no membership. */
+  scope: ControlPlaneScopeIds | null
+}>
+
+/**
+ * The principal's membership and the workspace's Control Plane scope in one statement (adea#292).
+ * The relay routes need both on every request, and they used to cost two reads of the same
+ * `workspaces` row: the membership lookup joins it to check `deleted_at`, and the scope lookup read
+ * it again for its `wsp_` identifier. The membership is the one `findWorkspaceMembership` returns
+ * (archived workspaces excluded), and the scope is the one `controlPlaneScopeIds` returns for that
+ * row (null once deletion is requested or when the identifier is malformed). The caller still
+ * authorizes from the membership before it uses the scope; this only saves the second read. A
+ * caller without a membership gets no scope, since it is refused before the scope is used.
+ */
+export async function findWorkspaceMembershipAndScope(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef
+): Promise<WorkspaceMembershipAndScope> {
+  const [row] = await database
+    .select({
+      role: workspaceMemberships.role,
+      deletionRequestedAt: workspaces.deletionRequestedAt,
+      controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+      userId: workspaceMemberships.userId,
+      workspaceId: workspaceMemberships.workspaceId,
+    })
+    .from(workspaceMemberships)
+    .innerJoin(workspaces, eq(workspaceMemberships.workspaceId, workspaces.id))
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId),
+        isNull(workspaces.deletedAt)
+      )
+    )
+    .limit(1)
+  if (!row) return Object.freeze({ membership: null, scope: null })
+  const { deletionRequestedAt, controlPlaneWorkspaceId, ...record } = row
+  return Object.freeze({
+    membership: Object.freeze({
+      ...record,
+      ...(deletionRequestedAt ? { deletionPending: true } : {}),
+    }),
+    scope:
+      !deletionRequestedAt && isControlPlaneIdentifier('wsp', controlPlaneWorkspaceId)
+        ? Object.freeze({ workspaceId: controlPlaneWorkspaceId as ControlPlaneWorkspaceId })
+        : null,
   })
 }
 

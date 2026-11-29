@@ -13,7 +13,8 @@ import {
   listWorkspaceInvitationsForUser,
   normalizeInvitationEmail,
   revokeWorkspaceInvitation,
-  listWorkspaceMembersForUser,
+  readWorkspaceRosterForMember,
+  type WorkspaceRosterRead,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
@@ -118,13 +119,20 @@ export function memberListProgram(
 ): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority> {
   return provideRequestDatabase(
     Effect.gen(function* () {
-      const database = yield* RequestDatabase
-      const resolution = yield* admitMembershipRoute(request, 'membership.read', workspaceId)
-      const db = yield* database.client
-      return yield* membershipCommandStep(resolution, async () => {
-        const payload: ApiWorkspaceMembersResponse = {
-          members: await listWorkspaceMembersForUser(db, workspaceId, resolution.principal),
-        }
+      // One statement reads the roster and the asking principal's membership, which the
+      // `membership.read` check decides from before any member is returned (adea#292). It used to
+      // be a membership read for the check, then the roster.
+      const read: { roster?: WorkspaceRosterRead } = {}
+      const resolution = yield* admitMembershipRoute(request, 'membership.read', workspaceId, {
+        readMembership: async (principal, database) => {
+          read.roster = await readWorkspaceRosterForMember(database, workspaceId, principal)
+          return read.roster.membership
+        },
+      })
+      return yield* membershipCommandStep(resolution, () => {
+        // The check allowed only a principal the read found a membership for.
+        if (!read.roster?.membership) throw new Error('Workspace unavailable')
+        const payload: ApiWorkspaceMembersResponse = { members: read.roster.members }
         return workspaceJsonResponse(payload, resolution, request, {
           headers: { 'cache-control': 'private, no-store' },
         })

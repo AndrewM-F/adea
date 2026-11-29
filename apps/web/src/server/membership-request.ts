@@ -2,6 +2,8 @@ import { requestDatabaseClient } from './effect/database'
 import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
+import type { AgentHqDatabase, WorkspaceMembershipRecord } from '@adea-ai/db'
+import type { UserPrincipalRef } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import { sharingErrorResponse } from './sharing-request'
@@ -29,7 +31,18 @@ export function membershipRouteMapping(request: Request) {
 export const admitMembershipRoute = (
   request: Request,
   permission: 'membership.read' | 'membership.manage',
-  workspaceId: string
+  workspaceId: string,
+  options: Readonly<{
+    /**
+     * Reads the principal's membership for the permission check, when the route reads it together
+     * with its own data in one statement (adea#292). The check decides from what it returns exactly
+     * as it would from its own read; a failed read is a defect, as the check's own read is.
+     */
+    readMembership?: (
+      principal: UserPrincipalRef,
+      database: AgentHqDatabase
+    ) => Promise<WorkspaceMembershipRecord | null>
+  }> = {}
 ) =>
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
@@ -38,8 +51,15 @@ export const admitMembershipRoute = (
     const database = yield* requestDatabaseClient
     const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+    const { readMembership } = options
+    const membership = readMembership
+      ? yield* Effect.promise(() => readMembership(resolution.principal, database))
+      : undefined
     const decision = yield* Effect.promise(() =>
-      authority.authorize(resolution.principal, permission, workspaceId, { database })
+      authority.authorize(resolution.principal, permission, workspaceId, {
+        database,
+        ...(membership === undefined ? {} : { membership }),
+      })
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution

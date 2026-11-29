@@ -60,6 +60,18 @@ mock.module('@adea-ai/db', () => ({
     if (fake.scope === 'throw') throw new Error('scope store down')
     return fake.scope === 'missing' ? null : { workspaceId: CP_WORKSPACE }
   },
+  // Relay access (the device sync route) reads the membership and the scope in one statement
+  // (adea#292); the permission seam below decides, so only the scope part of this read matters.
+  findWorkspaceMembershipAndScope: async (...args: unknown[]) => {
+    if (!fake)
+      return (actualDb.findWorkspaceMembershipAndScope as (...a: unknown[]) => unknown)(...args)
+    record('findWorkspaceMembershipAndScope')
+    if (fake.scope === 'throw') throw new Error('scope store down')
+    return {
+      membership: { role: 'owner', userId: 'user-1', workspaceId: args[1] },
+      scope: fake.scope === 'missing' ? null : { workspaceId: CP_WORKSPACE },
+    }
+  },
 }))
 
 const DATABASE = { label: 'application-database' }

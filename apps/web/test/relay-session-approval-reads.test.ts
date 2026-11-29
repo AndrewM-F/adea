@@ -1,9 +1,11 @@
 // adea#292: the relay session-approvals route was the largest source of Worker CPU-limit errors.
 // A workspace manager's primary device polls it with `?members=all`, which made two permission
-// checks, and each read the same membership row. These tests run the real route, resolver and
-// authorization with only the storage below them replaced, and count the membership reads one
-// request makes. They also pin that the second check still decides from that row: a member who
-// may read but not manage is refused the full list, and a missing membership is refused outright.
+// checks, and each read the same membership row; every relay request then read the workspace row
+// again for its Control Plane scope. These tests run the real route, resolver and authorization
+// with only the storage below them replaced, and count the reads one request makes: one statement
+// for the membership and the scope together, and no separate membership or scope read. They also
+// pin that the second check still decides from that row: a member who may read but not manage is
+// refused the full list, and a missing membership is refused outright.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -27,6 +29,8 @@ const FAKE_DATABASE = { label: 'request-database' } as unknown as AgentHqDatabas
 
 const state = {
   membershipReads: 0,
+  separateReads: 0,
+  deletionPending: false,
   role: 'owner' as 'owner' | 'admin' | 'member' | null,
   relayPaths: [] as string[],
 }
@@ -35,12 +39,29 @@ const actualDb = await import('@adea-ai/db')
 mock.module('@adea-ai/db', () => ({
   ...actualDb,
   resolveTemporaryUserSession: async () => USER,
-  findWorkspaceMembership: async () => {
+  findWorkspaceMembershipAndScope: async () => {
     state.membershipReads += 1
+    return state.role
+      ? {
+          membership: {
+            role: state.role,
+            userId: USER.userId,
+            workspaceId: WORKSPACE_ID,
+            ...(state.deletionPending ? { deletionPending: true } : {}),
+          },
+          scope: state.deletionPending ? null : { workspaceId: CP_WORKSPACE },
+        }
+      : { membership: null, scope: null }
+  },
+  findWorkspaceMembership: async () => {
+    state.separateReads += 1
     return state.role ? { role: state.role, userId: USER.userId, workspaceId: WORKSPACE_ID } : null
   },
   recordWorkspaceAuthorizationDecision: async () => undefined,
-  controlPlaneScopeIds: async () => ({ workspaceId: CP_WORKSPACE }),
+  controlPlaneScopeIds: async () => {
+    state.separateReads += 1
+    return { workspaceId: CP_WORKSPACE }
+  },
 }))
 
 const actualDatabase = await import('../src/server/database')
@@ -79,11 +100,13 @@ const REQUEST_ID = 'b'.repeat(32)
 
 beforeEach(() => {
   state.membershipReads = 0
+  state.separateReads = 0
+  state.deletionPending = false
   state.role = 'owner'
   state.relayPaths.length = 0
 })
 
-describe('relay session approvals read the membership once per request', () => {
+describe('relay session approvals read the membership and scope in one statement per request', () => {
   test("a manager's full list makes one membership read for both checks", async () => {
     const response = await handlePiDeviceRelaySessionApprovals(
       guest(`${approvals}?members=all`),
@@ -92,8 +115,10 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ approvals: [] })
-    // Was 2: `workspace.read` and `workspace.update` each read the row.
+    // Was 3: `workspace.read` and `workspace.update` each read the membership row, and the
+    // Control Plane scope read the workspace row again.
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toEqual(['GET /session-approvals?all=1'])
   })
 
@@ -106,6 +131,7 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(200)
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toEqual([
       `GET /session-approvals?principal=${encodeURIComponent(`user:${USER.userId}`)}`,
     ])
@@ -120,6 +146,7 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(404)
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toEqual([])
   })
 
@@ -132,6 +159,21 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(404)
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
+    expect(state.relayPaths).toEqual([])
+  })
+
+  test('a workspace whose deletion is requested has no scope, so the relay is never asked', async () => {
+    state.deletionPending = true
+    const response = await handlePiDeviceRelaySessionApprovals(
+      guest(approvals),
+      { workspaceId: WORKSPACE_ID },
+      { namespace }
+    )
+    // `workspace.read` still allows a deletion-pending member; the missing scope refuses it.
+    expect(response.status).toBe(404)
+    expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toEqual([])
   })
 
@@ -144,6 +186,7 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(200)
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toHaveLength(1)
   })
 
@@ -157,6 +200,7 @@ describe('relay session approvals read the membership once per request', () => {
     )
     expect(response.status).toBe(404)
     expect(state.membershipReads).toBe(1)
+    expect(state.separateReads).toBe(0)
     expect(state.relayPaths).toEqual([])
   })
 })

@@ -3,6 +3,7 @@ import 'server-only'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   controlPlaneScopeIds,
+  findWorkspaceMembershipAndScope,
   retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
   readLeadTurnRuntime,
@@ -366,7 +367,7 @@ export type RelayAccess = Readonly<{
    * The membership row this request's access check read, so a second permission check in the
    * same request (a manager listing every member's approvals) decides on the same read instead of
    * querying it again. It lives only as long as the request; nothing caches it across requests.
-   * Undefined when the check did not report one; the second check then reads it itself.
+   * Undefined only for an access a caller built itself; the second check then reads it itself.
    */
   membership?: WorkspaceMembership
 }>
@@ -390,22 +391,26 @@ export async function relayAccess(
   const database = openDatabase()
   const resolution = await resolveWorkspacePrincipalAtEdge(request, { database, environment })
   if (!resolution) return workspaceUnavailableResponse(request, 401)
-  // One membership read serves this check and any later one in the same request (adea#292).
-  let membership: WorkspaceMembership | undefined
+  // One statement reads the membership this check and any later one in the same request decide
+  // from, and the workspace's Control Plane scope from the same row (adea#292). They used to be
+  // two reads of that row on every relay request. The permission is still checked first, and the
+  // scope is used only once it allows.
+  const { membership, scope } = await findWorkspaceMembershipAndScope(
+    database,
+    workspaceId,
+    resolution.principal
+  )
   if (
     !(
       await authorizeWorkspace(resolution.principal, permission, workspaceId, {
         database,
-        observeMembership: (read) => {
-          membership = read
-        },
+        membership,
       })
     ).allowed
   )
     return workspaceUnavailableResponse(request)
   const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
   if (!namespace) return workspaceUnavailableResponse(request, 503)
-  const scope = await controlPlaneScopeIds(openDatabase(), { workspaceId })
   if (!scope) return workspaceUnavailableResponse(request)
   return {
     resolution,
@@ -414,7 +419,7 @@ export async function relayAccess(
     workspaceId: scope.workspaceId,
     principalId: `user:${resolution.principal.userId}`,
     adeaWorkspaceId: workspaceId,
-    ...(membership === undefined ? {} : { membership }),
+    membership,
   }
 }
 

@@ -14,6 +14,7 @@ import { alias } from 'drizzle-orm/pg-core'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
 import { users, workspaceInvitations, workspaceMemberships, workspaces } from './schema'
+import type { WorkspaceMembershipRecord } from './workspaces'
 
 /**
  * Workspace invitations (ADR 0012).
@@ -139,6 +140,67 @@ export async function listWorkspaceMembersForUser(
   return Object.freeze(
     rows.map(({ displayName, role, userId }) => Object.freeze({ displayName, role, userId }))
   )
+}
+
+export type WorkspaceRosterRead = Readonly<{
+  /** What `findWorkspaceMembership` returns for the asking principal and workspace. */
+  membership: WorkspaceMembershipRecord | null
+  /** The roster `listWorkspaceMembersForUser` returns, or none when there is no membership. */
+  members: readonly WorkspaceMemberSummary[]
+}>
+
+/**
+ * The asking principal's membership and the workspace roster in one statement (adea#292). The
+ * members route used to read the principal's membership for the `membership.read` check and then
+ * the roster in a second statement. Here the roster query also joins the workspace, so the asking
+ * principal's own row carries exactly what `findWorkspaceMembership` reads: its role and whether
+ * the workspace's deletion is requested, with archived workspaces excluded. The caller decides the
+ * permission from {@link WorkspaceRosterRead.membership} before it returns any member. A principal
+ * who is not a member gets no rows, and so neither a membership nor a roster.
+ */
+export async function readWorkspaceRosterForMember(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef
+): Promise<WorkspaceRosterRead> {
+  const own = alias(workspaceMemberships, 'own_membership')
+  const rows = await database
+    .select({
+      createdAt: workspaceMemberships.createdAt,
+      deletionRequestedAt: workspaces.deletionRequestedAt,
+      displayName: users.displayName,
+      role: workspaceMemberships.role,
+      userId: workspaceMemberships.userId,
+    })
+    .from(workspaceMemberships)
+    .innerJoin(users, eq(users.id, workspaceMemberships.userId))
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMemberships.workspaceId))
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        isNull(workspaces.deletedAt),
+        exists(
+          database
+            .select({ id: own.id })
+            .from(own)
+            .where(and(eq(own.workspaceId, workspaceId), eq(own.userId, principal.userId)))
+        )
+      )
+    )
+    .orderBy(asc(workspaceMemberships.createdAt), asc(workspaceMemberships.userId))
+  const self = rows.find((row) => row.userId === principal.userId)
+  if (!self) return Object.freeze({ membership: null, members: Object.freeze([]) })
+  return Object.freeze({
+    membership: Object.freeze({
+      role: self.role,
+      userId: self.userId,
+      workspaceId,
+      ...(self.deletionRequestedAt ? { deletionPending: true } : {}),
+    }),
+    members: Object.freeze(
+      rows.map(({ displayName, role, userId }) => Object.freeze({ displayName, role, userId }))
+    ),
+  })
 }
 
 /**

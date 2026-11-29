@@ -159,11 +159,13 @@ export { readDatabaseUrl, type DatabaseEnvironment } from './config'
 export {
   CONTROL_PLANE_IDENTIFIER_PATTERN,
   controlPlaneScopeIds,
+  findWorkspaceMembershipAndScope,
   markWorkspaceControlPlaneUsed,
   isControlPlaneIdentifier,
   mintControlPlaneIdentifier,
   type ControlPlaneIdentifierPrefix,
   type ControlPlaneScopeIds,
+  type WorkspaceMembershipAndScope,
 } from './control-plane-identifiers'
 export {
   createContentRef,
@@ -416,11 +418,13 @@ export {
   isWorkspaceInvitationRole,
   listWorkspaceInvitationsForUser,
   listWorkspaceMembersForUser,
+  readWorkspaceRosterForMember,
   normalizeInvitationEmail,
   previewWorkspaceInvitation,
   revokeWorkspaceInvitation,
   type WorkspaceInvitationAcceptance,
   type WorkspaceInvitationPreview,
+  type WorkspaceRosterRead,
 } from './workspace-invitations'
 export { classifyWorkspaceEventsForUser, type WorkspaceEventDelivery } from './event-visibility'
 export {

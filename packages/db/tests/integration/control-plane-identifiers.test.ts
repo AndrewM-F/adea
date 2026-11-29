@@ -3,11 +3,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { eq, sql } from 'drizzle-orm'
 
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
-import { controlPlaneScopeIds } from '../../src/control-plane-identifiers'
+import {
+  controlPlaneScopeIds,
+  findWorkspaceMembershipAndScope,
+} from '../../src/control-plane-identifiers'
 import { createTemporaryUserSession } from '../../src/identity'
 import { createProject, softDeleteProject } from '../../src/projects'
 import { projects, users, workspaces } from '../../src/schema'
-import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { createWorkspaceWithOwner, findWorkspaceMembership } from '../../src/workspaces'
 
 const connectionUrl = process.env.DATABASE_URL
 const WORKSPACE_ID = /^wsp_[0-9A-HJKMNP-TV-Z]{26}$/u
@@ -114,6 +117,67 @@ describe.skipIf(!connectionUrl)('Control Plane scope identifiers (ADR 0013)', ()
     expect(
       await controlPlaneScopeIds(connection.db, { workspaceId: crypto.randomUUID() })
     ).toBeNull()
+  })
+
+  // adea#292: the relay routes read both in one statement. It must answer exactly what the two
+  // reads it replaces answer, for a member, a stranger, a workspace whose deletion is requested
+  // and a deleted one.
+  test('the combined membership and scope read answers what the two separate reads answer', async () => {
+    const session = await owner()
+    const stranger = await owner()
+    const created = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `cp-scope-combined-${crypto.randomUUID()}`,
+      name: 'Combined',
+      owner: session.principal,
+    })
+    const workspaceId = created.workspace.id
+    const separate = async (principal: typeof session.principal) => {
+      const membership = await findWorkspaceMembership(connection.db, workspaceId, principal)
+      return {
+        membership,
+        scope: membership ? await controlPlaneScopeIds(connection.db, { workspaceId }) : null,
+      }
+    }
+
+    const live = await findWorkspaceMembershipAndScope(
+      connection.db,
+      workspaceId,
+      session.principal
+    )
+    expect(live).toEqual(await separate(session.principal))
+    expect(live.membership).toEqual({
+      role: 'owner',
+      userId: session.principal.userId,
+      workspaceId,
+    })
+    expect(live.scope?.workspaceId).toMatch(WORKSPACE_ID)
+
+    expect(
+      await findWorkspaceMembershipAndScope(connection.db, workspaceId, stranger.principal)
+    ).toEqual({ membership: null, scope: null })
+    expect(await separate(stranger.principal)).toEqual({ membership: null, scope: null })
+
+    await connection.db
+      .update(workspaces)
+      .set({ deletionRequestedAt: new Date() })
+      .where(eq(workspaces.id, workspaceId))
+    const pending = await findWorkspaceMembershipAndScope(
+      connection.db,
+      workspaceId,
+      session.principal
+    )
+    expect(pending).toEqual(await separate(session.principal))
+    expect(pending.membership?.deletionPending).toBe(true)
+    expect(pending.scope).toBeNull()
+
+    await connection.db
+      .update(workspaces)
+      .set({ deletedAt: new Date() })
+      .where(eq(workspaces.id, workspaceId))
+    expect(
+      await findWorkspaceMembershipAndScope(connection.db, workspaceId, session.principal)
+    ).toEqual({ membership: null, scope: null })
+    expect(await separate(session.principal)).toEqual({ membership: null, scope: null })
   })
 
   test('the database default mints a valid scope for any other insert path', async () => {
