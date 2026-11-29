@@ -49,8 +49,9 @@ const env: NodeJS.ProcessEnv = {
 if (process.platform === 'win32') {
   // The installer's extractor is rebuilt from the pinned Electrobun source with
   // the framework's shortcut patch, then the stable build packages it.
+  // The Windows npm shim is shell-only. Reuse Bun's resolved native executable.
   run(
-    'node',
+    process.execPath,
     [join(repositoryRoot, 'scripts', 'build-windows-electrobun-extractor.mjs')],
     shellRoot,
     env
