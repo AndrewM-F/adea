@@ -380,6 +380,20 @@ export function GroupManageDialog(props: {
   const [draft, setDraft] = createSignal<RosterDraft>(emptyDraft)
   const [failure, setFailure] = createSignal<GroupFailure | null>(null)
   const [pending, setPending] = createSignal(false)
+  const [body, setBody] = createSignal<HTMLDivElement>()
+  // A native disabled button gives up focus, so the Save button that starts a send would drop focus
+  // to the page and take Escape and Tab out of the dialog while the send is pending. Focus stays in
+  // the dialog instead.
+  createEffect(
+    () => (pending() ? body() : undefined),
+    (element) => {
+      if (!element) return
+      const active = document.activeElement
+      if (!active || !element.contains(active) || active.matches(':disabled')) {
+        element.focus({ preventScroll: true })
+      }
+    }
+  )
   // The version and roster the member reviewed: snapshots, moved on only by a review or a context change.
   const [reviewed, setReviewed] = createSignal(untrack(() => props.channel.version))
   const [rosterAtReview, setRosterAtReview] = createSignal(
@@ -800,7 +814,9 @@ export function GroupManageDialog(props: {
         }
       >
         <div
-          class="flex min-w-0 flex-col gap-3"
+          ref={setBody}
+          tabindex={-1}
+          class="flex min-w-0 flex-col gap-3 outline-none"
           aria-busy={pending() ? 'true' : 'false'}
           data-group-manage={addMode() ? 'add' : 'manage'}
         >
