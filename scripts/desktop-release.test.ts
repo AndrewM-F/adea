@@ -16,6 +16,15 @@ import { dirname, join, resolve } from 'node:path'
 const root = resolve(import.meta.dir, '..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
 
+function fixtureGit(cwd: string, ...args: string[]): string {
+  const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+  })
+  expect(result.status, result.stderr).toBe(0)
+  return result.stdout.trim()
+}
+
 type Step = string | Record<string, { command?: string; name?: string; extra?: string } | undefined>
 type Job = {
   macos?: { xcode: string }
@@ -36,15 +45,13 @@ type WorkflowJob = Record<
 
 describe('CircleCI desktop release', () => {
   const config = Bun.YAML.parse(read('.circleci/config.yml')) as {
+    commands: Record<string, { steps: Step[] }>
     jobs: Record<string, Job>
     'job-groups': Record<string, { jobs: WorkflowJob[] }>
     workflows: Record<string, { when: unknown; jobs: WorkflowJob[] }>
   }
   const workflow = config.workflows['desktop-release']!
   const lane = config['job-groups']['desktop-release-lane']!
-  // The self-hosted adea-ai/linux runner is a native amd64 host (ms-a2-lxc115).
-  const selfHostedLinux = (job: Job) =>
-    job.machine === true && job.resource_class === 'adea-ai/linux'
   const entry = (name: string) => lane.jobs.find((job) => name in job)![name]!
   const commands = (job: Job) =>
     job.steps.flatMap((step) =>
@@ -130,20 +137,73 @@ describe('CircleCI desktop release', () => {
     }
   })
 
-  test('every self-hosted Linux job pins the gitlab.com host key right after checkout', () => {
-    const selfHosted = Object.entries(config.jobs).filter(([, job]) => selfHostedLinux(job))
-    expect(selfHosted.map(([name]) => name).toSorted()).toEqual(['publish', 'release'])
-    for (const [, job] of selfHosted) {
-      const names = job.steps.map((step) =>
+  test('release metadata and npm use fresh hosted Ubuntu with exact source checkout', () => {
+    for (const name of ['release', 'publish']) {
+      const job = config.jobs[name]!
+      expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
+      expect(job.resource_class).toBe(name === 'publish' ? 'large' : 'medium')
+      const steps = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
       )
-      expect(names[names.indexOf('checkout') + 1]).toBe('runner-setup')
+      expect(steps).toContain('checkout-release-main')
+      expect(steps.indexOf('checkout-release-main')).toBeLessThan(
+        steps.indexOf('hosted-release-node')
+      )
+      expect(steps).not.toContain('checkout')
+      expect(steps).not.toContain('runner-setup')
+      expect(steps).not.toContain('runner-cleanup')
     }
-    const setup = read('.circleci/config.yml')
-    expect(setup).toContain(
-      "echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts"
+    expect(Object.values(config.jobs)).not.toContainEqual(
+      expect.objectContaining({ resource_class: 'adea-ai/linux' })
     )
-    expect(setup).toContain('ssh -o BatchMode=yes')
+    expect(config.workflows.release!.jobs).toEqual([
+      { release: { context: 'release-please' } },
+      { publish: { requires: ['release'], context: 'npm-publish' } },
+    ])
+    expect(commands(config.jobs.publish!).join('\n')).toContain(
+      `NPM_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')`
+    )
+  })
+
+  test('the release checkout binds the requested SHA to protected main, not merely to a tag', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-release-main-'))
+    const upstream = join(dir, 'upstream')
+    mkdirSync(upstream)
+    try {
+      fixtureGit(upstream, 'init', '-q', '-b', 'main')
+      fixtureGit(upstream, 'commit', '--allow-empty', '-qm', 'protected')
+      const protectedSha = fixtureGit(upstream, 'rev-parse', 'HEAD')
+      fixtureGit(upstream, 'tag', 'v1.0.0')
+      fixtureGit(upstream, 'commit', '--allow-empty', '-qm', 'new protected tip')
+      fixtureGit(upstream, 'switch', '-qc', 'untrusted')
+      fixtureGit(upstream, 'commit', '--allow-empty', '-qm', 'outside protected history')
+      const untrustedSha = fixtureGit(upstream, 'rev-parse', 'HEAD')
+      fixtureGit(upstream, 'tag', 'v2.0.0')
+      const step = config.commands['checkout-release-main']!.steps[0]!
+      const publicRepo = 'https://gitlab.com/adea-ai/ade/adea.git'
+      if (typeof step !== 'object' || !step.run?.command?.includes(publicRepo)) {
+        throw new Error('expected the public GitLab release checkout')
+      }
+      const script = step.run.command.replace(publicRepo, JSON.stringify(upstream))
+      const run = (slot: string, sha: string, branch = 'main', tag = '') => {
+        const cwd = join(dir, slot)
+        mkdirSync(cwd)
+        const result = spawnSync('bash', ['-c', script], {
+          cwd,
+          env: { ...process.env, CIRCLE_SHA1: sha, CIRCLE_BRANCH: branch, CIRCLE_TAG: tag },
+        })
+        return { cwd, status: result.status }
+      }
+      const exact = run('protected', protectedSha)
+      expect(exact.status).toBe(0)
+      expect(fixtureGit(exact.cwd, 'rev-parse', 'HEAD')).toBe(protectedSha)
+      expect(fixtureGit(exact.cwd, 'rev-parse', 'v1.0.0')).toBe(protectedSha)
+      expect(run('untrusted', untrustedSha).status).not.toBe(0)
+      expect(run('wrong-branch', protectedSha, 'other').status).not.toBe(0)
+      expect(run('tag-event', protectedSha, 'main', 'v1.0.0').status).not.toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('without passwordless sudo the desktop packages come from a hash-checked user cache', () => {

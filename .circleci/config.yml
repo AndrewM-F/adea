@@ -32,9 +32,8 @@
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
 #   the files on the GitLab release).
 #
-# Runners: desktop builds, qualification and promotion run on disposable hosted CircleCI VMs.
-# The release metadata and npm publish jobs still use the persistent adea-ai/linux runner; their
-# scratch files stay in a per-job directory until those jobs move to hosted VMs as well.
+# Runners: release metadata, npm publishing, and desktop builds, qualification and promotion all
+# run on disposable hosted CircleCI VMs. GitLab remains the protected source and test authority.
 version: 2.1
 
 parameters:
@@ -44,58 +43,50 @@ parameters:
     default: c21e44c843d49e635bfb2e813d7a51a1cb6ebf83
 
 commands:
-  runner-setup:
-    description: >-
-      Self-hosted adea-ai/linux host: pin gitlab.com's SSH host key, keep git non-interactive, give
-      the job its own scratch directory, and put the Node (and bun) that package.json pins on PATH
+  checkout-release-main:
+    description: Check out the workflow's exact protected main commit and its public tags
     steps:
       - run:
-          name: Runner setup (gitlab.com host key, job scratch dir, pinned Node and bun)
+          name: Fetch the protected GitLab branch and tags without a checkout key
           command: |
             set -euo pipefail
-            # Without the key, the first git fetch over SSH waits forever on the host-key prompt.
-            mkdir -p ~/.ssh && chmod 700 ~/.ssh
-            grep -q '^gitlab.com ssh-ed25519' ~/.ssh/known_hosts 2>/dev/null ||
-              echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts
-            echo 'export GIT_SSH_COMMAND="ssh -o BatchMode=yes"' >> "$BASH_ENV"
-            # The host is not wiped between jobs: scratch goes in a directory of this job's own. A job
-            # that halts early skips its cleanup, so anything older than a day is removed here.
-            find /tmp/adea-ci /tmp/adea-release -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
-            job_tmp="/tmp/adea-ci/$CIRCLE_WORKFLOW_JOB_ID"
-            rm -rf "$job_tmp" && mkdir -p "$job_tmp"
-            echo "export ADEA_JOB_TMP=$job_tmp" >> "$BASH_ENV"
-            # The exact Node that package.json's engines pins, installed once per host and version.
-            V=$(node -p 'require("./package.json").engines.node')
-            D="$HOME/.cache/adea-node/$V"
-            if [ ! -x "$D/bin/node" ]; then
-              f="node-v$V-linux-x64.tar.xz"
-              curl -fsSL -o "$job_tmp/$f" "https://nodejs.org/dist/v$V/$f"
-              curl -fsSL "https://nodejs.org/dist/v$V/SHASUMS256.txt" | grep " $f\$" | (cd "$job_tmp" && sha256sum -c -)
-              mkdir -p "$D.partial.$$" && tar -xJf "$job_tmp/$f" -C "$D.partial.$$" --strip-components=1
-              rm -rf "$D" && mv "$D.partial.$$" "$D"
-            fi
-            echo "export PATH=$D/bin:\$PATH" >> "$BASH_ENV"
-            # bun: the host ships one; install packageManager's version only when it differs.
-            B=$(node -p 'require("./package.json").packageManager.split("@")[1]')
-            if [ "$(bun --version 2>/dev/null || true)" != "$B" ]; then
-              BD="$HOME/.cache/adea-bun/$B"
-              if [ ! -x "$BD/bin/bun" ]; then
-                curl -fsSL -o "$job_tmp/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$B/bun-linux-x64.zip"
-                unzip -oq "$job_tmp/bun.zip" -d "$job_tmp/bun"
-                mkdir -p "$BD/bin" && mv "$job_tmp/bun/bun-linux-x64/bun" "$BD/bin/bun"
-              fi
-              echo "export PATH=$BD/bin:\$PATH" >> "$BASH_ENV"
-            fi
-            set +u && . "$BASH_ENV" && set -u
-            echo "node $(node --version), npm $(npm --version), bun $(bun --version)"
-            [ "$(node --version)" = "v$V" ] && [ "$(bun --version)" = "$B" ]
-  runner-cleanup:
-    description: Remove the job's scratch directory on the persistent self-hosted host
+            test "${CIRCLE_BRANCH:-}" = main
+            test -z "${CIRCLE_TAG:-}"
+            [[ "${CIRCLE_SHA1:-}" =~ ^[0-9a-f]{40}$ ]]
+            test -z "$(ls -A)"
+            source_git() {
+              env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+                git --no-replace-objects -c credential.helper= -c http.followRedirects=false \
+                -c core.hooksPath=/dev/null "$@"
+            }
+            source_git init -q --template=
+            source_git remote add origin https://gitlab.com/adea-ai/ade/adea.git
+            source_git fetch -q --tags --recurse-submodules=no origin \
+              refs/heads/main:refs/remotes/origin/main
+            source_git merge-base --is-ancestor "$CIRCLE_SHA1" refs/remotes/origin/main
+            source_git checkout -q --detach "$CIRCLE_SHA1"
+            test "$(source_git rev-parse HEAD)" = "$CIRCLE_SHA1"
+  hosted-release-node:
+    description: Install the pinned Node release toolchain in a fresh hosted VM
     steps:
       - run:
-          name: Remove the job scratch directory
-          when: always
-          command: rm -rf "/tmp/adea-ci/$CIRCLE_WORKFLOW_JOB_ID"
+          name: Install the exact Node toolchain and create release scratch space
+          command: |
+            set -euo pipefail
+            test "$(uname -m)" = x86_64
+            job_tmp="$(mktemp -d)"
+            export MISE_DISABLE_TOOLS=java,bun
+            export MISE_INSTALL_PATH="$HOME/.local/bin/mise"
+            curl -fsSL https://mise.run | MISE_VERSION=v2026.11.5 sh
+            "$MISE_INSTALL_PATH" trust --yes "$PWD/.mise.toml"
+            "$MISE_INSTALL_PATH" install --yes node
+            tools="$("$MISE_INSTALL_PATH" bin-paths | paste -sd: -)"
+            test -n "$tools"
+            export PATH="$tools:$PATH"
+            expected="$(node -p 'require("./package.json").engines.node')"
+            test "$(node --version)" = "v$expected"
+            printf 'export ADEA_JOB_TMP=%q\n' "$job_tmp" >> "$BASH_ENV"
+            printf 'export PATH=%q:$PATH\n' "$tools" >> "$BASH_ENV"
   daily-hold-dirs:
     description: The workspace folders a daily writes its held pointers and evidence to (adea#290)
     steps:
@@ -265,15 +256,15 @@ commands:
 
 jobs:
   release:
-    machine: true
-    resource_class: adea-ai/linux
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
     steps:
-      - checkout
-      - runner-setup
+      - checkout-release-main
+      - hosted-release-node
       - run:
-          name: Fetch tags and the shared release tooling
+          name: Fetch the pinned shared release tooling
           command: |
-            git fetch -q --tags origin
             npm install --silent --prefix "$ADEA_JOB_TMP/rp" --no-audit --no-fund release-please@17.11.2
             curl -fsS -H "PRIVATE-TOKEN: $GITLAB_RELEASE_TOKEN" -o "$ADEA_JOB_TMP/release-please-gitlab.mjs" \
               "https://gitlab.com/api/v4/projects/adea-ai%2Fmisc%2Fci-templates/repository/files/circleci%2Frelease-please-gitlab.mjs/raw?ref=<< pipeline.parameters.release_tooling_ref >>"
@@ -283,23 +274,21 @@ jobs:
       - persist_to_workspace:
           root: .
           paths: [release-out]
-      - runner-cleanup
 
   publish:
-    machine: true
-    resource_class: adea-ai/linux
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
     steps:
-      # A directory of this pipeline's own: the host keeps /tmp between jobs.
       - attach_workspace:
           at: /tmp/adea-release/<< pipeline.id >>
-      - checkout
-      - runner-setup
+      - checkout-release-main
+      - hosted-release-node
       - run:
           name: Decide what to publish
           # This run's release, or else a tagged release npm still lacks (a publish that failed
           # earlier), so a failed publish is retried by the next run on main.
           command: |
-            git fetch -q --tags origin
             # Every package is checked, not one: a run that published audio and then failed on
             # spatial must still be retried. Kept outside the checkout, which may move to an older sha.
             pending="$ADEA_JOB_TMP/publish-check"
@@ -381,11 +370,6 @@ jobs:
             NPM_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
             export NPM_ID_TOKEN NPM_CONFIG_PROVENANCE=false
             bun scripts/publish-packages.mjs
-      - runner-cleanup
-      - run:
-          name: Remove this pipeline's attached workspace
-          when: always
-          command: rm -rf "/tmp/adea-release/<< pipeline.id >>"
 
   # Disposable hosted Apple silicon; the daily uses the same pinned release tools as Linux.
   desktop-daily-macos:
