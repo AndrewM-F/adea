@@ -358,7 +358,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.65.0",
+    "@adea-ai/app-framework": "0.65.4",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",
