@@ -444,6 +444,11 @@ describe('Remove project, then add the same folder again', () => {
   test('remove retires the app-owned worktrees and leaves no prepared checkout behind', async () => {
     const shell = await boot()
     try {
+      // Exercise native worktrees even on a host with a supported GitButler binary.
+      writeFileSync(
+        join(shell.dataDir, 'desktop-state', 'preferences.json'),
+        JSON.stringify({ worktrees: 'on' })
+      )
       // Authorized on its own: its worktrees live in Adea's owner-only folder.
       const folder = gitFolder(shell.dataDir, 'alone')
       const first = await addProject(shell, folder)
@@ -470,11 +475,15 @@ describe('Remove project, then add the same folder again', () => {
       expect(preparedOf().length).toBeGreaterThan(0)
 
       await removeProject(shell, first.projectId, first.version)
-      for (let attempt = 0; attempt < 200 && preparedOf().length > 0; attempt += 1)
+      // Git drops the registrations before the background cleanup removes the now-empty folder.
+      const preparedDir = join(managedBase, '.adea-prepared')
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        if (preparedOf().length === 0 && !existsSync(preparedDir)) break
         await new Promise((resolve) => setTimeout(resolve, 10))
+      }
 
       expect(preparedOf()).toEqual([])
-      expect(existsSync(join(managedBase, '.adea-prepared'))).toBe(false)
+      expect(existsSync(preparedDir)).toBe(false)
       expect(await listWorktrees(shell, { archived: false })).toEqual([])
       expect(await listWorktrees(shell)).toEqual([
         expect.objectContaining({
