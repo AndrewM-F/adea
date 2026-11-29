@@ -7422,7 +7422,8 @@ profile identity, under `<data dir>/dev-runtime/browser/profiles`. The data dir 
 the shell's own: `ADEA_DATA_DIR` when it is set and not empty, otherwise
 `~/Library/Application Support/Adea` on macOS, `%LOCALAPPDATA%\Adea` on Windows,
 and `$XDG_DATA_HOME/adea` (default `~/.local/share/adea`) on Linux
-(`desktopDataDir` in `desktop-profile.ts`); the shell's bundled Electrobun CEF window is never reused.
+(`desktopDataDir` in `desktop-profile.ts`); the shell's own Electrobun window
+(system webview, or CEF on Linux) is never reused.
 One process per lane gives each lane its own process-level data store; the
 packaged macOS acceptance evidence for that isolation is still required.
 

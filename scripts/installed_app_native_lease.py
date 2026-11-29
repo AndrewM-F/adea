@@ -2,8 +2,11 @@
 
 This module does not launch an app or admit a native profile.  The caller must
 supply an already owned, private, canonical parent and retain this lease until
-all descendants have stopped.  CEF consumes a path, so these checks do not
-protect a later CEF path open against an uncooperative same-UID rename.
+all descendants have stopped.  The lease is the native-only layout: a private
+run root that holds the lock file and nothing else.  The macOS acceptance
+bundle has no CEF and its WKWebView store is nonpersistent, so no native
+component opens a path under the root; these checks still cannot stop an
+uncooperative same-UID rename after they ran.
 """
 
 from __future__ import annotations
@@ -39,11 +42,9 @@ class OwnedNativeLease:
     name: str
     parent_fd: int
     root_fd: int
-    cef_fd: int
     lock_fd: int
     parent_id: tuple[int, int]
     root_id: tuple[int, int]
-    cef_id: tuple[int, int]
     lock_id: tuple[int, int]
     profile: str
     closed: bool = False
@@ -52,7 +53,7 @@ class OwnedNativeLease:
     def root(self) -> str:
         return os.path.join(self.parent, self.name)
 
-    def validate(self, *, first_launch: bool = True) -> None:
+    def validate(self) -> None:
         """Fail closed on changed descriptors, directory entries or lease."""
         if self.closed:
             raise ValueError("native lease is closed")
@@ -68,11 +69,6 @@ class OwnedNativeLease:
                 self.root_fd,
                 os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False),
                 self.root_id,
-            ),
-            (
-                self.cef_fd,
-                os.stat("cef", dir_fd=self.root_fd, follow_symlinks=False),
-                self.cef_id,
             ),
         )
         for fd, named, expected in checks:
@@ -118,16 +114,15 @@ class OwnedNativeLease:
             fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise ValueError("native lease is held by another owner") from error
-        if set(os.listdir(self.root_fd)) != {"cef", ".native-lease"}:
+        # The root never gains data: the WKWebView store is in memory only.
+        if os.listdir(self.root_fd) != [".native-lease"]:
             raise ValueError("native lease root has unexpected entries")
-        if first_launch and os.listdir(self.cef_fd):
-            raise ValueError("native CEF directory is not empty")
 
-    def inherited_fds(self) -> tuple[int, int, int, int]:
+    def inherited_fds(self) -> tuple[int, int, int]:
         self.validate()
-        return (self.parent_fd, self.root_fd, self.cef_fd, self.lock_fd)
+        return (self.parent_fd, self.root_fd, self.lock_fd)
 
-    def native_bindings(self) -> tuple[dict[str, str], tuple[int, int, int, int]]:
+    def native_bindings(self) -> tuple[dict[str, str], tuple[int, int, int]]:
         """Describe the exact still-held descriptors for a future owned child.
 
         This does not spawn a process or change the installed-app admission gate.
@@ -142,7 +137,6 @@ class OwnedNativeLease:
                 "ADEA_INSTALLED_ACCEPTANCE_PARENT": self.parent,
                 "ADEA_INSTALLED_ACCEPTANCE_PARENT_FD": str(self.parent_fd),
                 "ADEA_INSTALLED_ACCEPTANCE_ROOT_FD": str(self.root_fd),
-                "ADEA_INSTALLED_ACCEPTANCE_CEF_FD": str(self.cef_fd),
                 "ADEA_INSTALLED_ACCEPTANCE_LEASE_FD": str(self.lock_fd),
             },
             descriptors,
@@ -152,7 +146,7 @@ class OwnedNativeLease:
         if self.closed:
             return
         self.closed = True
-        for fd in (self.lock_fd, self.cef_fd, self.root_fd, self.parent_fd):
+        for fd in (self.lock_fd, self.root_fd, self.parent_fd):
             os.close(fd)
 
 
@@ -177,9 +171,6 @@ def create_native_lease(parent: str) -> OwnedNativeLease:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
         root_fd = os.open(name, _directory_flags(), dir_fd=parent_fd)
         opened.append(root_fd)
-        os.mkdir("cef", mode=0o700, dir_fd=root_fd)
-        cef_fd = os.open("cef", _directory_flags(), dir_fd=root_fd)
-        opened.append(cef_fd)
         flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW
         lock_fd = os.open(".native-lease", flags, 0o600, dir_fd=root_fd)
         opened.append(lock_fd)
@@ -189,11 +180,9 @@ def create_native_lease(parent: str) -> OwnedNativeLease:
             name,
             parent_fd,
             root_fd,
-            cef_fd,
             lock_fd,
             _identity(parent_stat),
             _identity(os.fstat(root_fd)),
-            _identity(os.fstat(cef_fd)),
             _identity(os.fstat(lock_fd)),
             profile,
         )

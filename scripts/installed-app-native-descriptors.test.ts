@@ -36,23 +36,20 @@ function lease() {
   roots.push(parent)
   chmodSync(parent, 0o700)
   const root = join(parent, `adea-acceptance-${PROFILE}`)
-  const cef = join(root, 'cef')
   const lock = join(root, '.native-lease')
   mkdirSync(root, { mode: 0o700 })
-  mkdirSync(cef, { mode: 0o700 })
   writeFileSync(lock, '', { mode: 0o600 })
-  const fd = { parent: open(parent), root: open(root), cef: open(cef), lock: open(lock) }
+  const fd = { parent: open(parent), root: open(root), lock: open(lock) }
   const env = (overrides: Record<string, string> = {}): NodeJS.ProcessEnv => ({
     ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: String(fd.parent),
     ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: String(fd.root),
-    ADEA_INSTALLED_ACCEPTANCE_CEF_FD: String(fd.cef),
     ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: String(fd.lock),
     ADEA_INSTALLED_ACCEPTANCE_PARENT: parent,
     ADEA_INSTALLED_ACCEPTANCE_ROOT: root,
     ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID: PROFILE,
     ...overrides,
   })
-  return { parent, root, cef, lock, fd, env }
+  return { parent, root, lock, fd, env }
 }
 
 test('native descriptor binding rejects missing and invalid inherited handles', () => {
@@ -62,7 +59,6 @@ test('native descriptor binding rejects missing and invalid inherited handles', 
     [
       ['PARENT_FD', '90'],
       ['ROOT_FD', '91'],
-      ['CEF_FD', '92'],
       ['LEASE_FD', '93'],
       ['PARENT', '/tmp'],
       ['ROOT', '/tmp/adea-acceptance-00000000-0000-4000-8000-000000000000'],
@@ -72,39 +68,48 @@ test('native descriptor binding rejects missing and invalid inherited handles', 
   expect(() => readInheritedNativeLease(env)).toThrow()
 })
 
-test('a held private lease binds to the child descriptors 3 to 6', () => {
+test('a held private lease binds to the child descriptors 3 to 5', () => {
   const tree = lease()
   const binding = readInheritedNativeLease(tree.env())
   expect(binding).toEqual({
-    descriptors: [tree.fd.parent, tree.fd.root, tree.fd.cef, tree.fd.lock],
+    descriptors: [tree.fd.parent, tree.fd.root, tree.fd.lock],
     environment: {
       ADEA_INSTALLED_ACCEPTANCE_PARENT: tree.parent,
       ADEA_INSTALLED_ACCEPTANCE_ROOT: tree.root,
       ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID: PROFILE,
       ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: '3',
       ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: '4',
-      ADEA_INSTALLED_ACCEPTANCE_CEF_FD: '5',
-      ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '6',
+      ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '5',
     },
   })
+})
+
+test('a binding in the retired CEF layout is refused', () => {
+  const tree = lease()
+  expect(() =>
+    readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_CEF_FD: String(tree.fd.root) }))
+  ).toThrow('retired CEF native lease layout')
+  expect(() => readInheritedNativeLease({ ADEA_INSTALLED_ACCEPTANCE_CEF_FD: '5' })).toThrow(
+    'retired CEF native lease layout'
+  )
 })
 
 test('descriptor numbers must be distinct inherited integers above stdio', () => {
   const tree = lease()
   for (const value of ['', '-4', '4.0', 'x', ' 4']) {
     expect(() =>
-      readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_CEF_FD: value }))
+      readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: value }))
     ).toThrow(
       value === '' ? 'incomplete native acceptance lease' : 'invalid native lease descriptor'
     )
   }
   for (const value of ['0', '2', '9007199254740993']) {
     expect(() =>
-      readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_CEF_FD: value }))
+      readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: value }))
     ).toThrow('invalid native lease descriptor')
   }
   expect(() =>
-    readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_CEF_FD: String(tree.fd.root) }))
+    readInheritedNativeLease(tree.env({ ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: String(tree.fd.root) }))
   ).toThrow('duplicate native lease descriptors')
 })
 
@@ -132,12 +137,6 @@ test('the profile and root must name the canonical leased directory', () => {
       })
     )
   ).toThrow('native lease path is not canonical')
-  // So is a cef entry that is a symlink to another directory.
-  rmSync(tree.cef, { recursive: true })
-  const elsewhere = join(tree.parent, 'elsewhere')
-  mkdirSync(elsewhere, { mode: 0o700 })
-  symlinkSync(elsewhere, tree.cef)
-  expect(() => readInheritedNativeLease(tree.env())).toThrow('native lease path is not canonical')
 })
 
 test('each held descriptor must be the named entry with its private mode and type', () => {
@@ -146,8 +145,8 @@ test('each held descriptor must be the named entry with its private mode and typ
   expect(() =>
     readInheritedNativeLease(
       tree.env({
-        ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: String(tree.fd.cef),
-        ADEA_INSTALLED_ACCEPTANCE_CEF_FD: String(tree.fd.parent),
+        ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: String(tree.fd.root),
+        ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: String(tree.fd.parent),
       })
     )
   ).toThrow('native lease descriptor identity mismatch')
@@ -155,15 +154,15 @@ test('each held descriptor must be the named entry with its private mode and typ
   expect(() =>
     readInheritedNativeLease(
       tree.env({
-        ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: String(tree.fd.cef),
-        ADEA_INSTALLED_ACCEPTANCE_CEF_FD: String(tree.fd.lock),
+        ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: String(tree.fd.root),
+        ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: String(tree.fd.lock),
       })
     )
   ).toThrow('native lease descriptor identity mismatch')
   // Modes that are not exactly owner-only.
   for (const [path, mode, restore] of [
     [tree.root, 0o750, 0o700],
-    [tree.cef, 0o701, 0o700],
+    [tree.parent, 0o701, 0o700],
     [tree.lock, 0o644, 0o600],
   ] as const) {
     chmodSync(path, mode)
@@ -182,13 +181,14 @@ test('each held descriptor must be the named entry with its private mode and typ
   expect(readInheritedNativeLease(tree.env())).not.toBeNull()
 })
 
-test('the leased root holds only the lease file and an empty cef directory', () => {
+test('the leased root holds only the lease file', () => {
   const tree = lease()
-  writeFileSync(join(tree.cef, 'Cookies'), '')
+  // A directory left by the retired CEF layout is unexpected data too.
+  mkdirSync(join(tree.root, 'cef'), { mode: 0o700 })
   expect(() => readInheritedNativeLease(tree.env())).toThrow(
     'native lease root contains unexpected data'
   )
-  rmSync(join(tree.cef, 'Cookies'))
+  rmSync(join(tree.root, 'cef'), { recursive: true })
   writeFileSync(join(tree.root, 'extra'), '')
   expect(() => readInheritedNativeLease(tree.env())).toThrow(
     'native lease root contains unexpected data'

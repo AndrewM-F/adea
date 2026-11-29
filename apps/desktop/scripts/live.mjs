@@ -10,6 +10,10 @@
 //
 //   bun run desktop:live            # cloud: the local web dev server (localhost:3000)
 //   bun run desktop:live --hosted   # cloud: the hosted origin (deliberate opt-in)
+//
+// On macOS the window is WKWebView (shell/src/desktop-renderer.ts), so there is no CDP endpoint
+// and no remote-debugging port. Inspect the UI with right-click > Inspect Element in this
+// developer app's window; release builds do not offer it.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -91,7 +95,7 @@ const preflight = runPreflight({
 
 if (preflight.alreadyRunning) {
   // One checkout, one live app: raise the window that is already there rather than starting a
-  // second Vite and shell against the same ports, lease and CEF profile.
+  // second Vite and shell against the same ports, lease and web data.
   // Only a window that exists: opening the bundle before the running instance has started it would
   // start it without its dev server, and that launch hands itself to the launcher, which lands here.
   if (bundlePids({ run: runSync, checkout: repositoryRoot }).length > 0)
@@ -247,6 +251,10 @@ const shellEnv = {
   ADEA_CLIENT_DEV_URL: `http://127.0.0.1:${vitePort}`,
   ADEA_SHELL_PORT: String(shellPort),
   ADEA_DATA_DIR: dataDir,
+  // Only this developer app offers Inspect Element: the framework's patched macOS wrapper turns
+  // WebKit's developer extras on for this variable alone (its WEBKIT_DEVELOPER_EXTRAS_VARIABLE),
+  // and no release build sets it.
+  ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS: '1',
   ...(hosted ? { ADEA_ALLOW_HOSTED_CLOUD: 'true', ADEA_CLOUD_ORIGIN: target.cloudOrigin } : {}),
 }
 
@@ -317,7 +325,7 @@ function shutdown(code) {
   void lifecycle.shutdown(code)
 }
 // A closed terminal sends SIGHUP: without this handler Node exits at once and leaves the app's
-// helpers holding the lease and the CEF profile, which is what stops the next launch.
+// helpers holding the lease and the window's web data, which is what stops the next launch.
 process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 process.on('SIGHUP', () => shutdown(0))

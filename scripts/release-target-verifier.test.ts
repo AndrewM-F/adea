@@ -1,7 +1,7 @@
 // Adea's contents gate for the staged app archive (`release:inspect` in the
 // shared release-assets workflow): every bundled component, no Agent Sim
-// payload, a client built for the release cloud origin, and on Linux and
-// Windows no stock CEF helper (#1834).
+// payload, a client built for the release cloud origin, no CEF on macOS and
+// Windows, no stock CEF helper on Linux and no stock WKWebView wrapper on macOS (#1834).
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -17,14 +17,31 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  PLATFORM_RENDERER,
   LINUX_INSTANCE_LOCK_GUARD,
+  nativeWrapperProvenanceBytes,
   STOCK_CEF_HELPER_SHA256,
+  STOCK_NATIVE_WRAPPER_CODE_DIGEST,
   verifyReleasePayload,
 } from '../apps/desktop/scripts/verify-release-payload.mjs'
+import { machoCodeDigest } from '../apps/desktop/scripts/macho-code-digest.mjs'
+import { DESKTOP_RENDERERS } from '../apps/desktop/shell/src/desktop-renderer'
 
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const PATCHED_HELPER = 'main-frame-only helper'
 const STOCK_HELPER = 'stock helper'
+/** A thin arm64 Mach-O with no load commands, so machoCodeDigest reads it, carrying `body`. */
+const machO = (body: string) => {
+  const header = Buffer.alloc(32)
+  header.writeUInt32LE(0xfeedfacf, 0)
+  header.writeUInt32LE(0x0100000c, 4) // CPU_TYPE_ARM64
+  header.writeUInt32LE(6, 12) // MH_DYLIB
+  return Buffer.concat([header, Buffer.from(body)])
+}
+const PATCHED_WRAPPER = machO(
+  'main-frame-only native wrapper reading ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
+)
+const STOCK_WRAPPER = machO('stock native wrapper')
 const STOCK_LAUNCHER = 'async function main() {\n  let lib;\n}\nmain();\n'
 const LOCKED_LAUNCHER = `async function main() {\n  ${LINUX_INSTANCE_LOCK_GUARD}30000)) return;\n  let lib;\n}\nmain();\n`
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -72,7 +89,12 @@ const verify = (
   platform: string,
   path: string,
   options: Parameters<typeof verifyReleasePayload>[2] = {}
-) => verifyReleasePayload(platform, path, { voiceAppRoot: VOICE_APP_ROOT, ...options })
+) =>
+  verifyReleasePayload(platform, path, {
+    voiceAppRoot: VOICE_APP_ROOT,
+    patchedNativeWrapper: PATCHED_WRAPPER,
+    ...options,
+  })
 
 function archive(
   directory: string,
@@ -82,7 +104,7 @@ function archive(
     omit?: string
     omitPaths?: string[]
     extra?: string
-    replace?: Record<string, string>
+    replace?: Record<string, string | Buffer>
     /** Symlinks to add: path → target. */
     links?: Record<string, string>
   } = {}
@@ -91,7 +113,7 @@ function archive(
   const windows = platform === 'windows-x64'
   const top = mac ? 'Adea.app' : 'Adea'
   const resources = mac ? 'Contents/Resources' : 'Resources'
-  const files: Record<string, string> = {
+  const files: Record<string, string | Buffer> = {
     [`${resources}/app/client/index.html`]: '<html></html>',
     [`${resources}/app/herdr-core/herdr-core${windows ? '.exe' : ''}`]: '//',
     [`${resources}/app/herdr-core/herdr-core.json`]: '{}',
@@ -102,18 +124,25 @@ function archive(
         }
       : {}),
     [`${resources}/app/update-helper.js`]: '//',
-    ...(mac
-      ? {}
-      : {
-          [`bin/${windows ? 'libcef.dll' : 'libcef.so'}`]: 'cef',
-          [`bin/bun Helper${windows ? '.exe' : ''}`]: PATCHED_HELPER,
-          [`bin/bun Helper (Renderer)${windows ? '.exe' : ''}`]: PATCHED_HELPER,
-          ...(windows ? {} : { [`${resources}/main.js`]: LOCKED_LAUNCHER }),
-        }),
+    // Linux and Windows bundle CEF; macOS renders with the system webview.
+    ...(platform === 'linux-x64'
+      ? {
+          'bin/libcef.so': 'cef',
+          'bin/bun Helper': PATCHED_HELPER,
+          'bin/bun Helper (Renderer)': PATCHED_HELPER,
+          [`${resources}/main.js`]: LOCKED_LAUNCHER,
+        }
+      : {}),
+    ...(windows
+      ? {
+          'bin/libcef.dll': 'cef',
+          'bin/bun Helper.exe': PATCHED_HELPER,
+          'bin/bun Helper (Renderer).exe': PATCHED_HELPER,
+        }
+      : {}),
     ...(mac
       ? {
-          'Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework':
-            'cef',
+          'Contents/MacOS/libNativeWrapper.dylib': PATCHED_WRAPPER,
           'Contents/Resources/AppIcon.icns': 'icon',
           'Contents/Resources/app/voice-helpers/adea-voice-helper': VOICE_HELPER,
           'Contents/Resources/app/voice-helpers/voice-helpers.json': VOICE_RECORD,
@@ -187,15 +216,105 @@ describe('verifyReleasePayload', () => {
     })
   }
 
-  test('requires the CEF framework in the macOS bundle', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'adea-release-payload-'))
+  test('expects the renderer the shell builds each platform with', () => {
+    expect(PLATFORM_RENDERER).toEqual({
+      'macos-arm64': DESKTOP_RENDERERS.mac,
+      'windows-x64': DESKTOP_RENDERERS.win,
+      'linux-x64': DESKTOP_RENDERERS.linux,
+    })
+  })
+
+  test('refuses CEF in a macOS archive, which renders with the system webview', () => {
+    withArchive(
+      'macos-arm64',
+      {
+        extra:
+          'Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework',
+      },
+      (path) => expect(() => verify('macos-arm64', path)).toThrow('bundles CEF')
+    )
+  })
+
+  test("reads the framework's patched wrapper only on macOS, and refuses a machine without it", async () => {
+    expect(await nativeWrapperProvenanceBytes('linux-x64')).toBeUndefined()
+    const cache = mkdtempSync(join(tmpdir(), 'adea-native-wrapper-provenance-'))
     try {
-      // A Linux-layout archive checked as macOS has no Adea.app tree at all.
-      const path = archive(directory, 'linux-x64')
-      expect(() => verify('macos-arm64', path)).toThrow('Chromium Embedded Framework')
+      await expect(
+        nativeWrapperProvenanceBytes('macos-arm64', { ADEA_CEF_HELPER_CACHE: cache })
+      ).rejects.toThrow('Native wrapper provenance is missing')
     } finally {
-      rmSync(directory, { recursive: true, force: true })
+      rmSync(cache, { recursive: true, force: true })
     }
+  })
+
+  test('refuses a macOS archive whose WKWebView wrapper is the stock 2.0.5 build (#1834)', () => {
+    const stockNativeWrapperDigest = machoCodeDigest(STOCK_WRAPPER)
+    const result = withArchive('macos-arm64', {}, (path) =>
+      verify('macos-arm64', path, { stockNativeWrapperDigest })
+    )
+    expect(result.nativeWrapper).toBeTrue()
+    expect(result.renderer).toBe('native')
+    withArchive(
+      'macos-arm64',
+      { replace: { 'Contents/MacOS/libNativeWrapper.dylib': STOCK_WRAPPER } },
+      (path) =>
+        expect(() => verify('macos-arm64', path, { stockNativeWrapperDigest })).toThrow(
+          'stock Electrobun 2.0.5 WKWebView wrapper'
+        )
+    )
+    // A patched wrapper still has to gate WebKit's inspector on the developer-app variable.
+    withArchive(
+      'macos-arm64',
+      {
+        replace: {
+          'Contents/MacOS/libNativeWrapper.dylib': machO('main-frame-only native wrapper'),
+        },
+      },
+      (path) =>
+        expect(() => verify('macos-arm64', path, { stockNativeWrapperDigest })).toThrow(
+          'offers the Web Inspector in release builds'
+        )
+    )
+    // Provenance: only the framework's patched build from this machine passes. A re-signed copy of
+    // it does (the code digest ignores the signature); any other gated build does not.
+    withArchive(
+      'macos-arm64',
+      {
+        replace: {
+          'Contents/MacOS/libNativeWrapper.dylib': machO(
+            'another wrapper reading ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
+          ),
+        },
+      },
+      (path) =>
+        expect(() => verify('macos-arm64', path, { stockNativeWrapperDigest })).toThrow(
+          "not the framework's patched build"
+        )
+    )
+    withArchive('macos-arm64', {}, (path) =>
+      expect(() =>
+        verify('macos-arm64', path, { stockNativeWrapperDigest, patchedNativeWrapper: undefined })
+      ).toThrow("needs the framework's patched WKWebView wrapper")
+    )
+    // A wrapper the code digest cannot read fails closed instead of falling back to its sha256.
+    withArchive(
+      'macos-arm64',
+      { replace: { 'Contents/MacOS/libNativeWrapper.dylib': 'not a Mach-O' } },
+      (path) =>
+        expect(() => verify('macos-arm64', path, { stockNativeWrapperDigest })).toThrow(
+          'not a thin arm64 Mach-O'
+        )
+    )
+    withArchive('macos-arm64', { omitPaths: ['Contents/MacOS/libNativeWrapper.dylib'] }, (path) =>
+      expect(() => verify('macos-arm64', path)).toThrow('libNativeWrapper.dylib')
+    )
+    expect(STOCK_NATIVE_WRAPPER_CODE_DIGEST).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  test('a Linux-layout archive checked as macOS has no Adea.app tree at all', () => {
+    withArchive('linux-x64', {}, (path) =>
+      expect(() => verify('macos-arm64', path)).toThrow('missing')
+    )
   })
 
   test('rejects an archive carrying Agent Sim payload', () => {
@@ -350,6 +469,7 @@ describe('the pinned Voice helpers in the macOS archive', () => {
         (path) =>
           expect(() =>
             verifyReleasePayload('macos-arm64', path, {
+              patchedNativeWrapper: PATCHED_WRAPPER,
               voiceAppRoot: lockRoot(sha256(VOICE_HELPER.replace('1.2.3', '1.2.2'))),
             })
           ).toThrow('reports release 1.2.2')

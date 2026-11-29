@@ -1,21 +1,22 @@
 import { signsMacosBuild } from '@adea-ai/app-framework/desktop-build'
 import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 import { developerAppIdentity, isDeveloperApp } from '@adea-ai/app-framework/developer-app'
-import { createRendererProfile } from '@adea-ai/app-framework/renderer-profile'
 import type { ElectrobunConfig } from 'electrobun'
 import desktopPackage from '../package.json'
+import { desktopRendererBuild } from './src/desktop-renderer'
 
 // The release workflow builds with the planned release version (a calendar
 // version, `-dev.N` for dev builds); every other build uses the package version.
 const version = process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version
 if (!isReleaseVersion(version)) throw new Error('Invalid desktop release version')
 
-// Adea desktop shell: Bun main process with bundled CEF
-// (docs/decisions/0006-browser-lanes-and-desktop-shell.md). The framework's CEF
-// profile bundles CEF, makes it the default renderer (installer qualification
-// checks the packaged build.json for exactly this) and keeps Chromium's
-// security-relaxing flags off.
-const cef = createRendererProfile('cef')
+// Adea desktop shell: Bun main process. The window renderer is the system webview on macOS
+// (WKWebView) and the bundled CEF on Windows and Linux
+// (docs/decisions/0006-browser-lanes-and-desktop-shell.md, "Renderer change (2026-11-25)";
+// src/desktop-renderer.ts). Each platform's fragment sets bundleCEF and the default renderer
+// (installer qualification checks the packaged build.json for exactly this); where CEF is
+// bundled it keeps Chromium's security-relaxing flags off.
+const renderer = desktopRendererBuild()
 
 // The developer app (`bun run desktop:live`, the framework's developer app) is its own
 // app: named Adea (Dev), its own identifier (so macOS keeps it apart from an installed
@@ -40,7 +41,9 @@ export default {
   scripts: {
     // The framework's checksum-guarded Windows runtime correction (no-op on
     // macOS and Linux); it fails the build on unknown Windows runtime bytes. For the
-    // developer app it also names the macOS bundle "Adea (Dev).app".
+    // developer app it also names the macOS bundle "Adea (Dev).app". The main-frame-only
+    // bridges (#1834) are installed here too: CEF helpers on Linux, and, from the framework
+    // release that carries it, the WKWebView native wrapper on macOS.
     postBuild: 'scripts/secure-windows-build.ts',
   },
   build: {
@@ -80,7 +83,7 @@ export default {
       'build/voice-helpers': 'voice-helpers',
     },
     mac: {
-      ...cef.build.mac,
+      ...renderer.mac,
       ...(live ? { icons: 'build/live-icon.iconset' } : {}),
       // Electrobun signs the finalized stable payload before it archives it.
       // The release builder supplies an ad-hoc identity unless a Developer ID
@@ -100,9 +103,9 @@ export default {
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
     },
     linux: {
-      ...cef.build.linux,
+      ...renderer.linux,
       chromiumFlags: {
-        ...cef.build.linux.chromiumFlags,
+        ...renderer.linux.chromiumFlags,
         // A second launch on the same CEF profile is handed to the running app by Chromium's
         // process singleton, which then opened a default "New Tab" Chrome window for it. With
         // this switch on the handed-over command line it opens nothing; the second shell shows
@@ -110,6 +113,6 @@ export default {
         'no-startup-window': true,
       },
     },
-    win: cef.build.win,
+    win: renderer.win,
   },
 } satisfies ElectrobunConfig

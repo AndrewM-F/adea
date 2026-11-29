@@ -142,6 +142,24 @@ export function prependRuntimeHistory(
 }
 
 /** One mounted session's history request lifetime; shared UI owns scroll anchoring. */
+/**
+ * Aborts when either signal does. `AbortSignal.any` arrived in Safari 17.4, after the macOS 14
+ * WebKit the desktop window may run on.
+ */
+function anySignal(first: AbortSignal, second: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([first, second])
+  const controller = new AbortController()
+  const abort = (source: AbortSignal) => () => controller.abort(source.reason)
+  for (const source of [first, second]) {
+    if (source.aborted) {
+      controller.abort(source.reason)
+      break
+    }
+    source.addEventListener('abort', abort(source), { once: true, signal: controller.signal })
+  }
+  return controller.signal
+}
+
 export function createRuntimeHistoryLoader(input: {
   state: () => TranscriptAccumulator
   commit: (state: TranscriptAccumulator) => void
@@ -169,9 +187,7 @@ export function createRuntimeHistoryLoader(input: {
       return Promise.reject(new DOMException('Transcript history load cancelled.', 'AbortError'))
     if (pending) return pending
     if (!hasOlder()) return Promise.resolve()
-    const signal = options.signal
-      ? AbortSignal.any([lifetime.signal, options.signal])
-      : lifetime.signal
+    const signal = options.signal ? anySignal(lifetime.signal, options.signal) : lifetime.signal
     if (signal.aborted)
       return Promise.reject(new DOMException('Transcript history load cancelled.', 'AbortError'))
     const mounted = input.state()

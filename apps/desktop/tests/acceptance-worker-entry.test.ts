@@ -26,9 +26,13 @@ import {
 
 const shell = join(import.meta.dir, '../shell')
 const source = readFileSync(join(shell, 'src/bun/index.ts'), 'utf8')
-const identity = { root: '/owned/cef', profile: 'synthetic-profile', view: 42 }
+const identity = {
+  root: '/owned/adea-acceptance-synthetic-profile',
+  profile: 'synthetic-profile',
+  view: 42,
+}
 type Snapshot = {
-  cef: number
+  ready: number
   root: string | null
   wk: number
   profile: string | null
@@ -56,9 +60,9 @@ function sequence(values: (Snapshot | null)[]) {
     closed: () => closed,
   }
 }
-const pending: Snapshot = { cef: 0, root: null, wk: 0, profile: null, view: 0 }
-const cefReady: Snapshot = { cef: 1, root: identity.root, wk: 0, profile: null, view: 0 }
-const wkReady: Snapshot = { ...cefReady, wk: 1, profile: identity.profile, view: identity.view }
+const pending: Snapshot = { ready: 0, root: null, wk: 0, profile: null, view: 0 }
+const nativeReady: Snapshot = { ready: 1, root: identity.root, wk: 0, profile: null, view: 0 }
+const wkReady: Snapshot = { ...nativeReady, wk: 1, profile: identity.profile, view: identity.view }
 
 describe('acceptance-only worker entry', () => {
   test('composes the actual pinned worker with explicit non-OS ports', () => {
@@ -91,7 +95,7 @@ describe('acceptance-only worker entry', () => {
     )
   })
 
-  test('writes only exclusive entries and gates the dynamic shell import on native CEF readiness', () => {
+  test('writes only exclusive entries and gates the dynamic shell import on native readiness', () => {
     const root = mkdtempSync(join(tmpdir(), 'adea-acceptance-entry-'))
     try {
       mkdirSync(join(root, 'src/bun'), { recursive: true })
@@ -201,36 +205,41 @@ describe('native acknowledgement barrier', () => {
 
   test('rejects wrong ABI, process and image identities', () => {
     const expected = { pid: 42, path: '/owned/libNativeWrapper.dylib' }
-    expect(() => assertNativeImage({ ...expected, abi: 1 }, expected)).not.toThrow()
-    expect(() => assertNativeImage({ ...expected, abi: 2 }, expected)).toThrow('identity mismatch')
-    expect(() => assertNativeImage({ ...expected, pid: 43, abi: 1 }, expected)).toThrow(
+    // ABI 2 is the native-only layout; an ABI 1 (CEF root) library is refused.
+    expect(() => assertNativeImage({ ...expected, abi: 2 }, expected)).not.toThrow()
+    expect(() => assertNativeImage({ ...expected, abi: 1 }, expected)).toThrow('identity mismatch')
+    expect(() => assertNativeImage({ ...expected, pid: 43, abi: 2 }, expected)).toThrow(
       'identity mismatch'
     )
     expect(() =>
-      assertNativeImage({ ...expected, path: '/other/libNativeWrapper.dylib', abi: 1 }, expected)
+      assertNativeImage({ ...expected, path: '/other/libNativeWrapper.dylib', abi: 2 }, expected)
     ).toThrow('identity mismatch')
-    expect(() => assertNativeImage({ ...expected, path: null, abi: 1 }, expected)).toThrow(
+    expect(() => assertNativeImage({ ...expected, path: null, abi: 2 }, expected)).toThrow(
       'identity mismatch'
     )
   })
 
-  test('waits for real CEF and WK phases and closes each handle', async () => {
-    const cef = sequence([null, pending, cefReady])
-    await expect(waitForNativeState(cef.port, identity, 'cef', cef.clock)).resolves.toBeUndefined()
-    expect(cef.closed()).toBe(1)
-    const wk = sequence([pending, cefReady, wkReady])
+  test('waits for the native ready and WK phases and closes each handle', async () => {
+    const ready = sequence([null, pending, nativeReady])
+    await expect(
+      waitForNativeState(ready.port, identity, 'ready', ready.clock)
+    ).resolves.toBeUndefined()
+    expect(ready.closed()).toBe(1)
+    const wk = sequence([pending, nativeReady, wkReady])
     await expect(waitForNativeState(wk.port, identity, 'wk', wk.clock)).resolves.toBeUndefined()
     expect(wk.closed()).toBe(1)
   })
 
   test('rejects wrong roots, wrong stores, impossible states and absent acknowledgements', async () => {
     for (const snapshot of [
-      { ...cefReady, root: '/foreign/cef' },
+      { ...nativeReady, root: '/foreign/adea-acceptance-synthetic-profile' },
+      // The retired CEF layout's root is refused too.
+      { ...nativeReady, root: `${identity.root}/cef` },
       { ...wkReady, profile: 'foreign' },
       { ...pending, wk: 1 },
       { ...pending, root: identity.root },
-      { ...cefReady, profile: identity.profile, view: identity.view },
-      { ...pending, cef: -1 },
+      { ...nativeReady, profile: identity.profile, view: identity.view },
+      { ...pending, ready: -1 },
     ]) {
       const fixture = sequence([snapshot])
       await expect(
@@ -239,9 +248,9 @@ describe('native acknowledgement barrier', () => {
       expect(fixture.closed()).toBe(1)
     }
     const missing = sequence([pending])
-    await expect(waitForNativeState(missing.port, identity, 'cef', missing.clock)).rejects.toThrow(
-      'timed out'
-    )
+    await expect(
+      waitForNativeState(missing.port, identity, 'ready', missing.clock)
+    ).rejects.toThrow('timed out')
     expect(missing.closed()).toBe(1)
   })
 })

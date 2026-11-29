@@ -161,6 +161,24 @@ profile the map in a browser, set `localStorage['adea:scene-profile'] = '1'`, re
 Virtual view, then run `adeaSceneProfile.hotSpots()` in the console. Off by default; it holds
 phase names and durations only.
 
+## Renderer change (2026-11-25)
+
+macOS now draws the window with the system webview; Windows and Linux bundle
+CEF ([ADR 0006](docs/decisions/0006-browser-lanes-and-desktop-shell.md),
+"Renderer change (2026-11-25)"). The baselines above were measured on the CEF
+build, so re-measure warm boot, RSS and the scene budgets on WKWebView before
+comparing against them.
+
+- Size (Adea 0.143.0 arm64): the app drops by about 280 MB, the Chromium
+  Embedded Framework and its five helper apps, from 439 MB to about 155 MB. The
+  DMG should drop from 174 MB to about 65-80 MB (estimate, not measured).
+- Updates: the slim-archive rows above are history. Neither this repo nor the
+  app framework still has the runtime-hash gate, and releases ship the full
+  archive, so the smaller app is also the smaller update.
+- CDP-based measurements (`JSHeapUsedSize` above) do not exist on macOS any
+  more. Use the Web Inspector's Timelines tab (Inspect Element in Adea (Dev)), or
+  measure on Linux.
+
 ## Rules
 
 - New perf claims need a same-method before/after measurement (this skill's

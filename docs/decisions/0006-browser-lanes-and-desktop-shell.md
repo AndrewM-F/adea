@@ -2,7 +2,9 @@
 
 - Status: Accepted (2026-09-12). **Final shell selection: Electrobun 2.0.1 +
   Bun 1.4 + bundled CEF**, measured in M5.2 and locked here; see "Final
-  selection" below.
+  selection" below. Amended 2026-11-25: the window renderer is now the
+  system webview on macOS and CEF on Windows and Linux; see "Renderer
+  change (2026-11-25)".
 - Date: 2026-09-12
 - Tracks: #368 (this decision), #369 (shell benchmark), #370 (implementation),
   #371 (cleanup): milestone M5, Desktop Shell Re-evaluation. The M5.2
@@ -188,3 +190,53 @@ Benchmark harnesses live under `apps/` and are inventoried for removal in
 #371. The milestone ends with one optimized shell, this document extended with
 the M5.2 scores and the final selection, and no harness or migration leftovers
 (grep-clean), per the milestone's end state.
+
+## Renderer change (2026-11-25)
+
+The shell keeps Electrobun and Bun, but the window renderer is now chosen per
+platform: the system webview on macOS (WKWebView), and the bundled CEF on
+Linux, where WebKitGTK varies by distro. Windows was planned for WebView2 but
+stays on CEF for now: a real WebView2 probe on Windows 11 (runtime 158, Nov 29)
+showed a cross-site iframe seeing all four Electrobun bridges, while the
+framework's patched CEF helpers keep them to the main frame. Windows moves to
+WebView2 once the framework enforces main-frame-only bridges and turns DevTools
+off there, and the probe enforces `isolated` for system webviews. `apps/desktop/shell/src/desktop-renderer.ts` holds the
+map; `electrobun.config.ts` builds each platform from it and the shell creates
+its window and updater with the running platform's renderer, so a window never
+runs a renderer its build.json does not bundle.
+
+Why: the sidebar browser no longer needs an in-window Chromium. Its lanes run
+in a separate headless Chrome (the browser rollout), so CEF in the macOS bundle
+only drew Adea's own UI. Dropping it removes about 280 MB from the macOS app and
+the CEF update cadence from macOS releases. The cost-benefit is recorded in the
+2026-11-25 CEF evaluation.
+
+What changes:
+
+- **Security.** The main-frame-only bridge rule (#1834) now has to hold for the
+  system webviews too. Electrobun 2.0.5 injects its preload, which carries the
+  RPC key, into every frame on WKWebView and WebView2, and its WKWebView message
+  handlers do not check the sending frame. The framework patches both (a
+  backport of Electrobun 2.0.6's macOS fix, and a top-frame guard for the
+  Windows preload), and the release verifier refuses a macOS bundle with the
+  stock 2.0.5 native wrapper.
+- **Updates.** A CEF install cannot accept a native payload until its updater
+  accepts both renderers. The first macOS release on the system webview must
+  follow a bridge release that still runs CEF, accepts either payload and saves
+  the storage snapshot.
+- **Debugging.** There is no CDP endpoint for the macOS window. Use Inspect
+  Element in Adea (Dev) (`desktop:live`), the only build that turns WebKit's
+  developer extras on; release builds do not offer the inspector. Agent
+  browser automation is unaffected because it never drove the window.
+- **Compatibility floor.** The UI must run on Safari 17 WebKit (macOS 14, the
+  shell's minimum) and on current WebView2. Chromium-only APIs need feature
+  detection.
+- **Storage.** The system webview keeps its own website data, apart from the
+  CEF profile. The device preferences the UI keeps in `localStorage` are
+  carried over (`renderer-storage-carryover.ts`): a CEF build saves a snapshot
+  through the bridge, and the first system-webview build fills the missing keys
+  once. IndexedDB is not carried; it holds relay sessions with non-extractable
+  keys, and the desktop window approves its new relay session itself.
+
+The measurements in "Final selection" describe the CEF build and stay as the
+record of that selection.

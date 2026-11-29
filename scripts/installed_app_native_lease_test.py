@@ -33,7 +33,7 @@ class NativeLeaseTests(unittest.TestCase):
         fixture = Path(__file__).with_name("installed-app-native-descriptor-fixture.ts")
         child = Path(self.parent, "synthetic-child")
         child.write_text(
-            "#!/usr/bin/python3\nimport json, os\nprint(json.dumps([os.fstat(int(os.environ[k])).st_ino for k in ('ADEA_INSTALLED_ACCEPTANCE_PARENT_FD','ADEA_INSTALLED_ACCEPTANCE_ROOT_FD','ADEA_INSTALLED_ACCEPTANCE_CEF_FD','ADEA_INSTALLED_ACCEPTANCE_LEASE_FD')]))\n"
+            "#!/usr/bin/python3\nimport json, os\nprint(json.dumps([os.fstat(int(os.environ[k])).st_ino for k in ('ADEA_INSTALLED_ACCEPTANCE_PARENT_FD','ADEA_INSTALLED_ACCEPTANCE_ROOT_FD','ADEA_INSTALLED_ACCEPTANCE_LEASE_FD')]))\n"
         )
         child.chmod(0o700)
         env, fds = self.lease.native_bindings()
@@ -53,15 +53,14 @@ class NativeLeaseTests(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         self.assertEqual(json.loads(valid.stdout), expected)
         self.assertNotEqual(run(fds[:-1]).returncode, 0)
-        cef = Path(self.lease.root, "cef")
-        cef.rename(Path(self.lease.root, "old-cef"))
-        cef.mkdir(mode=0o700)
+        # Any new entry in the root, here the retired CEF directory, is refused.
+        Path(self.lease.root, "cef").mkdir(mode=0o700)
         self.assertNotEqual(run(fds).returncode, 0)
 
     def test_owned_parent_forwards_fresh_binding_and_waits_for_runner(self):
         receipt = Path(self.parent, "runner-receipt")
         code = """import fcntl, json, os, sys
-keys=('PARENT_FD','ROOT_FD','CEF_FD','LEASE_FD')
+keys=('PARENT_FD','ROOT_FD','LEASE_FD')
 fds=[int(os.environ['ADEA_INSTALLED_ACCEPTANCE_'+k]) for k in keys]
 root=os.environ['ADEA_INSTALLED_ACCEPTANCE_ROOT']
 probe=os.open(os.path.join(root,'.native-lease'), os.O_RDONLY)
@@ -81,7 +80,7 @@ sys.exit(17)
         self.assertEqual(result, 17)
         root, identities = json.loads(receipt.read_text())
         self.assertNotEqual(root, "/stale")
-        self.assertEqual(len(identities), 4)
+        self.assertEqual(len(identities), 3)
         self.assertTrue(Path(root, ".native-lease").is_file())
         probe = os.open(Path(root, ".native-lease"), os.O_RDONLY)
         try:
@@ -210,7 +209,7 @@ sys.exit(17)
 
     def test_lease_excludes_an_independent_holder_and_is_inherited_by_a_child(self):
         self.lease.validate()
-        code = """import fcntl, os, sys\np, r, c, l = map(int, sys.argv[1:])\nparent=os.environ['ADEA_INSTALLED_ACCEPTANCE_PARENT']\nroot=os.environ['ADEA_INSTALLED_ACCEPTANCE_ROOT']\nassert os.path.samestat(os.fstat(p), os.stat(parent, follow_symlinks=False))\nassert os.path.samestat(os.fstat(r), os.stat(os.path.basename(root), dir_fd=p, follow_symlinks=False))\nassert os.path.samestat(os.fstat(c), os.stat('cef', dir_fd=r, follow_symlinks=False))\nassert os.path.samestat(os.fstat(l), os.stat('.native-lease', dir_fd=r, follow_symlinks=False))\nprobe=os.open('.native-lease', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=r)\ntry:\n    try: fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)\n    except BlockingIOError: pass\n    else: raise AssertionError('another owner acquired the lease')\nfinally: os.close(probe)\n"""
+        code = """import fcntl, os, sys\np, r, l = map(int, sys.argv[1:])\nparent=os.environ['ADEA_INSTALLED_ACCEPTANCE_PARENT']\nroot=os.environ['ADEA_INSTALLED_ACCEPTANCE_ROOT']\nassert os.path.samestat(os.fstat(p), os.stat(parent, follow_symlinks=False))\nassert os.path.samestat(os.fstat(r), os.stat(os.path.basename(root), dir_fd=p, follow_symlinks=False))\nassert os.path.samestat(os.fstat(l), os.stat('.native-lease', dir_fd=r, follow_symlinks=False))\nprobe=os.open('.native-lease', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=r)\ntry:\n    try: fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)\n    except BlockingIOError: pass\n    else: raise AssertionError('another owner acquired the lease')\nfinally: os.close(probe)\n"""
         bindings, fds = self.lease.native_bindings()
         result = subprocess.run(
             [sys.executable, "-c", code, *(str(fd) for fd in fds)],
@@ -286,9 +285,9 @@ sys.exit(17)
             os.close(foreign)
 
     def test_nonempty_and_unowned_mode_are_rejected(self):
-        path = Path(self.lease.root, "cef", "unknown")
+        path = Path(self.lease.root, "unknown")
         path.write_text("preserve")
-        with self.assertRaisesRegex(ValueError, "not empty"):
+        with self.assertRaisesRegex(ValueError, "unexpected entries"):
             self.lease.validate()
         self.assertEqual(path.read_text(), "preserve")
         path.unlink()
@@ -299,14 +298,21 @@ sys.exit(17)
         # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.lease.root, 0o700)
 
-    def test_replaced_cef_and_symlink_are_rejected_without_touching_either(self):
+    def test_native_only_layout_has_no_cef_directory_or_descriptor(self):
+        self.assertEqual(os.listdir(self.lease.root), [".native-lease"])
+        bindings, fds = self.lease.native_bindings()
+        self.assertEqual(len(fds), 3)
+        self.assertNotIn("ADEA_INSTALLED_ACCEPTANCE_CEF_FD", bindings)
+
+    def test_planted_symlink_is_rejected_without_touching_it(self):
         root = Path(self.lease.root)
-        (root / "cef").rename(root / "original-cef")
-        (root / "cef").symlink_to(root / "original-cef", target_is_directory=True)
+        elsewhere = Path(self.parent, "elsewhere")
+        elsewhere.mkdir(mode=0o700)
+        (root / "cef").symlink_to(elsewhere, target_is_directory=True)
         with self.assertRaises(ValueError):
             self.lease.validate()
         self.assertTrue((root / "cef").is_symlink())
-        self.assertTrue((root / "original-cef").is_dir())
+        self.assertTrue(elsewhere.is_dir())
 
     def test_replaced_root_and_lock_are_rejected(self):
         root = Path(self.lease.root)

@@ -47,7 +47,7 @@ export function listen<T>(
 }
 
 /**
- * Open a web link in the system browser. The CEF webview's window.open cannot
+ * Open a web link in the system browser. The app webview's window.open cannot
  * leave the app, so feedback, help, and source links hand off through the
  * shell, which refuses anything but a plain credential-free http(s) link.
  */

@@ -49,6 +49,7 @@
   padding-block: 0.25rem;
   padding-inline: 2rem 0.5rem;
   pointer-events: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 

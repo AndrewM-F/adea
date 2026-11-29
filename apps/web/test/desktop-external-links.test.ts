@@ -1,0 +1,125 @@
+import { describe, expect, test } from 'bun:test'
+
+import { externalLinkTarget, startExternalLinkHandoff } from '../src/lib/desktop-external-links'
+
+const LOCATION = { href: 'http://127.0.0.1:4789/', origin: 'http://127.0.0.1:4789' }
+
+function anchor(attributes: { href: string; target?: string; download?: boolean }) {
+  return {
+    tagName: 'A',
+    href: new URL(attributes.href, LOCATION.href).href,
+    target: attributes.target ?? '',
+    hasAttribute: (name: string) => name === 'download' && attributes.download === true,
+  }
+}
+
+function fakeWindow() {
+  let click: ((event: Event) => void) | undefined
+  const sameWindow: unknown[][] = []
+  const target = {
+    location: LOCATION,
+    addEventListener: (type: string, listener: (event: Event) => void) => {
+      if (type === 'click') click = listener
+    },
+    open: (...args: unknown[]) => {
+      sameWindow.push(args)
+      return null
+    },
+  }
+  const opened: string[] = []
+  startExternalLinkHandoff(target as unknown as Window, async (url) => {
+    opened.push(url)
+  })
+  const clickOn = (
+    element: unknown,
+    options: { button?: number; defaultPrevented?: boolean } = {}
+  ) => {
+    let prevented = options.defaultPrevented ?? false
+    const event = {
+      button: options.button ?? 0,
+      get defaultPrevented() {
+        return prevented
+      },
+      preventDefault: () => {
+        prevented = true
+      },
+      composedPath: () => [{ tagName: 'SPAN' }, element, { tagName: 'BODY' }],
+    }
+    click?.(event as unknown as Event)
+    return prevented
+  }
+  return { target: target as unknown as Window, opened, sameWindow, clickOn }
+}
+
+describe('desktop external links', () => {
+  test('only plain web links on another origin leave the window', () => {
+    expect(externalLinkTarget('https://adea.dev/help', LOCATION)).toBe('https://adea.dev/help')
+    expect(externalLinkTarget('http://example.com', LOCATION)).toBe('http://example.com/')
+    for (const href of [
+      '/settings',
+      'http://127.0.0.1:4789/other',
+      'https://user:secret@example.com/',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'mailto:someone@example.com',
+      'adea://callback',
+      'http://[bad',
+    ])
+      expect(externalLinkTarget(href, LOCATION)).toBeNull()
+  })
+
+  test('a new-window link in the top document goes to the shell', () => {
+    const fake = fakeWindow()
+    expect(
+      fake.clickOn(anchor({ href: 'https://github.com/adea-ai/adea', target: '_blank' }))
+    ).toBe(true)
+    expect(fake.opened).toEqual(['https://github.com/adea-ai/adea'])
+  })
+
+  test('same-window, handled, download, secondary-button and loopback links stay in the app', () => {
+    const fake = fakeWindow()
+    expect(fake.clickOn(anchor({ href: 'https://example.com/' }))).toBe(false)
+    expect(
+      fake.clickOn(anchor({ href: 'https://example.com/', target: '_blank' }), {
+        defaultPrevented: true,
+      })
+    ).toBe(true)
+    expect(
+      fake.clickOn(anchor({ href: 'https://example.com/a.zip', target: '_blank', download: true }))
+    ).toBe(false)
+    expect(
+      fake.clickOn(anchor({ href: 'https://example.com/', target: '_blank' }), { button: 1 })
+    ).toBe(false)
+    expect(fake.clickOn(anchor({ href: '/settings', target: '_blank' }))).toBe(false)
+    expect(fake.clickOn({ tagName: 'DIV' })).toBe(false)
+    expect(fake.opened).toEqual([])
+  })
+
+  test('window.open hands new windows to the shell and keeps named opens', () => {
+    const fake = fakeWindow()
+    expect(fake.target.open('https://adea.dev/', '_blank', 'noopener')).toBeNull()
+    expect(fake.target.open('https://adea.dev/docs')).toBeNull()
+    expect(fake.target.open('javascript:alert(1)', '_blank')).toBeNull()
+    expect(fake.target.open('https://user:pw@adea.dev/', '_blank')).toBeNull()
+    fake.target.open('/settings', '_self')
+    expect(fake.opened).toEqual(['https://adea.dev/', 'https://adea.dev/docs'])
+    expect(fake.sameWindow).toEqual([['/settings', '_self', undefined]])
+  })
+
+  test('a refused hand-off is swallowed', async () => {
+    let click: ((event: Event) => void) | undefined
+    const target = {
+      location: LOCATION,
+      addEventListener: (_: string, listener: (event: Event) => void) => {
+        click = listener
+      },
+      open: () => null,
+    }
+    startExternalLinkHandoff(target as unknown as Window, () =>
+      Promise.reject(new Error('untrusted external url'))
+    )
+    expect(() => (target.open as Window['open'])('https://adea.dev/')).not.toThrow()
+    expect(click).toBeDefined()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+})

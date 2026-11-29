@@ -13,7 +13,8 @@ swap, the post-exit helper) belongs to the framework and is tested there. Adea
 owns the wiring: which descriptor each channel reads, the trust root, the install
 tree, and how manager states reach the version dialog.
 
-> **Implementation note:** the desktop shell is Electrobun (Bun + CEF); see
+> **Implementation note:** the desktop shell is Electrobun (Bun; the
+> system webview on macOS, CEF on Windows and Linux); see
 > [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md). Apple code
 > signing and notarization are still pending, and the bundle is published and
 > installed **unsigned** (ad-hoc) — see

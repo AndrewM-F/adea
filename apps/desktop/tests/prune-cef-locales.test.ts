@@ -85,3 +85,18 @@ test('links are not followed', async () => {
     rmSync(outside, { recursive: true, force: true })
   }
 })
+
+test('a system webview bundle (macOS, Windows) has no CEF packs and is left alone', async () => {
+  const root = build()
+  try {
+    // An app's own resources may use the same folder names; without CEF nothing is CEF's.
+    const resources = join(root, 'Adea.app/Contents/Resources')
+    pack(join(resources, 'app/client/assets/de.lproj/strings.txt'))
+    pack(join(resources, 'app/client/locales/fr.json'))
+    expect(await pruneCefLocales(root)).toBe(0)
+    expect(existsSync(join(resources, 'app/client/assets/de.lproj/strings.txt'))).toBeTrue()
+    expect(existsSync(join(resources, 'app/client/locales/fr.json'))).toBeTrue()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

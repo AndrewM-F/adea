@@ -3,7 +3,8 @@ import {
   proxyClientDevRequest,
   resolveClientDevOrigin,
 } from '@adea-ai/app-framework/client-dev-proxy'
-// Adea desktop shell — Electrobun 2.x (Bun main process, bundled CEF view).
+// Adea desktop shell — Electrobun 2.x (Bun main process; the window renderer is
+// src/desktop-renderer.ts: WKWebView on macOS, WebView2 on Windows, CEF on Linux).
 // Serves the single UI (apps/web's TanStack Start SPA output, built by
 // apps/desktop/scripts/client.mjs) from disk on a loopback port, injects the
 // bridge script into the document, and hosts the desktop command surface
@@ -112,6 +113,8 @@ import {
 } from '../single-instance'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
+import { desktopRendererFor } from '../desktop-renderer'
+import { rendererStorageCarryOverWindowOptions } from '../renderer-storage-carryover'
 import {
   nativeProfileMode,
   nativeSdkPartitionEvidence,
@@ -405,8 +408,13 @@ const nativeWindow = constructPartitionedWindow({
         url: `http://127.0.0.1:${PORT}/`,
         platform: process.platform,
         transparent: windowTransparentFor(DATA_DIR, process.platform),
+        renderer: desktopRendererFor(process.platform),
       }),
       ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+      ...rendererStorageCarryOverWindowOptions({
+        stateDir: join(DATA_DIR, 'desktop-state'),
+        renderer: desktopRendererFor(process.platform),
+      }),
     }),
 })
 if (nativeAcceptanceProfile) {
@@ -616,7 +624,7 @@ migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
 const updates = await createDesktopUpdater({
   release: releaseConfig,
   repository: ADEA_REPOSITORY,
-  renderer: 'cef',
+  renderer: desktopRendererFor(process.platform),
   entryDirectory: import.meta.dir,
   dataDirectory: DATA_DIR,
   // The channel lives with the shell's other file-backed state (commands.ts).

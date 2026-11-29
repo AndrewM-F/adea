@@ -137,3 +137,15 @@ export function rendererStorageCarryOverPreload(
     "s.setItem(m,'1')}catch(_){}})()"
   )
 }
+
+/**
+ * The window option that carries the snapshot: Electrobun's `BrowserWindow` passes `preload` to
+ * its view as a main-frame user script. Spread into the options, because framework 0.55.4's
+ * ambient Electrobun types do not list `preload` yet.
+ */
+export function rendererStorageCarryOverWindowOptions(
+  input: Readonly<{ stateDir: string; renderer: DesktopRenderer; now?: number }>
+): { preload?: string } {
+  const preload = rendererStorageCarryOverPreload(input)
+  return preload === null ? {} : { preload }
+}

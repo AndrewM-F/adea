@@ -8,7 +8,7 @@
 //     `main` tracks nothing therefore never learns that origin/main moved: the follower
 //     reports "current" forever and the app quietly builds week-old code.
 //  2. A previous instance that died without shutting down leaves its helpers (herdr-core,
-//     CEF) reparented to launchd. The next launch then never becomes the instance owner.
+//     and CEF where the build bundles it) reparented to launchd. The next launch then never becomes the instance owner.
 //
 // Everything here is a small, testable decision plus a thin command runner; the caller
 // decides what to do with the results.
@@ -136,8 +136,8 @@ export function reapProcesses({ pids, kill = process.kill.bind(process), log = (
 export function liveInstanceRunning({ run, checkout, selfPid = process.pid }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
   if (result.status !== 0) return false
-  // A runner owns the instance, whether or not its shell exists yet: it holds the ports, the CEF
-  // profile and the lease, and a second one would race it.
+  // A runner owns the instance, whether or not its shell exists yet: it holds the ports, the window's
+  // web data and the lease, and a second one would race it.
   return parseProcessTable(result.output).some(
     (row) => row.pid !== selfPid && row.command.includes('apps/desktop/scripts/live.mjs')
   )
@@ -147,7 +147,7 @@ export function liveInstanceRunning({ run, checkout, selfPid = process.pid }) {
  * Every pid running from the developer app bundle, live or not.
  *
  * The launcher's own exit uses this: by then "leave a healthy instance alone" no longer applies, and
- * a shell or helper that outlives the launcher holds the lease and the CEF profile.
+ * a shell or helper that outlives the launcher holds the lease and the window's web data.
  */
 export function bundlePids({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
@@ -310,7 +310,7 @@ export function runPreflight({
   followWorkspaceTarget = true,
   installArgs = ['install'],
 }) {
-  // A healthy instance owns the ports, the CEF profile and the lease. A second launch must not
+  // A healthy instance owns the ports, the window's web data and the lease. A second launch must not
   // pull, reinstall or reap beneath it, and must not start a competing Vite and shell: that is
   // how one window ends up half-working while another is still starting.
   if (liveInstanceRunning({ run, checkout })) {

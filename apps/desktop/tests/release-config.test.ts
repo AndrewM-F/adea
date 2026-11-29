@@ -10,6 +10,7 @@ import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-worksp
 import desktopPackage from '../package.json'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
+import { DESKTOP_RENDERERS, desktopRendererFor } from '../shell/src/desktop-renderer'
 
 const root = resolve(import.meta.dir, '..', '..', '..')
 
@@ -51,21 +52,51 @@ test('promotes stable only after a 96-hour soak, from releases built for every p
   }
 })
 
-test('builds the CEF renderer installer qualification expects on every platform', () => {
-  // Installer qualification rejects a package whose build.json default
-  // renderer is not CEF.
-  for (const platform of [shellConfig.build.mac, shellConfig.build.linux, shellConfig.build.win]) {
-    expect(platform.bundleCEF).toBe(true)
-    expect(platform.defaultRenderer).toBe('cef')
-  }
+test('builds each platform with the renderer installer qualification expects', () => {
+  // Installer qualification rejects a package whose build.json default renderer is not the
+  // platform's: the system webview on macOS (no CEF bundled), CEF on Windows and Linux. Windows
+  // stays on CEF until WebView2 keeps the bridges out of cross-site frames: the WebView2 probe on
+  // Nov 29 saw all four bridges in a cross-site iframe.
+  expect(DESKTOP_RENDERERS).toEqual({ mac: 'native', win: 'cef', linux: 'cef' })
+  expect(shellConfig.build.mac.bundleCEF).toBe(false)
+  expect(shellConfig.build.mac.defaultRenderer).toBe('native')
+  expect('chromiumFlags' in shellConfig.build.mac).toBeFalse()
+  expect(shellConfig.build.win.bundleCEF).toBe(true)
+  expect(shellConfig.build.win.defaultRenderer).toBe('cef')
+  expect(shellConfig.build.linux).toEqual({
+    bundleCEF: true,
+    defaultRenderer: 'cef',
+    chromiumFlags: {
+      'disable-web-security': false,
+      'remote-allow-origins': false,
+      'allow-insecure-localhost': false,
+      'remote-debugging-port': false,
+      'no-startup-window': true,
+    },
+  })
+  // The window, its storage carry-over and the updater use the running platform's renderer,
+  // never a fixed one.
+  expect(desktopRendererFor('darwin')).toBe('native')
+  expect(desktopRendererFor('win32')).toBe('cef')
+  expect(desktopRendererFor('linux')).toBe('cef')
+  expect(() => desktopRendererFor('freebsd')).toThrow('Unsupported desktop platform')
+  const shell = readFileSync(resolve(root, 'apps/desktop/shell/src/bun/index.ts'), 'utf8')
+  expect(shell).not.toContain("renderer: 'cef'")
+  expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(3)
+  // The release script qualifies each platform with the renderer it builds.
+  const release = readFileSync(resolve(root, 'scripts/desktop-release.sh'), 'utf8')
+  expect(release).toContain('macos-arm64) renderer=native')
+  expect(release).toContain('linux-x64) renderer=cef')
+  expect(release).toContain('windows-x64) renderer=cef')
 })
 
-test('runs the framework build hook that ships main-frame-only CEF helpers (#1834)', () => {
-  // Stock Electrobun 2.0.5 CEF helpers install the native bridges in every
-  // frame, including the cross-origin hosted Agent Sim iframe. The framework's
-  // desktop-build-hook swaps them for the main-frame-only build before signing
-  // (framework >= 0.23.0); release:inspect then refuses stock Linux and Windows
-  // helpers (scripts/verify-release-payload.mjs).
+test('runs the framework build hook that ships main-frame-only bridges (#1834)', () => {
+  // Stock Electrobun 2.0.5 CEF helpers and its WKWebView wrapper expose the native bridges
+  // to every frame, including the cross-origin hosted Agent Sim iframe. The framework's
+  // desktop-build-hook swaps the CEF helpers (framework >= 0.23.0) and, from the release
+  // that carries it, the macOS native wrapper for main-frame-only builds before signing;
+  // release:inspect refuses stock Linux helpers and a stock macOS wrapper
+  // (scripts/verify-release-payload.mjs).
   expect(shellConfig.scripts.postBuild).toBe('scripts/secure-windows-build.ts')
   const hook = readFileSync(
     resolve(root, 'apps/desktop/shell/scripts/secure-windows-build.ts'),
@@ -160,6 +191,24 @@ test('signs separate CLI descriptors per channel and platform under the CLI iden
     for (const policy of cli)
       expect(policy.payload).toBe(`adea-cli-${tag}-${policy.platform}.tar.gz`)
   }
+})
+
+test('only desktop:live turns on the WebKit inspector', () => {
+  const variable = 'ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
+  const sources = [
+    'apps/desktop/scripts/live.mjs',
+    'apps/desktop/scripts/shell.mjs',
+    'apps/desktop/scripts/build-release.ts',
+    'apps/desktop/shell/electrobun.config.ts',
+    'apps/desktop/shell/src/bun/index.ts',
+    'scripts/desktop-release.sh',
+  ]
+  const setters = sources.filter((path) =>
+    readFileSync(resolve(root, path), 'utf8').includes(`${variable}: '1'`)
+  )
+  expect(setters).toEqual(['apps/desktop/scripts/live.mjs'])
+  for (const path of sources.slice(1))
+    expect(readFileSync(resolve(root, path), 'utf8')).not.toContain(variable)
 })
 
 // A second Linux launch is handed to the running app by Chromium's process singleton; without

@@ -1,9 +1,10 @@
 // Live browser lane engine: one headless Chrome per lane, driven over CDP.
 //
-// The shell itself remains the bundled Electrobun window. Browser lanes get
-// their own Chrome process and owner-only profile directory, so a lane can
-// never reuse the shell or another lane's profile. Navigation is paused at the
-// CDP Fetch request boundary and every document hop goes back through the
+// The shell itself remains the Electrobun window (system webview, or CEF on
+// Linux). Browser lanes get their own Chrome process and owner-only profile
+// directory, so a lane can never reuse the shell or another lane's profile.
+// Navigation is paused at the CDP Fetch request boundary and every document
+// hop goes back through the
 // provider admission hook before it is continued. The engine is deliberately
 // injected at the WebView seam in tests; production spawns the resolved Chrome
 // itself and drives it over its debugging pipe (chrome-pipe.ts), keeping the

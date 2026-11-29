@@ -1,10 +1,13 @@
 // Electrobun postBuild hook, run before release hashing, packaging and signing.
 // The framework's hook comes first: on Windows it removes the WebView2 arguments
-// that disable browser security from the just-built runtime, and on every
-// platform it replaces the bundled CEF helpers with the framework's build that
-// exposes Electrobun's bridges to the main frame only. Adea then drops CEF's
-// non-English locale packs (prune-cef-locales.ts) and, on macOS, adds its privacy usage
-// descriptions to the app's Info.plist (privacy-usage-descriptions.ts).
+// that disable browser security from the just-built runtime, where CEF is bundled
+// (Linux) it replaces the CEF helpers with the framework's build that exposes
+// Electrobun's bridges to the main frame only, and from the framework release that
+// carries it, it does the same for the macOS WKWebView native wrapper
+// (verify-release-payload.mjs refuses the stock one). Adea then drops CEF's
+// non-English locale packs (prune-cef-locales.ts; nothing to do without CEF) and, on
+// macOS, adds its privacy usage descriptions to the app's Info.plist
+// (privacy-usage-descriptions.ts).
 import secureDesktopBuild from '@adea-ai/app-framework/desktop-build-hook'
 import { addPrivacyUsageDescriptions } from './privacy-usage-descriptions'
 import { pruneCefLocales } from './prune-cef-locales'

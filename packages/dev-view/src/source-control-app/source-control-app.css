@@ -677,11 +677,13 @@
   padding-inline-end: 0.5rem;
   text-align: end;
   color: var(--muted-foreground);
+  -webkit-user-select: none;
   user-select: none;
 }
 
 .dev-scm-diff__marker {
   color: var(--muted-foreground);
+  -webkit-user-select: none;
   user-select: none;
 }
 

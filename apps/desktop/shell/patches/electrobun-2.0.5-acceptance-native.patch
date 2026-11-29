@@ -70,13 +70,14 @@
 +#endif
 @@ -741,0 +755,216 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
-+// Acceptance-only native binary. The launcher starts the Worker and native
-+// event loop concurrently; this state is not ready until CEF is initialized.
-+// The runner separately owns and leases the two existing directories. This
-+// check is not a substitute for its ownership/lease proof.
-+static std::atomic<int> g_adeaAcceptanceCEFState{0};
++// Acceptance-only native binary for a bundle without CEF. The launcher starts
++// the Worker and native event loop concurrently; this state is not ready until
++// the lease is verified and the event loop has confirmed CEF is absent. The
++// runner separately owns and leases the existing run directory. This check is
++// not a substitute for its ownership/lease proof.
++static std::atomic<int> g_adeaAcceptanceReadyState{0};
 +static std::atomic<int> g_adeaAcceptanceWKState{0};
-+static std::string g_adeaAcceptanceCEFRoot;
++static std::string g_adeaAcceptanceRoot;
 +static std::string g_adeaAcceptancePartition;
 +static std::string g_adeaAcceptanceProfile;
 +static std::atomic<uint32_t> g_adeaAcceptanceWKView{0};
@@ -91,15 +92,16 @@
 +}
 +
 +[[noreturn]] static void adeaAcceptanceRefuse() {
-+    g_adeaAcceptanceCEFState.store(-1, std::memory_order_release);
++    g_adeaAcceptanceReadyState.store(-1, std::memory_order_release);
 +    fprintf(stderr, "[adea-acceptance] native isolation refused\n");
 +    abort();
 +}
 +
 +// These checks bind inherited descriptors to their named directory entries.
-+// They cannot prevent a same-UID actor renaming the path after the checks and
-+// before CEF opens it. A canary requires a cooperative runner boundary;
-+// the default acceptance build remains held before CEF.
++// They cannot prevent a same-UID actor renaming the path after the checks. The
++// WKWebView store is nonpersistent, so no native component opens a path under
++// the root; a canary still requires a cooperative runner boundary, and the
++// default acceptance build remains held before any view exists.
 +static bool adeaAcceptanceFD(const char* key, int& out) {
 +    const char* text = getenv(key);
 +    if (!text || !*text) return false;
@@ -119,25 +121,25 @@
 +        (named.st_mode & 07777) == 0700 && held.st_dev == named.st_dev && held.st_ino == named.st_ino;
 +}
 +
-+static bool adeaAcceptanceEntries(int fd, bool root) {
++// The run root holds the lease file and nothing else.
++static bool adeaAcceptanceRootEntries(int fd) {
 +    // openat(".") obtains a fresh directory stream, not dup()'s shared offset.
 +    int streamFD = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
 +    if (streamFD < 0) return false;
 +    DIR* dir = fdopendir(streamFD);
 +    if (!dir) { close(streamFD); return false; }
-+    bool sawCEF = false, sawLease = false, valid = true;
++    bool sawLease = false, valid = true;
 +    errno = 0;
 +    while (dirent* entry = readdir(dir)) {
 +        const char* name = entry->d_name;
 +        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-+        if (root && !strcmp(name, "cef") && !sawCEF) sawCEF = true;
-+        else if (root && !strcmp(name, ".native-lease") && !sawLease) sawLease = true;
++        if (!strcmp(name, ".native-lease") && !sawLease) sawLease = true;
 +        else { valid = false; break; }
 +        errno = 0;
 +    }
 +    if (errno) valid = false;
 +    closedir(dir);
-+    return valid && (!root || (sawCEF && sawLease));
++    return valid && sawLease;
 +}
 +
 +static bool adeaAcceptanceVerifyLease(const char* parent, const char* root, const char* profile) {
@@ -146,13 +148,13 @@
 +    if (!profileString) return false;
 +    NSUUID* profileUUID = [[NSUUID alloc] initWithUUIDString:profileString];
 +    if (!profileUUID || ![[profileUUID.UUIDString lowercaseString] isEqualToString:profileString]) return false;
-+    int parentFD, rootFD, cefFD, leaseFD;
++    int parentFD, rootFD, leaseFD;
++    // A CEF directory descriptor belongs to the retired CEF layout; refuse it.
++    if (getenv("ADEA_INSTALLED_ACCEPTANCE_CEF_FD")) return false;
 +    if (!adeaAcceptanceFD("ADEA_INSTALLED_ACCEPTANCE_PARENT_FD", parentFD) ||
 +        !adeaAcceptanceFD("ADEA_INSTALLED_ACCEPTANCE_ROOT_FD", rootFD) ||
-+        !adeaAcceptanceFD("ADEA_INSTALLED_ACCEPTANCE_CEF_FD", cefFD) ||
 +        !adeaAcceptanceFD("ADEA_INSTALLED_ACCEPTANCE_LEASE_FD", leaseFD)) return false;
-+    if (parentFD == rootFD || parentFD == cefFD || parentFD == leaseFD ||
-+        rootFD == cefFD || rootFD == leaseFD || cefFD == leaseFD) return false;
++    if (parentFD == rootFD || parentFD == leaseFD || rootFD == leaseFD) return false;
 +    std::string name = std::string("adea-acceptance-") + profile;
 +    if (std::string(root) != std::string(parent) + "/" + name ||
 +        !adeaAcceptanceOwnedDirectory(parent) || !adeaAcceptanceOwnedDirectory(root)) return false;
@@ -162,8 +164,7 @@
 +        (heldParent.st_mode & 07777) != 0700 || heldParent.st_dev != namedParent.st_dev ||
 +        heldParent.st_ino != namedParent.st_ino) return false;
 +    if (!adeaAcceptanceSamePrivateDir(rootFD, parentFD, name.c_str()) ||
-+        !adeaAcceptanceSamePrivateDir(cefFD, rootFD, "cef") ||
-+        !adeaAcceptanceEntries(rootFD, true) || !adeaAcceptanceEntries(cefFD, false)) return false;
++        !adeaAcceptanceRootEntries(rootFD)) return false;
 +    struct stat heldLease, namedLease;
 +    if (fstat(leaseFD, &heldLease) || fstatat(rootFD, ".native-lease", &namedLease, AT_SYMLINK_NOFOLLOW) ||
 +        !S_ISREG(heldLease.st_mode) || !S_ISREG(namedLease.st_mode) || heldLease.st_uid != geteuid() ||
@@ -227,10 +228,8 @@
 +    if (!rootString || ![[rootString lastPathComponent] isEqualToString:requiredName])
 +        adeaAcceptanceRefuse();
 +    std::string runRoot(root);
-+    std::string cefRoot = runRoot + "/cef";
-+    if (!adeaAcceptanceOwnedDirectory(runRoot) || !adeaAcceptanceOwnedDirectory(cefRoot))
-+        adeaAcceptanceRefuse();
-+    g_adeaAcceptanceCEFRoot = cefRoot;
++    if (!adeaAcceptanceOwnedDirectory(runRoot)) adeaAcceptanceRefuse();
++    g_adeaAcceptanceRoot = runRoot;
 +    g_adeaAcceptanceProfile = profile;
 +    g_adeaAcceptancePartition = std::string("persist:adea-acceptance-") + profile;
 +}
@@ -256,7 +255,8 @@
 +        !realpath(expectedPath, expected)) return 0;
 +    return strcmp(selfPath, expected) == 0 ? 1 : 0;
 +}
-+extern "C" int adeaAcceptanceABI() { return 1; }
++// ABI 2: the native-only layout (no CEF root, readiness without CEF).
++extern "C" int adeaAcceptanceABI() { return 2; }
 +extern "C" int adeaAcceptancePID() { return static_cast<int>(getpid()); }
 +extern "C" const char* adeaAcceptanceImagePath() {
 +    static std::once_flag once;
@@ -268,11 +268,11 @@
 +    });
 +    return path[0] ? path : nullptr;
 +}
-+extern "C" int adeaAcceptanceCEFState() {
-+    return g_adeaAcceptanceCEFState.load(std::memory_order_acquire);
++extern "C" int adeaAcceptanceReadyState() {
++    return g_adeaAcceptanceReadyState.load(std::memory_order_acquire);
 +}
-+extern "C" const char* adeaAcceptanceCEFRoot() {
-+    return adeaAcceptanceCEFState() == 1 ? g_adeaAcceptanceCEFRoot.c_str() : nullptr;
++extern "C" const char* adeaAcceptanceRoot() {
++    return adeaAcceptanceReadyState() == 1 ? g_adeaAcceptanceRoot.c_str() : nullptr;
 +}
 +extern "C" int adeaAcceptanceWKState() {
 +    return g_adeaAcceptanceWKState.load(std::memory_order_acquire);
@@ -345,60 +345,49 @@
 +        command_line->RemoveSwitch("remote-debugging-pipe");
 +        command_line->RemoveSwitch("remote-debugging-address");
 +#endif
-@@ -7090,0 +7372,5 @@
+@@ -7055,0 +7337,5 @@
++#ifdef ADEA_ISOLATED_ACCEPTANCE
++    // The acceptance binary runs only in a bundle without CEF and never
++    // initializes it, so no CEF profile or cache path is ever opened.
++    adeaAcceptanceRefuse();
++#endif
+@@ -7090,0 +7377,5 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    settings.command_line_args_disabled = true;
 +    settings.remote_debugging_port = 0;
 +    g_remoteDebugPort = 0;
 +#else
-@@ -7111,0 +7398 @@
+@@ -7111,0 +7403 @@
 +#endif
-@@ -7151,0 +7439,4 @@
-+#ifdef ADEA_ISOLATED_ACCEPTANCE
-+    if (!adeaAcceptanceOwnedDirectory(g_adeaAcceptanceCEFRoot)) adeaAcceptanceRefuse();
-+    std::string cachePathStr = g_adeaAcceptanceCEFRoot;
-+#else
-@@ -7161,0 +7453 @@
-+#endif
-@@ -7165,2 +7457,3 @@
--  // One-shot wipe if Electrobun's cache format version has been bumped
--  // since the user's last launch. See cache_migration.h.
-+#ifndef ADEA_ISOLATED_ACCEPTANCE
-+    // Production retains upstream cache migration. Acceptance never runs a
-+    // migration against a test root before its ownership is independently proved.
-@@ -7167,0 +7461 @@
-+#endif
-@@ -7210,0 +7505,3 @@
-+#ifdef ADEA_ISOLATED_ACCEPTANCE
-+    g_adeaAcceptanceCEFState.store(1, std::memory_order_release);
-+#endif
-@@ -7455,0 +7753,4 @@
+@@ -7455,0 +7748,4 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    // This WK-only acceptance binary never admits a CEF view or partition.
 +    adeaAcceptanceRefuse();
 +#endif
-@@ -8245,0 +8547,3 @@
+@@ -8245,0 +8542,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    adeaAcceptancePrepare();
 +#endif
-@@ -8246,0 +8551,3 @@
+@@ -8246,0 +8546,5 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
-+    if (!useCEF) adeaAcceptanceRefuse();
++    // Acceptance admits only a bundle without CEF.
++    if (useCEF) adeaAcceptanceRefuse();
++    g_adeaAcceptanceReadyState.store(1, std::memory_order_release);
 +#endif
-@@ -8300,0 +8608,3 @@
+@@ -8300,0 +8605,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +                adeaAcceptanceRefuse();
 +#endif
-@@ -8423,0 +8734,8 @@
+@@ -8423,0 +8731,8 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
-+    if (adeaAcceptanceCEFState() != 1 || !renderer || strcmp(renderer, "native") != 0 ||
++    if (adeaAcceptanceReadyState() != 1 || !renderer || strcmp(renderer, "native") != 0 ||
 +        !partitionIdentifier || g_adeaAcceptancePartition != partitionIdentifier || webviewId == 0)
 +        adeaAcceptanceRefuse();
 +    uint32_t noView = 0;
 +    if (!g_adeaAcceptanceWKView.compare_exchange_strong(noView, webviewId))
 +        adeaAcceptanceRefuse();
 +#endif
-@@ -8430,0 +8749,5 @@
+@@ -8430,0 +8746,5 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +  // The appdata:// protocol (new in 2.0.5) reads the app data directory;
 +  // the acceptance view never admits it.

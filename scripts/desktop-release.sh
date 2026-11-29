@@ -75,7 +75,7 @@ git merge-base --is-ancestor "$sha" refs/remotes/origin/main ||
   { say "refusing: $sha is not on origin/main"; exit 1; }
 repo=${CI_PROJECT_NAME:-$(basename "$(git remote get-url origin)" .git)}
 case "$repo" in
-  adea) app_dir=apps/desktop renderer=cef ;;
+  adea) app_dir=apps/desktop renderer=per-platform ;;
   cortana) app_dir=apps/desktop-electrobun renderer=native ;;
   *) say "refusing: $repo has no desktop release"; exit 2 ;;
 esac
@@ -106,6 +106,16 @@ case "$(uname -s)/$(uname -m)" in
   MINGW64_NT*/x86_64 | MSYS_NT*/x86_64) platform=windows-x64 ;;
   *) say "refusing: no release platform for $(uname -s)/$(uname -m)"; exit 1 ;;
 esac
+# Adea renders with the system webview on macOS and CEF on Windows and Linux
+# (shell/src/desktop-renderer.ts); qualification checks the packaged build.json for the renderer
+# named here.
+if [ "$renderer" = per-platform ]; then
+  case "$platform" in
+    macos-arm64) renderer=native ;;
+    windows-x64) renderer=cef ;;
+    linux-x64) renderer=cef ;;
+  esac
+fi
 
 # Fail before a long build, not at upload, when the runner cannot publish.
 if [ -z "$dry" ]; then

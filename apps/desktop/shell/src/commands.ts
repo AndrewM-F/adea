@@ -38,6 +38,7 @@ import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
+import { desktopRendererFor } from './desktop-renderer'
 import { saveRendererStorageSnapshot } from './renderer-storage-carryover'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import {
@@ -158,7 +159,7 @@ export function isAuthorizationUrlOn(url: string, cloudOrigin: string): boolean 
 }
 
 /**
- * External-link handoff guard: the CEF webview's window.open cannot leave the
+ * External-link handoff guard: the window's window.open cannot leave the
  * app, so feedback, help, and source links route through the shell. Only
  * plain credential-free web links are openable — scheme handlers (file:,
  * javascript:, custom app schemes) are refused.
@@ -854,8 +855,7 @@ export function createCommandSurface(
       return saveRendererStorageSnapshot({
         stateDir,
         platform: process.platform,
-        // Every platform still draws the window with CEF.
-        renderer: 'cef',
+        renderer: desktopRendererFor(process.platform),
         origin,
         entries: args?.entries,
       })
