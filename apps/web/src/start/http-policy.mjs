@@ -138,8 +138,26 @@ export function withEntryAccess(request, access) {
   return new Request(request, { headers })
 }
 
+/**
+ * Sets the private headers on the response itself when its headers can change, as they can on a
+ * response this Worker built. It then returns that same response: status, status text and body stay
+ * exactly as they are, and the body is not wrapped in a new stream (adea#292: the copy cost a Worker
+ * request CPU on every dynamic response). A response whose headers are immutable (one returned by
+ * `fetch`) throws on the first `set`, before anything changed, and gets the copy below instead.
+ * @param {Headers} headers
+ */
+function setPrivateHeaders(headers) {
+  try {
+    for (const [name, value] of Object.entries(PRIVATE_HEADERS)) headers.set(name, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** @param {Response} response @param {Request} request */
 export async function finalizeDynamicResponse(response, request) {
+  if (request.method !== 'HEAD' && setPrivateHeaders(response.headers)) return response
   const headers = new Headers(response.headers)
   for (const [name, value] of Object.entries(PRIVATE_HEADERS)) headers.set(name, value)
   if (request.method === 'HEAD') {

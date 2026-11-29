@@ -2,6 +2,7 @@ import { and, eq, gt, isNull } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import { desktopAuthorizationCodes, desktopSessions, users } from './schema'
+import { statementParameters } from './statement-parameters'
 
 export type StoredDesktopAuthorizationCode = Readonly<{
   codeChallenge: string
@@ -141,17 +142,19 @@ export async function resolveDesktopSessionRecord(
   input: Readonly<{ credentialDigest: string; now: number; sessionId: string }>
 ): Promise<StoredDesktopSession | null> {
   const now = new Date(input.now)
+  // Every desktop request runs this lookup: typed parameters send it in one round trip.
+  const typed = statementParameters(database)
   const [row] = await database
     .select({ session: desktopSessions })
     .from(desktopSessions)
     .innerJoin(users, eq(desktopSessions.userId, users.id))
     .where(
       and(
-        eq(desktopSessions.sessionId, input.sessionId),
-        eq(desktopSessions.credentialDigest, input.credentialDigest),
+        eq(desktopSessions.sessionId, typed.uuid(input.sessionId)),
+        eq(desktopSessions.credentialDigest, typed.text(input.credentialDigest)),
         isNull(desktopSessions.revokedAt),
-        gt(desktopSessions.expiresAt, now),
-        eq(users.isTemporary, false),
+        gt(desktopSessions.expiresAt, typed.timestamptz(now)),
+        eq(users.isTemporary, typed.boolean(false)),
         isNull(users.disabledAt)
       )
     )

@@ -118,7 +118,11 @@ describe('readWorkspaceRosterForMember', () => {
       expect(statements[0]!.sql).toMatch(
         /exists \(select .* from "app"\."workspace_memberships" "own_membership" where/
       )
-      expect(statements[0]!.params).toContain(PRINCIPAL.userId)
+      // Each id is bound with its uuid type so the statement goes out in one round trip.
+      const values = statements[0]!.params.map((param) =>
+        param && typeof param === 'object' && 'value' in param ? param.value : param
+      )
+      expect(values).toContain(PRINCIPAL.userId)
     } finally {
       await close()
     }

@@ -14,6 +14,7 @@ import { alias } from 'drizzle-orm/pg-core'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
 import { users, workspaceInvitations, workspaceMemberships, workspaces } from './schema'
+import { statementParameters } from './statement-parameters'
 import type { WorkspaceMembershipRecord } from './workspaces'
 
 /**
@@ -164,6 +165,7 @@ export async function readWorkspaceRosterForMember(
   principal: UserPrincipalRef
 ): Promise<WorkspaceRosterRead> {
   const own = alias(workspaceMemberships, 'own_membership')
+  const typed = statementParameters(database)
   const rows = await database
     .select({
       createdAt: workspaceMemberships.createdAt,
@@ -177,13 +179,18 @@ export async function readWorkspaceRosterForMember(
     .innerJoin(workspaces, eq(workspaces.id, workspaceMemberships.workspaceId))
     .where(
       and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.workspaceId, typed.uuid(workspaceId)),
         isNull(workspaces.deletedAt),
         exists(
           database
             .select({ id: own.id })
             .from(own)
-            .where(and(eq(own.workspaceId, workspaceId), eq(own.userId, principal.userId)))
+            .where(
+              and(
+                eq(own.workspaceId, typed.uuid(workspaceId)),
+                eq(own.userId, typed.uuid(principal.userId))
+              )
+            )
         )
       )
     )

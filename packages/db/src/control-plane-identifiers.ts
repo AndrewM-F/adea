@@ -3,6 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { projects, workspaceMemberships, workspaces } from './schema'
+import { statementParameters } from './statement-parameters'
 import type { WorkspaceMembershipRecord } from './workspaces'
 
 /**
@@ -140,6 +141,7 @@ export async function findWorkspaceMembershipAndScope(
   workspaceId: string,
   principal: UserPrincipalRef
 ): Promise<WorkspaceMembershipAndScope> {
+  const typed = statementParameters(database)
   const [row] = await database
     .select({
       role: workspaceMemberships.role,
@@ -152,8 +154,8 @@ export async function findWorkspaceMembershipAndScope(
     .innerJoin(workspaces, eq(workspaceMemberships.workspaceId, workspaces.id))
     .where(
       and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId),
+        eq(workspaceMemberships.workspaceId, typed.uuid(workspaceId)),
+        eq(workspaceMemberships.userId, typed.uuid(principal.userId)),
         isNull(workspaces.deletedAt)
       )
     )
