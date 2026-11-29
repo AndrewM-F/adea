@@ -51,3 +51,32 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
     "$CIRCLE_SHA1" "$archive" "$(stat -c %s "$archive")" "$(sha256sum "$archive" | cut -d' ' -f1)" \
     "$scratch/appimagetool" "$scratch/runtime" "$output"
 )
+
+# Verify the final upload directory, not merely the build source or process exit.
+stem="Adea-$RELEASE_TAG-linux-arm64"
+deb="$output/$stem.deb"
+image="$output/$stem.AppImage"
+receipt="$output/private-linux-format-build.json"
+[ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+  [ "$(stat -c %s "$receipt")" -le 65536 ] ||
+  refuse "Missing or invalid private Linux producer receipt"
+jq -e --arg source "$CIRCLE_SHA1" --arg tag "$RELEASE_TAG" --arg deb "$stem.deb" \
+  --arg image "$stem.AppImage" '
+    .schema == "private-linux-package-formats/v1" and .releaseAuthorized == false and
+    .appName == "Adea" and .sourceSha == $source and .tag == $tag and .platform == "linux-arm64" and
+    (.artifacts | length == 2 and (map(.name) | sort) == ([$deb,$image] | sort) and
+      all(.[]; .size > 0 and .size <= 1073741824 and (.sha256 | test("^[0-9a-f]{64}$"))))
+  ' "$receipt" >/dev/null || refuse "Private receipt does not describe the exact Adea package pair"
+for f in "$deb" "$image"; do
+  [ -f "$f" ] && [ ! -L "$f" ] || refuse "Candidate file not regular"
+  read -r size expected < <(jq -r --arg name "${f##*/}" '.artifacts[]|select(.name==$name)|[.size,.sha256]|@tsv' "$receipt")
+  [ "$(stat -c %s "$f")" = "$size" ] &&
+    [ "$(sha256sum "$f" | cut -d ' ' -f1)" = "$expected" ] ||
+    refuse "Candidate package failed its exact-byte check"
+done
+[ "$(dpkg-deb -f "$deb" Package)" = adea-desktop ] &&
+  [ "$(dpkg-deb -f "$deb" Architecture)" = arm64 ] &&
+  [ "$(dpkg-deb -f "$deb" Version)" = "$ADEA_APP_RELEASE_VERSION" ] ||
+  refuse "Candidate Debian package identity mismatch"
+LC_ALL=C readelf -h "$image" | grep -Eq 'Machine:[[:space:]]+AArch64[[:space:]]*$' ||
+  refuse "Candidate AppImage runtime is not native AArch64"
