@@ -1,4 +1,5 @@
 import '../src/start/globals.css'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { render } from '@solidjs/web'
 import type { WorkspaceShellProps } from '../src/components/workspace-shell'
 import {
@@ -15,5 +16,10 @@ window.desktopEntryAuthRotation = rotationControls
 const { DesktopWorkspaceEntry } = await import('../src/components/desktop-workspace-entry')
 render(() => {
   recordEntryMount()
-  return <DesktopWorkspaceEntry virtual={false} virtualProps={{} as WorkspaceShellProps} />
+  // Match the appearance boundary installed by the production workspace mount.
+  return (
+    <ThemeProvider>
+      <DesktopWorkspaceEntry virtual={false} virtualProps={{} as WorkspaceShellProps} />
+    </ThemeProvider>
+  )
 }, document.getElementById('root')!)
