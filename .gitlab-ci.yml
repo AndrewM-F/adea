@@ -397,6 +397,9 @@ e2e:
     expire_in: 7 days
     paths:
       - e2e-source-receipts/
+      # Keep only the image pairs for failed assertions; the source receipt identifies the baseline.
+      - test-results/**/*-actual.png
+      - test-results/**/*-diff.png
     reports:
       junit: junit-reports/*.xml
 
