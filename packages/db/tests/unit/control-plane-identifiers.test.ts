@@ -81,22 +81,27 @@ describe('Control Plane identifier minting', () => {
 })
 
 function databaseWithRows(...results: unknown[][]) {
-  const reads: { table: unknown; predicate?: unknown; limit?: number }[] = []
+  const reads: { table: unknown; join?: unknown; predicate?: unknown; limit?: number }[] = []
   const updates: { table: unknown; values?: unknown; predicate?: unknown }[] = []
   const database = {
     select: () => ({
       from: (table: unknown) => {
         const read = { table } as (typeof reads)[number]
         reads.push(read)
+        const where = (predicate: unknown) => {
+          read.predicate = predicate
+          return {
+            limit: async (limit: number) => {
+              read.limit = limit
+              return results.shift() ?? []
+            },
+          }
+        }
         return {
-          where: (predicate: unknown) => {
-            read.predicate = predicate
-            return {
-              limit: async (limit: number) => {
-                read.limit = limit
-                return results.shift() ?? []
-              },
-            }
+          where,
+          innerJoin: (joined: unknown) => {
+            read.join = joined
+            return { where }
           },
         }
       },
@@ -153,6 +158,47 @@ describe('Control Plane scope lookup with a recording database', () => {
       await controlPlaneScopeIds(workspaceOnly.database, { workspaceId: 'workspace-1' })
     ).toEqual({ workspaceId })
     expect(workspaceOnly.reads).toHaveLength(1)
+  })
+
+  test('one joined membership read returns the live scope only for a valid active mapping', async () => {
+    const { findWorkspaceMembershipAndScope } = await import('../../src/control-plane-identifiers')
+    const { PgDialect } = await import('drizzle-orm/pg-core')
+    const record = { workspaceId: 'workspace-1', userId: 'user-1', role: 'owner' }
+    const validId = mintControlPlaneIdentifier('wsp', 0)
+    const principal = { kind: 'user', userId: 'user-1' } as const
+    const live = databaseWithRows([
+      { ...record, controlPlaneWorkspaceId: validId, deletionRequestedAt: null },
+    ])
+    expect(
+      await findWorkspaceMembershipAndScope(live.database, record.workspaceId, principal)
+    ).toEqual({ membership: record, scope: { workspaceId: validId } })
+    expect(live.reads).toHaveLength(1)
+    expect(live.reads[0]?.join).toBeDefined()
+    expect(live.reads[0]?.limit).toBe(1)
+    const query = new PgDialect().sqlToQuery(live.reads[0]?.predicate as never)
+    expect(query.params).toEqual([record.workspaceId, record.userId])
+    expect(query.sql).toContain('"deleted_at" is null')
+
+    const pending = databaseWithRows([
+      { ...record, controlPlaneWorkspaceId: validId, deletionRequestedAt: new Date(0) },
+    ])
+    expect(
+      await findWorkspaceMembershipAndScope(pending.database, record.workspaceId, principal)
+    ).toEqual({ membership: { ...record, deletionPending: true }, scope: null })
+
+    const unmapped = databaseWithRows([
+      { ...record, controlPlaneWorkspaceId: null, deletionRequestedAt: null },
+    ])
+    expect(
+      await findWorkspaceMembershipAndScope(unmapped.database, record.workspaceId, principal)
+    ).toEqual({ membership: record, scope: null })
+    expect(
+      await findWorkspaceMembershipAndScope(
+        databaseWithRows([]).database,
+        record.workspaceId,
+        principal
+      )
+    ).toEqual({ membership: null, scope: null })
   })
 
   test('missing or malformed mappings fail closed without a second scope read', async () => {
