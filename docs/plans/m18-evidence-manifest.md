@@ -27,12 +27,17 @@ records the exact command. `packages/data`, `packages/dev-view` and some `packag
 files run from their package directory with the package's own test flags. Workspace packages were
 built first so tests resolve their exports.
 
-Twenty-one ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-130`, `REQ-131`,
-`REQ-154`, `REQ-176`, `A01`, `A02`, `A04`, `A06`, `A07`, `A09`, `A10`, `A11`, `A14`, `A21`, `A27`,
-`A30`, `A31` and `A34`. The other 43 ids are `partial` and list their gaps: 7 `repo-evidence` (see
-the map's
-[repo-gap outcomes](../evidence/1225-local-first-evidence-map-2026-10-31.md#repo-gap-outcomes-2026-11-20)),
-17 `needs-live-run`, 16 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map).
+It also pins `control-plane` to `fcddfee0…`, the `workspace-v10.1.11` tag the candidate bundles as
+pi-host (root `f4deb08e…`), read from its declared GitLab `remote`. Five control-plane receipts
+there carry the cross-repo evidence for REQ-108, A13, A37 and A38 (2026-11-29; see the map's
+[owner rulings and control-plane mapping](../evidence/1225-local-first-evidence-map-2026-10-31.md#owner-rulings-and-control-plane-mapping-2026-11-29)).
+
+Twenty-five ids are `repo-verified`: `REQ-005`, `REQ-012`, `REQ-033`, `REQ-108`, `REQ-130`,
+`REQ-131`, `REQ-154`, `REQ-176`, `A01`, `A02`, `A04`, `A05`, `A06`, `A07`, `A09`, `A10`, `A11`,
+`A14`, `A21`, `A27`, `A30`, `A31`, `A34`, `A35` and `A38`. The other 39 ids are `partial` and list
+their gaps: 3 `repo-evidence` (A13 and A37 on gaps outside the rulings; REQ-177, accepted by the
+owner ruling but a document the validator cannot receipt), 17 `needs-live-run`, 16
+`needs-packaged-candidate` and 3 `superseded` (disposed; see the map).
 Nothing is certified: `certification: incomplete (0 of 64 candidate-compatible)`.
 
 The 21 DB-backed integration suites have receipts. Regenerating them needs a disposable database
@@ -47,11 +52,14 @@ regenerated at a new pin, and the manifest's `rootCommit` and the commits named 
 
 ## Repositories and identity
 
-`repositories` maps a key to `{ name, rootCommit, sourceSha }`:
+`repositories` maps a key to `{ name, rootCommit, sourceSha, remote? }`:
 
 - `rootCommit` is the immutable identity. A local checkout is accepted only if
   `sourceSha` is a commit in it and `rootCommit` is one of that commit's root commits.
 - `sourceSha` is the single revision every reference to that repository must resolve at.
+- `remote` (optional) is the clone URL for the authorized read when `name` does not resolve on
+  GitHub; it must be an HTTPS `.git` URL on gitlab.com or github.com. Without it the read uses
+  `https://github.com/<name>.git`.
 
 ## Entries
 

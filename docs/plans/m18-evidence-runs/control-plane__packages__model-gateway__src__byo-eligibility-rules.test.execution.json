@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "control-plane",
+  "sourceSha": "fcddfee084a182f74cb92f8a8f1f174503e73b7c",
+  "executedAtHead": "fcddfee084a182f74cb92f8a8f1f174503e73b7c",
+  "file": "packages/model-gateway/src/byo-eligibility-rules.test.ts",
+  "command": "cd packages/model-gateway && bun test src/byo-eligibility-rules.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 10,
+    "fail": 0
+  },
+  "ids": ["REQ-108"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"10\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"0.196461112\">\n  <testsuite name=\"src/byo-eligibility-rules.test.ts\" file=\"src/byo-eligibility-rules.test.ts\" tests=\"10\" assertions=\"24\" failures=\"0\" skipped=\"0\" time=\"0.191712885\" hostname=\"vm\">\n    <testcase name=\"a trusted record that describes no identity refuses the model\" classname=\"\" time=\"0.005189\" file=\"src/byo-eligibility-rules.test.ts\" line=\"82\" assertions=\"8\" />\n    <testcase name=\"ambiguous, stale and unknown trusted records refuse the model\" classname=\"\" time=\"0.000195\" file=\"src/byo-eligibility-rules.test.ts\" line=\"104\" assertions=\"3\" />\n    <testcase name=\"an exhausted trusted quota refuses the model\" classname=\"\" time=\"0.000063\" file=\"src/byo-eligibility-rules.test.ts\" line=\"121\" assertions=\"1\" />\n    <testcase name=\"a native subscription entitlement never satisfies a hosted or BYO API inference\" classname=\"\" time=\"0.000071\" file=\"src/byo-eligibility-rules.test.ts\" line=\"128\" assertions=\"2\" />\n    <testcase name=\"a revoked or expired workspace grant refuses the current account\" classname=\"\" time=\"0.122718\" file=\"src/byo-eligibility-rules.test.ts\" line=\"156\" assertions=\"2\" />\n    <testcase name=\"a stale or expired account snapshot refuses the current account\" classname=\"\" time=\"0.000886\" file=\"src/byo-eligibility-rules.test.ts\" line=\"174\" assertions=\"2\" />\n    <testcase name=\"a foreign credential read refuses the current account\" classname=\"\" time=\"0.000407\" file=\"src/byo-eligibility-rules.test.ts\" line=\"186\" assertions=\"1\" />\n    <testcase name=\"a principal that is not allowed refuses the current account\" classname=\"\" time=\"0.000512\" file=\"src/byo-eligibility-rules.test.ts\" line=\"196\" assertions=\"1\" />\n    <testcase name=\"an ambiguous target projection refuses the current account\" classname=\"\" time=\"0.000337\" file=\"src/byo-eligibility-rules.test.ts\" line=\"203\" assertions=\"1\" />\n    <testcase name=\"an eligibility read asks only for the scoped reference it owns\" classname=\"\" time=\"0.000659\" file=\"src/byo-eligibility-rules.test.ts\" line=\"210\" assertions=\"3\" />\n  </testsuite>\n</testsuites>\n"
+}

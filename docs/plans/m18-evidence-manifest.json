@@ -8,6 +8,12 @@
       "name": "adea-ai/adea",
       "rootCommit": "52b1a9c97279925d496f8260f25efc9c968db18b",
       "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af"
+    },
+    "control-plane": {
+      "name": "adea-ai/control-plane",
+      "remote": "https://gitlab.com/adea-ai/ade/control-plane.git",
+      "rootCommit": "f4deb08eba7ccaa16c46a34afa3bc040cc5aa709",
+      "sourceSha": "fcddfee084a182f74cb92f8a8f1f174503e73b7c"
     }
   },
   "compatibility": {
@@ -408,14 +414,11 @@
     },
     {
       "id": "REQ-108",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Picker eligibility is resolved from machine model connections over the relay and from the lead model state; a native-only subscription login is never offered to the Pi lead, while an API key connection is."
+        "note": "Picker eligibility is resolved from machine model connections over the relay and from the lead model state; a native-only subscription login is never offered to the Pi lead, while an API key connection is. In control-plane, a native subscription entitlement never satisfies a hosted or BYO API inference."
       },
-      "gaps": [
-        "Pi Models registry resolution and the native-only versus API-key eligibility rule run in control-plane (packages/model-gateway/src/byo-eligibility-rules.test.ts, \"a native subscription entitlement never satisfies a hosted or BYO API inference\", at control-plane main 389b4b09). This manifest maps only the adea repository, so that evidence is cited here and not receipted"
-      ],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -466,6 +469,12 @@
           "name": "a native-only subscription login keeps the machine’s unsupported-auth reading for the Pi lead"
         },
         {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "packages/model-gateway/src/byo-eligibility-rules.test.ts",
+          "name": "a native subscription entitlement never satisfies a hosted or BYO API inference"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
@@ -488,6 +497,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
           "sha256": "125babf390fe822854128c29ed7822042b986507f2eafc8bc4124a32854c43de"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "control-plane",
+          "path": "docs/plans/m18-evidence-runs/control-plane__packages__model-gateway__src__byo-eligibility-rules.test.execution.json",
+          "sha256": "b03857e52cf027371772ab431aca0dce3ba374828dec89b577acbc16057473d7"
         }
       ],
       "candidateEvidence": [],
@@ -499,6 +514,68 @@
         {
           "repository": "adea",
           "path": "packages/api-client/src/relay-model-connections.ts"
+        }
+      ],
+      "criteria": [
+        {
+          "text": "Selection requires a listed, active, ready model with complete metadata and unambiguous identity, from the machine connections for the Pi Durable target.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-model-state.test.ts",
+              "name": "selection requires a listed active ready model with complete model metadata"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-model-state.test.ts",
+              "name": "ambiguous duplicate connection or model identity cannot be selected"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+              "name": "lists the machine connections for the Pi Durable target, projected for the product"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+              "name": "a selection must match the requested override and target"
+            }
+          ]
+        },
+        {
+          "text": "An unready choice, an invalid response or revoked funding never dispatches and keeps no fallback.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-model-request.test.ts",
+              "name": "unready choice, invalid accepted response and changed audience fail without retained fallback"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
+              "name": "revoked or expired funding at confirmation time never dispatches"
+            }
+          ]
+        },
+        {
+          "text": "A native-only subscription login is never offered to the Pi lead and never satisfies API inference, while an API key connection is offered.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-model-state.test.ts",
+              "name": "a native-only subscription login is never offered to the Pi lead, while an API key connection is"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+              "name": "a native-only subscription login keeps the machine’s unsupported-auth reading for the Pi lead"
+            },
+            {
+              "repository": "control-plane",
+              "path": "packages/model-gateway/src/byo-eligibility-rules.test.ts",
+              "name": "a native subscription entitlement never satisfies a hosted or BYO API inference"
+            }
+          ]
         }
       ]
     },
@@ -1687,10 +1764,10 @@
       "coverage": "partial",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Destructive removals already landed (adea #1818; control-plane #1478, #1489, #1504, #1506). docs/evidence/m18-restoration-limits.md records what each removal dropped and what can be restored."
+        "note": "Destructive removals already landed (adea #1818; control-plane #1478, #1489, #1504, #1506). docs/evidence/m18-restoration-limits.md records what each removal dropped and what can be restored. Lead decision 2026-11-29 (for the owner): docs/evidence/m18-restoration-limits.md is accepted for REQ-177."
       },
       "gaps": [
-        "the restoration-limits record is a document, not a test, so the validator cannot receipt it; the id closes on owner acceptance of docs/evidence/m18-restoration-limits.md"
+        "docs/evidence/m18-restoration-limits.md was accepted on 2026-11-29 (lead decision for the owner); it is a document, not a test, so the validator cannot receipt it and the id stays partial here by design"
       ],
       "repoEvidence": [],
       "candidateEvidence": [],
@@ -2016,14 +2093,11 @@
     },
     {
       "id": "A05",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Same-name Agents are separated by workspace-qualified identity in data, policy, grant, candidate and UI models. The DB-backed two-workspace group test keeps qualified enlistment identity, dispatches the group turn to the single lead row, and refuses an ungranted same-name Agent."
+        "note": "Same-name Agents are separated by workspace-qualified identity in data, policy, grant, candidate and UI models. The DB-backed two-workspace group test keeps qualified enlistment identity, dispatches the group turn to the single lead row, and refuses an ungranted same-name Agent. Lead decision 2026-11-29 (for the owner): A05 closes on lead dispatch with qualified identity covered by a passing test on the candidate, which the two-workspace group test is."
       },
-      "gaps": [
-        "group turns dispatch to the single workspace lead, never by name, so no test dispatches to one of two same-named Agents; the owner decides whether the qualified-identity, lead-dispatch and stranger-refusal evidence closes A05 or names the dispatch path to test"
-      ],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -2103,6 +2177,53 @@
         {
           "repository": "adea",
           "path": "packages/db/src/conversations.ts"
+        }
+      ],
+      "criteria": [
+        {
+          "text": "Same-name Agents from different workspaces are separate rows, policies, grants and candidates by workspace-qualified identity.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/data/tests/unit/addressed-turns.test.ts",
+              "name": "same-name Agents from different workspaces stay separate rows by qualified identity"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/unit/group-participation-policy.test.ts",
+              "name": "distinguishes same-name Agents by their workspace-qualified identity"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/unit/group-grant-issuance.test.ts",
+              "name": "same-named Agents in different workspaces get different grant ids"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/group-agent-candidates.test.ts",
+              "name": "a same-name Agent in the tenant workspace never makes the foreign one visible"
+            }
+          ]
+        },
+        {
+          "text": "The audience tells same-named Agents apart by workspace, and by short id when the workspace is the same.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/group-audience-model.test.ts",
+              "name": "same-named Agents are told apart by workspace, and by short id when the workspace is the same"
+            }
+          ]
+        },
+        {
+          "text": "In a two-workspace authorized group the turn dispatches to the lead with qualified identity kept, and an ungranted same-name Agent is refused.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/group-channels.test.ts",
+              "name": "two-workspace authorized group: same-name Agents keep qualified identity and dispatch correctly"
+            }
+          ]
         }
       ]
     },
@@ -2682,10 +2803,9 @@
       "coverage": "partial",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Handoff moves routing only, retains one run, and fences stale bindings. The controller audit lives in control-plane: control-plane#194 writes one append-only audit row per hand-off and one return row per ended hand-off (apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts at control-plane main 389b4b09)."
+        "note": "Handoff moves routing only, retains one run, and fences stale bindings. The controller audit lives in control-plane: control-plane#194 writes one append-only audit row per hand-off and one return row per ended hand-off (apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts). Control-plane is mapped by this manifest at the candidate's pi-host revision."
       },
       "gaps": [
-        "the hand-off and return audit is tested in control-plane, which this manifest does not map, so it is cited here and not receipted (\"194: a hand-off dispatch writes one audit row with actor, controller, target and generation\" and \"194: a hand-off that ends <outcome> writes one return row, once\")",
         "attach and review are presentation states with no controller transition, so they write no audit row; the owner confirms that this meets A13"
       ],
       "repoEvidence": [
@@ -2702,10 +2822,28 @@
           "name": "stale generations, versions, and foreign bindings are fenced, not applied"
         },
         {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: a hand-off dispatch writes one audit row with actor, controller, target and generation"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts",
+          "name": "194: a user stop writes no return row while cancelling, and one once it is cancelled"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__project-session-handoff-journey.test.execution.json",
           "sha256": "da6a28f6bd6c0e4dce64a1fd97e65b930f08178d0d785852bcc096efd7f236c7"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "control-plane",
+          "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__pi-durable-lead-target.test.execution.json",
+          "sha256": "2cbdc4520e4996f20b74af28627cef0617b53359807f4b36db67d8f65c2ec78e"
         }
       ],
       "candidateEvidence": []
@@ -4156,12 +4294,11 @@
     },
     {
       "id": "A35",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Permanent deletion is gated on verified local cleanup. The Home lead cannot be deleted: the Playwright spec apps/web/e2e/home-readiness-real.spec.ts (\"the server refuses to delete it\") asserts it, but it is not a *.test.* file the validator can receipt."
+        "note": "Permanent deletion is gated on verified local cleanup. The Home lead cannot be deleted: the Playwright spec apps/web/e2e/home-readiness-real.spec.ts (\"the server refuses to delete it\") asserts it, but it is not a *.test.* file the validator can receipt. Lead decision 2026-11-29 (for the owner): A35 is met by permanent deletion gated on verified cleanup, which fails closed."
       },
-      "gaps": ["permanent deletion of a non-Home lead failing closed is not tested"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -4203,6 +4340,38 @@
         {
           "repository": "adea",
           "path": "apps/web/e2e/home-readiness-real.spec.ts"
+        }
+      ],
+      "criteria": [
+        {
+          "text": "Permanent deletion keeps the cloud root until local cleanup is verified, and finalizes once.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/desktop-workspace-deletion.test.ts",
+              "name": "retains the cloud root until local cleanup is verified, then finalizes and does not wrap twice"
+            }
+          ]
+        },
+        {
+          "text": "A restart with unverified cleanup fails closed: it keeps the pending receipts and never asks the cloud to finalize.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/desktop-workspace-deletion.test.ts",
+              "name": "restart retry preserves unverified pending receipts and never asks cloud to finalize"
+            }
+          ]
+        },
+        {
+          "text": "Permanent deletion requires the current name and a positive version.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/workspace-deletion.test.ts",
+              "name": "permanent deletion requires the current name and a positive version"
+            }
+          ]
         }
       ]
     },
@@ -4293,10 +4462,9 @@
       "coverage": "partial",
       "disposition": {
         "state": "repo-evidence",
-        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts."
+        "note": "Desktop dev-runtime consent and deny policy are enforced before effect; a changed harness configuration gains no new MCP, shell or network tool; Claude spawns with --setting-sources \"\" and --strict-mcp-config, so the person's hooks and MCP servers load only after a per-workspace opt-in (adea#262), and project MCP servers only in a folder Claude itself trusts. Pi-host tool authority is tested in control-plane: authority cannot create an approval, a pending approval cannot reach an effect, and revocation denies every guarded boundary."
       },
       "gaps": [
-        "pi-host tool policy lives in control-plane and is not mapped by this manifest",
         "native harnesses other than Claude (OpenCode over ACP, Codex in a terminal) are not shown to ignore their own hooks and MCP configuration; that needs a product decision and a live Mac check"
       ],
       "repoEvidence": [
@@ -4343,6 +4511,18 @@
           "name": "a workspace runs the harness without the person's own settings until it opts in"
         },
         {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/current-tool-authority.test.ts",
+          "name": "authority cannot create approval and pending approval cannot reach an effect"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/current-tool-authority.test.ts",
+          "name": "current product or scope revocation denies every guarded boundary"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__acp-stdio-tool-consent.test.execution.json",
@@ -4371,6 +4551,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-follow-up-register.test.execution.json",
           "sha256": "91cbc7af39e61211dbc33f2f2937cce06c04f97f49458d86fd9f2de93f9bc4f3"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "control-plane",
+          "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__current-tool-authority.test.execution.json",
+          "sha256": "9d43d10493c0f7628d4b551a0254e7707e6e8fbc63863f313a5a0bb0186c0c4e"
         }
       ],
       "candidateEvidence": [],
@@ -4383,14 +4569,11 @@
     },
     {
       "id": "A38",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
-        "note": "pi-host secrets go over stdin once, never into the environment or onto disk; credential stores are denied to agents; no provider key or machine secret reaches Postgres, the Durable Object, a response or a log; export carries no credential material."
+        "note": "pi-host secrets go over stdin once, never into the environment or onto disk; credential stores are denied to agents; no provider key or machine secret reaches Postgres, the Durable Object, a response or a log; export carries no credential material. In control-plane, a secret canary stays out of the Pi durable admission, progress and session rows and out of lead preparation."
       },
-      "gaps": [
-        "secret exclusion from pi-host recovery and model-context preparation is in control-plane (pi-host) and is not mapped by this manifest"
-      ],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -4441,6 +4624,30 @@
           "name": "none carries source secrets or any credential material, and every route answer was logged"
         },
         {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+          "name": "keeps a secret canary out of Pi durable admission rows"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+          "name": "keeps a secret canary out of Pi durable progress rows"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+          "name": "keeps a secret canary out of Pi durable session rows"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "control-plane",
+          "path": "apps/control-api/src/pi-durable/lead-preparation.test.ts",
+          "name": "funding read failure with working cleanup releases at once and keeps the canary out"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json",
@@ -4481,6 +4688,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__server-credential-residency.test.execution.json",
           "sha256": "4df3d9b3b3d863ff9f455e0468b3df5c16bbb0ad7ea54f37dba4fcfcc9289482"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "control-plane",
+          "path": "docs/plans/m18-evidence-runs/control-plane__packages__pi-durable-adapter__src__journal-secret-canary.test.execution.json",
+          "sha256": "99e2bae403069a74ec86ae75a6c54aadeda534a8c5a3bd408b9b2cd49ead72a5"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "control-plane",
+          "path": "docs/plans/m18-evidence-runs/control-plane__apps__control-api__src__pi-durable__lead-preparation.test.execution.json",
+          "sha256": "d813101586c5e1d5d042994287b1ba9d13d7682a141b544620f31315700df1d8"
         }
       ],
       "candidateEvidence": [],
@@ -4492,6 +4711,78 @@
         {
           "repository": "adea",
           "path": "apps/desktop/shell/src/dev-runtime/vault.ts"
+        }
+      ],
+      "criteria": [
+        {
+          "text": "pi-host secrets go over stdin once, never into the environment or onto disk, and credential stores are denied to agents.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/pi-device.test.ts",
+              "name": "configures the host on loopback with public settings only, and pipes the secrets"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/dev-runtime-deny-policy.test.ts",
+              "name": "credential stores are denied anywhere in the tree, not only under $HOME"
+            }
+          ]
+        },
+        {
+          "text": "No provider key or machine secret reaches Postgres, the Durable Object, a response or a log, and the server holds session and invitation credentials only as digests.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/integration/vps-provider-key-canary.test.ts",
+              "name": "no provider key and no machine secret is in Postgres, the Durable Object, a response or a log"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/unit/server-credential-residency.test.ts",
+              "name": "no app-schema column can hold a provider key or other raw reusable secret"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/unit/server-credential-residency.test.ts",
+              "name": "the session and invitation credentials the server does hold are stored only as digests"
+            }
+          ]
+        },
+        {
+          "text": "Export carries no credential material.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/integration/portable-export-authenticated-path.test.ts",
+              "name": "none carries source secrets or any credential material, and every route answer was logged"
+            }
+          ]
+        },
+        {
+          "text": "Pi durable recovery rows and model-context preparation exclude secrets.",
+          "tests": [
+            {
+              "repository": "control-plane",
+              "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+              "name": "keeps a secret canary out of Pi durable admission rows"
+            },
+            {
+              "repository": "control-plane",
+              "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+              "name": "keeps a secret canary out of Pi durable progress rows"
+            },
+            {
+              "repository": "control-plane",
+              "path": "packages/pi-durable-adapter/src/journal-secret-canary.test.ts",
+              "name": "keeps a secret canary out of Pi durable session rows"
+            },
+            {
+              "repository": "control-plane",
+              "path": "apps/control-api/src/pi-durable/lead-preparation.test.ts",
+              "name": "funding read failure with working cleanup releases at once and keeps the canary out"
+            }
+          ]
         }
       ]
     },

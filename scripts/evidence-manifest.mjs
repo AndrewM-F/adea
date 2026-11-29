@@ -11,7 +11,8 @@ import { SaxesParser } from 'saxes'
 // The manifest maps each requirement and each A01–A40 acceptance id to:
 //   1. repository evidence. Each reference names a repository key declared in
 //      `repositories`; the key's `rootCommit` is its immutable identity, and its
-//      `sourceSha` is the one revision every reference must resolve at.
+//      `sourceSha` is the one revision every reference must resolve at. An optional `remote`
+//      (an HTTPS clone URL on gitlab.com or github.com) is where the authorized read fetches it.
 //      - `test-reference`: a test title appears in a *.test.* file at that revision.
 //        This is a source-text match, so it also matches comments and strings.
 //      - `execution-reference`: a recorded run at exactly that revision (`exitCode` 0,
@@ -115,6 +116,9 @@ const SHA256 = /^[0-9a-f]{64}$/
 const TEST_FILE = /\.test\.(ts|tsx|mjs|js)$/
 const REPO_KEY = /^[a-z][a-z0-9-]{0,62}$/
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+// An optional per-repository clone URL for the authorized read, for a repository whose
+// `owner/repo` name does not resolve on the default host. Only HTTPS on the two forges.
+const REPO_REMOTE = /^https:\/\/(?:gitlab\.com|github\.com)(?:\/[A-Za-z0-9_.-]+){2,}\.git$/
 const LS_TREE = /^(\d{6}) (\w+) ([0-9a-f]{40,64})\s+(-|\d+)\t([\s\S]*)$/
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -308,15 +312,22 @@ function shallowBoundary(dir) {
     : new Set()
 }
 
+// An explicit `remoteBase` option (tests, mirrors) wins; then the declared `remote`; then GitHub.
+function remoteUrl(name, remote, remoteBase) {
+  if (remoteBase !== undefined) return `${remoteBase}${name}.git`
+  if (typeof remote === 'string') return remote
+  return `https://github.com/${name}.git`
+}
+
 /**
  * Open a bounded authorized read of one declared pin. The checkout answers only for the pinned
  * commit, and any other revision throws. A failed step throws a CommandError that names the
  * repository and the pin, after the temporary clone is removed. Call `close()` when done.
  */
 export function openAuthorizedCheckout(declaration, options = {}) {
-  const { name, rootCommit, sourceSha: pin } = declaration
+  const { name, rootCommit, sourceSha: pin, remote } = declaration
   const {
-    remoteBase = 'https://github.com/',
+    remoteBase,
     scratch = tmpdir(),
     git = 'git',
     depthSteps = AUTHORIZED_DEPTH_STEPS,
@@ -331,7 +342,7 @@ export function openAuthorizedCheckout(declaration, options = {}) {
   try {
     const setup = [
       ['init', '-q', '--bare'],
-      ['config', 'remote.origin.url', `${remoteBase}${name}.git`],
+      ['config', 'remote.origin.url', remoteUrl(name, remote, remoteBase)],
       ['config', 'remote.origin.promisor', 'true'],
       ['config', 'remote.origin.partialclonefilter', 'tree:0'],
       ['config', 'extensions.partialClone', 'origin'],
@@ -1048,6 +1059,12 @@ function manifestErrors(manifest, io) {
     if (!isObject(repo) || typeof repo.name !== 'string' || !REPO_NAME.test(repo.name)) {
       errors.push(`${key}.name must be owner/repo`)
       continue
+    }
+    if (
+      repo.remote !== undefined &&
+      (typeof repo.remote !== 'string' || !REPO_REMOTE.test(repo.remote))
+    ) {
+      errors.push(`${key}.remote must be an https://gitlab.com/… or https://github.com/… .git URL`)
     }
     if (typeof repo.rootCommit !== 'string' || !SHA.test(repo.rootCommit)) {
       errors.push(`${key}.rootCommit must be a 40-character lowercase commit SHA`)

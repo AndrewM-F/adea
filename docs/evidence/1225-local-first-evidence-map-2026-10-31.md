@@ -17,6 +17,8 @@ This is a readiness map. It certifies nothing and closes no issue: #1225 and #11
   queued on `main` `f9aacd77` (#1874): the device Octy lead pin and residency tests (octy-pin) and
   the lead-profile state. It was first pinned at `ec8b8dcc…` (#1819); see
   [Refresh, later on 2026-10-31](#refresh-later-on-2026-10-31).
+- **control-plane pin:** `fcddfee084a182f74cb92f8a8f1f174503e73b7c` (`workspace-v10.1.11`, the
+  candidate's pi-host), from 2026-11-29.
 - **Manifest:** [docs/plans/m18-evidence-manifest.json](../plans/m18-evidence-manifest.json).
 - **Validator:** [scripts/evidence-manifest.mjs](../../scripts/evidence-manifest.mjs) (merged by
   [#1236](https://github.com/adea-ai/adea/pull/1236)), extended here to validate and count
@@ -115,6 +117,60 @@ child-session, child-cancel and offline rows would fail for reasons already fixe
 [runs left](#runs-left) move to the next signed daily. Before they run, the manifest is re-pinned at
 that daily's `sourceSha` (from its `daily-macos-arm64.json`), with every receipt regenerated there.
 Until then the pin stays at `13e103ad…`.
+
+## Owner rulings and control-plane mapping, 2026-11-29
+
+The lead decided the open owner questions for the owner on 2026-11-29
+([adea#11](https://gitlab.com/adea-ai/ade/adea/-/work_items/11)). The manifest now applies them and
+maps a second repository, `control-plane`, so the cross-repo evidence is receipted rather than cited.
+
+- **`control-plane` repository:** pinned at `fcddfee084a182f74cb92f8a8f1f174503e73b7c`, the
+  `workspace-v10.1.11` tag that the `v0.143.1` candidate bundles as pi-host, with root
+  `f4deb08eba7ccaa16c46a34afa3bc040cc5aa709`. It declares `remote`
+  (`https://gitlab.com/adea-ai/ade/control-plane.git`), so the authorized read clones it from
+  GitLab; the validator accepts only an HTTPS `.git` URL on gitlab.com or github.com there. Five
+  receipts were generated at that commit with Bun 1.4.5, each from its package directory
+  (`cd <package> && bun test <file> --reporter=junit --reporter-outfile=junit.xml`), all passing:
+
+  | Receipt                                                          | Ids     | Tests |
+  | ---------------------------------------------------------------- | ------- | ----- |
+  | `apps/control-api/src/pi-durable/pi-durable-lead-target.test.ts` | A13     | 24    |
+  | `apps/control-api/src/pi-durable/current-tool-authority.test.ts` | A37     | 16    |
+  | `apps/control-api/src/pi-durable/lead-preparation.test.ts`       | A38     | 32    |
+  | `packages/pi-durable-adapter/src/journal-secret-canary.test.ts`  | A38     | 4     |
+  | `packages/model-gateway/src/byo-eligibility-rules.test.ts`       | REQ-108 | 10    |
+
+- **A05:** closes on lead dispatch with qualified identity covered by a passing test on the
+  candidate. `group-channels` "two-workspace authorized group: same-name Agents keep qualified
+  identity and dispatch correctly" is that test. `complete`, `repo-verified`.
+- **A35:** met by permanent deletion gated on verified cleanup, which fails closed
+  (`desktop-workspace-deletion` and `workspace-deletion`). `complete`, `repo-verified`.
+- **REQ-177:** [m18-restoration-limits.md](m18-restoration-limits.md) is accepted. A document cannot
+  be receipted, so the entry stays `partial` with the acceptance recorded in its gap; the id is
+  closed on that record.
+- **A38:** a secret canary stays out of the Pi durable admission, progress and session rows and out
+  of lead preparation (control-plane). `complete`, `repo-verified`.
+- **REQ-108:** the control-plane rule "a native subscription entitlement never satisfies a hosted or
+  BYO API inference" is receipted. `complete`, `repo-verified`.
+- **A13:** the hand-off audit ("194: a hand-off dispatch writes one audit row with actor,
+  controller, target and generation" and "194: a user stop writes no return row while cancelling,
+  and one once it is cancelled") is receipted. It stays `partial` on its other gap: attach and
+  review write no audit row, and the rulings did not decide that.
+- **A37:** pi-host tool authority ("authority cannot create approval and pending approval cannot
+  reach an effect", "current product or scope revocation denies every guarded boundary") is
+  receipted. It stays `partial` on native harnesses other than Claude, which needs a product
+  decision and a live Mac check.
+
+`node scripts/evidence-manifest.mjs` (control-plane read from GitLab):
+
+```text
+{"pending":39,"invalid":0,"repo-verified":25,"candidate-compatible":0}
+dispositions: {"repo-evidence":28,"needs-live-run":17,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
+At the next re-pin the `control-plane` pin moves with `adea`: to the commit of the pi-host tag in
+`pi-host-pin.json` at the new `adea` pin, with these five receipts regenerated there.
 
 ## Re-pin on GitLab main, 2026-11-20
 
@@ -515,8 +571,9 @@ with receipts at the next re-pin.
 | `REQ-131` | `packages/workspace-ui/tests/unit/composer-reconnect-draft.test.tsx`: "an unsent draft stays in the composer across a reconnect and is never sent by it" and "a message refused while offline waits through the reconnect and is retried only on send, with its key". The connection notice and the composer render together, as in `ConversationSurface`, through two drops and returns.                  |
 | `A30`     | `packages/db/tests/unit/migration-snapshot-comparator.test.ts`, "link preservation across a migration (A30)": preserved thread, attachment, artifact and published-message links compare identical; a re-pointed link is a remap naming the link (`threadRootMessageId`, `messageId`, `artifactId`, `publishedMessageId`); a dropped link is a remap, and a link whose record is gone is a missing record. |
 
-The other `repo-evidence` gaps are unchanged and need an owner decision or a control-plane mapping,
-not an Adea test: A05 (dispatch is to the lead, never by name), A13, A37, A38 and REQ-108 (the
+The other `repo-evidence` gaps needed an owner decision or a control-plane mapping, not an Adea
+test (decided and mapped on 2026-11-29; see
+[Owner rulings and control-plane mapping](#owner-rulings-and-control-plane-mapping-2026-11-29)): A05 (dispatch is to the lead, never by name), A13, A37, A38 and REQ-108 (the
 evidence is in control-plane, which this manifest does not map), A35 (whether workspace deletion
 gated on verified cleanup is "deletion of a non-Home lead failing closed") and REQ-177 (owner
 acceptance of [m18-restoration-limits.md](m18-restoration-limits.md)).
