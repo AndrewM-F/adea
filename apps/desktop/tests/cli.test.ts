@@ -747,6 +747,42 @@ describe('adea serve', () => {
     expect(stops).toBe(1)
   })
 
+  test('a stopping serve says stopped, not that its host is not ready yet', async () => {
+    const dataDir = scratch()
+    const bundle = join(dataDir, 'pi-host.js')
+    writeFileSync(bundle, 'export {}')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const logged: string[] = []
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'https://adea.example',
+      store: createInMemoryVaultKeyStore(),
+      bundle: { path: bundle, sha256 },
+      softwareVersion: CLI_VERSION,
+      log: (line) => logged.push(line),
+      start: {
+        host: (input) => {
+          let up = true
+          return {
+            // The host exits as serve stops it, and says so before the stop resolves.
+            stop: () => {
+              up = false
+              input.onState?.('exited')
+              return true
+            },
+            ready: () => up,
+            recheck: () => undefined,
+          }
+        },
+      },
+    })
+    expect(await handle.reconcile()).toBe('running')
+    const before = logged.length
+    expect(await handle.stop()).toBe(true)
+    expect(logged.slice(before)).toEqual(['stopped'])
+    expect(readServeStatus(dataDir)?.status).toBe('stopped')
+  })
+
   test('serves on another loopback port when 3210 is taken, and records the port it uses', async () => {
     const dataDir = scratch()
     const bundle = join(dataDir, 'pi-host.js')
@@ -1065,6 +1101,25 @@ describe('adea serve', () => {
     // A slow first start is the usual cause, so the line does not lead with a damaged store.
     expect(serveStatusLine('host_not_ready')).toStartWith('not serving yet')
     expect(serveStatusLine('host_not_ready')).toContain('first start')
+    // A reason the host named replaces the guess.
+    const held = serveStatusLine(
+      'host_not_ready',
+      'this_machine',
+      'PI_HOST_STORE_HELD: in use by pid 4242'
+    )
+    expect(held).toContain('cannot start (PI_HOST_STORE_HELD: in use by pid 4242)')
+    // No host ran, so its log has nothing to point at.
+    expect(held).not.toContain('Pi host log')
+    const refused = serveStatusLine(
+      'host_not_ready',
+      'this_machine',
+      'PI_HOST_DATA_DIRECTORY_NOT_PRIVATE'
+    )
+    expect(refused).toContain('(PI_HOST_DATA_DIRECTORY_NOT_PRIVATE)')
+    expect(refused).toContain('the Pi host log beside its store has the detail')
+    const named = serveStatusLine('host_not_ready', 'relay', 'PI_HOST_X: why')
+    expect(named).toContain('(PI_HOST_X: why)')
+    expect(named).not.toContain('damaged')
   })
 })
 
@@ -1162,6 +1217,60 @@ describe('adea commands', () => {
       ...overrides,
     }
   }
+
+  test('a Pi host that names why it cannot start is reported by that reason, with UTC stamps', async () => {
+    const dataDir = scratch()
+    const bundle = join(dataDir, 'pi-host.js')
+    writeFileSync(bundle, 'export {}')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const REASON = 'PI_HOST_STORE_INSPECTION_UNAVAILABLE: unsupported_platform'
+    const written: string[] = []
+    const error = console.error
+    // The default log, as a service's serve.log receives it.
+    console.error = (line: string) => written.push(line)
+    let handle: ReturnType<typeof startServe> | undefined
+    try {
+      handle = startServe({
+        dataDir,
+        cloudOrigin: 'https://adea.example',
+        store: createInMemoryVaultKeyStore(),
+        bundle: { path: bundle, sha256 },
+        softwareVersion: CLI_VERSION,
+        now: () => Date.parse('2026-11-29T10:00:00.000Z'),
+        start: {
+          host: (input) => {
+            // The store inspection refused this platform, so no host was launched.
+            input.onState?.('store_held')
+            return {
+              stop: () => true,
+              ready: () => false,
+              recheck: () => undefined,
+              notReadyReason: () => REASON,
+            }
+          },
+        },
+      })
+      expect(await handle.reconcile()).toBe('host_not_ready')
+      const status = readServeStatus(dataDir)
+      expect(status).toMatchObject({ status: 'host_not_ready', reason: REASON })
+      const terminal = io(dataDir)
+      expect(await runCli(['status'], terminal)).toBe(0)
+      expect(terminal.stdout).toContainEqual(expect.stringContaining(`host_not_ready (${REASON})`))
+      expect(await handle.stop()).toBe(true)
+    } finally {
+      console.error = error
+    }
+    const line = written.find((entry) => entry.includes('cannot start'))
+    expect(line).toBe(
+      `2026-11-29T10:00:00.000Z adea: ${serveStatusLine('host_not_ready', 'this_machine', REASON)}`
+    )
+    expect(line).toContain(REASON)
+    expect(line).not.toContain('damaged')
+    // Every line is stamped, and the stop is the last one.
+    expect(written.every((entry) => entry.startsWith('2026-11-29T10:00:00.000Z adea: '))).toBe(true)
+    expect(written.at(-1)).toBe('2026-11-29T10:00:00.000Z adea: stopped')
+    expect(readServeStatus(dataDir)?.reason).toBeUndefined()
+  })
 
   test('parses flags and reports usage errors', async () => {
     expect(parseArguments(['serve', '--port', '4000', '--name=box']).flags.get('name')).toBe('box')
@@ -1460,6 +1569,29 @@ describe('adea commands', () => {
     expect(await runCli(['serve', '--port', '80'], terminal)).toBe(2)
   })
 
+  test('serve writes each of its lines through stderr stamped in ISO-8601 UTC', async () => {
+    // The writer `adea serve` hands startServe is what the Windows task appends to serve.log.
+    const terminal = io(scratch(), {
+      serve: (options) => {
+        options.log?.('waiting for this machine’s Pi host to report ready')
+        options.log?.('this machine’s Pi agent is running for this machine only')
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: async () => true,
+        }
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve'], terminal)).toBe(0)
+    const stamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z adea: /
+    expect(terminal.stderr).toHaveLength(2)
+    for (const line of terminal.stderr) expect(line).toMatch(stamp)
+    expect(terminal.stderr[0]!.replace(stamp, '')).toBe(
+      'waiting for this machine’s Pi host to report ready'
+    )
+  })
+
   test('serve runs the Pi host on the Bun a packaged install ships beside its entry', async () => {
     const entryDir = scratch()
     const runtime = join(entryDir, 'bun')
@@ -1598,15 +1730,16 @@ describe('adea service', () => {
   test('a Windows logon task runs a script that pins the data directory', () => {
     const plan = servicePlan({ platform: 'win32', command, dataDir: 'C:\\Users\\a\\Adea CLI' })
     expect(plan.contents).toContain('set "ADEA_DATA_DIR=C:\\Users\\a\\Adea CLI"')
-    expect(plan.start[0]).toContain('ONLOGON')
+    expect(plan.start[0]).toContain('/XML')
+    expect(plan.start[0]).not.toContain('ONLOGON')
     expect(() => servicePlan({ platform: 'aix', command, dataDir: '/d' })).toThrow(/not supported/)
   })
 
-  test('install writes the unit owner-only and reports a failing service manager', () => {
+  test('install writes the unit owner-only and reports a failing service manager', async () => {
     const home = scratch()
     const plan = servicePlan({ platform: 'linux', command, dataDir: join(home, 'data'), home })
     const runs: string[] = []
-    const failed = installService(plan, (argv) => {
+    const failed = await installService(plan, (argv) => {
       runs.push(argv.join(' '))
       return argv.includes('enable')
         ? { status: 1, stderr: 'Failed to connect to bus' }
@@ -1615,7 +1748,7 @@ describe('adea service', () => {
     expect(failed.ok).toBe(false)
     expect(failed.lines.at(-1)).toContain('Failed to connect to bus')
     expectOwnerOnly(plan.path, 0o600)
-    const removed = uninstallService(plan, () => ({ status: 1, stderr: 'not loaded' }))
+    const removed = await uninstallService(plan, () => ({ status: 1, stderr: 'not loaded' }))
     expect(removed.ok).toBe(true)
     expect(() => lstatSync(plan.path)).toThrow()
     expect(runs).toEqual([

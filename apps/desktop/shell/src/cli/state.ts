@@ -170,6 +170,8 @@ export type CliServeStatus = Readonly<{
    * `controlPlaneWorkspaceId`), which names its store; null before a host started.
    */
   hostWorkspaceId?: string | null
+  /** For `host_not_ready`: the code the Pi host named for not starting, when it named one. */
+  reason?: string
   /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
   listening?: readonly string[]
   startedAt: string
@@ -197,6 +199,7 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,
     hostPort: value.hostPort,
     hostWorkspaceId: typeof value.hostWorkspaceId === 'string' ? value.hostWorkspaceId : null,
+    ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
     ...(Array.isArray(value.listening) &&
     value.listening.every((route: unknown) => typeof route === 'string')
       ? { listening: value.listening }
@@ -306,6 +309,32 @@ export function acquireServeLock(
       }
     },
   }
+}
+
+/**
+ * The `adea serve` running on this data directory right now, by two records only it keeps: the
+ * serve lock it holds and touches every 30 seconds (fresh within SERVE_LOCK_STALE_MS) and the status
+ * it writes, which must name the same process id and not say it stopped. A pid alone could have
+ * been recycled by another process since; a lock nobody touched, or a status naming another pid,
+ * is not this serve.
+ */
+export function liveServeProcess(
+  dataDir: string,
+  now: () => number = Date.now,
+  alive: (pid: number) => boolean = processAlive
+): Readonly<{ pid: number; hostPort: number }> | undefined {
+  const path = serveLockPath(dataDir)
+  let pid: number
+  try {
+    if (now() - statSync(path).mtimeMs > SERVE_LOCK_STALE_MS) return undefined
+    pid = Number(readFileSync(path, 'utf8').trim())
+  } catch {
+    return undefined
+  }
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || !alive(pid)) return undefined
+  const status = readServeStatus(dataDir)
+  if (!status || status.pid !== pid || status.status === 'stopped') return undefined
+  return { pid, hostPort: status.hostPort }
 }
 
 /** One relay session waiting for this machine's operator. */

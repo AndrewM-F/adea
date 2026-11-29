@@ -19,6 +19,7 @@ import {
   PI_HOST_READY_TIMEOUT_MS,
   piHostEnvironment,
   piHostOwnerPath,
+  piHostErrorCode,
   piHostParentGuardPath,
   readPiHostOwner,
   startPiHost,
@@ -79,6 +80,7 @@ function harness(
     exit: () => void
     failExit: () => void
     onLine?: (line: string) => void
+    onErrorLine?: (line: string) => void
   }> = []
   const signals: Array<[number, string]> = []
   let killAttempts = 0
@@ -96,7 +98,7 @@ function harness(
     pairing,
     identity,
     runtime: '/Applications/Adea.app/bun',
-    spawn: (argv, env, _stdin, onLine) => {
+    spawn: (argv, env, _stdin, onLine, onErrorLine) => {
       options.onSpawn?.()
       let exit!: () => void
       let failExit!: () => void
@@ -104,7 +106,7 @@ function harness(
         exit = () => resolve(143)
         failExit = () => reject(new Error('exit status unavailable'))
       })
-      launches.push({ argv, env, exit, failExit, onLine })
+      launches.push({ argv, env, exit, failExit, onLine, onErrorLine })
       return {
         exited,
         kill: () => {
@@ -681,7 +683,54 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(launches).toHaveLength(0)
     expect(states).toEqual(['store_held'])
     expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    // Named for serve's line and `adea status`, with the holder, not a guess at a damaged store.
+    expect(host.notReadyReason?.()).toBe(`PI_HOST_STORE_HELD: in use by pid ${ORPHAN.pid}`)
     await host.stop()
+  })
+
+  test('the code a refusing host names is why it is not ready, until it is ready', async () => {
+    const refusing = harness({ readyStatus: 503 })
+    expect(refusing.launches).toHaveLength(1)
+    expect(refusing.host.notReadyReason?.()).toBeUndefined()
+    refusing.launches[0]!.onLine?.(
+      JSON.stringify({
+        level: 50,
+        code: 'PI_HOST_DATA_DIRECTORY_NOT_PRIVATE',
+        msg: 'C:\\Users\\me\\AppData grants BUILTIN\\Users read',
+      })
+    )
+    // Only the code: the message names local paths and accounts.
+    expect(refusing.host.notReadyReason?.()).toBe('PI_HOST_DATA_DIRECTORY_NOT_PRIVATE')
+    await refusing.host.stop()
+
+    // The same from a plain stderr line, the other way a host reports a refusal.
+    const stderr = harness({ readyStatus: 503 })
+    stderr.launches[0]!.onErrorLine?.('PI_HOST_DATA_DIRECTORY_NOT_PRIVATE: grant Users read')
+    expect(stderr.host.notReadyReason?.()).toBe('PI_HOST_DATA_DIRECTORY_NOT_PRIVATE')
+    await stderr.host.stop()
+
+    const recovering = harness({ readyStatus: 200 })
+    recovering.launches[0]!.onLine?.(
+      JSON.stringify({ level: 'error', msg: 'PI_HOST_DATA_DIRECTORY_NOT_PRIVATE: fix the ACL' })
+    )
+    expect(recovering.host.notReadyReason?.()).toBe('PI_HOST_DATA_DIRECTORY_NOT_PRIVATE')
+    recovering.timers.find((timer) => timer.ms !== 30_000)!.callback()
+    await settle()
+    expect(recovering.host.ready()).toBe(true)
+    expect(recovering.host.notReadyReason?.()).toBeUndefined()
+    // A ready host's warning (a refused turn) is not a reason it is not ready.
+    recovering.launches[0]!.onLine?.(JSON.stringify({ level: 40, code: 'PI_HOST_TURN_REFUSED' }))
+    expect(recovering.host.notReadyReason?.()).toBeUndefined()
+    await recovering.host.stop()
+  })
+
+  test('reads a Pi host error code from a JSON field or its text, and nothing else', () => {
+    expect(piHostErrorCode('{"level":50,"code":"PI_HOST_X_Y"}')).toBe('PI_HOST_X_Y')
+    expect(piHostErrorCode('{"level":50,"code":"rm -rf"}')).toBeUndefined()
+    expect(piHostErrorCode('refused: PI_HOST_DATA_DIRECTORY_NOT_PRIVATE (icacls ...)')).toBe(
+      'PI_HOST_DATA_DIRECTORY_NOT_PRIVATE'
+    )
+    expect(piHostErrorCode('no code here')).toBeUndefined()
   })
 
   test('a holder listing that answers later starts the host once it says clear, or holds on failure', async () => {
@@ -710,7 +759,12 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(unsupported.signals).toEqual([])
     expect(unsupported.states).toEqual(['store_held'])
     expect(unsupported.timers.map((timer) => timer.ms)).toEqual([30_000])
+    // Named to the shell, so serve says why the host cannot start instead of guessing at the store.
+    expect(unsupported.host.notReadyReason?.()).toBe(
+      'PI_HOST_STORE_INSPECTION_UNAVAILABLE: unsupported_platform'
+    )
     unsupported.host.stop()
+    expect(unsupported.host.notReadyReason?.()).toBeUndefined()
 
     const failed = harness({
       legacyHosts: () => {
@@ -720,6 +774,10 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(failed.launches).toHaveLength(0)
     expect(failed.signals).toEqual([])
     expect(failed.states).toEqual(['store_held'])
+    // A listing that threw is named as such, not as a damaged store.
+    expect(failed.host.notReadyReason?.()).toBe(
+      'PI_HOST_STORE_INSPECTION_UNAVAILABLE: store_inspection_failed'
+    )
     failed.host.stop()
   })
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
-import { runProviderCommand } from '../shell/src/cli/provider'
+import { providerServeState, runProviderCommand } from '../shell/src/cli/provider'
 import { saveCliSession } from '../shell/src/cli/sign-in'
 import { writeServeStatus } from '../shell/src/cli/state'
 import {
@@ -14,6 +14,7 @@ import {
   PI_DEVICE_SEED_SERVICE,
   derivePiDeviceIdentity,
 } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
 const WORKSPACE = '0b4f3f5e-2f1a-4c39-8d2e-7a6b5c4d3e2f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -23,6 +24,7 @@ const HELD = 'crd_01JABCDEF0123456789ABCDEFG'
 const SECRET = 'sk-test-0123456789abcdef-never-printed'
 const seed = Buffer.alloc(32, 7)
 const identity = derivePiDeviceIdentity(seed)
+const LOCAL_PAIRING = deriveLocalPiDevicePairing(seed, identity)
 const CLOUD = 'https://octy.ink'
 const SESSION = Object.freeze({
   credential: 'c'.repeat(43),
@@ -35,8 +37,8 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-const record = (extra: Record<string, unknown> = {}) => ({
-  workspaceId: CP_WORKSPACE,
+const record = (extra: Record<string, unknown> = {}, workspaceId = CP_WORKSPACE) => ({
+  workspaceId,
   credentialId: HELD,
   provider: 'openai',
   connectorRef: 'openai:default',
@@ -49,6 +51,14 @@ const record = (extra: Record<string, unknown> = {}) => ({
 function setup(
   options: {
     serving?: boolean
+    /** Serve runs with no workspace: the direct-only host, on its device-local pairing. */
+    direct?: boolean
+    /** The serve status line serve last wrote; `running` by default. */
+    serveStatus?: string
+    /** The Control Plane workspace serve reports its host runs on (direct only). */
+    hostWorkspaceId?: string | null
+    pid?: number
+    seeded?: boolean
     signedIn?: boolean
     hostReady?: boolean
     managerStatus?: number
@@ -69,19 +79,29 @@ function setup(
       return backing.get(service, account)
     },
   }
-  store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
-  if (options.signedIn !== false) saveCliSession(store, SESSION)
+  if (options.seeded !== false) store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+  if (options.signedIn ?? !options.direct) saveCliSession(store, SESSION)
   if (options.serving !== false)
     writeServeStatus(dataDir, {
-      pid: process.pid,
-      status: 'running',
-      workspaceId: WORKSPACE,
+      pid: options.pid ?? process.pid,
+      status: options.serveStatus ?? 'running',
+      workspaceId: options.direct ? null : WORKSPACE,
       hostPort: 3210,
+      ...(options.direct
+        ? {
+            hostWorkspaceId:
+              options.hostWorkspaceId === undefined
+                ? LOCAL_PAIRING.controlPlaneWorkspaceId
+                : options.hostWorkspaceId,
+          }
+        : {}),
       startedAt: 't',
       updatedAt: 't',
     })
+  const hostWorkspace = options.direct ? LOCAL_PAIRING.controlPlaneWorkspaceId : CP_WORKSPACE
   const urls: string[] = []
   const hostBodies: Array<{ path: string; body: Record<string, any> }> = []
+  const hostAuthorizations: string[] = []
   const cloudBodies: string[] = []
   const fetchImpl = (async (input: URL | string | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : undefined
@@ -92,12 +112,14 @@ function setup(
         return new Response('ok', { status: options.hostReady === false ? 503 : 200 })
       const body = JSON.parse(String(init?.body))
       hostBodies.push({ path: url.pathname, body })
+      hostAuthorizations.push(String(new Headers(init?.headers).get('authorization')))
       const answer = (data: unknown) =>
         Response.json({ requestId: body.requestId, correlation: body.correlation, data })
-      if (url.pathname === '/v1/credentials/list') return answer({ credentials: [record()] })
+      if (url.pathname === '/v1/credentials/list')
+        return answer({ credentials: [record({}, hostWorkspace)] })
       if (url.pathname === '/v1/credentials/revoke')
-        return answer({ credential: record({ status: 'revoked' }) })
-      return answer({ credential: record({ revision: 4 }) })
+        return answer({ credential: record({ status: 'revoked' }, hostWorkspace) })
+      return answer({ credential: record({ revision: 4 }, hostWorkspace) })
     }
     if (url.pathname.endsWith('/runtime-nodes') || url.pathname.endsWith('/runtime-nodes/pair')) {
       cloudBodies.push(String(init?.body))
@@ -164,8 +186,10 @@ function setup(
     prompts,
     urls,
     hostBodies,
+    hostAuthorizations,
     cloudBodies,
     everything,
+    store,
     seedReads: () => seedReads,
   }
 }
@@ -266,5 +290,122 @@ describe('adea provider', () => {
     const revoked = setup({ pairStatus: 403, pairCode: 'revoked' })
     expect(await revoked.run(['list'])).toBe(1)
     expect(revoked.err.join('\n')).toContain('adea status')
+  })
+
+  test('a serve that is running but not serving yet is not called stopped', async () => {
+    const starting = setup({ serveStatus: 'host_starting' })
+    expect(await starting.run(['add'])).toBe(1)
+    const said = starting.err.join('\n')
+    expect(said).toContain('adea serve is running')
+    expect(said).toContain('host_starting')
+    expect(said).not.toContain('not running')
+    expect(starting.prompts).toEqual([])
+    expect(starting.urls).toEqual([])
+    // A status line that is not a plain status name is not repeated.
+    const odd = setup({ serveStatus: 'Weird \u001b[31mline' })
+    expect(await odd.run(['list'])).toBe(1)
+    expect(odd.err.join('\n')).not.toContain('Weird')
+    // A serve whose process is gone is not running, whatever its file says.
+    const dead = setup({ pid: 2 ** 22 + 12_345 })
+    expect(await dead.run(['list'])).toBe(1)
+    expect(dead.err.join('\n')).toContain('adea serve is not running here')
+  })
+
+  test('the serve state names each case', () => {
+    const serve = {
+      pid: 1,
+      status: 'running',
+      workspaceId: null,
+      hostPort: 3210,
+      hostWorkspaceId: LOCAL_PAIRING.controlPlaneWorkspaceId,
+      startedAt: 't',
+      updatedAt: 't',
+    }
+    const alive = () => true
+    expect(providerServeState(undefined, alive)).toEqual({ kind: 'not_running' })
+    expect(providerServeState(serve, () => false)).toEqual({ kind: 'not_running' })
+    expect(providerServeState({ ...serve, status: 'stopped' }, alive)).toEqual({
+      kind: 'not_running',
+    })
+    expect(providerServeState({ ...serve, status: 'idle' }, alive)).toEqual({
+      kind: 'not_serving',
+      status: 'idle',
+    })
+    expect(providerServeState(serve, alive)).toEqual({ kind: 'this_machine', serve })
+    expect(providerServeState({ ...serve, workspaceId: WORKSPACE }, alive)).toMatchObject({
+      kind: 'workspace',
+      workspaceId: WORKSPACE,
+    })
+  })
+})
+
+describe('adea provider on a direct-only host (serve with no workspace)', () => {
+  test('add puts the key in this machine’s own host, with no account and no cloud', async () => {
+    const t = setup({ direct: true })
+    expect(await t.run(['add', 'anthropic'])).toBe(0)
+    expect(t.prompts).toEqual(['anthropic API key (not shown): '])
+    expect(t.hostBodies.map((call) => call.path)).toEqual(['/v1/credentials/create'])
+    const [call] = t.hostBodies
+    expect(call!.body.payload.secret).toBe(SECRET)
+    expect(call!.body.payload.provider).toBe('anthropic')
+    // Addressed to the device-local host serve runs, and signed by this machine's local key.
+    expect(call!.body.workspaceId).toBe(LOCAL_PAIRING.controlPlaneWorkspaceId)
+    expect(t.hostAuthorizations[0]).toStartWith('Bearer ')
+    const claims = JSON.parse(
+      Buffer.from(t.hostAuthorizations[0]!.slice(7).split('.')[1]!, 'base64url').toString()
+    )
+    expect(claims.issuer).toBe(LOCAL_PAIRING.assertionIssuer)
+    // Nothing went anywhere but loopback, and the key is never printed.
+    expect(t.urls.every((url) => url.startsWith('http://127.0.0.1:3210/'))).toBe(true)
+    expect(t.cloudBodies).toEqual([])
+    expect(t.everything()).not.toContain(SECRET)
+    expect(t.out.join('\n')).toContain('Added')
+  })
+
+  test('list, rotate and revoke work there too, still loopback only', async () => {
+    const t = setup({ direct: true })
+    expect(await t.run(['list'])).toBe(0)
+    expect(t.out[0]).toContain(HELD)
+    expect(await t.run(['rotate', HELD])).toBe(0)
+    expect(await t.run(['revoke', HELD])).toBe(0)
+    expect(t.hostBodies.map((call) => call.path)).toEqual([
+      '/v1/credentials/list',
+      '/v1/credentials/list',
+      '/v1/credentials/rotate',
+      '/v1/credentials/revoke',
+    ])
+    expect(t.urls.every((url) => url.startsWith('http://127.0.0.1:3210/'))).toBe(true)
+    expect(t.everything()).not.toContain(SECRET)
+  })
+
+  test('a signed-in machine serving no workspace still asks no cloud', async () => {
+    const t = setup({ direct: true, signedIn: true })
+    expect(await t.run(['add'])).toBe(0)
+    expect(t.cloudBodies).toEqual([])
+    expect(t.urls.every((url) => url.startsWith('http://127.0.0.1:3210/'))).toBe(true)
+  })
+
+  test('a host that is not this secret store’s device-local one gets no key', async () => {
+    for (const hostWorkspaceId of [null, 'wsp_01JABCDEF0123456789ABCDEFZ']) {
+      const t = setup({ direct: true, hostWorkspaceId })
+      expect(await t.run(['add'])).toBe(1)
+      expect(t.err.join('\n')).toContain('not running this machine’s own Pi agent')
+      expect(t.prompts).toEqual([])
+      expect(t.hostBodies).toEqual([])
+    }
+  })
+
+  test('with no device seed it refuses, and makes none', async () => {
+    const t = setup({ direct: true, seeded: false })
+    expect(await t.run(['list'])).toBe(1)
+    expect(t.hostBodies).toEqual([])
+    expect(t.store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)).toBeUndefined()
+  })
+
+  test('an unready host is named as such, before any key is read', async () => {
+    const t = setup({ direct: true, hostReady: false })
+    expect(await t.run(['add'])).toBe(1)
+    expect(t.err.join('\n')).toContain('not ready')
+    expect(t.prompts).toEqual([])
   })
 })

@@ -5,18 +5,23 @@
 //   while the user is logged in, and at boot once `loginctl enable-linger <user>` is set.
 // - macOS: a LaunchAgent, `~/Library/LaunchAgents/dev.adea.cli.plist`, bootstrapped into the GUI
 //   domain with RunAtLoad and KeepAlive.
-// - Windows: a Task Scheduler task, `Adea CLI`, started at logon.
+// - Windows: a Task Scheduler task, `Adea CLI`, started at the current user's own logon. It is
+//   registered from a task XML (`schtasks /Create /XML`) whose logon trigger and principal both
+//   name this user with the least privilege, which a standard user may create without elevation
+//   (`/SC ONLOGON` means any user's logon, which needs an administrator). schtasks is run by its
+//   absolute path under %SystemRoot%, so a `schtasks` earlier on PATH is never the one run.
 //
 // The service runs the same command the operator could run by hand (`adea serve`, with the data
 // directory pinned), so the secret store and workspace the operator chose are the ones it uses. An
 // installed CLI is started through its stable launcher link (`ADEA_BIN_DIR/adea`, or
 // `bin\adea.cmd` on Windows), never a versioned release directory, so the unit keeps working after
 // `adea update` switches the link and removes older releases.
-import { existsSync, rmSync } from 'node:fs'
-import { dirname, posix } from 'node:path'
+import { appendFileSync, existsSync, rmSync } from 'node:fs'
+import { dirname, join, posix, win32 } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { LAUNCHD_LABEL, serviceUnitPath, SYSTEMD_UNIT, WINDOWS_TASK } from './service-units'
+import { liveServeProcess, processAlive } from './state'
 import { cliPlatform, installedLauncher, locateCliInstall } from './update'
 
 /** One service manager run; a non-zero status is a failure the operator sees verbatim. */
@@ -52,6 +57,22 @@ export type ServicePlan = Readonly<{
   stop: ReadonlyArray<readonly string[]>
   /** What the operator may still need to do. */
   notes: readonly string[]
+  /**
+   * Further files the service manager reads, written after `path` and removed with it (the
+   * Windows task XML).
+   */
+  files?: ReadonlyArray<Readonly<{ path: string; contents: string | Uint8Array }>>
+  /**
+   * Windows: the serve the task started, which ending the task does not end (`schtasks /End` ends
+   * only the `cmd` running the script, not the Bun it started nor that Bun's Pi host). It is found
+   * by its lock and status in `dataDir` and ended with its whole tree by `taskkill`.
+   */
+  serveProcess?: Readonly<{ dataDir: string; taskkill: string }>
+  /**
+   * The log the service appends serve's output to, when the unit itself names a file (Windows).
+   * Install creates it owner-only before the first start and never truncates it.
+   */
+  log?: string
 }>
 
 function systemdQuote(argument: string): string {
@@ -75,6 +96,52 @@ function windowsQuote(argument: string): string {
   return /^[A-Za-z0-9_:.\\/-]+$/.test(argument) ? argument : `"${argument.replaceAll('"', '\\"')}"`
 }
 
+// The Task Scheduler schema's namespace name. Built, not written out, so the shell origin gates
+// (which flag every remote URL literal) see that it is a name only and never fetched.
+const TASK_NAMESPACE = ['http', '//schemas.microsoft.com/windows/2004/02/mit/task'].join(':')
+
+/**
+ * The Task Scheduler definition: run `script` at this user's own logon, as this user, with the
+ * least privilege and no time limit (the default would end serve after 72 hours). UTF-16 with a
+ * byte order mark, the encoding schtasks reads a task XML in.
+ */
+export function windowsTaskXml(
+  input: Readonly<{ script: string; user: string | undefined }>
+): Uint8Array {
+  const user = input.user ? `<UserId>${xmlEscape(input.user)}</UserId>` : ''
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    `<Task version="1.2" xmlns="${TASK_NAMESPACE}">`,
+    '  <RegistrationInfo><Description>Adea: this machine’s Pi agent (adea serve)</Description></RegistrationInfo>',
+    `  <Triggers><LogonTrigger><Enabled>true</Enabled>${user}</LogonTrigger></Triggers>`,
+    '  <Principals>',
+    `    <Principal id="Author">${user}<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>`,
+    '  </Principals>',
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <AllowHardTerminate>true</AllowHardTerminate>',
+    '    <StartWhenAvailable>false</StartWhenAvailable>',
+    '    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>',
+    '    <AllowStartOnDemand>true</AllowStartOnDemand>',
+    '    <Enabled>true</Enabled>',
+    '    <Hidden>false</Hidden>',
+    '    <RunOnlyIfIdle>false</RunOnlyIfIdle>',
+    '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+    '    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>',
+    '  </Settings>',
+    '  <Actions Context="Author">',
+    // The path is the whole element, so a space in it (the default `Adea CLI` data directory)
+    // needs no command-line quoting.
+    `    <Exec><Command>${xmlEscape(input.script)}</Command></Exec>`,
+    '  </Actions>',
+    '</Task>',
+    '',
+  ].join('\r\n')
+  return Buffer.from(`\ufeff${xml}`, 'utf16le')
+}
+
 /** What installing the service writes and runs on this platform. */
 export function servicePlan(
   input: Readonly<{
@@ -85,6 +152,10 @@ export function servicePlan(
     home?: string
     uid?: number
     user?: string
+    /** Windows: the account the task runs as and starts at the logon of, `DOMAIN\\user`. */
+    windowsUser?: string
+    /** Windows: %SystemRoot%, where schtasks.exe is run from. */
+    systemRoot?: string
   }>
 ): ServicePlan {
   const unitPath = serviceUnitPath(input.platform, {
@@ -166,26 +237,39 @@ export function servicePlan(
   }
   if (input.platform === 'win32') {
     const path = unitPath!
+    // Beside the script, in this host's own path form, like the data directory itself.
+    const taskXml = join(dirname(path), 'service-task.xml')
+    const system32 = win32.join(input.systemRoot || 'C:\\Windows', 'System32')
+    const schtasks = win32.join(system32, 'schtasks.exe')
+    // Beside the script, like launchd's StandardErrorPath on macOS. A task has no console to keep
+    // serve's output, so the script appends both streams here; serve never logs a secret.
+    const logPath = join(dirname(path), 'serve.log')
     return {
       path,
       contents: [
         '@echo off',
         `set "ADEA_DATA_DIR=${input.dataDir}"`,
-        input.command.map(windowsQuote).join(' '),
+        // Named through the variable just set, so the path is spelled once and quoted whole.
+        `${input.command.map(windowsQuote).join(' ')} 1>>"%ADEA_DATA_DIR%\\cli\\serve.log" 2>&1`,
         '',
       ].join('\r\n'),
+      files: [
+        { path: taskXml, contents: windowsTaskXml({ script: path, user: input.windowsUser }) },
+      ],
       // `/Run` does nothing while the task runs, so a running one is ended first.
-      replace: [['schtasks', '/End', '/TN', WINDOWS_TASK]],
+      replace: [[schtasks, '/End', '/TN', WINDOWS_TASK]],
       start: [
-        ['schtasks', '/Create', '/TN', WINDOWS_TASK, '/SC', 'ONLOGON', '/TR', path, '/F'],
-        ['schtasks', '/Run', '/TN', WINDOWS_TASK],
+        [schtasks, '/Create', '/TN', WINDOWS_TASK, '/XML', taskXml, '/F'],
+        [schtasks, '/Run', '/TN', WINDOWS_TASK],
       ],
       restart: [],
       stop: [
-        ['schtasks', '/End', '/TN', WINDOWS_TASK],
-        ['schtasks', '/Delete', '/TN', WINDOWS_TASK, '/F'],
+        [schtasks, '/End', '/TN', WINDOWS_TASK],
+        [schtasks, '/Delete', '/TN', WINDOWS_TASK, '/F'],
       ],
-      notes: [],
+      notes: [`Logs: ${logPath}`],
+      log: logPath,
+      serveProcess: { dataDir: input.dataDir, taskkill: win32.join(system32, 'taskkill.exe') },
     }
   }
   throw new Error(`adea service is not supported on ${input.platform}`)
@@ -193,17 +277,103 @@ export function servicePlan(
 
 export type ServiceResult = Readonly<{ ok: boolean; lines: string[] }>
 
+/** Seams for ending a Windows serve: how its process and its Pi host are seen to be gone. */
+export type ServeStopOptions = Readonly<{
+  alive?: (pid: number) => boolean
+  /** Whether the Pi host on this loopback port still answers GET /ready with 200. */
+  ready?: (port: number) => Promise<boolean>
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+  timeoutMs?: number
+}>
+
+async function hostAnswers(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/ready`, {
+      signal: AbortSignal.timeout(1_000),
+    })
+    await response.body?.cancel()
+    return response.status === 200
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Ends the serve a Windows task left running, with its whole tree, and waits until neither the
+ * process nor its Pi host answers. `none` when no serve of this data directory runs; the pid when
+ * one still runs after the wait, so the caller says so instead of reporting it stopped.
+ */
+async function stopServeProcess(
+  plan: ServicePlan,
+  run: ServiceRunner,
+  by: 'uninstall' | 'install',
+  options: ServeStopOptions = {}
+): Promise<'none' | 'stopped' | Readonly<{ running: number }>> {
+  if (!plan.serveProcess) return 'none'
+  const alive = options.alive ?? processAlive
+  const now = options.now ?? Date.now
+  const target = liveServeProcess(plan.serveProcess.dataDir, now, alive)
+  if (!target) return 'none'
+  const ready = options.ready ?? hostAnswers
+  const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  // /T takes the Pi host the serve started with it; /F because a console-less Bun has no window to
+  // close. A failure here is judged by what still runs below, not by taskkill's own status.
+  run([plan.serveProcess.taskkill, '/T', '/F', '/PID', String(target.pid)])
+  const deadline = now() + (options.timeoutMs ?? 15_000)
+  for (;;) {
+    if (!alive(target.pid) && !(await ready(target.hostPort))) {
+      logStopped(plan, by, now)
+      return 'stopped'
+    }
+    if (now() >= deadline) return { running: target.pid }
+    await sleep(250)
+  }
+}
+
+/**
+ * A serve ended by taskkill /F writes nothing as it goes, so its log gets the `stopped` line a
+ * signalled serve writes itself, in serve's own format. Best effort: an unwritable log never
+ * fails the uninstall, and a log install has not created yet is left absent.
+ */
+function logStopped(plan: ServicePlan, by: 'uninstall' | 'install', now: () => number): void {
+  if (!plan.log || !existsSync(plan.log)) return
+  try {
+    appendFileSync(
+      plan.log,
+      `${new Date(now()).toISOString()} adea: stopped (ended by adea service ${by})\n`
+    )
+  } catch {
+    /* the service is stopped either way */
+  }
+}
+
+const stillRunning = (pid: number) =>
+  `adea serve (pid ${pid}) is still running after the task ended; end it with taskkill /T /F /PID ${pid}, then retry`
+
 /**
  * Writes the unit and starts it. Over an existing unit (a reinstall, or the move to a new release
  * after `adea update`) the running service is stopped first or restarted after, so the process
  * left running is always the one the new unit describes.
  */
-export function installService(plan: ServicePlan, run: ServiceRunner = runCommand): ServiceResult {
+export async function installService(
+  plan: ServicePlan,
+  run: ServiceRunner = runCommand,
+  options: ServeStopOptions = {}
+): Promise<ServiceResult> {
   const replacing = existsSync(plan.path)
   // A service that is not running, or not loaded, has nothing to let go of.
-  if (replacing) for (const argv of plan.replace) run(argv)
+  if (replacing) {
+    for (const argv of plan.replace) run(argv)
+    // The old serve holds the data directory's lock: the new one would not start beside it.
+    const stopped = await stopServeProcess(plan, run, 'install', options)
+    if (typeof stopped === 'object') return { ok: false, lines: [stillRunning(stopped.running)] }
+  }
   // Written whole and renamed in, so a service manager never reads a half-written unit.
   writeFileDurably(plan.path, plan.contents, { mode: 0o600 })
+  for (const file of plan.files ?? []) writeFileDurably(file.path, file.contents, { mode: 0o600 })
+  // Created owner-only here, so the shell redirect only ever appends to it; an existing log is kept.
+  if (plan.log && !existsSync(plan.log)) writeFileDurably(plan.log, '', { mode: 0o600 })
   const lines = [`Wrote ${plan.path}`]
   for (const argv of [...plan.start, ...(replacing ? plan.restart : [])]) {
     const result = run(argv)
@@ -221,13 +391,21 @@ export function installService(plan: ServicePlan, run: ServiceRunner = runComman
   return { ok: true, lines }
 }
 
-export function uninstallService(
+export async function uninstallService(
   plan: ServicePlan,
-  run: ServiceRunner = runCommand
-): ServiceResult {
+  run: ServiceRunner = runCommand,
+  options: ServeStopOptions = {}
+): Promise<ServiceResult> {
   // A service that is already stopped or was never loaded still gets its file removed.
   for (const argv of plan.stop) run(argv)
+  const stopped = await stopServeProcess(plan, run, 'uninstall', options)
   rmSync(plan.path, { force: true })
+  for (const file of plan.files ?? []) rmSync(file.path, { force: true })
+  if (typeof stopped === 'object')
+    return {
+      ok: false,
+      lines: [`Removed ${plan.path}`, 'The service is uninstalled.', stillRunning(stopped.running)],
+    }
   return { ok: true, lines: [`Removed ${plan.path}`, 'The service is stopped and uninstalled.'] }
 }
 

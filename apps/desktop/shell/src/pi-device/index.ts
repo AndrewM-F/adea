@@ -167,8 +167,11 @@ export function createPiDeviceManager(
     cortanaLane?: (workspaceId: string) => CortanaWorkspaceAccess | undefined
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
-    /** Each reconcile's status, and each later change of the running host's readiness. */
-    onStatus?: (status: PiDeviceStatus) => void
+    /**
+     * Each reconcile's status, and each later change of the running host's readiness. For
+     * `host_not_ready`, `reason` is the code the host named for not starting, when it named one.
+     */
+    onStatus?: (status: PiDeviceStatus, reason?: string) => void
     /**
      * Asks this machine's person whether to let a browser or phone session send commands, after
      * comparing both fingerprints. Without it the primary device approves nothing.
@@ -277,6 +280,7 @@ export function createPiDeviceManager(
   }
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
   let lastStatus: PiDeviceStatus | undefined
+  let lastReason: string | undefined
   let wakeApprovals: (() => void) | undefined
   let spendAlert: PiHostSpendAlert | undefined
 
@@ -290,9 +294,16 @@ export function createPiDeviceManager(
           : entry.state === 'running' || entry.state === 'ready'
             ? 'host_starting'
             : 'host_not_ready'
+  const notReadyReason = (status: PiDeviceStatus): string | undefined =>
+    status === 'host_not_ready' ? running?.host.notReadyReason?.() : undefined
   const emit = (status: PiDeviceStatus) => {
     lastStatus = status
-    options.onStatus?.(status)
+    lastReason = notReadyReason(status)
+    options.onStatus?.(status, lastReason)
+  }
+  /** A readiness change between reconciles, reported once each (with the reason it names). */
+  const emitChange = (status: PiDeviceStatus) => {
+    if (status !== lastStatus || notReadyReason(status) !== lastReason) emit(status)
   }
 
   const stopRunning = async (): Promise<boolean> => {
@@ -489,8 +500,7 @@ export function createPiDeviceManager(
         if (!running || running.host !== host) return
         running.state = state
         // Readiness changes between reconciles are reported as they happen, once each.
-        const status = hostStatus(running)
-        if (status !== lastStatus) emit(status)
+        emitChange(hostStatus(running))
       },
     })
     const relay = startRelay({
@@ -711,8 +721,7 @@ export function createPiDeviceManager(
         hostState = state
         if (!running || running.host !== host) return
         running.state = state
-        const status = hostStatus(running)
-        if (status !== lastStatus) emit(status)
+        emitChange(hostStatus(running))
       },
     })
     let shutdown: Promise<boolean> | undefined

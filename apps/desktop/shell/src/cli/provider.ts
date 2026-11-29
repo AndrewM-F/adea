@@ -2,24 +2,39 @@
 //
 // A VPS has no window, and a key is never sent to it through Adea, so the operator enters it here.
 // The command reuses the desktop shell's own provider-key handler (pi-device/local-credentials.ts):
-// the key goes from this process to the Pi host on loopback and nowhere else, the host is reached
-// with a short-lived credential signed by this machine's own local key, and the cloud is asked only
-// whether this signed-in account may manage the workspace's keys. The key is read without echo
-// from a terminal, or from piped standard input; it is never an argument or an environment value,
-// and never printed.
+// the key goes from this process to the Pi host on loopback and nowhere else, and the host is
+// reached with a short-lived credential signed by this machine's own local key. The key is read
+// without echo from a terminal, or from piped standard input; it is never an argument or an
+// environment value, and never printed.
+//
+// Which host gets it follows what `adea serve` runs, never a fallback from one to the other:
+// - serving a workspace (signed in, `adea workspace use`): the cloud is asked only whether this
+//   signed-in account may manage the workspace's keys, as in the desktop app's Settings.
+// - serving only this machine (no workspace; the direct-only host `adea serve --listen` pairs on):
+//   the host runs on the device-local pairing, which no account owns. Whoever runs this command as
+//   the user that owns the data directory and the secret store is its owner, as the desktop app's
+//   own window is (`localOwner`), so no cloud is asked. The key lands in that host's vault, the one
+//   turns run on this machine use, including the turns a directly paired desktop runs here.
 import { randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
+import {
+  derivePiDeviceIdentity,
+  loadPiDeviceSeed,
+  PI_DEVICE_SEED_ACCOUNT,
+  PI_DEVICE_SEED_SERVICE,
+} from '../pi-device/identity'
 import {
   handlePiDeviceCredentialRequest,
   PI_DEVICE_CREDENTIAL_PROVIDERS,
+  type LocalCredentialContext,
   type PiDeviceLocalHost,
 } from '../pi-device/local-credentials'
+import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import { pairPiDevice, PiDevicePairingError } from '../pi-device/pairing'
 import { CLI_SHELL_ORIGIN, liveCliSession } from './sign-in'
-import { processAlive, readServeStatus } from './state'
+import { processAlive, readServeStatus, type CliServeStatus } from './state'
 
 export type ProviderCommandInput = Readonly<{
   /** `list`, `add` or `revoke`, then that command's arguments. */
@@ -45,6 +60,39 @@ const PROVIDER_USAGE = `adea provider list
   adea provider revoke <id>`
 
 type KeyRow = Readonly<Record<string, string | number>>
+
+/** A serve status as `adea serve` names it (`PiDeviceStatus`), safe to repeat to the operator. */
+const SERVE_STATUS = /^[a-z][a-z_]{0,63}$/
+/**
+ * The route the shared handler answers for the device-local host. It has no Adea workspace; the
+ * host itself is addressed by its pairing's own workspace, so this name never leaves the process.
+ */
+const DEVICE_LOCAL_ROUTE_WORKSPACE = '00000000-0000-0000-0000-000000000000'
+
+/**
+ * What `adea serve` is doing here, for this command: not running at all, running but its Pi agent
+ * not serving yet, serving a workspace, or serving only this machine (no workspace).
+ */
+export type ProviderServeState =
+  | Readonly<{ kind: 'not_running' }>
+  | Readonly<{ kind: 'not_serving'; status: string | undefined }>
+  | Readonly<{ kind: 'workspace'; serve: CliServeStatus; workspaceId: string }>
+  | Readonly<{ kind: 'this_machine'; serve: CliServeStatus }>
+
+export function providerServeState(
+  serve: CliServeStatus | undefined,
+  alive: (pid: number) => boolean = processAlive
+): ProviderServeState {
+  if (!serve || serve.status === 'stopped' || !alive(serve.pid)) return { kind: 'not_running' }
+  if (serve.status !== 'running')
+    return {
+      kind: 'not_serving',
+      status: SERVE_STATUS.test(serve.status) ? serve.status : undefined,
+    }
+  return serve.workspaceId
+    ? { kind: 'workspace', serve, workspaceId: serve.workspaceId }
+    : { kind: 'this_machine', serve }
+}
 
 const idempotencyKey = () => `adea-cli-${randomBytes(12).toString('hex')}`
 
@@ -74,86 +122,44 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     return 1
   }
 
-  const status = readServeStatus(input.dataDir)
-  if (!status || status.status !== 'running' || !processAlive(status.pid) || !status.workspaceId) {
+  const state = providerServeState(readServeStatus(input.dataDir))
+  if (state.kind === 'not_running') {
     input.err(
-      'adea serve is not running with a ready Pi agent here: start it (adea serve, or the service) and wait for "running", then retry'
+      'adea serve is not running here: start it (adea serve, or the service) and wait for "running", then retry'
     )
     return 1
   }
-  const session = liveCliSession(input.store, input.now?.() ?? Date.now())
-  if (!session) {
-    input.err('not signed in: run adea login')
+  if (state.kind === 'not_serving') {
+    input.err(
+      `adea serve is running, but this machine’s Pi agent is not serving yet${state.status ? ` (${state.status})` : ''}: wait until adea status says "running", then retry`
+    )
     return 1
   }
   const doFetch = input.fetchImpl ?? fetch
-  const hostOrigin = `http://127.0.0.1:${status.hostPort}`
-  try {
-    const ready = await doFetch(`${hostOrigin}/ready`, { signal: AbortSignal.timeout(5_000) })
-    await ready.body?.cancel()
-    if (ready.status !== 200) throw new Error('not ready')
-  } catch {
-    input.err('the Pi agent on this machine is not ready; check adea status')
-    return 1
+  const hostOrigin = `http://127.0.0.1:${state.serve.hostPort}`
+  const hostReady = async () => {
+    try {
+      const ready = await doFetch(`${hostOrigin}/ready`, { signal: AbortSignal.timeout(5_000) })
+      await ready.body?.cancel()
+      return ready.status === 200
+    } catch {
+      return false
+    }
   }
+  const keys =
+    state.kind === 'workspace'
+      ? await workspaceTarget(input, state.workspaceId, hostOrigin, hostReady, doFetch)
+      : await deviceLocalTarget(input, state.serve, hostOrigin, hostReady)
+  if (typeof keys === 'number') return keys
 
-  let pairing
-  let identity
-  try {
-    // One seed read (a keychain spawn) serves both the pairing and the host below.
-    identity = derivePiDeviceIdentity(loadPiDeviceSeed(input.store))
-    pairing = await pairPiDevice({
-      cloudOrigin: input.cloudOrigin,
-      shellOrigin: CLI_SHELL_ORIGIN,
-      session,
-      workspaceId: status.workspaceId,
-      identity,
-      displayName: hostname(),
-      platform: `${process.platform}-${process.arch}`,
-      softwareVersion: input.softwareVersion,
-      fetchImpl: input.fetchImpl,
-    })
-  } catch (error) {
-    input.err(
-      error instanceof PiDevicePairingError && error.code === 'update_required'
-        ? 'this adea is too old for the workspace: run adea update'
-        : 'could not confirm this machine with Adea; try again, or check adea status'
-    )
-    return 1
-  }
-  const host: PiDeviceLocalHost = {
-    workspaceId: status.workspaceId,
-    hostOrigin,
-    pairing,
-    identity,
-    ready: () => true,
-    recheck: () => undefined,
-  }
-  const base = `${input.cloudOrigin}/api/workspaces/${status.workspaceId}/provider-keys`
-  const authorization = {
-    authorization: `Desktop ${session.credential}`,
-    'x-adea-desktop-session': session.sessionId,
-    'x-adea-client': 'desktop',
-  }
   const call = async (path: string, init?: { method: 'GET' | 'POST'; body?: unknown }) => {
     const response = await handlePiDeviceCredentialRequest(
-      new Request(`${base}${path}`, {
+      new Request(`${keys.base}${path}`, {
         method: init?.method ?? 'GET',
-        headers: { ...authorization, 'content-type': 'application/json' },
+        headers: { ...keys.headers, 'content-type': 'application/json' },
         ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       }),
-      {
-        host: () => host,
-        session: () => session,
-        // Only the question "may this account manage keys here" goes to the cloud.
-        cloud: (request) => {
-          const headers = new Headers(request.headers)
-          headers.set('origin', CLI_SHELL_ORIGIN)
-          return doFetch(new Request(request, { headers }))
-        },
-        fetchImpl: input.fetchImpl,
-        ...(input.now ? { now: input.now } : {}),
-      }
+      keys.context
     )
     return response ?? new Response(null, { status: 404 })
   }
@@ -236,4 +242,146 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
   if (created.connection) show(created.connection)
   input.out('Added. The key is in this machine’s vault only.')
   return 0
+}
+
+type ProviderTarget = Readonly<{
+  /** The provider-keys route the shared handler answers. */
+  base: string
+  headers: Readonly<Record<string, string>>
+  context: LocalCredentialContext
+}>
+
+/** A workspace's host: this signed-in account must be one that may manage the workspace's keys. */
+async function workspaceTarget(
+  input: ProviderCommandInput,
+  workspaceId: string,
+  hostOrigin: string,
+  hostReady: () => Promise<boolean>,
+  doFetch: typeof fetch
+): Promise<ProviderTarget | number> {
+  const session = liveCliSession(input.store, input.now?.() ?? Date.now())
+  if (!session) {
+    input.err('not signed in: run adea login')
+    return 1
+  }
+  if (!(await hostReady())) {
+    input.err('the Pi agent on this machine is not ready; check adea status')
+    return 1
+  }
+  let pairing
+  let identity
+  try {
+    // One seed read (a keychain spawn) serves both the pairing and the host below.
+    identity = derivePiDeviceIdentity(loadPiDeviceSeed(input.store))
+    pairing = await pairPiDevice({
+      cloudOrigin: input.cloudOrigin,
+      shellOrigin: CLI_SHELL_ORIGIN,
+      session,
+      workspaceId,
+      identity,
+      displayName: hostname(),
+      platform: `${process.platform}-${process.arch}`,
+      softwareVersion: input.softwareVersion,
+      fetchImpl: input.fetchImpl,
+    })
+  } catch (error) {
+    input.err(
+      error instanceof PiDevicePairingError && error.code === 'update_required'
+        ? 'this adea is too old for the workspace: run adea update'
+        : 'could not confirm this machine with Adea; try again, or check adea status'
+    )
+    return 1
+  }
+  const host: PiDeviceLocalHost = {
+    workspaceId,
+    hostOrigin,
+    pairing,
+    identity,
+    ready: () => true,
+    recheck: () => undefined,
+  }
+  return {
+    base: `${input.cloudOrigin}/api/workspaces/${workspaceId}/provider-keys`,
+    headers: {
+      authorization: `Desktop ${session.credential}`,
+      'x-adea-desktop-session': session.sessionId,
+      'x-adea-client': 'desktop',
+    },
+    context: {
+      host: () => host,
+      session: () => session,
+      // Only the question "may this account manage keys here" goes to the cloud.
+      cloud: (request) => {
+        const headers = new Headers(request.headers)
+        headers.set('origin', CLI_SHELL_ORIGIN)
+        return doFetch(new Request(request, { headers }))
+      },
+      fetchImpl: input.fetchImpl,
+      ...(input.now ? { now: input.now } : {}),
+    },
+  }
+}
+
+/**
+ * The device-local host serve runs when this machine serves no workspace. It is used only when
+ * serve reports that very host (its pairing's workspace, derived from this machine's seed), so a
+ * key never lands in a vault serve is not running; nothing here talks to the cloud, and no seed is
+ * created: a machine whose serve never made one has no host to hold a key.
+ */
+async function deviceLocalTarget(
+  input: ProviderCommandInput,
+  serve: CliServeStatus,
+  hostOrigin: string,
+  hostReady: () => Promise<boolean>
+): Promise<ProviderTarget | number> {
+  if (!(await hostReady())) {
+    input.err('the Pi agent on this machine is not ready; check adea status')
+    return 1
+  }
+  let seed: Buffer | undefined
+  try {
+    seed = input.store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+  } catch {
+    input.err('the secret store could not be read; check adea status')
+    return 1
+  }
+  let host: PiDeviceLocalHost | undefined
+  try {
+    if (seed) {
+      const identity = derivePiDeviceIdentity(seed)
+      const pairing = deriveLocalPiDevicePairing(seed, identity)
+      if (serve.hostWorkspaceId === pairing.controlPlaneWorkspaceId)
+        host = {
+          workspaceId: DEVICE_LOCAL_ROUTE_WORKSPACE,
+          hostOrigin,
+          pairing,
+          identity,
+          ready: () => true,
+          recheck: () => undefined,
+        }
+    }
+  } catch {
+    host = undefined
+  }
+  if (!host) {
+    input.err(
+      'adea serve is not running this machine’s own Pi agent (no workspace is chosen, and its host is not the one this secret store keys): restart adea serve, then retry'
+    )
+    return 1
+  }
+  const running = host
+  return {
+    base: `http://127.0.0.1/api/workspaces/${DEVICE_LOCAL_ROUTE_WORKSPACE}/provider-keys`,
+    headers: {},
+    context: {
+      host: () => running,
+      // The operator runs as the user that owns this machine's data directory and secret store,
+      // which is what the device-local host trusts; no account owns it, so none is asked.
+      localOwner: true,
+      session: () => null,
+      cloud: () => Promise.reject(new Error('NO_CLOUD')),
+      fetchImpl: input.fetchImpl,
+      ...(input.now ? { now: input.now } : {}),
+    },
+  }
 }

@@ -173,6 +173,31 @@ type Reservation = 'reserved' | 'held' | 'malformed'
  * or locks it: any automatic recovery could move a newer valid record and let two hosts start.
  */
 export const PI_HOST_OWNER_RECORD_MALFORMED = 'PI_HOST_OWNER_RECORD_MALFORMED'
+/** Another process has this machine's Pi host store open, so no host starts on it yet. */
+export const PI_HOST_STORE_HELD = 'PI_HOST_STORE_HELD'
+
+/** The held-store reason, naming the processes that hold it when they are known. */
+export function storeHeldBy(pids: readonly number[]): string {
+  return pids.length === 0
+    ? PI_HOST_STORE_HELD
+    : `${PI_HOST_STORE_HELD}: in use by pid ${pids.join(', ')}`
+}
+
+/**
+ * The first `PI_HOST_*` error code in a line the host wrote (a JSON log's `code` field, or the
+ * code in its text), or undefined. Only the code is kept: a message may name local paths.
+ */
+export function piHostErrorCode(line: string): string | undefined {
+  if (line.startsWith('{')) {
+    try {
+      const code = (JSON.parse(line) as { code?: unknown } | null)?.code
+      if (typeof code === 'string' && /^PI_HOST_[A-Z0-9_]+$/.test(code)) return code
+    } catch {
+      /* not JSON: read as text below */
+    }
+  }
+  return /\bPI_HOST_[A-Z0-9_]+\b/.exec(line)?.[0]
+}
 
 /**
  * Reserves the store for a launch by publishing the owner record only if none exists, recording
@@ -688,6 +713,11 @@ export type PiHostHandle = Readonly<{
   ready(): boolean
   /** A call to the host failed: not ready until GET /ready answers 200 again. */
   recheck(): void
+  /**
+   * The code that keeps the host from starting, while one does (e.g.
+   * `PI_HOST_STORE_INSPECTION_UNAVAILABLE: unsupported_platform`); undefined otherwise.
+   */
+  notReadyReason?(): string | undefined
 }>
 
 export function startPiHost(
@@ -775,6 +805,8 @@ export function startPiHost(
   let probeTimer: unknown
   let probeAttempt = 0
   let probing: number | undefined
+  // The code naming why no host was launched this round; cleared once one is.
+  let notReadyReason: string | undefined
   const readyUrl = `http://127.0.0.1:${input.port}/ready`
 
   const report = (state: PiHostState) => {
@@ -817,6 +849,7 @@ export function startPiHost(
     if (answered && !ownershipTimedOut) {
       ready = true
       probeAttempt = 0
+      notReadyReason = undefined
       report('ready')
       scheduleProbe(PI_HOST_READY_RECHECK_MS)
       return
@@ -927,8 +960,9 @@ export function startPiHost(
     // This point-in-time rescan cannot prevent a legacy build opening the store afterwards.
     return (await legacyInspection()).status === 'clear'
   }
-  const holdOrRetry = () => {
+  const holdOrRetry = (reason?: string) => {
     if (stopped) return
+    if (reason) notReadyReason = reason
     report('store_held')
     // Asked again later: the person may stop it, or it may finish shutting down.
     timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
@@ -973,7 +1007,7 @@ export function startPiHost(
       )
       if (reservation === 'malformed') return refuseMalformed()
       if (reservation === 'held') {
-        holdOrRetry()
+        holdOrRetry(PI_HOST_STORE_HELD)
         return
       }
     }
@@ -993,8 +1027,20 @@ export function startPiHost(
       if (input.pidFile) recordPiHostPid(input.pidFile, current.pid)
       if (!stopped) void probe()
     }
+    // The code a refusing host names (PI_HOST_DATA_DIRECTORY_NOT_PRIVATE and the like) is kept as
+    // why it is not ready, for serve's line and `adea status`; only the code, never the message.
+    // A ready host's warnings (a refused turn) say nothing about readiness and are not kept.
+    const noteCode = (line: string) => {
+      if (stopped || ready) return
+      const code = piHostErrorCode(line)
+      if (code) notReadyReason = code
+    }
+    const hostErrorLine = (line: string) => {
+      noteCode(line)
+      errorLog(line)
+    }
     const onLine = (line: string) => {
-      if (isPiHostWarningLine(line)) errorLog(line)
+      if (isPiHostWarningLine(line)) hostErrorLine(line)
       if (input.bundle.storeOwnershipProtocol === 1) {
         try {
           const message = JSON.parse(line) as {
@@ -1034,7 +1080,7 @@ export function startPiHost(
         },
         piHostSecrets(input.identity, input.pairing, input.cortana),
         onLine,
-        errorLog
+        hostErrorLine
       )
     } catch (error) {
       // Nothing started, so the reservation is released for the next attempt.
@@ -1051,6 +1097,7 @@ export function startPiHost(
     ready = false
     launchedAt = now()
     probeAttempt = 0
+    notReadyReason = undefined
     report('running')
     scheduleProbe(READY_PROBE_MS[0])
     if (pendingOwnershipNotice) confirmOwnership()
@@ -1117,17 +1164,19 @@ export function startPiHost(
     }
     if (inspection.status === 'unavailable') {
       // Named in the host's log: a listing that always fails keeps the host from ever starting.
-      errorLog(`PI_HOST_STORE_INSPECTION_UNAVAILABLE: ${inspection.reason}; retrying`)
+      notReadyReason = `PI_HOST_STORE_INSPECTION_UNAVAILABLE: ${inspection.reason}`
+      errorLog(`${notReadyReason}; retrying`)
       holdOrRetry()
       return
     }
+    const held = storeHeldBy(inspection.holders.map((holder) => holder.pid))
     void releaseLegacy(inspection).then(
       (clear) => {
         if (stopped) return
-        if (!clear) return holdOrRetry()
+        if (!clear) return holdOrRetry(held)
         spawnHost()
       },
-      () => holdOrRetry()
+      () => holdOrRetry(held)
     )
   }
 
@@ -1139,13 +1188,14 @@ export function startPiHost(
       inspectBeforeSpawn()
       return
     }
+    const held = storeHeldBy([owner.pid])
     void releasePrevious(owner).then(
       (released) => {
         if (stopped) return
-        if (!released) return holdOrRetry()
+        if (!released) return holdOrRetry(held)
         inspectBeforeSpawn()
       },
-      () => holdOrRetry()
+      () => holdOrRetry(held)
     )
   }
 
@@ -1198,6 +1248,7 @@ export function startPiHost(
       return stopPromise
     },
     ready: () => ready && !stopped,
+    notReadyReason: () => (stopped ? undefined : notReadyReason),
     recheck() {
       if (stopped || !child) return
       ready = false
