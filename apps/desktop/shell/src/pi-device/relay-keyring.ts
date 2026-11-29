@@ -245,7 +245,12 @@ export async function answerRelaySessionApprovals(
     .map(parsePiRelaySessionApproval)
     .filter((approval): approval is PiRelaySessionApproval => approval !== null)
   if (approvals.length === 0) return { approved: 0, declined: 0 }
-  const members = await workspaceMembers(input)
+  // The roster decides only another member's request, so a round with none never reads it
+  // (adea#292): the person's own sessions and machines are the usual requests.
+  const others = approvals.some(
+    (approval) => approval.principalId !== input.pairing.relay.principalId
+  )
+  const members = others ? await workspaceMembers(input) : new Map<string, WorkspaceMember>()
   if (!members) return 'refused'
   const deviceFingerprint = await piRelayKeyFingerprint(current.primary.publicKey)
   let keyring = current.keyring
@@ -335,6 +340,17 @@ export async function revokeDepartedMembers(
 ): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
+  // Only another member's live key can be revoked here, so a keyring with none never reads the
+  // roster (adea#292). A keyring that lists only this person's own keys is the usual one.
+  if (
+    !current.keyring.entries.some(
+      (entry) =>
+        entry.principalId !== input.pairing.relay.principalId &&
+        entry.senderKeyId !== current.primary.keyId &&
+        entry.revokedAt === undefined
+    )
+  )
+    return { revoked: 0 }
   const members = await workspaceMembers(input)
   if (!members) return 'refused'
   return revokeSenderKeys(input, current, (entry) => {

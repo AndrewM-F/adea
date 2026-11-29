@@ -28,6 +28,8 @@ function staticGraph(start: string) {
     const file = pending.pop()!
     if (modules.has(file)) continue
     modules.add(file)
+    // A stylesheet the router's root route names is an asset, not a module with imports.
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(file)) continue
     const source = readFileSync(file, 'utf8')
     const loader = file.endsWith('.tsx') ? 'tsx' : file.endsWith('.mjs') ? 'js' : 'ts'
     const imports = new Bun.Transpiler({ loader }).scanImports(source)
@@ -48,6 +50,15 @@ describe('Worker startup graph', () => {
   test('the entry is parsed by the walk', () => {
     expect(transpiler.scanImports(readFileSync(entry, 'utf8')).length).toBeGreaterThan(0)
     expect(staticGraph(entry).modules.size).toBeGreaterThan(5)
+  })
+
+  // adea#292: Start imports the router lazily, so a fresh isolate evaluated the whole route tree
+  // inside its first request's 10 ms CPU budget. The entry imports it statically instead, so that
+  // work runs at isolate startup, which has its own limit.
+  test('the router and its route tree are evaluated at startup, not in the first request', () => {
+    const { modules } = staticGraph(entry)
+    expect([...modules].some((file) => file.endsWith('/start/router.tsx'))).toBe(true)
+    expect([...modules].some((file) => file.endsWith('/start/routeTree.gen.ts'))).toBe(true)
   })
 
   test('the Control Plane contract schemas load on the relay path, not at startup', () => {

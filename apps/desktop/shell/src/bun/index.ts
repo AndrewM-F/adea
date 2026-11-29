@@ -303,6 +303,8 @@ const bootReady = new Promise<void>((resolve) => {
 // Electrobun activates a BrowserWindow by default. Focus events keep this
 // presentation signal current without polling or querying the OS.
 let desktopWindowFocused = true
+// Set once the Pi device manager exists; the window can be focused before it does.
+let wakeRelayApprovals: () => void = () => undefined
 
 // A second launch on Linux (single-instance.ts) shows the running window and stops here, before
 // it binds anything or starts any part of the boot.
@@ -419,6 +421,8 @@ if (nativeAcceptanceProfile) {
 }
 nativeWindow.on('focus', () => {
   desktopWindowFocused = true
+  // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
+  wakeRelayApprovals()
 })
 nativeWindow.on('blur', () => {
   desktopWindowFocused = false
@@ -1351,12 +1355,16 @@ const piDevice = createPiDeviceManager({
   // This app window's own session (self-relay-sessions.ts) is approved without asking.
   confirmRelaySession: (prompt) =>
     selfRelaySessions.accepts(prompt) ? Promise.resolve(true) : relayApprovals.confirm(prompt),
+  // The person answers those prompts in the app window, so idle rounds wait longer while it is in
+  // the background, and run at once when it is focused again (see the window's focus handler).
+  relayAttended: () => desktopWindowFocused,
   // The encrypted synced folder, while the person has it on in Settings › Device sync.
   deviceSync: () => deviceSyncSettings.target(),
   // Its harness sessions (Claude Code, Codex) join the synced session history too.
   harnessSessions: () => host?.harness,
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
+wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
 installShellExit({

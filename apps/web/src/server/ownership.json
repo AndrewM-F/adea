@@ -102,6 +102,7 @@
   "runtime-node-proof.ts": "promise-legacy",
   "runtime-node-request.ts": "promise-legacy",
   "runtime-node-route.ts": "promise-legacy",
+  "runtime-node-service-issuer.ts": "promise-legacy",
   "sharing-request.ts": "promise-legacy",
   "sim-allowlist.ts": "promise-legacy",
   "sim-api.ts": "boundary-route-helper",

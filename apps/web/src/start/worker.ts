@@ -2,7 +2,7 @@ import { env, waitUntil } from 'cloudflare:workers'
 import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
 import { Effect } from 'effect'
 
-import { readRuntimeNodeServiceTrust } from '@adea-ai/db'
+import { prepareDatabaseMetadata, readRuntimeNodeServiceTrust } from '@adea-ai/db'
 import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 
 import { WORKSPACE_LANE } from '../lib/workspace-lane'
@@ -30,8 +30,19 @@ import {
   withEntryAccess,
 } from './http-policy.mjs'
 
+// The router and its route tree are evaluated with this module (adea#292). Start imports them
+// lazily, on the first request an isolate serves, which spent tens of milliseconds of that
+// request's CPU budget: on Workers Free a cold isolate's first request exceeded the 10 ms limit
+// on its own. Evaluated here, the work runs when the isolate starts, which the platform bounds by
+// its separate startup limit, and Start's own import then finds the module already evaluated.
+import './router'
+
 export { PiDeviceRelay } from './pi-device-relay-object'
 export { SimAuthorityEntrypoint as SimAuthority } from './sim-authority-entrypoint'
+
+// The database's relational schema config is static metadata derived from code, the same for
+// every request; derived here it is ready before the first request opens a client (adea#292).
+prepareDatabaseMetadata()
 
 /**
  * Worker entry for the TanStack Start host.

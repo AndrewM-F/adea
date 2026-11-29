@@ -8,7 +8,7 @@ import {
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
-import { runtimeNodeServiceIssuer } from '../../../../../../../server/lead-product-service-auth'
+import { runtimeNodeServiceIssuer } from '../../../../../../../server/runtime-node-service-issuer'
 import { provideRequestDatabase } from '../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../server/effect/boundary'

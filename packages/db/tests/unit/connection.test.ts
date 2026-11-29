@@ -4,7 +4,11 @@ import { npmVersion as drizzleVersion } from 'drizzle-orm/version'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres, { type Sql } from 'postgres'
 
-import { createDatabase, databaseConnectionOptions } from '../../src/connection'
+import {
+  createDatabase,
+  databaseConnectionOptions,
+  prepareDatabaseMetadata,
+} from '../../src/connection'
 import * as schema from '../../src/schema'
 import { workspaces } from '../../src/schema'
 
@@ -127,6 +131,23 @@ describe('createDatabase construction', () => {
       expect((first.db as unknown as { session: unknown }).session).not.toBe(
         (second.db as unknown as { session: unknown }).session
       )
+    } finally {
+      await first.close()
+      await second.close()
+    }
+  })
+
+  // adea#292: a Worker derives the config in its global scope, before its first request.
+  test('prepareDatabaseMetadata derives the config every later client shares, once', async () => {
+    prepareDatabaseMetadata()
+    const first = createDatabase(URL_FOR_CONSTRUCTION)
+    prepareDatabaseMetadata()
+    const second = createDatabase(URL_FOR_CONSTRUCTION)
+    try {
+      expect(first.db._.schema).toBe(second.db._.schema)
+      expect(first.db._.tableNamesMap).toBe(second.db._.tableNamesMap)
+      // It opens nothing: the clients are still separate and connect only on their first query.
+      expect(first.client).not.toBe(second.client)
     } finally {
       await first.close()
       await second.close()
