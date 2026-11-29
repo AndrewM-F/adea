@@ -227,15 +227,24 @@ export type ServeHandle = Readonly<{
   stop(): Promise<boolean>
 }>
 
+/**
+ * One serve log line as it is written: stamped in ISO-8601 UTC, since a service's log (serve.log
+ * on Windows, launchd's file on macOS) has no other clock, and a line is read against the Pi host
+ * log beside it. `adea serve` writes every line through this, whichever writer it is given.
+ */
+export function stampServeLine(line: string, now: () => number = Date.now): string {
+  return `${new Date(now()).toISOString()} adea: ${line}`
+}
+
 /** Composes the Pi device and keeps it reconciled until stopped. */
 export function startServe(options: ServeOptions): ServeHandle {
-  const log = options.log ?? ((line: string) => console.error(`adea: ${line}`))
+  const now = options.now ?? Date.now
+  const log = options.log ?? ((line: string) => console.error(stampServeLine(line, now)))
   // Without an explicit port the Pi device takes 3210 when it is free and another loopback port
   // otherwise, so serve never collides with the desktop app or another serve on this machine.
   let hostPort = (): number => options.port ?? PI_HOST_DEFAULT_PORT
   // The Control Plane workspace of the host running now, for `adea run` to find its keyring.
   let hostWorkspaceId: (() => string | null) | undefined
-  const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
   let lastLine = serveStatusLine('starting')
   let direct: DirectService | undefined
@@ -270,8 +279,12 @@ export function startServe(options: ServeOptions): ServeHandle {
       return 'this_machine'
     }
   }
-  const report = (status: string) => {
-    const line = serveStatusLine(status, reachable())
+  // Set once stop begins: the host exiting under it is the stop itself, not a host that is not
+  // ready yet, so nothing but the final `stopped` is reported from then on.
+  let stopping = false
+  const report = (status: string, reason?: string) => {
+    if (stopping && status !== 'stopped') return
+    const line = serveStatusLine(status, reachable(), reason)
     const changed = line !== lastLine
     lastLine = line
     try {
@@ -281,6 +294,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
         hostPort: hostPort(),
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
+        ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
         startedAt,
         updatedAt: new Date(now()).toISOString(),
@@ -398,6 +412,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     reconcile: () => manager.reconcile(),
     refreshSession,
     async stop() {
+      stopping = true
       for (const timer of timers) clearInterval(timer)
       direct?.stop()
       const stopped = await manager.stop()
@@ -416,7 +431,11 @@ const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export type ServeReach = 'relay' | 'this_machine'
 
 /** One line per status change, saying what the operator can do about it. */
-export function serveStatusLine(status: string, reach: ServeReach = 'relay'): string {
+export function serveStatusLine(
+  status: string,
+  reach: ServeReach = 'relay',
+  reason?: string
+): string {
   switch (status) {
     case 'starting':
       return 'starting this machine’s Pi agent'
@@ -429,6 +448,11 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
         ? 'paired; waiting for this machine’s Pi host to report ready'
         : 'waiting for this machine’s Pi host to report ready (not connected to an account)'
     case 'host_not_ready':
+      // The host named what keeps it from starting: that, not a guess at a damaged store. A held
+      // store is found by the shell before any host starts, so the Pi host log has nothing on it;
+      // every other reason is a line in that log (the host's own, or the shell's inspection).
+      if (reason)
+        return `not serving yet: this machine’s Pi host cannot start (${reason}); serve retries it each round${reason.startsWith('PI_HOST_STORE_HELD') ? '' : ', and the Pi host log beside its store has the detail'}. Requests are refused until it is ready`
       // Also a first start slower than the 30 s ready timeout (an emulated or small VPS); the host
       // keeps being probed, so the line leads with that rather than a damaged store.
       return 'not serving yet: this machine’s Pi host has not reported ready; a first start on a slow machine can take a few minutes, and if it never does its store may be damaged. Requests are refused until it is ready'

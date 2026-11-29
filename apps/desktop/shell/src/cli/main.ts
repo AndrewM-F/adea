@@ -495,9 +495,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           io.entryDir,
           (io.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun'
         )
+        const { startServe, stampServeLine } = await import('./serve')
         let handle: ServeHandle
         try {
-          handle = (io.serve ?? (await import('./serve')).startServe)({
+          handle = (io.serve ?? startServe)({
             dataDir,
             cloudOrigin,
             store,
@@ -511,7 +512,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             ...(existsSync(packagedRuntime) ? { runtime: packagedRuntime } : {}),
             displayName:
               typeof flags.get('name') === 'string' ? (flags.get('name') as string) : undefined,
-            log: (line) => io.err(`adea: ${line}`),
+            // Stamped here too: this writer, not serve's default, is the one a service's log gets.
+            log: (line) => io.err(stampServeLine(line)),
             fetchImpl: io.fetchImpl,
             ...(listen ? { listen } : {}),
           })
@@ -543,7 +545,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const serve = readServeStatus(dataDir)
         const serving =
           serve && serve.status !== 'stopped' && processAlive(serve.pid)
-            ? `${serve.status} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
+            ? `${serve.status}${serve.reason ? ` (${serve.reason})` : ''} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
             : 'not running'
         const pending = readRelayApprovals(dataDir).pending.length
         if (flags.has('json')) {
@@ -773,6 +775,15 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           dataDir,
           home: io.home,
           user: io.environment.USER,
+          // Windows: the task runs as, and starts at the logon of, this user only.
+          ...(io.environment.USERNAME
+            ? {
+                windowsUser: io.environment.USERDOMAIN
+                  ? `${io.environment.USERDOMAIN}\\${io.environment.USERNAME}`
+                  : io.environment.USERNAME,
+              }
+            : {}),
+          ...(io.environment.SystemRoot ? { systemRoot: io.environment.SystemRoot } : {}),
         })
         if (action === 'install') {
           // The service runs without a terminal: it must find a store that answers on its own.
@@ -784,8 +795,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         const result =
           action === 'install'
-            ? installService(plan, io.serviceRunner)
-            : uninstallService(plan, io.serviceRunner)
+            ? await installService(plan, io.serviceRunner)
+            : await uninstallService(plan, io.serviceRunner)
         for (const line of result.lines) (result.ok ? io.out : io.err)(line)
         return result.ok ? 0 : 1
       }

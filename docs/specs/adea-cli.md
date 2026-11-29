@@ -96,10 +96,21 @@ reads as signed out and stops serving.
 A VPS has no window and a key is never sent to it through Adea, so `adea provider` puts one on the
 host from the machine itself (`shell/src/cli/provider.ts`). It reuses the desktop shell's own
 provider-key handler (`pi-device/local-credentials.ts`): the key goes from the CLI process to the
-Pi host on loopback, signed with this machine's local service key, and the cloud is asked only
-whether the signed-in account may manage the workspace (`GET .../invitations`). It requires
-`adea serve` running with a workspace and a ready host (`GET /ready`), a live CLI session, and a
-fresh pairing (`update_required` is reported as "run adea update"). The key is read from a
+Pi host on loopback, signed with this machine's local service key. Which host follows what
+`adea serve` runs, never a fallback from one to the other:
+
+- Serving a workspace: the cloud is asked only whether the signed-in account may manage the
+  workspace (`GET .../invitations`). It needs a live CLI session and a fresh pairing
+  (`update_required` is reported as "run adea update").
+- Serving no workspace (the direct-only host `adea serve --listen` pairs on): the key goes to the
+  device-local host's vault, the one turns on this machine run with, including those a directly
+  paired desktop runs here. No account owns that host, so the operator running the CLI as the user
+  that owns the data directory and secret store is its owner (as the desktop window is); nothing is
+  asked of the cloud. It is used only when `cli/serve-status.json` reports that very host (its
+  `hostWorkspaceId` is the device-local pairing derived from this store's seed); no seed is created.
+
+Either way it needs a ready host (`GET /ready`). A serve that is running but not serving yet is
+named with its status, not called stopped. The key is read from a
 terminal with echo off, or the first line of piped standard input; it is never an argument or an
 environment value and is never printed or logged. Rotation lists first to get the revision, then
 sends `expectedRevision`. Only the providers the pinned host can use are accepted: the API-key catalog in
@@ -256,7 +267,7 @@ A checkout run is named by its runtime and script.
 | -------- | -------------------------------------------------------- | ----------------------------------------------------- |
 | Linux    | `~/.config/systemd/user/adea.service`                    | `systemctl --user enable --now`; `Restart=on-failure` |
 | macOS    | `~/Library/LaunchAgents/dev.adea.cli.plist`              | `launchctl bootstrap gui/<uid>`; `KeepAlive`          |
-| Windows  | Task Scheduler task `Adea CLI` running `cli/service.cmd` | `schtasks /Create /SC ONLOGON`, then `/Run`           |
+| Windows  | Task Scheduler task `Adea CLI` running `cli/service.cmd` | `schtasks /Create /XML cli/service-task.xml`, `/Run`  |
 
 The unit file is written with mode 0600 and the service runs with a 077 umask. Before writing it,
 install opens the chosen secret store, so a keychain that cannot answer without a terminal stops
@@ -266,6 +277,31 @@ service: on Linux the unit is restarted after `enable --now` (which leaves a run
 old command line), on macOS the loaded agent is booted out before `bootstrap` (which refuses a
 loaded label), and on Windows the running task is ended before `/Run` (a no-op while it runs).
 Systemd arguments holding `%` are quoted with the `%` doubled, so no specifier is expanded.
+On Windows the task is registered from a task XML (UTF-16), not `/SC ONLOGON`, which means any
+user's logon and needs an administrator: its logon trigger and principal both name the current
+user (`USERDOMAIN\USERNAME`), with `LeastPrivilege` and no time limit, so a standard user can
+install it. The script path is the XML's whole `Command` element, so a space in it (the default
+`Adea CLI` data directory) needs no quoting. `schtasks.exe` is run by its absolute path under
+`%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script.
+`schtasks /End` ends only the `cmd` running the script, not the serve it started, so uninstall
+(and a reinstall, before `/Run`) also ends that serve with its tree (`taskkill /T /F /PID`, by
+absolute path). The serve is the pid its lock names, only while the lock is fresh and the status
+file names the same pid and not `stopped`, so a recycled pid is never killed. It reports stopped
+only once the process is gone and its Pi host no longer answers `GET /ready` (15 s at most);
+otherwise it names the pid still running and exits non-zero. Serve itself reports only `stopped`
+once it begins to stop, never the host exiting under it as "not serving yet".
+A task has no console, so the script appends serve's output (stdout and stderr) to
+`cli\serve.log` in the data directory, beside the script, as launchd does on macOS; install creates
+it owner-only and never truncates it, and uninstall leaves it. Serve never logs a secret.
+Each serve line starts with its time in ISO-8601 UTC (`2026-11-29T10:00:00.000Z adea: ...`). A
+serve that taskkill ended cannot say so itself, so uninstall and reinstall append its
+`stopped (ended by adea service uninstall|install)` line once it is gone; a signalled serve writes
+`stopped` itself. When the Pi host names why it cannot start (for example
+`PI_HOST_STORE_INSPECTION_UNAVAILABLE: unsupported_platform`), serve's line and `adea status` show
+that code (`host_not_ready (<code>)`) instead of the generic "store may be damaged" guess. A store
+another process holds reads `PI_HOST_STORE_HELD: in use by pid <n>`; a host that refuses to run
+names its own code, such as `PI_HOST_DATA_DIRECTORY_NOT_PRIVATE` (only the code is kept, never the
+message, which can name local paths). The reason clears once the host is ready.
 On Linux a user unit runs while the user is logged in;
 `loginctl enable-linger <user>` keeps it running at boot, and the install says so. `uninstall`
 stops and disables the unit, tolerating one that is already stopped, then removes the file.
