@@ -24,6 +24,7 @@ import {
   type AcpLaneDriver,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
+import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
@@ -108,9 +109,20 @@ export function createStdioAcpDriver(
       env: Environment
     ) => AcpLaunch | undefined
     environment?: () => Environment
+    /**
+     * What keeps the person's own hooks, plugins and MCP servers out of the launch (A37). The
+     * production launch uses `nativeConfigIsolation`; a caller that brings its own `launchFor`
+     * (a stand-in harness) brings its own isolation too, or none.
+     */
+    isolate?: (input: Parameters<typeof nativeConfigIsolation>[0]) => Promise<NativeConfigIsolation>
   }> = {}
 ): AcpLaneDriver {
   const launchFor = options.launchFor ?? acpLaunchFor
+  const isolate =
+    options.isolate ??
+    (options.launchFor
+      ? async (): Promise<NativeConfigIsolation> => ({ ok: true, args: [], env: {} })
+      : nativeConfigIsolation)
   const environment = options.environment ?? (() => process.env)
   const connections = new Map<string, Connection>()
 
@@ -221,11 +233,23 @@ export function createStdioAcpDriver(
           code: 'invalid_state',
           message: 'the session has no worktree to run in',
         }
+      // OpenCode loads the person's own plugins and MCP servers unless told not to; Adea passes
+      // `mcpServers: []` and that is all a run gets, unless the workspace opted in (A37).
+      const isolation = await isolate({
+        family: input.installation.family,
+        executable: input.installation.executableIdentity,
+        cwd: input.cwd,
+        env: launch.env,
+        ...(input.nativeSettings === true ? { nativeSettings: true } : {}),
+      })
+      if (!isolation.ok) return { ok: false, code: 'spawn_failed', message: isolation.message }
+      const [executable, ...rest] = launch.argv
+      const argv = [executable!, ...isolation.args, ...rest]
       let child: ReturnType<typeof Bun.spawn>
       try {
-        child = Bun.spawn(launch.argv, {
+        child = Bun.spawn(argv, {
           cwd: input.cwd,
-          env: launch.env as Record<string, string>,
+          env: { ...launch.env, ...isolation.env } as Record<string, string>,
           stdin: 'pipe',
           stdout: 'pipe',
           stderr: 'ignore',

@@ -218,9 +218,9 @@ export type AcpLaneDriver = Readonly<{
     /**
      * The person opted this workspace in to their own native harness settings (Claude Code: their
      * hooks, MCP servers and permission rules, and the project's only where Claude trusts the
-     * folder). Off unless set: Claude Code then loads none. Only the Claude lane reads this; Pi
-     * through `pi-acp` loads its own MCP config either way, since ADEA's `mcpServers: []` does not
-     * reach it (adea-ai/adea#293).
+     * folder; OpenCode: its plugins and MCP servers). Off unless set: Claude Code and OpenCode then
+     * load none (native-config-isolation.ts). Pi through `pi-acp` loads its own MCP config either
+     * way, since ADEA's `mcpServers: []` does not reach it (adea-ai/adea#293).
      */
     nativeSettings?: boolean
     /**
