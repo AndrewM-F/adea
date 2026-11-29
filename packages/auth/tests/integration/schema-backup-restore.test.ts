@@ -104,6 +104,12 @@ const TOOL_TIMEOUT_MS = 5_000
 // Measured, it finished in about a second and a half.
 const PREFIX_TOOL_TIMEOUT_MS = 10_000
 const DB_QUERY_TIMEOUT_MS = 5_000
+// DROP DATABASE does not return until the instance has finished an immediate
+// checkpoint, so its time is the whole instance's dirty buffers and the disk's
+// fsync, not the work of this file. On a shared CI runner a drop of the restored
+// database ran past the statement bound above, so a drop has its own, longer
+// bound.
+const DROP_DATABASE_TIMEOUT_MS = 20_000
 // The bound of a connection to the loopback instance. Measured, a connection and
 // its TLS handshake take milliseconds, so this is far above the measurement and
 // far below a query.
@@ -149,11 +155,12 @@ const FAILURE_PATH_BUDGET_MS = 3 * CONNECT_TIMEOUT_MS + DB_QUERY_TIMEOUT_MS + TO
 // and three statements. Its database also has its own afterAll drop.
 const PREFIX_SETUP_FAILURE_BUDGET_MS = 2 * CONNECT_TIMEOUT_MS + 3 * DB_QUERY_TIMEOUT_MS
 // The cleanup stages, each individually bounded and settled before the next one
-// runs: the reap of the child processes, six statements on their own
-// connections, the statement that proves the seeded rows are gone on the admin
-// connection, the close of the admin pool, the close of the pools this file
-// still owns and the removal of the work directory.
+// runs: the reap of the child processes, three database drops and three other
+// statements on their own connections, the statement that proves the seeded
+// rows are gone on the admin connection, the close of the admin pool, the close
+// of the pools this file still owns and the removal of the work directory.
 const CLEANUP_STAGE_BUDGET_MS = CONNECT_TIMEOUT_MS + DB_QUERY_TIMEOUT_MS
+const CLEANUP_DROP_BUDGET_MS = CONNECT_TIMEOUT_MS + DROP_DATABASE_TIMEOUT_MS
 const CLEANUP_PROVE_BUDGET_MS = DB_QUERY_TIMEOUT_MS
 const CLEANUP_REAP_BUDGET_MS = TOOL_TIMEOUT_MS
 const CLEANUP_POOL_BUDGET_MS = CONNECT_TIMEOUT_MS
@@ -168,7 +175,8 @@ const CLEANUP_OWNED_POOLS_BUDGET_MS = OWNED_POOL_LIMIT * CONNECT_TIMEOUT_MS
 const CLEANUP_STAGES = 11
 const AFTER_ALL_BUDGET_MS =
   CLEANUP_REAP_BUDGET_MS +
-  6 * CLEANUP_STAGE_BUDGET_MS +
+  3 * CLEANUP_DROP_BUDGET_MS +
+  3 * CLEANUP_STAGE_BUDGET_MS +
   CLEANUP_PROVE_BUDGET_MS +
   CLEANUP_POOL_BUDGET_MS +
   CLEANUP_OWNED_POOLS_BUDGET_MS +
@@ -187,12 +195,16 @@ const PREFIX_RUNNER = join(import.meta.dir, 'schema-prefix-runner.ts')
 // the server cancels the work and the connection is not left mid-statement. The
 // guard test below asserts that ordering.
 const SERVER_STATEMENT_TIMEOUT_MS = DB_QUERY_TIMEOUT_MS - 1_000
+const SERVER_DROP_STATEMENT_TIMEOUT_MS = DROP_DATABASE_TIMEOUT_MS - 1_000
 const SERVER_LOCK_TIMEOUT_MS = 2_000
-const SERVER_BOUNDS = [
-  `-c statement_timeout=${SERVER_STATEMENT_TIMEOUT_MS}`,
-  `-c lock_timeout=${SERVER_LOCK_TIMEOUT_MS}`,
-  '-c idle_in_transaction_session_timeout=30000',
-].join(' ')
+function serverBounds(statementTimeoutMs: number): string {
+  return [
+    `-c statement_timeout=${statementTimeoutMs}`,
+    `-c lock_timeout=${SERVER_LOCK_TIMEOUT_MS}`,
+    '-c idle_in_transaction_session_timeout=30000',
+  ].join(' ')
+}
+const SERVER_BOUNDS = serverBounds(SERVER_STATEMENT_TIMEOUT_MS)
 const CONNECT_TIMEOUT_SECONDS = CONNECT_TIMEOUT_MS / 1_000
 const POOL_OPTIONS = {
   connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
@@ -277,10 +289,15 @@ export function loopbackTargetOf(rawUrl: string): URL {
  * The connect timeout bounds the TCP and TLS handshake that the server bounds
  * cannot reach, for the auth initializer's own pools as well as the tools.
  */
-function urlFor(validated: URL, database: string, searchPath?: string): string {
+function urlFor(
+  validated: URL,
+  database: string,
+  searchPath?: string,
+  bounds: string = SERVER_BOUNDS
+): string {
   const url = new URL(validated.toString())
   url.pathname = `/${database}`
-  const options = searchPath ? `${SERVER_BOUNDS} -c search_path=${searchPath}` : SERVER_BOUNDS
+  const options = searchPath ? `${bounds} -c search_path=${searchPath}` : bounds
   // Percent-encode by hand: URLSearchParams writes spaces as '+', which libpq reads literally.
   const kept = [...url.searchParams.entries()]
     .filter(([name]) => name !== 'options' && name !== 'connect_timeout')
@@ -301,8 +318,8 @@ function environmentFor(migrationUrl: string): Record<string, string> {
   }
 }
 
-function poolFor(url: string): Pool {
-  return new Pool({ connectionString: url, ...POOL_OPTIONS })
+function poolFor(url: string, queryTimeoutMs: number = DB_QUERY_TIMEOUT_MS): Pool {
+  return new Pool({ connectionString: url, ...POOL_OPTIONS, query_timeout: queryTimeoutMs })
 }
 
 /**
@@ -445,6 +462,16 @@ export async function runOwnedCleanup(options: {
 /** The admin connection, derived from the validated target like every other one. */
 function adminUrl(): string {
   return urlFor(target!, target!.pathname.slice(1))
+}
+
+/** The admin connection for a database drop, with the drop's longer statement bound. */
+function dropUrl(): string {
+  return urlFor(
+    target!,
+    target!.pathname.slice(1),
+    undefined,
+    serverBounds(SERVER_DROP_STATEMENT_TIMEOUT_MS)
+  )
 }
 
 /** A fixed environment for child tools, so no inherited PG* variable can route them. */
@@ -626,9 +653,10 @@ export type OwnStatementLifecycle = {
 async function runOwnStatement(
   sql: string,
   lifecycle?: OwnStatementLifecycle,
-  url: string = adminUrl()
+  url: string = adminUrl(),
+  queryTimeoutMs: number = DB_QUERY_TIMEOUT_MS
 ): Promise<void> {
-  const pool = poolFor(url)
+  const pool = poolFor(url, queryTimeoutMs)
   try {
     const client = await pool.connect()
     let released = false
@@ -941,6 +969,23 @@ function ownStatementStage(label: string, sql: string): CleanupStep {
   ]
 }
 
+/** A database drop on its own connection, under the drop's own bounds. */
+function dropDatabaseStage(label: string, database: string): CleanupStep {
+  const lifecycle: OwnStatementLifecycle = { released: 0, torndown: false }
+  return [
+    label,
+    () =>
+      runOwnStatement(
+        `DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`,
+        lifecycle,
+        dropUrl(),
+        DROP_DATABASE_TIMEOUT_MS
+      ),
+    () => lifecycle.cancel?.(),
+    CLEANUP_DROP_BUDGET_MS,
+  ]
+}
+
 /**
  * The cleanup stages that remove the seeded rows. The workspace goes first,
  * because the user is its owner, and each statement is its own stage on its own
@@ -1113,6 +1158,8 @@ describe('loopback target guard and bounded cleanup (no database needed)', () =>
   test('the server bounds end a statement before the client deadline does', () => {
     expect(SERVER_LOCK_TIMEOUT_MS).toBeLessThan(SERVER_STATEMENT_TIMEOUT_MS)
     expect(SERVER_STATEMENT_TIMEOUT_MS).toBeLessThan(DB_QUERY_TIMEOUT_MS)
+    expect(SERVER_LOCK_TIMEOUT_MS).toBeLessThan(SERVER_DROP_STATEMENT_TIMEOUT_MS)
+    expect(SERVER_DROP_STATEMENT_TIMEOUT_MS).toBeLessThan(DROP_DATABASE_TIMEOUT_MS)
   })
 
   test('a stalled cleanup step is abandoned at its deadline and the next one still runs', async () => {
@@ -1267,17 +1314,11 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       ['reap live tool processes', reapLiveChildren, undefined, CLEANUP_REAP_BUDGET_MS],
     ]
     const destructive: CleanupStep[] = [
-      ownStatementStage(
-        'drop the restored database',
-        `DROP DATABASE IF EXISTS "${restoredDatabase}" WITH (FORCE)`
-      ),
-      ownStatementStage(
-        'drop the historical prefix database',
-        `DROP DATABASE IF EXISTS "${prefixDatabase}" WITH (FORCE)`
-      ),
-      ownStatementStage(
+      dropDatabaseStage('drop the restored database', restoredDatabase),
+      dropDatabaseStage('drop the historical prefix database', prefixDatabase),
+      dropDatabaseStage(
         'drop the historical prefix setup-failure database',
-        `DROP DATABASE IF EXISTS "${prefixSetupFailureDatabase}" WITH (FORCE)`
+        prefixSetupFailureDatabase
       ),
       ownStatementStage('drop the schema', `DROP SCHEMA IF EXISTS "${schema}" CASCADE`),
       ...seededRowCleanupSteps(),
