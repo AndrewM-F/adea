@@ -77,6 +77,8 @@ export type HeadlessShell = {
   origin: string
   /** A git repository with one commit, outside the shell's data. */
   repository: string
+  /** Isolated synthetic storage owned and removed by this fixture. */
+  dataDir: string
   /** The Worktrees switch this shell runs with (Settings › Source control). */
   worktrees: HeadlessWorktrees
   /**
@@ -86,8 +88,7 @@ export type HeadlessShell = {
   gitButler: GitButlerDetection
   /**
    * The harnesses the shell finds, read the way the shell reads them (its PATH with the login
-   * shell's added). With none, the first-run picker opens by itself once the GitButler offer, if
-   * any, has closed.
+   * shell's added). With none, the first session still runs a basic shell.
    */
   harnesses: readonly string[]
   stop(): Promise<void>
@@ -288,5 +289,5 @@ export async function startHeadlessShell(
   }
   const gitButler = await detectGitButler({ env: { PATH: path }, home })
   const harnesses = await detectHarnesses({ PATH: path, HOME: home, SHELL: shellPath })
-  return { origin, repository, worktrees, gitButler, harnesses, stop }
+  return { origin, repository, dataDir, worktrees, gitButler, harnesses, stop }
 }
