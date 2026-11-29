@@ -70,7 +70,24 @@ async function exerciseContextualSidebarToggle(page: Page) {
     await expect(openSheetDialog).toBeVisible()
   }
 
-  if (await toggle.isVisible()) {
+  // The Dev view's pressed tab can precede its lazy shell mount. Do not decide there is
+  // no toggle until one of the two supported presentations is actually on screen.
+  let presentation: 'toggle' | 'sidebar' | undefined
+  await expect
+    .poll(
+      async () => {
+        presentation = (await toggle.isVisible())
+          ? 'toggle'
+          : (await projectsSidebar.isVisible())
+            ? 'sidebar'
+            : undefined
+        return presentation
+      },
+      { message: 'wait for the mounted contextual sidebar or its toggle' }
+    )
+    .toBeDefined()
+
+  if (presentation === 'toggle') {
     // Branch on the store's answer, not the label: the collapsed contract
     // (modal sheet dance) applies whenever the store reports closed, at any
     // viewport; an already-expanded sidebar — inline at wide widths — only
