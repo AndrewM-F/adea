@@ -203,6 +203,20 @@ export async function nativeConfigIsolation(
   const listed = await probe([input.executable, '--pure', 'debug', 'config'], input).catch(
     () => undefined
   )
+  if (listed && listed.exitCode !== null && listed.exitCode !== 0) {
+    // OpenCode 2 changes the isolation interface. A version query can explain the refusal,
+    // but must never turn a failed isolation probe into an unprotected launch.
+    const version = await probe([input.executable, '--version'], input).catch(() => undefined)
+    if (
+      version?.exitCode === 0 &&
+      /^(?:opencode )?v?2\.\d+\.\d+(?:[-+][\w.+-]+)?$/i.test(version.stdout.trim())
+    )
+      return {
+        ok: false,
+        message:
+          'OpenCode 2.x rejected the isolation command. Select an OpenCode executable that supports --pure, such as the verified 1.19.6.',
+      }
+  }
   const names = listed?.exitCode === 0 ? opencodeServerNames(listed.stdout) : undefined
   if (!names) return refused("OpenCode's MCP servers")
   const content = opencodeConfigContent(names, input.env['OPENCODE_CONFIG_CONTENT'])
