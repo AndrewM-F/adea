@@ -63,7 +63,7 @@ describe('CircleCI desktop release', () => {
 
   const windowsCandidateTrigger = {
     equal: [
-      "Merge branch 'fix/adea-windows-cef-prewarm' into 'main'",
+      "Merge branch 'fix/adea-windows-cef-codec' into 'main'",
       '<< pipeline.git.commit.subject >>',
     ],
   }
