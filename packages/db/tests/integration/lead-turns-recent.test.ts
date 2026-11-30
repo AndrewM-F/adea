@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { ensureWorkspaceLead } from '../../src/agents'
+import { createAgent, ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createDirectAgentTopic } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -81,6 +81,42 @@ describe.skipIf(!databaseUrl)('recent lead turns in a channel', () => {
       await expect(
         listRecentLeadTurnsForChannel(connection.db, workspace.id, topic.id, owner.principal, limit)
       ).rejects.toThrow('LEAD_TURN_LIMIT_INVALID')
+    const outsider = await session()
+    await expect(
+      listRecentLeadTurnsForChannel(connection.db, workspace.id, topic.id, outsider.principal, 20)
+    ).rejects.toThrow()
+  })
+
+  // Only the workspace lead takes lead turns, so a conversation with any other agent has none to
+  // list. Its owner reads an empty panel instead of an error; an outsider is still refused.
+  test('a conversation with an agent other than the lead lists no turns to its owner', async () => {
+    const owner = await session()
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      name: 'No lead turns',
+      owner: owner.principal,
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const agent = await createAgent(connection.db, workspace.id, owner.principal, {
+      name: 'Grace',
+      profileId: 'compiler-engineer',
+      profileVersion: '1.0.0',
+    })
+    const topic = await createDirectAgentTopic(
+      connection.db,
+      workspace.id,
+      agent.id,
+      owner.principal,
+      { title: 'Not the lead', idempotencyKey: crypto.randomUUID() }
+    )
+    expect(
+      await listRecentLeadTurnsForChannel(
+        connection.db,
+        workspace.id,
+        topic.id,
+        owner.principal,
+        20
+      )
+    ).toEqual([])
     const outsider = await session()
     await expect(
       listRecentLeadTurnsForChannel(connection.db, workspace.id, topic.id, outsider.principal, 20)

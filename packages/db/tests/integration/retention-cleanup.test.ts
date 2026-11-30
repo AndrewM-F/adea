@@ -50,6 +50,8 @@ import {
 } from '../../src/workspaces'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { untilDatabaseClockPasses, waitsOnLock } from '../fixtures/database-waits'
+
 /**
  * PostgreSQL lane for the retention gate (M18.02 #1221). Every case runs
  * against the disposable database the integration lane provides. Authority,
@@ -68,10 +70,6 @@ const EXPIRED_ANCHOR = new Date(Date.now() - 3 * DAY_MS).toISOString()
 const ALL_ONE_DAY: RetentionPeriods = parseRetentionPeriods(
   Object.fromEntries(Object.keys(UNSET_RETENTION_PERIODS).map((category) => [category, 1]))
 )
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 type Receipt = Readonly<{
   coverage: CleanupCoverageKind
@@ -199,7 +197,8 @@ async function grantRetentionDeletionAuthorization(
 ) {
   const granted = await grantAuthority(database, input)
   grantedAtBySubject.set(input.subjectId, Date.parse(granted.grantedAt))
-  await sleep(20)
+  // Receipts are observed up to 6 ms after the grant, never ahead of the database clock.
+  await untilDatabaseClockPasses(database, granted.grantedAt, 'the grant', 10)
   return granted
 }
 
@@ -670,7 +669,7 @@ describe.skipIf(!connectionUrl)('Retention cleanup authority', () => {
       ).outcome
     ).toBe('verified_complete')
 
-    await sleep(Date.parse(granted.expiresAt) - Date.now() + 200)
+    await untilDatabaseClockPasses(connection.db, granted.expiresAt, 'the expiry')
     expect(
       await evaluateStoredRetentionDeletion(
         connection.db,
@@ -838,11 +837,9 @@ describe.skipIf(!connectionUrl)('Retention cleanup authority', () => {
       grantId,
       version: 1,
     })
-    const blocked = await Promise.race([
-      registration.then(() => 'settled' as const),
-      sleep(400).then(() => 'blocked' as const),
-    ])
-    expect(blocked).toBe('blocked')
+    expect(await waitsOnLock(connection.db, registration, 'the registration behind the gate')).toBe(
+      true
+    )
 
     releaseGate()
     const decision = await gate
@@ -902,11 +899,9 @@ describe.skipIf(!connectionUrl)('Retention cleanup authority', () => {
       authorizationId: authority.id,
       workspaceId: workspace.id,
     })
-    const blocked = await Promise.race([
-      revocation.then(() => 'settled' as const),
-      sleep(400).then(() => 'blocked' as const),
-    ])
-    expect(blocked).toBe('blocked')
+    expect(await waitsOnLock(connection.db, revocation, 'the revocation behind the gate')).toBe(
+      true
+    )
 
     releaseGate()
     expect((await gate).outcome).toBe('verified_complete')

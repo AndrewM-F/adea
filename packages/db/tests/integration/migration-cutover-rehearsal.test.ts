@@ -1875,7 +1875,9 @@ describe.skipIf(!provisioningUrl && !inCi)('cleanup race on disposable resources
     }).then(() => {
       released = true
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The allocation is held until release() below, and the teardown waits for it before anything
+    // else; once the queue has drained, nothing can have been released.
+    await new Promise((resolve) => setImmediate(resolve))
     expect(released).toBe(false)
 
     release()
@@ -1927,8 +1929,10 @@ describe('cleanup disposal (no database)', () => {
     const late: RehearsalResources = {}
     const dropped: string[] = []
     let closed = false
+    // The scenario hands over its resources only after the disposal has begun waiting for it.
+    const disposalStarted = Promise.withResolvers<void>()
     const pending = (async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await disposalStarted.promise
       late.scratch = 'rehearsal_1222_late'
       late.connection = {
         close: async () => {
@@ -1937,9 +1941,12 @@ describe('cleanup disposal (no database)', () => {
       }
       return 'settled'
     })()
-    await settleAndDispose(late, pending, async (database) => {
+    const disposal = settleAndDispose(late, pending, async (database) => {
       dropped.push(database)
     })
+    expect(late).toEqual({})
+    disposalStarted.resolve()
+    await disposal
     expect(dropped).toEqual(['rehearsal_1222_late'])
     expect(closed).toBe(true)
     expect(late).toEqual({})

@@ -34,6 +34,8 @@ import {
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { untilDatabaseClockPasses } from '../fixtures/database-waits'
+
 /**
  * Receipt-generation isolation through PostgreSQL (#1243). Each case shows one
  * way stored evidence could answer the wrong question. The clock is the
@@ -314,7 +316,8 @@ describe.skipIf(!connectionUrl)('Receipt-generation isolation (stored)', () => {
       subjectId,
       workspaceId,
     })
-    await sleep(20)
+    // Receipts are observed up to 6 ms after the grant, never ahead of the database clock.
+    await untilDatabaseClockPasses(connection.db, record.grantedAt, 'the grant', 10)
     return record
   }
 
@@ -669,7 +672,7 @@ describe.skipIf(!connectionUrl)('Receipt-generation isolation (stored)', () => {
       subjectId,
       workspaceId,
     })
-    await sleep(20)
+    await untilDatabaseClockPasses(connection.db, record.grantedAt, 'the grant', 10)
     return record
   }
 
@@ -826,7 +829,7 @@ describe.skipIf(!connectionUrl)('Receipt-generation isolation (stored)', () => {
         'receipt advisory-lock wait'
       )
       // The grant expires while the receipt waits.
-      await sleep(Date.parse(generation.expiresAt) - Date.now() + 200)
+      await untilDatabaseClockPasses(connection.db, generation.expiresAt, 'the expiry')
     } finally {
       releaseGate()
       const gateResult = await settleWithin(gateOutcome, 'retention subject gate')
@@ -937,7 +940,7 @@ describe.skipIf(!connectionUrl)('Receipt-generation isolation (stored)', () => {
         gateOutcome,
         'retention gate authority-read wait'
       )
-      await sleep(Date.parse(generation.expiresAt) - Date.now() + 200)
+      await untilDatabaseClockPasses(connection.db, generation.expiresAt, 'the expiry')
     } finally {
       releaseHolder()
       const holderResult = await settleWithin(holderOutcome, 'authorization table lock holder')

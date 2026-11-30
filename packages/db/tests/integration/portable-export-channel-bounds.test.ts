@@ -130,6 +130,8 @@ async function withLegacyChannelSeed<T>(
     lockName?: string
     rows: readonly ChannelSeed[]
     waitMs?: number
+    /** Called each time the lock is found held, so a test knows this run is waiting for it. */
+    onLockHeld?: () => void
   },
   body: (seed: { insertedIds: readonly string[]; preexistingIds: readonly string[] }) => Promise<T>
 ): Promise<T> {
@@ -145,6 +147,7 @@ async function withLegacyChannelSeed<T>(
       >`select pg_try_advisory_lock(hashtextextended(${lockName}::text, 0)) as locked`
       locked = row?.locked === true
       if (locked) break
+      options.onLockHeld?.()
       if (Date.now() >= deadline)
         throw new Error(`timed out waiting for the legacy channel seed lock ${lockName}`)
       await new Promise((resolve) => setTimeout(resolve, LEGACY_SEED_LOCK_POLL_MS))
@@ -978,9 +981,17 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
               // While A holds the seed, a second connection cannot take the lock.
               await expect(assertAdvisoryLockFree(client, lockName)).rejects.toThrow(/still held/)
               // Run B starts now and has to wait; A keeps working on its rows meanwhile.
+              const bWaiting = Promise.withResolvers<void>()
               runB = start(
                 withLegacyChannelSeed(
-                  { client, database: db, lockName, rows, waitMs: 10_000 },
+                  {
+                    client,
+                    database: db,
+                    lockName,
+                    rows,
+                    waitMs: 10_000,
+                    onLockHeld: () => bWaiting.resolve(),
+                  },
                   async (seed) => {
                     events.push('b:enter')
                     // A removed the row it planted, so B plants its own instead of reusing A's, and
@@ -992,7 +1003,8 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
                   }
                 )
               )
-              await new Promise((resolve) => setTimeout(resolve, 400))
+              // B has found the lock held, and has not entered.
+              await bWaiting.promise
               expect(events).toEqual(['a:enter'])
               expect(await present()).toEqual([ownedId, leftoverId].toSorted())
               events.push('a:leave')
@@ -1062,26 +1074,37 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
     await expect(
       runWithSettledCallers(
         async (start) => {
+          const bWaiting = Promise.withResolvers<void>()
+          const aFailed = Promise.withResolvers<void>()
           const runA = start(
             withLegacyChannelSeed({ client, database: db, lockName, rows }, async () => {
               events.push('a:enter')
               start(
                 withLegacyChannelSeed(
-                  { client, database: db, lockName, rows, waitMs: 10_000 },
+                  {
+                    client,
+                    database: db,
+                    lockName,
+                    rows,
+                    waitMs: 10_000,
+                    onLockHeld: () => bWaiting.resolve(),
+                  },
                   async (seed) => {
                     events.push('b:enter')
                     expect(seed.insertedIds).toEqual([ownedId])
-                    await new Promise((resolve) => setTimeout(resolve, 200))
+                    // B is still working after the scenario has failed.
+                    await aFailed.promise
                     events.push('b:leave')
                   }
                 )
               )
               // B is waiting on the lock now; A fails while holding it.
-              await new Promise((resolve) => setTimeout(resolve, 300))
+              await bWaiting.promise
               events.push('a:throw')
               throw failure
             })
           )
+          runA.catch(() => aFailed.resolve())
           await runA
           // Never reached: the line that used to be skipped, `await runB`, is not here at all.
         },

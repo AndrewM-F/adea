@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { eq, sql } from 'drizzle-orm'
 import {
   runtimeNodeRetentionReceiptMessage,
@@ -214,17 +214,22 @@ describe.skipIf(!process.env.DATABASE_URL)('node-signed retention cleanup receip
     const issuedAt = new Date(Date.now() - RUNTIME_NODE_RECEIPT_WINDOW_MS + 1_500).toISOString()
     const request = await signedRetentionReceipt(f, receipt, issuedAt)
     const lock = await holdRetentionSubjectLock(f, receipt.subjectId)
-    const pending = recordRuntimeNodeRetentionReceipt(connection.db, f.scope, request)
+    // Settled into a value at once, so the refusal is never an unhandled rejection.
+    const outcome = recordRuntimeNodeRetentionReceipt(connection.db, f.scope, request).then(
+      () => 'recorded',
+      (error: unknown) => error
+    )
     try {
       await waitForBlockedSubjectAdmission(lock.pid)
-      const remainingMs =
-        Date.parse(request.envelope.issuedAt) + RUNTIME_NODE_RECEIPT_WINDOW_MS - Date.now()
-      if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs + 25))
+      // The window is judged by the host clock: move it to the moment the receipt expires.
+      setSystemTime(new Date(Date.parse(issuedAt) + RUNTIME_NODE_RECEIPT_WINDOW_MS))
+      lock.release()
+      expect(await outcome).toMatchObject({ code: 'unavailable' })
     } finally {
+      setSystemTime()
       lock.release()
       await lock.holder
     }
-    await expect(pending).rejects.toMatchObject({ code: 'unavailable' })
     const stored = await connection.db
       .select()
       .from(retentionCleanupReceipts)

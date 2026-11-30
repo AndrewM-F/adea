@@ -61,6 +61,7 @@ import {
   createWorkspaceWithOwner,
   removeWorkspaceMembership,
 } from '../../src/workspaces'
+import { waitsOnLock } from '../fixtures/database-waits'
 import { sealedAnswer } from '../fixtures/sealed-answer'
 import { retryId, sealedBody, textOf } from '../fixtures/sealed-body'
 
@@ -742,7 +743,9 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
         const archiveOrder = archiveAgent(connection.db, f.workspace.id, f.agent.id, f.owner)
         const archiveOutcome = observeOperation(archiveOrder)
         ownedOperations.push({ outcome: archiveOutcome })
-        expect(await raced(archiveOrder, 500)).toBe('blocked')
+        expect(
+          await waitsOnLock(connection.db, archiveOrder, 'the Agent archive behind the enlistment')
+        ).toBe(true)
 
         allowGrantWrite.open()
         const [enlistmentResult, archiveResult] = await Promise.all([
@@ -1996,7 +1999,7 @@ describe('durable binding, fences and shared read boundary', () => {
         kind: 'audience',
         revokedAt: LATER,
       })
-      expect(await raced(revoking, 500)).toBe('blocked')
+      expect(await waitsOnLock(f.local.db, revoking, 'the revocation behind the fence')).toBe(true)
       releaseFence()
       const posted = await posting
       expect(posted.sequence).toBeGreaterThanOrEqual(1)
@@ -2105,7 +2108,7 @@ describe('durable binding, fences and shared read boundary', () => {
           idempotencyKey: crypto.randomUUID(),
           sender: f.owner,
         })
-        expect(await raced(writing, 500)).toBe('blocked')
+        expect(await waitsOnLock(f.local.db, writing, 'the write behind the rewrite')).toBe(true)
         releaseRewrite()
         const [replaced, racedMessage] = await Promise.all([rewriting, writing])
         const newcomer = replaced.roster.find(
@@ -2672,7 +2675,7 @@ describe('durable binding, fences and shared read boundary', () => {
           { now: LATER }
         )
       )
-      expect(await raced(posting, 400)).toBe('blocked')
+      expect(await waitsOnLock(primary.local.db, posting, 'the post behind the rewrite')).toBe(true)
       releaseRewrite()
       const [replaced, posted] = await Promise.all([finish(rewriting), finish(posting)])
       expect(posted.sequence).toBeGreaterThanOrEqual(1)
@@ -2743,7 +2746,9 @@ describe('durable binding, fences and shared read boundary', () => {
           }
         )
       )
-      expect(await raced(rewriting2, 400)).toBe('blocked')
+      expect(await waitsOnLock(primary.local.db, rewriting2, 'the rewrite behind the post')).toBe(
+        true
+      )
       releasePost()
       const [posted2, replaced2] = await Promise.all([finish(posting2), finish(rewriting2)])
       expect(posted2.sequence).toBeGreaterThanOrEqual(1)
