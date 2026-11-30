@@ -233,6 +233,31 @@ describe('nativeConfigIsolation', () => {
     }
   })
 
+  test('OpenCode 2 gets a compatibility message when the isolation command fails', async () => {
+    const calls: string[][] = []
+    const result = await nativeConfigIsolation({
+      family: 'opencode',
+      executable: '/opt/bin/opencode',
+      cwd: '/work/tree',
+      env: {},
+      probe: async (argv) => {
+        calls.push([...argv])
+        return argv[1] === '--version'
+          ? { exitCode: 0, stdout: 'opencode v2.4.3\n' }
+          : { exitCode: 1, stdout: '' }
+      },
+    })
+    expect(calls).toEqual([
+      ['/opt/bin/opencode', '--pure', 'debug', 'config'],
+      ['/opt/bin/opencode', '--version'],
+    ])
+    expect(result).toEqual({
+      ok: false,
+      message:
+        'OpenCode 2.x rejected the isolation command. Select an OpenCode executable that supports --pure, such as the verified 1.19.6.',
+    })
+  })
+
   test('a workspace opted in to native settings, and a family this does not cover, get no isolation and no listing', async () => {
     const { probe, calls } = recordingProbe(PLANTED_CODEX_LIST)
     for (const input of [
