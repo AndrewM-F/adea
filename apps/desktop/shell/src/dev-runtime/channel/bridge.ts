@@ -27,6 +27,7 @@ export function createBridgeScript(options: {
   var SHELL_ORIGIN = ${JSON.stringify(options.shellOrigin)}
   var BOOTSTRAP = window.__ADEA_LAUNCH_BOOTSTRAP__
   var channel = null
+  var scopeTransition = null
 
   function toBase64Url(bytes) {
     var binary = ''
@@ -171,6 +172,18 @@ export function createBridgeScript(options: {
   }
 
   function executeDev(command) {
+    // These reads often start together as the workspace Resources sheet opens.
+    // A scope response may still be carrying the next bootstrap while the shell
+    // has already revoked the previous channel. Wait before signing the read;
+    // the shell still checks the command's original scope.
+    if (scopeTransition && [
+      'dev.resources.snapshot',
+      'dev.resources.usage',
+      'dev.resources.preferences',
+      'dev.resources.worktreeStorage'
+    ].includes(command.operation)) {
+      return scopeTransition.then(function () { return executeDev(command) })
+    }
     return ensureChannel().then(function (open) {
       return hmac(open, devProofMessage(open, command)).then(function (proof) {
         return signedRequest('/__adea/invoke', {
@@ -184,7 +197,7 @@ export function createBridgeScript(options: {
   }
 
   function invoke(cmd, args) {
-    return signedRequest('/__adea/invoke', { cmd: cmd, args: args === undefined ? null : args })
+    var result = signedRequest('/__adea/invoke', { cmd: cmd, args: args === undefined ? null : args })
       .then(function (signed) {
         return signed.responsePromise.then(function (response) {
           return response
@@ -214,6 +227,15 @@ export function createBridgeScript(options: {
         }
         return result.value
       })
+    if (/^desktop_identity_(bind|select_workspace|use_device_local|unbind)$/.test(cmd)) {
+      var settled = result.then(function () {}, function () {})
+      var transition = Promise.all([scopeTransition, settled])
+      scopeTransition = transition
+      transition.then(function () {
+        if (scopeTransition === transition) scopeTransition = null
+      })
+    }
+    return result
   }
 
   // Bulk-stream attach signing (#399 residue): the renderer's stream
