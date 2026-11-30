@@ -738,6 +738,14 @@ const localAgent = createDeviceLocalAgent({
     for (const project of projects) identity.assertCommandScope(project.scope)
     return projects
   },
+  deviceHomeHistory: (scope) => {
+    identity.assertCommandScope(scope)
+    return {
+      projects: host?.projectSession?.workspaceDeletionProjects() ?? [],
+      sessions: host?.projectSession?.workspaceDeletionSessions() ?? [],
+      events: host?.harness?.events.events() ?? [],
+    }
+  },
   authorizeProjectConversations: createProjectConversationAuthorization(identity, (workspaceId) =>
     Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
   ),

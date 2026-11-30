@@ -45,6 +45,7 @@ import {
   type ProjectConversationAccess,
 } from './project-conversations'
 import { localTaskRequest } from './tasks'
+import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -106,6 +107,7 @@ export type LocalAgentOptions = Readonly<{
   boundProjects?: () => readonly Project[]
   authorizeProjects?: LocalProjectAuthorization
   authorizeProjectConversations?: ProjectConversationAuthorization
+  deviceHomeHistory?: DeviceHomeHistory
   now?: () => Date
   fetchImpl?: typeof fetch
 }>
@@ -419,7 +421,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   /** The host one turn was admitted to. */
-  const sessionOf = (turn: Pick<StoredLeadTurn, 'host'>) => sessionAt(turn.host ?? null)
+  const sessionOf = (turn: Pick<StoredLeadTurn, 'host' | 'restored'>) => {
+    if (turn.restored) return refuse(409, 'restored_history_read_only')
+    return sessionAt(turn.host ?? null)
+  }
 
   /**
    * Where a turn's sealed answers come from: the workspace they are bound to and the content that
@@ -675,6 +680,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   async function recordStep(intentId: string, step: string, body: unknown) {
     const turn = store.leadTurn(intentId)
     if (!turn) return refuse(404, 'not_found')
+    if (turn.restored) return refuse(409, 'restored_history_read_only')
     const answers = (
       isRecord(body) && Array.isArray(body.answers) ? body.answers : []
     ) as RelayLeadAnswer[]
@@ -754,7 +760,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     ReturnType<typeof createRelayLeadTurn>
   >()
   /** The driver for the host a turn was admitted to; an unknown turn is the store's to refuse. */
-  async function turnsOf(turn: Pick<StoredLeadTurn, 'host'> | undefined) {
+  async function turnsOf(turn: Pick<StoredLeadTurn, 'host' | 'restored'> | undefined) {
     const host = await (turn ? sessionOf(turn) : session())
     let driver = turnDrivers.get(host.lead)
     if (!driver) {
@@ -1472,6 +1478,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (!TURN_METHODS.has(method)) throw new Refusal(400, 'invalid_request')
       const [intentId, current] = args
       const turn = typeof intentId === 'string' ? store.leadTurn(intentId) : undefined
+      if (turn?.restored && method === 'status') return { leadTurn: turn.status }
       const driver = (await turnsOf(turn)) as unknown as Record<
         string,
         (...input: unknown[]) => unknown
@@ -1526,6 +1533,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   return {
     request: route,
+    backup: createHomeBackup({
+      store,
+      authorize: options.authorizeProjectConversations,
+      deviceHistory: options.deviceHomeHistory,
+      userId,
+      leadAgentId,
+      ...content,
+    }),
     content,
     invoke,
     available,

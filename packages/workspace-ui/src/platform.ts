@@ -434,7 +434,30 @@ export type WorkspaceConnectionsService = Readonly<{
   installHarness?: HarnessInstallPort
 }>
 
+export type HomeBackupHistory = Readonly<{
+  projects: readonly Readonly<{ id: string; name: string; repoIds: readonly string[] }>[]
+  sessions: readonly Readonly<{
+    id: string
+    projectId: string
+    title: string
+    transcript: readonly Readonly<{ role: 'user' | 'assistant'; text: string }>[]
+  }>[]
+}>
+
+type HomeBackupResult<T> = Readonly<{ ok: true; data: T }> | Readonly<{ ok: false; code: string }>
+
+export type WorkspaceHomeBackupService = Readonly<{
+  export(workspaceId: string, passphrase: string): Promise<HomeBackupResult<{ file: string }>>
+  restore(
+    workspaceId: string,
+    passphrase: string,
+    file: string
+  ): Promise<HomeBackupResult<{ conversations: number; sessions: number }>>
+  history(workspaceId: string): Promise<HomeBackupResult<HomeBackupHistory>>
+}>
+
 export type WorkspacePlatformServices = Readonly<{
+  homeBackup?: WorkspaceHomeBackupService
   account?: Readonly<{
     authenticated?: boolean
     busy?: boolean

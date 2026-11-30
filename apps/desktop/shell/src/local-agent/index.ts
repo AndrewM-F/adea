@@ -7,6 +7,7 @@ import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
 import type { DirectMachines } from '../pi-device/direct-machines'
+import type { DeviceHomeHistory } from './home-backup'
 import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
@@ -35,6 +36,7 @@ export function createDeviceLocalAgent(
     boundProjects?: () => readonly Project[]
     authorizeProjects?: LocalProjectAuthorization
     authorizeProjectConversations?: ProjectConversationAuthorization
+    deviceHomeHistory?: DeviceHomeHistory
     storePath?: string
   }>
 ) {
@@ -62,6 +64,7 @@ export function createDeviceLocalAgent(
     ...(options.direct ? { direct: directLeadHost(options.direct) } : {}),
     ...(options.hostControl ? { keyHostControl: options.hostControl } : {}),
     boundProjects: options.boundProjects,
+    deviceHomeHistory: options.deviceHomeHistory,
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
   })

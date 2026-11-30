@@ -417,6 +417,16 @@ admission and recheck the original scope, cleanup fence and project lifecycle. A
 optimistic message that becomes project-owned during crypto fails closed and must
 retry under its new binding. Retained ciphertext alone grants no later access.
 
+## Device-local Home backup
+
+Home backup is admitted by the native Home workspace scope and rechecks that
+scope before returning an export or committing a restore. The backup carries a
+passphrase-encrypted projection. The destination validates and reseals it for
+the destination profile and commits the Home records in one transaction. Project
+channel bindings are reminted for the destination scope. Repository authority
+requires a new local grant. Restored lead turns are read-only. See the
+[device-local Home format](../evidence/m18-02-2-portable-format-v2.md#device-local-home-backup).
+
 ## Encrypted synced-folder change detection
 
 The primary device may register encrypted sync checkpoints only when

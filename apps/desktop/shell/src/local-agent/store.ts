@@ -67,6 +67,8 @@ export type StoredLeadTurn = Readonly<{
    * admission: the turn continues and publishes there even after the person picks another host.
    */
   host?: string | null
+  /** History imported from a Home backup carries no execution authority. */
+  restored?: boolean
   admittedAt: string
 }>
 
@@ -162,6 +164,10 @@ CREATE TABLE IF NOT EXISTS lead_turns (
 );
 CREATE INDEX IF NOT EXISTS lead_turns_by_channel ON lead_turns (channel_id, created_seq);
 CREATE INDEX IF NOT EXISTS lead_turns_by_message ON lead_turns (message_id);
+CREATE TABLE IF NOT EXISTS restored_home_history (
+  workspace_id TEXT PRIMARY KEY,
+  seal TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS read_state (
   channel_id TEXT PRIMARY KEY REFERENCES channels(id),
   last_read_sequence INTEGER NOT NULL,
@@ -216,6 +222,7 @@ const turnOf = (row: Row): StoredLeadTurn => ({
     : null,
   host: (row.host as string | null | undefined) ?? null,
   admittedAt: row.admitted_at as string,
+  ...(row.restored === 1 ? { restored: true } : {}),
 })
 
 export class LocalStoreConflict extends Error {
@@ -241,6 +248,8 @@ export function openLocalAgentStore(path: string) {
   const columns = db.query('PRAGMA table_info(lead_turns)').all() as Row[]
   if (!columns.some((column) => column.name === 'host'))
     db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
+  if (!columns.some((column) => column.name === 'restored'))
+    db.exec('ALTER TABLE lead_turns ADD COLUMN restored INTEGER NOT NULL DEFAULT 0')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -252,6 +261,49 @@ export function openLocalAgentStore(path: string) {
     /** Runs `work` as one transaction: one commit for many writes, and no interleaved writer. */
     transaction<T>(work: () => T): T {
       return db.transaction(work).immediate()
+    },
+
+    homeBackupRows(workspaceId: string, limit: number) {
+      return db.transaction(() => {
+        const channels = all(
+          `SELECT channels.* FROM channels LEFT JOIN project_channel_bindings AS binding
+           ON channels.id = binding.channel_id
+           WHERE channels.kind <> 'project' OR binding.workspace_id = ?
+           ORDER BY sort_order, created_at LIMIT ?`,
+          workspaceId,
+          limit
+        ).map(channelOf)
+        const messages = all(
+          `SELECT messages.* FROM messages JOIN channels ON messages.channel_id = channels.id
+           LEFT JOIN project_channel_bindings AS binding ON channels.id = binding.channel_id
+           WHERE channels.kind <> 'project' OR binding.workspace_id = ?
+           ORDER BY channel_id, sequence LIMIT ?`,
+          workspaceId,
+          limit
+        ).map(messageOf)
+        const turns = all('SELECT * FROM lead_turns ORDER BY created_seq LIMIT ?', limit).map(
+          turnOf
+        )
+        return { channels, messages, turns }
+      })()
+    },
+    hasHomeBackupData(workspaceId: string): boolean {
+      return Boolean(
+        one(`SELECT 1 FROM channels LIMIT 1`) ||
+        one('SELECT 1 FROM projects WHERE workspace_id = ? LIMIT 1', workspaceId) ||
+        one('SELECT 1 FROM tasks WHERE workspace_id = ? LIMIT 1', workspaceId) ||
+        this.restoredHomeHistory(workspaceId)
+      )
+    },
+    restoredHomeHistory(workspaceId: string): string | undefined {
+      return one('SELECT seal FROM restored_home_history WHERE workspace_id = ?', workspaceId)
+        ?.seal as string | undefined
+    },
+    insertRestoredHomeHistory(workspaceId: string, seal: string): void {
+      db.query('INSERT INTO restored_home_history (workspace_id, seal) VALUES (?, ?)').run(
+        workspaceId,
+        seal
+      )
     },
 
     // Product metadata only. Core remains the authority for repository bindings and sessions.
@@ -465,6 +517,31 @@ export function openLocalAgentStore(path: string) {
           | null) ?? 0
       )
     },
+    insertRestoredMessage(message: StoredMessage): void {
+      db.query(
+        `INSERT INTO messages (id, channel_id, sequence, sender, body_sealed, body_status,
+           mentions, reply_to_message_id, thread_root_message_id, version, deleted, deleted_at,
+           edited_at, created_at, updated_at, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        message.id,
+        message.channelId,
+        message.sequence,
+        JSON.stringify(message.sender),
+        message.bodySealed ? JSON.stringify(message.bodySealed) : null,
+        null,
+        JSON.stringify(message.mentions),
+        message.replyToMessageId,
+        message.threadRootMessageId,
+        message.version,
+        Number(message.deleted),
+        message.deletedAt,
+        message.editedAt,
+        message.createdAt,
+        message.updatedAt,
+        null
+      )
+    },
     /** Appends a message at the channel's next sequence. */
     appendMessage(
       message: Omit<StoredMessage, 'sequence' | 'version' | 'deleted' | 'deletedAt' | 'editedAt'>
@@ -615,7 +692,7 @@ export function openLocalAgentStore(path: string) {
       const next = (one('SELECT MAX(created_seq) AS s FROM lead_turns')?.s as number | null) ?? 0
       db.query(
         `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, requested, admitted_at,
-           created_seq, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+           created_seq, host, restored) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         turn.intentId,
         turn.channelId,
@@ -624,7 +701,8 @@ export function openLocalAgentStore(path: string) {
         turn.requested ? JSON.stringify(turn.requested) : null,
         turn.admittedAt,
         next + 1,
-        turn.host ?? null
+        turn.host ?? null,
+        Number(turn.restored === true)
       )
       return turn
     },

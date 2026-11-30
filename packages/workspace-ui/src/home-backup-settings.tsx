@@ -1,0 +1,169 @@
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { createSignal, For, onSettled, Show } from 'solid-js'
+import type { HomeBackupHistory, WorkspaceHomeBackupService } from './platform'
+import { savePortableFile } from './workspace-portable-model'
+
+const MAX_FILE_BYTES = 6 * 1024 * 1024
+
+const failures: Readonly<Record<string, string>> = {
+  invalid: 'The passphrase is incorrect or this file is damaged.',
+  version: 'This backup format is unsupported. Update Adea before restoring a newer backup.',
+  passphrase: 'Use a passphrase of at least 12 characters and at most 256 bytes.',
+  too_large: 'This backup exceeds the supported size.',
+  not_empty: 'Restore is available in a fresh Home profile.',
+  unavailable: 'Home backup is unavailable. Open the Home on this device and try again.',
+}
+
+export function HomeBackupSettings(props: {
+  workspaceId: string
+  service: WorkspaceHomeBackupService
+}) {
+  const [passphrase, setPassphrase] = createSignal('')
+  const [file, setFile] = createSignal<File>()
+  const [busy, setBusy] = createSignal(false)
+  const [status, setStatus] = createSignal<{ text: string; error?: boolean }>()
+  const [restored, setRestored] = createSignal(false)
+  const [history, setHistory] = createSignal<HomeBackupHistory>()
+  const [selected, setSelected] = createSignal<string>()
+
+  async function loadHistory() {
+    try {
+      const workspaceId = props.workspaceId
+      const result = await props.service.history(workspaceId)
+      if (result.ok && props.workspaceId === workspaceId) setHistory(result.data)
+    } catch {
+      // An unavailable device does not prevent the Settings pane from opening.
+    }
+  }
+
+  onSettled(() => void loadHistory())
+
+  async function run(mode: 'export' | 'restore') {
+    if (busy()) return
+    const chosen = file()
+    if (mode === 'restore' && !chosen) return
+    const workspaceId = props.workspaceId
+    const secret = passphrase()
+    setPassphrase('')
+    setStatus(undefined)
+    setBusy(true)
+    try {
+      if (mode === 'export') {
+        const result = await props.service.export(workspaceId, secret)
+        if (!result.ok) {
+          setStatus({ text: failures[result.code] ?? failures.unavailable!, error: true })
+          return
+        }
+        if (props.workspaceId !== workspaceId) return
+        savePortableFile('adea-home.adea-backup', result.data.file)
+        setStatus({ text: 'Home backup downloaded.' })
+        return
+      }
+      if (chosen!.size > MAX_FILE_BYTES) {
+        setStatus({ text: failures.too_large!, error: true })
+        return
+      }
+      const content = await chosen!.text()
+      if (props.workspaceId !== workspaceId) return
+      const result = await props.service.restore(workspaceId, secret, content)
+      if (!result.ok) {
+        setStatus({ text: failures[result.code] ?? failures.unavailable!, error: true })
+        return
+      }
+      setFile(undefined)
+      setRestored(true)
+      setStatus({
+        text: `Restored ${result.data.conversations} conversations and ${result.data.sessions} Dev sessions.`,
+      })
+      await loadHistory()
+    } catch {
+      setStatus({ text: failures.unavailable!, error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsSection
+      title="Home backup"
+      description="Move Home conversations, lead history, and retained Dev transcripts with an encrypted file. Keep the passphrase so you can restore it."
+    >
+      <SettingsRow label="Backup passphrase">
+        <Input
+          type="password"
+          autocomplete="off"
+          value={passphrase()}
+          minlength={12}
+          maxlength={256}
+          disabled={busy()}
+          onInput={(event) => setPassphrase(event.currentTarget.value)}
+        />
+      </SettingsRow>
+      <SettingsRow label="Export Home" help="Downloads one encrypted file from this device.">
+        <Button disabled={busy() || passphrase().length < 12} onClick={() => void run('export')}>
+          Download backup
+        </Button>
+      </SettingsRow>
+      <SettingsRow label="Backup file" help="Choose a backup to restore into a fresh Home.">
+        <Input
+          type="file"
+          disabled={busy()}
+          onChange={(event) => setFile(event.currentTarget.files?.[0])}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Restore Home"
+        help="Project folders and running sessions must be connected again."
+      >
+        <Button
+          disabled={busy() || !file() || passphrase().length < 12}
+          onClick={() => void run('restore')}
+        >
+          Restore backup
+        </Button>
+      </SettingsRow>
+      <Show when={busy()}>
+        <p role="status">Working on Home backup…</p>
+      </Show>
+      <Show when={status()}>
+        {(result) => <p role={result().error ? 'alert' : 'status'}>{result().text}</p>}
+      </Show>
+      <Show when={restored()}>
+        <Button variant="outline" onClick={() => window.location.reload()}>
+          Reload Home
+        </Button>
+      </Show>
+      <For each={history()?.sessions}>
+        {(session) => (
+          <SettingsRow
+            orientation="vertical"
+            label={session.title}
+            help={history()?.projects.find((project) => project.id === session.projectId)?.name}
+          >
+            <Button
+              variant="outline"
+              aria-expanded={selected() === session.id ? 'true' : 'false'}
+              onClick={() => setSelected(selected() === session.id ? undefined : session.id)}
+            >
+              {selected() === session.id ? 'Hide transcript' : 'Show transcript'}
+            </Button>
+            <Show when={selected() === session.id}>
+              <div class="max-h-96 overflow-auto">
+                <For each={session.transcript} fallback={<p>No retained transcript.</p>}>
+                  {(line) => (
+                    <div class="my-2 whitespace-pre-wrap break-words">
+                      <p class="font-medium">{line.role === 'user' ? 'You' : 'Assistant'}</p>
+                      <p>{line.text}</p>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </SettingsRow>
+        )}
+      </For>
+    </SettingsSection>
+  )
+}
