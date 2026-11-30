@@ -14,7 +14,7 @@
 // - The app's dev server (`app: true`, used by app-harness-test.ts): the app's
 //   client compile, meaning its Solid plugins, Tailwind PostCSS, aliases and
 //   public defines.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer as createHttpServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
@@ -60,6 +60,7 @@ const contentTypes: Record<string, string> = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm',
+  '.webp': 'image/webp',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 }
@@ -206,9 +207,24 @@ export async function buildHarnesses(
   }
 }
 
+/** The app's public directory: the Octy face and brand marks its components load by path. */
+const APP_PUBLIC_DIR = resolve(process.cwd(), 'apps/web/public')
+
+/** A file from the app's public directory, as the app's own servers answer it. */
+function appPublicFile(pathname: string): { body: Buffer; contentType: string } | undefined {
+  const path = normalize(join(APP_PUBLIC_DIR, pathname))
+  if (!path.startsWith(APP_PUBLIC_DIR + sep) || !existsSync(path) || !statSync(path).isFile())
+    return undefined
+  return {
+    body: readFileSync(path),
+    contentType: contentTypes[extname(path)] ?? 'application/octet-stream',
+  }
+}
+
 /**
  * Builds each harness entry and serves it at its path on an ephemeral loopback port. Each harness
- * path answers with a small HTML page that loads its entry; any other unknown path is a 404.
+ * path answers with a small HTML page that loads its entry, the app's public files are served as
+ * the app serves them, and any other unknown path is a 404.
  *
  * @param harnesses maps a page path (such as `/__lead-roles`) to its entry module, relative to apps/web.
  */
@@ -238,7 +254,7 @@ export async function startBundledHarnessServer(
       response.end(page)
       return
     }
-    const file = built.file(pathname)
+    const file = built.file(pathname) ?? appPublicFile(pathname)
     if (file) {
       response.writeHead(200, { 'Content-Type': file.contentType })
       response.end(file.body)

@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test'
 import { resolve } from 'node:path'
 import { test } from './helpers/app-harness-test'
+import { isResizeObserverLoopReport } from './support/console-guard'
 
 // adea #270. A signed-out desktop opens its device-local Home. Agent view opened from Dev view
 // after the seeded bootstrap went stale (30 s) re-read the workspace bootstrap from the cloud,
@@ -13,7 +14,10 @@ test('a guest on the device-local Home switches Dev view → Agent view with no 
   page,
 }) => {
   const pageErrors: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message))
+  page.on('pageerror', (error) => {
+    // See isResizeObserverLoopReport: a report every engine raises and only WebKit passes on.
+    if (!isResizeObserverLoopReport(error)) pageErrors.push(error.stack || error.message)
+  })
   await page.clock.install()
   await page.addInitScript(() => {
     const host = window as unknown as {

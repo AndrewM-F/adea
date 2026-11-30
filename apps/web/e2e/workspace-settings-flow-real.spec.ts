@@ -1,7 +1,8 @@
 // Real-backend flow for the workspace settings the member edits by hand: no request is mocked.
 // A temporary session owns a Home workspace and a created one; the flow opens Settings from the
 // URL hash and changes the workspace's icon, accent and archived list the way a person does.
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import type { BrowserContext } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 async function createWorkspace(context: BrowserContext, name: string): Promise<string> {
   const bootstrap = await context.request.post('/api/workspaces/bootstrap')
@@ -68,7 +69,7 @@ test('a custom accent is one button that opens the color field, with no hex box'
   const status = dialog.getByRole('status', { name: 'Workspace identity save status' })
   await expect(dialog.getByRole('button', { name: 'Custom', exact: true })).toBeVisible()
   await expect(dialog.getByRole('textbox', { name: 'Custom accent hex' })).toHaveCount(0)
-  await dialog.locator('input[type="color"]').fill('#2563eb')
+  await dialog.getByLabel('Custom accent color').fill('#2563eb')
   await expect(status).toHaveText('Saved.')
   await expect(dialog.getByRole('button', { name: 'Custom', exact: true })).toHaveAttribute(
     'aria-pressed',

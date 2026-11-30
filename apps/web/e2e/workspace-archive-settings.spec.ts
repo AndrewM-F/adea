@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 /**
@@ -12,10 +12,8 @@ import { resolve } from 'node:path'
 async function openArchiveHarness(
   page: Page,
   attributes: Record<string, string> = {}
-): Promise<Error[]> {
+): Promise<void> {
   const path = '/__workspace-settings'
-  const errors: Error[] = []
-  page.on('pageerror', (error) => errors.push(error))
   await page.route('**' + path, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -35,7 +33,6 @@ async function openArchiveHarness(
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
   )
-  return errors
 }
 
 const archiveButton = (page: Page) =>
@@ -50,7 +47,7 @@ const root = (page: Page) => page.locator('#harness-root')
 test('the archive confirmation names its consequences and the live member count before committing', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-members': '3' })
+  await openArchiveHarness(page, { 'data-archive-members': '3' })
   await archiveButton(page).click()
   const consequences = page.getByRole('list', { name: 'Archive consequences' })
   await expect(consequences).toContainText('2 other members lose access until you reopen it.')
@@ -58,20 +55,18 @@ test('the archive confirmation names its consequences and the live member count 
   await expect(consequences).toContainText('Nothing is erased. Reopen any time.')
   await expect(consequences).toContainText('Permanent delete isn’t available yet.')
   await expect(root(page)).not.toHaveAttribute('data-archive-calls')
-  expect(errors).toEqual([])
 })
 
 test('an unreadable member list never invents a count', async ({ page }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-members': 'error' })
+  await openArchiveHarness(page, { 'data-archive-members': 'error' })
   await archiveButton(page).click()
   await expect(page.getByRole('list', { name: 'Archive consequences' })).toContainText(
     'Every member loses access until you reopen it.'
   )
-  expect(errors).toEqual([])
 })
 
 test('a failed or running member refresh never reuses an earlier count', async ({ page }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-members': '3' })
+  await openArchiveHarness(page, { 'data-archive-members': '3' })
   const consequences = page.getByRole('list', { name: 'Archive consequences' })
   await archiveButton(page).click()
   await expect(consequences).toContainText('2 other members lose access until you reopen it.')
@@ -92,14 +87,13 @@ test('a failed or running member refresh never reuses an earlier count', async (
   await root(page).evaluate((element) => element.setAttribute('data-archive-members', '2'))
   await archiveButton(page).click()
   await expect(consequences).toContainText('1 other member loses access until you reopen it.')
-  expect(errors).toEqual([])
 })
 
 test('a member refresh paused offline never reuses an earlier count, and the new count appears on reconnect', async ({
   context,
   page,
 }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-members': '3' })
+  await openArchiveHarness(page, { 'data-archive-members': '3' })
   const consequences = page.getByRole('list', { name: 'Archive consequences' })
   await archiveButton(page).click()
   await expect(consequences).toContainText('2 other members lose access until you reopen it.')
@@ -119,13 +113,12 @@ test('a member refresh paused offline never reuses an earlier count, and the new
   await context.setOffline(false)
   await expect(consequences).toContainText('1 other member loses access until you reopen it.')
   await expect(root(page)).toHaveAttribute('data-members-calls', '2')
-  expect(errors).toEqual([])
 })
 
 test('the owner archives an optional workspace, finds it in the archived list, and reopens it', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page)
+  await openArchiveHarness(page)
   await archiveButton(page).click()
   await expect(page.getByText('Archive Settings harness?', { exact: true })).toBeVisible()
   await archiveButton(page).click()
@@ -138,13 +131,12 @@ test('the owner archives an optional workspace, finds it in the archived list, a
   await expect(reopenRow(page, 'Settings harness')).toHaveCount(0)
   await expect(root(page)).toHaveAttribute('data-archive-calls', '1')
   await expect(root(page)).toHaveAttribute('data-reopen-calls', '1')
-  expect(errors).toEqual([])
 })
 
 test('an archived workspace stays listed after the panel closes and reopens from its own row', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page)
+  await openArchiveHarness(page)
   await archiveButton(page).click()
   await archiveButton(page).click()
   await expect(archivedToast(page)).toBeVisible()
@@ -157,13 +149,12 @@ test('an archived workspace stays listed after the panel closes and reopens from
   await expect(page.getByRole('status', { name: 'Archived workspaces status' })).toHaveText(
     'Settings harness is reopened.'
   )
-  expect(errors).toEqual([])
 })
 
 test('the confirmation keeps its captured target when the active workspace changes while it is open', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page)
+  await openArchiveHarness(page)
   await archiveButton(page).click()
   // The modal covers the switch control, so the change is driven on the control itself: the active
   // workspace changes while the confirmation is open, which is the case under test.
@@ -174,20 +165,18 @@ test('the confirmation keeps its captured target when the active workspace chang
   await archiveButton(page).click()
   await expect(archivedToast(page)).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-archive-target', 'workspace-settings-e2e')
-  expect(errors).toEqual([])
 })
 
 test('Home never mounts the archive row', async ({ page }) => {
-  const errors = await openArchiveHarness(page, { 'data-personal': '' })
+  await openArchiveHarness(page, { 'data-personal': '' })
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(archiveButton(page)).toHaveCount(0)
-  expect(errors).toEqual([])
 })
 
 test('a refused archive keeps the workspace, explains the refusal, and retries', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-mode': 'unavailable' })
+  await openArchiveHarness(page, { 'data-archive-mode': 'unavailable' })
   await archiveButton(page).click()
   await archiveButton(page).click()
   await expect(
@@ -198,13 +187,12 @@ test('a refused archive keeps the workspace, explains the refusal, and retries',
   await root(page).evaluate((element) => element.setAttribute('data-archive-mode', 'ok'))
   await archiveButton(page).click()
   await expect(archivedToast(page)).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('a transient failure shows a retry message, and a double click archives once', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page, { 'data-archive-mode': 'error' })
+  await openArchiveHarness(page, { 'data-archive-mode': 'error' })
   await archiveButton(page).click()
   await archiveButton(page).dblclick()
   await expect(
@@ -216,7 +204,6 @@ test('a transient failure shows a retry message, and a double click archives onc
   await archiveButton(page).click()
   await expect(archivedToast(page)).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-archive-calls', '2')
-  expect(errors).toEqual([])
 })
 
 const restoreButton = (page: Page, name: string) =>
@@ -225,7 +212,7 @@ const restoreButton = (page: Page, name: string) =>
 test('an archived project is restored only after an explicit confirmation at the listed revision', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page, { 'data-archived-projects': '' })
+  await openArchiveHarness(page, { 'data-archived-projects': '' })
   await expect(restoreButton(page, 'Billing rebuild')).toBeVisible()
   await expect(restoreButton(page, 'Mobile')).toBeVisible()
   await restoreButton(page, 'Billing rebuild').click()
@@ -243,23 +230,21 @@ test('an archived project is restored only after an explicit confirmation at the
   await expect(root(page)).toHaveAttribute('data-restore-confirmed', 'true')
   await expect(restoreButton(page, 'Billing rebuild')).toHaveCount(0)
   await expect(restoreButton(page, 'Mobile')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('cancelling the restore confirmation sends nothing', async ({ page }) => {
-  const errors = await openArchiveHarness(page, { 'data-archived-projects': '' })
+  await openArchiveHarness(page, { 'data-archived-projects': '' })
   await restoreButton(page, 'Mobile').click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toHaveCount(0)
   await expect(restoreButton(page, 'Mobile')).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-restore-calls')
-  expect(errors).toEqual([])
 })
 
 test('a project that changed since it was listed is refused, not forced, and the list is read again', async ({
   page,
 }) => {
-  const errors = await openArchiveHarness(page, {
+  await openArchiveHarness(page, {
     'data-archived-projects': '',
     'data-restore-mode': 'conflict',
   })
@@ -272,11 +257,10 @@ test('a project that changed since it was listed is refused, not forced, and the
   // The conflict closes the confirmation: the owner reviews the refreshed row and decides again.
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toHaveCount(0)
   await expect(restoreButton(page, 'Billing rebuild')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('a transient restore failure keeps the confirmation open for a retry', async ({ page }) => {
-  const errors = await openArchiveHarness(page, {
+  await openArchiveHarness(page, {
     'data-archived-projects': '',
     'data-restore-mode': 'error',
   })
@@ -291,11 +275,9 @@ test('a transient restore failure keeps the confirmation open for a retry', asyn
   await expect(page.getByRole('status', { name: 'Archived projects status' })).toHaveText(
     'Mobile is restored.'
   )
-  expect(errors).toEqual([])
 })
 
 test('a workspace with no archived projects says so', async ({ page }) => {
-  const errors = await openArchiveHarness(page)
+  await openArchiveHarness(page)
   await expect(page.getByText('No archived projects.')).toBeVisible()
-  expect(errors).toEqual([])
 })

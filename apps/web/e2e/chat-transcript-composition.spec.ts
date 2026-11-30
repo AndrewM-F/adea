@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 import { resolve } from 'node:path'
 
 test('runtime transcript rows retain focused question identity and reset scoped drafts', async ({
@@ -73,8 +73,6 @@ test('runtime transcript rows retain focused question identity and reset scoped 
 test('a message of yours shows the time you sent it only when Settings says so, and follows the change live', async ({
   page,
 }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const path = '/__chat-transcript-composition'
   await page.route('**' + path, (route) =>
     route.fulfill({
@@ -121,5 +119,4 @@ test('a message of yours shows the time you sent it only when Settings says so, 
 
   await setShowTimes(false)
   await expect(time).toHaveCount(0)
-  expect(errors).toEqual([])
 })

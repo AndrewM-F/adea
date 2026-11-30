@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test'
+import { type Route, type TestInfo } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 type ResendResponder = (route: Route) => Promise<void>
 
@@ -156,7 +157,13 @@ async function attachScreenshot(page: Page, testInfo: TestInfo, name: string): P
 
 test('resend shows a pending state, ignores a rapid duplicate, and maps the actual HTTP 429 response', async ({
   page,
+  consoleGuard,
 }, testInfo) => {
+  consoleGuard.expect({
+    why: 'the auth service is set to rate-limit the resend',
+    status: 429,
+    url: /\/api\/auth\/send-verification-email$/,
+  })
   let releaseResponse!: () => void
   const responseGate = new Promise<void>((resolve) => {
     releaseResponse = resolve
@@ -200,9 +207,9 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     await resendStarted
 
     await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled()
-    await expect(page.locator('[role="status"]').nth(1)).toHaveText(
-      'Requesting a verification link…'
-    )
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Requesting a verification link…' })
+    ).toBeVisible()
     expect(mocks.resendBodies).toHaveLength(1)
     expect(mocks.resendBodies[0]).toEqual({
       email: 'QA.Resend@Example.Test',
@@ -212,9 +219,11 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     releaseResponse()
   }
 
-  await expect(page.locator('[role="status"]').nth(1)).toHaveText(
-    'Too many attempts. Wait a moment, then try again.'
-  )
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'Too many attempts. Wait a moment, then try again.' })
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send again' })).toBeEnabled()
   expect(mocks.unexpectedRoutes).toEqual([])
   expect(mocks.resendBodies).toHaveLength(1)
@@ -223,7 +232,13 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
 
 test('generic resend errors do not reveal account state; edit and return reset the form on mobile', async ({
   page,
+  consoleGuard,
 }, testInfo) => {
+  consoleGuard.expect({
+    why: 'the auth service is set to refuse the resend',
+    status: 400,
+    url: /\/api\/auth\/send-verification-email$/,
+  })
   const mocks = await mockAuthRequests(page, async (route) => {
     await route.fulfill({
       status: 400,
@@ -251,8 +266,10 @@ test('generic resend errors do not reveal account state; edit and return reset t
 
   await resend.click()
   const genericStatus = 'Check your inbox for a verification link.'
-  await expect(page.locator('[role="status"]').nth(1)).toHaveText(genericStatus)
-  await expect(page.locator('body')).not.toContainText('Synthetic private provider detail')
+  // The page's introduction already says it; the resend's own status repeating it word for word is
+  // the generic answer, so both read the same once the refused resend lands.
+  await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(2)
+  await expect(page.getByText('Synthetic private provider detail')).toHaveCount(0)
   expect(mocks.resendBodies).toEqual([{ email: 'QA.Resend@Example.Test', callbackURL: '/today' }])
   await expectNoHorizontalOverflow(page)
   await attachScreenshot(page, testInfo, 'verification-resend-mobile-generic')
@@ -262,7 +279,7 @@ test('generic resend errors do not reveal account state; edit and return reset t
   await expect(page.getByLabel('Email')).toHaveValue('QA.Resend@Example.Test')
   await expect(page.getByLabel('Display name')).toHaveValue('Adea QA')
   await expect(page.getByLabel('Password')).toHaveValue('')
-  await expect(page.locator('[role="status"]')).not.toContainText(genericStatus)
+  await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(0)
   await expectNoHorizontalOverflow(page)
 
   await page.getByLabel('Password').fill('synthetic-password-123')

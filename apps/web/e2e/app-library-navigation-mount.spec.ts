@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // Browser-mounted checks of the App Library page and its navigation rules. The real page and the real

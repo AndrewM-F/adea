@@ -503,7 +503,13 @@ test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
       )
       return
     }
-    await expect(page.getByText('GitButler 0.22.4 needs an update', { exact: true })).toBeVisible()
+    // The toast says it; the live-region announcer repeats the same words for screen readers while
+    // it speaks, so the text is matched in the toast, where a person reads it.
+    await expect(
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByText('GitButler 0.22.4 needs an update', { exact: true })
+    ).toBeVisible()
     await expect(page.getByText(/^Using your GitButler /)).toHaveCount(0)
     await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
     // Auto keeps worktrees on for a GitButler ADEA cannot drive.

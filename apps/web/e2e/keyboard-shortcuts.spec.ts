@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './support/fixtures'
 
 /*
  * Flow test for the keyboard shortcuts the Help Center lists and for the path the
@@ -15,12 +15,9 @@ const VIEWS = [
 ] as const
 
 async function openView(page: Page, url: string) {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(url)
   // The chords are listened for once the workspace has mounted, which the toolbar marks.
   await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
-  return errors
 }
 
 /**
@@ -50,7 +47,7 @@ for (const view of VIEWS) {
       test(`${modifier}+K opens workspace search and ${modifier}+, opens Settings`, async ({
         page,
       }) => {
-        const errors = await openView(page, view.url)
+        await openView(page, view.url)
         const search = page.getByRole('dialog', { name: 'Search workspace' })
         const settings = page.getByRole('dialog', { name: 'Settings' })
 
@@ -62,14 +59,14 @@ for (const view of VIEWS) {
         await expectResponsive(page)
         await page.keyboard.press('Escape')
         await expect(settings).toBeHidden()
-        expect(errors).toEqual([])
       })
     }
 
     if (view.hasFieldOnOpen) {
       test('the chords work with focus inside a text field', async ({ page }) => {
-        const errors = await openView(page, view.url)
-        await page.getByRole('main').locator('input, textarea').first().focus()
+        await openView(page, view.url)
+        const main = page.getByRole('main')
+        await main.getByRole('textbox').or(main.getByRole('searchbox')).first().focus()
         await pressUntilVisible(page, 'Meta+,', page.getByRole('dialog', { name: 'Settings' }))
         await page.keyboard.press('Escape')
         await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
@@ -79,14 +76,13 @@ for (const view of VIEWS) {
           page.getByRole('dialog', { name: 'Search workspace' })
         )
         await expectResponsive(page)
-        expect(errors).toEqual([])
       })
     }
 
     test('the native Settings… item (a #settings link) opens Settings, repeatedly, without freezing', async ({
       page,
     }) => {
-      const errors = await openView(page, view.url)
+      await openView(page, view.url)
       const settings = page.getByRole('dialog', { name: 'Settings' })
       for (let choice = 0; choice < 3; choice += 1) {
         await page.evaluate(() => {
@@ -97,7 +93,6 @@ for (const view of VIEWS) {
         await page.keyboard.press('Escape')
         await expect(settings).toBeHidden()
       }
-      expect(errors).toEqual([])
     })
   })
 }
@@ -112,7 +107,7 @@ async function openHelp(page: Page) {
 
 test.describe('the Help Center lists only chords the open view handles', () => {
   test('Dev lists focus mode and pane moves, and focus mode works', async ({ page }) => {
-    const errors = await openView(page, '/?view=dev&devE2e=preserved')
+    await openView(page, '/?view=dev&devE2e=preserved')
     const help = await openHelp(page)
     await expect(help.getByText('Toggle focus mode')).toBeVisible()
     await expect(help.getByText('Move the focused pane')).toBeVisible()
@@ -126,7 +121,6 @@ test.describe('the Help Center lists only chords the open view handles', () => {
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
     await page.keyboard.press('Meta+Shift+f')
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
-    expect(errors).toEqual([])
   })
 
   test('Agent lists the conversation chords', async ({ page }) => {
@@ -147,7 +141,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
       sessionStorage.setItem('shortcut-test-started', '1')
       localStorage.removeItem('adea:shortcut-overrides:v1')
     })
-    const errors = await openView(page, '/?view=dev&devE2e=preserved')
+    await openView(page, '/?view=dev&devE2e=preserved')
     await page.evaluate(() => {
       window.location.hash = '#settings/keyboard'
     })
@@ -173,9 +167,12 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
     await page.keyboard.press('Control+y')
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
+    // Had the old keys toggled it on, the new ones would now turn it off.
     await page.keyboard.press('Meta+Shift+f')
-    await page.waitForTimeout(300)
-    await expect(page.getByText('Focus mode enabled')).toHaveCount(0)
+    await page.keyboard.press('Control+y')
+    await expect(page.getByText('Focus mode enabled')).toBeAttached()
+    await page.keyboard.press('Control+y')
+    await expect(page.getByText('Focus mode disabled')).toBeAttached()
 
     // The Help Center lists the chord as it is now, and a reload keeps it.
     const help = await openHelp(page)
@@ -188,6 +185,5 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
       await page.keyboard.press('Control+y')
       await expect(page.getByText(/Focus mode (en|dis)abled/)).toBeAttached({ timeout: 1_500 })
     }).toPass({ timeout: 30_000 })
-    expect(errors).toEqual([])
   })
 })

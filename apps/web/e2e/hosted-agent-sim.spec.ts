@@ -3,7 +3,8 @@
 // component's own lifecycle (initial offline, online recovery, configuration changes, a
 // configuration that arrives late) and the nonce fencing seen through real iframes and real
 // `message` events. No database or host inputs: the spec runs its own local Vite server.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Page } from '@playwright/test'
 import { type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
@@ -100,6 +101,38 @@ const call = (page: Page, method: string, ...args: unknown[]) =>
 
 const READY: FrameMessage = { type: 'frame.ready', payload: {} }
 
+/**
+ * Everything the host would do in answer to what the test just did has happened: the microtasks
+ * it queued have run, and a probe posted to the frame after them has arrived, so any message the
+ * host posted to the frame first has arrived too. An answer checked as absent after this is
+ * absent, not late.
+ */
+async function settled(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise((done) => setTimeout(done, 0))
+    const iframe = document.querySelector('iframe')
+    if (!iframe) return
+    type Frame = Window & { receivedFromHost?: unknown[] }
+    // A frame being navigated drops what is posted to its old document: wait for the new one.
+    const frame = () => iframe.contentWindow as Frame | null
+    while (frame()?.location.href !== iframe.src || frame()?.document.readyState !== 'complete')
+      await new Promise((done) => setTimeout(done, 5))
+    const probe = `settled-${crypto.randomUUID()}`
+    frame()!.postMessage({ probe }, '*')
+    for (;;) {
+      const list = frame()?.receivedFromHost ?? []
+      const at = list.findIndex(
+        (message) => (message as { probe?: string } | null)?.probe === probe
+      )
+      if (at >= 0) {
+        list.splice(at, 1)
+        return
+      }
+      await new Promise((done) => setTimeout(done, 5))
+    }
+  })
+}
+
 test.describe('initial offline mount', () => {
   test('shows the offline state with a retry, asks nothing, and recovers when back online', async ({
     page,
@@ -186,7 +219,7 @@ test.describe('configuration changes', () => {
 
     // The previous attempt's nonce cannot launch the new frame...
     await deliver(page, READY, first!.bridgeId)
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await received(page)).toHaveLength(0)
     // ...and the new attempt's nonce does, with its own grant code.
     await deliver(page, READY, second.bridgeId)
@@ -213,7 +246,7 @@ test.describe('configuration changes', () => {
 
     // An unrelated signal the caller's callback happens to read changes while the frame runs.
     await call(page, 'setView', 'b')
-    await page.waitForTimeout(250)
+    await settled(page)
 
     // The frame was not navigated: same address, same window (it still holds what the host posted),
     // still running, and no second launch.
@@ -269,7 +302,7 @@ test.describe('protocol version and channel nonce', () => {
     const [grant] = await grants(page)
 
     await deliver(page, READY, 'wrong-nonce-wrong-nonce', 2)
-    await page.waitForTimeout(150)
+    await settled(page)
     await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(page.locator('iframe')).toHaveCount(1)
 
@@ -355,7 +388,7 @@ test.describe('frame navigation', () => {
       { type: 'frame.navigate', payload: { requestId: 'nav2', target: 'character-designer' } },
       first.bridgeId
     )
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await received(page)).toHaveLength(0)
     expect(await grants(page)).toHaveLength(2)
     expect(await harnessList(page, 'navigations')).toHaveLength(1)
@@ -379,7 +412,7 @@ test.describe('frame navigation', () => {
         { type: 'frame.navigate', payload: { requestId: 'n', target } },
         grant.bridgeId
       )
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await harnessList(page, 'navigations')).toHaveLength(0)
     expect(await grants(page)).toHaveLength(1)
     await expect(page.locator('iframe')).toHaveAttribute('data-agent-sim-active', 'true')
@@ -438,7 +471,7 @@ test.describe('acknowledged character save', () => {
       { type: 'frame.character.save', payload: { requestId: 'old', character: SERIALIZED } },
       'wrong-nonce-wrong-nonce'
     )
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await harnessList(page, 'saves')).toHaveLength(0)
     expect(await receivedResults(page)).toHaveLength(0)
   })
@@ -456,7 +489,7 @@ test.describe('acknowledged character save', () => {
     await expect.poll(async () => (await harnessList(page, 'saves')).length).toBe(1)
     await call(page, 'setSurface', 'character-designer')
     await expect.poll(async () => (await grants(page)).length).toBe(2)
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await receivedResults(page)).toHaveLength(0)
   })
 })
@@ -516,7 +549,7 @@ test.describe('canonical character state', () => {
 
     // The old save finishes after the workspace changed: it finds itself aborted.
     await call(page, 'release')
-    await page.waitForTimeout(150)
+    await settled(page)
     expect(await canonical(page)).toBeUndefined()
     expect(await answered(page)).toHaveLength(0)
   })

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 import { resolve } from 'node:path'
 
 const harnessModule =
@@ -296,13 +296,21 @@ test('an in-flight download visibly progresses and completes without regressing'
       return raw === null ? null : Number.parseInt(raw, 10)
     })
   await expect.poll(readValue, { timeout: 10_000, intervals: [500] }).toBeGreaterThan(0)
-  let previous = await readValue()
-  for (let sample = 0; sample < 3; sample += 1) {
-    await page.waitForTimeout(700)
-    const current = await readValue()
-    expect(current).toBeGreaterThanOrEqual(previous ?? 0)
-    previous = current
-  }
+  // Every value the bar shows over its next three moves, as the page sees them: it keeps moving,
+  // and no value is lower than the one before.
+  const shown = await page.evaluate(
+    () =>
+      new Promise<number[]>((done) => {
+        const bar = document.querySelector('[role="progressbar"][aria-label="Downloading update"]')!
+        const value = () => Number.parseInt(bar.getAttribute('aria-valuenow') ?? '', 10)
+        const seen = [value()]
+        new MutationObserver(() => {
+          if (value() !== seen.at(-1)) seen.push(value())
+          if (seen.length > 3) done(seen)
+        }).observe(bar, { attributes: true, attributeFilter: ['aria-valuenow'] })
+      })
+  )
+  expect(shown).toEqual(shown.toSorted((a, b) => a - b))
 
   await page.evaluate(() => {
     ;(

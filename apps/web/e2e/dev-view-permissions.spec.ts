@@ -6,7 +6,8 @@
 // something it cannot do is reported to the user instead of failing silently. TCC itself is not drivable from a browser, so the browser lane is
 // the truthful-degradation half — which is exactly the half the audit found
 // untested.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
+import { PERMISSION_GROUPS, rowMeta } from '../../../packages/dev-view/src/permissions/model'
 
 async function openPermissions(page: Page) {
   const settings = page.getByRole('dialog', { name: 'Settings' })
@@ -90,7 +91,7 @@ test('the unavailable resources refresh action explains its disabled state', asy
   await page.getByRole('button', { name: 'Runtime resources', exact: true }).click()
   // The refresh action lives in the sheet's pinned title band, outside the
   // scrolling body region.
-  const sheet = page.locator('[role="dialog"][data-variant]')
+  const sheet = page.getByRole('dialog', { name: 'Runtime resources' })
   const resources = sheet.getByRole('region', { name: 'Runtime resources' })
   await expect(resources.getByText('Runtime unavailable', { exact: true })).toBeVisible()
   const refresh = sheet.getByRole('button', { name: 'Refresh resources', exact: true })
@@ -114,10 +115,9 @@ test('the permissions section is reachable and states typed statuses, never gues
 
   // Rows exist, each with a status chip and the reason it cannot be checked.
   await expect(pane.getByRole('group').first()).toBeVisible()
-  const statuses = pane.locator('[data-permissions-status]')
+  const statuses = pane.getByText('Cannot check', { exact: true })
   await expect(statuses.first()).toBeVisible()
   expect(await statuses.count()).toBeGreaterThan(1)
-  await expect(pane.getByText('Cannot check').first()).toBeVisible()
   await expect(pane.getByText(/cannot check this permission from here/i).first()).toBeVisible()
 })
 
@@ -143,13 +143,11 @@ test('appearance font roles change computed typography in Resources and Permissi
   await page.getByRole('button', { name: 'Runtime resources', exact: true }).click()
   // The title lives in the sheet's pinned title band; the body region scrolls
   // beneath it.
-  const sheet = page.locator('[role="dialog"][data-variant]')
+  const sheet = page.getByRole('dialog', { name: 'Runtime resources' })
   const resources = sheet.getByRole('region', { name: 'Runtime resources' })
   await expect(resources).toBeVisible()
   const resourceUi = sheet.getByRole('heading', { name: 'Runtime resources' })
-  const resourceContent = resources
-    .locator('.dev-resources__note, .dev-resources__unavailable')
-    .first()
+  const resourceContent = resources.getByText('Runtime unavailable', { exact: true })
   await expect(resourceContent).toBeVisible()
   await expect(resourceUi).toHaveCSS('font-size', '32px')
   await expect(resourceUi).toHaveCSS('font-family', /Space Grotesk/)
@@ -181,7 +179,8 @@ test('appearance font roles change computed typography in Resources and Permissi
   await page.getByRole('button', { name: 'Close runtime resources' }).click()
   const permissions = await openPermissions(page)
   const permissionTitle = permissions.getByRole('heading', { level: 2 }).first()
-  const permissionLabel = permissions.locator('[data-slot="settings-row-label"]').first()
+  const firstPermission = rowMeta(PERMISSION_GROUPS[0]!.permissionIds[0]!).title
+  const permissionLabel = permissions.getByText(firstPermission, { exact: true }).first()
   await expect(permissionTitle).toHaveCSS('font-family', /Space Grotesk/)
   await expect(permissionLabel).toHaveCSS('font-family', /Space Grotesk/)
 })

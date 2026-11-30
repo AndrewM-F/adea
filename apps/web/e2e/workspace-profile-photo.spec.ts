@@ -3,7 +3,8 @@
 // The real shell is mounted; only the bootstrap principal is supplied.
 import type { Page } from '@playwright/test'
 
-import { expect, test } from '../start/browser/fixtures'
+import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
+import { expect, test } from './support/fixtures'
 
 const workspace = {
   id: 'workspace-profile-photo-e2e',
@@ -24,14 +25,9 @@ async function openWithPhoto(page: Page, principal: Record<string, unknown>) {
   await page.addInitScript((photo) => {
     localStorage.setItem('adea:local-profile:v1', JSON.stringify({ name: '', photo }))
   }, PHOTO)
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: { activeWorkspace: workspace, principal, workspaces: [workspace] },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace, principal })
   await page.goto('/?view=virtual')
-  const trigger = page.locator('[data-slot="account-menu-trigger"]')
+  const trigger = page.getByRole('button', { name: 'User settings', exact: true })
   await expect(trigger).toBeVisible({ timeout: 30_000 })
   return trigger
 }

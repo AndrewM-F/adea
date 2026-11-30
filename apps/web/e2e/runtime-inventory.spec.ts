@@ -1,13 +1,11 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 import { runtimeFixtureNodeIds } from './helpers/runtime-inventory-fixture'
 import axe from 'axe-core'
 
 async function openInventory(page: Page, mode = 'inventory', section = 'machines') {
-  const errors: Error[] = []
-  page.on('pageerror', (error) => errors.push(error))
   await page.route('**/__runtime-inventory', (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -26,7 +24,6 @@ async function openInventory(page: Page, mode = 'inventory', section = 'machines
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
   )
-  return errors
 }
 
 /** Opens every runtime's details, which start closed so the machine reads as a summary. */
@@ -65,7 +62,7 @@ const perHostRequests = (requests: RecordedRequest[]) =>
 test('inventory is lazy, separates health/grants and keeps pagination within the inspected host', async ({
   page,
 }) => {
-  const errors = await openInventory(page, 'inventory', 'general')
+  await openInventory(page, 'inventory', 'general')
   await expect.poll(() => recordedRequests(page)).toEqual(GENERAL_REQUESTS)
   await page.getByRole('tab', { name: 'Machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
@@ -102,7 +99,6 @@ test('inventory is lazy, separates health/grants and keeps pagination within the
       .every((request) => request.method === 'GET')
   ).toBe(true)
   expect(requests.some((request) => request.path.includes(runtimeFixtureNodeIds[1]))).toBe(true)
-  expect(errors).toEqual([])
 })
 
 for (const theme of ['light', 'dark'] as const)
@@ -116,7 +112,7 @@ for (const theme of ['light', 'dark'] as const)
         (mode) => localStorage.setItem('appearance', JSON.stringify({ version: 2, mode })),
         theme
       )
-      const errors = await openInventory(page)
+      await openInventory(page)
       await page.getByRole('button', { name: 'View runtimes on Home server' }).click()
       await expect(page.getByText('Reported ineligible', { exact: true })).toBeVisible()
       const dialog = page.getByRole('dialog')
@@ -127,12 +123,12 @@ for (const theme of ['light', 'dark'] as const)
       expect(
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
+      const headings = dialog.getByRole('heading', { level: 2 })
+      await expect(headings.first()).toBeVisible()
       expect(
-        await page
-          .locator('.workspace-runtime-inventory h2')
-          .evaluateAll((headings) =>
-            headings.every((heading) => heading.scrollWidth <= heading.clientWidth + 1)
-          )
+        await headings.evaluateAll((elements) =>
+          elements.every((heading) => heading.scrollWidth <= heading.clientWidth + 1)
+        )
       ).toBe(true)
       await page.getByRole('button', { name: 'Refresh runtimes', exact: true }).focus()
       await expect(
@@ -153,7 +149,6 @@ for (const theme of ['light', 'dark'] as const)
         ).violations.map((violation) => violation.id)
       })
       expect(violations).toEqual([])
-      expect(errors).toEqual([])
     })
   }
 
@@ -169,18 +164,17 @@ for (const [mode, text] of [
   ['revoked-on-read', 'Host revoked'],
 ] as const)
   test(`${mode} is an explicit state`, async ({ page }) => {
-    const errors = await openInventory(page, mode)
+    await openInventory(page, mode)
     if (!['empty', 'forbidden'].includes(mode))
       await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
     await expect(page.getByText(text, { exact: true })).toBeVisible()
     expect(await page.content()).not.toContain('sensitive-error-canary')
-    expect(errors).toEqual([])
   })
 
 test('failed refresh hides prior inventory and does not leak server error text', async ({
   page,
 }) => {
-  const errors = await openInventory(page)
+  await openInventory(page)
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByText('Reported eligible', { exact: true })).toBeVisible()
   await page
@@ -190,13 +184,12 @@ test('failed refresh hides prior inventory and does not leak server error text',
   await expect(page.getByText('Couldn’t load hosts. Refresh.')).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
   expect(await page.content()).not.toContain('sensitive-error-canary')
-  expect(errors).toEqual([])
 })
 
 test('closing cancels discovery and late results cannot populate a reopened inspector', async ({
   page,
 }) => {
-  const errors = await openInventory(page, 'delayed')
+  await openInventory(page, 'delayed')
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByRole('status', { name: 'Loading runtimes', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -206,24 +199,22 @@ test('closing cancels discovery and late results cannot populate a reopened insp
   await page.getByRole('tab', { name: 'Machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
-  expect(errors).toEqual([])
 })
 
 test('observations age on screen without background discovery calls', async ({ page }) => {
   await page.clock.install()
-  const errors = await openInventory(page)
+  await openInventory(page)
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByText('Reported eligible', { exact: true })).toBeVisible()
   const requests = await page.locator('#harness-root').getAttribute('data-requests')
   await page.clock.fastForward(300_001)
   await expect(page.getByText('Refresh required', { exact: true })).toBeVisible()
   expect(await page.locator('#harness-root').getAttribute('data-requests')).toBe(requests)
-  expect(errors).toEqual([])
 })
 
 for (const detail of [{ workspaceId: 'other-workspace' }, { replaceClient: true }])
   test(`scope replacement cancels old discovery ${JSON.stringify(detail)}`, async ({ page }) => {
-    const errors = await openInventory(page, 'delayed')
+    await openInventory(page, 'delayed')
     await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
     await expect(page.getByRole('status', { name: 'Loading runtimes', exact: true })).toBeVisible()
     await page
@@ -240,24 +231,21 @@ for (const detail of [{ workspaceId: 'other-workspace' }, { replaceClient: true 
     await expect(
       page.getByRole('heading', { name: 'Runtimes on Laptop', exact: true })
     ).toHaveCount(0)
-    expect(errors).toEqual([])
   })
 
 test('reported capabilities remain visible when detailed support is unreported', async ({
   page,
 }) => {
-  const errors = await openInventory(page, 'capability-details-unreported')
+  await openInventory(page, 'capability-details-unreported')
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByRole('button', { name: /^Details for / }).first()).toBeVisible()
   await expandDetails(page)
   await expect(page.getByText('execute', { exact: true })).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('a future host-list proof cannot be hidden by a recent discovery proof', async ({ page }) => {
-  const errors = await openInventory(page, 'future-proof-list')
+  await openInventory(page, 'future-proof-list')
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByText('Refresh required', { exact: true })).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
-  expect(errors).toEqual([])
 })

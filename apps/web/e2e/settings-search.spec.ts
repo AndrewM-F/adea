@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 /*
  * Settings are searchable from the command palette: a pick opens the section that holds the
@@ -19,8 +19,6 @@ for (const view of ['agent', 'dev'] as const) {
   test(`in the ${view} view a setting found in the palette opens its section and marks its row`, async ({
     page,
   }) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(view === 'dev' ? '/?view=dev&devE2e=preserved' : '/?view=agent&scene=home')
     await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
     const palette = await openPalette(page)
@@ -41,7 +39,6 @@ for (const view of ['agent', 'dev'] as const) {
     await expect(row).toHaveAttribute('data-setting-highlighted', 'true')
     // The mark is brief and leaves the row as it was.
     await expect(row).not.toHaveAttribute('data-setting-highlighted', /.+/, { timeout: 5_000 })
-    expect(errors).toEqual([])
   })
 }
 

@@ -1,4 +1,4 @@
-import { chromium, type FullConfig } from '@playwright/test'
+import { chromium, firefox, webkit, type FullConfig } from '@playwright/test'
 
 import { assertE2eDatabaseReady } from './database-preflight'
 
@@ -24,10 +24,10 @@ export default async function warmDevServer(config: FullConfig): Promise<void> {
   assertE2eDatabaseReady(config.webServer?.env?.DATABASE_URL ?? process.env.DATABASE_URL)
   const started = Date.now()
   // Launch the browser the tests will: the headless shell lacks some of Chrome's
-  // browser-client binders, and warming it can terminate the renderer mid-walk.
-  const browser = await chromium.launch(
-    project?.use.channel ? { channel: project.use.channel } : {}
-  )
+  // browser-client binders, and warming it can terminate the renderer mid-walk. The WebKit run
+  // (playwright.webkit.config.ts) warms with WebKit, so it needs no Chromium at all.
+  const engine = { chromium, firefox, webkit }[project?.use.browserName ?? 'chromium']
+  const browser = await engine.launch(project?.use.channel ? { channel: project.use.channel } : {})
   try {
     const page = await browser.newPage({ baseURL })
     await page.goto('/')

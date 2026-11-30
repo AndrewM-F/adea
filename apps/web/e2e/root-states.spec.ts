@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 // The router's root not-found and error fallbacks used to render bare
 // document flow — unstyled at the top-left. They now share the entry

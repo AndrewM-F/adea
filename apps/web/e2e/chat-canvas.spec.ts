@@ -12,6 +12,9 @@
 import axe from 'axe-core'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
+import { allowClipboard, clipboardText } from './helpers/clipboard'
+import { isResizeObserverLoopReport } from './support/console-guard'
+
 const workspace = {
   id: 'workspace-chat-canvas-e2e',
   name: 'Chat Canvas Evidence',
@@ -25,7 +28,10 @@ const workspace = {
 
 function trackPageErrors(page: Page): string[] {
   const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  page.on('pageerror', (error) => {
+    // See isResizeObserverLoopReport: a report every engine raises and only WebKit passes on.
+    if (!isResizeObserverLoopReport(error)) errors.push(`pageerror: ${error.message}`)
+  })
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console.error: ${message.text()}`)
   })
@@ -101,6 +107,29 @@ const endlessAnimations = (root: Locator) =>
         )
       }).length
   )
+
+/**
+ * Waits until every finite animation and transition in the page has run out. An audit taken while
+ * a disclosure's fade-in or a hover colour transition is still running measures a half-drawn
+ * frame (axe blends the partly transparent text into its background), so each axe pass audits the
+ * settled page. Endless animations (spinners) are left to run; endlessAnimations covers those.
+ */
+async function animationsSettled(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document
+            .getAnimations()
+            .filter(
+              (animation) =>
+                animation.playState === 'running' &&
+                Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity)
+            ).length
+      )
+    )
+    .toBe(0)
+}
 
 const append = (page: Page) =>
   page.evaluate(() => window.dispatchEvent(new Event('chat-visual:append')))
@@ -298,6 +327,7 @@ test.describe('summaries and citations: truth, preservation and untrusted text',
         await entry(page, 'chat-visual-grounded-answer')
           .getByRole('button', { name: /Used 2 sources/ })
           .click()
+        await animationsSettled(page)
         await page.addScriptTag({ content: axe.source })
         const violations = await page.evaluate(async () => {
           const runner = (
@@ -483,25 +513,28 @@ test.describe('identity across the retention window', () => {
     const toggle = reasoning(page).getByRole('button').first()
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    // Double-click the middle of a word, so the selection cannot reach past the text.
+    // Focus first, then select: WebKit clears the document selection when a button takes focus,
+    // which Chromium does not. The selection covers exactly one word of the reasoning.
+    await toggle.focus()
     const picked = await reasoning(page).evaluate((root) => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const at = node.textContent?.indexOf('cleanup') ?? -1
         if (at < 0) continue
         const range = document.createRange()
-        range.setStart(node, at + 2)
-        range.setEnd(node, at + 4)
-        const box = range.getBoundingClientRect()
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        range.setStart(node, at)
+        range.setEnd(node, at + 'cleanup'.length)
+        const selection = window.getSelection()
+        selection?.removeAllRanges()
+        selection?.addRange(range)
+        return true
       }
-      return undefined
+      return false
     })
-    expect(picked).toBeDefined()
-    await page.mouse.dblclick(picked!.x, picked!.y)
+    expect(picked).toBe(true)
     const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
     expect(selected).toBe('cleanup')
-    await toggle.focus()
+    await expect(toggle).toBeFocused()
 
     const reply = (await page.getByRole('article', { name: 'Assistant' }).elementHandle())!
     const line = (await reasoning(page).elementHandle())!
@@ -712,15 +745,15 @@ test.describe('approvals and questions', () => {
 })
 
 test.describe('code: exact copy, bounds and untrusted text', () => {
-  test('copy returns the source byte for byte', async ({ page, context }) => {
+  test('copy returns the source byte for byte', async ({ page, context, browserName }) => {
     const errors = trackPageErrors(page)
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await allowClipboard(context, browserName)
     await openCanvas(page, 'copy')
     const expected = ['if (a) {', '\treturn  b;   ', '}', '', '  trailing  '].join('\n')
     const block = page.locator('[data-slot="code-block"]').first()
     await block.getByRole('button', { name: 'Copy code' }).click()
     await expect(block.getByRole('button', { name: 'Copied' })).toBeVisible()
-    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    const copied = await clipboardText(page, browserName)
     expect(copied).toBe(expected)
     expect(errors).toEqual([])
   })
@@ -728,9 +761,10 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
   test('copy keeps every blank line inside a code block, shown and copied', async ({
     page,
     context,
+    browserName,
   }) => {
     const errors = trackPageErrors(page)
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await allowClipboard(context, browserName)
     await openCanvas(page, 'copy')
     // Runs of blank lines and a line of only spaces are part of the source.
     const expected = [
@@ -754,7 +788,7 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
     expect(shown.replace(/\n$/, '')).toBe(expected)
     await block.getByRole('button', { name: 'Copy code' }).click()
     await expect(block.getByRole('button', { name: 'Copied' })).toBeVisible()
-    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    const copied = await clipboardText(page, browserName)
     expect(copied).toBe(expected)
     expect(errors).toEqual([])
   })
@@ -877,6 +911,7 @@ test.describe('structure and assistive technology', () => {
       page,
     }) => {
       await openCanvas(page, 'rich', { theme })
+      await animationsSettled(page)
       await page.addScriptTag({ content: axe.source })
       const violations = await page.evaluate(async () => {
         const runner = (
@@ -967,6 +1002,7 @@ test.describe('tool and subagent calls', () => {
       const agent = call(page, 'call-agent-start')
       await agent.getByRole('button').first().click()
       await agent.locator('[data-entry-id="call-read-start"]').getByRole('button').first().click()
+      await animationsSettled(page)
       await page.addScriptTag({ content: axe.source })
       const violations = await page.evaluate(async () => {
         const runner = (
@@ -1311,9 +1347,10 @@ test.describe('structured results', () => {
   test('ANSI-coloured terminal output is readable text with no escape bytes and no markup', async ({
     page,
     context,
+    browserName,
   }) => {
     const errors = trackPageErrors(page)
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await allowClipboard(context, browserName)
     await openCanvas(page, 'ansi')
     const terminal = call(page, 'ansi-term-start')
     await expect(terminal).toHaveAttribute('data-result', 'terminal')
@@ -1349,9 +1386,9 @@ test.describe('structured results', () => {
     // Copy writes the plain text the reader sees, with no escape byte.
     await terminal.getByRole('button', { name: 'Copy output' }).click()
     await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .poll(() => clipboardText(page, browserName))
       .toContain('error src/<b>bold</b>.ts:3')
-    expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain('\u001b')
+    expect(await clipboardText(page, browserName)).not.toContain('\u001b')
     // Markup in the output stays text: no element, no handler run, and the OSC 8 link is not a link.
     expect(await terminal.locator('b, img, script, iframe, a').count()).toBe(0)
     expect(await page.evaluate(() => (window as { pwned?: unknown }).pwned)).toBeUndefined()
@@ -1459,6 +1496,7 @@ test.describe('structured results', () => {
       await openCanvas(page, 'results', { theme })
       for (const id of ['res-term-start', 'res-tests', 'res-files'])
         await call(page, id).getByRole('button').first().click()
+      await animationsSettled(page)
       await page.addScriptTag({ content: axe.source })
       const violations = await page.evaluate(async () => {
         const runner = (

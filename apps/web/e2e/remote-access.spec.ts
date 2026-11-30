@@ -1,7 +1,7 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { approveBrowser } from './helpers/approved-browser'
 
 // Octy, the site octy.ink serves to a signed-in browser: the worker gate as the dev server
@@ -289,7 +289,17 @@ test.describe('machines', () => {
 test.describe('chat', () => {
   test('lists conversations newest first and opens one full screen with a way back', async ({
     page,
+    consoleGuard,
   }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream; the chat reads conversations by request',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    consoleGuard.expect({
+      why: 'the e2e Worker has no auth service; the chat works from the relay session without it',
+      status: 500,
+      url: /\/api\/auth\/get-session$/,
+    })
     await page.setViewportSize({ width: 390, height: 844 })
     await mockWorkspace(page)
     await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring`, (route) =>

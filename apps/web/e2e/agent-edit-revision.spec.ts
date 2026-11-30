@@ -9,7 +9,8 @@
 //    failing one instead of silently dropping it.
 // 3. After a conflict, a refetch resumes from the revision the server reports rather
 //    than the revision the stale window opened, and the whole save lands.
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
+import type { Route } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './support/fixtures'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
@@ -211,12 +212,18 @@ async function openCustomization(page: Page) {
     .getByRole('button', { name: /^Customize (?!Agents)/ })
     .first()
     .click()
-  return page.locator('form.conventional-agent-customization')
+  return page.getByRole('dialog', { name: /^Customize (?!Agents)/ })
 }
 
 test('a stale Agent save conflicts and never writes the later steps of its save', async ({
   page,
+  consoleGuard,
 }) => {
+  consoleGuard.expect({
+    why: 'the server is set to answer this save with a revision conflict',
+    status: 409,
+    url: /\/agents\/agent-research\//,
+  })
   const fixture = await mountAgentEdits(page, {
     outcomes: { presentation: 'conflict', profile: 'ok', project: 'ok' },
   })
@@ -233,7 +240,13 @@ test('a stale Agent save conflicts and never writes the later steps of its save'
 
 test('a partial multi-step save keeps its completed step and reports the conflicting one', async ({
   page,
+  consoleGuard,
 }) => {
+  consoleGuard.expect({
+    why: 'the server is set to answer this save with a revision conflict',
+    status: 409,
+    url: /\/agents\/agent-research\//,
+  })
   const fixture = await mountAgentEdits(page, {
     outcomes: { presentation: 'ok', profile: 'ok', project: 'conflict' },
   })
@@ -263,7 +276,13 @@ test('a partial multi-step save keeps its completed step and reports the conflic
 
 test('after a conflict a refetch resumes from the server revision and saves end to end', async ({
   page,
+  consoleGuard,
 }) => {
+  consoleGuard.expect({
+    why: 'the server is set to answer this save with a revision conflict',
+    status: 409,
+    url: /\/agents\/agent-research\//,
+  })
   const fixture = await mountAgentEdits(page, {
     outcomes: { presentation: 'conflict', profile: 'ok', project: 'ok' },
   })
@@ -289,7 +308,7 @@ test('after a conflict a refetch resumes from the server revision and saves end 
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   // The save closes: every step was accepted from the refetched revision.
-  await expect(page.locator('form.conventional-agent-customization')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: /^Customize (?!Agents)/ })).toHaveCount(0)
   const resubmitted = editRequests(fixture).slice(-3)
   expect(steps(resubmitted)).toEqual([
     ['PATCH', 'presentation'],

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 // Mount the actual web route. Packaged desktop entry/recovery is checked by
 // scripts/check-desktop-client-browser.mjs against the canonical desktop build.

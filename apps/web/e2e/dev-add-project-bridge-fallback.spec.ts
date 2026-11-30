@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // Mounted acceptance for the fresh-install race around the desktop folder picker. The shell's bridge is
@@ -45,8 +45,6 @@ async function installUnreadyBridge(page: Page) {
 }
 
 async function mountWithUnreadyPicker(page: Page) {
-  const pageErrors: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message))
   await installUnreadyBridge(page)
   await page.evaluate(() => {
     ;(window as unknown as { __harnessInitialEntry?: string }).__harnessInitialEntry = '/?view=dev'
@@ -62,13 +60,12 @@ async function mountWithUnreadyPicker(page: Page) {
         .workspaceNavigationPresentationHarness
     )
   )
-  return pageErrors
 }
 
 test('a shell picker that throws on its first call adds nothing, then adds the next pick, with no page error', async ({
   page,
 }) => {
-  const pageErrors = await mountWithUnreadyPicker(page)
+  await mountWithUnreadyPicker(page)
   await page.getByRole('button', { name: 'Add project' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Add project' })
   const finder = dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ })
@@ -88,7 +85,6 @@ test('a shell picker that throws on its first call adds nothing, then adds the n
 
   await finder.click()
   await expect(dialog).toHaveCount(0)
-  expect(pageErrors).toEqual([])
 })
 
 test('pickDesktopFolder resolves null, not a rejection, while the shell bridge throws on its first call', async ({

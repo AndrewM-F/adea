@@ -1,7 +1,7 @@
 // Agent view stays mounted, hidden, while the App Library (or another view) shows, so switching
 // back does not rebuild its sidebar, transcript and composer. While hidden it must not act on
 // window shortcuts. Every workspace API is mocked, so no database is needed.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 const timestamp = '2026-10-19T10:00:00.000Z'
 const workspace = {
@@ -85,14 +85,18 @@ test('Agent view keeps its DOM across a trip to the library and ignores shortcut
 
   // Mark everything read belongs to Agent view: hidden, the shortcut does nothing.
   await page.keyboard.press('ControlOrMeta+Shift+A')
-  await page.waitForTimeout(300)
-  expect(markAllRead).toHaveLength(0)
 
   await railButton(page, 'Agent view').click()
   await expect(page).not.toHaveURL(/app=library/)
   // The same element shows again: switching back did not rebuild the view.
   await expect(kept).toBeVisible()
 
+  // Shown, the shortcut marks everything read. Its request is the only one: had the hidden view
+  // acted, its request would have been sent first.
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().includes('/read-state')
+  )
   await page.keyboard.press('ControlOrMeta+Shift+A')
-  await expect.poll(() => markAllRead.length).toBe(1)
+  await sent
+  expect(markAllRead).toHaveLength(1)
 })

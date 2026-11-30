@@ -1,4 +1,5 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { BrowserContext, Page } from '@playwright/test'
 import { inArray, sql } from 'drizzle-orm'
 
 import { createDatabase, type DatabaseConnection } from '../../../packages/db/src/connection'
@@ -300,7 +301,15 @@ test.describe('chat continuity over real routes', () => {
     expect(other.body.messages.map((message) => message.bodyText)).not.toContain('only in A')
   })
 
-  test('offline reads fail in-browser while reconnect replays fresh', async ({ page, context }) => {
+  test('offline reads fail in-browser while reconnect replays fresh', async ({
+    page,
+    context,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the test takes the browser offline to prove a read fails there',
+      offline: true,
+    })
     const owner = await signIn(connection, workspaceIds, userIds, context)
     const workspaceId = workspaceIds[workspaceIds.length - 1]!
     const channelId = await directTopic(connection, workspaceId, owner, 'Offline DM')
@@ -354,9 +363,6 @@ test.describe('chat continuity over real routes', () => {
     const streamPath = `/api/v1/workspaces/${workspaceId}/events`
     // A leaked interval or a throwing poll callback surfaces here as a
     // page error; the stream phases below must leave none behind.
-    const streamErrors: string[] = []
-    const onStreamError = (error: Error) => streamErrors.push(error.message)
-    page.on('pageerror', onStreamError)
     // Commit a redirect-free origin before opening the stream: API
     // documents never boot the client router.
     await page.goto(`/api/v1/workspaces/${workspaceId}/channels`, { waitUntil: 'commit' })
@@ -484,7 +490,5 @@ test.describe('chat continuity over real routes', () => {
       resumed.posted.map((message) => message.id)
     )
     expect(resumed.seen[0]!.sequence).toBe(live.seen[1]!.sequence + 1)
-    page.off('pageerror', onStreamError)
-    expect(streamErrors).toEqual([])
   })
 })

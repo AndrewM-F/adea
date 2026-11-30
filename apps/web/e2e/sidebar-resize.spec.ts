@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 test('workspace sidebar is resizable and persists its width', async ({ page }) => {
   await page.goto('/?view=agent')
-  const sidebar = page.locator('[data-conventional-sidebar]')
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(sidebar).toBeVisible({ timeout: 30_000 })
   const handle = page.getByRole('separator', { name: 'Resize workspace navigation' })
   await expect(handle).toBeAttached()

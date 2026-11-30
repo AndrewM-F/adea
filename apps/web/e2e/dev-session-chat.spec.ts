@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 import {
   chooseComposerPill,
@@ -52,8 +50,6 @@ test('a Dev session shown as chat offers Resolve & launch without reading anythi
 test('the naming style chosen in Settings renames an open conversation from its first message', async ({
   page,
 }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   await mount(page)
   const title = page.locator('[data-chat-title]')
   await page.evaluate(() =>
@@ -83,14 +79,11 @@ test('the naming style chosen in Settings renames an open conversation from its 
   )
   await setStyle('default')
   await expect(title).toHaveText('First canonical session')
-  expect(errors).toEqual([])
 })
 
 test('Customize starts from the harness and model picked last, and nothing is kept once it is turned off', async ({
   page,
 }, testInfo) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const remembered = () => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1'))
   const readMachine = async () => {
     // The machine is read only when a launch is asked for.
@@ -154,14 +147,11 @@ test('Customize starts from the harness and model picked last, and nothing is ke
   await expect(
     forgotten.getByRole('button', { name: /^Model: Control Plane default/ })
   ).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('Customize offers a reasoning level only to a harness that takes one, sends it with the launch, and remembers it per harness', async ({
   page,
 }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const remembered = () => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1'))
   const launched = async () =>
     (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).launches
@@ -216,14 +206,11 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
   // Choosing the harness default clears it, and nothing stale is sent or kept.
   await chooseComposerPill(page, 'Reasoning', 'Harness default')
   await expect.poll(remembered).not.toContain('xhigh')
-  expect(errors).toEqual([])
 })
 
 test('Customize offers a Codex model only the reasoning levels it advertises, and sends a level only to a model that has it', async ({
   page,
 }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const launched = async () =>
     (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).launches
   await mount(page)
@@ -270,14 +257,11 @@ test('Customize offers a Codex model only the reasoning levels it advertises, an
     modelId: 'gpt-big',
     effort: 'ultra',
   })
-  expect(errors).toEqual([])
 })
 
 test('a Dev session chat keeps its draft when it flips to the terminal and back', async ({
   page,
 }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   await mount(page)
   await page.evaluate(() => window.desktopRuntimeChatHarness.saveDraft('Scoped unfinished draft'))
   await page.evaluate(() => window.desktopRuntimeChatHarness.unmount())
@@ -299,7 +283,6 @@ test('a Dev session chat keeps its draft when it flips to the terminal and back'
         ].includes(operation)
     )
   ).toEqual([])
-  expect(errors).toEqual([])
 })
 
 test('a late attach cannot replace a newer selected session', async ({ page }) => {

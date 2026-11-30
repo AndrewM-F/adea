@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 // Pointer-cursor parity is a product-polish gate that regressed more than once,
 // so it is asserted for every interactive control on the workspace surface and
@@ -26,7 +26,7 @@ test('interactive controls show the pointer cursor', async ({ page }) => {
   expect(result.offenders).toEqual([])
 
   await switcher.click()
-  const menuItems = page.locator('[data-slot="dropdown-menu-item"], [role="menuitemradio"]')
+  const menuItems = page.getByRole('menuitem').or(page.getByRole('menuitemradio'))
   await expect(menuItems.first()).toBeVisible()
   const menuCursors = await menuItems.evaluateAll((items) =>
     items.map((item) => getComputedStyle(item).cursor)

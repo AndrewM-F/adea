@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 /*
  * The sidebar-at-scale case (#666): the DEV-only `devSidebarScale` fixture

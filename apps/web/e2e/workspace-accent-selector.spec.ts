@@ -62,6 +62,11 @@ test('Custom opens a picker under the button without changing the draft; applied
   const popup = await openFixture(page)
   const saved = await page.evaluate(() => localStorage.getItem('appearance'))
   const custom = popup.getByRole('button', { name: 'Custom', exact: true })
+  // Custom starts below the panel's scrolled area. A click scrolls it in by a different amount per
+  // engine (Chromium brings it near the top, WebKit just inside the bottom edge, where the picker
+  // rightly flips above it for lack of room), so it is scrolled to the middle first: a place with
+  // room below in every engine, where the picker must open under it.
+  await custom.scrollIntoViewIfNeeded()
   await custom.click()
   const picker = page.getByRole('dialog', { name: 'Custom colour', exact: true })
   await expect(picker).toBeVisible()
