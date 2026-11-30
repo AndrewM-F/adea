@@ -479,6 +479,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
         )
       )
       expect(relaunched.id).toBe(launched.id)
+      // Quiet period for a negative check: a wrong re-delivery would reach stdin within it.
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(shell.stdin().toString('utf8')).toBe('ship the residue\n')
       expect(promptEventsOf(shell, session.id)).toHaveLength(1)
@@ -1118,6 +1119,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           bytes: new TextEncoder().encode('user typing'),
         })
         expect(scriptedSession.closed).toMatchObject({ code: 'stale_generation' })
+        // Quiet period for a negative check: the rejected chunk must never reach the PTY.
         await new Promise((resolve) => setTimeout(resolve, 100))
         expect(stdin().toString('utf8')).toBe('fenced prompt\n')
 

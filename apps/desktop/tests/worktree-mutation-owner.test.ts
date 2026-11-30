@@ -69,18 +69,22 @@ function spawnChild(dir: string, commonDir: string, mode: string, extra?: { key?
   })
 }
 
+/** Waits for a `hold` child to report that it holds the lock, failing by name after 15 s. */
+async function childHoldsLock(commonDir: string): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (!existsSync(join(commonDir, 'ready'))) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for the child to hold the lock')
+    await Bun.sleep(20)
+  }
+}
+
 describe('cross-process repository mutation lock', () => {
   test('a live foreign owner blocks acquisition until lock_timeout', async () => {
     const dir = scratch()
     const commonDir = join(dir, 'repo')
     await Bun.write(join(commonDir, '.keep'), '')
     const child = spawnChild(dir, commonDir, 'hold')
-    // Wait for the child to hold the lock.
-    const deadline = Date.now() + 15_000
-    while (!existsSync(join(commonDir, 'ready')) && Date.now() < deadline) {
-      await Bun.sleep(50)
-    }
-    expect(existsSync(join(commonDir, 'ready'))).toBe(true)
+    await childHoldsLock(commonDir)
 
     const owner = createRepoMutationOwner({ dataDir: dir, runtimeNodeId, pollIntervalMs: 20 })
     let timedOut = false
@@ -105,10 +109,7 @@ describe('cross-process repository mutation lock', () => {
     const commonDir = join(dir, 'repo')
     await Bun.write(join(commonDir, '.keep'), '')
     const child = spawnChild(dir, commonDir, 'hold')
-    const deadline = Date.now() + 15_000
-    while (!existsSync(join(commonDir, 'ready')) && Date.now() < deadline) {
-      await Bun.sleep(50)
-    }
+    await childHoldsLock(commonDir)
 
     // Kill the owner hard (no release): same-node PID death is proof.
     child.kill('SIGKILL')

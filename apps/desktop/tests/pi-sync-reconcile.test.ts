@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -11,7 +12,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { realpathSync } from 'node:fs'
 
 import {
   createSyncReconciler,
@@ -27,11 +27,20 @@ function fixture() {
   roots.push(root)
   return { root, identity: lstatSync(root, { bigint: true }) }
 }
-const until = async (done: () => boolean) => {
+/** Polls `done` every 5 ms and fails, naming `what`, if it is still false after 2 s. */
+async function until(done: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 2_000
-  while (!done() && Date.now() < deadline) await Bun.sleep(5)
-  expect(done()).toBe(true)
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(5)
+  }
 }
+
+/**
+ * A quiet period for a negative check: the assertion after it is that no further scan started.
+ * Each window spans several of the reconciler's 1-5 ms intervals, and nothing signals "no scan".
+ */
+const quietPeriod = (ms: number) => Bun.sleep(ms)
 
 test('metadata notices nested edits, same-size restored-mtime replacement, renames and deletes', async () => {
   const f = fixture()
@@ -116,11 +125,11 @@ test('one scan at a time; stop suppresses a late result and further scheduling',
   })
   reconciler.start()
   reconciler.start()
-  await Bun.sleep(30)
+  await quietPeriod(30)
   expect(scans).toBe(1)
   reconciler.stop()
   complete(new Map([['late', 'value']]))
-  await Bun.sleep(30)
+  await quietPeriod(30)
   expect(scans).toBe(1)
   expect(changes).toBe(0)
 })
@@ -152,7 +161,7 @@ test('incomplete scans keep the last complete baseline; unchanged trees and repe
   })
   try {
     reconciler.start()
-    await until(() => scans >= 6)
+    await until(() => scans >= 6, 'six scans')
     expect(changes).toBe(2)
     expect(errors).toEqual(['SYNC_RECONCILE_UNAVAILABLE'])
   } finally {
@@ -160,20 +169,29 @@ test('incomplete scans keep the last complete baseline; unchanged trees and repe
   }
 })
 
-test('a sustained event burst cannot postpone sync and stop cancels a pending window', async () => {
+test('a sustained event burst cannot postpone sync and stop cancels a pending window', () => {
+  jest.useFakeTimers()
   let runs = 0
   const trigger = createSyncTrigger(() => runs++, 20)
   const events = setInterval(() => trigger.notify(), 2)
   try {
-    await until(() => runs >= 2)
+    // A resettable debounce would never fire under a 2 ms burst; a leading-edge window fires
+    // once per 20 ms whatever the burst does.
+    jest.advanceTimersByTime(19)
+    expect(runs).toBe(0)
+    jest.advanceTimersByTime(4)
+    expect(runs).toBe(1)
+    // At 46 ms the second window has fired and the burst has armed a third.
+    jest.advanceTimersByTime(23)
+    expect(runs).toBe(2)
+    // Stop cancels that pending window.
     trigger.stop()
-    const atStop = runs
-    await Bun.sleep(50)
-    expect(runs).toBe(atStop)
-    expect(atStop).toBeGreaterThanOrEqual(2)
+    jest.advanceTimersByTime(200)
+    expect(runs).toBe(2)
   } finally {
     clearInterval(events)
     trigger.stop()
+    jest.useRealTimers()
   }
 })
 
@@ -195,7 +213,7 @@ test('unavailable scans back off instead of repeatedly traversing an oversized t
   })
   try {
     reconciler.start()
-    await Bun.sleep(50)
+    await quietPeriod(50)
     expect(scans).toBe(1)
     expect(codes).toEqual(['SYNC_RECONCILE_UNAVAILABLE'])
   } finally {
@@ -221,17 +239,17 @@ test('a hint arriving during a scan survives for its successor without overlappi
   try {
     reconciler.start()
     pending.shift()!.resolve(new Map([['file', 'same']]))
-    await until(() => scans === 2)
+    await until(() => scans === 2, 'the second scan')
     for (let i = 0; i < 100; i++) reconciler.notifyNativeEvent()
-    await Bun.sleep(20)
+    await quietPeriod(20)
     expect(scans).toBe(2)
     pending.shift()!.resolve(new Map([['file', 'same']]))
-    await until(() => scans === 3)
+    await until(() => scans === 3, 'the third scan')
     expect(changes).toBe(1)
     // The hint arrived after scan two began, so an unavailable scan three
     // cannot silently erase it. The engine coalesces this fallback request.
     pending.shift()!.reject(new Error('unavailable'))
-    await until(() => changes === 2)
+    await until(() => changes === 2, 'the fallback change')
     reconciler.stop()
     reconciler.notifyNativeEvent()
     expect(changes).toBe(2)
@@ -260,12 +278,12 @@ test('native hints preserve fallback for capped trees without bypassing scan bac
   try {
     reconciler.start()
     reconciler.notifyNativeEvent()
-    await until(() => errors.length === 1)
+    await until(() => errors.length === 1, 'the limit error')
     expect(errors).toEqual(['SYNC_RECONCILE_LIMIT'])
     expect(changes).toBe(1)
     reconciler.notifyNativeEvent()
     expect(changes).toBe(2)
-    await Bun.sleep(30)
+    await quietPeriod(30)
     expect(scans).toBe(1)
     reconciler.stop()
     reconciler.notifyNativeEvent()

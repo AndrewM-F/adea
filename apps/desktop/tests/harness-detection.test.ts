@@ -2,7 +2,15 @@
 // Kilo, ...), install folders a GUI launch never has on PATH (mise, nvm, asdf), tool-manager shims,
 // and the login shell PATH a Dock-launched app imports at boot.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -247,6 +255,65 @@ describe('login shell PATH', () => {
     const unchanged: Record<string, string | undefined> = { PATH: '/usr/bin' }
     await importLoginShellPath(unchanged, async () => undefined)
     expect(unchanged['PATH']).toBe('/usr/bin')
+  })
+
+  /** A stand-in login shell: it records its arguments, prints `banner`, then runs `body`. */
+  function scriptedShell(directory: string, body: string, banner = 'Last login: today'): string {
+    const shell = join(directory, 'login-shell')
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${directory}/args'\necho '${banner}'\n${body}\n`,
+      { mode: 0o755 }
+    )
+    return shell
+  }
+
+  describe.if(process.platform !== 'win32')('the real login shell reader', () => {
+    test("asks the person's shell as a login, interactive shell and keeps only its PATH", async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))
+      try {
+        // The shell runs the reader's own command with a PATH its profile extended.
+        const shell = scriptedShell(directory, 'PATH="$PATH:/opt/profile/bin" exec /bin/sh -c "$2"')
+        const env: Record<string, string | undefined> = { SHELL: shell, PATH: '/usr/bin:/bin' }
+        await importLoginShellPath(env)
+        expect(env['PATH']).toBe('/usr/bin:/bin:/opt/profile/bin')
+        expect(readFileSync(join(directory, 'args'), 'utf8').split('\n')[0]).toBe('-ilc')
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+
+    test('a shell that prints no marked PATH or fails leaves PATH as it was', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'adea-login-path-'))
+      try {
+        for (const body of ['exit 0', 'exit 7', "printf '__ADEA_LOGIN_PATH_START__'"]) {
+          const env: Record<string, string | undefined> = {
+            SHELL: scriptedShell(directory, body),
+            PATH: '/usr/bin',
+          }
+          await importLoginShellPath(env)
+          expect({ body, path: env['PATH'] }).toEqual({ body, path: '/usr/bin' })
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+
+    test('a shell that cannot be started leaves PATH as it was', async () => {
+      const env: Record<string, string | undefined> = {
+        SHELL: '/nonexistent/adea-login-shell',
+        PATH: '/usr/bin',
+      }
+      await importLoginShellPath(env)
+      expect(env['PATH']).toBe('/usr/bin')
+    })
+
+    test('a relative SHELL is not run; the platform shell is asked instead', async () => {
+      const env: Record<string, string | undefined> = { SHELL: 'zsh', PATH: '/usr/bin' }
+      await importLoginShellPath(env)
+      // The platform shell answers with at least the PATH it was given, so nothing is lost.
+      expect(env['PATH']!.split(':')[0]).toBe('/usr/bin')
+    })
   })
 
   test(

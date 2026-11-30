@@ -5,7 +5,7 @@
 // the shell process's whole environment is never inherited — and the argv
 // array is handed over verbatim, never as interpolated shell text.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -221,9 +221,10 @@ describe('spawned child environment (real process, one bounded burst)', () => {
         'injected identity observation failure'
       )
       expect(child).toBeDefined()
+      // The adapter kills the child it could not identify; 5 s bounds that on a loaded runner.
       const exited = await Promise.race([
         child!.exited.then(() => true),
-        Bun.sleep(500).then(() => false),
+        Bun.sleep(5_000).then(() => false),
       ])
       expect(exited).toBe(true)
     } finally {
@@ -238,15 +239,36 @@ describe('spawned child environment (real process, one bounded burst)', () => {
 
 describe.skipIf(process.platform === 'win32')('identity observation', () => {
   test('a probe leaves the event loop running while ps answers', async () => {
-    const adapter = createProcessAdapter({})
-    let ticked = false
-    setTimeout(() => {
-      ticked = true
-    }, 0)
-    const identity = await adapter.currentIdentity(process.pid)
-    // A synchronous ps held the thread until both answers were in; the timer ran only after.
-    expect(ticked).toBe(true)
-    expect(identity?.pid).toBe(process.pid)
-    expect(identity?.pidStartIdentity).toMatch(/\d{2}:\d{2}:\d{2} \d{4}$/)
+    const scratch = mkdtempSync(join(tmpdir(), 'adea-identity-observation-'))
+    const release = join(scratch, 'release')
+    const realSpawn = Bun.spawn
+    const waitForRelease = [
+      'release=$1; shift',
+      'remaining=100',
+      'while [ ! -e "$release" ] && [ "$remaining" -gt 0 ]; do',
+      '  sleep 0.01',
+      '  remaining=$((remaining - 1))',
+      'done',
+      'exec "$@"',
+    ].join('\n')
+
+    // Hold the real ps queries until the event loop runs the timer. The child wait is bounded.
+    ;(Bun as { spawn: typeof Bun.spawn }).spawn = ((argv: string[], options?: unknown) => {
+      const command =
+        argv[0] === 'ps' ? ['/bin/sh', '-c', waitForRelease, 'ps-probe', release, ...argv] : argv
+      return realSpawn(command, options as never)
+    }) as typeof Bun.spawn
+
+    const tick = setTimeout(() => writeFileSync(release, ''), 0)
+    try {
+      const identity = await createProcessAdapter({}).currentIdentity(process.pid)
+      expect(existsSync(release)).toBe(true)
+      expect(identity?.pid).toBe(process.pid)
+      expect(identity?.pidStartIdentity).toMatch(/\d{2}:\d{2}:\d{2} \d{4}$/)
+    } finally {
+      clearTimeout(tick)
+      ;(Bun as { spawn: typeof Bun.spawn }).spawn = realSpawn
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })

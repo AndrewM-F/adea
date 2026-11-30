@@ -16,6 +16,24 @@ const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'dev-runtime', 'usa
 const sections = readFileSync(join(fixtures, 'ccusage-20.0.48-sections.json'), 'utf8')
 
 const scratch: string[] = []
+
+/** Polls `done` every 5 ms and fails, naming `what`, if it is still false after `timeoutMs`. */
+async function until(done: () => boolean, what: string, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -81,7 +99,7 @@ describe('Usage scan cache', () => {
     const t = setup({ verified: true })
     await t.host.setEnabled(true)
     const started = t.host.report({ granularity: 'daily' })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await until(() => t.scans() === 1, 'the scan to start')
     t.advance(60_000) // a minute-long scan
     const finished = t.at()
     t.finishScans()
@@ -95,8 +113,7 @@ describe('Usage scan cache', () => {
 
     t.advance(2_000)
     const again = t.host.report({ granularity: 'daily' })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(t.scans()).toBe(2)
+    await until(() => t.scans() === 2, 'the expired cache to rescan')
     t.finishScans()
     await again
   })
@@ -217,8 +234,7 @@ describe('one scan per zone, sliced per request (#252)', () => {
     })
     await host.setEnabled(true)
     const running = host.report({ granularity: 'daily' })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(signals).toHaveLength(1)
+    await until(() => signals.length === 1, 'the scan to start')
     await host.setEnabled(false)
     expect(signals[0]!.aborted).toBe(true)
     await expect(running).rejects.toMatchObject({ message: 'Usage was turned off' })
@@ -227,10 +243,10 @@ describe('one scan per zone, sliced per request (#252)', () => {
   test('the real spawn kills the ccusage child when Usage is turned off', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adea-usage-kill-'))
     scratch.push(dir)
-    const marker = join(dir, 'finished')
+    const pidFile = join(dir, 'pid')
     const binary = join(dir, 'ccusage')
-    // Stands in for a minute-long scan; it would write the marker if it ever finished.
-    writeFileSync(binary, `#!/bin/sh\nsleep 5\ntouch ${JSON.stringify(marker)}\n`)
+    // Stands in for a minute-long scan. `exec` makes the recorded pid the sleeping scan itself.
+    writeFileSync(binary, `#!/bin/sh\necho $$ > ${JSON.stringify(pidFile)}\nexec sleep 30\n`)
     chmodSync(binary, 0o755)
     const host = createCcusageHost({
       installer: {
@@ -245,12 +261,16 @@ describe('one scan per zone, sliced per request (#252)', () => {
     await host.setEnabled(true)
     const started = Date.now()
     const running = host.report({ granularity: 'daily' })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await until(
+      () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'),
+      'the scan to start'
+    )
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    expect(alive(pid)).toBe(true)
     await host.setEnabled(false)
     await expect(running).rejects.toMatchObject({ message: 'Usage was turned off' })
     expect(Date.now() - started).toBeLessThan(3_000)
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(existsSync(marker)).toBe(false)
+    await until(() => !alive(pid), 'the ccusage child to be killed')
   })
 })
 

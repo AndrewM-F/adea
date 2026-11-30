@@ -251,6 +251,9 @@ describe('desktop preference coordination across Bun processes', () => {
         })
       await waitForFile(waiterReadyFile)
       writeFileSync(waiterGoFile, 'go')
+      // Quiet period for a negative check: while the holder keeps the lock the waiter must not
+      // finish. Nothing signals "still blocked", so the window only has to outlast the child's
+      // 5 ms gate poll and one lock attempt.
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(waiterSettled, waiterError).toBe(false)
       holder.kill('SIGKILL')

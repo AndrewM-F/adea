@@ -234,10 +234,17 @@ describe('the Usage host', () => {
     clock += 10 * 60_000
     const stale = await second.report({ granularity: 'daily' })
     expect(stale.generatedAt).toBe(scanned.generatedAt)
-    await Bun.sleep(5)
+    // Reports asked while the background rescan runs keep answering from the old scan and join
+    // the rescan instead of starting another; once it lands they answer from it.
+    const rescanDeadline = Date.now() + 2_000
+    let fresh = await second.report({ granularity: 'daily' })
+    while (fresh.generatedAt === scanned.generatedAt) {
+      if (Date.now() > rescanDeadline)
+        throw new Error('timed out waiting for the background rescan')
+      await Bun.sleep(1)
+      fresh = await second.report({ granularity: 'daily' })
+    }
     expect(calls).toHaveLength(2)
-    const fresh = await second.report({ granularity: 'daily' })
-    expect(fresh.generatedAt).not.toBe(scanned.generatedAt)
     // Turning Usage off deletes what was saved.
     await second.setEnabled(false)
     expect(existsSync(scanDir)).toBe(false)
