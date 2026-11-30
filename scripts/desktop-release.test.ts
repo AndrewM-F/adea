@@ -172,7 +172,7 @@ describe('CircleCI desktop release', () => {
           c.includes('bash scripts/desktop-release.sh daily')
         )
       ).toBeTrue()
-    expect(commands(config.jobs['desktop-stable']!)).toContain(
+    expect(commands(config.jobs['desktop-stable']!).join('\n')).toContain(
       'bash scripts/desktop-release.sh stable'
     )
   })
@@ -180,15 +180,10 @@ describe('CircleCI desktop release', () => {
   test('Linux x64 writers use the dedicated runner and exact tag checkout', () => {
     for (const name of ['desktop-daily-linux', 'desktop-daily-linux-catch-up', 'desktop-stable']) {
       const job = config.jobs[name]!
-      if (name === 'desktop-stable') {
-        expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
-        expect(job.resource_class).toBe('medium')
-      } else {
-        expect(job.machine).toBe(true)
-        expect(job.resource_class).toBe('adea-ai/linux')
-        expect(job.steps).toContainEqual({ 'release-tools': { 'cloud-cache': false } })
-        expect(JSON.stringify(job.steps)).not.toContain('"save_cache"')
-      }
+      expect(job.machine).toBe(true)
+      expect(job.resource_class).toBe('adea-ai/linux')
+      expect(job.steps).toContainEqual({ 'release-tools': { 'cloud-cache': false } })
+      expect(JSON.stringify(job.steps)).not.toContain('"save_cache"')
       const steps = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
       )
@@ -201,6 +196,28 @@ describe('CircleCI desktop release', () => {
         expect(commands(job).join('\n')).toContain('test "$(uname -m)" = x86_64')
         expect(steps.indexOf('linux-desktop-packages')).toBeLessThan(steps.indexOf('release-tools'))
       }
+    }
+  })
+
+  test('Daily and Stable channel coordination use the owned runner and scoped scratch', () => {
+    for (const [name, mode, output] of [
+      ['desktop-daily-advance', 'advance', 'adea-desktop-daily'],
+      ['desktop-stable', 'stable', 'adea-desktop-channels'],
+    ] as const) {
+      const job = config.jobs[name]!
+      expect(job.machine).toBe(true)
+      expect(job.resource_class).toBe('adea-ai/linux')
+      expect(job.steps).toContain('checkout-release-tag')
+      expect(job.steps).not.toContain('checkout')
+      expect(job.steps).toContainEqual({ 'release-tools': { 'cloud-cache': false } })
+      const shell = commands(job).join('\n')
+      expect(shell).toContain('test "$(uname -sm)" = \'Linux x86_64\'')
+      expect(shell).toContain('mktemp -d')
+      expect(shell).toContain(`TMPDIR="$scratch" bash scripts/desktop-release.sh ${mode}`)
+      expect(shell).toContain(`rm -rf -- "/tmp/${output}/$id"`)
+      expect(shell.indexOf('mktemp -d')).toBeLessThan(
+        shell.indexOf('bash scripts/desktop-release.sh')
+      )
     }
   })
 
@@ -411,7 +428,7 @@ describe('CircleCI desktop release', () => {
       { 'desktop-daily-linux-formats': ['success', 'failed', 'canceled'] },
       { 'desktop-daily-linux-catch-up': ['success', 'failed', 'canceled'] },
     ])
-    expect(commands(config.jobs['desktop-daily-advance']!)).toContain(
+    expect(commands(config.jobs['desktop-daily-advance']!).join('\n')).toContain(
       'bash scripts/desktop-release.sh advance'
     )
     // Every daily holds its pointers; the advance reads them from the same pipeline's workspace.
