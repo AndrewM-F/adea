@@ -4,6 +4,7 @@ import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory
 import type { AgentSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
 import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
 import { useMutation, useQuery } from './use-query'
+import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { audienceEpochNow } from './audience-epoch'
 import {
   accountQueryKeys,
@@ -980,13 +981,22 @@ export const workspaceMutationOptions = {
   archive: (client: AgentHqApiClient, queryClient: QueryClient) => ({
     mutationFn: (input: Readonly<{ confirmed: true; workspaceId: string }>) =>
       client.archiveWorkspace(input.workspaceId, { confirmed: input.confirmed }),
+    // The archive commits before its answer arrives, and the workspace's reads answer 404 from
+    // then on. A read that starts while the archive is in flight would race it, so none starts.
+    onMutate: (input: Readonly<{ confirmed: true; workspaceId: string }>) => {
+      retireWorkspace(queryClient, input.workspaceId)
+    },
+    onError: (_error: unknown, input: Readonly<{ confirmed: true; workspaceId: string }>) => {
+      restoreWorkspace(queryClient, input.workspaceId)
+    },
     onSuccess: async (
       _result: unknown,
       input: Readonly<{ confirmed: true; workspaceId: string }>
     ) => {
-      // The archived workspace's own reads now 404. Keep the cache in place until the
-      // refreshed workspace list moves the shell away, since removing an observed query
-      // during the refresh can recreate it and fetch against the archived workspace.
+      // The archived workspace's own reads now 404. Views keep its ID until the refreshed
+      // workspace list moves the shell away, and a view that mounts or re-reads its options in
+      // that window would ask the server again, so its reads stay switched off.
+      retireWorkspace(queryClient, input.workspaceId)
       const archivedWorkspace = { predicate: workspaceScopedQuery(input.workspaceId) }
       await queryClient.cancelQueries(archivedWorkspace)
       await queryClient.invalidateQueries({
@@ -998,7 +1008,12 @@ export const workspaceMutationOptions = {
   }),
   reopen: (client: AgentHqApiClient, queryClient: QueryClient) => ({
     mutationFn: (workspaceId: string) => client.reopenWorkspace(workspaceId),
-    onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['reopenWorkspace']>>) => {
+    onSuccess: async (
+      result: Awaited<ReturnType<AgentHqApiClient['reopenWorkspace']>>,
+      workspaceId: string
+    ) => {
+      restoreWorkspace(queryClient, workspaceId)
+      restoreWorkspace(queryClient, result.workspace.id)
       await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.all })
       await queryClient.invalidateQueries({
         queryKey: workspaceQueryKeys.detail(result.workspace.id),
@@ -1060,11 +1075,7 @@ function cancelWorkspaceMembershipQueries(queryClient: QueryClient) {
  * and its dev runtime. Not the shared list, bootstrap or archived listing.
  */
 function workspaceScopedQuery(workspaceId: string) {
-  return (query: { queryKey: readonly unknown[] }) =>
-    (query.queryKey[0] === 'workspaces' &&
-      (query.queryKey[1] === workspaceId ||
-        (query.queryKey[1] === 'detail' && query.queryKey[2] === workspaceId))) ||
-    (query.queryKey[0] === 'dev-runtime' && query.queryKey[2] === workspaceId)
+  return (query: { queryKey: readonly unknown[] }) => readsWorkspace(query.queryKey, workspaceId)
 }
 
 export const workspaceDeleteMutationOptions = (

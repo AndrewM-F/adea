@@ -23,6 +23,7 @@ import {
   taskQueryKeys,
   workspaceQueryKeys,
 } from '../../src/query-keys'
+import { workspaceMutationOptions } from '../../src'
 import { sharingQueryKeys } from '../../src/sharing'
 
 const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
@@ -1180,5 +1181,59 @@ describe('workspace event client', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     subscription.stop()
     expect(subscription.stop).toBeDefined()
+  })
+})
+
+describe('an archived workspace on its own stream', () => {
+  test('a stream that connects while the archive is in flight refreshes the lists, never the archived reads', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const agentsKey = ['workspaces', workspaceId, 'agents', 'list']
+    let agentReads = 0
+    let listReads = 0
+    const agents = new QueryObserver(queryClient, {
+      queryKey: agentsKey,
+      queryFn: async () => {
+        agentReads += 1
+        return []
+      },
+    })
+    const list = new QueryObserver(queryClient, {
+      queryKey: workspaceQueryKeys.list,
+      queryFn: async () => {
+        listReads += 1
+        return []
+      },
+    })
+    const stopAgents = agents.subscribe(() => {})
+    const stopList = list.subscribe(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    agentReads = 0
+    listReads = 0
+    // The owner confirms the archive; its answer has not arrived yet.
+    workspaceMutationOptions
+      .archive({} as never, queryClient)
+      .onMutate({ confirmed: true, workspaceId })
+    // A stream that connects late replays the lead's creation and the archive in one chunk.
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([
+        frame(envelope(1, 'agent.created'), 'c1.cursor') +
+          frame(envelope(2, 'workspace.archived'), 'c2.cursor'),
+      ]),
+      queryClient,
+      url,
+      workspaceId,
+      storage: memoryStorage(),
+      schedule: immediateScheduler([]),
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(2)
+      expect(agentReads).toBe(0)
+      expect(listReads).toBeGreaterThan(0)
+    } finally {
+      subscription.stop()
+      stopAgents()
+      stopList()
+    }
   })
 })
