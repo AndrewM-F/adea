@@ -939,12 +939,11 @@ describe('updating the add-on in place', () => {
     await first.host.activate({ lanes: [LANE] })
     writeFileSync(join(first.host.paths.root, ...STORE_FILE), 'memories')
     void first.host.update({ ...next, approvedPermissions: ALL_PERMISSIONS })
-    for (
-      let index = 0;
-      index < 20 && !existsSync(join(first.host.paths.update, 'journal.json'));
-      index += 1
-    )
+    const journalDeadline = Date.now() + 5_000
+    while (!existsSync(join(first.host.paths.update, 'journal.json'))) {
+      if (Date.now() > journalDeadline) throw new Error('timed out waiting for the update journal')
       await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     expect(readFileSync(first.host.paths.executable)).toEqual(newBytes)
     // A second window cannot act while the update owns the root.
     expect(await first.host.deactivate()).toEqual({ ok: false, code: 'update_in_progress' })

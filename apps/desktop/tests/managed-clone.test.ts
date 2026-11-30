@@ -723,6 +723,8 @@ describe('hardened transport and cleanup', () => {
       }
       expect(error).toBeInstanceOf(GitChildKilledError)
       expect((error as GitChildKilledError).exited).toBe(true)
+      // Quiet period for a negative check: the grandchild would touch the marker 0.4 s after it
+      // started, so twice that shows the whole process group was killed.
       await Bun.sleep(800)
       expect(existsSync(marker)).toBe(false)
     } finally {

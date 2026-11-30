@@ -50,6 +50,15 @@ import { createOwnerApprovalVerifier, type OwnerApproval } from '../shell/src/de
 import { COMPUTER_USE_CONSENT_ACTION } from '../shell/src/dev-runtime/computeruse/consent-gate'
 import type { MacPermissionService } from '../shell/src/desktop-permissions'
 
+/** Waits for a condition the publisher or gate reaches on its own timers, failing by name at a bound. */
+async function until(condition: () => boolean, what: string, withinMs = 1_500) {
+  const deadline = performance.now() + withinMs
+  while (!condition()) {
+    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(5)
+  }
+}
+
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
   workspaceId: '00000000-0000-4000-8000-000000000002',
@@ -1492,7 +1501,7 @@ describe('computer-use registration', () => {
       },
     }
     ;(h.streamHandler as (session: unknown) => void)(session)
-    await Bun.sleep(30)
+    await until(() => closed.length > 0, 'the stream to close')
     expect(closed[0]?.code).toBe('incompatible')
     expect(closed[0]?.reason).toBe(CAPTURE_MISSING_PIECE)
   }, 2000)
@@ -1519,7 +1528,7 @@ describe('computer-use registration', () => {
       bytes: encodeCbor({ kind: 'text', text: 'nope' }),
     }
     ;(session as unknown as { onFrame?: (frame: unknown) => void }).onFrame?.(frame)
-    await Bun.sleep(5)
+    await until(() => outcomes.length > 0, 'the gate to close the stream')
     expect(outcomes[0]?.code).toBe('revoked')
     expect(sent).toHaveLength(0)
   }, 2000)
@@ -1572,7 +1581,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(120)
+    await until(() => sent.length >= 1, 'a published frame')
     expect(sent.length).toBeGreaterThanOrEqual(1)
     const frame = sent[0]
     expect(frame.type).toBe('video')
@@ -1595,7 +1604,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     expect(published[0]?.egress?.sequence).toBe(frame.sequence)
     // Detach stops the publisher cleanly.
     ;(session as unknown as { onClose?: () => void }).onClose?.()
-    await Bun.sleep(5)
+    await until(() => closed.length > 0, 'the publisher to stop')
     expect(closed[0]?.code).toBe('normal')
   }, 2000)
 
@@ -1609,7 +1618,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(30)
+    await until(() => closed.length > 0, 'the refusal')
     expect(closed[0]?.code).toBe('revoked')
     expect(closed[0]?.reason).toContain('System Settings')
     expect(sent).toHaveLength(0)
@@ -1627,7 +1636,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(30)
+    await until(() => closed.length > 0, 'the refusal')
     expect(closed[0]?.code).toBe('incompatible')
     expect(closed[0]?.reason).toBe(CAPTURE_MISSING_PIECE)
     expect(sent).toHaveLength(0)
@@ -1642,7 +1651,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = h.lanes.create({ scope, runtimeSessionId: sessionId })
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(30)
+    await until(() => closed.length > 0, 'the refusal')
     expect(closed[0]?.code).toBe('revoked')
     expect(closed[0]?.reason).toContain('consent')
     expect(sent).toHaveLength(0)
@@ -1655,7 +1664,10 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(150)
+    await until(
+      () => sent.length >= 1 && engine.captures > sent.length,
+      'captures outrunning the pacer'
+    )
     ;(session as unknown as { onClose?: () => void }).onClose?.()
     // The 5 ms tick captures far more often than the 30 FPS pacer admits;
     // throttled frames replace the pending newest frame instead of queueing.
@@ -1673,7 +1685,10 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(60)
+    await until(
+      () => h.audits.some((entry) => entry.decision === 'refused'),
+      'the pacer to refuse a frame'
+    )
     ;(session as unknown as { onClose?: () => void }).onClose?.()
     expect(sent).toHaveLength(0)
     expect(closed).toHaveLength(1)
@@ -1690,14 +1705,12 @@ describe('desktop-frames publication (read direction, #624)', () => {
     // a 48-byte fixture frame, so nothing may be sent until an ack arrives.
     const { session, sent } = readSession(lane.id, lane.generation, 10)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(60)
+    await until(() => engine.captures >= 1, 'a capture held back by the credit')
     expect(sent).toHaveLength(0)
     expect(engine.captures).toBeGreaterThanOrEqual(1)
     const handler = session as unknown as { onFrame?: (frame: unknown) => void }
     handler.onFrame?.({ type: 'ack', throughSequence: '0', availableCreditBytes: 1_000_000 })
-    // The pacer sends on its own timer; wait for the frame instead of a fixed pause, which a
-    // loaded runner can outlast.
-    for (let waited = 0; waited < 1500 && sent.length === 0; waited += 20) await Bun.sleep(20)
+    await until(() => sent.length >= 1, 'a frame after the ack')
     ;(session as unknown as { onClose?: () => void }).onClose?.()
     expect(sent.length).toBeGreaterThanOrEqual(1)
   }, 2000)
@@ -1708,7 +1721,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(60)
+    await until(() => sent.length >= 1, 'a published frame')
     expect(sent.length).toBeGreaterThanOrEqual(1)
     const atTakeover = engine.captures
     h.lanes.takeover(lane.id, lane.generation)
@@ -1723,7 +1736,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(40)
+    await until(() => engine.captures >= 1, 'the publisher to start capturing')
     h.lanes.close(lane.id, lane.generation)
     expect(closed[0]?.code).toBe('revoked')
     expect(closed[0]?.reason).toContain('closed')
@@ -1739,12 +1752,12 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, sent, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(60)
+    await until(() => sent.length >= 1, 'a published frame')
     expect(sent.length).toBeGreaterThanOrEqual(1)
     // The screen-recording grant moves: the consent digest no longer matches,
     // so the gate refuses the next verification after the freshness window.
     permissions.set(snapshotWith('granted', 'denied'))
-    await Bun.sleep(150)
+    await until(() => closed.length > 0, 'the refusal after the freshness window')
     expect(closed[0]?.code).toBe('revoked')
   }, 2000)
 
@@ -1754,7 +1767,7 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const lane = await consentedLane(h)
     const { session, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
-    await Bun.sleep(40)
+    await until(() => engine.captures >= 1, 'the publisher to start capturing')
     h.runtime.closeForSession(sessionId)
     expect(closed[0]?.code).toBe('revoked')
   }, 2000)

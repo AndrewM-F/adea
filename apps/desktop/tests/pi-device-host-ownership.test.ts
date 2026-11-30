@@ -232,6 +232,8 @@ setInterval(() => {}, 1000)
     }
     expect(await waitFor(() => existsSync(childPid), 5_000)).toBe(true)
     // Give the guard its first look at the parent, then end the shell with no chance to clean up.
+    // The guard reports nothing when it has looked, so this is a fixed head start; a kill before
+    // it would still be caught, only by the guard's start-up check instead of its poll.
     await Bun.sleep(300)
     shell.kill('SIGKILL')
     await shell.exited

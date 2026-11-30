@@ -280,10 +280,13 @@ async function launch(
 async function ptyText(shell: Shell): Promise<string> {
   const read = () => (existsSync(shell.stdinLog) ? readFileSync(shell.stdinLog, 'utf8') : '')
   let last = read()
+  // No marker ends the input, so "stopped arriving" is two equal reads 80 ms apart.
+  const deadline = Date.now() + 10_000
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 80))
     const next = read()
     if (next === last) return next
+    if (Date.now() > deadline) throw new Error('the terminal input never settled')
     last = next
   }
 }

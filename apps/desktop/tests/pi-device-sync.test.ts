@@ -77,6 +77,21 @@ const DAY_MS = 24 * 60 * 60_000
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
+/** Polls `done` every 20 ms and fails, naming `what`, if it is still false after `timeoutMs`. */
+async function until(done: () => boolean, what: string, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(20)
+  }
+}
+
+/**
+ * A quiet period for a negative check: the assertion after it is that no request was made, and
+ * nothing signals "no request". Each window spans several reconcile/poll intervals.
+ */
+const quietPeriod = (ms: number) => Bun.sleep(ms)
+
 type Stored = Record<string, unknown> & { seq: number; entryId: string; objectIds: string[] }
 type SyncBody = {
   objectId: string
@@ -717,12 +732,9 @@ describe('desktop synced folder', () => {
     })
     try {
       engine.start()
-      const until = async (done: () => boolean) => {
-        for (let waited = 0; !done() && waited < 3_000; waited += 20) await Bun.sleep(20)
-      }
-      await until(() => existsSync(join(w.directory, 'watched.json')))
+      await until(() => existsSync(join(w.directory, 'watched.json')), 'the first state write')
       w.a.write('watched.txt', 'seen by the watcher')
-      await until(() => w.server.log.length === 1)
+      await until(() => w.server.log.length === 1, 'the watched write to sync')
       expect(w.server.log).toHaveLength(1)
       engine.stop()
       expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
@@ -919,18 +931,13 @@ describe('desktop synced folder', () => {
       debounceMs: 20,
       log: (code) => logs.push(code),
     })
-    const until = async (done: () => boolean) => {
-      const deadline = Date.now() + 3_000
-      while (!done() && Date.now() < deadline) await Bun.sleep(20)
-      expect(done()).toBe(true)
-    }
     try {
       engine.start()
-      await until(() => engine.status().state === 'synced')
+      await until(() => engine.status().state === 'synced', 'the first sync')
       expect(logs).toContain('SYNC_RECONCILE_UNAVAILABLE')
       w.a.write('native.txt', 'still observed')
       nativeEvent('rename', 'native.txt')
-      await until(() => w.server.log.length === 1)
+      await until(() => w.server.log.length === 1, 'the native event to sync')
     } finally {
       engine.stop()
     }
@@ -989,32 +996,35 @@ describe('desktop synced folder', () => {
       reconcileIntervalMs: 100,
       log: () => undefined,
     })
-    const until = async (done: () => boolean) => {
-      const deadline = Date.now() + 15_000
-      while (!done() && Date.now() < deadline) await Bun.sleep(20)
-      expect(done()).toBe(true)
-    }
     try {
       engine.start()
-      await until(() => engine.status().state === 'synced')
+      await until(() => engine.status().state === 'synced', 'the first sync', 15_000)
       w.a.write('late.txt', 'already reconciled')
-      await until(() => w.server.log.length === 1 && engine.status().state === 'synced')
-      await Bun.sleep(300)
+      await until(
+        () => w.server.log.length === 1 && engine.status().state === 'synced',
+        'the reconciled write to sync',
+        15_000
+      )
+      await quietPeriod(300)
       const requests = w.server.requests.length
       // Deliver the real callback seam late, after metadata already caused the sync.
       nativeEvent('change', 'late.txt')
-      await Bun.sleep(100)
+      await quietPeriod(100)
       expect(w.server.requests).toHaveLength(requests)
-      await Bun.sleep(250)
+      await quietPeriod(250)
       expect(w.server.requests).toHaveLength(requests)
       // A hint for a genuinely new write still converges within the unchanged deadline.
       w.a.write('new.txt', 'not yet reconciled')
       nativeEvent('rename', 'new.txt')
-      await until(() => w.server.log.length === 2 && engine.status().state === 'synced')
+      await until(
+        () => w.server.log.length === 2 && engine.status().state === 'synced',
+        'the new write to sync',
+        15_000
+      )
       engine.stop()
       const stoppedRequests = w.server.requests.length
       nativeEvent('change', 'new.txt')
-      await Bun.sleep(100)
+      await quietPeriod(100)
       expect(w.server.requests).toHaveLength(stoppedRequests)
     } finally {
       engine.stop()
@@ -1035,25 +1045,20 @@ describe('desktop synced folder', () => {
         watch: nativeWatch,
         log: () => undefined,
       })
-      const until = async (done: () => boolean) => {
-        const deadline = Date.now() + 3_000
-        while (!done() && Date.now() < deadline) await Bun.sleep(20)
-        expect(done()).toBe(true)
-      }
       try {
         engine.start()
-        await until(() => engine.status().state === 'synced')
+        await until(() => engine.status().state === 'synced', 'the first sync')
         w.a.write('nested/reconciled.txt', 'native watcher never reports this')
-        await until(() => w.server.log.length === 1)
-        await until(() => engine.status().state === 'synced')
+        await until(() => w.server.log.length === 1, 'the reconciled write to sync')
+        await until(() => engine.status().state === 'synced', 'the round to settle')
         // Let the observer incorporate the write already handled by an in-flight round.
-        await Bun.sleep(300)
+        await quietPeriod(300)
         const requests = w.server.requests.length
-        await Bun.sleep(300)
+        await quietPeriod(300)
         expect(w.server.requests).toHaveLength(requests)
         engine.stop()
         w.a.write('after-stop.txt', 'must remain local')
-        await Bun.sleep(300)
+        await quietPeriod(300)
         expect(w.server.log).toHaveLength(1)
         expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
       } finally {
@@ -1074,17 +1079,16 @@ describe('desktop synced folder', () => {
       watch: false,
       log: () => undefined,
     })
-    const until = async (done: () => boolean) => {
-      for (let waited = 0; !done() && waited < 3_000; waited += 20) await Bun.sleep(20)
-      expect(done()).toBe(true)
-    }
     try {
       engine.start()
       // State is saved before the initial round scans files; wait for full completion.
-      await until(() => existsSync(statePath) && engine.status().state === 'synced')
+      await until(
+        () => existsSync(statePath) && engine.status().state === 'synced',
+        'the first round to finish'
+      )
       expect(w.server.log).toHaveLength(0)
       w.a.write('polled.txt', 'seen by the periodic fallback')
-      await until(() => w.server.log.length === 1)
+      await until(() => w.server.log.length === 1, 'the polled write to sync')
       // Stop cancels future scheduling, not a round already writing its state.
       // Capture and drain that round before asserting that later changes stay local.
       const draining = engine.syncOnce()
@@ -1092,7 +1096,7 @@ describe('desktop synced folder', () => {
       await draining
       expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
       w.a.write('after-stop.txt', 'must not sync')
-      await Bun.sleep(intervalMs * 3)
+      await quietPeriod(intervalMs * 3)
       expect(w.server.log).toHaveLength(1)
     } finally {
       engine.stop()

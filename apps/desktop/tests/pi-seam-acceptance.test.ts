@@ -95,7 +95,11 @@ async function waitFor(predicate: () => boolean, timeoutMs = 8_000, stepMs = 20)
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/**
+ * A quiet period for a negative check: the assertion after it is that something did NOT happen
+ * (no second prompt write, no env dump), and no event marks that. Positive waits use `waitFor`.
+ */
+const quietPeriod = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Every encoding a leak could take: raw, base64, base64url and hex. */
 function leakForms(secret: string): string[] {
@@ -231,7 +235,9 @@ async function boot(options: { recorder?: boolean } = {}) {
           onClose: () => {},
         }
       )
-      await sleep(400)
+      // History arrives as one burst after attach; the scan wants everything the screen holds,
+      // and there is no end-of-history marker to wait on.
+      await quietPeriod(400)
       stream.detach()
       return Buffer.concat(chunks).toString('latin1')
     },
@@ -377,7 +383,7 @@ describe('the provider key stays off every observable surface', () => {
     // (the key reached the harness) when delivery returns behind its credential-release fence.
     const run = await shell.execute(launchCommand(shell, session, { attachTerminal: true }))
     expect(JSON.stringify(run)).toContain('capability_unavailable')
-    await sleep(200)
+    await quietPeriod(200)
     expect(existsSync(envDump)).toBe(false)
     expect(shell.coreTerminals()).toHaveLength(0)
 
@@ -444,7 +450,7 @@ describe('a Core reconnect keeps terminal identity and never repeats the prompt'
       )
     )
     expect(relaunched.id).toBe(launched.id)
-    await sleep(300)
+    await quietPeriod(300)
     expect(shell.stdin().toString('utf8')).toBe('ship the seam\n')
     const deliveries = shell.host
       .harness!.events.read(session.id)
@@ -461,7 +467,7 @@ describe('a Core reconnect keeps terminal identity and never repeats the prompt'
     const dropped = shell.reconnect()
     const reply = await shell.execute(launchCommand(shell, session, { initialPrompt: 'race me' }))
     await dropped
-    await sleep(500)
+    await quietPeriod(500)
 
     const written = shell.stdin().toString('utf8')
     const copies = written.split('race me\n').length - 1

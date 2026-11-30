@@ -757,6 +757,7 @@ describe('project/repo registry freshness discipline (#666)', () => {
       // periodic probe, no subprocess between or during them.
       await call('dev.repo.list', {})
       await call('dev.repo.list', { projectId })
+      // Quiet period for a negative check: a background probe or watcher would spawn git here.
       await new Promise((resolve) => setTimeout(resolve, 50))
       await call('dev.repo.list', {})
       expect(gitCalls).toEqual([])

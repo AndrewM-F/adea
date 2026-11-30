@@ -30,6 +30,15 @@ import { createStreamInbound, encodeStreamFrame } from '../shell/src/dev-runtime
 import { createCommandSurface } from '../shell/src/commands'
 import { createCleanupPolicyAuthority } from '../shell/src/dev-runtime/resources/policy'
 
+/** Waits for what the bridge does on its own timers, failing by name at a bound. */
+async function until(condition: () => boolean, what: string, withinMs = 2_000) {
+  const deadline = performance.now() + withinMs
+  while (!condition()) {
+    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 const SHELL_HOST = '127.0.0.1'
 const SHELL_ORIGIN = `http://${SHELL_HOST}:4789`
 const SCOPE: Scope = {
@@ -1302,8 +1311,7 @@ describe('channel gateway', () => {
         return dispose
       })
     // Let the token request finish and the stream be created, but not connect.
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(open).toBeDefined()
+    await until(() => open !== undefined, 'the event stream')
     await new Promise((r) => setTimeout(r, 30))
     expect(resolved).toBe(false)
     open!()

@@ -168,6 +168,8 @@ describe('sync state saves', () => {
     const started = performance.now()
     expect((await engine.syncOnce()).status).toBe('synced')
     const elapsed = performance.now() - started
+    // fs.watch delivers the last renames after syncOnce returns; there is no flush call, so a
+    // short wait lets them be counted before the watcher closes.
     await Bun.sleep(50)
     watcher.close()
     engine.stop()

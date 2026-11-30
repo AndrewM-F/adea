@@ -141,7 +141,8 @@ describe('the watcher lane invalidates and never reads status itself', () => {
         writeFileSync(join(repoPath, 'tracked.txt'), 'one\ntwo\n')
         for (let index = 0; index < 50; index += 1) watcher.fire()
         clock.advance(STATUS_WATCHER_LIMITS.coalesceMs + 1)
-        // Give a (wrongly) scheduled read every chance to land.
+        // Quiet period for a negative check: give a (wrongly) scheduled read every chance to
+        // land. Nothing signals that no read was scheduled.
         await new Promise((resolve) => setTimeout(resolve, 200))
 
         expect(events.map((event) => [event.reason, event.generation])).toEqual([

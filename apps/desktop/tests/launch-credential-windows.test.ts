@@ -119,6 +119,15 @@ type Fake = {
   exit: (code: number) => void
 }
 
+/** Waits until the launcher has written its whole secret line to the helper's stdin. */
+async function secretLineWritten(fake: { written: string[] }): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while (!fake.written.join('').endsWith('\n')) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for the secret line')
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+}
+
 function helper() {
   const events = new EventEmitter()
   const stdout = new PassThrough()
@@ -200,7 +209,7 @@ describe('the handoff', () => {
     fake.say('ready\n')
     const launch = await pending
     const delivered = launch.deliver(SECRET)
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await secretLineWritten(fake)
     fake.exit(0)
     await delivered
 
@@ -235,7 +244,7 @@ describe('the handoff', () => {
     fake.say('ready\n')
     const launch = await pending
     const delivered = launch.deliver(SECRET)
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await secretLineWritten(fake)
     fake.exit(1)
     await expect(delivered).rejects.toThrow('did not read its credential')
   })
