@@ -194,6 +194,69 @@ describe('readiness inventory', () => {
     expect(inventoryErrors(inventory, { fileExists: existsAll })).toEqual([])
   })
 
+  test('validation refuses malformed probes, ids, text and empty method lists', () => {
+    const broken = {
+      schemaVersion: 2,
+      probes: {
+        'no-pattern': { paths: ['apps'] },
+        'no-paths': { pattern: 'x', paths: [] },
+        'empty-path-pattern': { pathPattern: '', paths: ['apps'] },
+        'path-pattern-without-paths': { pathPattern: 'src/**' },
+      },
+      criteria: [
+        {
+          id: 'ACC-1',
+          category: 'accessibility',
+          source: 'PRD',
+          criterion: 'x',
+          method: { kind: 'e2e' },
+        },
+        { category: 'misc', method: { kind: 'e2e' } },
+        { id: 'PERF-01', category: 'performance', method: { kind: 'presence', probes: [] } },
+        {
+          id: 'PERF-02',
+          category: 'performance',
+          source: 'TDD',
+          criterion: 'x',
+          method: { kind: 'bundle' },
+        },
+        {
+          id: 'PERF-03',
+          category: 'performance',
+          source: 'TDD',
+          criterion: 'x',
+          method: { kind: 'unit', files: [] },
+        },
+        {
+          id: 'OPS-01',
+          category: 'operations',
+          source: 'TDD',
+          criterion: 'x',
+          method: { kind: 'not-claimed', reason: '  ' },
+        },
+      ],
+    }
+    expect(inventoryErrors(broken, { fileExists: existsAll })).toEqual([
+      'schemaVersion must be 1',
+      'probe no-pattern needs a pattern',
+      'probe no-paths needs paths',
+      'probe empty-path-pattern needs a pathPattern',
+      'probe path-pattern-without-paths needs paths for pathPattern',
+      'ACC-1: invalid id',
+      '(no id): invalid id',
+      '(no id): category must match its id prefix',
+      '(no id): unknown category',
+      '(no id): source is required',
+      '(no id): criterion text is required',
+      'PERF-01: source is required',
+      'PERF-01: criterion text is required',
+      'PERF-01: presence needs probes',
+      'PERF-02: bundle needs keys',
+      'PERF-03: unit needs files',
+      'OPS-01: not-claimed needs a reason',
+    ])
+  })
+
   test('the committed measurements carry the same inventory hash and never certify a gap', () => {
     const measurements = JSON.parse(readFileSync(MEASUREMENTS_PATH, 'utf8'))
     const hash = createHash('sha256').update(readFileSync(INVENTORY_PATH)).digest('hex')

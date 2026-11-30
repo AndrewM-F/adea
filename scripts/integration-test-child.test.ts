@@ -7,6 +7,21 @@ import {
   runIntegrationTest,
 } from './integration-test-child.mjs'
 
+/** Reads the marker a child writes once it is running, failing by name after five seconds. */
+async function readMarker(path: string): Promise<string> {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    try {
+      const text = readFileSync(path, 'utf8')
+      if (text) return text
+    } catch {
+      /* The child has not written it yet. */
+    }
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for the child marker ${path}`)
+    await Bun.sleep(20)
+  }
+}
+
 test('cancellation confirms the entire child group after its leader exits', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'adea-test-group-'))
   const marker = join(directory, 'ready')
@@ -25,16 +40,7 @@ test('cancellation confirms the entire child group after its leader exits', asyn
     signal: controller.signal,
   })
   try {
-    const deadline = Date.now() + 5000
-    while (true) {
-      try {
-        expect(Number(readFileSync(marker, 'utf8'))).toBeGreaterThan(0)
-        break
-      } catch (error) {
-        if (Date.now() >= deadline) throw error
-        await Bun.sleep(20)
-      }
-    }
+    expect(Number(await readMarker(marker))).toBeGreaterThan(0)
     controller.abort()
     try {
       const outcome = await running
@@ -60,28 +66,40 @@ test('Windows cancellation requires an unconfirmed receipt, but normal exits do 
 })
 
 test('Windows cancellation rejects with unconfirmed tree while ordinary success still resolves', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-windows-cancel-'))
+  const marker = join(directory, 'ready')
   const controller = new AbortController()
-  const options = { cwd: tmpdir(), env: process.env, signal: controller.signal, platform: 'win32' }
+  const options = { cwd: directory, env: process.env, signal: controller.signal, platform: 'win32' }
   const running = runIntegrationTest(
     process.execPath,
-    ['-e', 'setInterval(() => {}, 1000)'],
+    [
+      '-e',
+      "require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000)",
+      marker,
+    ],
     options
   )
-  await Bun.sleep(100)
-  controller.abort()
   try {
-    await running
-    throw new Error('cancelled Windows child was accepted')
-  } catch (error) {
-    expect(error.childExitUnconfirmed).toBe(true)
+    await readMarker(marker)
+    controller.abort()
+    try {
+      await running
+      throw new Error('cancelled Windows child was accepted')
+    } catch (error) {
+      expect(error.childExitUnconfirmed).toBe(true)
+    }
+    const normal = new AbortController()
+    await expect(
+      runIntegrationTest(process.execPath, ['-e', 'process.exit(0)'], {
+        ...options,
+        signal: normal.signal,
+      })
+    ).resolves.toEqual({ status: 0, signal: null })
+  } finally {
+    controller.abort()
+    await running.catch(() => {})
+    rmSync(directory, { recursive: true, force: true })
   }
-  const normal = new AbortController()
-  await expect(
-    runIntegrationTest(process.execPath, ['-e', 'process.exit(0)'], {
-      ...options,
-      signal: normal.signal,
-    })
-  ).resolves.toEqual({ status: 0, signal: null })
 })
 
 test('an unresponsive test child is killed after cancellation', async () => {
@@ -98,16 +116,7 @@ test('an unresponsive test child is killed after cancellation', async () => {
     { cwd: directory, env: process.env, signal: controller.signal }
   )
   try {
-    const deadline = Date.now() + 5000
-    while (true) {
-      try {
-        readFileSync(marker)
-        break
-      } catch (error) {
-        if (Date.now() >= deadline) throw error
-        await Bun.sleep(20)
-      }
-    }
+    await readMarker(marker)
     controller.abort()
     const outcome = await running
     expect(outcome).toEqual({ status: null, signal: 'SIGKILL' })
@@ -145,15 +154,7 @@ test('an unconfirmed signal failure fails closed and leaves no false cleanup cla
   const originalKill = process.kill
   let childPid = 0
   try {
-    const deadline = Date.now() + 5000
-    while (!childPid) {
-      try {
-        childPid = Number(readFileSync(marker, 'utf8'))
-      } catch (error) {
-        if (Date.now() >= deadline) throw error
-        await Bun.sleep(20)
-      }
-    }
+    childPid = Number(await readMarker(marker))
     process.kill = ((pid, signal) => {
       if (pid === -childPid && signal === 'SIGTERM')
         throw Object.assign(new Error('denied'), { code: 'EPERM' })

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -127,6 +128,14 @@ test('aborting preparation terminates and settles owned commands', async () => {
   expect(error.errors).toHaveLength(1)
 })
 
+/** How many live fixture descendants carry `marker` in their command line. */
+function descendantsNaming(marker: string): number {
+  const listing = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).stdout
+  return listing
+    .split('\n')
+    .filter((line) => line.includes(' descendant ') && line.includes(marker)).length
+}
+
 test('interruption terminates descendants before they can write', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'adea-prep-tree-'))
   const started = join(directory, 'started')
@@ -146,9 +155,19 @@ test('interruption terminates descendants before they can write', async () => {
     const deadline = Date.now() + 5000
     while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(10)
     expect(existsSync(started)).toBe(true)
+    const seenBy = Date.now() + 5000
+    while (descendantsNaming(late) === 0) {
+      if (Date.now() > seenBy) throw new Error('the fixture never started its descendant')
+      await Bun.sleep(10)
+    }
     controller.abort()
     expect(await outcome).toBeInstanceOf(AggregateError)
-    await Bun.sleep(1200)
+    const goneBy = Date.now() + 5000
+    while (descendantsNaming(late) > 0) {
+      if (Date.now() > goneBy) throw new Error('the descendant outlived the interruption')
+      await Bun.sleep(20)
+    }
+    // It was killed before its one-second timer could write.
     expect(existsSync(late)).toBe(false)
   } finally {
     controller.abort()
