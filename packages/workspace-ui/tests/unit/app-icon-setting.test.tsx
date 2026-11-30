@@ -8,6 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { recordedToasts: notices, clearRecordedToasts } = await import('./toast-recorder')
+const { promisesSettled } = await import('./until')
 
 const { render } = await import('@solidjs/web')
 const { AppIconSetting } = await import('../../src/app-icon-picker')
@@ -27,13 +28,9 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5_000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`the row never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-}
+const { until } = await import('./until')
+/** Waits for what the row shows after its async read. */
+const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000)
 
 function mount(options: { save(variant: Variant): Promise<boolean>; applied?: boolean }) {
   const applies: Variant[] = []
@@ -78,7 +75,8 @@ describe('app icon setting', () => {
     pending.pick('black')
     expect(pending.applies).toEqual(['black'])
     save.resolve(true)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The pick's outcome is promise-only work, so it has finished once the queue drains.
+    await promisesSettled()
     expect(notices).toEqual([])
   })
 

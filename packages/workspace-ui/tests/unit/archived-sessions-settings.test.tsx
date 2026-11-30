@@ -12,6 +12,7 @@ await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { ArchivedSessionsSettings } = await import('../../src/archived-sessions-settings')
+const { until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -86,7 +87,11 @@ function fakeRuntime() {
   return { runtime, commands, rows }
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+/** The list has read the archived sessions: `count` rows are shown. */
+const listed = (host: HTMLElement, count: number) =>
+  until(() => sessionIds(host).length === count, `${count} archived sessions`)
+const dialogAsks = (question: string) =>
+  until(() => document.body.textContent?.includes(question) === true, `the question "${question}"`)
 const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -124,25 +129,25 @@ const button = (root: ParentNode, label: string) =>
 test('groups by project, newest first, and the search narrows the list', async () => {
   const { runtime } = fakeRuntime()
   const host = mount(runtime)
-  await settle()
+  await listed(host, 3)
   expect(groupTitles(host)).toEqual(['adea', 'adea-cloud'])
   expect(sessionIds(host)).toEqual(['s2', 's1', 's3'])
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
   search.value = 'relay'
   search.dispatchEvent(new Event('input', { bubbles: true }))
-  await settle()
+  await listed(host, 1)
   expect(sessionIds(host)).toEqual(['s3'])
   search.value = 'nothing like it'
   search.dispatchEvent(new Event('input', { bubbles: true }))
-  await settle()
-  expect(host.textContent).toContain('No matches.')
+  await until(() => host.textContent?.includes('No matches.') === true, 'the empty search')
+  expect(sessionIds(host)).toEqual([])
 })
 
 test('each row names its branch and how it ended, and the search finds a branch', async () => {
   const { runtime, rows } = fakeRuntime()
   ;(rows[0] as { lifecycle?: string }).lifecycle = 'failed'
   const host = mount(runtime)
-  await settle()
+  await listed(host, 3)
   const detail = (id: string) =>
     host
       .querySelector(`[data-archived-session="${id}"] [data-archived-session-detail]`)
@@ -153,26 +158,25 @@ test('each row names its branch and how it ended, and the search finds a branch'
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
   search.value = 'fix/'
   search.dispatchEvent(new Event('input', { bubbles: true }))
-  await settle()
+  await listed(host, 1)
   expect(sessionIds(host)).toEqual(['s1'])
 })
 
 test('Unarchive restores a session and Delete asks before removing it', async () => {
   const { runtime, commands } = fakeRuntime()
   const host = mount(runtime)
-  await settle()
+  await listed(host, 3)
   const first = host.querySelector('[data-archived-session="s2"]')!
   button(first, 'Unarchive')!.click()
-  await settle()
+  await listed(host, 2)
   expect(commands.some((command) => command.operation === 'dev.session.unarchive')).toBe(true)
   expect(sessionIds(host)).toEqual(['s1', 's3'])
 
   button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
-  await settle()
-  expect(document.body.textContent).toContain('Delete Fix toasts?')
+  await dialogAsks('Delete Fix toasts?')
   expect(commands.some((command) => command.operation === 'dev.session.delete')).toBe(false)
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
-  await settle()
+  await listed(host, 1)
   expect(commands.filter((command) => command.operation === 'dev.session.delete')).toHaveLength(1)
   expect(sessionIds(host)).toEqual(['s3'])
 })
@@ -180,21 +184,19 @@ test('Unarchive restores a session and Delete asks before removing it', async ()
 test('a project Delete all removes only that group; the top Delete all clears the rest', async () => {
   const { runtime, rows } = fakeRuntime()
   const host = mount(runtime)
-  await settle()
+  await listed(host, 3)
   const adea = host.querySelector('[data-archived-project="p-adea"]')!
   button(adea, 'Delete all')!.click()
-  await settle()
-  expect(document.body.textContent).toContain('Delete 2 archived sessions in adea?')
+  await dialogAsks('Delete 2 archived sessions in adea?')
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
-  await settle()
+  await listed(host, 1)
   expect(groupTitles(host)).toEqual(['adea-cloud'])
 
   const top = host.querySelector('[data-slot="settings-section"]')!
   button(top, 'Delete all')!.click()
-  await settle()
-  expect(document.body.textContent).toContain('Delete 1 archived session?')
+  await dialogAsks('Delete 1 archived session?')
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
-  await settle()
+  await until(() => host.textContent?.includes('No archived sessions.') === true, 'the empty list')
   expect(rows).toEqual([])
   expect(host.textContent).toContain('No archived sessions.')
 })
@@ -212,12 +214,11 @@ test('a session that was never renamed reads as the sidebar names it', async () 
       host
     )
   )
-  await settle()
+  await listed(host, 3)
   expect(host.querySelector('[data-archived-session="s3"]')?.textContent).toContain('Named s3')
 })
 
 test('the web, with no runtime, says where archived sessions live', async () => {
   const host = mount(undefined)
-  await settle()
   expect(host.textContent).toContain('Archived sessions live in the desktop app.')
 })

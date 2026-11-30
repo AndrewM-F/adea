@@ -5,6 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { AgentThreads } = await import('../../src/agent-threads')
+const { promisesSettled, until } = await import('./until')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -15,7 +16,9 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const lead = () => document.querySelector('[aria-label="Lead thread"]')
+const text = () => document.body.textContent ?? ''
+const shows = (copy: string) => until(() => text().includes(copy), `"${copy}"`)
 const turn = (intentId: string, state: string, runtimeSessionId?: string) =>
   ({ intentId, state, runtimeSessionId }) as never
 
@@ -48,10 +51,12 @@ test('the newest turn leads and earlier turns follow, each opening its session i
     ),
     root
   )
-  await settle()
+  await until(
+    () => document.querySelector('[aria-label="Earlier threads"] li') !== null,
+    'the turns'
+  )
   expect(asked).toEqual([['w', 'c', { limit: 20 }]])
-  const lead = document.querySelector('[aria-label="Lead thread"]')!
-  expect(lead.textContent).toContain('completed')
+  expect(lead()!.textContent).toContain('completed')
   const earlier = document.querySelector('[aria-label="Earlier threads"]')!
   expect([...earlier.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
     'Turn 2failedOpen in Dev',
@@ -111,8 +116,10 @@ test("a group conversation's turns and their child jobs show as its threads", as
     ),
     root
   )
-  await settle()
-  await settle()
+  await until(
+    () => document.querySelectorAll('[aria-label="Agents in this turn"] [role="tab"]').length === 2,
+    "the child job's tab"
+  )
   expect(asked).toEqual([
     ['turns', 'w', 'group-1', { limit: 20 }],
     ['children', 'w', 'g2', { limit: 50 }],
@@ -149,7 +156,7 @@ test('approval requests sit above the threads', async () => {
     ),
     root
   )
-  await settle()
+  await shows('No threads yet.')
   const body = document.querySelector('[data-threads-body]')!
   expect(body.firstElementChild?.getAttribute('aria-label')).toBe('Requests')
   expect(body.textContent).toContain('No threads yet.')
@@ -169,8 +176,7 @@ test('a read without the turn list says threads are unavailable instead of faili
     ),
     root
   )
-  await settle()
-  expect(document.body.textContent).toContain('Threads could not be read right now.')
+  await shows('Threads could not be read right now.')
 })
 
 test('a dispatched lead turn reads its progress from the main machine by dispatch and message', async () => {
@@ -203,8 +209,7 @@ test('a dispatched lead turn reads its progress from the main machine by dispatc
     ),
     root
   )
-  await settle()
-  await settle()
+  await until(() => reads.includes(0), 'the progress read')
   expect(reads).toContainEqual(['w', { dispatchId: 'd1', messageId: 'm1' }])
   expect(reads).toContain(0)
 })
@@ -230,9 +235,9 @@ test('without an approved main machine a dispatched turn says its progress is un
     ),
     root
   )
-  await settle()
-  expect(document.querySelector('[aria-label="Lead thread"]')!.textContent).toContain(
-    "Live progress isn't available for this turn."
+  await until(
+    () => lead()?.textContent?.includes("Live progress isn't available for this turn.") === true,
+    'the unavailable progress'
   )
 })
 
@@ -286,10 +291,10 @@ async function mountQuestion(answerLeadQuestion: (...args: unknown[]) => Promise
     ),
     root
   )
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (document.querySelector('[data-slot="questionnaire"] textarea')) break
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
+  await until(
+    () => document.querySelector('[data-slot="questionnaire"] textarea') !== null,
+    'the questionnaire'
+  )
   const form = document.querySelector('[data-slot="questionnaire"]')!
   const field = form.querySelector('textarea')!
   field.value = 'main'
@@ -307,7 +312,7 @@ test("the lead's question is answered on the main machine for the current turn",
     return {}
   })
   submit.click()
-  await settle()
+  await until(() => calls.length === 1, 'the sent answer')
   expect(calls).toEqual([
     [
       'w',
@@ -352,7 +357,7 @@ for (const [label, error, words] of [
       throw error
     })
     submit.click()
-    await settle()
+    await until(() => form.querySelector('[role="alert"]') !== null, 'the refusal')
     expect(form.querySelector('[role="alert"]')?.textContent).toBe(words)
   })
 }
@@ -365,8 +370,9 @@ test('the answer is sent once while it is sending', async () => {
   })
   submit.click()
   submit.click()
-  await settle()
+  await until(() => submit.disabled, 'the form closed while sending')
   submit.click()
+  await promisesSettled()
   expect(submit.disabled).toBe(true)
   expect(calls).toBe(1)
 })
@@ -406,7 +412,10 @@ test('Threads leads with the machine that runs Octy and records a new choice', a
     ),
     root
   )
-  await settle()
+  await until(
+    () => document.querySelector('[aria-label="Machine that runs Octy"]') !== null,
+    'the machine picker'
+  )
   const machine = document.querySelector('[aria-label="Machine"]')!
   expect(machine.querySelector('[aria-label="Machine that runs Octy"]')!.textContent).toContain(
     'Laptop · offline'
@@ -430,7 +439,7 @@ test('a workspace with no machine list shows no picker', async () => {
     ),
     root
   )
-  await settle()
+  await shows('No threads yet.')
   expect(document.querySelector('[aria-label="Machine"]')).toBeNull()
 })
 
@@ -490,8 +499,10 @@ test.each([
     ),
     root
   )
-  await settle()
-  await settle()
+  await until(
+    () => document.querySelector('[aria-label="Waiting for approval"]') !== null,
+    'the pending effect'
+  )
   const waiting = document.querySelector('[aria-label="Waiting for approval"]')!
   expect(waiting.textContent).toContain('Push the release tag')
   const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Approve"]')
@@ -501,7 +512,7 @@ test.each([
     return
   }
   approve!.click()
-  await settle()
+  await until(() => answered.length === 1, 'the approval')
   expect(answered).toEqual([
     [
       'w',
@@ -572,7 +583,7 @@ test.each([
       ),
       root
     )
-    await settle()
+    await shows('No threads yet.')
     const body = document.querySelector('[data-threads-body]')!
     const sections = [...body.querySelectorAll(':scope > section')].map((section) =>
       section.getAttribute('aria-label')
@@ -583,7 +594,7 @@ test.each([
     )
     if (saveLabel) {
       save!.click()
-      await settle()
+      await until(() => decided.length === 1, 'the saved memory')
       expect(decided).toEqual(['approved'])
     } else {
       expect(save).toBeNull()
@@ -609,7 +620,7 @@ test('without the Cortana add-on there is no memory review', async () => {
     ),
     root
   )
-  await settle()
+  await shows('No threads yet.')
   expect(document.querySelector('[aria-label="Memories to review"]')).toBeNull()
 })
 
@@ -637,11 +648,10 @@ test('a failed refresh keeps the last-known threads, says they may be stale, and
     ),
     root
   )
-  await settle()
-  expect(document.querySelector('[aria-label="Lead thread"]')?.textContent).toContain('completed')
+  await until(() => lead()?.textContent?.includes('completed') === true, 'the threads')
   fail = true
   window.dispatchEvent(new Event('online'))
-  await settle()
+  await shows('Reconnecting. These threads may be out of date.')
   expect(reads).toBe(2)
   // The list and its actions stay; the panel says it is reconnecting rather than erroring.
   expect(document.querySelector('[aria-label="Lead thread"]')?.textContent).toContain('completed')
@@ -651,9 +661,8 @@ test('a failed refresh keeps the last-known threads, says they may be stale, and
   fail = false
   const retry = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!
   retry.click()
-  await settle()
+  await until(() => !text().includes('Reconnecting.'), 'the recovered list')
   expect(reads).toBe(3)
-  expect(document.body.textContent).not.toContain('Reconnecting.')
 })
 
 test('a stale list never carries over to another conversation', async () => {
@@ -678,13 +687,11 @@ test('a stale list never carries over to another conversation', async () => {
     ),
     root
   )
-  await settle()
-  expect(document.querySelector('[aria-label="Lead thread"]')).not.toBeNull()
+  await until(() => lead() !== null, 'the first conversation threads')
   fail = true
   setChannel('c2')
-  await settle()
-  expect(document.querySelector('[aria-label="Lead thread"]')).toBeNull()
-  expect(document.body.textContent).toContain('Threads could not be read right now.')
+  await shows('Threads could not be read right now.')
+  expect(lead()).toBeNull()
 })
 
 const mountAtWidth = (narrow: boolean) => {
@@ -711,7 +718,10 @@ test('over a narrow conversation Threads takes focus and Escape closes it; docke
   const realMatchMedia = window.matchMedia
   try {
     const closedNarrow = mountAtWidth(true)
-    await settle()
+    await until(
+      () => document.activeElement === document.querySelector('aside[aria-label="Threads"]'),
+      'the focused panel'
+    )
     const panel = document.querySelector<HTMLElement>('aside[aria-label="Threads"]')!
     expect(document.activeElement).toBe(panel)
     panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -720,7 +730,7 @@ test('over a narrow conversation Threads takes focus and Escape closes it; docke
     document.body.innerHTML = ''
 
     const closedWide = mountAtWidth(false)
-    await settle()
+    await shows('No threads yet.')
     const docked = document.querySelector<HTMLElement>('aside[aria-label="Threads"]')!
     expect(document.activeElement).not.toBe(docked)
     docked.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -771,16 +781,13 @@ test('a hidden view does not poll its threads, and reads them at once when shown
       ),
       root
     )
-    await settle()
-    expect(reads).toBe(1)
+    await until(() => reads === 1 && running().length === 1, 'the first read and its poll')
     expect(running()).toEqual([15_000])
     setActive(false)
-    await settle()
+    await until(() => running().length === 0, 'the poll stopped')
     expect(reads).toBe(1)
-    expect(running()).toEqual([])
     setActive(true)
-    await settle()
-    expect(reads).toBe(2)
+    await until(() => reads === 2 && running().length === 1, 'the read on showing')
     expect(running()).toEqual([15_000])
   } finally {
     globalThis.setInterval = realSetInterval

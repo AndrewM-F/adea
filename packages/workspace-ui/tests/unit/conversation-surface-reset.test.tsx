@@ -31,9 +31,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { promisesSettled, until } = await import('./until')
 
 const noop = () => undefined
 const settled = async () => undefined
@@ -87,18 +85,19 @@ test('a refetched copy of the open channel does not reset the transcript; a swit
     ),
     document.body
   )
-  await settle()
-  expect(document.querySelector('[data-conventional-transcript]')).not.toBeNull()
+  await until(() => observersCreated > 0, 'the transcript to start following its scroller')
+  await promisesSettled()
+  const transcript = document.querySelector('[data-conventional-transcript]')
+  expect(transcript).not.toBeNull()
   const afterMount = observersCreated
 
   // The channel list refetches after every message and hands over a new copy of the open channel.
   setOpen(channel('c1', 2))
-  await settle()
   setOpen(channel('c1', 3))
-  await settle()
+  await promisesSettled()
   expect(observersCreated).toBe(afterMount)
+  expect(transcript?.isConnected).toBe(true)
 
   setOpen(channel('c2', 1))
-  await settle()
-  expect(observersCreated).toBeGreaterThan(afterMount)
+  await until(() => observersCreated > afterMount, 'the reset for the other channel')
 })

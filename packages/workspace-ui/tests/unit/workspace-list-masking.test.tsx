@@ -26,7 +26,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { until } = await import('./until')
 const noop = async () => undefined
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find(
@@ -151,7 +151,7 @@ function mountBoard(
 
 test('an empty workspace Agents list offers New Agent and opens the create form from it', async () => {
   const { root } = mountRoster([], [])
-  await settle()
+  await until(() => root.textContent!.includes('No Agents yet'), 'the empty Agents list')
 
   const empty = root.querySelector('[role="region"][aria-labelledby="workspace-empty-title"]')
   expect(empty?.textContent).toContain('No Agents yet')
@@ -163,7 +163,7 @@ test('an empty workspace Agents list offers New Agent and opens the create form 
   expect(document.querySelector('#agent-create-form')).toBeNull()
 
   create!.click()
-  await settle()
+  await until(() => document.querySelector('#agent-create-form') !== null, 'the create form')
   const form = document.querySelector('#agent-create-form')
   expect(form).not.toBeNull()
   expect(form?.querySelector('[name="name"]')).not.toBeNull()
@@ -177,7 +177,10 @@ test('an Agent in a Project the reader cannot see names it Unavailable Project, 
     ],
     [visibleProject]
   )
-  await settle()
+  await until(
+    () => root.querySelectorAll('.conventional-agent-grid > [role="article"]').length === 2,
+    'the Agent cards'
+  )
 
   const cards = [...root.querySelectorAll('.conventional-agent-grid > [role="article"]')]
   expect(cards).toHaveLength(2)
@@ -193,14 +196,14 @@ test('an Agent in a Project the reader cannot see names it Unavailable Project, 
 
 test('an empty workspace task board keeps New task and opens creation from it', async () => {
   const { root, selections } = mountBoard([], [], [])
-  await settle()
+  await until(() => root.textContent!.includes('New tasks start here'), 'the empty board')
 
   expect(root.textContent).toContain('New tasks start here')
   const create = button('New task')
   expect(create).toBeDefined()
   expect(create?.hasAttribute('disabled')).toBe(false)
   create!.click()
-  await settle()
+  await until(() => selections.length === 1, 'the create request')
   // Creation clears any selection and asks for the create panel.
   expect(selections).toEqual([null])
 })
@@ -224,7 +227,10 @@ test('a task assigned to an Agent or Project the reader cannot see masks both, n
     [agent()],
     [visibleProject]
   )
-  await settle()
+  await until(
+    () => root.querySelectorAll('.conventional-kanban-card__footer').length === 2,
+    'the task cards'
+  )
 
   const cardFor = (title: string) =>
     [...root.querySelectorAll('.conventional-kanban-card__footer')].find((footer) =>

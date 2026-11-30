@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+
+// Bun's module mocks last for the whole `bun test` process, so a later file in the lane sees this
+// toast module. Keep every real export and method, record only what notify calls, and put the
+// real module back once this file is done. The exports are copied before the mock goes in,
+// because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 
 const calls: { kind: string; title?: string; options?: Record<string, unknown>; id?: number }[] = []
 let nextId = 0
@@ -10,8 +17,10 @@ const record =
     return id
   }
 
-mock.module('@adea-ai/ui/components/ui/toast', () => ({
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
   toast: {
+    ...realToastModule.toast,
     error: record('error'),
     warning: record('warning'),
     success: record('success'),
@@ -22,6 +31,9 @@ mock.module('@adea-ai/ui/components/ui/toast', () => ({
     },
   },
 }))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
 
 const { NOTIFY_ERROR_DURATION_MS, dismissNotice, notifyError, notifyInfo } =
   await import('../src/lib/notify')

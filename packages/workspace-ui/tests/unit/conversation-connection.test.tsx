@@ -1,9 +1,9 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { createSignal } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const { render } = await import('@solidjs/web')
 const { conversationConnection, ConversationConnectionNotice } =
   await import('../../src/conversation-connection')
@@ -11,14 +11,33 @@ const { conversationConnection, ConversationConnectionNotice } =
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
+  dispose = undefined
   document.body.innerHTML = ''
+  jest.useRealTimers()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
 const notice = () => document.querySelector<HTMLElement>('[data-conversation-connection]')
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function mount(graceMs?: number) {
+  const [state, setState] = createSignal<'reconnecting' | 'refresh-failed' | undefined>()
+  const retries = { count: 0 }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <ConversationConnectionNotice
+        state={state()}
+        graceMs={graceMs}
+        onRetry={() => (retries.count += 1)}
+      />
+    ),
+    root
+  )
+  return { setState, retries }
+}
 
 test('the notice speaks only over history already shown, a dropped stream first', () => {
   const shown = { refreshFailed: false, historyShown: true } as const
@@ -38,40 +57,52 @@ test('the notice speaks only over history already shown, a dropped stream first'
   ).toBeUndefined()
 })
 
-test('a short drop never shows; a lasting one shows politely with Retry, and recovery clears it', async () => {
-  const [state, setState] = createSignal<'reconnecting' | 'refresh-failed' | undefined>()
-  let retries = 0
-  const root = document.createElement('div')
-  document.body.append(root)
-  dispose = render(
-    () => (
-      <ConversationConnectionNotice state={state()} graceMs={20} onRetry={() => (retries += 1)} />
-    ),
-    root
-  )
+test('a short drop never shows; a lasting one shows politely with Retry, and recovery clears it', () => {
+  jest.useFakeTimers()
+  const { setState, retries } = mount(20)
 
   setState('reconnecting')
-  await wait(5)
+  flush()
+  jest.advanceTimersByTime(5)
+  flush()
   setState(undefined)
-  await wait(30)
+  flush()
+  jest.advanceTimersByTime(30)
+  flush()
   expect(notice()).toBeNull()
 
   setState('reconnecting')
-  await wait(5)
+  flush()
+  jest.advanceTimersByTime(19)
+  flush()
   expect(notice()).toBeNull()
-  await wait(30)
+  jest.advanceTimersByTime(1)
+  flush()
   expect(notice()?.getAttribute('role')).toBe('status')
   expect(notice()?.textContent).toContain('Reconnecting…')
 
   // Moving from one problem to the other keeps the notice up without a second wait.
   setState('refresh-failed')
-  await wait(0)
+  flush()
   expect(notice()?.dataset.conversationConnection).toBe('refresh-failed')
   expect(notice()?.textContent).toContain('Showing earlier history.')
   notice()!.querySelector('button')!.click()
-  expect(retries).toBe(1)
+  expect(retries.count).toBe(1)
 
   setState(undefined)
-  await wait(0)
+  flush()
   expect(notice()).toBeNull()
+})
+
+test('without a grace period given, a drop waits three seconds before the notice shows', () => {
+  jest.useFakeTimers()
+  const { setState } = mount()
+  setState('refresh-failed')
+  flush()
+  jest.advanceTimersByTime(2_999)
+  flush()
+  expect(notice()).toBeNull()
+  jest.advanceTimersByTime(1)
+  flush()
+  expect(notice()?.dataset.conversationConnection).toBe('refresh-failed')
 })

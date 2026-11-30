@@ -2,7 +2,13 @@
 // unit suite runs every file in one process: a file that replaced `notify` with stubs left the
 // next file's `createNoticeToast` a no-op, and two toast mocks each kept their own list. So every
 // file mocks the toast module the same way, into one shared list, and `notify` stays real.
+// Because the mock outlives the file that loads it, it keeps every real export and method
+// (`promise`, `clear`, `toaster`, ...) and replaces only what it records. The mock stays in place
+// for the rest of the run on purpose, since every file that records toasts shares it.
 import { mock } from 'bun:test'
+
+// Copied before the mock goes in, because mocking patches the live module namespace in place.
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 
 export type RecordedToast = { tone: string; title: string }
 
@@ -17,7 +23,9 @@ const record = (tone: string) => (title: string) => {
 }
 
 mock.module('@adea-ai/ui/components/ui/toast', () => ({
+  ...realToastModule,
   toast: {
+    ...realToastModule.toast,
     error: record('error'),
     warning: record('warning'),
     info: record('info'),

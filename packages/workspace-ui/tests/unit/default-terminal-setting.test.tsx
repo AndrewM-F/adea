@@ -21,13 +21,9 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5_000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`the row never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-}
+const { until } = await import('./until')
+/** Waits for what the row shows after its async read. */
+const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000)
 
 function mount(service: DefaultTerminalService) {
   const container = document.createElement('div')

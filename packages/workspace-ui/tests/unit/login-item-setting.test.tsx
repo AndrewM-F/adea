@@ -21,13 +21,9 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5_000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`the row never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-}
+const { until } = await import('./until')
+/** Waits for what the row shows after its async read. */
+const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000)
 
 function mount(service: LoginItemService) {
   const container = document.createElement('div')
@@ -39,11 +35,13 @@ function mount(service: LoginItemService) {
 
 describe('Open at login', () => {
   test('shows nothing where the shell cannot register a login item', async () => {
+    let answered: Promise<LoginItemStatus> | undefined
     const { container } = mount({
-      status: async () => ({ supported: false, enabled: false }),
+      status: () => (answered = Promise.resolve({ supported: false, enabled: false })),
       setEnabled: async () => ({ supported: false, enabled: false }),
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The row reads the answer in a handler attached before this await, so it has drawn by now.
+    await answered
     expect(container.textContent).not.toContain('Open at login')
   })
 

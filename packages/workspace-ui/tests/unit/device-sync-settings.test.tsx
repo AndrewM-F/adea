@@ -19,6 +19,7 @@ import {
 GlobalRegistrator.register()
 
 const { recordedTitles } = await import('./toast-recorder')
+const { promisesSettled } = await import('./until')
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
@@ -37,13 +38,9 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5_000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`the panel never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-}
+const { until } = await import('./until')
+/** Waits for what the panel shows after its async read. */
+const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000)
 
 const GB = 1_000_000_000
 
@@ -553,7 +550,8 @@ test('the status poll waits while the window is hidden and reads again on return
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
   try {
     for (const poll of intervals) poll()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    // The intervals are held here, so a read the polls started would be promise-only work.
+    await promisesSettled()
     expect(calls).toEqual(['status'])
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     document.dispatchEvent(new Event('visibilitychange'))

@@ -62,10 +62,16 @@ test('the hook shows the state, and a workspace that seals nothing shows none', 
 
 test('a read that fails shows nothing', async () => {
   await createRoot(async (dispose) => {
+    const called = Promise.withResolvers<void>()
+    let readCalls = 0
     const state = useRelayAccess(() => async () => {
+      readCalls++
+      called.resolve()
       throw new Error('relay unreachable')
     })
+    await called.promise
     await settle()
+    expect(readCalls).toBe(1)
     expect(state()).toBeUndefined()
     dispose()
   })
