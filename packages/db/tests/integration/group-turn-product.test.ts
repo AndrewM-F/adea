@@ -30,6 +30,7 @@ import {
 } from '../../src/lead-turn-runtime'
 import * as schema from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { waitsOnLock } from '../fixtures/database-waits'
 import { sealedAnswer } from '../fixtures/sealed-answer'
 import { sealedBody } from '../fixtures/sealed-body'
 
@@ -607,18 +608,13 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       }
     )
     await locked.promise
-    let revoked = false
     const revoke = revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
       grantId: 'gra_owner',
       kind: 'audience',
       revokedAt: new Date().toISOString(),
-    }).then((result) => {
-      revoked = true
-      return result
     })
     try {
-      await Bun.sleep(100)
-      expect(revoked).toBe(false)
+      expect(await waitsOnLock(connection.db, revoke, 'the revocation behind the read')).toBe(true)
     } finally {
       release.resolve()
     }

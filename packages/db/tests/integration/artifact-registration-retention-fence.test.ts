@@ -47,6 +47,8 @@ import {
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { untilDatabaseClockPasses, waitsOnLock } from '../fixtures/database-waits'
+
 /**
  * Retention fence on artifact-reference registration (M18.02 #1221, closing the
  * gap #1243 documented). Registration, replay, and regrant refuse an artifact
@@ -90,21 +92,11 @@ async function purgeDispatchMarks(owner: DatabaseConnection, workspaceId: string
   })
 }
 
+/** Later than any receipt this file observes after its grant (at most 6 ms). */
+const RECEIPT_OFFSET_MS = 10
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-/** `blocked` when the promise has not settled within `ms`, so a lock wait is observable. */
-async function stillPending(promise: Promise<unknown>, ms = 400): Promise<boolean> {
-  return (
-    (await Promise.race([
-      promise.then(
-        () => 'settled' as const,
-        () => 'settled' as const
-      ),
-      sleep(ms).then(() => 'blocked' as const),
-    ])) === 'blocked'
-  )
 }
 
 async function grantRefusal(operation: () => Promise<unknown>): Promise<string> {
@@ -297,7 +289,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
       workspaceId: options.workspaceId ?? f.workspace.id,
     })
     // Receipts are observed a few milliseconds after the grant, never ahead of the database clock.
-    await sleep(25)
+    await untilDatabaseClockPasses(connection.db, granted.grantedAt, 'the grant', RECEIPT_OFFSET_MS)
     return granted
   }
 
@@ -498,7 +490,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
   test('expiry does not lift the fence; only revocation does', async () => {
     const f = await fixture('expiry')
     const authority = await authorize(f, f.artifact.id, { ttlMs: 150 })
-    await sleep(250)
+    await untilDatabaseClockPasses(connection.db, authority.expiresAt, 'the expiry')
     // Expired and unrevoked: the executor can no longer record receipts, so a deletion that
     // committed under this generation could have left no evidence. The fence stays closed.
     const input = registrationFor(f)
@@ -835,7 +827,9 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
 
     const input = registrationFor(f)
     const registration = grantRefusal(() => register(f, input))
-    expect(await stillPending(registration)).toBe(true)
+    expect(await waitsOnLock(connection.db, registration, 'the registration behind the gate')).toBe(
+      true
+    )
 
     releaseGate()
     expect((await gate).outcome).toBe('verified_complete')
@@ -862,7 +856,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
     })
     const registration = register(f, input)
     await waitUntilBlockedOnLock('artifact_reference_grants')
-    expect(await stillPending(registration, 100)).toBe(true)
+    expect(await waitsOnLock(connection.db, registration, 'the registration')).toBe(true)
 
     // The registration holds the artifact row and has already read the fence as clear. Authority and
     // receipts take only the subject lock, so they land while it waits.
@@ -873,7 +867,8 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
       gateDecision = decision.outcome
       return decision
     })
-    expect(await stillPending(gate)).toBe(true)
+    // The registration is parked too, so two backends wait.
+    expect(await waitsOnLock(connection.db, gate, 'the gate behind the registration', 2)).toBe(true)
     expect(gateDecision).toBeUndefined()
 
     holder.release('rollback')
@@ -896,7 +891,9 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
     })
     const input = registrationFor(f)
     const registration = grantRefusal(() => register(f, input))
-    expect(await stillPending(registration, 150)).toBe(true)
+    expect(
+      await waitsOnLock(connection.db, registration, 'the registration behind the writer')
+    ).toBe(true)
 
     // Authority needs only the subject lock, so it commits while the registration waits.
     await authorize(f)
@@ -919,7 +916,9 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
     })
     const input = registrationFor(f)
     const registration = grantRefusal(() => register(f, input))
-    expect(await stillPending(registration, 150)).toBe(true)
+    expect(
+      await waitsOnLock(connection.db, registration, 'the registration behind the writer')
+    ).toBe(true)
     // The revocation takes the subject lock only and commits first.
     await revokeAuthority(f, authority)
     writer.release('commit')
@@ -1174,7 +1173,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)('Artifact registration retentio
         .for('update')
     })
     const gate = evaluateStoredRetentionDeletion(connection.db, gateInput(f))
-    expect(await stillPending(gate)).toBe(true)
+    expect(await waitsOnLock(connection.db, gate, 'the gate behind the writer')).toBe(true)
     // The subject lock is not taken until the artifact row is owned, so other retention acts proceed.
     await placeRetentionHold(connection.db, {
       actor: f.owner,

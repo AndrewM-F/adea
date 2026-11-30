@@ -28,6 +28,7 @@ import {
   workspaceMemberships,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { untilDatabaseClockPasses } from '../fixtures/database-waits'
 import { sealedAnswer } from '../fixtures/sealed-answer'
 import { sealedBody } from '../fixtures/sealed-body'
 import { crockford, leadTurnRuntimePin } from './lead-turn-runtime-pin'
@@ -616,7 +617,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
     // A later resolution, as a retried command from a new process would make, derives the same
     // instant even after the admission has moved on. It must never be the request time.
     await prepareLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal, pin)
-    await new Promise((resolveTimer) => setTimeout(resolveTimer, 15))
+    await untilDatabaseClockPasses(connection.db, stored, 'the admission', 15)
     for (const purpose of ['effect', 'read', 'cancel'] as const) {
       const again = (await resolve(purpose)).admittedAt
       expect(again).toBe(stored)
