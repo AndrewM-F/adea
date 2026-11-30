@@ -177,11 +177,18 @@ describe('CircleCI desktop release', () => {
     )
   })
 
-  test('Linux desktop writers use native hosted Ubuntu without persistent-runner setup', () => {
+  test('Linux x64 writers use the dedicated runner and exact tag checkout', () => {
     for (const name of ['desktop-daily-linux', 'desktop-daily-linux-catch-up', 'desktop-stable']) {
       const job = config.jobs[name]!
-      expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
-      expect(job.resource_class).toBe(name === 'desktop-stable' ? 'medium' : 'large')
+      if (name === 'desktop-stable') {
+        expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
+        expect(job.resource_class).toBe('medium')
+      } else {
+        expect(job.machine).toBe(true)
+        expect(job.resource_class).toBe('adea-ai/linux')
+        expect(job.steps).toContainEqual({ 'release-tools': { 'cloud-cache': false } })
+        expect(JSON.stringify(job.steps)).not.toContain('"save_cache"')
+      }
       const steps = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
       )

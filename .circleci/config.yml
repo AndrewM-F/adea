@@ -136,11 +136,18 @@ commands:
             touch "$d/held/.keep-$CIRCLE_JOB" "$d/evidence/.keep-$CIRCLE_JOB"
   release-tools:
     description: The toolchain .mise.toml pins, plus the aws CLI for the feed's R2 uploads
+    parameters:
+      cloud-cache:
+        type: boolean
+        default: true
     steps:
       # mise, its tools and the macOS cmake come back from the cache when .mise.toml is unchanged.
-      - restore_cache:
-          keys:
-            - release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
+      - when:
+          condition: << parameters.cloud-cache >>
+          steps:
+            - restore_cache:
+                keys:
+                  - release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
       - run:
           name: Install mise, the pinned tools and the aws CLI
           environment:
@@ -193,17 +200,23 @@ commands:
               echo "export PATH=\"$cmake_bin:\$PATH\"" >> "$BASH_ENV"
               "$cmake_bin/cmake" --version
             fi
-      - save_cache:
-          key: release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
-          paths:
-            - ~/.local/bin/mise
-            - ~/.local/share/mise
-            - ~/.local/cmake
+      - when:
+          condition: << parameters.cloud-cache >>
+          steps:
+            - save_cache:
+                key: release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
+                paths:
+                  - ~/.local/bin/mise
+                  - ~/.local/share/mise
+                  - ~/.local/cmake
       # desktop-release.sh runs `bun install --frozen-lockfile`; the download cache makes it local.
-      - restore_cache:
-          keys:
-            - release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
-            - release-bun-v1-{{ arch }}-
+      - when:
+          condition: << parameters.cloud-cache >>
+          steps:
+            - restore_cache:
+                keys:
+                  - release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
+                  - release-bun-v1-{{ arch }}-
       - run:
           name: Ensure macOS payload inspection has zstd
           command: |
@@ -477,14 +490,14 @@ jobs:
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout-release-tag
       - linux-desktop-packages:
           extra: build-essential pkg-config zstd
-      - release-tools
+      - release-tools:
+          cloud-cache: false
       - daily-hold-dirs
       - run:
           name: Build and publish the linux-x64 daily (app and CLI)
@@ -499,10 +512,14 @@ jobs:
       - persist_to_workspace:
           root: /tmp/adea-desktop-daily/<< pipeline.id >>
           paths: [held, evidence]
-      - save_cache:
-          key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
-          paths:
-            - ~/.bun/install/cache
+      - run:
+          name: Clean the x64 daily's local copy of the persisted evidence
+          when: always
+          command: |
+            id='<< pipeline.id >>'
+            if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+              rm -rf -- "/tmp/adea-desktop-daily/$id"
+            fi
 
   desktop-windows-exe-candidate:
     machine:
@@ -640,14 +657,14 @@ jobs:
   # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
   # missing linux-x64 app and CLI for the release before it, from that release's own commit.
   desktop-daily-linux-catch-up:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout-release-tag
       - linux-desktop-packages:
           extra: build-essential pkg-config zstd
-      - release-tools
+      - release-tools:
+          cloud-cache: false
       - run:
           name: Publish linux-x64 for the previous release when its own run never did
           no_output_timeout: 60m
