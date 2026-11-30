@@ -128,7 +128,7 @@ export function HostedAgentSim(props: {
   // `requestGrant`, `frameUrl`, `onNavigate` and `onCharacterSave` are bound when the launch is
   // created and are not tracked: change the configuration to launch again. A configuration that
   // arrives later starts the launch then.
-  createEffect(
+  const launchConfiguration = createMemo(
     () => ({
       frameOrigin: props.frameOrigin,
       allowLoopbackHttp: props.allowLoopbackHttp,
@@ -136,37 +136,45 @@ export function HostedAgentSim(props: {
       surface: props.surface,
       platform: props.platform,
     }),
-    (config) => {
-      const { requestGrant, onNavigate, onCharacterSave } = props
-      const instance = createHostedSimController({
-        ...config,
-        theme: untrack(() => props.theme),
-        // Read when the launch is posted, not tracked: a saved character must not relaunch the
-        // frame that is waiting for its acknowledgement.
-        character: () => props.character,
-        requestGrant: (request, signal) => requestGrant(request, signal),
-        onNavigate: onNavigate && ((request) => onNavigate(request)),
-        onCharacterSave: onCharacterSave && ((value, request) => onCharacterSave(value, request)),
-        isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
-        frameWindow: () => frameElement?.contentWindow ?? null,
-        onChange: (next) => {
-          if (controller === instance) setSnapshot(next)
-        },
-        onSceneMessage: (message) => {
-          if (controller === instance) sceneFeed?.receive(message)
-        },
-      })
-      controller = instance
-      frameUrl = props.frameUrl
-      instance.start()
-      return () => {
-        controller?.dispose()
-        controller = undefined
-        frameUrl = undefined
-        setSnapshot(null)
-      }
+    {
+      equals: (previous, next) =>
+        previous?.frameOrigin === next.frameOrigin &&
+        previous?.allowLoopbackHttp === next.allowLoopbackHttp &&
+        previous?.workspaceId === next.workspaceId &&
+        previous?.surface === next.surface &&
+        previous?.platform === next.platform,
     }
   )
+  createEffect(launchConfiguration, (config) => {
+    const { requestGrant, onNavigate, onCharacterSave } = props
+    const instance = createHostedSimController({
+      ...config,
+      theme: untrack(() => props.theme),
+      // Read when the launch is posted, not tracked: a saved character must not relaunch the
+      // frame that is waiting for its acknowledgement.
+      character: () => props.character,
+      requestGrant: (request, signal) => requestGrant(request, signal),
+      onNavigate: onNavigate && ((request) => onNavigate(request)),
+      onCharacterSave: onCharacterSave && ((value, request) => onCharacterSave(value, request)),
+      isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+      frameWindow: () => frameElement?.contentWindow ?? null,
+      onChange: (next) => {
+        if (controller === instance) setSnapshot(next)
+      },
+      onSceneMessage: (message) => {
+        if (controller === instance) sceneFeed?.receive(message)
+      },
+    })
+    controller = instance
+    frameUrl = props.frameUrl
+    instance.start()
+    return () => {
+      controller?.dispose()
+      controller = undefined
+      frameUrl = undefined
+      setSnapshot(null)
+    }
+  })
 
   // One scene feed per running frame: a new attempt, a navigation or a workspace change starts
   // again from a full snapshot, so the engine never applies a diff against another frame's state.

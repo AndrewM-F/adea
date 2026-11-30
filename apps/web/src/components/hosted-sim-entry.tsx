@@ -1,5 +1,5 @@
 import { createAsyncResource } from '../lib/async-resource'
-import { createMemo, createSignal, Show, onCleanup, onSettled } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, onCleanup, onSettled } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useWorkspaceState } from '@adea-ai/state'
 import {
@@ -88,11 +88,29 @@ export function HostedSimEntry(props: {
     return next
   })
   const shownScene = whileShown(() => props.scene ?? 'home')
-  // One launch per scene and per character it was shown with.
-  const launch = createMemo(() => ({ scene: shownScene(), character: shownCharacter() }), {
-    equals: (previous, next) =>
-      previous?.scene === next.scene && previous?.character === next.character,
+  const [designerReturn, setDesignerReturn] = createSignal(0)
+  let closedForDesigner = false
+  createEffect(viewActive, (active) => {
+    if (active || !closedForDesigner) return
+    closedForDesigner = false
+    // The controller disposed the frame before opening the designer. Keep the key
+    // stable while HQ is hidden and start a fresh attempt when HQ shows again.
+    setDesignerReturn((attempt) => attempt + 1)
   })
+  const shownDesignerReturn = whileShown(designerReturn)
+  const launch = createMemo(
+    () => ({
+      scene: shownScene(),
+      character: shownCharacter(),
+      designerReturn: shownDesignerReturn(),
+    }),
+    {
+      equals: (previous, next) =>
+        previous?.scene === next.scene &&
+        previous?.character === next.character &&
+        previous?.designerReturn === next.designerReturn,
+    }
+  )
   const [isOnline, setIsOnline] = createSignal(
     typeof navigator === 'undefined' || navigator.onLine !== false
   )
@@ -250,7 +268,10 @@ export function HostedSimEntry(props: {
                     theme={simTheme()}
                     {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
                     requestGrant={(request, signal) => client().requestSimLaunch(request, signal)}
-                    onNavigate={({ target }) => navigateSimDesigner(window, target)}
+                    onNavigate={({ target }) => {
+                      closedForDesigner = true
+                      navigateSimDesigner(window, target)
+                    }}
                     onCharacterSave={(character, request) =>
                       commitSimCharacter(window, character, request, {
                         workspaceId: workspaceId() ?? '',
