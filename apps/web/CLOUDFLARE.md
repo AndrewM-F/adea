@@ -19,10 +19,19 @@ manifests, and runs `vite build`. The build emits the Worker entry at
 Deploys run through the Cloudflare **cf CLI**: `cloudflare.config.ts` is the
 deploy source of truth (name, bindings, Hyperdrive, asset behavior) and
 `wrangler.config.ts` supplies the tooling-side asset directory;
-`cf-wrangler build` refreshes the Build Output under `.cloudflare/output/v0`
+`cf-wrangler build` refreshes the Build Output under `.cloudflare/output/v1`
 and `cf deploy --prebuilt` uploads it. `cf previews deploy` publishes a
 preview version from the output built with `CLOUDFLARE_PREVIEW_BUILD=true`
 and `cf-wrangler build --mode preview`.
+
+**Keep `cf` and `wrangler` in step.** `cf-wrangler` ships inside `wrangler`,
+and `cf deploy --prebuilt` reads only the Build Output version its own release
+understands. `cf` 1.0.0-rc.x reads only `v1`; `wrangler` up to 4.162.0 writes
+`v0`, which `cf` rc.x refuses with "This Build Output uses the older v0
+format". Both are pinned exactly in `package.json` (`cf` 1.0.0-rc.2, `wrangler`
+4.164.0, which share miniflare 5.20261117.0-beta). Bump them together, and
+check the pair with `cf-wrangler build && cf deploy --prebuilt --dry-run`,
+which runs the checks without uploading.
 
 **Preview isolation.** `cf-wrangler build --mode preview` does not swap
 bindings: whatever `cloudflare.config.ts` returns is what the Preview Worker is
