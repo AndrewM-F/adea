@@ -11,10 +11,10 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { Conversation } = await import('../src/source-control-app/components/conversation')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const NOW = '2026-11-13T00:00:00.000Z'
 
 const timeline = () => [
@@ -60,21 +60,19 @@ test('a re-read timeline keeps a reply being typed', async () => {
     ),
     host
   )
-  await flush()
-  const reply = host.querySelector<HTMLInputElement>(
-    'input[aria-label="Reply to the thread on src/a.ts"]'
-  )
-  expect(reply).not.toBeNull()
+  const replyField = () =>
+    host.querySelector<HTMLInputElement>('input[aria-label="Reply to the thread on src/a.ts"]')
+  await until(() => replyField() !== null, 'the thread reply field')
+  const reply = replyField()
   reply!.value = 'Because'
   reply!.dispatchEvent(new Event('input', { bubbles: true }))
   const commitLine = host.querySelector('.dev-scm-commit-line')
 
   setItems(timeline())
-  await flush()
+  // A rebuilt card would replace the field in the same update or in work it queued.
+  await promisesSettled()
 
-  const after = host.querySelector<HTMLInputElement>(
-    'input[aria-label="Reply to the thread on src/a.ts"]'
-  )
+  const after = replyField()
   expect(after).toBe(reply)
   expect(after!.value).toBe('Because')
   expect(host.querySelector('.dev-scm-commit-line')).toBe(commitLine)

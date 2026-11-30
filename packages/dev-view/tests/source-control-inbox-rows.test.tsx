@@ -11,10 +11,10 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const NOW = '2026-11-13T00:00:00.000Z'
 
 function pr(number: number) {
@@ -79,12 +79,12 @@ test('a sync of another repository keeps the inbox rows', async () => {
     ),
     host
   )
-  await flush()
+  await until(() => host.querySelectorAll('[data-pr]').length === 2, 'both inbox rows')
   const before = [...host.querySelectorAll('[data-pr]')]
-  expect(before).toHaveLength(2)
 
   setPulls(new Map([...pulls(), ['repo-2', { items: [] }]]))
-  await flush()
+  // Rows drawn again would be replaced in the same update or in work it queued.
+  await promisesSettled()
 
   const after = [...host.querySelectorAll('[data-pr]')]
   expect(after).toHaveLength(2)

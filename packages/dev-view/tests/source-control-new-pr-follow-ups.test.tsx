@@ -10,10 +10,18 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { NewPullRequestDialog } = await import('../src/source-control-app/components/dialogs')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+const byLabel = (text: string) =>
+  [
+    ...document.querySelectorAll<HTMLInputElement>('input[role="switch"], input[type="checkbox"]'),
+  ].find((input) => input.closest('[data-slot], div, label')?.textContent?.includes(text))
+const createButton = () =>
+  [...document.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Create pull request')
+  )
 
 test('a failed head read is reported as the merge-when-ready step', async () => {
   const notices: Array<[string, string | undefined]> = []
@@ -50,22 +58,20 @@ test('a failed head read is reported as the merge-when-ready step', async () => 
     ),
     document.body
   )
-  for (let index = 0; index < 5; index += 1) await flush()
-
-  const switches = [
-    ...document.querySelectorAll<HTMLInputElement>('input[role="switch"], input[type="checkbox"]'),
-  ]
-  const byLabel = (text: string) =>
-    switches.find((input) => input.closest('[data-slot], div, label')?.textContent?.includes(text))
+  await until(
+    () => byLabel('Merge when ready') !== undefined && createButton()?.disabled === false,
+    'the dialog ready to create'
+  )
+  // The dialog opens as a draft, which holds Merge when ready off.
+  expect(byLabel('Open as draft')!.checked).toBe(true)
   byLabel('Open as draft')!.click()
-  await flush()
+  await until(() => !byLabel('Merge when ready')!.disabled, 'Merge when ready offered')
   byLabel('Merge when ready')!.click()
-  await flush()
-  const createButton = [...document.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('Create pull request')
-  )!
-  createButton.click()
-  for (let index = 0; index < 5; index += 1) await flush()
+  await until(() => byLabel('Merge when ready')!.checked, 'Merge when ready switched on')
+  createButton()!.click()
+  await until(() => notices.length > 0, 'the follow-up notice')
+  // A second notice would come from the same chain of promises.
+  await promisesSettled()
 
   expect(created).toEqual(['gh:acme/widgets#7'])
   expect(notices).toHaveLength(1)

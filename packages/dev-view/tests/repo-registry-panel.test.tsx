@@ -10,21 +10,37 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-// Outcomes are toasts; record their titles instead of mounting a toaster.
+// Outcomes are toasts; record their titles instead of mounting a toaster. Bun's module mocks last
+// for the whole `bun test` process, so the mock keeps every real export and method a later file in
+// the lane may call, and the real module goes back once this file is done. The exports are copied
+// before the mock goes in, because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 const toasts: string[] = []
 let toastId = 0
 const shown = (title: string) => {
   toasts.push(title)
   return ++toastId
 }
-mock.module('@adea-ai/ui/components/ui/toast', () => ({
-  toast: { error: shown, warning: shown, info: shown, success: shown, dismiss: () => undefined },
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
 }))
 
 const { render } = await import('@solidjs/web')
 const { RepoRegistryPanel } = await import('../src/sidebar/repo-registry-panel')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -33,8 +49,6 @@ const SCOPE: Scope = {
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
 async function execute(command: DevCommand): Promise<DevReply> {
   const items =
@@ -67,13 +81,11 @@ describe('Repository registry panel', () => {
       container
     )
     ;(container.querySelector('button') as HTMLElement).click()
-    for (let tick = 0; tick < 5; tick += 1) await settle()
-    const unarchive = [...container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Unarchive'
-    )
-    expect(unarchive).toBeDefined()
-    unarchive?.click()
-    await settle()
+    const findUnarchive = () =>
+      [...container.querySelectorAll('button')].find((button) => button.textContent === 'Unarchive')
+    await until(() => findUnarchive() !== undefined, 'the archived project')
+    findUnarchive()!.click()
+    await until(() => container.querySelector('[role="alert"]') !== null, 'the confirmation')
     const confirm = container.querySelector('[role="alert"]')
     expect(confirm?.textContent).toContain('Unarchive this project?')
     expect(confirm?.textContent).not.toContain('Archive this project?')
@@ -83,6 +95,7 @@ describe('Repository registry panel', () => {
   test('a stale repository refusal reloads, so the retry binds the new version', async () => {
     const repoId = '00000000-0000-4000-8000-000000000030'
     let version = 1
+    let lists = 0
     const refreshes: number[] = []
     const executeMovingRepo = async (command: DevCommand): Promise<DevReply> => {
       const base = {
@@ -110,6 +123,7 @@ describe('Repository registry panel', () => {
           } as DevReply
         return { ...base, ok: true, value: repo } as DevReply
       }
+      if (command.operation === 'dev.repo.list') lists += 1
       const items = command.operation === 'dev.repo.list' ? [repo] : []
       return { ...base, ok: true, value: { items } } as DevReply
     }
@@ -122,18 +136,21 @@ describe('Repository registry panel', () => {
       container
     )
     ;(container.querySelector('button') as HTMLElement).click()
-    for (let tick = 0; tick < 5; tick += 1) await settle()
+    const refresh = () =>
+      [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh')
+    await until(() => refresh() !== undefined, 'the repository row')
     // Someone else moved the repository on after the panel read it.
     version = 2
-    const clickRefresh = () =>
-      [...container.querySelectorAll('button')]
-        .find((button) => button.textContent === 'Refresh')
-        ?.click()
-    clickRefresh()
-    for (let tick = 0; tick < 5; tick += 1) await settle()
-    expect(toasts.join('\n')).toContain('the repository moved on')
-    clickRefresh()
-    for (let tick = 0; tick < 5; tick += 1) await settle()
+    const listsBefore = lists
+    refresh()!.click()
+    await until(
+      () => toasts.join('\n').includes('the repository moved on') && lists > listsBefore,
+      'the refusal and the reload'
+    )
+    // The reload lands through promises alone.
+    await promisesSettled()
+    refresh()!.click()
+    await until(() => refreshes.length === 2, 'the retry')
     expect(refreshes).toEqual([1, 2])
     dispose()
   })

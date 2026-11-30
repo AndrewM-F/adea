@@ -13,10 +13,9 @@ const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click'])
 const { Trace } = await import('@adea-ai/ui/components/ui/trace')
 const { ResultLine } = await import('../src/chat/chat-results')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 test('a folded terminal line does not build its output until it is opened', async () => {
   // Only the body reads the colour runs (to build the Terminal's output).
@@ -48,15 +47,15 @@ test('a folded terminal line does not build its output until it is opened', asyn
     ),
     host
   )
-  await flush()
-  const trigger = host.querySelector<HTMLButtonElement>('[data-entry-id="event-1"] button')
-  expect(trigger).not.toBeNull()
+  const trigger = () => host.querySelector<HTMLButtonElement>('[data-entry-id="event-1"] button')
+  await until(() => trigger() !== null, 'the folded terminal line')
+  // Anything the line builds after mounting is promise work, so it has run by now.
+  await promisesSettled()
   expect(host.textContent).toContain('bun test')
   expect(host.textContent).not.toContain('unique-output-marker')
   expect(bodyBuilds).toBe(0)
-  trigger!.click()
-  await flush()
-  expect(host.textContent).toContain('unique-output-marker')
+  trigger()!.click()
+  await until(() => host.textContent!.includes('unique-output-marker'), 'the opened output')
   expect(bodyBuilds).toBeGreaterThan(0)
   dispose()
   host.remove()

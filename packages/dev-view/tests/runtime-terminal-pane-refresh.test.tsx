@@ -21,6 +21,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
 const { cachedShellProfiles } = await import('../src/terminal/shell-profiles')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -74,8 +75,6 @@ function fakeRuntime() {
   return { runtime, operations }
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
-
 describe('RuntimeTerminalPane across a capability re-read', () => {
   test('a ready, loading, ready flip for the same terminal neither reconnects nor shows Connecting', async () => {
     const { runtime, operations } = fakeRuntime()
@@ -97,17 +96,19 @@ describe('RuntimeTerminalPane across a capability re-read', () => {
       ),
       container
     )
-    await settle()
     const lists = () => operations.filter((operation) => operation === 'dev.terminal.list').length
-    // The fake has no stream transport, so the closed stream may trigger a status recheck.
+    await until(() => lists() >= 1, 'the terminal read')
+    await promisesSettled()
+    // The fake has no stream transport, so the closed stream may trigger a status recheck: the
+    // first comes 400 ms later, well after this test's own reads have settled.
     const initialLists = lists()
-    expect(initialLists).toBeGreaterThanOrEqual(1)
     setStatus('loading')
     expect(container.querySelector('[data-state="loading"]')?.textContent ?? '').not.toContain(
       'Connecting'
     )
     setStatus('ready')
-    await settle()
+    // A reconnect would read the terminal again through promises alone.
+    await promisesSettled()
     expect(lists()).toBe(initialLists)
     dispose()
   })

@@ -13,6 +13,7 @@ const { ChatView } = await import('../src/chat/chat-view')
 const { acceptRuntimeEvent, createTranscriptAccumulator, runStateCursor } =
   await import('../src/chat/model/transcript')
 type Accumulator = ReturnType<typeof createTranscriptAccumulator>
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -33,7 +34,6 @@ const event = (seq: number, kind: string): RuntimeEvent =>
     payload: { text: `text ${seq}` },
   }) as unknown as RuntimeEvent
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** The surface draws streamed states once per animation frame. */
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
 
@@ -103,8 +103,9 @@ test('a streamed reply is drawn once per frame and asks for the run state once p
     () => <ChatView conversation={conversation as never} model={model as never} />,
     host
   )
-  await flush()
-  await flush()
+  await until(() => publish !== undefined && runStateReads > 0, 'the transcript and run state')
+  // Mounting asks for the run state through promises alone, so every such read has run by now.
+  await promisesSettled()
   const settled = runStateReads
   // Sixty frames in one tick are drawn once, on the next animation frame.
   const drawsBefore = hasOlderReads
@@ -119,7 +120,8 @@ test('a streamed reply is drawn once per frame and asks for the run state once p
   state = acceptRuntimeEvent(state, event(61, 'turn.result'))
   publish(state)
   await nextFrame()
-  await flush()
+  await until(() => runStateReads - settled >= 2, 'the run state re-asked for the result')
+  await promisesSettled()
   expect(runStateReads - settled).toBe(2)
   dispose()
   host.remove()

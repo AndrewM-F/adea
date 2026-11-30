@@ -17,6 +17,7 @@ const { SourceControlPane } = await import('../src/source-control/source-control
 const { resolveWorktreeContext } = await import('../src/files/worktree-context')
 const { createWorktreePaneContext } = await import('../src/files/worktree-pane-context')
 const { createRoot } = await import('solid-js')
+const { promisesSettled, until } = await import('./until')
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -128,14 +129,6 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 3_000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`never saw ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}
-
 const targets = (calls: readonly Command[], operation: string) =>
   calls.filter((call) => call.operation === operation).map((call) => call.body.worktreeId)
 
@@ -190,9 +183,9 @@ describe('panes follow the selected worktree', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     disposers.push(render(() => <FilesPane runtime={runtime} worktreeId={selected()} />, container))
-    await waitFor(() => (container.textContent ?? '').includes('wt-a.txt'), 'the first tree')
+    await until(() => (container.textContent ?? '').includes('wt-a.txt'), 'the first tree')
     setSelected('wt-b')
-    await waitFor(() => (container.textContent ?? '').includes('wt-b.txt'), 'the second tree')
+    await until(() => (container.textContent ?? '').includes('wt-b.txt'), 'the second tree')
     expect(container.textContent).not.toContain('wt-a.txt')
     expect(targets(calls, 'dev.files.list').at(-1)).toBe('wt-b')
     expect(targets(calls, 'dev.git.status').at(-1)).toBe('wt-b')
@@ -206,11 +199,12 @@ describe('panes follow the selected worktree', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-b" />, container))
-    await waitFor(
+    await until(
       () => calls.some((call) => call.operation === 'dev.worktree.list'),
       'the worktree read'
     )
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // A listing of another tree would follow the worktree read through promises alone.
+    await promisesSettled()
     expect(container.textContent).not.toContain('wt-a.txt')
     expect(targets(calls, 'dev.files.list')).toEqual([])
   })
@@ -226,11 +220,11 @@ describe('panes follow the selected worktree', () => {
     disposers.push(
       render(() => <SourceControlPane runtime={runtime} worktreeId={selected()} />, container)
     )
-    await waitFor(() => targets(calls, 'dev.git.status').includes('wt-a'), 'the first status')
-    await waitFor(() => (container.textContent ?? '').includes('wt-a'), 'the first branch')
+    await until(() => targets(calls, 'dev.git.status').includes('wt-a'), 'the first status')
+    await until(() => (container.textContent ?? '').includes('wt-a'), 'the first branch')
     setSelected('wt-b')
-    await waitFor(() => targets(calls, 'dev.git.status').includes('wt-b'), 'the second status')
-    await waitFor(() => (container.textContent ?? '').includes('wt-b'), 'the second branch')
+    await until(() => targets(calls, 'dev.git.status').includes('wt-b'), 'the second status')
+    await until(() => (container.textContent ?? '').includes('wt-b'), 'the second branch')
     expect(container.textContent).not.toContain('wt-a')
     expect(targets(calls, 'dev.git.history').at(-1)).toBe('wt-b')
   })
@@ -243,21 +237,20 @@ describe('Files refresh', () => {
     document.body.appendChild(container)
     disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
     const text = () => container.textContent ?? ''
-    await waitFor(() => text().includes('folder'), 'the root listing')
+    await until(() => text().includes('folder'), 'the root listing')
     const folder = [...container.querySelectorAll('[role="treeitem"]')].find((row) =>
       row.textContent?.includes('folder')
     ) as HTMLElement | undefined
     folder?.click()
-    await waitFor(() => text().includes('inner.txt'), 'the opened folder')
+    await until(() => text().includes('inner.txt'), 'the opened folder')
     const statusBefore = targets(calls, 'dev.git.status').length
     const refresh = container.querySelector('[aria-label="Refresh files"]') as HTMLElement
     refresh.click()
-    await waitFor(
+    await until(
       () => targets(calls, 'dev.git.status').length > statusBefore,
       'the refresh status read'
     )
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(text()).toContain('inner.txt')
+    await until(() => text().includes('inner.txt'), 'the refreshed file list')
     expect(targets(calls, 'dev.git.status').length).toBe(statusBefore + 1)
   })
 
@@ -274,20 +267,21 @@ describe('Files refresh', () => {
     disposers.push(
       render(() => <SourceControlPane runtime={runtime} worktreeId="wt-a" />, container)
     )
-    await waitFor(() => targets(calls, 'dev.git.status').length > 0, 'the first status')
-    await waitFor(() => (container.textContent ?? '').includes('wt-a'), 'the branch')
+    await until(() => targets(calls, 'dev.git.status').length > 0, 'the first status')
+    await until(() => (container.textContent ?? '').includes('wt-a'), 'the branch')
     gate = true
     const refresh = container.querySelector('[aria-label="Refresh status"]') as HTMLElement
     refresh.click()
-    await waitFor(() => held.length === 1, 'the first held read')
+    await until(() => held.length === 1, 'the first held read')
     refresh.click()
-    await waitFor(() => held.length === 2, 'the second held read')
+    await until(() => held.length === 2, 'the second held read')
     // The newer read answers first, then the stale one: the stale reply must not win.
     const [older, newer] = held
     newer?.('fresh-branch')
-    await waitFor(() => (container.textContent ?? '').includes('fresh-branch'), 'the newer reply')
+    await until(() => (container.textContent ?? '').includes('fresh-branch'), 'the newer reply')
     older?.('stale-branch')
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The stale reply would be drawn by the promise work its release queued.
+    await promisesSettled()
     expect(container.textContent).toContain('fresh-branch')
     expect(container.textContent).not.toContain('stale-branch')
   })
@@ -332,7 +326,7 @@ describe('worktree pane context', () => {
       return stop
     })
     disposers.push(dispose)
-    await waitFor(() => context.worktree()?.worktreeId === 'wt-a', 'the context')
+    await until(() => context.worktree()?.worktreeId === 'wt-a', 'the context')
     expect(subscriptions.map((entry) => entry.workspaceId)).toEqual([scope.workspaceId])
     subscriptions[0]!.deliver({ worktreeId: 'wt-a', generation: 1, reason: 'tree_changed' })
     expect(invalidations).toBe(1)
@@ -388,7 +382,7 @@ describe('a worktree switch with reads in flight', () => {
     )
     const text = () => container.textContent ?? ''
     // A's status and history reads are in flight.
-    await waitFor(
+    await until(
       () => gates.has('dev.git.status:wt-a') && gates.has('dev.git.history:wt-a'),
       "A's held reads"
     )
@@ -397,27 +391,28 @@ describe('a worktree switch with reads in flight', () => {
     holding.add('dev.git.status:wt-b')
     holding.add('dev.git.history:wt-b')
     setSelected('wt-b')
-    await waitFor(() => gates.has('dev.worktree.list:'), "B's context lookup")
+    await until(() => gates.has('dev.worktree.list:'), "B's context lookup")
     // A's reads complete while B is still resolving.
     release('dev.git.status:wt-a')
     release('dev.git.history:wt-a')
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // A's rows would be drawn by the promise work the releases queued.
+    await promisesSettled()
     expect(text()).not.toContain('wt-a-change.txt')
     expect(text()).not.toContain('wt-a commit')
     // B's context resolves; its own reads are still pending, so nothing of A may show.
     release('dev.worktree.list:')
-    await waitFor(
+    await until(
       () => gates.has('dev.git.status:wt-b') && gates.has('dev.git.history:wt-b'),
       "B's held reads"
     )
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await promisesSettled()
     expect(text()).not.toContain('wt-a-change.txt')
     expect(text()).not.toContain('wt-a commit')
     // B's reads complete: B's rows show, A's never do.
     release('dev.git.status:wt-b')
     release('dev.git.history:wt-b')
-    await waitFor(() => text().includes('wt-b-change.txt'), "B's status rows")
-    await waitFor(() => text().includes('wt-b commit'), "B's history")
+    await until(() => text().includes('wt-b-change.txt'), "B's status rows")
+    await until(() => text().includes('wt-b commit'), "B's history")
     expect(text()).not.toContain('wt-a-change.txt')
     expect(text()).not.toContain('wt-a commit')
   })

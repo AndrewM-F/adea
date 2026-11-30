@@ -16,6 +16,7 @@ const { createMachinesController } = await import('../src/machines/machines-cont
 const { createHarnessStatusController } = await import('../src/agents/harness-status-controller')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
+const { promisesSettled, until } = await import('./until')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -25,10 +26,6 @@ const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
-}
-
-const settle = async () => {
-  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 function fakeRuntime() {
@@ -107,24 +104,29 @@ test('re-reads after an action keep the pane mounted and its scroll position', a
     ),
     container
   )
-  await settle()
+  const reads = () => commands.filter((command) => command.operation === 'dev.machine.list').length
+  const inventories = () =>
+    commands.filter((command) => command.operation === 'dev.harness.inventory').length
+  const listed = () => container.querySelector('.dev-agents-pane li')?.textContent
+  await until(() => listed() !== undefined, 'the first machine list')
+  const first = listed()
   expect(fallbacks).toBe(1)
   const pane = container.querySelector<HTMLElement>('.dev-agents-pane')!
   pane.scrollTop = 200
-  const reads = () => commands.filter((command) => command.operation === 'dev.machine.list').length
   expect(reads()).toBe(1)
 
   await machines.reconnect('lab')
-  await settle()
+  await until(() => reads() === 2 && listed() !== first, 'the machine list re-read')
   await harness.rescan()
-  await settle()
+  await until(() => inventories() === 2, 'the harness inventory re-read')
+  // The boundary would show its fallback while the re-reads land, which is promise work alone.
+  await promisesSettled()
 
   expect(reads()).toBe(2)
-  expect(commands.filter((command) => command.operation === 'dev.harness.inventory').length).toBe(2)
   expect(fallbacks).toBe(1)
   expect(container.querySelector('.dev-agents-pane')).toBe(pane)
   expect(pane.isConnected).toBe(true)
   expect(pane.scrollTop).toBe(200)
-  expect(pane.querySelector('li')?.textContent).not.toBe('lab-1')
+  expect(pane.querySelector('li')?.textContent).not.toBe(first)
   dispose()
 })
