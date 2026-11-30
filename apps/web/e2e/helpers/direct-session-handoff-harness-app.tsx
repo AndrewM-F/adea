@@ -11,7 +11,7 @@
 // fixtures start clean per test. No backend, database, or shared service
 // is touched.
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createMemo, createSignal, onSettled } from 'solid-js'
+import { createMemo, createSignal, flush, onSettled } from 'solid-js'
 import { render } from '@solidjs/web'
 import {
   ChatView,
@@ -299,12 +299,23 @@ function Harness() {
 
   const active = createMemo(() => backend().sessions[activeId()]!)
 
-  const updateBackend = (update: (previous: FixtureBackend) => FixtureBackend): void => {
+  const updateBackend = (
+    update: (previous: FixtureBackend) => FixtureBackend,
+    refresh = true
+  ): void => {
     setBackend((previous) => {
       const next = update(previous)
       persistBackend(next)
       return next
     })
+    // Commit the synthetic server write before a read takes its snapshot.
+    flush()
+    if (refresh) void refreshSupply()
+  }
+
+  const selectSession = (id: string) => {
+    setActiveId(id)
+    flush()
     void refreshSupply()
   }
 
@@ -616,22 +627,10 @@ function Harness() {
   return (
     <main>
       <div>
-        <Button
-          type="button"
-          onClick={() => {
-            setActiveId('session-1')
-            void refreshSupply()
-          }}
-        >
+        <Button type="button" onClick={() => selectSession('session-1')}>
           Show session 1
         </Button>
-        <Button
-          type="button"
-          onClick={() => {
-            setActiveId('session-2')
-            void refreshSupply()
-          }}
-        >
+        <Button type="button" onClick={() => selectSession('session-2')}>
           Show session 2
         </Button>
         <Button type="button" onClick={() => setConnected((value) => !value)}>

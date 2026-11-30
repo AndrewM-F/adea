@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 /**
  * The invitation page previews the workspace before it accepts (#1175). The preview and accept
@@ -53,23 +53,44 @@ test('the invitee sees the workspace, owner, audience and role before accepting 
   await expect(
     page.getByRole('heading', { name: 'You’ve been invited to Acme', exact: true })
   ).toBeVisible()
-  await expect(page.getByTestId('invitation-context')).toHaveText(
-    'Owned by Acme Ops · 4 members now · You would join as an admin · Location unknown'
-  )
+  await expect(
+    page.getByText(
+      'Owned by Acme Ops · 4 members now · You would join as an admin · Location unknown',
+      {
+        exact: true,
+      }
+    )
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Accept invitation' })).toBeEnabled()
   // Looking is not joining: only the preview ran, and the token is gone from the address bar.
   expect(calls).toEqual(['preview'])
   expect(page.url()).not.toContain(TOKEN)
 })
 
-test('a guest is sent to sign in and is shown nothing about the workspace', async ({ page }) => {
+test('a guest is sent to sign in and is shown nothing about the workspace', async ({
+  page,
+  consoleGuard,
+}) => {
+  consoleGuard.expect({
+    why: 'a guest has no session to preview with',
+    status: 401,
+    url: /\/api\/workspace-invitations\/preview$/,
+  })
   await openInvitation(page, { previewStatus: 401 })
   await expect(page.getByRole('heading', { name: 'Sign in to join' })).toBeVisible()
   await expect(page.getByText('Acme')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Accept invitation' })).toHaveCount(0)
 })
 
-test('an invitation that cannot be used says so without revealing why', async ({ page }) => {
+test('an invitation that cannot be used says so without revealing why', async ({
+  page,
+  consoleGuard,
+}) => {
+  consoleGuard.expect({
+    why: 'the invitation is set to be unusable',
+    status: 404,
+    url: /\/api\/workspace-invitations\/preview$/,
+  })
   await openInvitation(page, { previewStatus: 404 })
   await expect(
     page.getByRole('heading', { name: 'This invitation can’t be used', exact: true })
@@ -77,7 +98,12 @@ test('an invitation that cannot be used says so without revealing why', async ({
   await expect(page.getByRole('button', { name: 'Accept invitation' })).toHaveCount(0)
 })
 
-test('a failed preview offers a retry and joins nothing', async ({ page }) => {
+test('a failed preview offers a retry and joins nothing', async ({ page, consoleGuard }) => {
+  consoleGuard.expect({
+    why: 'the preview service is set to fail',
+    status: 503,
+    url: /\/api\/workspace-invitations\/preview$/,
+  })
   const calls = await openInvitation(page, { previewStatus: 503 })
   await expect(
     page.getByRole('heading', { name: 'This invitation could not be checked' })
@@ -89,12 +115,16 @@ test('a failed preview offers a retry and joins nothing', async ({ page }) => {
     route.fulfill({ json: preview, status: 200 })
   )
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.getByTestId('invitation-context')).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'You’ve been invited to Acme', exact: true })
+  ).toBeVisible()
 })
 
 test('accepting happens only on the explicit button, after the preview', async ({ page }) => {
   const calls = await openInvitation(page)
-  await expect(page.getByTestId('invitation-context')).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'You’ve been invited to Acme', exact: true })
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Accept invitation' }).click()
   await expect(page).toHaveURL(/\/\?workspace=workspace-acme/)
   expect(calls).toEqual(['preview', 'accept'])
@@ -106,10 +136,19 @@ test('an existing member sees the role they hold and that accepting changes noth
   const calls = await openInvitation(page, {
     preview: { ...preview, alreadyMember: true, role: 'member' },
   })
-  await expect(page.getByTestId('invitation-context')).toHaveText(
-    'Owned by Acme Ops · 4 members now · You are already a member · Location unknown'
-  )
-  await expect(page.getByTestId('invitation-effect')).toContainText('doesn’t change your role')
+  await expect(
+    page.getByText(
+      'Owned by Acme Ops · 4 members now · You are already a member · Location unknown',
+      {
+        exact: true,
+      }
+    )
+  ).toBeVisible()
+  await expect(
+    page.getByText(
+      /^You’re already a member of this workspace\. Accepting doesn’t change your role/
+    )
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Accept invitation' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Open workspace' }).click()
   await expect(page).toHaveURL(/\/\?workspace=workspace-acme/)

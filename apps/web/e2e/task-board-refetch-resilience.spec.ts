@@ -1,5 +1,6 @@
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import type { BrowserContext } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { createGroupChannel, createMessage } from '../../../packages/db/src/conversations'
@@ -149,8 +150,13 @@ test.describe('the task board survives a transient workspace refetch failure', (
   test('a failed workspace query refetch keeps the board mounted and accessible', async ({
     page,
     context,
+    consoleGuard,
   }) => {
     test.slow()
+    consoleGuard.expect({
+      why: 'the test aborts the workspace refetch',
+      message: /net::ERR_FAILED/,
+    })
     const { homeWorkspaceId, principal: owner } = await signIn(context)
     const conversation = await seedConversation(homeWorkspaceId, owner, 'Board Resilience Lane')
     const task = await seedTask(homeWorkspaceId, owner, 'Board Resilience Keep Visible')
@@ -172,19 +178,19 @@ test.describe('the task board survives a transient workspace refetch failure', (
     // Open the linked job: the board renders with its task sheet on top.
     await page.getByRole('button', { name: 'Task · Board Resilience Keep Visible' }).click()
     await expect(page).toHaveURL(/app=kanban/)
-    const board = page.locator('.conventional-workspace--board')
-    await expect(board).toBeVisible()
+    // The modal sheet hides the board from the accessibility tree until it closes.
+    const board = page.getByRole('region', { name: 'Task board', exact: true })
     const taskSheet = page.getByRole('dialog', { name: 'Edit task' })
     await expect(taskSheet).toBeVisible()
     await taskSheet.getByRole('button', { name: 'Close task' }).click()
     await expect(taskSheet).toHaveCount(0)
+    await expect(board).toBeVisible()
 
     // Healthy invariants of the failing scenario: the board is a real DOM
     // node, is not inside an aria-hidden/inert subtree, has no modal portal
     // over it, the kanban route state is intact, and the rail agrees.
     const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     const railKanban = rail.getByRole('button', { name: 'Kanban', exact: true })
-    await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()
     expect(await board.count()).toBe(1)
     expect(await board.evaluate((el) => Boolean(el.closest('[aria-hidden="true"], [inert]')))).toBe(
       false
@@ -210,21 +216,18 @@ test.describe('the task board survives a transient workspace refetch failure', (
     // Trigger a real refetch of the task list through the surface itself:
     // starting the created card invalidates the workspace's task list.
     await board.getByRole('button', { name: 'Start' }).click()
-    await expect.poll(() => aborted, { timeout: 15_000 }).toBeGreaterThan(0)
-    // The failed refetch retries on TanStack's default backoff (~1s/2s/4s);
-    // wait for it to settle before asserting the surface behaviour.
-    await page.waitForTimeout(10_000)
+    // The failed refetch retries three times on TanStack's default backoff (~1s/2s/4s); the
+    // fourth abort is the query giving up, so the surface has met the error by then.
+    await expect.poll(() => aborted, { timeout: 20_000 }).toBeGreaterThanOrEqual(4)
 
     // Desired behaviour: one transient refetch failure must not tear the
     // board out of the document or the accessibility tree.
-    await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()
     await expect(board).toBeVisible()
     expect(page.url()).toContain('app=kanban')
     await expect(railKanban).toHaveAttribute('aria-pressed', 'true')
     expect(await board.evaluate((el) => Boolean(el.closest('[aria-hidden="true"], [inert]')))).toBe(
       false
     )
-    expect(aborted).toBeGreaterThan(0)
   })
 })
 

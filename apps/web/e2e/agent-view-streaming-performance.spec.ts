@@ -15,7 +15,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
@@ -57,7 +57,7 @@ test('a streamed delta into a full window paints within the long-task budget', a
     'retention-stream',
     { timeout: 60_000 }
   )
-  await expect(page.locator('[data-dev-chat]')).toBeVisible()
+  await expect(page.getByRole('region', { name: /^Conversation / })).toBeVisible()
   await page.evaluate(() => {
     const scope = window as unknown as { longTasks: number[] }
     scope.longTasks = []

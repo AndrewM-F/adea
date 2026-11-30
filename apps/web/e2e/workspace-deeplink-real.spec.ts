@@ -3,7 +3,8 @@
 // settle: the page kept writing the same URL, starved its own network responses, and never
 // reached the shell. The selected workspace is asserted through the shell's document title,
 // which the shell derives from the active workspace (`<name> | ADEA`).
-import { expect, test, type BrowserContext } from '@playwright/test'
+import type { BrowserContext } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 /** Counts history writes from the first paint, so a re-switch loop is visible. */
 const countHistoryWrites = () => {
@@ -55,10 +56,22 @@ test('a ?workspace= link selects the target, and a later revisit by ID selects i
   await expect
     .poll(() => new URL(page.url()).searchParams.has('workspace'), { timeout: 30_000 })
     .toBe(false)
-  await page.waitForTimeout(1_000)
-  const firstWrites = await page.evaluate(
-    () => (window as unknown as { historyWriteCount?: number }).historyWriteCount ?? 0
-  )
+  // A write loop never settles: wait until ten frames pass without a history write.
+  const historyWrites = () =>
+    page.evaluate(
+      () => (window as unknown as { historyWriteCount?: number }).historyWriteCount ?? 0
+    )
+  await expect
+    .poll(async () => {
+      const before = await historyWrites()
+      await page.evaluate(async () => {
+        for (let frame = 0; frame < 10; frame += 1)
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      return (await historyWrites()) - before
+    })
+    .toBe(0)
+  const firstWrites = await historyWrites()
   expect(firstWrites, 'history writes after the first link').toBeLessThanOrEqual(10)
 
   // Navigate away to the default entry, then come back with the same workspace ID.

@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 
 import {
   DESKTOP_FIRST_RUN_CHAT_HARNESS_PATH,
@@ -52,5 +50,4 @@ test('ignores a deferred onboarding callback after the rendered scope is dispose
       conversationCallbacks: 1,
       lateStateReadFailures: 0,
     })
-  expect(pageErrors).toEqual([])
 })

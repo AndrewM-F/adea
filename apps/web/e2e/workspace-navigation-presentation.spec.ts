@@ -1,5 +1,6 @@
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
 const path = '/__workspace-navigation-presentation-harness'
@@ -79,7 +80,6 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
   expect(
     recorded.every((call) => Object.keys(call).toSorted().join(',') === 'command,sessionId')
   ).toBe(true)
-  expect(pageErrors).toEqual([])
 })
 
 test('WorkspaceNavigation releases the shared utility identity in Agent and Virtual view', async ({
@@ -189,8 +189,6 @@ test('Agent view puts Threads in the right sidebar instead of the developer util
  *  projects and nothing seeded in the store, so the Dev view runs its host
  *  wiring. `noDesktop` boots without the shell bridge (a plain web host). */
 const mountProductionDev = async (page: Page, options?: { noDesktop?: boolean }) => {
-  const pageErrors: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message))
   await page.route('**' + path, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -214,7 +212,7 @@ const mountProductionDev = async (page: Page, options?: { noDesktop?: boolean })
   // The module graph loads asynchronously; wait for the harness global.
   await page.waitForFunction(() => Boolean(window.workspaceNavigationPresentationHarness))
   const report = () => page.evaluate(() => window.workspaceNavigationPresentationHarness.report())
-  return { report, pageErrors }
+  return { report }
 }
 
 /** The workspace header's "Add project" opens the project picker (T3 Code's add-project palette). */
@@ -228,7 +226,7 @@ const openProjectPicker = async (page: Page) => {
 test('the project picker adds the folder the desktop host picks, named after it', async ({
   page,
 }) => {
-  const { report, pageErrors } = await mountProductionDev(page)
+  const { report } = await mountProductionDev(page)
   const dialog = await openProjectPicker(page)
   await dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ }).click()
   // The shell's picker answers through the bridge; the picked folder still goes through
@@ -240,7 +238,6 @@ test('the project picker adds the folder the desktop host picks, named after it'
   expect(authorize?.body).toEqual({ absolutePath: '/srv/checkout' })
   const imported = devCommands.find((command) => command.operation === 'dev.project.import')
   expect(imported?.body.rootBookmarkId).toBe('bookmark:/srv/checkout')
-  expect(pageErrors).toEqual([])
 })
 
 test('a project is added on this Mac when the workspace service cannot create it', async ({
@@ -249,7 +246,7 @@ test('a project is added on this Mac when the workspace service cannot create it
   await page.addInitScript(() => {
     ;(window as unknown as { harnessCreateProjectFails?: boolean }).harnessCreateProjectFails = true
   })
-  const { report, pageErrors } = await mountProductionDev(page)
+  const { report } = await mountProductionDev(page)
   const dialog = await openProjectPicker(page)
   const input = dialog.getByRole('combobox').first()
   await input.fill('~/checkout/')
@@ -259,18 +256,16 @@ test('a project is added on this Mac when the workspace service cannot create it
     (command) => command.operation === 'dev.project.import'
   )
   expect(imported?.body.rootBookmarkId).toBe('bookmark:/srv/checkout')
-  expect(pageErrors).toEqual([])
 })
 
 test('a web host browses by typed path and offers no native folder panel', async ({ page }) => {
-  const { report, pageErrors } = await mountProductionDev(page, { noDesktop: true })
+  const { report } = await mountProductionDev(page, { noDesktop: true })
   const dialog = await openProjectPicker(page)
 
   await expect(dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ })).toHaveCount(0)
   await dialog.getByRole('option', { name: /^Local folder/ }).click()
   await expect(dialog.getByRole('option', { name: /^checkout/ })).toBeVisible()
   expect((await report()).calls).toEqual([])
-  expect(pageErrors).toEqual([])
 })
 
 test('the embedded source-control app sends its notices to the frame stack, not a second one', async ({

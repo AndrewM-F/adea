@@ -6,7 +6,10 @@ import { expect, type Locator, type Page } from '@playwright/test'
  * set them the way a person does: open the pill, pick a row.
  */
 export function composerPill(scope: Page | Locator, label: string): Locator {
-  return scope.getByRole('button', { name: new RegExp(`^${label}: `) })
+  // The label is escaped, so it matches literally.
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+  return scope.getByRole('button', { name: new RegExp(`^${escaped}: `) })
 }
 
 export async function chooseComposerPill(page: Page, label: string, option: string | RegExp) {

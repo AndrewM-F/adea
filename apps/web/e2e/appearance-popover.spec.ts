@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 import axe from 'axe-core'
 
 /**
@@ -178,9 +178,12 @@ for (const width of [1280, 390]) {
 
     test('the trigger reads pressed while its sheet is open', async ({ page }) => {
       // The open sheet is modal: it marks the top bar aria-hidden, so the
-      // role locator cannot resolve the trigger while pressed. The attribute
-      // locator reads the same element in both states.
-      const trigger = page.locator('button[aria-label="Appearance settings"]')
+      // trigger is found among hidden elements too, in both states.
+      const trigger = page.getByRole('button', {
+        name: 'Appearance settings',
+        exact: true,
+        includeHidden: true,
+      })
       const popup = await openLiveAppearance(page)
       // Kobalte marks the trigger `data-expanded` while the sheet is open; the
       // published `toolbar` variant holds the accent's own tint

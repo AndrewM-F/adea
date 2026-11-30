@@ -2,23 +2,32 @@
 // accessible names that tell result buttons apart. Every result belongs to one
 // session, so the session title alone would name each jump button identically;
 // the matched event kind and preview have to reach the accessible name.
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 const HARNESS_PATH = '/__history-pane'
 
 test.use({ headless: true })
 
-async function mount(page: Page, query = '', harness = 'history-pane-harness-app.tsx') {
+async function mount(
+  page: Page,
+  query = '',
+  harness = 'history-pane-harness-app.tsx',
+  { pausedClock = false } = {}
+) {
   await page.route(`**${HARNESS_PATH}*`, (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
+  // A paused page clock lets a test step the harness's own timers (the feed loading, the host's
+  // replay proof) one at a time instead of racing them.
+  if (pausedClock) await page.clock.install()
   await page.goto(`${HARNESS_PATH}${query}`)
+  if (pausedClock) await page.clock.pauseAt(Date.now() + 1_000)
   await page.evaluate(
     async (url) => {
       await import(url)
@@ -175,11 +184,13 @@ test.describe('showing an event in the pane', () => {
   test('does not call an event missing until the host proves the replay finished', async ({
     page,
   }) => {
-    await mount(page, '?focus=event-gone&unconfirmed=1')
+    await mount(page, '?focus=event-gone&unconfirmed=1', undefined, { pausedClock: true })
+    // The feed is ready (the harness loads it at 600 ms), the proof is not (1.8 s).
+    await page.clock.runFor(1_000)
     await expect(page.getByText('Earlier prompts may still be loading')).toBeVisible()
-    await page.waitForTimeout(500)
     await expect(page.getByTestId('jumps')).toHaveText('')
     // The proof arrives with no such event: only now is it reported missing.
+    await page.clock.runFor(1_000)
     await expect(page.getByTestId('jumps')).toHaveText('focus:missing')
     await expect(page.getByText('Earlier prompts may still be loading')).toHaveCount(0)
   })

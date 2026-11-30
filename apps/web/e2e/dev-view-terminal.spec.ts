@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 async function openFixtureTerminal(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -19,17 +19,12 @@ test('terminal attach renders authenticated shell state and remains keyboard acc
   const terminal = await openFixtureTerminal(page)
   const pane = page.getByRole('region', { name: 'terminal pane' }).first()
 
-  await expect(terminal.locator('.dev-terminal-pane-status')).toHaveAttribute('data-state', 'open')
-  await expect(terminal.locator('[data-terminal-integration]')).toHaveAttribute(
-    'data-status',
-    'active'
-  )
-  await expect(terminal.locator('.dev-terminal-pane-cwd')).toHaveAttribute(
-    'data-cwd-source',
-    'authenticated'
-  )
+  await expect(terminal.getByText('open', { exact: true })).toBeVisible()
+  await expect(terminal.getByText('Authenticated shell integration', { exact: true })).toBeVisible()
+  // The working directory shows once the shell has reported it.
+  await expect(terminal.getByText('Awaiting authenticated cwd', { exact: true })).toHaveCount(0)
   await expect(terminal.getByRole('listitem', { name: /printf fixture, exit 0/ })).toBeVisible()
-  await expect(terminal.locator('[data-terminal-surface]')).toBeVisible()
+  await expect(terminal.getByRole('region', { name: 'Terminal output' })).toBeVisible()
   await expect(terminal).toHaveAttribute('data-attach-from', '0')
   await expect(terminal).toHaveAttribute('data-renderer', /^(webgl|dom)$/)
 
@@ -38,7 +33,7 @@ test('terminal attach renders authenticated shell state and remains keyboard acc
   const search = terminal.getByRole('search', { name: 'Search terminal' })
   await expect(search).toBeVisible()
   await search.getByRole('searchbox', { name: 'Search terminal' }).fill('fixture')
-  await expect(search.locator('.dev-terminal-search-count')).toContainText(/match/)
+  await expect(search.getByText(/^\d+ match(es)?$/)).toBeVisible()
   await search.getByRole('button', { name: 'Close search' }).click()
   await expect(search).toBeHidden()
 
@@ -53,7 +48,7 @@ test('terminal reconnects after a bounded transport flap and survives a split', 
 
   // The fixture closes its first socket once; observing the replayed sequence
   // proves the client transport reattached instead of fabricating continuity.
-  await expect(terminal.locator('.dev-terminal-pane-status')).toHaveAttribute('data-state', 'open')
+  await expect(terminal.getByText('open', { exact: true })).toBeVisible()
   await expect(terminal).toContainText('reconnected', { timeout: 10_000 })
 
   // A new split must not remount the existing transport or lose its local
@@ -70,9 +65,8 @@ test('terminal reconnects after a bounded transport flap and survives a split', 
   await page.getByRole('button', { name: 'Split right' }).first().click()
   const terminals = page.getByRole('region', { name: /Integrated terminal/ })
   await expect(terminals).toHaveCount(2)
-  const retainedTerminal = page
-    .locator('[data-pane-id="dev-terminal"]')
-    .getByRole('region', { name: /Integrated terminal/ })
+  // The first pane is still the original element, not a rebuilt one.
+  const retainedTerminal = terminals.first()
   expect(
     await retainedTerminal.evaluate((element, previous) => element === previous, originalTerminal)
   ).toBe(true)
@@ -80,11 +74,8 @@ test('terminal reconnects after a bounded transport flap and survives a split', 
     'reconnected'
   )
   expect(await retainedTerminal.getByLabel('Terminal output').textContent()).toBe(originalOutput)
-  await expect(terminals.nth(1).locator('.dev-terminal-pane-status')).toHaveAttribute(
-    'data-state',
-    'open'
-  )
-  await expect(terminals.nth(1).locator('[data-terminal-surface]')).toBeVisible()
+  await expect(terminals.nth(1).getByText('open', { exact: true })).toBeVisible()
+  await expect(terminals.nth(1).getByRole('region', { name: 'Terminal output' })).toBeVisible()
   // `open` is set as soon as the socket exists. The initial fixture bytes prove
   // this pane accepted its own sequence-0 stream instead of dropping output
   // after another pane consumed the shared fixture counter.

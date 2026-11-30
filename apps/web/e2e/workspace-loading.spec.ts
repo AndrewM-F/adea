@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 test('workspace loading renders six visible placeholders and honours reduced motion', async ({
@@ -32,7 +30,9 @@ test('workspace loading renders six visible placeholders and honours reduced mot
   }
   await page.emulateMedia({ reducedMotion: 'reduce' })
   for (const bar of await bars.all()) {
-    await expect(bar).toHaveCSS('animation-duration', '1e-05s')
+    // The reduced-motion rule sets 0.00001s, which engines serialize differently: Chromium
+    // `1e-05s`, WebKit `0.00001s`. Either spelling of exactly that time passes.
+    await expect(bar).toHaveCSS('animation-duration', /^(?:1e-05|0\.00001)s$/)
     await expect(bar).toHaveCSS('animation-iteration-count', '1')
   }
 })

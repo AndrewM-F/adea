@@ -1,6 +1,7 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
+import { noWebglLaunchOptions, refuseWebgl } from './helpers/no-webgl'
 
 import {
   DEV_WORKSPACE_RUNTIME_TERMINAL_PATH,
@@ -8,10 +9,9 @@ import {
   devWorkspaceRuntimeTerminalModuleSource,
 } from './helpers/dev-workspace-runtime-terminal'
 
-test.use({
-  launchOptions: {
-    args: ['--disable-webgl', '--disable-webgl2', '--disable-features=LocalNetworkAccessChecks'],
-  },
+test.use({ launchOptions: noWebglLaunchOptions })
+test.beforeEach(async ({ page, browserName }) => {
+  await refuseWebgl(page, browserName)
 })
 
 declare global {
@@ -267,6 +267,8 @@ test('input denial prevents terminal listing, while missing manage disables resi
     (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.list')
   ).toEqual([])
 
+  // The page clock runs past the terminal's resize debounce without waiting it out.
+  await page.clock.install()
   await page.goto(`${DEV_WORKSPACE_RUNTIME_TERMINAL_PATH}?scenario=no-manage`)
   await page.addScriptTag({
     type: 'module',
@@ -282,7 +284,12 @@ test('input denial prevents terminal listing, while missing manage disables resi
     timeout: 30_000,
   })
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.waitForTimeout(250)
+  // Two frames lay the pane out at its new size; the clock then runs any resize it scheduled.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 2; frame += 1)
+      await new Promise((done) => requestAnimationFrame(done))
+  })
+  await page.clock.runFor(2_000)
   expect(
     (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.resize')
   ).toEqual([])

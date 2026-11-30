@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 import { expectInsideWindow } from './helpers/window-fit'
 

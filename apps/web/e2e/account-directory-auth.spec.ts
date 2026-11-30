@@ -1,4 +1,6 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import type { BrowserContext } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
+import type { AdeaApp } from './support/pages/app'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { createAgent, ensureWorkspaceLead } from '../../../packages/db/src/agents'
@@ -100,11 +102,10 @@ async function fetchFromPage<T>(page: Page, route: string) {
   }, route)
 }
 
-async function openSignedInApp(page: Page): Promise<void> {
-  await page.goto('/')
-  await expect(page.getByRole('button', { name: 'User settings' })).toBeVisible({
-    timeout: 20_000,
-  })
+/** Opens the signed-in app and waits until it has set up the open workspace, lead included. */
+async function openSignedInApp(app: AdeaApp): Promise<void> {
+  await app.open()
+  await app.conversations.leadReady()
 }
 
 test.describe('account directory routes behind real sign-in', () => {
@@ -259,7 +260,7 @@ test.describe('account directory routes behind real sign-in', () => {
     })
   }
 
-  test('real sign-in gates the account routes end-to-end', async ({ page, context }) => {
+  test('real sign-in gates the account routes end-to-end', async ({ app, page, context }) => {
     test.slow()
     // Before any session exists the account space answers the constant
     // unauthenticated response, privately.
@@ -276,7 +277,7 @@ test.describe('account directory routes behind real sign-in', () => {
     await seedMessage(workspaceId, conversation.id, owner)
 
     // The signed-in app renders, and the page's own fetches carry the session.
-    await openSignedInApp(page)
+    await openSignedInApp(app)
 
     const directory = await fetchFromPage<DirectoryPage>(page, '/api/v1/account/agents')
     expect(directory.status).toBe(200)
@@ -303,8 +304,18 @@ test.describe('account directory routes behind real sign-in', () => {
     expect(conversationLookup.status).toBe(200)
   })
 
-  test('account-wide results span workspaces and stay stable', async ({ page, context }) => {
+  test('account-wide results span workspaces and stay stable', async ({
+    app,
+    page,
+    context,
+    consoleGuard,
+  }) => {
     test.slow()
+    consoleGuard.expect({
+      why: 'the test asks for a workspace-scoped directory, which the account space refuses',
+      status: 400,
+      url: /\/api\/v1\/account\/agents\?workspaceId=/,
+    })
     const owner = await signIn(context)
     const first = await seedWorkspace(owner, 'Browser Span One')
     const second = await seedWorkspace(owner, 'Browser Span Two')
@@ -313,7 +324,7 @@ test.describe('account directory routes behind real sign-in', () => {
     const firstConversation = await seedConversation(first, owner, 'Browser Span Lane One')
     const secondConversation = await seedConversation(second, owner, 'Browser Span Lane Two')
 
-    await openSignedInApp(page)
+    await openSignedInApp(app)
 
     const directory = await fetchFromPage<DirectoryPage>(page, '/api/v1/account/agents')
     const inbox = await fetchFromPage<InboxPage>(page, '/api/v1/account/conversations')
@@ -335,10 +346,16 @@ test.describe('account directory routes behind real sign-in', () => {
   })
 
   test('unread changes surface after a connection drop and reconnect', async ({
+    app,
     page,
     context,
+    consoleGuard,
   }) => {
     test.slow()
+    consoleGuard.expect({
+      why: 'the test takes the browser offline',
+      offline: true,
+    })
     const owner = await signIn(context)
     const workspaceId = await seedWorkspace(owner, 'Browser Reconnect HQ')
     // The poster is a workspace member and channel participant, like the
@@ -350,7 +367,7 @@ test.describe('account directory routes behind real sign-in', () => {
       poster,
     ])
 
-    await openSignedInApp(page)
+    await openSignedInApp(app)
     const inboxPath = '/api/v1/account/conversations'
     const before = await fetchFromPage<InboxPage>(page, inboxPath)
     expect(before.body.conversations.find((row) => row.id === conversation.id)).toMatchObject({
@@ -406,16 +423,27 @@ test.describe('account directory routes behind real sign-in', () => {
   })
 
   test('a session revoked while disconnected is fenced after reconnect', async ({
+    app,
     page,
     context,
+    consoleGuard,
   }) => {
     test.slow()
+    consoleGuard.expect({
+      why: 'the test revokes the session, so the account routes answer 401 after reconnect',
+      status: 401,
+      url: /\/api\/v1\/account\//,
+    })
+    consoleGuard.expect({
+      why: 'the test takes the browser offline before revoking the session',
+      offline: true,
+    })
     const owner = await signIn(context)
     const workspaceId = await seedWorkspace(owner, 'Browser Fencing HQ')
     const agent = await seedAgent(workspaceId, owner, 'Browser Fencing Agent')
     const conversation = await seedConversation(workspaceId, owner, 'Browser Fencing Lane')
 
-    await openSignedInApp(page)
+    await openSignedInApp(app)
     expect((await fetchFromPage<DirectoryPage>(page, '/api/v1/account/agents')).status).toBe(200)
 
     // Disconnected: the session is revoked server-side (the expiry/rotation

@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 const path = '/__desktop-chat-presentation-harness'
@@ -61,5 +59,4 @@ test('reporter hook harness serializes the Dev presentation hint', async ({ page
   expect(
     calls.every((call) => Object.keys(call).toSorted().join(',') === 'command,sessionId')
   ).toBe(true)
-  expect(pageErrors).toEqual([])
 })

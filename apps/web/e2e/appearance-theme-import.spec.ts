@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 /**
@@ -93,7 +93,12 @@ test('a file that is not a theme reports the error and stores nothing', async ({
 
 test('an importer chunk that fails to load reports an error and stores nothing', async ({
   page,
+  consoleGuard,
 }) => {
+  consoleGuard.expect({
+    why: 'the test aborts the importer chunk',
+    message: /^Failed to load resource: net::ERR_FAILED$/,
+  })
   const { library } = await openLibrary(page, [])
   await page.route(IMPORTER, (route) => route.abort())
   await chooseFile(library, 'paper-rose.json', JSON.stringify(paperRose))
@@ -107,14 +112,22 @@ test('closing the dialog while the importer loads drops the import', async ({ pa
   const gate = Promise.withResolvers<void>()
   await page.route(IMPORTER, async (route) => {
     await gate.promise
-    await route.continue()
+    // Fallback, not continue: the harness fixture's own route serves the built chunk.
+    await route.fallback()
   })
   await chooseFile(library, 'paper-rose.json', JSON.stringify(paperRose))
   await expect(library.getByRole('status')).toHaveText('Importing theme…')
   await library.locator('footer').getByRole('button', { name: 'Close', exact: true }).click()
   await expect(library).toBeHidden()
+  const importer = page.waitForResponse(IMPORTER)
   gate.resolve()
-  await page.waitForTimeout(500)
+  // The importer arrives after the dialog closed. Importing the same module from the test resolves
+  // once it has run, behind the app's own import; a task later the dropped import has had its turn.
+  const url = (await importer).url()
+  await page.evaluate(async (module) => {
+    await import(module)
+    await new Promise((done) => setTimeout(done, 0))
+  }, url)
   expect(await storedLibrary(page)).toBeNull()
   await popup.getByRole('button', { name: 'Manage themes', exact: true }).click()
   const reopened = page.getByRole('dialog', { name: 'Manage themes', exact: true })

@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // #1173: one RuntimeSession across Agent view and Dev view. The real Agent view Threads sidebar
@@ -10,8 +10,6 @@ import { resolve } from 'node:path'
 // would start or change work. The live run still shows this on the real build (runbook step 6).
 
 async function mount(page: Page) {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const path = '/__agent-dev-same-session'
   await page.route('**' + path, (route) =>
     route.fulfill({
@@ -30,7 +28,6 @@ async function mount(page: Page) {
   await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible({
     timeout: 30_000,
   })
-  return errors
 }
 
 const report = (page: Page) => page.evaluate(() => window.agentDevSameSession.report())
@@ -39,7 +36,7 @@ const ids = (page: Page) => page.evaluate(() => window.agentDevSameSession.ids)
 test('a lead thread opened from Agent view is the same RuntimeSession in Dev chat and terminal, and reading it starts nothing', async ({
   page,
 }) => {
-  const errors = await mount(page)
+  await mount(page)
   const { lead, earlier, child } = await ids(page)
 
   const threads = page.getByRole('complementary', { name: 'Threads' })
@@ -116,5 +113,4 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
   expect(
     snapshot.conversations.filter((conversation) => conversation.runtimeSessionId === lead)
   ).toEqual([{ runtimeSessionId: lead, draft: 'draft on the lead session' }])
-  expect(errors).toEqual([])
 })

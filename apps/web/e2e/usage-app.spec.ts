@@ -2,9 +2,9 @@
 // consent card (nothing reads until the user turns Usage on), the install retry, the main view
 // (tiles, chart, per-agent table with the model breakdown, credit), the session and 5-hour block
 // tabs, settings (hide cost, turn off), the empty state, and an accessibility scan.
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import axe from 'axe-core'
 import { resolve } from 'node:path'
 

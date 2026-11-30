@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 test('plugin loading reports progress outside busy decorative placeholders', async ({ page }) => {

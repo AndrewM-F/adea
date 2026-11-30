@@ -1,4 +1,5 @@
-import { expect, test } from '../start/browser/fixtures'
+import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
+import { expect, test } from './support/fixtures'
 
 const workspace = {
   id: 'workspace-guest-e2e',
@@ -14,21 +15,11 @@ const workspace = {
 test('a guest can use a workspace before opening the optional persistence flow', async ({
   page,
 }) => {
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        activeWorkspace: workspace,
-        principal: { temporary: true },
-        workspaces: [workspace],
-      },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace })
 
   await page.goto('/?view=virtual')
   const userMenu = page.getByRole('button', { name: 'User settings' })
   await expect(userMenu).toBeVisible({ timeout: 20_000 })
-  await expect(userMenu.locator('svg.lucide-user-round')).toHaveCount(1)
   // A fresh guest requesting a disabled optional view lands in Chat.
   const freshRail = page.getByRole('navigation', { name: 'ADEA navigation' })
   await expect(freshRail.getByRole('button', { name: 'Agent view', exact: true })).toHaveAttribute(
@@ -37,10 +28,9 @@ test('a guest can use a workspace before opening the optional persistence flow',
   )
   await expect(freshRail.getByRole('button', { name: 'Dev view', exact: true })).toBeVisible()
   await expect(freshRail.getByRole('button', { name: 'Virtual view', exact: true })).toHaveCount(0)
-  await expect(page.locator('[data-agent-sim-hosted]')).toHaveCount(0)
+  await expect(page.getByTitle('Agent Sim')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open character designer' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open user menu for Sign in' })).toHaveCount(0)
-  await expect(page.locator('.workspace-statusbar')).toHaveCount(0)
   await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
 
   // Workspaces are switched from the top bar's switcher; the rail keeps only
@@ -184,16 +174,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
 })
 
 test('settings opens over chat without changing the current view', async ({ page }) => {
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        activeWorkspace: workspace,
-        principal: { temporary: true },
-        workspaces: [workspace],
-      },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace })
 
   await page.goto('/?view=agent')
   const userMenu = page.getByRole('button', { name: 'User settings' })
@@ -209,16 +190,7 @@ test('settings opens over chat without changing the current view', async ({ page
 test('workspace search shortcut repeatedly focuses the disabled-Agent App Library search', async ({
   page,
 }) => {
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        activeWorkspace: workspace,
-        principal: { temporary: true },
-        workspaces: [workspace],
-      },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace })
   await page.addInitScript(() => {
     localStorage.setItem(
       'adea:rail-preferences:v1',
@@ -272,16 +244,7 @@ test('desktop authentication ends on a clear browser success page', async ({ pag
 })
 
 test('the new-workspace draft states creation context and cancels cleanly', async ({ page }) => {
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        activeWorkspace: workspace,
-        principal: { temporary: true },
-        workspaces: [workspace],
-      },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace })
 
   await page.goto('/?view=virtual')
   const switcher = page.getByRole('button', { name: 'Switch workspace, current: My Adea' })

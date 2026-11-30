@@ -7,7 +7,8 @@
 // failing log, the new pull request dialog, a GitLab project through the same
 // screens (rebase-only updates, no change requests), the disconnected states,
 // and keyboard-only navigation, in dark and light.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Page } from '@playwright/test'
 import axe from 'axe-core'
 import type { AppearanceEditorFontSettings } from '@adea-ai/ui/lib/appearance-font-settings'
 
@@ -136,8 +137,6 @@ test.describe('source control app', () => {
   test('read recovery: picker shows initial and refetch failures, retries, and genuine empty results', async ({
     page,
   }) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
     await openHarness(page)
     await settled(page)
     await page.getByRole('button', { name: 'New pull request' }).click()
@@ -170,14 +169,11 @@ test.describe('source control app', () => {
     await expect(list.getByRole('alert')).toHaveCount(0)
     await page.getByRole('searchbox', { name: 'Filter labels' }).fill('no-such-label')
     await expect(list.getByText('No matches.', { exact: true })).toBeVisible()
-    expect(errors).toEqual([])
   })
 
   test('read recovery: checks suppress successful-empty captions on initial and refresh failures', async ({
     page,
   }) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
     await openHarness(page)
     await settled(page)
     await page
@@ -210,15 +206,12 @@ test.describe('source control app', () => {
     await page.getByRole('button', { name: 'Refresh checks', exact: true }).click()
     await expect(page.getByText('No checks ran on this commit', { exact: true })).toBeVisible()
     await expect(page.getByText('Checks could not be loaded', { exact: true })).toHaveCount(0)
-    expect(errors).toEqual([])
   })
 
   for (const scope of ['Merged', 'Closed'] as const) {
     test(`read recovery: ${scope.toLowerCase()} history failure retries without a successful-empty fallback`, async ({
       page,
     }) => {
-      const errors: string[] = []
-      page.on('pageerror', (error) => errors.push(error.message))
       await openHarness(page)
       await settled(page)
       await page.evaluate(() =>
@@ -243,7 +236,6 @@ test.describe('source control app', () => {
       await expect(
         page.getByText('Pull requests could not be loaded', { exact: true })
       ).toHaveCount(0)
-      expect(errors).toEqual([])
     })
   }
 

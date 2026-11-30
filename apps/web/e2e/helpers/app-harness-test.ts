@@ -9,13 +9,13 @@
 //
 // The built files are answered on the page's own origin under BUNDLE_PREFIX; loading them from
 // the loopback bundle server instead is refused by Chromium's local network access checks.
-import { test as base } from '@playwright/test'
+import { test as base } from '../support/fixtures'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import { buildHarnesses, type BuiltHarnesses } from './bundled-harness-server'
 
-export { expect } from '@playwright/test'
+export { expect } from '../support/fixtures'
 
 /** Where a page loads the built harness files, on its own origin. */
 export const BUNDLE_PREFIX = '/__adea-harness-bundle/'

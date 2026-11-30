@@ -14,16 +14,28 @@ import {
 } from './helpers/dev-terminal-pane-harness'
 import { test } from './helpers/app-harness-test'
 
+// Chromium needs SwiftShader switched on for a headless WebGL2 context (and its local network
+// access check off for the loopback harness). WebKit's headless build has WebGL2 with
+// WEBGL_lose_context out of the box and refuses Chromium's switches, so it launches as is.
 test.use({
-  launchOptions: {
-    args: [
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
-      '--ignore-gpu-blocklist',
-      '--disable-features=LocalNetworkAccessChecks',
-    ],
-  },
+  launchOptions: [
+    async ({ browserName }, use) => {
+      await use(
+        browserName === 'chromium'
+          ? {
+              args: [
+                '--use-gl=angle',
+                '--use-angle=swiftshader',
+                '--enable-unsafe-swiftshader',
+                '--ignore-gpu-blocklist',
+                '--disable-features=LocalNetworkAccessChecks',
+              ],
+            }
+          : {}
+      )
+    },
+    { scope: 'worker' },
+  ],
 })
 
 async function report(page: Page) {

@@ -7,7 +7,8 @@
 // back in flow after the leading controls — the exact geometry the Dev view's
 // gate pins. With enlarged text and a narrow sidebar, the fixed controls take
 // priority over divider alignment; the scene group remains reachable by focus.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Locator, Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
 const path = '/__workspace-navigation-presentation-harness'
@@ -213,8 +214,6 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
     test(`source control selector and search stay reachable on ${hostPlatform} at remembered ${rememberedWidth}px`, async ({
       page,
     }) => {
-      const pageErrors: string[] = []
-      page.on('pageerror', (error) => pageErrors.push(error.message))
       await page.addInitScript(
         ({ width, platform }) => {
           localStorage.setItem('adea:workspace-sidebar-width', String(width))
@@ -361,7 +360,6 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
             .toBe(true)
         }
       }
-      expect(pageErrors).toEqual([])
     })
   }
 }

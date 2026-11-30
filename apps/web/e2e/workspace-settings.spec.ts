@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 import {
   settingsSectionLabels,
@@ -43,10 +43,8 @@ async function openSettingsHarness(
   desktopWriteFailure = false,
   missingDesktopBridge = false,
   themeProvider = false
-): Promise<Error[]> {
+): Promise<void> {
   const path = '/__workspace-settings'
-  const errors: Error[] = []
-  page.on('pageerror', (error) => errors.push(error))
   await page.route('**' + path, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -79,13 +77,12 @@ async function openSettingsHarness(
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
   )
-  return errors
 }
 
 test('every settings section survives missing desktop services and repeated navigation', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, true, false, true)
+  await openSettingsHarness(page, true, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   for (const section of [...settingsSections, ...settingsSections.toReversed()]) {
@@ -99,7 +96,6 @@ test('every settings section survives missing desktop services and repeated navi
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expectTabControlsPanel(page, tab, settingsSectionLabels[section])
     await expect(dialog).toBeVisible()
-    expect(errors).toEqual([])
   }
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -107,13 +103,12 @@ test('every settings section survives missing desktop services and repeated navi
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('a profile photo and username are set in Account & app and kept on this device', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
@@ -126,10 +121,9 @@ test('a profile photo and username are set in Account & app and kept on this dev
   await photoRow
     .getByLabel('Profile photo file', { exact: true })
     .setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: png })
-  await expect(photoRow.getByTestId('profile-photo-preview')).toHaveAttribute(
-    'src',
-    /^data:image\/(?:webp|jpeg);base64,/
-  )
+  // The preview is decorative (the avatar is aria-hidden), so it is found by the ui package's slot.
+  const preview = photoRow.locator('[data-slot="avatar-image"]')
+  await expect(preview).toHaveAttribute('src', /^data:image\/(?:webp|jpeg);base64,/)
   await expect(photoRow.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
   const username = panel.getByRole('textbox', { name: 'Username', exact: true })
   await username.fill('octy')
@@ -137,13 +131,12 @@ test('a profile photo and username are set in Account & app and kept on this dev
   const stored = await page.evaluate(() => localStorage.getItem('adea:local-profile:v1'))
   expect(JSON.parse(stored ?? '{}')).toMatchObject({ name: 'octy' })
   await photoRow.getByRole('button', { name: 'Remove', exact: true }).click()
-  await expect(photoRow.getByTestId('profile-photo-preview')).toHaveCount(0)
+  await expect(preview).toHaveCount(0)
   await expect(photoRow.getByRole('button', { name: 'Upload', exact: true })).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {
-  const errors = await openSettingsHarness(page, true)
+  await openSettingsHarness(page, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
@@ -155,13 +148,12 @@ test('the app icon choice sits in Account & app and saves from there', async ({ 
   await second.click()
   await expect(second).toHaveAttribute('aria-pressed', 'true')
   await expect(panel.getByText('Could not save the app icon.')).toHaveCount(0)
-  expect(errors).toEqual([])
 })
 
 test('Name conversations from is kept on this device and cleared when back at the default', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
   const panel = settingsPanel(page, 'Agents')
@@ -176,13 +168,12 @@ test('Name conversations from is kept on this device and cleared when back at th
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('adea:thread-title:v1')))
     .toBeNull()
-  expect(errors).toEqual([])
 })
 
 test('Show message times is off by default and kept on this device once chosen', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
   const times = settingsPanel(page, 'Agents').getByRole('switch', { name: 'Show message times' })
@@ -196,11 +187,10 @@ test('Show message times is off by default and kept on this device once chosen',
   await times.press('Space')
   await expect(times).not.toBeChecked()
   await expect.poll(stored).toBeNull()
-  expect(errors).toEqual([])
 })
 
 test('Remember harness and model is on by default and can be turned off', async ({ page }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
   const remember = settingsPanel(page, 'Agents').getByRole('switch', {
@@ -225,13 +215,12 @@ test('Remember harness and model is on by default and can be turned off', async 
     .toBe(JSON.stringify({ remember: false, last: {}, efforts: {} }))
   await remember.press('Space')
   await expect(remember).toBeChecked()
-  expect(errors).toEqual([])
 })
 
 test('Files editor choices are kept on this device and cleared when back at the defaults', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const panel = settingsPanel(page, 'Input & notifications')
   // Word wrap moved to Appearance › Code; autosave is three choices, so a button group.
@@ -247,13 +236,12 @@ test('Files editor choices are kept on this device and cleared when back at the 
     .poll(() => page.evaluate(() => localStorage.getItem('adea:files-editor:v1')))
     .toBeNull()
   expect(await dialog.getByRole('tab', { name: 'Input & notifications' }).count()).toBe(1)
-  expect(errors).toEqual([])
 })
 
 test('Show hidden and ignored files is on by default and kept on this device only once turned off', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const panel = settingsPanel(page, 'Input & notifications')
   const hidden = panel.getByRole('switch', { name: 'Show hidden and ignored files' })
   const stored = () => page.evaluate(() => localStorage.getItem('adea:files-view:v1'))
@@ -266,13 +254,12 @@ test('Show hidden and ignored files is on by default and kept on this device onl
   await hidden.press('Space')
   await expect(hidden).toBeChecked()
   await expect.poll(stored).toBeNull()
-  expect(errors).toEqual([])
 })
 
 test('Send after dictating lives in the Voice section and is kept in the voice settings', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(
     settingsPanel(page, 'Input & notifications').getByText('Send after dictating')
@@ -289,13 +276,12 @@ test('Send after dictating lives in the Voice section and is kept in the voice s
       )
     )
     .toBe(true)
-  expect(errors).toEqual([])
 })
 
 test('Device sync on the web is a read-only note that sync runs in the desktop app', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const tab = dialog.getByRole('tab', { name: 'Device sync', exact: true })
   await tab.click()
@@ -308,25 +294,23 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
   await expect(
     panel.getByRole('button').and(panel.locator(':not([aria-label^="About "])'))
   ).toHaveCount(0)
-  expect(errors).toEqual([])
 })
 
 test('Device sync without a reachable desktop shell says its status is unavailable', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, false, false, true)
+  await openSettingsHarness(page, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Device sync', exact: true }).click()
   await expect(settingsPanel(page, 'Device sync')).toContainText(
     "Sync status isn't available right now."
   )
-  expect(errors).toEqual([])
 })
 
 test('the Input & notifications section renders without the app sound providers', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Input & notifications' })).toHaveAttribute(
@@ -345,11 +329,10 @@ test('the Input & notifications section renders without the app sound providers'
   const pressedBefore = await musicToggle.getAttribute('aria-pressed')
   await musicToggle.click()
   await expect(musicToggle).not.toHaveAttribute('aria-pressed', pressedBefore ?? '')
-  expect(errors).toEqual([])
 })
 
 test('leaving and re-entering the section keeps the dialog operable', async ({ page }) => {
-  const errors = await openSettingsHarness(page)
+  await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await page.getByRole('tab', { name: 'Privacy & data' }).click()
   await expect(settingsPanel(page, 'Privacy & data')).toBeVisible()
@@ -357,13 +340,12 @@ test('leaving and re-entering the section keeps the dialog operable', async ({ p
   await expect(dialog).toBeVisible()
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
   await expect(page.getByText('Workspace soundtrack')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('desktop settings persist changes after loading a missing preferences file', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, true)
+  await openSettingsHarness(page, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const inputPanel = settingsPanel(page, 'Input & notifications')
   const mentions = inputPanel.getByRole('switch', { name: 'Approval needed' })
@@ -383,11 +365,10 @@ test('desktop settings persist changes after loading a missing preferences file'
   await expect(mentions).not.toBeChecked()
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   await expect(previews).toBeChecked()
-  expect(errors).toEqual([])
 })
 
 test('an uncertain native settings write can be checked before another save', async ({ page }) => {
-  const errors = await openSettingsHarness(page, true, true)
+  await openSettingsHarness(page, true, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const mentions = dialog.getByRole('switch', { name: 'Approval needed' })
   await mentions.press('Space')
@@ -408,13 +389,12 @@ test('an uncertain native settings write can be checked before another save', as
   await expect(outcomeCheck).toHaveCount(0)
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   await expect(dialog.getByRole('switch', { name: 'Private notification previews' })).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('missing desktop bridge degrades private health and offers no System Settings actions without crashing', async ({
   page,
 }) => {
-  const errors = await openSettingsHarness(page, false, false, true)
+  await openSettingsHarness(page, false, false, true)
   expect(await page.evaluate(() => Reflect.get(window, '__adeaDesktop'))).toBeUndefined()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
@@ -429,12 +409,11 @@ test('missing desktop bridge degrades private health and offers no System Settin
   await expect(pane.getByText('Cannot check').first()).toBeVisible()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('Settings holds a Workspaces group between Account and Workflows', async ({ page }) => {
   // With the theme provider the framework's Appearance section is listed too, after Account.
-  const errors = await openSettingsHarness(page, false, false, false, true)
+  await openSettingsHarness(page, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
   const adeaLabels = settingsSections.map((section) => settingsSectionLabels[section])
@@ -448,7 +427,6 @@ test('Settings holds a Workspaces group between Account and Workflows', async ({
   expect(labels.indexOf('Your workspaces')).toBeLessThan(labels.indexOf('Agents'))
   for (const group of ['Account', 'Workspaces', 'Workflows', 'Data & access'])
     await expect(tablist.getByText(group, { exact: true }).first()).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 async function openWorkspaceSettingsHarness(
@@ -457,10 +435,8 @@ async function openWorkspaceSettingsHarness(
   readOnly = false,
   deviceLocal = false,
   connections = false
-): Promise<Error[]> {
+): Promise<void> {
   const path = '/__workspace-settings'
-  const errors: Error[] = []
-  page.on('pageerror', (error) => errors.push(error))
   await page.route('**' + path, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -487,13 +463,12 @@ async function openWorkspaceSettingsHarness(
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
   )
-  return errors
 }
 
 test('every workspace settings section renders standalone and keeps its deep link', async ({
   page,
 }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'general')
+  await openWorkspaceSettingsHarness(page, 'general')
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(dialog).toBeVisible()
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
@@ -514,7 +489,6 @@ test('every workspace settings section renders standalone and keeps its deep lin
       )
     ).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`#settings/workspace-${section}$`))
-    expect(errors).toEqual([])
   }
   await tablist.getByRole('tab', { name: 'General', exact: true }).focus()
   await page.keyboard.press('ArrowDown')
@@ -527,11 +501,10 @@ test('every workspace settings section renders standalone and keeps its deep lin
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   expect(new URL(page.url()).hash).toBe('')
-  expect(errors).toEqual([])
 })
 
 test('General saves workspace identity changes as they are made', async ({ page }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'general')
+  await openWorkspaceSettingsHarness(page, 'general')
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
   const panel = settingsPanel(page, 'General')
   await expect(panel.getByRole('status', { name: 'Workspace identity save status' })).toHaveText(
@@ -584,13 +557,12 @@ test('General saves workspace identity changes as they are made', async ({ page 
     )
     .toMatchObject({ accent: '#3a7bd5', version: 6 })
   await expect(accent.getByRole('radio', { checked: true })).toHaveCount(0)
-  expect(errors).toEqual([])
 })
 
 test('Home on this device is customized and kept on the device, with no hosted call', async ({
   page,
 }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'general', false, true)
+  await openWorkspaceSettingsHarness(page, 'general', false, true)
   const panel = settingsPanel(page, 'General')
   const status = panel.getByRole('status', { name: 'Workspace identity save status' })
   await expect(status).toHaveText('Changes save as you make them.')
@@ -640,16 +612,14 @@ test('Home on this device is customized and kept on the device, with no hosted c
     settingsPanel(page, 'General').getByRole('button', { name: 'Workspace icon: Rocket' })
   ).toBeVisible()
   expect(await page.locator('#harness-root').getAttribute('data-hosted-calls')).toBeNull()
-  expect(errors).toEqual([])
 })
 
 test('a host without workspace updates renders General read-only', async ({ page }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'general', true)
+  await openWorkspaceSettingsHarness(page, 'general', true)
   const panel = settingsPanel(page, 'General')
   await expect(panel.getByRole('textbox', { name: 'Workspace name' })).toBeDisabled()
   await expect(panel.getByText('Changes save as you make them.')).toHaveCount(0)
   await expect(panel.getByRole('group', { name: 'Virtual world' })).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 /** Inert canary standing in for a provider key; it must never reappear on the page. */
@@ -660,10 +630,8 @@ async function openControlPlaneHarness(
   mode: 'scoped' | 'unavailable',
   section: 'providers',
   options: { connections?: boolean; modelSeed?: 'registered' } = {}
-): Promise<Error[]> {
+): Promise<void> {
   const path = '/__workspace-settings'
-  const errors: Error[] = []
-  page.on('pageerror', (error) => errors.push(error))
   await page.route('**' + path, (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -687,7 +655,6 @@ async function openControlPlaneHarness(
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
   )
-  return errors
 }
 
 async function recordedRequests(page: Page) {
@@ -699,7 +666,7 @@ async function recordedRequests(page: Page) {
 test('Providers replaces and removes a key, then adds one picked from the list with a write-only key', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  await openControlPlaneHarness(page, 'scoped', 'providers')
   const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('heading', { name: 'Providers' })).toBeVisible()
   await expect(panel.getByText('API key · added 2026-10-06')).toBeVisible()
@@ -752,13 +719,12 @@ test('Providers replaces and removes a key, then adds one picked from the list w
 
   // The key left once per write and never appears anywhere in the page.
   expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
-  expect(errors).toEqual([])
 })
 
 test('a second key of a provider is named, and the provider row picks which key is used', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  await openControlPlaneHarness(page, 'scoped', 'providers')
   const panel = settingsPanel(page, 'Providers')
   // One key: no picker, only a way to add another.
   await expect(panel.getByRole('combobox', { name: 'Key for OpenAI' })).toHaveCount(0)
@@ -787,7 +753,6 @@ test('a second key of a provider is named, and the provider row picks which key 
   )
   expect(created?.body).toMatchObject({ provider: 'openai', name: 'work' })
   expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
-  expect(errors).toEqual([])
 })
 
 type ModelState = {
@@ -846,7 +811,7 @@ async function addAnthropicKey(page: Page) {
 test('a key saved before automatic setup is set up from its row and becomes the lead model', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  await openControlPlaneHarness(page, 'scoped', 'providers')
   const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByText('API key · added 2026-10-06 · Models not set up')).toBeVisible()
   expect((await modelState(page)).connections).toEqual([])
@@ -866,13 +831,12 @@ test('a key saved before automatic setup is set up from its row and becomes the 
     lead: { connectionRef: openai!.connectionRef, providerModel: 'gpt-5.5' },
     child: { connectionRef: openai!.connectionRef, providerModel: 'gpt-5.5' },
   })
-  expect(errors).toEqual([])
 })
 
 test('replacing a key moves the lead, threads and direct sessions to it with their models', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
@@ -899,11 +863,10 @@ test('replacing a key moves the lead, threads and direct sessions to it with the
     'revoked'
   )
   expect(activeConnections(state, 'anthropic')).toHaveLength(1)
-  expect(errors).toEqual([])
 })
 
 test('replacing a key leaves roles on other providers as they were', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
@@ -932,13 +895,12 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
     child: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
     direct: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
   })
-  expect(errors).toEqual([])
 })
 
 test('a failed model registration is reported, and Set up models finishes it without a duplicate', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
@@ -973,13 +935,12 @@ test('a failed model registration is reported, and Set up models finishes it wit
   )
   expect(writes).toHaveLength(1)
   expect(activeConnections(await modelState(page), 'anthropic')).toHaveLength(1)
-  expect(errors).toEqual([])
 })
 
 test('a model inventory that cannot be read is a failed setup, not a silent success', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  await openControlPlaneHarness(page, 'scoped', 'providers')
   const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toBeVisible()
   await failModelCalls(page, 'inventory')
@@ -998,11 +959,10 @@ test('a model inventory that cannot be read is a failed setup, not a silent succ
   await expect(
     panel.getByRole('status').filter({ hasText: /^Anthropic models are set up\./u })
   ).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('a defaults save that loses a race is retried on the new revision', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
@@ -1020,13 +980,12 @@ test('a defaults save that loses a race is retried on the new revision', async (
     connectionRef: current!.connectionRef,
     providerModel: 'gpt-5.5',
   })
-  expect(errors).toEqual([])
 })
 
 test('defaults that cannot be saved keep the old connection working until the retry moves them', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
@@ -1057,7 +1016,6 @@ test('defaults that cannot be saved keep the old connection working until the re
   expect(current).toMatchObject({ credentialRevision: 2 })
   for (const role of ['lead', 'child', 'direct'] as const)
     expect(state.defaults[role]?.connectionRef).toBe(current!.connectionRef)
-  expect(errors).toEqual([])
 })
 
 /** Closes Settings and opens it again, so the Providers pane mounts fresh. */
@@ -1074,7 +1032,7 @@ for (const failure of ['register', 'save'] as const)
   test(`a replacement whose ${failure === 'register' ? 'registration' : 'defaults save'} failed still offers Set up models after Settings reopens`, async ({
     page,
   }) => {
-    const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+    await openControlPlaneHarness(page, 'scoped', 'providers', {
       modelSeed: 'registered',
     })
     const panel = settingsPanel(page, 'Providers')
@@ -1119,13 +1077,12 @@ for (const failure of ['register', 'save'] as const)
     await expect(
       settingsPanel(page, 'Providers').getByRole('button', { name: 'Set up OpenAI models' })
     ).toHaveCount(0)
-    expect(errors).toEqual([])
   })
 
 test('Sign in runs the harness sign-in and lists the subscription as signed in', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
+  await openControlPlaneHarness(page, 'scoped', 'providers', {
     connections: true,
   })
   const panel = settingsPanel(page, 'Providers')
@@ -1142,16 +1099,14 @@ test('Sign in runs the harness sign-in and lists the subscription as signed in',
     panel.getByRole('status').filter({ hasText: 'Signed in to Anthropic.' })
   ).toBeVisible()
   await expect(panel.getByText('Claude Pro or Max, through Claude Code')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 test('outside the desktop app providers say they stay on the workspace machine', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'unavailable', 'providers')
+  await openControlPlaneHarness(page, 'unavailable', 'providers')
   const providers = settingsPanel(page, 'Providers')
   await expect(providers.getByText('Manage providers in Adea Desktop.')).toBeVisible()
-  expect(errors).toEqual([])
 })
 
 // Token values arrive as `#rrggbb`; computed colors as `rgb(r, g, b)`.
@@ -1212,7 +1167,7 @@ test('opening another workspace settings section resets its panel scroll positio
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 540 })
-  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  await openControlPlaneHarness(page, 'scoped', 'providers')
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   // The shared settings layout scrolls its panels in one viewport beside the navigation.
   const scrollport = dialog.locator('[data-slot="settings-layout-panels"]')
@@ -1242,14 +1197,13 @@ test('opening another workspace settings section resets its panel scroll positio
     return element.getBoundingClientRect().top - panels.getBoundingClientRect().top
   })
   expect(pinned).toBeLessThan(24)
-  expect(errors).toEqual([])
 })
 
 test('harness accounts list the installed harnesses, reorder them and make one the default', async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.removeItem('adea:harness-order:v1'))
-  const errors = await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
+  await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
   const panel = settingsPanel(page, 'Providers')
   const list = panel.getByRole('list', { name: 'Harnesses' })
   const rows = list.getByRole('listitem')
@@ -1278,9 +1232,17 @@ test('harness accounts list the installed harnesses, reorder them and make one t
   await expect(list.getByRole('button', { name: 'Reorder Pi' })).toBeFocused()
 
   // Dragging a row onto another drops it before that one.
-  await list
-    .getByRole('button', { name: 'Reorder Claude Code' })
-    .dragTo(rows.nth(0), { targetPosition: { x: 40, y: 8 } })
+  const dropTarget = rows.nth(0)
+  await list.getByRole('button', { name: 'Reorder Claude Code' }).hover()
+  await page.mouse.down()
+  try {
+    // The first move begins the native drag. The second delivers dragover to the row.
+    await dropTarget.hover({ position: { x: 40, y: 8 } })
+    await dropTarget.hover({ position: { x: 41, y: 8 } })
+    await expect(dropTarget).toHaveAttribute('data-drop-target', 'true')
+  } finally {
+    await page.mouse.up()
+  }
   await expect(rows.nth(0)).toContainText('Claude Code')
 
   // The order is kept on the device.
@@ -1295,14 +1257,12 @@ test('harness accounts list the installed harnesses, reorder them and make one t
       '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
     )
     .catch(() => undefined)
-  expect(errors).toEqual([])
 })
 
 test('a harness row names no account: keys are picked under Providers', async ({ page }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
+  await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
   const panel = settingsPanel(page, 'Providers')
   await expect(panel.locator('[data-harness-id="claude-code"]')).toBeVisible()
   await expect(panel.getByRole('combobox', { name: /^Account for / })).toHaveCount(0)
   await expect(panel.getByText('Use device default')).toHaveCount(0)
-  expect(errors).toEqual([])
 })

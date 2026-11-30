@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { expect, test } from './support/fixtures'
 
 import {
   INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS,

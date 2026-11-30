@@ -4,7 +4,8 @@
 // the settings surface shows. Guests and unknown identities keep the generic owner sentence.
 import type { Page } from '@playwright/test'
 
-import { expect, test } from '../start/browser/fixtures'
+import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
+import { expect, test } from './support/fixtures'
 
 const workspace = {
   id: 'workspace-creation-owner-e2e',
@@ -19,7 +20,7 @@ const workspace = {
 
 /** Opens the switcher in the top bar and chooses New workspace. */
 async function openNewWorkspaceDialog(page: Page) {
-  const toolbar = page.locator('[data-slot="shell-top-bar"]')
+  const toolbar = page.getByLabel('ADEA toolbar')
   await expect(toolbar.getByRole('button', { name: /^Switch workspace/ })).toBeVisible({
     timeout: 30_000,
   })
@@ -31,12 +32,7 @@ async function openNewWorkspaceDialog(page: Page) {
 }
 
 async function mockPrincipal(page: Page, principal: Record<string, unknown>) {
-  await page.route('**/api/workspaces/bootstrap', async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: { activeWorkspace: workspace, principal, workspaces: [workspace] },
-    })
-  })
+  await serveEmptyWorkspaceApi(page, { workspace, principal })
 }
 
 test("a signed-in owner's new-workspace draft names the account in the chat view", async ({

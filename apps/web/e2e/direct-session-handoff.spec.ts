@@ -15,7 +15,8 @@
 // shared service is touched. The harness is built once per file and served
 // on an ephemeral loopback port that closes after the file.
 import axe from 'axe-core'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Page } from '@playwright/test'
 
 import {
   startBundledHarnessServer,
@@ -36,24 +37,9 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-function trackPageErrors(page: Page): string[] {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(`console.error: ${message.text()}`)
-  })
-  return errors
-}
-
-async function openHarness(page: Page): Promise<string[]> {
-  const errors = trackPageErrors(page)
+async function openHarness(page: Page): Promise<void> {
   await page.goto(url)
   await expect(page.getByRole('region', { name: 'Direct session handoff' })).toBeVisible()
-  return errors
-}
-
-function expectNoErrors(errors: readonly string[]): void {
-  expect(errors).toEqual([])
 }
 
 function section(page: Page) {
@@ -61,19 +47,18 @@ function section(page: Page) {
 }
 
 test('turn initiation explains requesting and its limit', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   // Fresh channel-linked session with no turn: the initiation guidance
   // names what requesting does and keeps the unverified-claim limit
   // explicit, beside the enabled request control.
   await expect(section(page).getByText(/Hand off to ask the lead/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 test('a direct session attaches read-only: nothing is invented from the bound run', async ({
   page,
 }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await expect(section(page).getByText('Attached · read-only reference')).toBeVisible()
   // The bound run proves execution, not a chief-of-staff handoff: the lead
   // row fails closed naming the missing turn, while the session run it does
@@ -84,64 +69,55 @@ test('a direct session attaches read-only: nothing is invented from the bound ru
     'No lead turn is claimed'
   )
   await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 // Approval state is visible truth, never a silent guess (#1177). Approval events
 // carry no qualified identity, so a requested event cannot be matched to its
 // resolution: the strip says the status is unknown instead of hiding it, and
 // "awaiting approval" appears only from the host's explicit fact.
-async function openApprovalHarness(page: Page, query: string): Promise<string[]> {
-  const errors = trackPageErrors(page)
+async function openApprovalHarness(page: Page, query: string): Promise<void> {
   await page.goto(`${url}?${query}`)
   await expect(section(page)).toBeVisible()
-  return errors
 }
 
 test.describe('approval state is shown truthfully', () => {
   test('a requested approval with no explicit fact reads as unknown, not awaiting', async ({
     page,
   }) => {
-    const errors = await openApprovalHarness(page, 'approvals=requested')
+    await openApprovalHarness(page, 'approvals=requested')
     await expect(section(page).getByText('approval status unknown')).toBeVisible()
     await expect(section(page).getByText('awaiting approval')).toHaveCount(0)
-    expectNoErrors(errors)
   })
 
   test('a requested and later resolved approval is still unknown (no identity to match)', async ({
     page,
   }) => {
-    const errors = await openApprovalHarness(page, 'approvals=requested-resolved')
+    await openApprovalHarness(page, 'approvals=requested-resolved')
     await expect(section(page).getByText('approval status unknown')).toBeVisible()
     await expect(section(page).getByText('awaiting approval')).toHaveCount(0)
-    expectNoErrors(errors)
   })
 
   test('an incomplete retained window is unknown even with no approval event', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'window=incomplete')
+    await openApprovalHarness(page, 'window=incomplete')
     await expect(section(page).getByText('approval status unknown')).toBeVisible()
-    expectNoErrors(errors)
   })
 
   test('a complete window with no approval request shows neither label', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'approvals=none')
+    await openApprovalHarness(page, 'approvals=none')
     await expect(section(page).getByText('approval status unknown')).toHaveCount(0)
     await expect(section(page).getByText('awaiting approval')).toHaveCount(0)
-    expectNoErrors(errors)
   })
 
   test("the host's explicit awaiting fact shows awaiting, and explicit false shows neither", async ({
     page,
   }) => {
-    const awaiting = await openApprovalHarness(page, 'approvals=requested&awaiting=true')
+    await openApprovalHarness(page, 'approvals=requested&awaiting=true')
     await expect(section(page).getByText('awaiting approval')).toBeVisible()
     await expect(section(page).getByText('approval status unknown')).toHaveCount(0)
-    expectNoErrors(awaiting)
 
-    const none = await openApprovalHarness(page, 'approvals=requested&awaiting=false')
+    await openApprovalHarness(page, 'approvals=requested&awaiting=false')
     await expect(section(page).getByText('awaiting approval')).toHaveCount(0)
     await expect(section(page).getByText('approval status unknown')).toHaveCount(0)
-    expectNoErrors(none)
   })
 })
 
@@ -150,34 +126,31 @@ test.describe('approval state is shown truthfully', () => {
 // and partial states named.
 test.describe('evidence and child delegations are shown truthfully', () => {
   test('the strip counts raw events and says it is not current state', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'approvals=requested-resolved')
+    await openApprovalHarness(page, 'approvals=requested-resolved')
     const strip = section(page).getByRole('region', {
       name: 'Evidence from the retained transcript',
     })
     await expect(strip.getByText('1 requested, 1 closed')).toBeVisible()
     await expect(strip.getByText(/Raw event counts/)).toBeVisible()
     await expect(strip.getByText('approval.resolved #2')).toBeVisible()
-    expectNoErrors(errors)
   })
 
   test('an incomplete window says its counts are lower bounds', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'window=incomplete')
+    await openApprovalHarness(page, 'window=incomplete')
     await expect(section(page).getByText(/counts are lower bounds/)).toBeVisible()
-    expectNoErrors(errors)
   })
 
   test('with no children read the view says so instead of "no children"', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'approvals=none')
+    await openApprovalHarness(page, 'approvals=none')
     const children = section(page).getByRole('region', { name: 'Child delegations' })
     await expect(children.getByText(/aren’t shown here/)).toBeVisible()
     await expect(children.getByText(/no child delegations/)).toHaveCount(0)
-    expectNoErrors(errors)
   })
 
   test('a complete read lists children with unconfirmed stop requests as claims', async ({
     page,
   }) => {
-    const errors = await openApprovalHarness(page, 'children=complete')
+    await openApprovalHarness(page, 'children=complete')
     const children = section(page).getByRole('region', { name: 'Child delegations' })
     await expect(children.getByText('2 children reported.')).toBeVisible()
     await expect(children.getByText('reviewer')).toBeVisible()
@@ -187,27 +160,24 @@ test.describe('evidence and child delegations are shown truthfully', () => {
     await expect(
       page.getByRole('button', { name: 'Cancel descendants', exact: true })
     ).toBeDisabled()
-    expectNoErrors(errors)
   })
 
   test('a partial read names how many children it did not show', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'children=partial')
+    await openApprovalHarness(page, 'children=partial')
     await expect(section(page).getByText('Showing 1 of 4 children; 3 not shown.')).toBeVisible()
-    expectNoErrors(errors)
   })
 
   test('an unavailable read shows no count and no empty list', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'children=unavailable')
+    await openApprovalHarness(page, 'children=unavailable')
     const children = section(page).getByRole('region', { name: 'Child delegations' })
     await expect(children.getByText(/Control plane unreachable/)).toBeVisible()
     await expect(children.getByRole('listitem')).toHaveCount(0)
-    expectNoErrors(errors)
   })
 
   test('the strip and the children list have no serious accessibility violations', async ({
     page,
   }) => {
-    const errors = await openApprovalHarness(page, 'approvals=requested-resolved&children=complete')
+    await openApprovalHarness(page, 'approvals=requested-resolved&children=complete')
     await page.addScriptTag({ content: axe.source })
     const violations = await page.evaluate(async () => {
       const runner = (
@@ -226,20 +196,18 @@ test.describe('evidence and child delegations are shown truthfully', () => {
       }))
     })
     expect(violations).toEqual([])
-    expectNoErrors(errors)
   })
 
   test('a complete read with no children says there are none', async ({ page }) => {
-    const errors = await openApprovalHarness(page, 'children=none')
+    await openApprovalHarness(page, 'children=none')
     await expect(
       section(page).getByText('The control plane reports no child delegations.')
     ).toBeVisible()
-    expectNoErrors(errors)
   })
 })
 
 test('an effect-shaped live turn stays unavailable; stops stay distinct', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   // Requested reference only: no explicit target-bound observation exists,
   // so nothing coordinates — but the lead and session stops stay distinct.
@@ -258,11 +226,10 @@ test('an effect-shaped live turn stays unavailable; stops stay distinct', async 
   await expect(page.getByLabel('Lead cancel calls')).toHaveText('0')
   await expect(page.getByLabel('Session cancel calls')).toHaveText('1')
   await expect(page.getByLabel('Active draft')).toHaveText('unsent coordination note')
-  expectNoErrors(errors)
 })
 
 test('an unlinked session ignores the workspace turn', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
 
@@ -274,22 +241,20 @@ test('an unlinked session ignores the workspace turn', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Show session 1' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('an ambiguous task link fails closed instead of picking a channel', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Add ambiguous channel' }).click()
   await expect(section(page).getByText('Attached · read-only reference')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop lead', exact: true })).toBeDisabled()
-  expectNoErrors(errors)
 })
 
 test('an unrelated channel never disables the linked handoff', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await page.getByRole('button', { name: 'Observe unrelated channel' }).click()
   // Other lead conversations are irrelevant: the tracked request stays put
@@ -297,13 +262,12 @@ test('an unrelated channel never disables the linked handoff', async ({ page }) 
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop lead', exact: true })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 test('explicit handoff admits through the canonical path with server-side recovery', async ({
   page,
 }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   // No turn observed yet: the handoff button offers an explicit request.
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
@@ -348,11 +312,10 @@ test('explicit handoff admits through the canonical path with server-side recove
   await expect(page.getByLabel('Cancelled run ids')).toHaveText('')
   await expect(page.getByLabel('Active draft')).toHaveText('unsent coordination note')
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 test('a stale request names both generations and re-requests cleanly', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
   await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
@@ -364,11 +327,10 @@ test('a stale request names both generations and re-requests cleanly', async ({ 
   await expect(page.getByLabel('Admission posts')).toHaveText('2')
   await page.getByRole('button', { name: 'Resolve admission' }).click()
   await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('a foreign turn grants nothing and keeps handoff available', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe foreign lead turn' }).click()
   // The foreign turn never leaks: attached, handoff still offered. (The
   // named mismatch notice is unit-proven for unfiltered arrivals.)
@@ -377,31 +339,28 @@ test('a foreign turn grants nothing and keeps handoff available', async ({ page 
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
   await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('ACTUAL stale session generation refuses before any post', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   // The authority record advances behind the view: the view still shows
   // generation 3, but the host is at 5. No admission may be built.
   await page.getByRole('button', { name: 'Advance authority generation' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('alert').getByText(/advanced to generation 5/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
-  expectNoErrors(errors)
 })
 
 test('a wrong task binding refuses before any post', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Retarget authority task' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('alert').getByText(/bound to another task/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
-  expectNoErrors(errors)
 })
 
 test('revoked session control and phantom sessions refuse before any post', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Toggle session control' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('alert').getByText(/control permission/)).toBeVisible()
@@ -411,11 +370,10 @@ test('revoked session control and phantom sessions refuse before any post', asyn
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('alert').getByText(/not_found/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
-  expectNoErrors(errors)
 })
 
 test('a runtime binding to another session never coordinates', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   // First a clean own-session claim tracks as requested...
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
@@ -433,11 +391,10 @@ test('a runtime binding to another session never coordinates', async ({ page }) 
   await expect(page.locator(`#${await handoff.getAttribute('aria-describedby')}`)).toContainText(
     'already outstanding'
   )
-  expectNoErrors(errors)
 })
 
 test('a control-plane-reported observation displays without coordinating', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
   await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
@@ -453,11 +410,10 @@ test('a control-plane-reported observation displays without coordinating', async
   await expect(
     section(page).getByText(/Control plane reports execution in session ses_/)
   ).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('a live observed turn blocks a second admission', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
   const handoff = page.getByRole('button', { name: 'Hand off to lead', exact: true })
@@ -466,13 +422,12 @@ test('a live observed turn blocks a second admission', async ({ page }) => {
     'already outstanding'
   )
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
-  expectNoErrors(errors)
 })
 
 test('concurrent starts admit once: double activation never duplicates the cancel', async ({
   page,
 }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
 
@@ -485,13 +440,12 @@ test('concurrent starts admit once: double activation never duplicates the cance
 
   await page.getByRole('button', { name: 'Reject admission' }).click()
   await expect(page.getByRole('alert').getByText(/transport lost/)).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('a replaced register run retargets session-stop instead of applying stale facts', async ({
   page,
 }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   // The register now binds run-2 with no run objects supplied: the stop
   // resolves by the current binding and names the new run explicitly.
@@ -508,11 +462,10 @@ test('a replaced register run retargets session-stop instead of applying stale f
   // Supplying the fresh run object validates the binding the same way.
   await page.getByRole('button', { name: 'Supply replacement run facts' }).click()
   await expect(sessionStop).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 test('a late completion cannot mark the newly selected session coordinated', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Show session 2' }).click()
@@ -526,11 +479,10 @@ test('a late completion cannot mark the newly selected session coordinated', asy
 
   await page.getByRole('button', { name: 'Show session 1' }).click()
   await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test('ABA: an old completion cannot clear a new action’s busy state', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Show session 2' }).click()
@@ -555,11 +507,10 @@ test('ABA: an old completion cannot clear a new action’s busy state', async ({
 
   await page.getByRole('button', { name: 'Resolve session cancel' }).click()
   await expect(page.getByLabel('Cancelled run ids')).toHaveText('run-1')
-  expectNoErrors(errors)
 })
 
 test('out-of-order resolutions apply newest-first: stale reads never win', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
 
@@ -574,11 +525,10 @@ test('out-of-order resolutions apply newest-first: stale reads never win', async
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Stop lead', exact: true })).toBeDisabled()
-  expectNoErrors(errors)
 })
 
 test('browser reload retains the re-read lead-turn facts', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
 
@@ -594,11 +544,10 @@ test('browser reload retains the re-read lead-turn facts', async ({ page }) => {
   await expect(section(page).getByText('gen 3', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Active draft')).toHaveText('unsent coordination note')
   await expect(page.getByLabel('Lead turn state')).toHaveText('running')
-  expectNoErrors(errors)
 })
 
 test('keyboard reachability, visible focus, and keyboard activation', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   let focusedName: string | undefined
   for (let tab = 0; tab < 40; tab += 1) {
@@ -627,11 +576,10 @@ test('keyboard reachability, visible focus, and keyboard activation', async ({ p
   ).toBeVisible()
   await page.getByRole('button', { name: 'Resolve session cancel' }).click()
   await expect(page.getByLabel('Cancelled run ids')).toHaveText('run-1')
-  expectNoErrors(errors)
 })
 
 test('assistive-technology tree: names, disabled states, and reason linkage', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   const job = page.getByRole('button', { name: 'Cancel job', exact: true })
   const descendants = page.getByRole('button', { name: 'Cancel descendants', exact: true })
   await expect(job).toBeDisabled()
@@ -651,11 +599,10 @@ test('assistive-technology tree: names, disabled states, and reason linkage', as
   await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Go online' }).click()
   await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toBeEnabled()
-  expectNoErrors(errors)
 })
 
 test('narrow viewport and 200% text keep every control reachable', async ({ page }) => {
-  const errors = await openHarness(page)
+  await openHarness(page)
   await page.setViewportSize({ width: 360, height: 800 })
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '32px'
@@ -666,14 +613,13 @@ test('narrow viewport and 200% text keep every control reachable', async ({ page
   expect(overflow).toBeLessThanOrEqual(1)
   await expect(page.getByRole('button', { name: 'Stop lead', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toBeVisible()
-  expectNoErrors(errors)
 })
 
 test.describe('reduced motion', () => {
   test.use({ reducedMotion: 'reduce' })
 
   test('no motion animation and full operability', async ({ page }) => {
-    const errors = await openHarness(page)
+    await openHarness(page)
     const handoff = section(page)
     const motion = await handoff.evaluate((element) => {
       const computed = getComputedStyle(element)
@@ -685,7 +631,6 @@ test.describe('reduced motion', () => {
     expect(motion).toEqual({ transitionDuration: '0s', animationName: 'none' })
     await page.getByRole('button', { name: 'Observe live lead turn' }).click()
     await expect(handoff.getByText(/no explicit target-bound/, { exact: true })).toBeVisible()
-    expectNoErrors(errors)
   })
 })
 
@@ -693,12 +638,14 @@ test.describe('a lost answer is an unknown outcome, not a failure', () => {
   test('a dropped admission says it may have applied and offers a status check', async ({
     page,
   }) => {
-    const errors = await openHarness(page)
+    await openHarness(page)
     await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
     await expect(page.getByLabel('Admission posts')).toHaveText('1')
     await page.getByRole('button', { name: 'Drop admission connection' }).click()
 
-    const alert = section(page).locator('.dev-handoff__error').getByRole('alert')
+    const alert = section(page)
+      .getByRole('alert')
+      .filter({ hasText: 'The handoff request may have been applied' })
     await expect(alert).toHaveText(
       'The handoff request may have been applied before the connection was lost (Failed to fetch). Check status before trying again.'
     )
@@ -708,20 +655,19 @@ test.describe('a lost answer is an unknown outcome, not a failure', () => {
     await expect(page.getByLabel('Lead refreshes')).toHaveText('1')
     // The row stays usable: the server dedupes a retried admission.
     await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
-    expectNoErrors(errors)
   })
 
   test('a lead stop applied on the server but answered into a dropped connection', async ({
     page,
   }) => {
-    const errors = await openHarness(page)
+    await openHarness(page)
     await page.getByRole('button', { name: 'Observe live lead turn' }).click()
     await page.getByRole('button', { name: 'Stop lead', exact: true }).click()
     await page.getByRole('button', { name: 'Drop lead cancel answer' }).click()
 
-    await expect(section(page).locator('.dev-handoff__error').getByRole('alert')).toContainText(
-      'The lead stop may have been applied before the connection was lost'
-    )
+    await expect(
+      section(page).getByRole('alert').filter({ hasText: 'The lead stop may have been applied' })
+    ).toContainText('The lead stop may have been applied before the connection was lost')
     await expect(page.getByLabel('Lead refreshes')).toHaveText('0')
     const check = section(page).getByRole('button', { name: 'Check status', exact: true })
     await check.focus()
@@ -731,22 +677,20 @@ test.describe('a lost answer is an unknown outcome, not a failure', () => {
     await expect(page.getByLabel('Lead cancel calls')).toHaveText('1')
     await expect(page.getByLabel('Session cancel calls')).toHaveText('0')
     await expect(page.getByLabel('Active draft')).toHaveText('unsent coordination note')
-    expectNoErrors(errors)
   })
 
   test('a conflict re-reads the lead facts and keeps a plain retry', async ({ page }) => {
-    const errors = await openHarness(page)
+    await openHarness(page)
     await page.getByRole('button', { name: 'Observe live lead turn' }).click()
     await page.getByRole('button', { name: 'Stop lead', exact: true }).click()
     await page.getByRole('button', { name: 'Refuse lead cancel with conflict' }).click()
 
-    await expect(section(page).locator('p.dev-handoff__error[role="alert"]')).toHaveText(
-      'Lead turn changed Try the action again.'
-    )
+    await expect(
+      section(page).getByRole('alert').filter({ hasText: 'Lead turn changed' })
+    ).toHaveText('Lead turn changed Try the action again.')
     await expect(page.getByLabel('Lead refreshes')).toHaveText('1')
     await expect(
       section(page).getByRole('button', { name: 'Check status', exact: true })
     ).toHaveCount(0)
-    expectNoErrors(errors)
   })
 })

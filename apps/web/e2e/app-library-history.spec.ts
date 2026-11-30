@@ -2,7 +2,8 @@
 // journeys use the actual shell (no harness) with every workspace API mocked, so no database is needed.
 // The bootstrap helper mirrors workspace-selection-deep-links.spec.ts; it is copied here, not shared,
 // so this spec adds no edit to an existing file.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from './support/fixtures'
+import type { Page } from '@playwright/test'
 
 const timestamp = '2026-10-19T10:00:00.000Z'
 const workWorkspace = {

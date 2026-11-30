@@ -16,6 +16,7 @@ import {
   terminalPaneHarnessModuleSource,
 } from './helpers/dev-terminal-pane-harness'
 import { test } from './helpers/app-harness-test'
+import { noWebglLaunchOptions, refuseWebgl } from './helpers/no-webgl'
 
 // The terminal's search: Cmd+F on a Mac, Ctrl+Shift+F elsewhere (Cmd+Shift+F is focus mode).
 const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f'
@@ -24,10 +25,9 @@ const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+
 // into a canvas where no text is assertable, while the WebGL/DOM fallback
 // ladder itself is pinned by the renderer-policy unit tests. Disabling WebGL
 // exercises the pane's real webglInitFailed → DOM fallback path on mount.
-test.use({
-  launchOptions: {
-    args: ['--disable-webgl', '--disable-webgl2', '--disable-features=LocalNetworkAccessChecks'],
-  },
+test.use({ launchOptions: noWebglLaunchOptions })
+test.beforeEach(async ({ page, browserName }) => {
+  await refuseWebgl(page, browserName)
 })
 
 /** Reads the harness report from the page. */
@@ -522,8 +522,16 @@ test.describe('terminal pane (real xterm surface)', () => {
       expect(pageErrors).toEqual([])
     })
 
-    test('a failed search chunk is reported without disturbing the terminal', async ({ page }) => {
-      await page.route(SEARCH_CHUNK, (route) => route.abort())
+    test('a failed search chunk is reported without disturbing the terminal', async ({
+      page,
+      consoleGuard,
+    }) => {
+      consoleGuard.expect({
+        why: 'the server refuses the search add-on to exercise the terminal fallback',
+        status: 503,
+        url: SEARCH_CHUNK,
+      })
+      await page.route(SEARCH_CHUNK, (route) => route.fulfill({ status: 503 }))
       const pane = await openHarness(page)
       await seedNeedles(page, pane)
       await pane.click()
@@ -556,7 +564,13 @@ test.describe('terminal pane (real xterm surface)', () => {
 
     test('output renders on DOM while the WebGL chunk downloads and a failed chunk keeps DOM', async ({
       page,
+      consoleGuard,
     }) => {
+      consoleGuard.expect({
+        why: 'the server refuses the WebGL add-on to exercise the DOM fallback',
+        status: 503,
+        url: WEBGL_CHUNK,
+      })
       const requests: string[] = []
       let fail!: () => void
       const gate = new Promise<void>((resolve) => {
@@ -565,7 +579,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await page.route(WEBGL_CHUNK, async (route) => {
         requests.push(route.request().url())
         await gate
-        await route.abort()
+        await route.fulfill({ status: 503 })
       })
       const pane = await openHarness(page)
       await expect.poll(() => requests.length).toBe(1)

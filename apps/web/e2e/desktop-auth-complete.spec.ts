@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 // The desktop handoff page's early-access state links to the project on
 // GitHub. Bare lucide SVGs render display:block at their intrinsic 24px
@@ -46,6 +46,38 @@ test('a valid handoff shows the return link for command line sign-in', async ({ 
   await expect(page.getByRole('button', { name: 'Copy return link' })).toBeVisible()
 })
 
+/** Every `adea://` launch the page attempts, in order. */
+function schemeLaunches(page: Page): string[] {
+  const launches: string[] = []
+  page.on('request', (request) => {
+    if (request.url().startsWith('adea:')) launches.push(request.url())
+  })
+  return launches
+}
+
+// A browser launches a custom scheme only from a user gesture: Chromium refuses one without it
+// and WebKit's attempt cancels the page's own module loads. So the page never launches `adea://`
+// by itself; "Open ADEA" does, on the press.
+test('a valid handoff opens ADEA only when Open ADEA is pressed', async ({ page }) => {
+  const callback = `adea://auth/callback?code=${'c'.repeat(16)}&nonce=${'n'.repeat(22)}&state=${'s'.repeat(22)}`
+  const launches = schemeLaunches(page)
+  await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent(callback)}`, {
+    waitUntil: 'load',
+  })
+  await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveValue(callback)
+  const status = page.getByRole('status')
+  await expect(status).toHaveText('Open ADEA to continue. You can close this tab after.')
+  await page.waitForLoadState('networkidle')
+  expect(launches).toEqual([])
+
+  await page.getByRole('button', { name: 'Open ADEA' }).click()
+  await expect.poll(() => launches).toEqual([callback])
+  await expect(status).toHaveText('Opening ADEA. You can close this tab.')
+  // The page stays, with the return link still there to copy.
+  await expect(page).toHaveURL(/\/auth\/desktop\/complete$/)
+  await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveValue(callback)
+})
+
 test('an invalid handoff shows no return link', async ({ page }) => {
   await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent('https://evil.example/')}`)
   await expect(page.getByText('Return link expired')).toBeVisible()
@@ -61,4 +93,21 @@ test('a bound denial shows early access without a success or CLI credential hand
   await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open ADEA' })).toBeVisible()
   await expect(page).toHaveURL(/\/auth\/desktop\/complete$/)
+})
+
+test('a bound denial returns the app to sign-in only when Open ADEA is pressed', async ({
+  page,
+}) => {
+  const callback = `adea://auth/callback?error=early_access&nonce=${'n'.repeat(22)}&state=${'s'.repeat(22)}`
+  const launches = schemeLaunches(page)
+  await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent(callback)}`, {
+    waitUntil: 'load',
+  })
+  await expect(page.getByRole('heading', { name: 'ADEA is in early access' })).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  expect(launches).toEqual([])
+
+  await page.getByRole('button', { name: 'Open ADEA' }).click()
+  await expect.poll(() => launches).toEqual([callback])
+  await expect(page.getByRole('heading', { name: 'ADEA is in early access' })).toBeVisible()
 })

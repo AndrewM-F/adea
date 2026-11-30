@@ -65,7 +65,12 @@ function inlineTerminalBackground(page: Page) {
 for (const saved of [undefined, { version: 99, fonts: { ui: { family: 'geist', size: 32 } } }]) {
   test(`System defaults apply before hydration with ${saved ? 'unsupported' : 'no'} saved preferences`, async ({
     page,
+    consoleGuard,
   }) => {
+    consoleGuard.expect({
+      why: 'the test aborts every script, so only the server-rendered head paints',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
     const fonts: string[] = []
     page.on('request', (request) => {
       if (request.resourceType() === 'font') fonts.push(request.url())

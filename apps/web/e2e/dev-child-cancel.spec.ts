@@ -1,6 +1,4 @@
-import { expect } from '@playwright/test'
-
-import { test } from './helpers/app-harness-test'
+import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // #1177: the Dev view session offers Cancel job on each of the lead's children, the same command
@@ -9,8 +7,6 @@ import { resolve } from 'node:path'
 // lead's own stop stays a separate control. In-page fakes only. No database.
 
 test('Dev view cancels one child job by its own control and never asks twice', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
   const path = '/__dev-child-cancel'
   await page.route('**' + path, (route) =>
     route.fulfill({
@@ -50,5 +46,4 @@ test('Dev view cancels one child job by its own control and never asks twice', a
   expect(await page.evaluate(() => window.devChildCancel.calls())).toEqual([
     'dlg_01ARZ3NDEKTSV4RRFFQ69G5FA1',
   ])
-  expect(errors).toEqual([])
 })
