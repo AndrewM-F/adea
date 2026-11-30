@@ -5,10 +5,11 @@
 // shaped like that old build, over in-memory stores, so the authorize redirect and the desktop
 // session lane are proven on the legacy origin and not only through the URL helper.
 import { createHash } from 'node:crypto'
-import { requestDatabaseLayer } from '../../src/server/effect/database'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
+
+import { requestDatabaseLayer } from '../../src/server/effect/database'
 
 const SHELL_ORIGIN = 'http://127.0.0.1:4789'
 const LEGACY_ORIGIN = 'https://adea.dev'

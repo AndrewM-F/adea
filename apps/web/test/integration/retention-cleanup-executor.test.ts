@@ -431,7 +431,8 @@ describe.skipIf(!connectionUrl || !migrationUrl)(
         subjectId,
         workspaceId: f.workspaceId,
       })
-      await sleep(20)
+      // Receipts are judged on the database clock; start each run strictly after the grant.
+      await waitForDatabaseClockPast(record.grantedAt)
       return record
     }
 
@@ -618,7 +619,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)(
               and ${holderPid}::int = any(pg_blocking_pids(waiter.pid))`
         )
         if (Number((row as { n?: unknown }).n) > 0) return
-        await sleep(20)
+        await sleep(5)
       }
       throw new Error(`no "${statement}" queued behind executor backend ${holderPid}`)
     }
@@ -631,7 +632,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)(
           sql`select (extract(epoch from clock_timestamp()) * 1000)::bigint as ms`
         )
         if (Number((row as { ms?: unknown }).ms) > Date.parse(iso)) return
-        await sleep(20)
+        await sleep(5)
       }
       throw new Error(`database clock did not pass ${iso}`)
     }
@@ -1293,6 +1294,8 @@ describe.skipIf(!connectionUrl || !migrationUrl)(
           runningOutcome,
           'executor artifact-lock wait'
         )
+        // Quiet period for a negative check: the queued registration must not settle while the
+        // gate holds the lock, and nothing signals "still queued" beyond the wait above.
         const early = await Promise.race([
           registrationOutcome.then(() => 'settled' as const),
           sleep(150).then(() => 'pending' as const),

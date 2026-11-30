@@ -253,8 +253,12 @@ function authHeaders(person: Pick<Person, 'credential' | 'sessionId'> | null, ex
   } as Record<string, string>
 }
 
-/** Issue a session through the production service against whichever database DATABASE_URL names. */
-async function issue(principal: UserPrincipalRef, email: string) {
+/** Issue a session through the production service in the database that owns the account. */
+async function issue(
+  database: DatabaseConnection['db'],
+  principal: UserPrincipalRef,
+  email: string
+) {
   const providerSessionId = `provider-session-${randomUUID()}`
   const session = await withRequestScope(() =>
     sessionService().issue({
@@ -322,7 +326,7 @@ async function createPerson(
     })
     sourceUserIds.push(principal.userId)
   }
-  const person = { ...(await issue(principal, email)), email, name, principal }
+  const person = { ...(await issue(database, principal, email)), email, name, principal }
   everyPerson.push(person)
   return person
 }

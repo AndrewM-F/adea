@@ -135,6 +135,7 @@ describe('desktop workspace calls during a session store outage', () => {
       (caught: unknown) => caught
     )
     expect(error).toBeInstanceOf(WorkspacePrincipalUnavailableError)
+    expect((error as Error).cause).toBe(storeOutage)
 
     const response = await listTasks(desktopRequest())
     expect(response.status).toBe(503)

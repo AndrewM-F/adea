@@ -301,7 +301,7 @@ describe('browser dependency guard', () => {
       '/repo/apps/web/src/components/lazy-component.tsx',
       '/repo/packages/auth/dist/client.js',
       '/repo/packages/workspace-ui/dist/index.js',
-      '/repo/node_modules/solid-js/web/dist/web.js',
+      '/repo/node_modules/@solidjs/web/dist/web.js',
       '/repo/node_modules/@kobalte/core/dist/index.js',
     ])
       assert.equal(forbiddenClientModule(id), false, id)

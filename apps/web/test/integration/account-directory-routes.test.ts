@@ -17,7 +17,7 @@
 // What bun can and cannot load here (probed): the route modules under
 // src/start/routes/api/v1/account and the real `resolveWorkspacePrincipal`
 // both transitively import `@tanstack/solid-router`, whose module scope uses
-// the solid-js/web client runtime — without the bundler's solid aliasing it
+// the @solidjs/web client runtime — without the bundler's solid aliasing it
 // throws at import time even under react-server conditions. Those stay pinned
 // textually by scripts/account-directory-route-boundary.test.ts. Everything
 // else of the boundary is exercised for real below: the desktop request guard,
