@@ -2,7 +2,7 @@
 # Linux x64 .deb and AppImage candidates for a release tag (adea#290), on a disposable native
 # x86-64 VM (.circleci/config.yml, job desktop-daily-linux-formats).
 #
-#   scripts/desktop-linux-formats.sh <linux-x64-run.json> <new-output-dir>
+#   scripts/desktop-linux-formats.sh <linux-x64-run.json> <new-output-dir> [--build-only]
 #
 # Downloads the tag's published linux-x64 updater archive and its signed daily descriptor from the
 # feed, downloads appimagetool and the type2 runtime (build-linux-formats checks both against the
@@ -13,7 +13,8 @@
 # under Xvfb, and removes it again; the AppImage is started the same way.
 #
 # Writes into <new-output-dir>: the two packages, build-receipt.json from the shared tools, and
-# smoke.json. It never writes to the feed. A smoke check is not native installer qualification.
+# smoke.json, unless --build-only defers all installs and launches to a separate clean VM.
+# Build-only output is not qualification evidence. This script never writes to the feed.
 #
 # Environment: APPIMAGETOOL_URL, APPIMAGE_RUNTIME_URL; CIRCLE_TAG and CIRCLE_SHA1 (or the GitLab
 # and GitHub names, as scripts/desktop-release.sh reads them).
@@ -21,6 +22,12 @@ set -euo pipefail
 say() { printf '%s\n' "$*"; }
 run_file=${1:?linux-x64-run.json}
 output=${2:?new output directory}
+build_only=false
+case $#:${3:-} in
+  2:) ;;
+  3:--build-only) build_only=true ;;
+  *) say "usage: $0 <linux-x64-run.json> <new-output-dir> [--build-only]"; exit 2 ;;
+esac
 tag=${CI_COMMIT_TAG:-${CIRCLE_TAG:-${GITHUB_REF_NAME:-}}}
 sha=${CI_COMMIT_SHA:-${CIRCLE_SHA1:-${GITHUB_SHA:-}}}
 [ -n "$tag" ] && [ -n "$sha" ] || { say "refusing: needs a release tag pipeline"; exit 1; }
@@ -49,16 +56,29 @@ curl -fsSL --retry 3 -o "$work/appimagetool" "$APPIMAGETOOL_URL"
 curl -fsSL --retry 3 -o "$work/runtime" "$APPIMAGE_RUNTIME_URL"
 chmod 0755 "$work/appimagetool"
 
-# build-linux-formats wants a new output directory and absolute paths throughout.
-receipt=$(cd "$root/apps/desktop" && bunx --bun adea-release build-linux-formats \
+# Read the receipt file because the packaging tools also write progress to stdout.
+(cd "$root/apps/desktop" && bunx --bun adea-release build-linux-formats \
   "$sha" "$repository" "$run_id" 1 daily "$descriptor" "$archive" \
-  "$work/appimagetool" "$work/runtime" "$work/out")
+  "$work/appimagetool" "$work/runtime" "$work/out" >&2)
+deb_name="Adea-$tag-linux-x64.deb"
+image_name="Adea-$tag-linux-x64.AppImage"
+receipt="$work/out/linux-format-build.json"
+[ -f "$work/out/$deb_name" ] && [ -f "$work/out/$image_name" ] && [ -s "$receipt" ] || {
+  say "refusing: build-linux-formats did not write both packages and the receipt"
+  exit 1
+}
 mkdir -p "$output"
-cp "$work/out"/*.deb "$work/out"/*.AppImage "$output/"
-printf '%s\n' "$receipt" > "$output/build-receipt.json"
-deb="$output/Adea-$tag-linux-x64.deb"
-image="$output/Adea-$tag-linux-x64.AppImage"
-[ -f "$deb" ] && [ -f "$image" ] || { say "refusing: build-linux-formats did not write both packages"; ls -l "$output"; exit 1; }
+cp "$work/out/$deb_name" "$work/out/$image_name" "$output/"
+cp "$receipt" "$output/build-receipt.json"
+deb="$output/$deb_name"
+image="$output/$image_name"
+
+# A release build worker must not install packages whose maintainer scripts run as root.
+# A separate credential-free VM can smoke-test these exact bytes.
+if "$build_only"; then
+  say "build only: packages require separate install and launch proof"
+  exit 0
+fi
 
 # Starts <command...> under Xvfb and passes when it is still running after 20 seconds.
 stays_up() {
