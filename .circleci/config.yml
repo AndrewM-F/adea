@@ -41,6 +41,10 @@ parameters:
     type: boolean
     default: false
     description: Build artifact-only Adea Linux ARM64 packages from protected main.
+  windows_exe_candidate:
+    type: boolean
+    default: false
+    description: Build an artifact-only Adea Windows installer from protected main.
   release_tooling_ref:
     type: string
     # ci-templates commit that last changed circleci/release-please-gitlab.mjs (there is no v1 branch).
@@ -480,6 +484,52 @@ jobs:
           paths:
             - ~/.bun/install/cache
 
+  desktop-windows-exe-candidate:
+    machine:
+      image: windows-server-2022-gui:current
+    resource_class: windows.medium
+    shell: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    environment:
+      ADEA_CI_RESOURCE_CLASS: windows.medium
+    steps:
+      - run:
+          name: Fetch and verify the protected GitLab source without checkout credentials
+          command: |
+            $ErrorActionPreference = 'Stop'
+            if ($env:CIRCLE_PROJECT_ID -cne '49c87d3b-aca9-4aa8-a995-1875ae7627bf' -or
+                $env:CIRCLE_BRANCH -cne 'main' -or $env:CIRCLE_TAG -or $env:CIRCLE_SHA1 -cnotmatch '^[0-9a-f]{40}$') {
+              throw 'Expected the hosted Adea protected main commit.'
+            }
+            foreach ($name in @('GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_TEMPLATE_DIR', 'GIT_SSL_NO_VERIFY')) {
+              Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $env:GIT_CONFIG_NOSYSTEM = '1'
+            $env:GIT_CONFIG_GLOBAL = 'NUL'
+            $env:GIT_TERMINAL_PROMPT = '0'
+            function Source-Git {
+              & git.exe --no-replace-objects -c credential.helper= -c http.followRedirects=false -c core.hooksPath=NUL -c core.autocrlf=false @args
+              if ($LASTEXITCODE -ne 0) { throw 'Protected GitLab source command failed.' }
+            }
+            New-Item -ItemType Directory -Path src | Out-Null
+            Set-Location -LiteralPath src
+            Source-Git init --quiet --template=
+            Source-Git remote add origin https://gitlab.com/adea-ai/ade/adea.git
+            Source-Git fetch --quiet --recurse-submodules=no origin refs/heads/main:refs/remotes/origin/main
+            Source-Git merge-base --is-ancestor $env:CIRCLE_SHA1 refs/remotes/origin/main
+            Source-Git checkout --quiet --detach $env:CIRCLE_SHA1
+            if ((Source-Git rev-parse HEAD) -cne $env:CIRCLE_SHA1) { throw 'Protected source checkout mismatch.' }
+      - run:
+          name: Build and inspect the unsigned native Windows x64 standalone EXE
+          no_output_timeout: 60m
+          command: |
+            $ErrorActionPreference = 'Stop'
+            $candidate = Join-Path $PWD 'windows-exe-candidate'
+            Set-Location -LiteralPath src
+            & .\scripts\stage-windows-exe-candidate.ps1 -OutputDirectory $candidate
+      - store_artifacts:
+          path: windows-exe-candidate
+          destination: windows-exe-candidate
+
   # Artifact-only native rehearsal. It receives no release/signing context and never touches the feed.
   desktop-linux-arm64-candidate:
     machine:
@@ -761,6 +811,21 @@ job-groups:
           filters: *release-tags
 
 workflows:
+  windows-exe-candidate:
+    when:
+      and:
+        - equal: [main, << pipeline.git.branch >>]
+        - equal: ['', << pipeline.git.tag >>]
+        - << pipeline.git.branch.is_default >>
+        - or:
+            - << pipeline.parameters.windows_exe_candidate >>
+            - &first-windows-exe-candidate
+              equal:
+                - "Merge branch 'fix/adea-windows-standalone-rehearsal' into 'main'"
+                - << pipeline.git.commit.subject >>
+    jobs:
+      - desktop-windows-exe-candidate
+
   linux-arm64-candidate:
     when:
       and:
@@ -794,7 +859,9 @@ workflows:
     when:
       and:
         - not: << pipeline.parameters.linux_arm64_candidate >>
+        - not: << pipeline.parameters.windows_exe_candidate >>
         - not: *first-arm64-verified-build
+        - not: *first-windows-exe-candidate
         - equal: [main, << pipeline.git.branch >>]
     jobs:
       - release:
@@ -807,6 +874,7 @@ workflows:
     when:
       and:
         - not: << pipeline.parameters.linux_arm64_candidate >>
+        - not: << pipeline.parameters.windows_exe_candidate >>
         - matches:
             pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
             value: << pipeline.git.tag >>

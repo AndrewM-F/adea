@@ -61,16 +61,64 @@ describe('CircleCI desktop release', () => {
         : Object.values(step).flatMap((v) => (v?.command ? [v.command] : []))
     )
 
+  const windowsCandidateTrigger = {
+    equal: [
+      "Merge branch 'fix/adea-windows-standalone-rehearsal' into 'main'",
+      '<< pipeline.git.commit.subject >>',
+    ],
+  }
+
   test('GitLab no longer runs release jobs', () => {
     expect(read('.gitlab-ci.yml')).not.toContain('desktop-release')
     expect(existsSync(resolve(root, '.gitlab/desktop-release.yml'))).toBe(false)
     expect(existsSync(resolve(root, '.gitlab/desktop-qualify.yml'))).toBe(false)
   })
 
+  test('the hosted Windows candidate uses protected source and stores artifacts only', () => {
+    const flag = '<< pipeline.parameters.windows_exe_candidate >>'
+    expect(config.parameters.windows_exe_candidate?.default).toBe(false)
+    const candidate = config.workflows['windows-exe-candidate']!
+    expect(candidate.when).toEqual({
+      and: [
+        { equal: ['main', '<< pipeline.git.branch >>'] },
+        { equal: ['', '<< pipeline.git.tag >>'] },
+        '<< pipeline.git.branch.is_default >>',
+        { or: [flag, windowsCandidateTrigger] },
+      ],
+    })
+    expect(candidate.jobs).toEqual(['desktop-windows-exe-candidate'])
+    expect(config.workflows.release!.when).toMatchObject({
+      and: expect.arrayContaining([{ not: flag }, { not: windowsCandidateTrigger }]),
+    })
+
+    const job = config.jobs['desktop-windows-exe-candidate']!
+    expect(job.machine).toEqual({ image: 'windows-server-2022-gui:current' })
+    expect(job.resource_class).toBe('windows.medium')
+    expect(job.environment?.ADEA_CI_RESOURCE_CLASS).toBe(job.resource_class)
+    const source = commands(job).join('\n')
+    expect(source).toContain('credential.helper=')
+    expect(source).toContain('https://gitlab.com/adea-ai/ade/adea.git')
+    expect(source).toContain('merge-base --is-ancestor $env:CIRCLE_SHA1 refs/remotes/origin/main')
+    expect(source).toContain('checkout --quiet --detach $env:CIRCLE_SHA1')
+    expect(source).not.toContain('release-setup')
+    expect(JSON.stringify(job.steps)).toContain('"store_artifacts":{"path":"windows-exe-candidate"')
+
+    const script = read('scripts/stage-windows-exe-candidate.ps1')
+    expect(script).toContain('ADEA_APP_RELEASE_VERSION = $version')
+    expect(script).toContain('bun install --frozen-lockfile')
+    expect(script).toContain('windows-candidate-inputs.ps1')
+    expect(script).toContain('Expand-ReleaseHutchSetup')
+    expect(script).toContain('build-windows-standalone')
+    for (const receiptFlag of ['releaseAuthorized', 'signed', 'nativeClientInstallVerified']) {
+      expect(script).toContain(receiptFlag + ' = $false')
+    }
+  })
+
   test('requires release tags, one release job at a time', () => {
     expect(workflow.when).toEqual({
       and: [
         { not: '<< pipeline.parameters.linux_arm64_candidate >>' },
+        { not: '<< pipeline.parameters.windows_exe_candidate >>' },
         { matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' } },
       ],
     })
@@ -238,7 +286,13 @@ describe('CircleCI desktop release', () => {
       ],
     })
     expect(config.workflows.release!.when).toEqual({
-      and: [{ not: flag }, { not: first }, { equal: ['main', '<< pipeline.git.branch >>'] }],
+      and: [
+        { not: flag },
+        { not: '<< pipeline.parameters.windows_exe_candidate >>' },
+        { not: first },
+        { not: windowsCandidateTrigger },
+        { equal: ['main', '<< pipeline.git.branch >>'] },
+      ],
     })
     const candidate = config.jobs['desktop-linux-arm64-candidate']!
     expect(candidate.machine).toEqual({ image: 'ubuntu-2404:current' })
