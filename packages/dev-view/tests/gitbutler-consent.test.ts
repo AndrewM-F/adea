@@ -1,18 +1,30 @@
-import { describe, expect, mock, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 
+// Bun's module mocks last for the whole `bun test` process, so a later file in the lane sees this
+// toast module. Keep every real export and method, record only the tones the poll uses, and put
+// the real module back once this file is done. The exports are copied before the mock goes in,
+// because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 const toasts: Array<{ kind: string; title: string; description?: string }> = []
-void mock.module('@adea-ai/ui/components/ui/toast', () => ({
+const record =
+  (kind: string) =>
+  (title: string, options?: { description?: string }): number =>
+    toasts.push({ kind, title, description: options?.description })
+void mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
   toast: {
-    success: (title: string, options?: { description?: string }) =>
-      toasts.push({ kind: 'success', title, description: options?.description }),
-    error: (title: string, options?: { description?: string }) =>
-      toasts.push({ kind: 'error', title, description: options?.description }),
-    warning: (title: string, options?: { description?: string }) =>
-      toasts.push({ kind: 'warning', title, description: options?.description }),
+    ...realToastModule.toast,
+    success: record('success'),
+    error: record('error'),
+    warning: record('warning'),
     show: () => 0,
   },
 }))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
 
 const {
   gitButlerInstallOutdated,

@@ -15,6 +15,7 @@ const { Loading } = await import('solid-js')
 const { ChecksView } = await import('../src/source-control-app/components/checks')
 const { NewPullRequestDialog } = await import('../src/source-control-app/components/dialogs')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
+const { until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -26,14 +27,16 @@ afterEach(() => {
 })
 
 const NOW = '2026-11-13T00:00:00.000Z'
-const settle = async () => {
-  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
 /** A read that stays out until the next macrotask, as a provider read does. */
 const later = <T,>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 0))
 
-/** Mounts `view` in a scroller under a boundary that counts the times it shows its fallback. */
-async function mount(view: () => JSX.Element) {
+const shows = (text: string) => document.body.textContent?.includes(text) === true
+
+/**
+ * Mounts `view` in a scroller under a boundary that counts the times it shows its fallback, and
+ * waits until the view shows `ready`, the sign that its first reads landed.
+ */
+async function mount(view: () => JSX.Element, ready: string) {
   const counter = { fallbacks: 0 }
   const Fallback = () => {
     counter.fallbacks += 1
@@ -49,7 +52,7 @@ async function mount(view: () => JSX.Element) {
     ),
     host
   )
-  await settle()
+  await until(() => shows(ready), ready)
   const scroller = host.querySelector<HTMLElement>('[data-view]')!
   scroller.scrollTop = 240
   return {
@@ -119,28 +122,31 @@ test("choosing another check's log never suspends the view", async () => {
     checks: () => later({ items: [check('a'), check('b')] }),
     checkLog: (_pr: string, id: string) => {
       logReads.push(id)
-      return later({ text: `log of ${id}\nerror: failed`, truncated: false })
+      return later({ text: `log of ${id}\nerror: failed in ${id}`, truncated: false })
     },
   }
-  const view = await mount(() => (
-    <ChecksView
-      pr={pull(7) as never}
-      commits={[]}
-      client={client as never}
-      capabilities={{ checkLogs: true } as never}
-      now={Date.parse(NOW)}
-      actions={{ notify: () => 0 } as never}
-    />
-  ))
+  const view = await mount(
+    () => (
+      <ChecksView
+        pr={pull(7) as never}
+        commits={[]}
+        client={client as never}
+        capabilities={{ checkLogs: true } as never}
+        now={Date.parse(NOW)}
+        actions={{ notify: () => 0 } as never}
+      />
+    ),
+    'error: failed in a'
+  )
   expect(logReads).toEqual(['a'])
   expect(view.counter.fallbacks).toBe(0)
   button('View log for job b')!.click()
   await Promise.resolve()
   expect(document.body.textContent).toContain('Loading the log…')
-  await settle()
+  await until(() => shows('error: failed in b'), "job b's failure lines")
   expect(logReads).toEqual(['a', 'b'])
   expect(button('View log for job b')!.getAttribute('aria-pressed')).toBe('true')
-  expect(document.body.textContent).toContain('error: failed')
+  expect(document.body.textContent).not.toContain('error: failed in a')
   expect(view.counter.fallbacks).toBe(0)
   expect(view.kept()).toBe(true)
 })
@@ -161,18 +167,21 @@ test('opening New pull request and comparing branches never suspends the view', 
       })
     },
   }
-  const view = await mount(() => (
-    <NewPullRequestDialog
-      open
-      repoId="repo-1"
-      repoLabel="acme / widgets"
-      providerName="GitLab"
-      client={client as never}
-      onClose={() => {}}
-      onCreated={() => {}}
-      notify={() => 0}
-    />
-  ))
+  const view = await mount(
+    () => (
+      <NewPullRequestDialog
+        open
+        repoId="repo-1"
+        repoLabel="acme / widgets"
+        providerName="GitLab"
+        client={client as never}
+        onClose={() => {}}
+        onCreated={() => {}}
+        notify={() => 0}
+      />
+    ),
+    '1 commit · 1 file'
+  )
   expect(compares).toBe(1)
   expect(view.counter.fallbacks).toBe(0)
   expect(view.kept()).toBe(true)
@@ -195,19 +204,25 @@ test('the Merged and Closed inbox never suspend the view', async () => {
     },
     loadRepo: async () => {},
   }
-  const view = await mount(() => (
-    <ProjectInbox
-      project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
-      state={state as never}
-      actions={{} as never}
-    />
-  ))
-  for (const label of ['Merged', 'Closed']) {
-    const tab = button(label)!
+  const view = await mount(
+    () => (
+      <ProjectInbox
+        project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
+        state={state as never}
+        actions={{} as never}
+      />
+    ),
+    'Change 1'
+  )
+  for (const [label, shown] of [
+    ['Merged', 'Change 2'],
+    ['Closed', 'Change 3'],
+  ]) {
+    const tab = button(label!)!
     tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     tab.click()
-    await settle()
+    await until(() => shows(shown!), `the ${label} inbox`)
   }
   expect(reads).toEqual(['merged', 'closed'])
   expect(document.body.textContent).toContain('Change 3')

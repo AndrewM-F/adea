@@ -13,10 +13,10 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { createTranscriptAccumulator } = await import('../src/chat/model/transcript')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
 
 const conversationOf = (over: Record<string, unknown> = {}) => ({
@@ -73,27 +73,23 @@ test('a new conversation object for the same session keeps the stream and the ru
     () => <ChatView conversation={conversation() as never} model={model as never} />,
     host
   )
-  await flush()
-  await flush()
-  expect(opens).toBe(1)
+  await until(() => opens === 1 && runStateReads > 0, 'the transcript and the run state')
+  await promisesSettled()
   const reads = runStateReads
   // Three keystrokes: each one is a new object with the same identity.
   for (const draft of ['h', 'he', 'hey']) {
     setConversation(conversationOf({ draft }))
-    await flush()
+    // A restarted stream or a re-asked run state would start from this update's promise work.
+    await promisesSettled()
   }
   expect(opens).toBe(1)
   expect(closes).toBe(0)
   expect(runStateReads).toBe(reads)
   // A status change is a reason to ask again; a new generation reattaches.
   setConversation(conversationOf({ status: 'ready' }))
-  await flush()
-  expect(runStateReads).toBe(reads + 1)
+  await until(() => runStateReads === reads + 1, 'the run state re-asked for the new status')
   setConversation(conversationOf({ generation: 2 }))
-  await flush()
-  await flush()
-  expect(opens).toBe(2)
-  expect(closes).toBe(1)
+  await until(() => opens === 2 && closes === 1, 'the stream reattached for generation 2')
   dispose()
   host.remove()
 })
@@ -146,8 +142,7 @@ test('a streamed frame keeps the command chips and the context figures when they
     () => <ChatView conversation={conversationOf() as never} model={model as never} />,
     host
   )
-  await flush()
-  await flush()
+  await until(() => publish !== undefined, 'the transcript subscription')
   state = acceptRuntimeEvent(
     state,
     base('commands.available', { schemaVersion: 1, commands: [{ name: 'review' }] })
@@ -217,10 +212,11 @@ test('the handoff section keeps its child rows across streamed frames', async ()
     ),
     host
   )
-  await flush()
-  await flush()
+  await until(
+    () => publish !== undefined && host.querySelector('.dev-handoff__child') !== null,
+    'the transcript subscription and the child row'
+  )
   const row = host.querySelector('.dev-handoff__child')
-  expect(row).not.toBeNull()
   for (let seq = 1; seq <= 3; seq += 1) {
     state = acceptRuntimeEvent(state, {
       schemaVersion: 1,
@@ -279,9 +275,8 @@ test('the surface reads the conversation prop only where it is owned', async () 
   const host = document.createElement('div')
   document.body.append(host)
   const dispose = render(() => <ChatView {...props} />, host)
-  await flush()
-  await flush()
-  expect(opens).toBe(1)
+  await until(() => opens === 1, 'the transcript')
+  await promisesSettled()
   expect(reads).toBeGreaterThan(0)
   expect(unowned).toEqual([])
   dispose()

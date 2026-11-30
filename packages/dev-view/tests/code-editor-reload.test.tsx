@@ -12,12 +12,9 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { CodeEditor } = await import('../src/editor/code-editor')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
-
-const settle = async () => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
 
 const scope = { accountId: 'account-1', workspaceId: 'workspace-1', runtimeNodeId: 'node-1' }
 const rootIdentity = { device: 'd', inode: 'root', mtimeNs: '1', size: '4096' }
@@ -120,11 +117,11 @@ test('Reload of a large file after an outside write reads the file as it is now'
     ),
     host
   )
-  await settle()
-  expect(host.querySelector('.cm-editor')).not.toBeNull()
+  const content = () => host.querySelector('.cm-content')?.textContent ?? ''
+  await until(() => content().startsWith('xxxx'), 'the large file in the editor')
   file.changeOnDisk(`${'y'.repeat(300 * 1024)}\n`)
   host.querySelector<HTMLButtonElement>('button[aria-label="Reload file"]')!.click()
-  await settle()
+  await until(() => content().startsWith('yyyy'), 'the reloaded file in the editor')
   expect(file.readStreamPins.at(-1)).toEqual(file.identity())
   expect(host.querySelector('[role="status"]')).toBeNull()
   expect(host.querySelector('.cm-content')!.textContent!.startsWith('yyyy')).toBe(true)
@@ -132,7 +129,8 @@ test('Reload of a large file after an outside write reads the file as it is now'
   host.remove()
 })
 
-test('closing the editor while it loads mounts no editor', async () => {
+/** Opens an editor on a small file in a host of its own. */
+function mountSmallFile() {
   const file = fixture('small file\n')
   const host = document.createElement('div')
   document.body.append(host)
@@ -148,9 +146,18 @@ test('closing the editor while it loads mounts no editor', async () => {
     ),
     host
   )
-  const surface = host.querySelector('.dev-editor__surface')!
-  dispose()
-  await settle()
-  expect(surface.querySelector('.cm-editor')).toBeNull()
-  host.remove()
+  return { host, dispose, surface: host.querySelector('.dev-editor__surface')! }
+}
+
+test('closing the editor while it loads mounts no editor', async () => {
+  const closed = mountSmallFile()
+  // A second editor opened at the same moment and left open shows when the load has finished.
+  const open = mountSmallFile()
+  closed.dispose()
+  await until(() => open.surface.querySelector('.cm-editor') !== null, 'the open editor mounted')
+  await promisesSettled()
+  expect(closed.surface.querySelector('.cm-editor')).toBeNull()
+  open.dispose()
+  closed.host.remove()
+  open.host.remove()
 })

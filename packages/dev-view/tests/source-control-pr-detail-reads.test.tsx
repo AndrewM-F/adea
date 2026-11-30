@@ -12,12 +12,10 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal, Loading } = await import('solid-js')
 const { PullRequestDetail } = await import('../src/source-control-app/components/pr-detail')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const settle = async () => {
-  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
 const NOW = '2026-11-13T00:00:00.000Z'
 
 const summaryAt = (head: string) => ({
@@ -76,9 +74,12 @@ const stateFor = (client: object) => ({
 test('a summary re-read with the same head does not re-read the files', async () => {
   let head = 'sha-1'
   let fileReads = 0
-  const summary = () => summaryAt(head)
+  let summaryReads = 0
   const client = {
-    summary: async () => summary(),
+    summary: async () => {
+      summaryReads += 1
+      return summaryAt(head)
+    },
     timeline: async () => [],
     files: async () => {
       fileReads += 1
@@ -103,17 +104,17 @@ test('a summary re-read with the same head does not re-read the files', async ()
     ),
     host
   )
-  await settle()
-  expect(fileReads).toBe(1)
+  await until(() => fileReads === 1, 'the first files read')
 
   setRevision(1)
-  await settle()
+  await until(() => summaryReads === 2, 'the summary re-read')
+  // A files read the re-read started would follow it through promises alone.
+  await promisesSettled()
   expect(fileReads).toBe(1)
 
   head = 'sha-2'
   setRevision(2)
-  await settle()
-  expect(fileReads).toBe(2)
+  await until(() => fileReads === 2, 'the files read for the new head')
 
   dispose()
   host.remove()
@@ -126,13 +127,17 @@ test('a summary re-read with the same head does not re-read the files', async ()
 test('a revision bump or a new head never suspends the detail', async () => {
   let head = 'sha-1'
   let summaryReads = 0
+  let fileReads = 0
   const client = {
     summary: async () => {
       summaryReads += 1
       return summaryAt(head)
     },
     timeline: async () => [],
-    files: async () => [],
+    files: async () => {
+      fileReads += 1
+      return []
+    },
   }
   const [revision, setRevision] = createSignal(0)
   let fallbacks = 0
@@ -160,7 +165,10 @@ test('a revision bump or a new head never suspends the detail', async () => {
     ),
     host
   )
-  await settle()
+  await until(
+    () => fileReads === 1 && host.textContent!.includes('Add widget support'),
+    'the detail'
+  )
   const shownBefore = fallbacks
   const view = host.querySelector<HTMLElement>('[data-view]')!
   const detail = view.firstElementChild
@@ -168,12 +176,13 @@ test('a revision bump or a new head never suspends the detail', async () => {
   view.scrollTop = 300
 
   setRevision(1)
-  await settle()
+  await until(() => summaryReads === 2, 'the polled summary re-read')
   head = 'sha-2'
   setRevision(2)
-  await settle()
+  await until(() => summaryReads === 3 && fileReads === 2, 'the reads for the new head')
+  // Swapping in the fallback would be part of the same promise work.
+  await promisesSettled()
 
-  expect(summaryReads).toBe(3)
   expect(fallbacks).toBe(shownBefore)
   expect(host.querySelector('[data-view]')).toBe(view)
   expect(view.firstElementChild).toBe(detail)
@@ -223,19 +232,19 @@ test('opening a pull request, or another one, never suspends the view', async ()
     ),
     host
   )
-  await settle()
+  const shown = () => host.textContent!.includes('Add widget support')
+  await until(shown, 'the first pull request')
   const view = host.querySelector<HTMLElement>('[data-view]')!
   view.scrollTop = 300
   setId('gh:acme/widgets#8')
   await Promise.resolve()
-  expect(host.textContent).not.toContain('Add widget support')
-  await settle()
+  expect(shown()).toBe(false)
+  await until(shown, 'the second pull request')
 
   expect(reads).toEqual(['gh:acme/widgets#7', 'gh:acme/widgets#8'])
   expect(fallbacks).toBe(0)
   expect(host.querySelector('[data-view]')).toBe(view)
   expect(view.scrollTop).toBe(300)
-  expect(host.textContent).toContain('Add widget support')
 
   dispose()
   host.remove()

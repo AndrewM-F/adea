@@ -11,10 +11,10 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { FilesChanged } = await import('../src/source-control-app/components/files')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const NOW = '2026-11-13T00:00:00.000Z'
 
 const pr = {
@@ -105,28 +105,25 @@ test('a comment being typed survives a thread update elsewhere in the diff', asy
     ),
     host
   )
-  await flush()
-
-  const lineButton = [...host.querySelectorAll('button')].find(
-    (button) => button.getAttribute('aria-label') === 'Comment on src/a.ts line 3'
-  )
-  expect(lineButton).toBeDefined()
-  lineButton!.click()
-  await flush()
-  const composer = host.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Review comment on src/a.ts line 3"]'
-  )
-  expect(composer).not.toBeNull()
+  const lineButton = () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="Comment on src/a.ts line 3"]')
+  const composerField = () =>
+    host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Review comment on src/a.ts line 3"]'
+    )
+  await until(() => lineButton() !== null, 'the comment button on line 3')
+  lineButton()!.click()
+  await until(() => composerField() !== null, 'the review comment composer')
+  const composer = composerField()
   composer!.value = 'half a thought'
   composer!.dispatchEvent(new Event('input', { bubbles: true }))
 
   // Another line's thread changes (a reply, a resolve, a refetch).
   setThreads([{ ...thread('t-1', 'src/a.ts', 1), resolved: true }])
-  await flush()
+  // A rebuilt row would replace the composer in the same update or in work it queued.
+  await promisesSettled()
 
-  const after = host.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Review comment on src/a.ts line 3"]'
-  )
+  const after = composerField()
   expect(after).toBe(composer)
   expect(after!.value).toBe('half a thought')
 
