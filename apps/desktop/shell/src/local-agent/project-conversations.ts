@@ -32,6 +32,12 @@ const sameScope = (a: Scope, b: Scope) =>
   a.workspaceId === b.workspaceId &&
   a.runtimeNodeId === b.runtimeNodeId
 
+export function projectChannelKey(scope: Scope, key: string): string {
+  return `project:${createHash('sha256')
+    .update(JSON.stringify([scope.accountId, scope.workspaceId, scope.runtimeNodeId, key]))
+    .digest('hex')}`
+}
+
 export function createProjectConversations(store: LocalAgentStore) {
   function activeProject(access: ProjectConversationAccess, projectId: string) {
     access.assertCurrent()
@@ -57,16 +63,7 @@ export function createProjectConversations(store: LocalAgentStore) {
     stamp: string
   ): StoredChannel | undefined {
     if (!activeProject(access, input.projectId)) return undefined
-    const key = `project:${createHash('sha256')
-      .update(
-        JSON.stringify([
-          access.scope.accountId,
-          access.scope.workspaceId,
-          access.scope.runtimeNodeId,
-          input.key,
-        ])
-      )
-      .digest('hex')}`
+    const key = projectChannelKey(access.scope, input.key)
     const existing = store.channelByKey(key)
     if (existing) {
       const binding = store.projectChannelBinding(existing.id)

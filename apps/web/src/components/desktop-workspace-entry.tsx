@@ -960,6 +960,13 @@ function DesktopWorkspace(props: {
     defaultEditor: desktopDefaultEditorService,
     defaultTerminal: desktopDefaultTerminalService,
     serviceClis: desktopServiceClisService,
+    homeBackup: {
+      export: (workspaceId, passphrase) =>
+        invoke('local_home_backup', { operation: 'export', workspaceId, passphrase }),
+      restore: (workspaceId, passphrase, file) =>
+        invoke('local_home_backup', { operation: 'restore', workspaceId, passphrase, file }),
+      history: (workspaceId) => invoke('local_home_backup', { operation: 'history', workspaceId }),
+    },
     usageLimits: desktopUsageLimitsService,
     capabilities: desktopCapabilityProvider,
     client: props.client,

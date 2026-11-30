@@ -36,6 +36,7 @@ import { runVoiceCommand } from './voice'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
+import { HomeBackupError } from './local-agent/home-backup-format'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { desktopRendererFor } from './desktop-renderer'
@@ -1233,6 +1234,15 @@ export function createCommandSurface(
         ...(isStringRecord(args?.headers) ? { headers: args.headers } : {}),
         ...(args?.body === undefined ? {} : { body: args.body }),
       })
+    },
+    local_home_backup: async (args) => {
+      const agent = options?.localAgent
+      if (!agent) return { ok: false, code: 'unavailable' }
+      try {
+        return { ok: true, data: await agent.backup(args) }
+      } catch (error) {
+        return { ok: false, code: error instanceof HomeBackupError ? error.code : 'unavailable' }
+      }
     },
     local_agent_content: async (args) => {
       const agent = options?.localAgent

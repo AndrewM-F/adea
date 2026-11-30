@@ -1,6 +1,6 @@
 import type { RuntimeEvent } from '../../../../../../packages/types/src/dev-runtime'
 
-function filteredTranscriptText(text: string): string {
+export function filteredTranscriptText(text: string): string {
   const filtered = text
     .toWellFormed()
     .replace(
@@ -10,7 +10,7 @@ function filteredTranscriptText(text: string): string {
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [secret redacted]')
     .replace(/\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,}/gi, '[secret redacted]')
     .replace(
-      /\b[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|authorization|cookie|credentials?|auth)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
+      /\b[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|authorization|cookie|credentials?|auth)["']?\s*[:=]\s*(?:\[secret redacted\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
       '[secret redacted]'
     )
     .replace(/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi, '$1[secret redacted]@')

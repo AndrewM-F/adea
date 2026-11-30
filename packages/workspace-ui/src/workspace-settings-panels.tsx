@@ -6,6 +6,7 @@ import { lazy, Loading, Show } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
+import { HomeBackupSettings } from './home-backup-settings'
 import { WorkspaceIdentitySettings } from './workspace-identity-settings'
 import { WorkspaceArchiveSettings } from './workspace-archive-settings'
 import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects-settings'
@@ -61,8 +62,8 @@ export function WorkspaceSettingsSectionBody(props: {
   workspace: WorkspaceSummary
   /**
    * False for the workspace that lives only on this device: there is no hosted record to read,
-   * so its identity is saved on the device (through `onUpdateWorkspace`) and the hosted rows
-   * (export, restore, archive and the archived lists) give way to plain notes. Defaults to true.
+   * so its identity is saved on the device (through `onUpdateWorkspace`). Backup uses the
+   * desktop Home service. Defaults to true.
    */
   hosted?: boolean
 }) {
@@ -90,6 +91,9 @@ export function WorkspaceSettingsSectionBody(props: {
             </SettingsSection>
           )}
         </Show>
+        <Show when={!hosted() && props.services?.homeBackup}>
+          {(service) => <HomeBackupSettings service={service()} workspaceId={props.workspace.id} />}
+        </Show>
         <SettingsSection
           title="Archive"
           {...(props.workspace.isPersonal
@@ -103,12 +107,6 @@ export function WorkspaceSettingsSectionBody(props: {
           <Show when={!hosted()}>
             <SettingsRow label="Archived workspaces" help="Workspaces you archive show up here.">
               <span class="text-sm text-muted-foreground">None</span>
-            </SettingsRow>
-            <SettingsRow
-              label="Export and restore"
-              help="Not available for the Home on this device yet."
-            >
-              <span class="text-sm text-muted-foreground">Not available</span>
             </SettingsRow>
           </Show>
           <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>

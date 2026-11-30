@@ -85,3 +85,33 @@ commands are the ones in [m18-02-2-export-residency.md](m18-02-2-export-residenc
   [m18-02-2-export-residency.md](m18-02-2-export-residency.md#still-needs-a-live-or-packaged-run).
 - `exportedBy` stays outside the digest. The digest is integrity, not authorship: anyone can
   recompute it, so covering the field would not authenticate it. The importer grants nothing from it.
+
+## Device-local Home backup
+
+[Adea #304](https://gitlab.com/adea-ai/ade/adea/-/work_items/304) uses a distinct
+local format. In the desktop Home, open **Settings → Workspaces → Home →
+General → Home backup**. Download the file with a new passphrase of at least 12
+characters. Open the same Settings panel in a fresh Home profile and choose the
+file and passphrase to restore. Reload Home to see restored conversations. Open
+a restored Dev transcript in Home backup. Project repository identifiers
+preserve the historical association. Reconnect each folder on the destination
+to authorize filesystem access.
+
+The version-1 JSON envelope contains `format: "adea-local-home"`, `version: 1`,
+and base64url `salt`, `nonce`, `data`, and `tag`. It uses scrypt with a random
+16-byte salt and AES-256-GCM with a random 12-byte nonce. The AAD is
+`adea-local-home/1`. The shell checks the format, authentication tag, byte and
+row limits, allowed fields and intra-bundle references before committing.
+A mismatched passphrase, modified ciphertext, or unsupported version leaves
+the destination unchanged. The file limit is 6 MiB.
+
+The bundle carries selected local project and conversation metadata, message
+text and threads, settled or observed lead history, and retained user and
+assistant text projections from local Dev sessions. Device credentials, secure
+store entries, absolute repository roots, runtime grants, execution requests,
+tool payloads, and restricted transcript entries are outside the projection.
+Recognizable credential values and absolute paths in copied text are redacted.
+Treat the encrypted backup and its passphrase as private. The restored profile
+seals message and transcript content with its own key. Restored turns and
+Dev transcripts are historical records. The Pi host's existing checkpoint
+and restore commands remain the recovery mechanism for its operational store.
