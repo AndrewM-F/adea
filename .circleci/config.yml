@@ -730,38 +730,56 @@ jobs:
   # tag's published release.json and the lane's evidence; then the AUR, pacman and the GitLab
   # release links and download list. A refused gate leaves the previous complete Daily.
   desktop-daily-advance:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    machine: true
+    resource_class: adea-ai/linux
     steps:
-      - checkout
+      - checkout-release-tag
       - linux-desktop-packages
-      - release-tools
+      - release-tools:
+          cloud-cache: false
       - attach_workspace:
           at: /tmp/adea-desktop-daily/<< pipeline.id >>
       - run:
           name: Advance the Daily when the tag is complete
           environment: *hold-live
-          command: bash scripts/desktop-release.sh advance
+          command: |
+            set -euo pipefail
+            test "$(uname -sm)" = 'Linux x86_64'
+            scratch="$(mktemp -d "${TMPDIR:-/tmp}/adea-channel.XXXXXXXX")"
+            trap 'rm -rf -- "$scratch"' EXIT
+            TMPDIR="$scratch" bash scripts/desktop-release.sh advance
       - store_artifacts:
           path: /tmp/adea-desktop-daily/<< pipeline.id >>/evidence
+      - run:
+          name: Remove this job's local channel files
+          when: always
+          command: |
+            set -euo pipefail
+            id="<< pipeline.id >>"
+            [[ "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+            rm -rf -- "/tmp/adea-desktop-daily/$id"
 
   # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
   # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
   desktop-stable:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - run:
           name: Stop when promotion is held
           command: |
             if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; circleci-agent step halt; fi
       - checkout-release-tag
-      - release-tools
+      - release-tools:
+          cloud-cache: false
       - run:
           name: Promote to stable
-          command: bash scripts/desktop-release.sh stable
+          command: |
+            set -euo pipefail
+            test "$(uname -sm)" = 'Linux x86_64'
+            scratch="$(mktemp -d "${TMPDIR:-/tmp}/adea-channel.XXXXXXXX")"
+            trap 'rm -rf -- "$scratch"' EXIT
+            TMPDIR="$scratch" bash scripts/desktop-release.sh stable
       # Package-manager channels (adea#291), staged from the exact Stable release the feed now
       # serves. A dry run: it writes files to the artifact only and publishes nothing; a channel
       # without its key, receipt or asset is reported as skipped in channels.json.
@@ -778,6 +796,14 @@ jobs:
       - store_artifacts:
           path: /tmp/adea-desktop-channels/<< pipeline.id >>
           destination: channels
+      - run:
+          name: Remove this job's local channel files
+          when: always
+          command: |
+            set -euo pipefail
+            id="<< pipeline.id >>"
+            [[ "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+            rm -rf -- "/tmp/adea-desktop-channels/$id"
 
 # The release lane, serialized as one unit by the serial-group on its workflow invocation: one
 # tag's jobs finish before the next tag's start, and inside a tag the jobs that write the feed's
