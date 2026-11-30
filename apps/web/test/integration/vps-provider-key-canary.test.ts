@@ -250,7 +250,10 @@ describe('a VPS enrolls and receives a provider key without Adea ever holding it
     await migrate(migration.db, {
       migrationsFolder: resolve(import.meta.dir, '../../../../packages/db/drizzle'),
     })
-    previousEnvironment = { DATABASE_URL: process.env.DATABASE_URL, NODE_ENV: process.env.NODE_ENV }
+    previousEnvironment = {
+      DATABASE_URL: process.env.DATABASE_URL,
+      NODE_ENV: process.env.NODE_ENV,
+    }
     process.env.DATABASE_URL = canonicalUrl(databaseUrl(databaseName), databaseName, RUNTIME_ROLE)
     process.env.NODE_ENV = 'test'
 

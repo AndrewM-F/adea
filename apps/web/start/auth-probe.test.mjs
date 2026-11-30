@@ -121,8 +121,13 @@ describe('bounded requests', () => {
     expect(error).toBeInstanceOf(BoundedError)
     expect(error.message).toContain('did not finish within 300 ms')
     expect(Date.now() - started).toBeLessThan(1500)
-    await delay(100)
-    expect(closed).toBe(true)
+    // The probe aborts its request; the server sees the socket close shortly after.
+    const closedBy = Date.now() + 2_000
+    const isClosed = () => closed
+    while (!isClosed()) {
+      if (Date.now() > closedBy) throw new Error('the bounded probe left the response open')
+      await delay(5)
+    }
   })
 
   test('a response that never starts is bounded by the deadline', async () => {

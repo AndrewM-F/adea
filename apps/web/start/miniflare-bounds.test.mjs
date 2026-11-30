@@ -73,6 +73,8 @@ describe('lifecycle regressions', () => {
           signal: controller.signal,
         }
       ).catch((e) => e)
+      // Quiet period for a negative check: an unhandled rejection is reported after the turn
+      // it happens in, and nothing signals that none was.
       await delay(20)
       expect(error.message).toBe('interrupted by SIGINT')
       expect(unhandled.seen).toEqual([])
@@ -93,6 +95,7 @@ describe('lifecycle regressions', () => {
       controller.abort(new Error('interrupted by SIGTERM'))
       expect((await pending.catch((e) => e)).message).toBe('interrupted by SIGTERM')
       reject(new Error('late workerd failure'))
+      // Quiet period for a negative check, as above.
       await delay(20)
       expect(unhandled.seen).toEqual([])
     } finally {

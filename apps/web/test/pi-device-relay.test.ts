@@ -592,7 +592,7 @@ test('a command for an offline machine waits for that machine only and is delive
   const delivering = hub.deliverQueued(runtimeNodeRefId)
   await Bun.sleep(0)
   const answer = async (index: number, body: string) => {
-    while (socket.sent.length <= index) await Bun.sleep(0)
+    await sentAtLeast(socket, index + 1)
     const sent = JSON.parse(socket.sent[index]!)
     hub.message(socket, JSON.stringify({ type: 'response', id: sent.id, status: 200, body }))
     return JSON.parse(sent.envelope).commandId
@@ -741,6 +741,16 @@ function queuedEnvelope(commandId: string, at: number, lifetimeMs = 10 * 60_000)
   })
 }
 
+/** Waits until the relay has sent `count` frames on `socket`, failing by name if it never does. */
+async function sentAtLeast(socket: FakeSocket, count: number, withinMs = 5_000) {
+  const deadline = performance.now() + withinMs
+  while (socket.sent.length < count) {
+    if (performance.now() > deadline)
+      throw new Error(`the relay sent ${socket.sent.length} of ${count} expected frames`)
+    await Bun.sleep(0)
+  }
+}
+
 /** Answers each frame the socket was sent, in order, with what `reply` says for it. */
 async function answerFrames(
   hub: PiDeviceRelayHub<FakeSocket>,
@@ -749,7 +759,7 @@ async function answerFrames(
   reply: (sent: { type: string; id: string; envelope?: string; keyring?: string }) => number
 ) {
   for (let index = 0; index < count; index += 1) {
-    while (socket.sent.length <= index) await Bun.sleep(0)
+    await sentAtLeast(socket, index + 1)
     const sent = JSON.parse(socket.sent[index]!)
     hub.message(
       socket,
@@ -788,7 +798,7 @@ test('a command kept while its machine was offline goes out only after the machi
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
   const caughtUp = hub.catchUp(socket, runtimeNodeRefId)
-  while (socket.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(socket, 1)
   await Bun.sleep(5)
   expect(socket.sent).toHaveLength(1)
   expect(JSON.parse(socket.sent[0]!).type).toBe('keyring')
@@ -822,7 +832,7 @@ test('two quick reconnects deliver each queued command once and in order, includ
   // Two deliveries start at once, as two connections in quick succession would start them.
   const first = hub.deliverQueued(runtimeNodeRefId)
   const second = hub.deliverQueued(runtimeNodeRefId)
-  while (socket.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(socket, 1)
   // A fourth command is kept while the first is still out; it goes after the third.
   expect(await keep(4)).toMatchObject({})
   await answerFrames(hub, socket, 4, () => 200)
@@ -846,7 +856,7 @@ test('a command sent while queued commands are still going out waits behind them
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
   const draining = hub.deliverQueued(runtimeNodeRefId)
-  while (socket.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(socket, 1)
   // The session sends its next command now; the relay holds it until the queued one is answered.
   const live = handleRelayObjectRequest(
     hub,
@@ -886,7 +896,7 @@ test('a queued command whose machine dropped before answering stays queued and i
   const first = new FakeSocket()
   hub.connect(first, runtimeNodeRefId, at + 3_600_000)
   const dropped = hub.deliverQueued(runtimeNodeRefId)
-  while (first.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(first, 1)
   // The socket drops while the first command is out: nothing is recorded as its result, and the
   // command behind it is not sent on a socket that is gone.
   first.close()
@@ -979,7 +989,7 @@ test('a command sent while a reconnected machine is still taking the keyring wai
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
   const caughtUp = hub.catchUp(socket, runtimeNodeRefId)
-  while (socket.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(socket, 1)
   // The keyring is out and unanswered when the session sends its next command.
   const live = handleRelayObjectRequest(
     hub,
@@ -1025,7 +1035,7 @@ test('a command waiting on a replaced socket also waits for the new socket to ta
   const first = new FakeSocket()
   hub.connect(first, runtimeNodeRefId, at + 3_600_000)
   const firstCatchUp = hub.catchUp(first, runtimeNodeRefId)
-  while (first.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(first, 1)
   const live = handleRelayObjectRequest(
     hub,
     new Request('https://pi-device-relay.invalid/envelope', {
@@ -1048,7 +1058,7 @@ test('a command waiting on a replaced socket also waits for the new socket to ta
   hub.closed(first)
   expect(await firstCatchUp).toBe(0)
   // A's delivery is over, but B has not taken the keyring: the live command still waits.
-  while (second.sent.length === 0) await Bun.sleep(0)
+  await sentAtLeast(second, 1)
   await Bun.sleep(5)
   expect(second.sent.map((text) => JSON.parse(text).type)).toEqual(['keyring'])
   await answerFrames(hub, second, 3, (sent) => (sent.type === 'keyring' ? 204 : 200))

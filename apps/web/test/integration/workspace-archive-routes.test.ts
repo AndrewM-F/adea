@@ -1,4 +1,3 @@
-import { Effect } from 'effect'
 // Route → PostgreSQL flows for optional-workspace archive (M11.04, #1175).
 //
 // The archive route handler runs the production shared management composition with an isolated test
@@ -11,6 +10,7 @@ import { Effect } from 'effect'
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { and, eq } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import {

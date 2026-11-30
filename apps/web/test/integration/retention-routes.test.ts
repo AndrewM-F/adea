@@ -11,7 +11,7 @@
 // PostgreSQL). It fails when the database is missing and never skips.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 import {
   addWorkspaceMembership,
@@ -45,10 +45,6 @@ import type { WorkspacePrincipalResolution } from '../../src/server/workspace-pr
 
 const connectionUrl = process.env.DATABASE_URL
 const RECEIPT_CONTENT_LIMIT = 4096
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 function base64url(bytes: ArrayBuffer): string {
   return Buffer.from(bytes).toString('base64url')
@@ -90,6 +86,22 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
     }
     await connection.close()
   })
+
+  /**
+   * Polls the database clock, the one the receipt gate judges "observed before now" and expiry
+   * on, until it has passed `iso`. A receipt observed just after its grant is valid from then.
+   */
+  async function databaseClockPast(iso: string): Promise<void> {
+    const deadline = Date.now() + 15_000
+    while (Date.now() < deadline) {
+      const [row] = await connection.db.execute(
+        sql`select (extract(epoch from clock_timestamp()) * 1000)::bigint as ms`
+      )
+      if (Number((row as { ms?: unknown }).ms) > Date.parse(iso)) return
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    throw new Error(`database clock did not pass ${iso}`)
+  }
 
   async function principal(name: string): Promise<UserPrincipalRef> {
     const session = await createTemporaryUserSession(connection.db, {
@@ -233,7 +245,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const body = await signed(f, {
       nonce: crypto.randomUUID(),
       receipt: {
@@ -264,7 +276,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const unknownNode = crypto.randomUUID()
     const body = await signed(f, {
       nodeId: unknownNode,
@@ -294,7 +306,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     await revokeRuntimeNode(connection.db, {
       actorUserId: f.owner.userId,
       reason: 'handler boundary fixture',
@@ -328,7 +340,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const body = await signed(f, {
       receipt: {
         coverage: 'primary',
@@ -357,7 +369,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(first.grantedAt))
     await revokeRetentionDeletionAuthorization(connection.db, {
       actor: f.owner,
       authorizationId: first.id,
@@ -370,7 +382,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(second.grantedAt))
     // Late receipt: answers the first request, observed inside its own window.
     const late = await signed(f, {
       receipt: {
@@ -400,7 +412,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const body = await signed(f, {
       category: 'logs',
       receipt: {
@@ -429,7 +441,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(Date.parse(grant.expiresAt) - Date.now() + 200)
+    await databaseClockPast(grant.expiresAt)
     const body = await signed(f, {
       receipt: {
         coverage: 'primary',
@@ -457,7 +469,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const nonce = crypto.randomUUID()
     const observedAt = observedInside(grant.grantedAt)
     const original = await signed(f, {
@@ -501,7 +513,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const valid = await signed(f, {
       receipt: {
         coverage: 'primary',
@@ -535,7 +547,7 @@ describe.skipIf(!connectionUrl)('retention receipt and status handler boundary',
       subjectId: subject,
       workspaceId: f.workspaceId,
     })
-    await sleep(20)
+    await databaseClockPast(observedInside(grant.grantedAt))
     const receipt = await signed(f, {
       receipt: {
         coverage: 'primary',
