@@ -1,5 +1,5 @@
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './support/fixtures'
 
 /**
  * The real shell against the running app and a disposable database: no route mocks. An optional
