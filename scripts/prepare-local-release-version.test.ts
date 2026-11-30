@@ -208,4 +208,101 @@ describe('prepareLocalReleaseVersion', () => {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
+
+  test('refuses a manifest without a root version and an extra file it cannot rewrite', () => {
+    const rootDir = fixture()
+    try {
+      writeFileSync(join(rootDir, '.release-please-manifest.json'), '{"packages/x": "1.0.0"}\n')
+      expect(() =>
+        prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs() })
+      ).toThrow('Release Please root version is missing from manifest')
+
+      writeFileSync(join(rootDir, '.release-please-manifest.json'), '{".": "0.112.0"}\n')
+      writeFileSync(
+        join(rootDir, 'release-please-config.json'),
+        JSON.stringify({
+          'extra-files': [{ type: 'toml', path: 'Cargo.toml', jsonpath: '$.version' }],
+        })
+      )
+      expect(() =>
+        prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs() })
+      ).toThrow('unsupported Release Please extra-file mapping: Cargo.toml')
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  test('refuses a package whose version has drifted from the manifest, writing nothing', () => {
+    const rootDir = fixture()
+    try {
+      const drifted = join(rootDir, 'apps/desktop/package.json')
+      writeFileSync(drifted, `${JSON.stringify({ name: 'desktop', version: '0.111.0' })}\n`)
+      const manifest = readFileSync(join(rootDir, '.release-please-manifest.json'), 'utf8')
+      expect(() =>
+        prepareLocalReleaseVersion({ rootDir, version: '0.113.0', apply: true, runGit: refs() })
+      ).toThrow('apps/desktop/package.json version 0.111.0 does not match manifest 0.112.0')
+      expect(readFileSync(join(rootDir, '.release-please-manifest.json'), 'utf8')).toBe(manifest)
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a release with no commits since the last tag says so in its notes', () => {
+    const rootDir = fixture()
+    try {
+      const plan = prepareLocalReleaseVersion({
+        rootDir,
+        version: '0.112.1',
+        apply: true,
+        runGit: refs({ subjects: '' }),
+      })
+      expect(plan).toEqual({
+        source: 'abc123',
+        previousVersion: '0.112.0',
+        version: '0.112.1',
+        files: [
+          'package.json',
+          'packages/types/package.json',
+          'apps/desktop/package.json',
+          '.release-please-manifest.json',
+          'CHANGELOG.md',
+        ],
+      })
+      expect(readFileSync(join(rootDir, 'CHANGELOG.md'), 'utf8')).toStartWith(
+        '# Changelog\n\n## 0.112.1\n\n* No conventional commits since the previous release.\n\n## 0.112.0'
+      )
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  test('the default git runner reads the real repository and reports its failure', () => {
+    const rootDir = fixture()
+    try {
+      // Not a git repository: the real `git status` fails, and its message is the error.
+      expect(() => prepareLocalReleaseVersion({ rootDir, version: '0.113.0' })).toThrow(
+        /not a git repository/
+      )
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the prepare-local-release-version command', () => {
+  test('prints the usage and fails for a bad command line', () => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, 'prepare-local-release-version.mjs'),
+        '0.113.0',
+        '--force',
+      ],
+      { stdout: 'pipe', stderr: 'pipe' }
+    )
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr.toString()).toContain(
+      'usage: node scripts/prepare-local-release-version.mjs <x.y.z> [--apply]'
+    )
+  })
 })

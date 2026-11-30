@@ -82,6 +82,24 @@ async function withTempDir(run: (dir: string) => Promise<void>) {
   }
 }
 
+/** Whether `pid` is a live process. A zombie (killed, not yet collected by init) is not. */
+function processAlive(pid: number): boolean {
+  if (process.platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      return stat.slice(stat.lastIndexOf(')') + 1).trim()[0] !== 'Z'
+    } catch {
+      return false
+    }
+  }
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 async function waitForLog(path: string, expected: string) {
   const deadline = Date.now() + 5_000
   while (Date.now() < deadline) {
@@ -302,8 +320,15 @@ test.skipIf(process.platform === 'win32')(
       assert.equal(result.signal, 'SIGKILL')
       assert.match(result.error?.message ?? '', /timed out/)
       assert.ok(Number(await readFile(parentPidFile, 'utf8')) > 0)
-      assert.ok(Number(await readFile(descendantPidFile, 'utf8')) > 0)
-      await delay(1_700)
+      const descendant = Number(await readFile(descendantPidFile, 'utf8'))
+      assert.ok(descendant > 0)
+      // The descendant ignored SIGTERM; it must be gone (killed with its group), so it can never
+      // reach its late write. Checking the pid replaces waiting out the write's timer.
+      const goneBy = Date.now() + 2_000
+      while (processAlive(descendant)) {
+        if (Date.now() > goneBy) assert.fail('the descendant outlived its process group')
+        await delay(10)
+      }
       await assert.rejects(readFile(lateSideEffect), { code: 'ENOENT' })
       assert.ok(
         Date.now() - startedAt < 6_000,

@@ -507,8 +507,9 @@ describe('the real tools are thin wrappers', () => {
 
   test('sleep waits and now reads the clock', async () => {
     const before = realNativeTools.now()
-    await realNativeTools.sleep(5)
-    expect(realNativeTools.now()).toBeGreaterThanOrEqual(before)
+    await realNativeTools.sleep(20)
+    // Timers may fire a millisecond early against the wall clock; the wait is still real.
+    expect(realNativeTools.now() - before).toBeGreaterThanOrEqual(15)
   })
 
   test('fetch is the platform fetch', async () => {
@@ -870,8 +871,12 @@ describe('a launched run uses the real launch, fetch and open when none is injec
     const { child } = fakeChild()
     const checks: AcceptanceCheck[] = []
     const opened: Command[] = []
+    let launched = false
     const script = scriptedTools({
-      child: () => child,
+      child: () => {
+        launched = true
+        return child
+      },
       fetch: () => response(200, '<script src="/__adea/bridge.js"></script>'),
       sync: (command) => {
         if (command.command === 'open') opened.push(command)
@@ -890,8 +895,13 @@ describe('a launched run uses the real launch, fetch and open when none is injec
       },
       script.tools
     )
-    // Let the launch happen, then have the process write what the app would.
-    await Bun.sleep(5)
+    // Once the launch has happened, have the process write what the app would.
+    const launchDeadline = Date.now() + 2_000
+    const hasLaunched = () => launched
+    while (!hasLaunched()) {
+      if (Date.now() > launchDeadline) throw new Error('timed out waiting for the launch')
+      await Bun.sleep(1)
+    }
     ;(child.stdout as unknown as EventEmitter).emit(
       'data',
       Buffer.from('queued the adea://auth/callback handoff\n')

@@ -735,6 +735,8 @@ describe('withLock', () => {
 
     // B resumes with an observation that is now stale. It must leave A's live lock alone.
     releaseB()
+    // Quiet period for a negative check: B must not reclaim A's live lock, and nothing signals
+    // that it decided not to. It spans many of B's 5 ms polls.
     await sleep(60)
     expect(readFileSync(`${dir}.lock`, 'utf8')).toBe(ownedByA)
 
