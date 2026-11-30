@@ -64,7 +64,7 @@ export async function encryptHomeBackup(payload: unknown, passphrase: unknown): 
   const nonce = randomBytes(12)
   const key = (await deriveKey(secret, salt, 32)) as Buffer
   try {
-    const cipher = createCipheriv('aes-256-gcm', key, nonce)
+    const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 })
     cipher.setAAD(Buffer.from(`${MAGIC}/${VERSION}`))
     const data = Buffer.concat([cipher.update(clear, 'utf8'), cipher.final()])
     return JSON.stringify({
@@ -100,7 +100,7 @@ export async function decryptHomeBackup(file: unknown, passphrase: unknown): Pro
   if (data.length > MAX_TEXT_BYTES) throw new HomeBackupError('too_large')
   const key = (await deriveKey(secret, salt, 32)) as Buffer
   try {
-    const cipher = createDecipheriv('aes-256-gcm', key, nonce)
+    const cipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 })
     cipher.setAAD(Buffer.from(`${MAGIC}/${VERSION}`))
     cipher.setAuthTag(tag)
     const decoded = Buffer.concat([cipher.update(data), cipher.final()])
