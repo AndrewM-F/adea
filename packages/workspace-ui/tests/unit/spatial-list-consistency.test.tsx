@@ -37,16 +37,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let i = 0; i < 12; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-/** Waits, bounded, until `ready` holds: reads that chain several fetches finish late on a busy runner. */
-const until = async (ready: () => boolean, ms = 3_000) => {
-  for (let waited = 0; waited < ms && !ready(); waited += 10)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  await settle()
-}
+const { until } = await import('./until')
 
 /** Message text no scene state, wire payload or map node may ever hold. */
 const CANARY = 'canary-7f3a-message-body-never-in-scene'
@@ -208,6 +199,14 @@ const mapDigest = (host: ParentNode) =>
     )
     .toSorted()
 
+/** Waits until both surfaces list `count` conversations: the reads behind them chain several fetches. */
+async function shown(host: ParentNode, count: number) {
+  await until(
+    () => mapAreas(host).size === count && listNames(host).length === count,
+    `${count} conversations on the list and the map`
+  )
+}
+
 const sameSet = (a: Iterable<string>, b: Iterable<string>) =>
   expect([...a].toSorted()).toEqual([...b].toSorted())
 
@@ -229,7 +228,7 @@ test('the list and the map show the same conversations under the same names', as
   selectWorkspace('ws-1', 'c-launch')
   const store = createDurableStore()
   const { host } = mountVirtualView(store)
-  await settle()
+  await shown(host, 3)
   const areas = mapAreas(host)
   sameSet(areas.keys(), ['c-octy', 'c-writer-topic', 'c-launch'])
   sameSet(listNames(host), areas.values())
@@ -242,14 +241,15 @@ test('selection is one state: choosing in either surface marks it in the other',
   selectWorkspace('ws-1', 'c-launch')
   const store = createDurableStore()
   const { host } = mountVirtualView(store)
-  await settle()
+  await shown(host, 3)
   const area = (id: string) =>
     host.querySelector<SVGGElement>(`[data-scene-entity="conversation:${id}"]`)!
-  expect(area('c-launch').getAttribute('aria-current')).toBe('true')
+  const current = (id: string) => area(id).getAttribute('aria-current') === 'true'
+  await until(() => current('c-launch'), 'the selected conversation marked on the map')
 
   // Map to list.
   area('c-octy').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
-  await settle()
+  await until(() => current('c-octy'), 'the map choice marked')
   expect(workspaceStore.getState().selectedChannelId).toBe('c-octy')
   expect(area('c-octy').getAttribute('aria-current')).toBe('true')
   expect(area('c-launch').hasAttribute('aria-current')).toBe(false)
@@ -259,7 +259,7 @@ test('selection is one state: choosing in either surface marks it in the other',
     (node) => node.textContent?.trim() === 'Launch'
   )!
   row.click()
-  await settle()
+  await until(() => current('c-launch'), 'the list choice marked on the map')
   expect(workspaceStore.getState().selectedChannelId).toBe('c-launch')
   expect(area('c-launch').getAttribute('aria-current')).toBe('true')
   expect(area('c-octy').hasAttribute('aria-current')).toBe(false)
@@ -269,18 +269,21 @@ test('a durable change reaches both surfaces through the realtime path', async (
   selectWorkspace('ws-1', 'c-octy')
   const store = createDurableStore()
   const { host, queryClient } = mountVirtualView(store)
-  await settle()
+  await shown(host, 3)
 
   // Rename, archive and create, each followed by its channel event.
   write(store.channels['ws-1']![2]!, { title: 'Launch v2' })
   emit(queryClient, 'ws-1', 'channel.updated')
-  await settle()
+  await until(
+    () => mapAreas(host).get('c-launch') === 'Launch v2' && listNames(host).includes('Launch v2'),
+    'the rename on both surfaces'
+  )
   expect(listNames(host)).toContain('Launch v2')
   expect(mapAreas(host).get('c-launch')).toBe('Launch v2')
 
   write(store.channels['ws-1']![1]!, { lifecycleState: 'archived' })
   emit(queryClient, 'ws-1', 'channel.archived')
-  await settle()
+  await shown(host, 2)
   expect(listNames(host)).not.toContain('Writer · Drafts')
   expect(mapAreas(host).has('c-writer-topic')).toBe(false)
 
@@ -290,7 +293,7 @@ test('a durable change reaches both surfaces through the realtime path', async (
     title: 'Review',
   })
   emit(queryClient, 'ws-1', 'channel.created')
-  await settle()
+  await shown(host, 3)
   sameSet(listNames(host), mapAreas(host).values())
   expect(mapAreas(host).get('c-review')).toBe('Review')
 
@@ -298,12 +301,14 @@ test('a durable change reaches both surfaces through the realtime path', async (
   // tick, puts the turn on the map.
   store.leadTurns['c-octy'] = [{ intentId: 'int-1', state: 'running', availability: 'available' }]
   emit(queryClient, 'ws-1', 'message.created')
-  await until(() => sceneNode(host, 'turn:int-1') !== null)
-  expect(sceneNode(host, 'turn:int-1')).not.toBeNull()
+  await until(() => sceneNode(host, 'turn:int-1') !== null, 'the lead turn on the map')
 
   store.leadTurns['c-octy'] = [{ intentId: 'int-1', state: 'completed', availability: 'available' }]
   emit(queryClient, 'ws-1', 'message.updated')
-  await until(() => sceneNode(host, 'turn:int-1')?.dataset.status !== 'working')
+  await until(
+    () => sceneNode(host, 'turn:int-1')?.dataset.status !== 'working',
+    'the finished lead turn'
+  )
   expect(sceneNode(host, 'turn:int-1')?.dataset.status).not.toBe('working')
 })
 
@@ -311,7 +316,7 @@ test('missed events recover on resync to exactly what a fresh load shows', async
   selectWorkspace('ws-1', 'c-octy')
   const store = createDurableStore()
   const live = mountVirtualView(store)
-  await settle()
+  await shown(live.host, 3)
 
   // Several changes whose events never arrive (a dropped stream, lost transient deltas).
   write(store.channels['ws-1']![0]!, { title: 'Daily' })
@@ -321,17 +326,18 @@ test('missed events recover on resync to exactly what a fresh load shows', async
     { intentId: 'int-2', state: 'awaiting_input', availability: 'available' },
     { intentId: 'int-1', state: 'completed', availability: 'available' },
   ]
-  await settle()
+  // No event announced them, so nothing reads again: the check needs no wait.
   // Stale, but stale together: neither surface shows a change the other does not.
   sameSet(listNames(live.host), mapAreas(live.host).values())
   expect(mapAreas(live.host).has('c-new')).toBe(false)
 
   resync(live.queryClient, 'ws-1')
-  await until(() => sceneNode(live.host, 'turn:int-2') !== null)
+  await until(() => sceneNode(live.host, 'turn:int-2') !== null, 'the resynced lead turn')
 
   const freshRoot = document.body.appendChild(document.createElement('div'))
   mountVirtualView(store, new QueryClient(), freshRoot)
-  await until(() => sceneNode(freshRoot, 'turn:int-2') !== null)
+  await until(() => sceneNode(freshRoot, 'turn:int-2') !== null, 'the fresh load')
+  await shown(freshRoot, 3)
   expect(listNames(live.host)).toEqual(listNames(freshRoot))
   expect(mapDigest(live.host)).toEqual(mapDigest(freshRoot))
   expect(mapAreas(live.host).get('c-octy')).toBe('Octy · Daily')
@@ -346,7 +352,7 @@ test('no message content or history lives in scene state', async () => {
     { intentId: 'int-1', state: 'running', availability: 'available', messageId: 'm-1' },
   ]
   const { host, scenes } = mountVirtualView(store)
-  await settle()
+  await until(() => sceneNode(host, 'turn:int-1') !== null, 'the running lead turn on the map')
   const sent = scenes.filter((scene) => scene !== undefined)
   expect(sent.length).toBeGreaterThan(0)
   expect(JSON.stringify(sent)).not.toContain(CANARY)
@@ -388,10 +394,11 @@ test('repeated workspace switches and remounts leave no timers, listeners, obser
     for (let round = 0; round < 12; round++) {
       selectWorkspace(round % 2 === 0 ? 'ws-1' : 'ws-2')
       const view = mountVirtualView(store, queryClient)
-      await settle()
+      const [from, to] = round % 2 === 0 ? [3, 1] : [1, 3]
+      await shown(view.host, from)
       // Switch workspaces while mounted too: the old workspace's nodes go before the new one's.
       selectWorkspace(round % 2 === 0 ? 'ws-2' : 'ws-1')
-      await settle()
+      await until(() => mapAreas(view.host).size === to, `the other workspace in round ${round}`)
       nodeCounts.push(view.host.querySelectorAll('[data-scene-entity]').length)
       view.dispose()
       mounted.splice(mounted.indexOf(view.dispose), 1)
@@ -436,8 +443,8 @@ test('the map reports where its time goes when profiling is on, and costs nothin
   selectWorkspace('ws-1', 'c-octy')
   const store = createDurableStore()
   const profiler = createSceneProfiler()
-  mountVirtualView(store, new QueryClient(), undefined, profiler)
-  await settle()
+  const { host } = mountVirtualView(store, new QueryClient(), undefined, profiler)
+  await shown(host, 3)
   const phases = profiler.report().phases.map(({ phase }) => phase)
   for (const phase of [
     'conversation_list.project',

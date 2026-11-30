@@ -48,7 +48,7 @@ afterEach(() => {
 })
 afterAll(() => GlobalRegistrator.unregister())
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { until } = await import('./until')
 
 function mount(role: 'admin' | 'member', onSave: (request: unknown) => Promise<unknown>) {
   const saved: unknown[] = []
@@ -75,6 +75,8 @@ function mount(role: 'admin' | 'member', onSave: (request: unknown) => Promise<u
   return saved
 }
 
+const addButton = () =>
+  [...document.querySelectorAll('button')].find((button) => button.textContent === 'Add 1')
 const checkboxFor = (key: string) =>
   document.querySelector<HTMLElement>(
     `[data-choice-key="${key}"] [role="checkbox"], [data-choice-key="${key}"] input`
@@ -83,7 +85,7 @@ const checkboxFor = (key: string) =>
 describe('adding people to a direct conversation', () => {
   test('titles the dialog for adding and offers only people and Agents not already in it', async () => {
     mount('admin', async () => channel)
-    await settle()
+    await until(() => checkboxFor(`user:${PEER}`) !== null, 'the people to add')
     expect(document.body.textContent).toContain(groupAudienceCopy.addTitle)
     expect(document.body.textContent).toContain(groupAudienceCopy.becomesGroup)
     expect(document.querySelector('[data-group-manage="add"]')).not.toBeNull()
@@ -102,16 +104,11 @@ describe('adding people to a direct conversation', () => {
       requests.push(request)
       return group
     })
-    await settle()
+    await until(() => checkboxFor(`user:${PEER}`) !== null, 'the people to add')
     checkboxFor(`user:${PEER}`)!.click()
-    await settle()
-    const add = [...document.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Add 1'
-    )
-    expect(add).toBeDefined()
-    add!.click()
-    await settle()
-    await settle()
+    await until(() => addButton() !== undefined, 'the Add 1 button')
+    addButton()!.click()
+    await until(() => saved.length === 1, 'the saved group')
     expect(requests).toEqual([
       {
         expectedVersion: 2,
@@ -126,7 +123,10 @@ describe('adding people to a direct conversation', () => {
 
   test('a member who cannot manage groups sees the conversation read-only', async () => {
     mount('member', async () => channel)
-    await settle()
+    await until(
+      () => document.querySelector('[data-group-readonly]') !== null,
+      'the read-only view'
+    )
     expect(document.querySelector('[data-member-picker]')).toBeNull()
     expect(document.querySelector('[data-group-readonly]')?.textContent).toContain(
       groupAudienceCopy.manageNeedsAuthority

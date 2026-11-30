@@ -18,9 +18,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { until } = await import('./until')
 
 const channel = (id: string, title: string) =>
   ({
@@ -76,20 +74,16 @@ test('a read-state refresh updates unread badges in place and moves the selectio
     ),
     document.body
   )
-  await settle()
+  await until(() => badge()?.textContent === '3', 'the unread badge')
   const first = badge()
-  expect(first?.textContent).toBe('3')
   setReadState([unread('c1', 4)])
-  await settle()
+  await until(() => first?.textContent === '4', 'the badge updated in place')
   expect(badge()).toBe(first)
-  expect(first?.textContent).toBe('4')
   setReadState([unread('c1', 0)])
-  await settle()
-  expect(badge()).toBeNull()
+  await until(() => badge() === null, 'the badge cleared')
 
   expect(row('Launch').getAttribute('aria-current')).toBe('page')
   setSelected('c2')
-  await settle()
+  await until(() => row('Support').getAttribute('aria-current') === 'page', 'the new selection')
   expect(row('Launch').getAttribute('aria-current')).toBeNull()
-  expect(row('Support').getAttribute('aria-current')).toBe('page')
 })

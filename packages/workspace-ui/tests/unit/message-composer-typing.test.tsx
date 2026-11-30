@@ -17,8 +17,13 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { promisesSettled, until } = await import('./until')
 const agents = [{ id: 'agent-1', name: 'Research Agent' } as AgentSummary]
+
+const suggestion = () =>
+  [...document.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Research Agent')
+  )
 
 function mount() {
   const root = document.createElement('div')
@@ -59,12 +64,12 @@ function mount() {
 test('typing does not re-apply the field attributes on every keystroke', async () => {
   const view = mount()
   view.type('H')
-  await settle()
-  expect(view.sendDisabled()).toBe(false)
+  await until(() => !view.sendDisabled(), 'Send offered')
   const before = view.applications()
   view.type('ello there')
-  await settle()
-  expect(view.draft()).toBe('Hello there')
+  await until(() => view.draft() === 'Hello there', 'the typed draft')
+  // A re-applied field would run from the draft's own update; any such work has run by now.
+  await promisesSettled()
   expect(view.field.value).toBe('Hello there')
   expect(view.applications() - before).toBe(0)
   expect(view.sendDisabled()).toBe(false)
@@ -73,25 +78,20 @@ test('typing does not re-apply the field attributes on every keystroke', async (
 test('a draft changed outside the field still reaches it', async () => {
   const view = mount()
   view.type('Draft')
-  await settle()
+  await until(() => view.draft() === 'Draft', 'the typed draft')
   view.setDraft('Replaced draft')
-  await settle()
-  expect(view.field.value).toBe('Replaced draft')
+  await until(() => view.field.value === 'Replaced draft', 'the replaced draft in the field')
   view.setDraft('')
-  await settle()
-  expect(view.field.value).toBe('')
+  await until(() => view.field.value === '', 'the cleared field')
   expect(view.sendDisabled()).toBe(true)
 })
 
 test('picking a mention rewrites the field', async () => {
   const view = mount()
   view.type('Ask @Res')
-  await settle()
-  const suggestion = [...view.root.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('Research Agent')
-  )!
-  suggestion.click()
-  await settle()
+  await until(() => suggestion() !== undefined, 'the mention suggestion')
+  suggestion()!.click()
+  await until(() => view.field.value === 'Ask @Research Agent ', 'the picked mention')
   expect(view.field.value).toBe('Ask @Research Agent ')
   expect(view.draft()).toBe('Ask @Research Agent ')
 })

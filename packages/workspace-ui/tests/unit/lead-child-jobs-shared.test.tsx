@@ -19,9 +19,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { promisesSettled, until } = await import('./until')
 
 const researcher = {
   delegationId: 'dlg_1',
@@ -77,9 +75,13 @@ test('a block mounted before the child started shows it once any block reads it'
   )
   // The first block asked before the child existed; its answer arrives last and is older.
   answers[1]!.resolve(page([researcher]))
-  await settle()
+  await until(
+    () => blocks().length === 2 && blocks().every((text) => text.includes('researcher')),
+    'both blocks showing the child'
+  )
   answers[0]!.resolve(page([]))
-  await settle()
+  // The older answer would replace it through promises and a zero-delay notify alone.
+  await promisesSettled()
   for (const text of blocks()) {
     expect(text).toContain('researcher')
     expect(text).not.toContain('The lead has not started any child jobs.')
@@ -103,7 +105,10 @@ test('a failed read still says the jobs could not be read', async () => {
     ),
     root
   )
-  await settle()
+  await until(
+    () => blocks()[0]?.includes('Child jobs could not be read right now.') === true,
+    'the read failure'
+  )
   expect(blocks()[0]).toContain('Child jobs could not be read right now. Refresh to try again.')
 })
 
@@ -127,6 +132,5 @@ test('an answer that took longer than the next poll still lands', async () => {
   // is not thrown away for being superseded.
   ;[...document.querySelectorAll('button')].find((b) => b.textContent === 'Refresh jobs')!.click()
   slow.resolve(page([researcher]))
-  await settle()
-  expect(blocks()[0]).toContain('researcher')
+  await until(() => blocks()[0]?.includes('researcher') === true, 'the slow answer')
 })

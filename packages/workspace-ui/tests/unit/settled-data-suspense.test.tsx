@@ -7,6 +7,7 @@ const { render } = await import('@solidjs/web')
 const { createMemo, Loading } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { settledConversationPage, settledData, useQuery } = await import('@adea-ai/data')
+const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -17,10 +18,6 @@ afterEach(() => {
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
-
-const settle = async () => {
-  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
 
 // A view mounted after another one already loaded its queries (Virtual after Agent, a kept view
 // coming back) reads them from the cache at once. Those reads must not suspend the boundary
@@ -60,13 +57,15 @@ test('reading a cached query never suspends the boundary on later refetches', as
     ),
     document.body
   )
-  await settle()
-  for (let round = 0; round < 3; round += 1) {
+  // Still reactive: the reader follows the mount's own refetch and each later one.
+  const following = () =>
+    document.querySelector('[data-value]')?.textContent === `${version}:${version}`
+  await until(following, 'the reader after mounting')
+  for (let round = 1; round <= 3; round += 1) {
+    const before = version
     await client.refetchQueries({ queryKey: key })
-    await settle()
+    expect(version).toBe(before + 1)
+    await until(following, `the reader after refetch ${round}`)
   }
   expect(fallbacks).toBe(0)
-  // Still reactive: the reader follows each refetch.
-  expect(document.querySelector('[data-value]')?.textContent).toBe(`${version}:${version}`)
-  expect(version).toBeGreaterThan(0)
 })

@@ -16,10 +16,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async (rounds = 3) => {
-  for (let index = 0; index < rounds; index += 1)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { promisesSettled, until } = await import('./until')
 const dispatchId = `dispatch_${'a'.repeat(32)}`
 const delegationId = `dlg_${'1'.repeat(26)}`
 const runtimeSessionId = `ses_${'2'.repeat(26)}`
@@ -82,20 +79,25 @@ const child = (state: string) => ({
   revision: 1,
 })
 
+let childReads = 0
+
 function harness(state: string, reply?: (request: unknown) => Promise<unknown>) {
   const calls: unknown[] = []
   const client = {
     getChannelLeadTurns: async () => ({
       leadTurns: [{ intentId: 'i1', state: 'running', dispatchId, messageId: 'm1' }],
     }),
-    getLeadTurnChildren: async () => ({
-      childObservations: {
-        availability: 'available',
-        children: [child(state)],
-        totalChildren: 1,
-        complete: true,
-      },
-    }),
+    getLeadTurnChildren: async () => {
+      childReads += 1
+      return {
+        childObservations: {
+          availability: 'available',
+          children: [child(state)],
+          totalChildren: 1,
+          complete: true,
+        },
+      }
+    },
     leadTurnEvents: () => ({
       events: async () => ({ events: leadEvents, nextSeq: 2, complete: true }),
     }),
@@ -119,20 +121,46 @@ function harness(state: string, reply?: (request: unknown) => Promise<unknown>) 
   return calls
 }
 
-const openTab = async (name: string) => {
-  const tab = [...document.querySelectorAll('[role="tab"]')].find((item) =>
+const tabNamed = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
     item.textContent?.includes(name)
-  ) as HTMLElement
+  )
+
+/** Opens a child's tab once the panel lists it, and waits for its thread. */
+const openTab = async (name: string) => {
+  await until(() => tabNamed(name) !== undefined, `the ${name} tab`)
+  const tab = tabNamed(name)!
   tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
   tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
   tab.click()
-  await settle()
+  await until(
+    () => document.querySelector(`[aria-label="Thread: ${name}"]`) !== null,
+    `the ${name} thread`
+  )
 }
 
 // Runs every poll the panel has set up (the turn list and the child jobs), as if 5 seconds passed.
 const pollNow = async (polls: Array<() => void>) => {
+  const before = childReads
   for (const poll of polls.slice()) poll()
-  await settle()
+  await until(() => childReads > before, 'the polled child jobs')
+  // The fakes answer through promises alone, so the poll's whole update has run after this.
+  await promisesSettled()
+}
+
+const replyIds = (calls: unknown[]) =>
+  calls
+    .filter((entry) => (entry as unknown[])[0] === 'reply')
+    .map((entry) => ((entry as unknown[])[2] as { requestId: string }).requestId)
+const alertText = () => document.querySelector('[role="alert"]')?.textContent
+const draft = () => (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value
+/** Types a reply and waits until the box offers to send it. */
+const typeReply = async (text: string) => {
+  type(text)
+  await until(
+    () => document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled === false,
+    'Send offered'
+  )
 }
 
 const capturePolls = () => {
@@ -161,7 +189,6 @@ test("the lead's handoff is read from the delegate call its subagent link names"
 
 test("a child job's tab is its own chat: the handoff, its own run, and a reply box", async () => {
   const calls = harness('running')
-  await settle()
   await openTab('reviewer')
   const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
   expect(thread.querySelector('[aria-label="Handoff from Octy"]')!.textContent).toBe(
@@ -170,10 +197,9 @@ test("a child job's tab is its own chat: the handoff, its own run, and a reply b
   // The child's own run is read on the machine, sealed under the lead turn's prompt message.
   expect(calls).toContainEqual(['session', 'w', { runtimeSessionId, messageId: 'm1' }])
 
-  type('Also check the narrow layout.')
-  await settle()
+  await typeReply('Also check the narrow layout.')
   ;(thread.querySelector('button[type="submit"]') as HTMLButtonElement).click()
-  await settle()
+  await until(() => replyIds(calls).length === 1 && draft() === '', 'the sent reply')
   const replies = calls.filter((entry) => (entry as unknown[])[0] === 'reply') as unknown[][]
   expect(replies).toHaveLength(1)
   expect(replies[0]![2]).toMatchObject({
@@ -195,29 +221,25 @@ test('a refused reply says why, keeps the draft, and a retry repeats the same re
     if (refuse) throw Object.assign(new Error('refused'), { code: 'RELAY_UNAVAILABLE' })
     return { outcome: 'delivered' }
   })
-  await settle()
   await openTab('reviewer')
-  type('Ship it')
-  await settle()
+  await typeReply('Ship it')
   submit()
-  await settle()
-  expect(document.querySelector('[role="alert"]')!.textContent).toBe(
-    'Your reply could not be sent. Try again.'
-  )
+  await until(() => alertText() !== undefined, 'the refusal')
+  expect(alertText()).toBe('Your reply could not be sent. Try again.')
   expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Ship it')
   refuse = false
+  await until(
+    () => document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled === false,
+    'Send offered again'
+  )
   submit()
-  await settle()
-  const ids = calls
-    .filter((entry) => (entry as unknown[])[0] === 'reply')
-    .map((entry) => ((entry as unknown[])[2] as { requestId: string }).requestId)
-  expect(ids).toHaveLength(2)
+  await until(() => replyIds(calls).length === 2, 'the retried reply')
+  const ids = replyIds(calls)
   expect(ids[1]).toBe(ids[0]!)
 })
 
 test('a finished child keeps its thread but takes no reply', async () => {
   harness('completed')
-  await settle()
   await openTab('reviewer')
   const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
   expect(thread.querySelector('textarea')).toBeNull()
@@ -234,12 +256,10 @@ test('a poll that re-reads the same child keeps its tab, its draft and its retry
       if (refuse) throw Object.assign(new Error('refused'), { code: 'RELAY_UNAVAILABLE' })
       return { outcome: 'delivered' }
     })
-    await settle()
     await openTab('reviewer')
-    type('Ship it')
-    await settle()
+    await typeReply('Ship it')
     submit()
-    await settle()
+    await until(() => alertText() !== undefined, 'the refusal')
     const textarea = document.querySelector('textarea')
     await pollNow(polls)
     await pollNow(polls)
@@ -249,11 +269,8 @@ test('a poll that re-reads the same child keeps its tab, its draft and its retry
     expect((textarea as HTMLTextAreaElement).value).toBe('Ship it')
     refuse = false
     submit()
-    await settle()
-    const ids = calls
-      .filter((entry) => (entry as unknown[])[0] === 'reply')
-      .map((entry) => ((entry as unknown[])[2] as { requestId: string }).requestId)
-    expect(ids).toHaveLength(2)
+    await until(() => replyIds(calls).length === 2, 'the retried reply')
+    const ids = replyIds(calls)
     expect(ids[1]).toBe(ids[0]!)
     // The child's own run is opened once, not again on every poll.
     expect(calls.filter((entry) => (entry as unknown[])[0] === 'session')).toHaveLength(1)

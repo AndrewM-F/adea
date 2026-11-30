@@ -18,7 +18,10 @@ afterAll(async () => {
 })
 
 const button = () => document.querySelector('button')!
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { promisesSettled, until } = await import('./until')
+/** The toggle reads `label` once the provider has applied the mute. */
+const labelled = (label: string) =>
+  until(() => button()?.getAttribute('aria-label') === label, `the ${label} toggle`)
 
 test('the provided music toggle follows the mute it toggles', async () => {
   dispose = render(
@@ -29,14 +32,11 @@ test('the provided music toggle follows the mute it toggles', async () => {
     ),
     document.body
   )
-  await settle()
-  expect(button().getAttribute('aria-label')).toBe('Mute music')
+  await labelled('Mute music')
   button().click()
-  await settle()
-  expect(button().getAttribute('aria-label')).toBe('Unmute music')
+  await labelled('Unmute music')
   button().click()
-  await settle()
-  expect(button().getAttribute('aria-label')).toBe('Mute music')
+  await labelled('Mute music')
 })
 
 test('a stored mute shows on the provided toggle once the provider reads it', async () => {
@@ -51,8 +51,7 @@ test('a stored mute shows on the provided toggle once the provider reads it', as
     ),
     document.body
   )
-  await settle()
-  expect(document.querySelector('button')!.getAttribute('aria-label')).toBe('Unmute music')
+  await labelled('Unmute music')
   soundController.setMusicMuted(false)
 })
 
@@ -73,8 +72,7 @@ test('playback unlocks on the first gesture and stops listening after it', async
   )
   expect(ready!()).toBe(false)
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
-  await settle()
-  expect(ready!()).toBe(true)
+  await until(() => ready!(), 'playback unlocked')
   const { soundController } = await import('../../../audio/src/controller')
   let unlocks = 0
   const original = soundController.unlock.bind(soundController)
@@ -84,7 +82,8 @@ test('playback unlocks on the first gesture and stops listening after it', async
   }
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }))
   window.dispatchEvent(new PointerEvent('pointerdown'))
-  await settle()
+  // An unlock would start from the gesture's own handler; none has once queued work has run.
+  await promisesSettled()
   expect(unlocks).toBe(0)
   soundController.unlock = original
 })

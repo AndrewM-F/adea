@@ -9,6 +9,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { WorkspaceSearchDialog } = await import('../../src/workspace-utility-dialogs')
+const { until } = await import('./until')
 type PrivateContentResolver = import('../../src/platform').PrivateContentResolver
 
 let dispose: (() => void) | undefined
@@ -21,7 +22,8 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const shownMatches = () =>
+  [...document.querySelectorAll('[cmdk-item], [role="option"]')].map((item) => item.textContent)
 const task = (id: string) => ({ id, title: `Task ${id}` }) as TaskSummary
 
 test('private search runs once per query and reads each matched message once', async () => {
@@ -67,16 +69,19 @@ test('private search runs once per query and reads each matched message once', a
     document.body
   )
   const input = document.querySelector<HTMLInputElement>('input')!
+  const PRIVATE = 'Private message · this device only'
   const search = async (text: string) => {
     input.value = text
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    await wait(250)
+    await until(() => searches.at(-1) === text, `the device search for "${text}"`)
+    // The match is listed once its message is read, or found in the cache.
+    await until(() => shownMatches().includes(`${text} ${PRIVATE}`), `the match for "${text}"`)
   }
   await search('plan')
   expect(searches).toEqual(['plan'])
   // A task-list refresh while the palette is open does not search the device again.
+  // The search effect would run as the signal changes, so the check needs no wait.
   setTasks([task('t1'), task('t2')])
-  await wait(20)
   expect(searches).toEqual(['plan'])
   // A second query that matches the same message does not read it again.
   await search('planning')

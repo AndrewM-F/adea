@@ -15,7 +15,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { promisesSettled, until } = await import('./until')
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
 
@@ -47,33 +47,38 @@ test('a browser asks its main machine, compares codes, and then runs Octy end to
     () => <RelaySessionPanel client={{} as never} workspaceId="w" session={async () => session} />,
     root
   )
-  await settle()
+  await until(() => button('Ask my main machine') !== undefined, 'the ask button')
   expect(root.textContent).toContain('ABCD-EFGH-JKMN-PQRS')
   expect(root.textContent).toContain('Approve this browser on your main machine')
   button('Ask my main machine')!.click()
-  await settle()
-  await settle()
+  await until(
+    () => root.textContent!.includes('Approve on your main machine if the codes match'),
+    'the request sent'
+  )
   expect(asked).toEqual(['Browser'])
-  expect(root.textContent).toContain('Approve on your main machine if the codes match')
 
   // The main machine approved: the person must compare its code before this browser trusts it.
   state = 'confirm_primary'
   button('Ask again')!.click()
-  await settle()
-  await settle()
+  await until(() => button('The codes match') !== undefined, "the main machine's code")
   expect(root.textContent).toContain('WXYZ-0123-4567-89AB')
   button('The codes match')!.click()
-  await settle()
-  await settle()
+  await until(
+    () => root.textContent!.includes('This browser can run Octy on your machines.'),
+    'the trusted browser'
+  )
   expect(trusted).toEqual([keyring])
-  expect(root.textContent).toContain('This browser can run Octy on your machines.')
 })
 
 test('the desktop app hides the section once it approved itself, and keeps it until then', async () => {
   let state: 'pending' | 'approved' = 'approved'
+  let reads = 0
   const session = {
     identity: async () => ({ keyId: 'k', publicKey: 'p', fingerprint: 'ABCD-EFGH-JKMN-PQRS' }),
-    approval: async () => (state === 'approved' ? { state, keyring: {} as never } : { state }),
+    approval: async () => {
+      reads += 1
+      return state === 'approved' ? { state, keyring: {} as never } : { state }
+    },
     requestApproval: async () => ({}) as never,
     trustPrimary: async () => {},
   }
@@ -96,13 +101,13 @@ test('the desktop app hides the section once it approved itself, and keeps it un
   }
   // The main machine approved this desktop's own session: there is nothing to ask.
   const approved = mount()
-  await settle()
+  await until(() => reads === 1, "the session's approval")
+  await promisesSettled()
   expect(approved.textContent).toBe('')
 
   // A fresh or revoked session, or a desktop that is not the main machine, can still ask.
   state = 'pending'
   const waiting = mount()
-  await settle()
-  expect(waiting.textContent).toContain('This app')
+  await until(() => waiting.textContent!.includes('This app'), 'the section kept')
   expect(button('Ask my main machine')).toBeDefined()
 })

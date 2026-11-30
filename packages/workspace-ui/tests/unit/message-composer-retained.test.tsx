@@ -18,9 +18,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { promisesSettled, until } = await import('./until')
 const chips = () => [
   ...document.querySelectorAll('[aria-label="Selected attachments"] [data-slot="attachment"]'),
 ]
@@ -77,13 +75,15 @@ function mount(outcomes: ('lost' | 'ok')[]) {
 
 test('a retried opening message reuses its key and keeps its attachments after a lost response', async () => {
   const view = mount(['lost', 'ok'])
-  await settle()
+  await until(() => chips().length === 1, 'the retained attachment')
   expect(chips().map((chip) => chip.textContent)).toEqual([expect.stringContaining('notes.txt')])
 
   send(view.root)
-  await settle()
+  await until(() => view.sent.length === 1, 'the first send')
+  // The lost response is handled through promises alone; the composer is ready again after it.
+  await promisesSettled()
   send(view.root)
-  await settle()
+  await until(() => view.settled() === 1, 'the retried send to settle')
 
   expect(view.sent).toHaveLength(2)
   expect(view.sent.map((submission) => submission.idempotencyKey)).toEqual([
@@ -99,24 +99,24 @@ test('a retried opening message reuses its key and keeps its attachments after a
 
 test('editing the retained text sends a new message with a new key', async () => {
   const view = mount(['ok'])
-  await settle()
+  await until(() => chips().length === 1, 'the retained attachment')
   view.setDraft('Plan the launch for Friday')
   flush()
   send(view.root)
-  await settle()
+  await until(() => view.sent.length === 1, 'the send')
+  await promisesSettled()
   expect(view.sent).toHaveLength(1)
   expect(view.sent[0]!.idempotencyKey).not.toBe('opening-key')
   expect(view.settled()).toBe(0)
 })
 
 const status = () => document.querySelector('[aria-label="Message composer"] > p[role="status"]')
+const NOT_CONNECTED = 'Not sent. Connect your main machine to send messages. Your draft is kept.'
 
 test('an opening message that failed elsewhere says why until the person sends again', async () => {
   const root = document.createElement('div')
   document.body.append(root)
-  const [failure, setFailure] = createSignal<string | undefined>(
-    'Not sent. Connect your main machine to send messages. Your draft is kept.'
-  )
+  const [failure, setFailure] = createSignal<string | undefined>(NOT_CONNECTED)
   const sent: ComposerSubmission[] = []
   dispose = render(
     () => (
@@ -136,21 +136,18 @@ test('an opening message that failed elsewhere says why until the person sends a
     ),
     root
   )
-  await settle()
-  expect(status()?.textContent).toBe(
-    'Not sent. Connect your main machine to send messages. Your draft is kept.'
-  )
+  await until(() => status()?.textContent === NOT_CONNECTED, 'the retained failure')
   send(root)
-  await settle()
+  await until(() => sent.length === 1, 'the send')
+  await until(() => status() === null, 'the failure to clear')
   expect(sent).toHaveLength(1)
-  expect(status()).toBeNull()
 })
 
 test('a send refused for want of the main machine says so; any other failure keeps the draft', async () => {
   const { composerFailureMessage } = await import('../../src/message-composer')
   expect(
     composerFailureMessage(Object.assign(new Error('x'), { code: 'MACHINE_NOT_CONNECTED' }))
-  ).toBe('Not sent. Connect your main machine to send messages. Your draft is kept.')
+  ).toBe(NOT_CONNECTED)
   expect(composerFailureMessage(new Error('response lost'))).toBe('Not sent. Your draft is kept.')
   expect(composerFailureMessage(undefined)).toBe('Not sent. Your draft is kept.')
 
@@ -171,11 +168,9 @@ test('a send refused for want of the main machine says so; any other failure kee
     ),
     root
   )
+  await promisesSettled()
   send(root)
-  await settle()
-  expect(status()?.textContent).toBe(
-    'Not sent. Connect your main machine to send messages. Your draft is kept.'
-  )
+  await until(() => status()?.textContent === NOT_CONNECTED, 'the refusal')
 })
 
 test('a draft rewritten from outside stays in the field when another of its props changes', async () => {
@@ -197,7 +192,7 @@ test('a draft rewritten from outside stays in the field when another of its prop
     ),
     root
   )
-  await settle()
+  await until(() => root.querySelector('textarea') !== null, 'the field')
   const field = root.querySelector('textarea')!
   // Non-empty to non-empty: the field's own value prop keeps its shape, the text still moves.
   setDraft('Plan the launch for Friday')

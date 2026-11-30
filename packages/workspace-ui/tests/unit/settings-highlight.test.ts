@@ -1,13 +1,15 @@
 // Finding and marking the row a palette pick names. The DOM is registered first, as the other
 // component tests do, and the rows are plain markup carrying the shared Settings slots.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
 const { findSettingTarget, highlightSetting } = await import('../../src/settings-highlight')
+const { until } = await import('./until')
 
 afterEach(() => {
+  jest.useRealTimers()
   document.body.innerHTML = ''
 })
 afterAll(async () => {
@@ -50,9 +52,42 @@ describe('marking a setting', () => {
     document.body.innerHTML = row('Default editor')
     const target = document.querySelector<HTMLElement>('[data-slot="settings-row"]')!
     target.scrollIntoView = () => undefined
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(target.dataset.settingHighlighted).toBe('true')
+    await until(() => target.dataset.settingHighlighted === 'true', 'the late row to be marked')
     stop()
+  })
+
+  test('the mark lasts a moment and then goes', () => {
+    jest.useFakeTimers()
+    document.body.innerHTML = row('Open at login')
+    const target = document.querySelector<HTMLElement>('[data-slot="settings-row"]')!
+    const scrolls: unknown[] = []
+    target.scrollIntoView = (options) => void scrolls.push(options)
+    highlightSetting('Open at login')
+    expect(scrolls).toEqual([{ block: 'center', behavior: 'auto' }])
+    jest.advanceTimersByTime(1_599)
+    expect(target.dataset.settingHighlighted).toBe('true')
+    jest.advanceTimersByTime(1)
+    expect(target.dataset.settingHighlighted).toBeUndefined()
+  })
+
+  test('a row that arrives after three seconds is left alone: the wait has ended', async () => {
+    jest.useFakeTimers()
+    highlightSetting('Default editor')
+    jest.advanceTimersByTime(3_000)
+    jest.useRealTimers()
+    document.body.innerHTML = row('Default editor')
+    const target = document.querySelector<HTMLElement>('[data-slot="settings-row"]')!
+    target.scrollIntoView = () => undefined
+    // A row that does arrive in time is marked from the observer's next delivery; one more row
+    // added after this one proves that delivery happened, so the absence below is final.
+    const control = highlightSetting('Open at login')
+    document.body.insertAdjacentHTML('beforeend', row('Open at login'))
+    await until(
+      () => document.querySelectorAll('[data-setting-highlighted]').length > 0,
+      'the in-time row to be marked'
+    )
+    control()
+    expect(target.dataset.settingHighlighted).toBeUndefined()
   })
 
   test('a label that never appears leaves the page alone and stops waiting on request', () => {

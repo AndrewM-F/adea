@@ -20,9 +20,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const { until } = await import('./until')
 
 const WS = 'ws-1'
 const workspace = { id: WS, name: 'Home', scene: 'home' }
@@ -171,10 +169,12 @@ function mount(options: { active?: () => boolean; onScene?: (scene: unknown) => 
 }
 
 const node = (id: string) => document.querySelector<SVGGElement>(`[data-scene-entity="${id}"]`)
+/** The map has read its conversations and lead turns: the live turn's child job is drawn last. */
+const drawn = () => until(() => node('child_job:dlg-1') !== null, 'the map with its lead turns')
 
 test('renders Agent view data as a map and opens what it shows in Agent view', async () => {
   const { opened, reads } = mount()
-  await settle()
+  await drawn()
   expect(node('workspace:ws-1')).not.toBeNull()
   expect(node('conversation:c-octy')).not.toBeNull()
   expect(node('conversation:c-launch')?.getAttribute('data-selected')).toBe('true')
@@ -207,10 +207,8 @@ test('connects this browser to the workspace machine without Agent view having b
   })
   try {
     mount()
-    // The relay modules load on first use, so give the connection time to reach the store.
-    for (let waited = 0; waited < 2_000 && opened.length === 0; waited += 20)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(opened).toContain('adea-relay-session')
+    // The relay modules load on first use, so the connection reaches the store a little later.
+    await until(() => opened.includes('adea-relay-session'), "the relay store's first open")
   } finally {
     Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: previous })
   }
@@ -218,9 +216,12 @@ test('connects this browser to the workspace machine without Agent view having b
 
 test('choosing an area selects it like the sidebar, marks it current and offers its actions', async () => {
   const { opened } = mount()
-  await settle()
+  await drawn()
   node('conversation:c-octy')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
-  await settle()
+  await until(
+    () => node('conversation:c-octy')?.getAttribute('aria-current') === 'true',
+    'the chosen area marked current'
+  )
   expect(workspaceStore.getState().selectedChannelId).toBe('c-octy')
   expect(node('conversation:c-octy')?.getAttribute('aria-current')).toBe('true')
   expect(node('conversation:c-octy')?.getAttribute('tabindex')).toBe('0')
@@ -237,7 +238,7 @@ test('choosing an area selects it like the sidebar, marks it current and offers 
 
 test("shows the lead's coordination and sends a waiting decision to the lead's thread (#489)", async () => {
   const { opened } = mount()
-  await settle()
+  await drawn()
   const status = document.querySelector('[data-virtual-scene-map] header [role="status"]')
   expect(status?.textContent).toBe('Octy is working in 1 conversation · 1 decision waits for you')
   const review = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Review')!
@@ -247,12 +248,12 @@ test("shows the lead's coordination and sends a waiting decision to the lead's t
 
 test("switching workspace disposes the old workspace's scene before drawing the new one", async () => {
   mount()
-  await settle()
+  await drawn()
   const before = [...document.querySelectorAll('[data-scene-entity]')]
   expect(before.length).toBeGreaterThan(3)
   workspaceStore.getState().setSelectedChannelId(null)
   workspaceStore.getState().setSelectedWorkspaceId('ws-2')
-  await settle()
+  await until(() => node('agent:a-work-lead') !== null, "Work's lead")
   // Nothing from Home stays: every old node is detached, and only Work's commons and lead remain.
   expect(before.every((element) => !element.isConnected)).toBe(true)
   expect(
@@ -262,14 +263,14 @@ test("switching workspace disposes the old workspace's scene before drawing the 
   ).toEqual(['agent:a-work-lead', 'workspace:ws-2'])
   // Switching back rebuilds Home from its reads, not from anything the map kept.
   workspaceStore.getState().setSelectedWorkspaceId(WS)
-  await settle()
+  await until(() => node('conversation:c-launch') !== null, 'Home rebuilt')
   expect(node('agent:a-work-lead')).toBeNull()
   expect(node('conversation:c-launch')).not.toBeNull()
 })
 
 test('unmounting disposes every scene node', async () => {
   mount()
-  await settle()
+  await drawn()
   expect(document.querySelectorAll('[data-scene-entity]').length).toBeGreaterThan(0)
   dispose?.()
   dispose = undefined
@@ -278,13 +279,15 @@ test('unmounting disposes every scene node', async () => {
 
 test('a burst of conversation list refetches reads lead turns once', async () => {
   const { reads, queryClient } = mount()
-  await settle()
+  await drawn()
   const before = reads.length
   for (let index = 0; index < 3; index += 1) {
     await queryClient.invalidateQueries({ queryKey: ['workspaces', WS, 'channels'] })
   }
+  await until(() => reads.length - before >= 2, 'the round of lead turn reads after the burst')
+  // A second round would come one coalescing window (200 ms) after its refetch; a quiet period
+  // longer than that is the only way to see it does not.
   await new Promise((resolve) => setTimeout(resolve, 300))
-  await settle()
   expect(reads.length - before).toBe(2)
 })
 
@@ -292,11 +295,10 @@ test('a map kept behind another view does no work until it shows again', async (
   const [active, setActive] = createSignal(true)
   let scenes = 0
   const { reads, queryClient } = mount({ active, onScene: () => (scenes += 1) })
-  await settle()
+  await drawn()
   const nodes = [...document.querySelectorAll('[data-scene-entity]')]
   expect(nodes.length).toBeGreaterThan(3)
   setActive(false)
-  await settle()
   const readsBefore = reads.length
   const scenesBefore = scenes
   // Workspace events refetch the conversation list while another view shows.
@@ -305,16 +307,17 @@ test('a map kept behind another view does no work until it shows again', async (
   }
   await queryClient.invalidateQueries({ queryKey: ['workspaces', WS, 'agents'] })
   workspaceStore.getState().setSelectedChannelId('c-octy')
+  // A read held back to coalesce would land within 200 ms; this quiet period outlasts it, since a
+  // read that is never scheduled has nothing to wait on.
   await new Promise((resolve) => setTimeout(resolve, 400))
-  await settle()
   // No lead-turn reads, no new scene for the sim, and the map's nodes are the same ones.
   expect(reads.length).toBe(readsBefore)
   expect(scenes).toBe(scenesBefore)
   expect([...document.querySelectorAll('[data-scene-entity]')]).toEqual(nodes)
   // Showing it again catches up at once, without waiting to coalesce a burst.
   setActive(true)
-  await settle()
-  expect(reads.length).toBeGreaterThan(readsBefore)
+  // Bounded below the 200 ms coalescing window: a read held back to coalesce would miss it.
+  await until(() => reads.length > readsBefore, 'the catch-up read on showing again', 150)
   const launch = nodes.find(
     (element) => element.getAttribute('data-scene-entity') === 'conversation:c-launch'
   )

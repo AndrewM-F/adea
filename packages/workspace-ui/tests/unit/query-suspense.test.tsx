@@ -17,12 +17,12 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const { promisesSettled, until } = await import('./until')
 
 type Bootstrap = Readonly<{ revision: number }>
 
 /**
- * A view under a `<Suspense>`, reading a query the cache already held when it mounted (the
+ * A view under a `<Loading>`, reading a query the cache already held when it mounted (the
  * workspace bootstrap is fetched before the workspace view mounts). Records every time the
  * boundary shows its fallback, which is when Solid takes the view's DOM out.
  */
@@ -56,8 +56,10 @@ async function mountView(client: InstanceType<typeof QueryClient>, fetchRevision
     ),
     root
   )
-  await settle()
-  await settle()
+  await until(
+    () => /^revision \d+$/.test(document.querySelector('[data-view]')?.textContent ?? ''),
+    'the view with its data'
+  )
   return { fallbacks, view: () => document.querySelector<HTMLElement>('[data-view]') }
 }
 
@@ -78,9 +80,10 @@ test('a background refetch keeps the view mounted and its scroll position', asyn
   for (const next of [2, 3, 4]) {
     revision = next
     await client.invalidateQueries({ queryKey: ['workspaces', 'bootstrap'] })
-    await settle()
-    await settle()
+    await until(() => shown.textContent === `revision ${next}`, `revision ${next}`)
   }
+  // A suspension would come from the observer's notify, which runs on a zero-delay timer.
+  await promisesSettled()
   observer.disconnect()
 
   expect(fallbacks).toHaveLength(0)
