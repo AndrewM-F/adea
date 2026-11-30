@@ -35,7 +35,6 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('adea-win-' + [Guid]::NewGuid().To
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
   $env:RUNNER_TEMP = $work
-  $env:ADEA_APP_RENDERER = 'native'
   $env:ADEA_APP_RELEASE_VERSION = $version
   $manager = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).packageManager
   if ($manager -cnotmatch '^bun@([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Expected a pinned Bun package manager.' }
@@ -51,6 +50,18 @@ try {
 
   $package = Join-Path $repo 'apps/desktop/node_modules/@adea-ai/app-framework-release-tools/dist'
   . (Join-Path $package 'windows-candidate-inputs.ps1')
+  # Prepare the digest-verified CEF helper outside Electrobun's nested build process.
+  # The post-build hook still verifies and installs it through the normal cache contract.
+  $env:ADEA_CEF_HELPER_CACHE = Join-Path $work 'cef-helper'
+  $cefCli = Join-Path $repo 'apps/desktop/node_modules/@adea-ai/app-framework/dist/cli/cef-helper-cli.js'
+  $null = Assert-ReleaseWindowsFile $cefCli 64MB
+  & (Join-Path $env:SystemRoot 'System32/tar.exe') --version
+  if ($LASTEXITCODE -ne 0) { throw 'The native Windows SDK archive tool is not available.' }
+  Write-Host 'Building the pinned Windows CEF helper in the job-local cache.'
+  $prepareCef = [Diagnostics.Stopwatch]::StartNew()
+  & bun $cefCli build
+  if ($LASTEXITCODE -ne 0) { throw "Pinned Windows CEF helper preparation failed after $([int]$prepareCef.Elapsed.TotalSeconds)s." }
+  Write-Host "Pinned Windows CEF helper is ready after $([int]$prepareCef.Elapsed.TotalSeconds)s."
   & bun run --cwd apps/desktop build:release
   if ($LASTEXITCODE -ne 0) { throw 'Native Adea Windows build failed.' }
   $built = Join-Path $repo 'apps/desktop/shell/artifacts'

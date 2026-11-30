@@ -63,7 +63,7 @@ describe('CircleCI desktop release', () => {
 
   const windowsCandidateTrigger = {
     equal: [
-      "Merge branch 'fix/adea-windows-standalone-rehearsal' into 'main'",
+      "Merge branch 'fix/adea-windows-cef-prewarm' into 'main'",
       '<< pipeline.git.commit.subject >>',
     ],
   }
@@ -107,6 +107,16 @@ describe('CircleCI desktop release', () => {
     expect(script).toContain('ADEA_APP_RELEASE_VERSION = $version')
     expect(script).toContain('bun install --frozen-lockfile')
     expect(script).toContain('windows-candidate-inputs.ps1')
+    expect(script).not.toContain('ADEA_APP_RENDERER')
+    const cefPreparation = script.indexOf('& bun $cefCli build')
+    expect(
+      script.indexOf("$env:ADEA_CEF_HELPER_CACHE = Join-Path $work 'cef-helper'")
+    ).toBeLessThan(cefPreparation)
+    expect(cefPreparation).toBeGreaterThan(0)
+    expect(cefPreparation).toBeLessThan(
+      script.indexOf('& bun run --cwd apps/desktop build:release')
+    )
+    expect(script).toContain('Pinned Windows CEF helper preparation failed')
     expect(script).toContain('Expand-ReleaseHutchSetup')
     expect(script).toContain('build-windows-standalone')
     for (const receiptFlag of ['releaseAuthorized', 'signed', 'nativeClientInstallVerified']) {
