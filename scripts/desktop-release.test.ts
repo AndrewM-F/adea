@@ -197,11 +197,11 @@ describe('CircleCI desktop release', () => {
     }
   })
 
-  test('release metadata and npm use fresh hosted Ubuntu with exact source checkout', () => {
+  test('release metadata and npm use the dedicated Linux runner with exact source checkout', () => {
     for (const name of ['release', 'publish']) {
       const job = config.jobs[name]!
-      expect(job.machine).toEqual({ image: 'ubuntu-2404:current' })
-      expect(job.resource_class).toBe(name === 'publish' ? 'large' : 'medium')
+      expect(job.machine).toBe(true)
+      expect(job.resource_class).toBe('adea-ai/linux')
       const steps = job.steps.map((step) =>
         typeof step === 'string' ? step : Object.keys(step)[0]
       )
@@ -211,11 +211,8 @@ describe('CircleCI desktop release', () => {
       )
       expect(steps).not.toContain('checkout')
       expect(steps).not.toContain('runner-setup')
-      expect(steps).not.toContain('runner-cleanup')
+      expect(steps.at(-1)).toBe('release-node-cleanup')
     }
-    expect(Object.values(config.jobs)).not.toContainEqual(
-      expect.objectContaining({ resource_class: 'adea-ai/linux' })
-    )
     expect(config.workflows.release!.jobs).toEqual([
       { release: { context: 'release-please' } },
       { publish: { requires: ['release'], context: 'npm-publish' } },

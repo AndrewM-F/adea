@@ -32,8 +32,8 @@
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
 #   the files on the GitLab release).
 #
-# Runners: release metadata, npm publishing, and desktop builds, qualification and promotion all
-# run on disposable hosted CircleCI VMs. GitLab remains the protected source and test authority.
+# Release metadata and npm publishing use the dedicated Linux runner. Desktop workflows still
+# require their executor cutover. GitLab remains the protected source and test authority.
 version: 2.1
 
 parameters:
@@ -75,7 +75,7 @@ commands:
             source_git checkout -q --detach "$CIRCLE_SHA1"
             test "$(source_git rev-parse HEAD)" = "$CIRCLE_SHA1"
   hosted-release-node:
-    description: Install the pinned Node release toolchain in a fresh hosted VM
+    description: Install the pinned Node release toolchain and allocate per-job scratch
     parameters:
       native-arch:
         type: enum
@@ -90,7 +90,8 @@ commands:
           command: |
             set -euo pipefail
             test "$(uname -m)" = "<< parameters.native-arch >>"
-            job_tmp="$(mktemp -d)"
+            job_tmp="$(mktemp -d "${TMPDIR:-/tmp}/adea-release-node.XXXXXXXX")"
+            printf 'export ADEA_JOB_TMP=%q\n' "$job_tmp" >> "$BASH_ENV"
             tools_to_install=(node)
             export MISE_DISABLE_TOOLS=java,bun
             if << parameters.install-bun >>; then
@@ -110,8 +111,19 @@ commands:
               expected_bun="$(node -p 'require("./package.json").packageManager.split("@")[1]')"
               test "$(bun --version)" = "$expected_bun"
             fi
-            printf 'export ADEA_JOB_TMP=%q\n' "$job_tmp" >> "$BASH_ENV"
             printf 'export PATH=%q:$PATH\n' "$tools" >> "$BASH_ENV"
+
+  release-node-cleanup:
+    description: Remove only this release job's local tool and metadata scratch
+    steps:
+      - run:
+          name: Remove this release job's scratch
+          when: always
+          command: |
+            case "${ADEA_JOB_TMP:-}" in
+              "${TMPDIR:-/tmp}"/adea-release-node.????????) rm -rf -- "$ADEA_JOB_TMP" ;;
+            esac
+
   daily-hold-dirs:
     description: The workspace folders a daily writes its held pointers and evidence to (adea#290)
     steps:
@@ -281,9 +293,8 @@ commands:
 
 jobs:
   release:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - checkout-release-main
       - hosted-release-node
@@ -299,11 +310,11 @@ jobs:
       - persist_to_workspace:
           root: .
           paths: [release-out]
+      - release-node-cleanup
 
   publish:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
+    machine: true
+    resource_class: adea-ai/linux
     steps:
       - attach_workspace:
           at: /tmp/adea-release/<< pipeline.id >>
@@ -395,6 +406,15 @@ jobs:
             NPM_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
             export NPM_ID_TOKEN NPM_CONFIG_PROVENANCE=false
             bun scripts/publish-packages.mjs
+      - run:
+          name: Remove this pipeline's attached release metadata
+          when: always
+          command: |
+            id='<< pipeline.id >>'
+            if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+              rm -rf -- "/tmp/adea-release/$id"
+            fi
+      - release-node-cleanup
 
   # Disposable hosted Apple silicon; the daily uses the same pinned release tools as Linux.
   desktop-daily-macos:
