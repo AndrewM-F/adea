@@ -25,6 +25,8 @@ import {
 } from 'solid-js'
 import { isServer } from '@solidjs/web'
 
+import { readsRetiredWorkspace } from './retired-workspaces'
+
 /**
  * Runs an observer notification outside every owner. Query notifies synchronously from whatever
  * changed its cache, and that can be another component's setup (clearing a principal's queries as
@@ -74,6 +76,8 @@ export function useQuery<
   const client = queryClient?.() ?? useQueryClient()
   const defaulted = createMemo(() => {
     const defaultedOptions = client.defaultQueryOptions(options())
+    // An archived workspace's reads answer 404; a view still showing it reads nothing more.
+    if (readsRetiredWorkspace(client, defaultedOptions.queryKey)) defaultedOptions.enabled = false
     // oxlint-disable-next-line no-underscore-dangle -- Query's own option, set as Solid Query sets it
     defaultedOptions._optimisticResults = 'optimistic'
     // Every result is a new object, so the readers of `data` re-run on each fetch.
@@ -178,6 +182,7 @@ export function useQueries<TData = unknown, TError = DefaultError>(
   const defaulted = createMemo(() =>
     options().queries.map((query) => {
       const defaultedOptions = client.defaultQueryOptions(query as unknown as QueryObserverOptions)
+      if (readsRetiredWorkspace(client, defaultedOptions.queryKey)) defaultedOptions.enabled = false
       // oxlint-disable-next-line no-underscore-dangle -- Query's own option, set as Solid Query sets it
       defaultedOptions._optimisticResults = 'optimistic'
       return defaultedOptions

@@ -1,6 +1,7 @@
 import { type ChannelReadStateSummary, MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
 import { addressedTurnQueryKeys } from './addressed-turns'
+import { readsRetiredWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
 import { sharingQueryKeys } from './sharing'
 
@@ -618,7 +619,14 @@ export function createWorkspaceEventSubscription(
       // A plain prefix queued after a predicate entry for the same key covers it.
       const hash = id.indexOf('#')
       if (hash >= 0 && filters.some(([other]) => other === id.slice(0, hash))) continue
-      void queryClient.invalidateQueries(filter)
+      // An archived workspace's reads answer 404, even those queued by events from before the
+      // archive that arrive with it (a stream that connects late replays them in one chunk).
+      void queryClient.invalidateQueries({
+        ...filter,
+        predicate: (query) =>
+          !readsRetiredWorkspace(queryClient, query.queryKey) &&
+          (filter.predicate?.(query) ?? true),
+      })
     }
   }
 
@@ -697,6 +705,9 @@ export function createWorkspaceEventSubscription(
     }
     persistCursor(envelope.workspaceSequence)
     diagnostics('applied')
+    // From the archive on, the workspace's own reads answer 404; the refresh skips them.
+    if (envelope.eventType === 'workspace.archived') retireWorkspace(queryClient, workspaceId)
+    else if (envelope.eventType === 'workspace.reopened') restoreWorkspace(queryClient, workspaceId)
     // A withheld event (another project's, which this subscriber cannot see)
     // only advances the cursor: there is nothing of it to refresh.
     if (!withheld)
