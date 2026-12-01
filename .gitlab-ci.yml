@@ -831,6 +831,8 @@ desktop-daily-linux:
   script:
     - |
       set -euo pipefail
+      git reset -q --hard
+      git clean -qffdx
       export BASH_ENV="$TMPDIR/bash_env"
       : > "$BASH_ENV"
       pkgs="unzip jq libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 build-essential pkg-config zstd"
