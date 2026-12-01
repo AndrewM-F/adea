@@ -1,7 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: 3b3971103e9d92ca3437ba695f94d0999b0047eb
+    ref: 601569e3161d81b9604c490458643f4038647330
     file:
       - templates/base.yml
       - templates/security.yml
@@ -834,6 +834,12 @@ publish:
 # pipeline on main runs one job's preflight without a tag or an upload. DESKTOP_RELEASE_ENABLED is
 # not consulted: a tag that exists is a release that was already qualified.
 
+# Desktop release/probe jobs are never part of the downstream fleet test set.
+.desktop-not-fleet:
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1"
+      when: never
+
 .desktop-release-lane:
   stage: static
   interruptible: false
@@ -843,6 +849,7 @@ publish:
     DESKTOP_RELEASE_HOLD_LIVE: $CI_PROJECT_DIR/desktop-lane/held
     DESKTOP_RELEASE_EVIDENCE: $CI_PROJECT_DIR/desktop-lane/evidence
   rules:
+    - !reference [.desktop-not-fleet, rules]
     # Dry run: an API pipeline on main names the tag being rehearsed. It exercises the job's own
     # preflight (toolchain, secrets, checkout) without a tag ref and without an upload. The release
     # script's own DESKTOP_RELEASE_DRY_RUN makes the build side a no-op, so this never publishes.
@@ -929,6 +936,7 @@ desktop-daily-linux:
       artifacts: false
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1" && $DESKTOP_RELEASE_TAG
       when: on_success
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -974,6 +982,7 @@ desktop-daily-linux-formats:
       artifacts: true
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -1022,6 +1031,7 @@ desktop-daily-linux-catch-up:
       artifacts: false
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -1059,6 +1069,7 @@ desktop-qualify-linux:
       artifacts: false
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -1069,6 +1080,7 @@ desktop-qualify-linux:
       set -euo pipefail
       export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
       tag="$CI_COMMIT_TAG"
+      rm -f -- "$CI_PROJECT_DIR/desktop-lane/evidence/qualified-linux-x64.json"
       payloads="$TMPDIR/payloads" && mkdir -p "$payloads"
       base="https://adea.dev/releases/adea/$tag"
       curl -fsS --retry 3 "$base/release.json" | jq -r '.assets[].name | select(test("linux-x64"))' |
@@ -1084,20 +1096,16 @@ desktop-qualify-linux:
       export ADEA_APP_RENDERER=cef
       cd apps/desktop
       # The app launches under a virtual display and its own D-Bus session (ci-desktop image).
-      xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$TMPDIR/payloads"
-  # .adea-linux's own cleanup, then this job's evidence: after_script runs before the artifacts are
-  # uploaded, so the file the Daily gate reads is in them.
-  after_script:
-    - rm -rf "$CI_BUILDS_DIR/.tmp/$CI_JOB_ID"
-    - 'if [ -n "${CI_JOB_ID:-}" ]; then rm -rf "/tmp/adea-test/$CI_JOB_ID"; fi'
-    - |
-      set -euo pipefail
-      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      status=0
+      xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$TMPDIR/payloads" || status=$?
+      # Keep diagnostics even on a failed install, before the shared temp cleanup.
+      mkdir -p "$CI_PROJECT_DIR/qualification"
+      cp "$TMPDIR"/payloads/*-test-*.json "$CI_PROJECT_DIR/qualification/" 2>/dev/null || true
+      [ "$status" -eq 0 ] || exit "$status"
+      # Downstream release jobs read this receipt. Write it only after a passing installer check.
       mkdir -p "$CI_PROJECT_DIR/desktop-lane/evidence"
       printf '{"tag":"%s","passed":true,"runId":"%s"}\n' "$CI_COMMIT_TAG" "${CI_PIPELINE_ID:-0}" \
         > "$CI_PROJECT_DIR/desktop-lane/evidence/qualified-linux-x64.json"
-      mkdir -p "$CI_PROJECT_DIR/qualification"
-      cp "$TMPDIR"/payloads/*-test-*.json "$CI_PROJECT_DIR/qualification/" 2>/dev/null || true
   artifacts:
     when: always
     expire_in: 90 days
@@ -1153,12 +1161,15 @@ desktop-daily-windows:
       artifacts: false
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
       when: always
     - when: never
   script:
+    - >-
+      if ($env:SHADOW_EXPECTED_SHA) { throw 'qualification: this PowerShell job is not a fleet test' }
     - |
       $ErrorActionPreference = 'Stop'
       $bash = 'C:\Program Files\Git\bin\bash.exe'
@@ -1202,6 +1213,7 @@ desktop-daily-advance:
       artifacts: true
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -1232,6 +1244,7 @@ desktop-stable:
       artifacts: false
       optional: true
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
       when: never
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -1273,6 +1286,7 @@ macos-runner-probe:
   allow_failure: true
   needs: []
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $MACOS_RUNNER_PROBE == "1"
       when: on_success
     - when: never
@@ -1293,10 +1307,13 @@ windows-runner-probe:
   allow_failure: true
   needs: []
   rules:
+    - !reference [.desktop-not-fleet, rules]
     - if: $WINDOWS_RUNNER_PROBE == "1"
       when: on_success
     - when: never
   script:
+    - >-
+      if ($env:SHADOW_EXPECTED_SHA) { throw 'qualification: this PowerShell job is not a fleet test' }
     - |
       $ErrorActionPreference = 'Continue'
       "whoami: $(whoami)"
