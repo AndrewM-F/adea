@@ -810,3 +810,66 @@ publish:
           }' "$f"
       done
     - bun scripts/publish-packages.mjs
+
+# Tag-triggered Linux desktop release. The release script reads GitLab CI variables
+# directly; dry-run builds/signs without uploading. Formats, catch-up, advance and
+# stable are added after this lane is green.
+desktop-daily-linux:
+  extends: .adea-linux
+  stage: security
+  tags: [linux-x64, size-medium-plus]
+  timeout: 90m
+  resource_group: adea-desktop-release
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CIRCLE_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: on_success
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: on_success
+  script:
+    - |
+      set -euo pipefail
+      export BASH_ENV="$TMPDIR/bash_env"
+      : > "$BASH_ENV"
+      pkgs="unzip jq libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 build-essential pkg-config zstd"
+      if dpkg -s $pkgs >/dev/null 2>&1; then
+        echo "desktop build packages are installed"
+      elif sudo -n true 2>/dev/null; then
+        sudo -n apt-get update -qq
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
+      else
+        missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || printf ' %s' "$p"; done)
+        echo "installing user packages:$missing"
+        bash scripts/linux-user-packages.sh $missing
+        . "$BASH_ENV"
+      fi
+      if ! command -v aws >/dev/null; then
+        aws_version=2.42.4
+        aws_sha256=8998885d7fc32370c50efc2e44746c34b222a03d70015113a5554f98be79165c
+        aws_dir="$HOME/.cache/adea-awscli/$aws_version"
+        if [ ! -x "$aws_dir/bin/aws" ]; then
+          mkdir -p "$aws_dir"
+          aws_tmp="$(mktemp -d "$HOME/.cache/adea-awscli-dl.XXXXXX")"
+          curl -fsSL -o "$aws_tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$aws_version.zip"
+          echo "$aws_sha256  $aws_tmp/awscli.zip" | sha256sum -c -
+          unzip -q "$aws_tmp/awscli.zip" -d "$aws_tmp"
+          "$aws_tmp/aws/install" --update --install-dir "$aws_dir/dist" --bin-dir "$aws_dir/bin"
+          rm -rf "$aws_tmp"
+        fi
+        export PATH="$aws_dir/bin:$PATH"
+        aws --version
+      fi
+      d="/tmp/adea-desktop-daily/$CI_PIPELINE_ID"
+      mkdir -p "$d/held" "$d/evidence"
+      touch "$d/held/.keep-$CI_JOB_NAME" "$d/evidence/.keep-$CI_JOB_NAME"
+      export DESKTOP_RELEASE_HOLD_LIVE="$d/held" DESKTOP_RELEASE_EVIDENCE="$d/evidence"
+      test "$(uname -m)" = x86_64
+      bash scripts/desktop-release.sh daily
+      printf '{"tag":"%s","runId":"%s"}\n' "$CI_COMMIT_TAG" "$CI_PIPELINE_ID" > "$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
+      mkdir -p "$CI_PROJECT_DIR/desktop-daily-artifacts"
+      cp -R "$d/held" "$d/evidence" "$CI_PROJECT_DIR/desktop-daily-artifacts/"
+  artifacts:
+    paths: [desktop-daily-artifacts]
+    expire_in: 7 days
