@@ -24,6 +24,7 @@ import {
   createGitButlerInstaller,
   installRecordPath,
   installSourceFor,
+  upgradeLegacyFlatpakLauncher,
   type GitButlerInstaller,
 } from './install'
 import { createSessionBranchCoordinator, type SessionBranchCoordinator } from './session-branches'
@@ -205,6 +206,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   async function refreshDetection(force: boolean): Promise<GitButlerDetection> {
     if (platform === 'win32') return detection!
     if (!force && detection && now() - detectedAt < ttl) return detection
+    if (platform === 'linux') upgradeLegacyFlatpakLauncher(root)
     detecting ??= detect()
       .then((found) => {
         detection = found
