@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
+import { appAlert } from './support/fixtures'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
@@ -293,7 +294,7 @@ for (const window of MAC_WINDOWS) {
 
       // Source control without GitHub says so in words; it never shows the CLI's own text.
       await page.getByRole('button', { name: 'Source control', exact: true }).click()
-      const remote = page.getByRole('alert').filter({ hasText: 'GitHub isn’t connected' })
+      const remote = appAlert(page).filter({ hasText: 'GitHub isn’t connected' })
       await expect(remote).toBeVisible()
       await expect(page.locator('body')).not.toContainText('gh auth login Alternatively')
       await expectInsideWindow(page, remote, 0)

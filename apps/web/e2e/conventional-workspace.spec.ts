@@ -8,6 +8,7 @@
 // The spec mocks every workspace API response, so no database is needed.
 import { createHash } from 'node:crypto'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
+import { appAlert } from './support/fixtures'
 
 import axe from 'axe-core'
 
@@ -2233,7 +2234,7 @@ test('a failed board load offers Retry, which reloads into the board', async ({ 
     failBoard ? route.abort('failed') : route.fallback()
   )
   await page.goto('/?view=agent&app=kanban')
-  const failure = page.getByRole('alert').filter({ hasText: 'Something interrupted the workspace' })
+  const failure = appAlert(page).filter({ hasText: 'Something interrupted the workspace' })
   await expect(failure).toBeVisible()
   await expect(page.getByRole('region', { name: 'Task board', exact: true })).toHaveCount(0)
   failBoard = false
@@ -5444,7 +5445,7 @@ test('the contextual sidebar toggle hides while the chat shell renders its boots
 
   // Failed bootstrap: the error state renders, still no sidebar, no toggle.
   releaseBootstrap({ status: 500, body: 'bootstrap refused' })
-  await expect(page.getByRole('alert')).toContainText('Could not open the workspace.')
+  await expect(appAlert(page)).toContainText('Could not open the workspace.')
   await expect(toggle()).toHaveCount(0)
 
   // Released bootstrap: the workspace mounts with its sidebar, and exactly
@@ -5767,7 +5768,7 @@ test('an unreachable workspace with no account says so and Try again reaches it'
   await page.goto('/')
   // Nothing is known about the workspace, so nothing of it is drawn: the window says it could
   // not open, and the settings chord has nothing to open over it.
-  const failure = page.getByRole('alert').filter({ hasText: 'Could not open the workspace.' })
+  const failure = appAlert(page).filter({ hasText: 'Could not open the workspace.' })
   await expect(failure).toBeVisible({ timeout: 30_000 })
   await expect(page.getByLabel('ADEA toolbar')).toHaveCount(0)
   for (const chord of ['Meta+,', 'Control+,']) {

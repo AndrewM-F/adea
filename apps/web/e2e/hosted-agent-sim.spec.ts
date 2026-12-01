@@ -3,7 +3,7 @@
 // component's own lifecycle (initial offline, online recovery, configuration changes, a
 // configuration that arrives late) and the nonce fencing seen through real iframes and real
 // `message` events. No database or host inputs: the spec runs its own local Vite server.
-import { expect, test } from './support/fixtures'
+import { expect, test, appAlert } from './support/fixtures'
 import type { Page } from '@playwright/test'
 import { type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -139,7 +139,7 @@ test.describe('initial offline mount', () => {
   }) => {
     await open(page, '?online=0')
 
-    const alert = page.getByRole('alert')
+    const alert = appAlert(page)
     await expect(alert).toContainText('Agent Sim is offline')
     await expect(alert).toContainText('Chat and Dev are not affected')
     await expect(page.locator('iframe')).toHaveCount(0)
@@ -153,7 +153,7 @@ test.describe('initial offline mount', () => {
     // Coming back online starts the launch without any click.
     await call(page, 'setOnline', true)
     await expect(page.locator('iframe')).toHaveCount(1)
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(appAlert(page)).toHaveCount(0)
     expect(await grants(page)).toHaveLength(1)
   })
 
@@ -161,7 +161,7 @@ test.describe('initial offline mount', () => {
     page,
   }) => {
     await open(page, '?online=0')
-    await expect(page.getByRole('alert')).toContainText('Agent Sim is offline')
+    await expect(appAlert(page)).toContainText('Agent Sim is offline')
     await page.evaluate(() => {
       // Connectivity returns without an `online` event reaching the page.
       Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true })
@@ -178,7 +178,7 @@ test.describe('initial offline mount', () => {
     await expect(page.locator('iframe')).toHaveCount(1)
     const [first] = await grants(page)
     await call(page, 'setOnline', false)
-    await expect(page.getByRole('alert')).toContainText('Agent Sim is offline')
+    await expect(appAlert(page)).toContainText('Agent Sim is offline')
     await expect(page.locator('iframe')).toHaveCount(0)
     await call(page, 'setOnline', true)
     await expect(page.locator('iframe')).toHaveCount(1)
@@ -253,7 +253,7 @@ test.describe('configuration changes', () => {
     expect(await iframeSource(page)).toBe(source)
     expect(await received(page)).toHaveLength(1)
     await expect(page.locator('iframe')).toHaveAttribute('data-agent-sim-active', 'true')
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(appAlert(page)).toHaveCount(0)
     expect(await grants(page)).toHaveLength(1)
   })
 
@@ -268,7 +268,7 @@ test.describe('configuration changes', () => {
 
   test('a configuration that arrives late starts the launch', async ({ page }) => {
     await open(page, '?origin=none')
-    await expect(page.getByRole('alert')).toContainText('Agent Sim is not set up here')
+    await expect(appAlert(page)).toContainText('Agent Sim is not set up here')
     await expect(page.locator('iframe')).toHaveCount(0)
     expect(await grants(page)).toHaveLength(0)
 
@@ -279,7 +279,7 @@ test.describe('configuration changes', () => {
     )
     await call(page, 'setFrameOrigin', origin)
     await expect(page.locator('iframe')).toHaveCount(1)
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(appAlert(page)).toHaveCount(0)
     expect(await grants(page)).toHaveLength(1)
   })
 
@@ -287,7 +287,7 @@ test.describe('configuration changes', () => {
     await open(page)
     await expect(page.locator('iframe')).toHaveCount(1)
     await call(page, 'setFrameOrigin', null)
-    await expect(page.getByRole('alert')).toContainText('Agent Sim is not set up here')
+    await expect(appAlert(page)).toContainText('Agent Sim is not set up here')
     await expect(page.locator('iframe')).toHaveCount(0)
     expect(await grants(page)).toHaveLength(1)
   })
@@ -303,7 +303,7 @@ test.describe('protocol version and channel nonce', () => {
 
     await deliver(page, READY, 'wrong-nonce-wrong-nonce', 2)
     await settled(page)
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(appAlert(page)).toHaveCount(0)
     await expect(page.locator('iframe')).toHaveCount(1)
 
     // The real frame still launches.
@@ -316,7 +316,7 @@ test.describe('protocol version and channel nonce', () => {
     await expect(page.locator('iframe')).toHaveCount(1)
     const [grant] = await grants(page)
     await deliver(page, READY, grant!.bridgeId, 2)
-    await expect(page.getByRole('alert')).toContainText('Agent Sim needs an update')
+    await expect(appAlert(page)).toContainText('Agent Sim needs an update')
     await expect(page.locator('iframe')).toHaveCount(0)
   })
 })

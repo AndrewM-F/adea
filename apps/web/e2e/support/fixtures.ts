@@ -49,3 +49,12 @@ export const test = base.extend<Fixtures>({
 
 export { expect }
 export type { Locator, Page } from '@playwright/test'
+
+/**
+ * The application's own alert, not the UI SDK's always-present announcer.
+ *
+ * @ui-sdk renders `<div role="alert" data-ui-sdk-announcer="assertive">` at the app root, so a
+ * document-wide `page.getByRole('alert')` resolves to two elements and Playwright's strict mode
+ * refuses it. This matches the alerts a test means: the ones the app shows.
+ */
+export const appAlert = (page: Page) => page.locator('[role="alert"]:not([data-ui-sdk-announcer])')

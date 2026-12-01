@@ -15,7 +15,7 @@
 // shared service is touched. The harness is built once per file and served
 // on an ephemeral loopback port that closes after the file.
 import axe from 'axe-core'
-import { expect, test } from './support/fixtures'
+import { expect, test, appAlert } from './support/fixtures'
 import type { Page } from '@playwright/test'
 
 import {
@@ -277,7 +277,7 @@ test('explicit handoff admits through the canonical path with server-side recove
   // A transport failure loses nothing: every attempt mints a fresh key
   // and the server recovers the retained intent instead of duplicating.
   await page.getByRole('button', { name: 'Reject admission' }).click()
-  await expect(page.getByRole('alert').getByText(/transport lost/)).toBeVisible()
+  await expect(appAlert(page).getByText(/transport lost/)).toBeVisible()
   const keyBefore = await page.getByLabel('Admission keys').textContent()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByLabel('Admission posts')).toHaveText('2')
@@ -347,7 +347,7 @@ test('ACTUAL stale session generation refuses before any post', async ({ page })
   // generation 3, but the host is at 5. No admission may be built.
   await page.getByRole('button', { name: 'Advance authority generation' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('alert').getByText(/advanced to generation 5/)).toBeVisible()
+  await expect(appAlert(page).getByText(/advanced to generation 5/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
 })
 
@@ -355,7 +355,7 @@ test('a wrong task binding refuses before any post', async ({ page }) => {
   await openHarness(page)
   await page.getByRole('button', { name: 'Retarget authority task' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('alert').getByText(/bound to another task/)).toBeVisible()
+  await expect(appAlert(page).getByText(/bound to another task/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
 })
 
@@ -363,12 +363,12 @@ test('revoked session control and phantom sessions refuse before any post', asyn
   await openHarness(page)
   await page.getByRole('button', { name: 'Toggle session control' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('alert').getByText(/control permission/)).toBeVisible()
+  await expect(appAlert(page).getByText(/control permission/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
   await page.getByRole('button', { name: 'Toggle session control' }).click()
   await page.getByRole('button', { name: 'Remove authority session' }).click()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('alert').getByText(/not_found/)).toBeVisible()
+  await expect(appAlert(page).getByText(/not_found/)).toBeVisible()
   await expect(page.getByLabel('Admission posts')).toHaveText('0')
 })
 
@@ -439,7 +439,7 @@ test('concurrent starts admit once: double activation never duplicates the cance
   await expect(page.getByLabel('Session cancel calls')).toHaveText('0')
 
   await page.getByRole('button', { name: 'Reject admission' }).click()
-  await expect(page.getByRole('alert').getByText(/transport lost/)).toBeVisible()
+  await expect(appAlert(page).getByText(/transport lost/)).toBeVisible()
 })
 
 test('a replaced register run retargets session-stop instead of applying stale facts', async ({
@@ -473,7 +473,7 @@ test('a late completion cannot mark the newly selected session coordinated', asy
 
   // The superseded admission commits nothing on the new session: no error,
   // and session 2 (unlinked) stays attached.
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   await expect(page.getByLabel('Admission posts')).toHaveText('1')
   await expect(section(page).getByText('Attached · read-only reference')).toBeVisible()
 
@@ -500,8 +500,8 @@ test('ABA: an old completion cannot clear a new action’s busy state', async ({
   ).toBeVisible()
   // The dropped admission parks no error: the only alert is the expected
   // requested-tracking notice for the newly observed turn.
-  await expect(page.getByRole('alert')).toHaveCount(1)
-  await expect(page.getByRole('alert')).toContainText(/Lead coordination requested/)
+  await expect(appAlert(page)).toHaveCount(1)
+  await expect(appAlert(page)).toContainText(/Lead coordination requested/)
   await expect(page.getByLabel('Admission posts')).toHaveText('1')
   await expect(page.getByLabel('Session cancel calls')).toHaveText('1')
 

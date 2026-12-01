@@ -1,5 +1,6 @@
 import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
+import { appAlert } from './support/fixtures'
 
 test.use({ headless: true })
 
@@ -52,7 +53,7 @@ for (const surface of ['message', 'objective']) {
           surface === 'objective' ? 'Opening private objective…' : 'Opening private content…'
         )
       ).toBeVisible()
-      await expect(page.getByRole('alert')).toHaveCount(0)
+      await expect(appAlert(page)).toHaveCount(0)
       await page.getByRole('button', { name: 'Resolve current' }).click()
       await expect(page.getByText(currentContent)).toBeVisible()
     })

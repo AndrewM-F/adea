@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import { test } from './helpers/app-harness-test'
+import { appAlert } from './support/fixtures'
 
 // A blank page on the app's origin for the harness to mount into: the harness module is the
 // bundled build (app-harness-test), so the page needs no dev server.
@@ -58,7 +59,7 @@ test('Dev reauthorizes a remote child on reopen and fails closed after revocatio
     (window as unknown as { remoteChildHarness: { revoke(): void } }).remoteChildHarness.revoke()
   )
   await page.getByRole('button', { name: 'Recheck access' }).click()
-  await expect(page.getByRole('alert')).toContainText('unavailable')
+  await expect(appAlert(page)).toContainText('unavailable')
   await expect(page.getByText('Session remote-session')).toHaveCount(0)
   await expect.poll(calls).toBe(5)
   expect(errors).toEqual([])
