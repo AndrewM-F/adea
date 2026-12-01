@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@adea-ai/ui": "0.162.31",
-    "@lucide/solid": "1.78.0",
+    "@lucide/solid": "1.79.0",
     "@solidjs/web": "2.0.3",
     "solid-js": "2.0.3"
   },
