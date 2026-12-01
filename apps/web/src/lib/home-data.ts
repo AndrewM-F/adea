@@ -46,23 +46,33 @@ export type HomeOpen =
   | Readonly<{ kind: 'pull-request'; pullRequestId: string; url?: string }>
   | Readonly<{ kind: 'task'; taskId: string }>
   | Readonly<{ kind: 'threads' }>
+  | Readonly<{ kind: 'machines' }>
   | Readonly<{ kind: 'channel'; channelId: string }>
 
 const RELAY = 'relay:'
+const MACHINE = 'machine:'
 const MEMORY = 'memory:'
 const SESSION = 'session:'
 
-/** Machine and member requests to join this machine's relay. */
+/** Machine requests open their code comparison; sessions and members can answer here. */
 export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): HomeApproval[] {
   return requests.map((request) => ({
-    id: `${RELAY}${request.requestId}`,
+    id: `${request.kind === 'device' ? MACHINE : RELAY}${request.requestId}`,
     who: request.isSelf ? 'You' : request.memberName,
     title: request.label,
-    detail: request.access === 'content' ? 'Wants to read content' : 'Wants to run commands',
-    choices: [
-      { id: 'approve', label: 'Approve', primary: true },
-      { id: 'deny', label: 'Deny' },
-    ],
+    detail:
+      request.kind === 'device'
+        ? 'Compare the code in Machines settings'
+        : request.access === 'content'
+          ? 'Wants to read content'
+          : 'Wants to run commands',
+    choices:
+      request.kind === 'device'
+        ? []
+        : [
+            { id: 'approve', label: 'Approve', primary: true },
+            { id: 'deny', label: 'Deny' },
+          ],
   }))
 }
 
@@ -265,6 +275,7 @@ export function homeApprovalOpen(
       ...(target?.kind === 'session' && target.projectId ? { projectId: target.projectId } : {}),
     }
   }
+  if (approvalId.startsWith(MACHINE)) return { kind: 'machines' }
   // Relay and memory requests are answered in the Agent view's Threads panel.
   if (approvalId.startsWith(RELAY) || approvalId.startsWith(MEMORY)) return { kind: 'threads' }
   return undefined

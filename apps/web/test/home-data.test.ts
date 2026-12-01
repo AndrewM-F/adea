@@ -53,8 +53,8 @@ const dev: HomeDevSnapshot = {
 }
 
 describe('Needs you', () => {
-  test('relay requests answer with Approve or Deny', () => {
-    expect(relayApprovalItems([relay])).toEqual([
+  test('session requests answer with Approve or Deny', () => {
+    expect(relayApprovalItems([{ ...relay, kind: 'session' }])).toEqual([
       {
         id: 'relay:r1',
         who: 'You',
@@ -66,12 +66,28 @@ describe('Needs you', () => {
         ],
       },
     ])
+    expect(
+      relayApprovalItems([{ ...relay, kind: 'session', isSelf: false, memberName: 'Dana' }])[0]?.who
+    ).toBe('Dana')
     expect(homeAnswer('relay:r1', 'approve')).toEqual({
       kind: 'relay',
       requestId: 'r1',
       approve: true,
     })
     expect(homeAnswer('relay:r1', 'deny')).toMatchObject({ approve: false })
+  })
+
+  test('machine enrollment is not approved from Home without comparing its code', () => {
+    expect(relayApprovalItems([relay])).toEqual([
+      expect.objectContaining({
+        id: 'machine:r1',
+        choices: [],
+        detail: 'Compare the code in Machines settings',
+      }),
+    ])
+    expect(homeData({ relay: [relay] }).approvals).toHaveLength(1)
+    expect(homeAnswer('machine:r1', 'approve')).toBeUndefined()
+    expect(homeApprovalOpen('machine:r1', dev)).toEqual({ kind: 'machines' })
   })
 
   test('only pending memories show, answered with Save or Reject', () => {

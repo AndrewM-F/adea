@@ -7,6 +7,7 @@ const { render } = await import('@solidjs/web')
 const {
   ApprovalPending,
   ApprovalRequests,
+  MachineApprovalPrompt,
   SpendAlertBanner,
   relayApprovalRequest,
   spendAlertMessage,
@@ -176,4 +177,66 @@ test('the spend alert banner can be dismissed', () => {
     .find((candidate) => candidate.textContent === 'Dismiss')!
     .click()
   expect(dismissed).toBe(1)
+})
+
+test('a new machine request opens a prompt with the comparison code and explicit decision', async () => {
+  const { createSignal } = await import('solid-js')
+  const [items, setItems] = createSignal<Parameters<typeof ApprovalRequests>[0]['requests']>([])
+  const decided: string[] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MachineApprovalPrompt
+        requests={items()}
+        onApprove={async (id) => {
+          decided.push(id)
+          setItems([])
+        }}
+        onDeny={async () => {}}
+      />
+    ),
+    root
+  )
+  await settle()
+  setItems([requests[0]])
+  await settle()
+  expect(document.body.textContent).not.toContain('ABCD-EFGH')
+  setItems([{ id: 'device-1', kind: 'machine', name: 'Studio Mac', code: 'ABCD-EFGH' }])
+  await settle()
+  expect(document.body.textContent).toContain('ABCD-EFGH')
+  expect(document.body.textContent).toContain('Approve only if their screen shows')
+  button('Close')!.click()
+  await settle()
+  expect(document.querySelector('[aria-label="Machine access request"]')).toBeNull()
+  setItems([{ id: 'device-1', kind: 'machine', name: 'Studio Mac', code: 'ABCD-EFGH' }])
+  await settle()
+  expect(document.querySelector('[aria-label="Machine access request"]')).toBeNull()
+  setItems([
+    { id: 'device-1', kind: 'machine', name: 'Studio Mac', code: 'ABCD-EFGH' },
+    { id: 'device-2', kind: 'machine', name: 'Laptop', code: 'JKLM-NOPQ' },
+  ])
+  await settle()
+  expect(document.querySelector('[aria-label="Machine access request"]')).not.toBeNull()
+  button('Approve Studio Mac')!.click()
+  await settle()
+  expect(decided).toEqual(['device-1'])
+})
+
+test('an already waiting machine request opens the prompt on mount', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MachineApprovalPrompt
+        requests={[{ id: 'waiting', kind: 'machine', name: 'Laptop', code: 'JKLM-NOPQ' }]}
+        onApprove={async () => {}}
+        onDeny={async () => {}}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Machine access request"]')).not.toBeNull()
+  expect(document.body.textContent).toContain('JKLM-NOPQ')
 })

@@ -2,7 +2,8 @@ import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item } from '@adea-ai/ui/components/ui/item'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
 import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
 import type { RelayAccessState } from './relay-access'
@@ -124,6 +125,35 @@ export function ApprovalRequests(props: {
         </ul>
       </section>
     </Show>
+  )
+}
+
+/** Prompts once for each newly observed machine request; dismissal leaves it in settings. */
+export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>[0]) {
+  const [open, setOpen] = createSignal(false)
+  const seen = new Set<string>()
+  createEffect(
+    () => props.requests,
+    (requests) => {
+      const machines = requests.filter((request) => request.kind === 'machine')
+      const fresh = machines.some((request) => !seen.has(request.id))
+      for (const request of machines) seen.add(request.id)
+      if (fresh) setOpen(true)
+      else if (machines.length === 0) setOpen(false)
+    }
+  )
+  return (
+    <ModalDialog
+      open={open()}
+      onClose={() => setOpen(false)}
+      title="Machine access request"
+      description="Compare the code on the requesting machine before deciding."
+    >
+      <ApprovalRequests
+        {...props}
+        requests={props.requests.filter((request) => request.kind === 'machine')}
+      />
+    </ModalDialog>
   )
 }
 
