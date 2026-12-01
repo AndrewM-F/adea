@@ -16,6 +16,7 @@ import { resolve } from 'node:path'
 import type { ComposerDecisionInputs, DecisionResolutionRequest } from '@adea-ai/dev-view/chat'
 import { chooseComposerPill, composerPill, expectComposerPill } from './helpers/composer-pills'
 import { test } from './helpers/app-harness-test'
+import { appAlert } from './support/fixtures'
 
 declare global {
   interface Window {
@@ -229,7 +230,7 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await composer.fill('Inspect the selected release candidate.')
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
-  await expect(page.getByRole('alert')).toContainText('Sign in to continue.')
+  await expect(appAlert(page)).toContainText('Sign in to continue.')
 
   const decision = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(decision.requestInputs).toEqual([
@@ -300,7 +301,7 @@ test('Customize model pin uses the searchable ModelSelector with disabled reason
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await composer.fill('Launch on the pinned model.')
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
-  await expect(page.getByRole('alert')).toContainText('Sign in to continue.')
+  await expect(appAlert(page)).toContainText('Sign in to continue.')
   expect(
     (await page.evaluate(() => window.chatViewDecisionHarness.report())).requestInputs
   ).toEqual([
@@ -350,7 +351,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await page.evaluate(() => window.chatViewDecisionHarness.failNextSend())
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Fail in the first scope.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('immediate send failed')
+  await expect(appAlert(page)).toContainText('immediate send failed')
 
   const initial = await page.evaluate(() => window.chatViewDecisionHarness.report())
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
@@ -360,7 +361,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().workspaceId))
     .toBe('00000000-0000-4000-8000-000000000110')
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().runtimeSessionId))
     .toBe(initial.runtimeSessionId)
@@ -374,7 +375,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().sends))
     .toEqual(['Fail in the first scope.', 'Send in the second scope.'])
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -387,7 +388,7 @@ test('a delayed send failure is ignored after an A-to-B scope switch', async ({ 
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().workspaceId))
     .toBe('00000000-0000-4000-8000-000000000110')
   await page.evaluate(async () => window.chatViewDecisionHarness.rejectPendingSend())
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
 
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Send in the active scope.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -411,7 +412,7 @@ test('a delayed send failure stays fenced across an A-to-B-to-A scope switch', a
     .toBe('00000000-0000-4000-8000-000000000102')
 
   await page.evaluate(async () => window.chatViewDecisionHarness.rejectPendingSend())
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   await page
     .getByRole('textbox', { name: 'Message runtime' })
     .fill('The current scope still sends.')
@@ -456,7 +457,7 @@ test('a delayed decision is fenced when its seam disappears and ordinary send re
   const result = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(result.outcomes).toEqual([])
   expect(result.resolvedCallbacks).toBe(0)
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   await expect(page.locator('[data-chat-composer-location]')).toHaveCount(0)
   expect(errors).toEqual([])
 })
@@ -479,7 +480,7 @@ test('a delayed decision stays fenced across an A-to-B-to-A Chat session switch'
   const result = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(result.outcomes).toEqual([])
   expect(result.resolvedCallbacks).toBe(0)
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(appAlert(page)).toHaveCount(0)
   await expect(page.locator('[data-chat-composer-location]')).toHaveCount(0)
 
   await page.evaluate(() => window.chatViewDecisionHarness.setSession('other'))
@@ -706,7 +707,7 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   const errors = trackPageErrors(page)
   await openChatFixture(page, 'reconnect')
 
-  await expect(page.getByRole('alert').filter({ hasText: 'Transcript has a gap' })).toBeVisible()
+  await expect(appAlert(page).filter({ hasText: 'Transcript has a gap' })).toBeVisible()
   const reconnect = page.getByRole('button', { name: 'Reconnect transcript' })
   await expect(reconnect).toBeEnabled()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
@@ -717,7 +718,7 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   // Reconnecting re-attaches the transcript stream; the gap is still reported
   // truthfully because the fixture stream cannot recover the missing range.
   await reconnect.click()
-  await expect(page.getByRole('alert').filter({ hasText: 'Transcript has a gap' })).toBeVisible()
+  await expect(appAlert(page).filter({ hasText: 'Transcript has a gap' })).toBeVisible()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
 
   expect(errors).toEqual([])
