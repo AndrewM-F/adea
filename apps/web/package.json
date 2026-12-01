@@ -56,7 +56,7 @@
     "@adea-ai/voice": "0.7.3",
     "@adea-ai/workspace-nav": "workspace:*",
     "@adea-ai/workspace-ui": "workspace:*",
-    "@lucide/solid": "1.78.0",
+    "@lucide/solid": "1.79.0",
     "@solidjs/web": "2.0.3",
     "@tanstack/solid-query": "6.0.0-rc.6",
     "@tanstack/solid-router": "2.0.0-rc.12",
@@ -72,11 +72,11 @@
     "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.6",
-    "cf": "1.0.0-rc.4",
+    "cf": "1.0.0-rc.5",
     "drizzle-orm": "^0.45.4",
     "miniflare": "5.20261001.0-alpha",
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.7",
-    "wrangler": "4.167.0"
+    "wrangler": "4.168.0"
   }
 }
