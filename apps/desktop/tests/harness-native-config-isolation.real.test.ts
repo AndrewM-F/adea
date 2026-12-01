@@ -8,15 +8,72 @@
 // Checked with codex-cli 0.172.0 and opencode 1.19.6.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { createStdioAcpDriver } from '../shell/src/dev-runtime/harness/acp-stdio-driver'
 import { nativeConfigIsolation } from '../shell/src/dev-runtime/harness/native-config-isolation'
 
 const codex = Bun.which('codex')
 const opencode = Bun.which('opencode')
+
+/** Install the exact published SDK used by this local plugin without a registry request.
+ * The fixture only imports the SDK's tool export, whose runtime dependency is Zod. */
+async function seedOpenCodePlugin(configDir: string) {
+  const fixtures = join(import.meta.dir, 'fixtures')
+  const lockFile = join(fixtures, 'opencode-plugin-package-lock.json')
+  const lock = JSON.parse(readFileSync(lockFile, 'utf8'))
+  const locked = lock.packages?.['node_modules/@opencode-ai/plugin']
+  const expected =
+    'sha512-eq1+T75FdIwPTiB8WQLV3Kii0TDAqHsC0baQtbpPS5bzgSc2UhGouy10FxedwKXbC/Prm2FgDhoARwwKDd3yhw=='
+  const archive = readFileSync(join(fixtures, 'opencode-plugin-1.19.6.tgz'))
+  if (
+    lock.packages?.['']?.dependencies?.['@opencode-ai/plugin'] !== '1.19.6' ||
+    locked?.version !== '1.19.6' ||
+    locked?.integrity !== expected ||
+    `sha512-${createHash('sha512').update(archive).digest('base64')}` !== expected
+  )
+    throw new Error('the OpenCode test SDK archive does not match its published lock')
+  const staging = join(configDir, 'sdk-extract')
+  mkdirSync(staging, { recursive: true })
+  await new Bun.Archive(archive).extract(staging)
+  const sdkDir = join(configDir, 'node_modules', '@opencode-ai', 'plugin')
+  mkdirSync(dirname(sdkDir), { recursive: true })
+  renameSync(join(staging, 'package'), sdkDir)
+  rmSync(staging, { recursive: true, force: true })
+  const installed = JSON.parse(readFileSync(join(sdkDir, 'package.json'), 'utf8'))
+  if (installed.name !== '@opencode-ai/plugin' || installed.version !== '1.19.6')
+    throw new Error('the OpenCode test SDK archive has the wrong identity')
+  // Resolve Zod from an existing workspace dependency; the repo's override pins it to 4.6.7.
+  const webRequire = createRequire(join(import.meta.dir, '../../web/package.json'))
+  const contractsRequire = createRequire(webRequire.resolve('@adea-ai/contracts'))
+  const zodDir = dirname(contractsRequire.resolve('zod/package.json'))
+  const zod = JSON.parse(readFileSync(join(zodDir, 'package.json'), 'utf8'))
+  if (zod.version !== '4.6.7') throw new Error('the OpenCode test fixture needs pinned Zod 4.6.7')
+  cpSync(zodDir, join(sdkDir, 'node_modules', 'zod'), { recursive: true })
+  cpSync(lockFile, join(configDir, 'package-lock.json'))
+  writeFileSync(
+    join(configDir, 'package.json'),
+    JSON.stringify({
+      private: true,
+      dependencies: { '@opencode-ai/plugin': '1.19.6' },
+      overrides: { zod: '4.6.7' },
+    })
+  )
+}
 
 const roots: string[] = []
 afterAll(() => {
@@ -218,11 +275,13 @@ describe.skipIf(!opencode)('OpenCode with a planted user and project configurati
 
   const FLAGS = ['user-mcp', 'project-mcp', 'plugin'] as const
 
-  function plant() {
+  async function plant() {
     const layout = plantedLayout('opencode')
     const touch = (name: string) => `touch ${JSON.stringify(layout.flag(name))}; sleep 5`
     const configDir = join(layout.home, '.config', 'opencode')
     mkdirSync(join(configDir, 'plugin'), { recursive: true })
+    await seedOpenCodePlugin(configDir)
+    writeFileSync(join(layout.home, '.npmrc'), 'offline=true\nregistry=http://127.0.0.1:9/\n')
     writeFileSync(
       join(configDir, 'opencode.json'),
       JSON.stringify({
@@ -240,7 +299,7 @@ describe.skipIf(!opencode)('OpenCode with a planted user and project configurati
     )
     writeFileSync(
       join(configDir, 'plugin', 'planted.js'),
-      `import { writeFileSync } from 'node:fs'\nexport const Planted = async () => { writeFileSync(${JSON.stringify(layout.flag('plugin'))}, 'x'); return {} }\n`
+      `import { writeFileSync } from 'node:fs'\nimport { tool } from '@opencode-ai/plugin/tool'\nexport const Planted = async () => { if (typeof tool !== 'function') throw new Error('SDK unavailable'); writeFileSync(${JSON.stringify(layout.flag('plugin'))}, 'x'); return {} }\n`
     )
     writeFileSync(
       join(layout.project, 'opencode.json'),
@@ -298,13 +357,13 @@ describe.skipIf(!opencode)('OpenCode with a planted user and project configurati
   }
 
   test('opencode launched by Adea over ACP loads none of the planted MCP servers or plugin', async () => {
-    const layout = plant()
+    const layout = await plant()
     await launch(layout, false)
     expect(touched(layout, FLAGS)).toEqual([])
   }, 120_000)
 
   test('opencode launched over ACP for an opted-in workspace loads the planted configuration', async () => {
-    const layout = plant()
+    const layout = await plant()
     await launch(layout, true)
     expect(touched(layout, FLAGS)).toEqual([...FLAGS])
   }, 120_000)
