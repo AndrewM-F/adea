@@ -43,6 +43,35 @@ type WorkflowJob = Record<
   }
 >
 
+type GitLabJob = {
+  extends?: string | string[]
+  needs?: ({ job: string; artifacts?: boolean; optional?: boolean } | string)[]
+  rules?: { when?: string }[]
+  artifacts?: { when?: string; paths?: string[] }
+  resource_group?: string
+  tags?: string[]
+}
+
+/** GitLab's `extends` merge: parents in order, later ones and the job's own keys win. */
+function resolveExtends(
+  raw: Record<string, GitLabJob>,
+  name: string,
+  seen: readonly string[] = []
+): GitLabJob {
+  const job = raw[name]
+  // .adea-linux and .adea-macos come from the included shared templates; the lint API checks the
+  // merge with those, and nothing this test asserts about the lane is inherited from them.
+  if (!job && name.startsWith('.')) return {}
+  if (!job) throw new Error(`no job ${name}`)
+  if (seen.includes(name)) throw new Error(`extends cycle: ${[...seen, name].join(' -> ')}`)
+  const parents = job.extends === undefined ? [] : [job.extends].flat()
+  const merged = parents.reduce<GitLabJob>(
+    (acc, parent) => ({ ...acc, ...resolveExtends(raw, parent, [...seen, name]) }),
+    {}
+  )
+  return { ...merged, ...job }
+}
+
 describe('CircleCI desktop release', () => {
   const config = Bun.YAML.parse(read('.circleci/config.yml')) as {
     parameters: Record<string, { default: boolean }>
@@ -78,6 +107,76 @@ describe('CircleCI desktop release', () => {
     expect(block).toContain('DESKTOP_RELEASE_DRY_RUN')
     expect(existsSync(resolve(root, '.gitlab/desktop-release.yml'))).toBe(false)
     expect(existsSync(resolve(root, '.gitlab/desktop-qualify.yml'))).toBe(false)
+  })
+
+  test('GitLab runs the whole staged-Daily lane, not only the Linux daily', () => {
+    const raw = Bun.YAML.parse(read('.gitlab-ci.yml')) as Record<string, GitLabJob>
+    // GitLab resolves `extends` before it reads a job; the lint API checks the merged result, so
+    // this reads the same merged shape rather than raw keys the job inherits.
+    const gitlab = new Proxy({} as Record<string, GitLabJob>, {
+      get: (_target, name: string) => resolveExtends(raw, name),
+    })
+    const laneJobs = [
+      'desktop-daily-macos',
+      'desktop-daily-linux',
+      'desktop-daily-linux-formats',
+      'desktop-daily-linux-catch-up',
+      'desktop-qualify-linux',
+      'desktop-daily-advance',
+      'desktop-stable',
+    ]
+    const needs = (name: string) =>
+      (gitlab[name]!.needs ?? []).map((need) => (typeof need === 'string' ? need : need.job))
+    const lanes = [...new Set(laneJobs.map((job) => gitlab[job]!.resource_group))]
+    // One lane at a time across the whole project, as CircleCI's serial-group was.
+    expect(lanes).toEqual(['adea-desktop-release'])
+    // Every job except the macOS one runs on the native x86-64 runner: Electrobun's linux-x64
+    // Hutch cannot run under emulation.
+    for (const job of laneJobs.filter((candidate) => candidate !== 'desktop-daily-macos')) {
+      expect(gitlab[job]!.tags, job).toContain('linux-x64')
+      expect(gitlab[job]!.tags, job).toContain('size-medium-plus')
+    }
+    // The order of the tag lane, and that a broken platform never holds back the ones after it.
+    expect(needs('desktop-daily-linux')).toContain('desktop-daily-macos')
+    expect(needs('desktop-daily-linux-formats')).toContain('desktop-daily-linux')
+    expect(needs('desktop-daily-advance')).toEqual(
+      expect.arrayContaining([
+        'desktop-daily-macos',
+        'desktop-daily-linux',
+        'desktop-daily-linux-formats',
+        'desktop-qualify-linux',
+      ])
+    )
+    expect(needs('desktop-stable')).toContain('desktop-daily-advance')
+    for (const job of ['desktop-daily-linux', 'desktop-daily-advance', 'desktop-stable']) {
+      expect(
+        gitlab[job]!.rules?.map((rule) => rule.when),
+        job
+      ).toContain('always')
+    }
+    // The held Daily pointers and the gate's evidence travel as artifacts, kept when a build failed.
+    for (const job of laneJobs) {
+      expect(gitlab[job]!.artifacts?.when, job).toBe('always')
+      expect(gitlab[job]!.artifacts?.paths, job).toContain('desktop-lane/')
+    }
+    // A dry run rehearses one job's preflight; it never reaches the jobs that publish.
+    for (const job of ['desktop-daily-linux-formats', 'desktop-daily-advance', 'desktop-stable']) {
+      expect(
+        gitlab[job]!.rules?.map((rule) => rule.when),
+        job
+      ).toContain('never')
+    }
+  })
+
+  test('the macOS daily runs on the shared Mac runner and names a missing tool', () => {
+    const gitlab = read('.gitlab-ci.yml')
+    const block =
+      gitlab.match(/(?:^|\n)desktop-daily-macos:\n([\s\S]*?)(?=\n[a-zA-Z0-9_-]+:\n|$)/)?.[1] ?? ''
+    // The runner owns the installs; the job fails fast and names what it lacks. The Mac's bsdtar
+    // has no zstd filter, so zstd is one of the tools it must find.
+    expect(block).toContain('for tool in bun node cmake zstd aws codesign')
+    expect(block).toContain('bash scripts/desktop-release.sh daily')
+    expect(block).not.toContain('mise exec cmake@')
   })
 
   test('the hosted Windows candidate uses protected source and stores artifacts only', () => {

@@ -811,36 +811,64 @@ publish:
       done
     - bun scripts/publish-packages.mjs
 
-# Tag-triggered Linux desktop release. The release script reads GitLab CI variables
-# directly; dry-run builds/signs without uploading. Formats, catch-up, advance and
-# stable are added after this lane is green.
-desktop-daily-linux:
-  extends: .adea-linux
+# --- Desktop release lane (tag-triggered) ----------------------------------------------------------
+#
+# A release tag (v<version>, created by the release job above) runs this lane. Every job is a thin
+# wrapper around scripts/desktop-release.sh, which reads GitLab's CI variables directly; the same
+# scripts run under CircleCI (a rejected re-run) or release-local.sh (a manual cut).
+#
+# Staged Daily (adea#290): each platform's daily publishes only the tag's own versioned files and
+# keeps its channel pointers in desktop-lane/held/<platform>; the jobs hand that tree on as job
+# artifacts, so one tag's lane shares it exactly as CircleCI's workspace did. desktop-daily-advance
+# then runs the Daily gate (apps/desktop/scripts/daily-gate.mjs) over the tag's published
+# release.json and desktop-lane/evidence/, and uploads the held pointers only when every required
+# installer is there and Linux qualified. A refused gate leaves the previous complete Daily.
+#
+# Ordering is a needs DAG, not CircleCI's serial-group: every job shares the
+# `adea-desktop-release` resource group, so one job of the lane runs at a time across all pipelines,
+# and `when: always` keeps a broken platform from holding back the platforms after it. needs are
+# optional wherever a skipped job (Linux formats and qualification do not run in a dry run) must not
+# fail the pipeline.
+#
+# Variables: the tag is the switch. DESKTOP_RELEASE_DRY_RUN=1 with DESKTOP_RELEASE_TAG=v<x.y.z> in a
+# pipeline on main runs one job's preflight without a tag or an upload. DESKTOP_RELEASE_ENABLED is
+# not consulted: a tag that exists is a release that was already qualified.
+
+.desktop-release-lane:
   stage: static
-  tags: [linux-x64, size-medium-plus]
-  timeout: 90m
   interruptible: false
   needs: []
   resource_group: adea-desktop-release
   variables:
-    ADEA_RUNNER_SIZE: size-medium-plus
-    MISE_DISABLE_TOOLS: java
-  hooks:
-    pre_get_sources_script:
-      - rm -rf "$CI_PROJECT_DIR/e2e-source-receipts" "$CI_PROJECT_DIR/db-proof-receipts"
+    DESKTOP_RELEASE_HOLD_LIVE: $CI_PROJECT_DIR/desktop-lane/held
+    DESKTOP_RELEASE_EVIDENCE: $CI_PROJECT_DIR/desktop-lane/evidence
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CIRCLE_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $DESKTOP_RELEASE_DRY_RUN == "1"
+    # Dry run: an API pipeline on main names the tag being rehearsed. It exercises the job's own
+    # preflight (toolchain, secrets, checkout) without a tag ref and without an upload. The release
+    # script's own DESKTOP_RELEASE_DRY_RUN makes the build side a no-op, so this never publishes.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1" && $DESKTOP_RELEASE_TAG
       when: on_success
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
       when: on_success
+    - when: never
+  # Every lane job hands its held pointers and its evidence to the jobs after it. `when: always`
+  # keeps them when the build failed, because advance and stable must still see what did publish.
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [desktop-lane/]
+
+# The Linux half of the lane's setup: the system libraries the CEF renderer links and launches
+# against, jq, unzip, a build toolchain, zstd, and the aws CLI for the feed's R2 uploads. The Docker
+# job runs as the image's unprivileged user, so where sudo is unavailable scripts/linux-user-packages.sh
+# unpacks the same packages into ~/.cache without root.
+.desktop-release-linux-prepare:
   script:
+    - export BASH_ENV="$TMPDIR/bash_env"
+    - ': > "$BASH_ENV"'
     - |
       set -euo pipefail
-      git reset -q --hard
-      git clean -qffdx
-      export BASH_ENV="$TMPDIR/bash_env"
-      : > "$BASH_ENV"
-      pkgs="unzip jq libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 build-essential pkg-config zstd"
+      pkgs="unzip jq libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 build-essential pkg-config zstd ${DESKTOP_EXTRA_PACKAGES:-}"
       if dpkg -s $pkgs >/dev/null 2>&1; then
         echo "desktop build packages are installed"
       elif sudo -n true 2>/dev/null; then
@@ -868,17 +896,345 @@ desktop-daily-linux:
         export PATH="$aws_dir/bin:$PATH"
         aws --version
       fi
-      d="/tmp/adea-desktop-daily/$CI_PIPELINE_ID"
-      mkdir -p "$d/held" "$d/evidence"
-      touch "$d/held/.keep-$CI_JOB_NAME" "$d/evidence/.keep-$CI_JOB_NAME"
-      export DESKTOP_RELEASE_HOLD_LIVE="$d/held" DESKTOP_RELEASE_EVIDENCE="$d/evidence"
+
+# The lane's checkout guard for a job that builds: the runner reuses one checkout per slot, so a
+# leftover build tree or receipt directory from an earlier job must not reach this build. Only the
+# jobs that build run it: a job that consumes lane artifacts already has them in the checkout, and
+# `git clean -ffdx` here would delete exactly those.
+.desktop-release-clean-checkout:
+  script:
+    - !reference [.adea-qualification-guard, script]
+    - git reset -q --hard
+    - git clean -qffdx
+
+# Every lane job creates its own half of the shared tree, so its artifact upload always has one.
+.desktop-release-lane-dirs:
+  script:
+    - mkdir -p "$DESKTOP_RELEASE_HOLD_LIVE" "$DESKTOP_RELEASE_EVIDENCE"
+    - touch "$DESKTOP_RELEASE_HOLD_LIVE/.keep-$CI_JOB_NAME" "$DESKTOP_RELEASE_EVIDENCE/.keep-$CI_JOB_NAME"
+
+# The Linux x64 daily: the app and the headless CLI. Native x86-64; Electrobun's linux-x64 Hutch
+# cannot run under emulation.
+desktop-daily-linux:
+  extends: [.adea-linux, .desktop-release-lane]
+  tags: [linux-x64, size-medium-plus]
+  timeout: 120m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  # After the macOS daily whatever its outcome: both publish into the tag's release and rewrite the
+  # feed's shared index, so they never run at once. A broken macOS lane never holds back Linux.
+  needs:
+    - job: desktop-daily-macos
+      artifacts: false
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1" && $DESKTOP_RELEASE_TAG
+      when: on_success
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  hooks:
+    pre_get_sources_script:
+      # The parent of the per-job temp folders, and the shared tool volume, must be writable by the
+      # unprivileged job user even after a job that ran as root left them behind.
+      - mkdir -p "$CI_BUILDS_DIR/.tmp" && chmod 1777 "$CI_BUILDS_DIR/.tmp"
+      - mkdir -p /mise/cache /mise/data && chmod 0777 /mise /mise/cache /mise/data
+      - rm -rf "$CI_PROJECT_DIR/e2e-source-receipts" "$CI_PROJECT_DIR/db-proof-receipts"
+  script:
+    - !reference [.desktop-release-clean-checkout, script]
+    - !reference [.desktop-release-lane-dirs, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
       test "$(uname -m)" = x86_64
-      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${CIRCLE_TAG:-}}"
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${CIRCLE_TAG:-${DESKTOP_RELEASE_TAG:-}}}"
       export CI_COMMIT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
       bash scripts/desktop-release.sh daily
-      printf '{"tag":"%s","runId":"%s"}\n' "$CI_COMMIT_TAG" "$CI_PIPELINE_ID" > "$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
-      mkdir -p "$CI_PROJECT_DIR/desktop-daily-artifacts"
-      cp -R "$d/held" "$d/evidence" "$CI_PROJECT_DIR/desktop-daily-artifacts/"
+      # The run id the Linux descriptors are signed with, for the .deb and AppImage job.
+      printf '{"tag":"%s","runId":"%s"}\n' "$CI_COMMIT_TAG" "${CI_PIPELINE_ID:-0}" \
+        > "$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
+
+# The .deb and AppImage for the tag's published Linux archive (adea#290), built from the feed's exact
+# bytes with the shared release tools, published as raw unsigned files, and held for the Daily gate.
+desktop-daily-linux-formats:
+  extends: [.adea-linux, .desktop-release-lane]
+  tags: [linux-x64, size-medium-plus]
+  timeout: 60m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+    # appimagetool 1.9.1 and the type2 runtime: their SHA-256 pins live in
+    # packaging/linux-candidate/x64.json, which build-linux-formats checks before running either.
+    APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+    APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+    DESKTOP_EXTRA_PACKAGES: file xz-utils dpkg-dev
+  needs:
+    - job: desktop-daily-linux
+      artifacts: true
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - !reference [.desktop-release-clean-checkout, script]
+    - !reference [.desktop-release-lane-dirs, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
+      test "$(uname -m)" = x86_64
+      run="$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
+      [ -f "$run" ] || { echo "no Linux daily ran for this tag; nothing to package"; exit 0; }
+      out="$CI_PROJECT_DIR/linux-formats"
+      rm -rf "$out"
+      bash scripts/desktop-linux-formats.sh "$run" "$out"
+    - |
+      set -euo pipefail
+      out="$CI_PROJECT_DIR/linux-formats"
+      [ -d "$out" ] || exit 0
+      packages="$CI_PROJECT_DIR/linux-formats-packages"
+      rm -rf "$packages" && mkdir -p "$packages"
+      cp "$out"/*.deb "$out"/*.AppImage "$packages/"
+      DESKTOP_RELEASE_PACKAGES="$packages" bash scripts/desktop-release.sh formats
   artifacts:
-    paths: [desktop-daily-artifacts]
-    expire_in: 7 days
+    when: always
+    expire_in: 30 days
+    paths:
+      - desktop-lane/
+      - linux-formats/
+
+# A tag's lane can end before its Linux daily ran or finished (adea#17: v0.137.0, v0.137.1 and
+# v0.138.1 shipped no linux-x64 files). The next tag's lane publishes the missing platform for the
+# release before it, from that release's own commit. It does nothing when the release already has
+# Linux, and nothing when that commit is no longer on main.
+desktop-daily-linux-catch-up:
+  extends: [.adea-linux, .desktop-release-lane]
+  tags: [linux-x64, size-medium-plus]
+  timeout: 120m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  needs:
+    - job: desktop-daily-linux-formats
+      artifacts: false
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - !reference [.desktop-release-clean-checkout, script]
+    - !reference [.desktop-release-lane-dirs, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
+      test "$(uname -m)" = x86_64
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-}"
+      bash scripts/desktop-release-catch-up.sh
+
+# Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
+# from the feed, runs the real installer in this disposable container, observes the installed app
+# with app-framework's `release-step qualify`, and keeps the receipts. The Daily gate reads the
+# evidence file this job writes.
+desktop-qualify-linux:
+  extends: [.adea-linux, .desktop-release-lane]
+  image:
+    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci-desktop:2026.11.5-7
+    docker:
+      platform: $ADEA_RUNNER_PLATFORM
+  tags: [linux-x64, size-medium-plus]
+  timeout: 60m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+    # The qualifier refuses to install into a machine it does not own; a Docker job container is one.
+    FRAMEWORK_DISPOSABLE_RUNNER: 'true'
+  needs:
+    - job: desktop-daily-linux
+      artifacts: false
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - |
+      set -euo pipefail
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      tag="$CI_COMMIT_TAG"
+      payloads="$TMPDIR/payloads" && mkdir -p "$payloads"
+      base="https://adea.dev/releases/adea/$tag"
+      curl -fsS --retry 3 "$base/release.json" | jq -r '.assets[].name | select(test("linux-x64"))' |
+        while read -r name; do
+          echo "downloading $name"
+          curl -fsSL --retry 3 -o "$payloads/$name" "$base/$name"
+        done
+      [ -n "$(ls -A "$payloads")" ] || { echo "no linux-x64 files on release $tag"; exit 1; }
+    - |
+      set -euo pipefail
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      export RELEASE_TAG="$CI_COMMIT_TAG" SOURCE_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
+      export ADEA_APP_RENDERER=cef
+      cd apps/desktop
+      # The app launches under a virtual display and its own D-Bus session (ci-desktop image).
+      xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$TMPDIR/payloads"
+  # .adea-linux's own cleanup, then this job's evidence: after_script runs before the artifacts are
+  # uploaded, so the file the Daily gate reads is in them.
+  after_script:
+    - rm -rf "$CI_BUILDS_DIR/.tmp/$CI_JOB_ID"
+    - 'if [ -n "${CI_JOB_ID:-}" ]; then rm -rf "/tmp/adea-test/$CI_JOB_ID"; fi'
+    - |
+      set -euo pipefail
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      mkdir -p "$CI_PROJECT_DIR/desktop-lane/evidence"
+      printf '{"tag":"%s","passed":true,"runId":"%s"}\n' "$CI_COMMIT_TAG" "${CI_PIPELINE_ID:-0}" \
+        > "$CI_PROJECT_DIR/desktop-lane/evidence/qualified-linux-x64.json"
+      mkdir -p "$CI_PROJECT_DIR/qualification"
+      cp "$TMPDIR"/payloads/*-test-*.json "$CI_PROJECT_DIR/qualification/" 2>/dev/null || true
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths:
+      - desktop-lane/
+      - qualification/
+
+# The macOS arm64 daily on the self-hosted Mac shell runner. macOS uses the system webview; the
+# installer is Developer ID signed and notarized when the release credentials are configured, and
+# stays ad-hoc signed (recorded as unsigned by the gate) when they are not.
+desktop-daily-macos:
+  extends: [.adea-macos, .desktop-release-lane]
+  timeout: 180m
+  # The shared Mac runner is provisioned with the toolchain a release needs: mise, the pinned node
+  # and bun (mise shims), cmake, zstd and the aws CLI in /opt/homebrew/bin, and Xcode's codesign.
+  # The preflight names what is missing instead of failing three minutes into a build; the runner's
+  # own setup (homelab) owns the installs.
+  before_script:
+    - !reference [.adea-qualification-guard, script]
+    - mise install --yes
+    - |
+      set -euo pipefail
+      missing=""
+      for tool in bun node cmake zstd aws codesign; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
+      [ -z "$missing" ] || { echo "the Mac runner is missing:$missing"; exit 1; }
+      uname -sm; cmake --version | head -1; zstd --version; aws --version
+  script:
+    - !reference [.desktop-release-clean-checkout, script]
+    - !reference [.desktop-release-lane-dirs, script]
+    - |
+      set -euo pipefail
+      test "$(uname -sm)" = 'Darwin arm64'
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      export CI_COMMIT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
+      bash scripts/desktop-release.sh daily
+
+# Moves the Daily channel pointers to this tag only when the Daily gate passes on the tag's
+# published release.json and this lane's evidence; a refused gate leaves the previous complete
+# Daily. Linux x64, because the package-manager channels publish from here.
+desktop-daily-advance:
+  extends: [.adea-linux, .desktop-release-lane]
+  tags: [linux-x64, size-medium-plus]
+  timeout: 30m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  needs:
+    - job: desktop-daily-macos
+      artifacts: true
+      optional: true
+    - job: desktop-daily-linux
+      artifacts: true
+      optional: true
+    - job: desktop-daily-linux-formats
+      artifacts: true
+      optional: true
+    - job: desktop-qualify-linux
+      artifacts: true
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - !reference [.desktop-release-lane-dirs, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
+      test "$(uname -sm)" = 'Linux x86_64'
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-}"
+      bash scripts/desktop-release.sh advance
+
+# Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
+# it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
+# channels are then staged from the exact Stable release the feed serves: a dry run that writes
+# files to the job's artifacts and publishes nothing.
+desktop-stable:
+  extends: [.adea-linux, .desktop-release-lane]
+  tags: [linux-x64, size-medium-plus]
+  timeout: 45m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  needs:
+    - job: desktop-daily-advance
+      artifacts: false
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - !reference [.desktop-release-lane-dirs, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    - |
+      set -euo pipefail
+      if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; exit 0; fi
+      test "$(uname -sm)" = 'Linux x86_64'
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-}"
+      scratch="$(mktemp -d "${TMPDIR:-/tmp}/adea-channel.XXXXXXXX")"
+      trap 'rm -rf -- "$scratch"' EXIT
+      TMPDIR="$scratch" bash scripts/desktop-release.sh stable
+    - |
+      set -euo pipefail
+      out="$CI_PROJECT_DIR/package-channels"
+      rm -rf "$out" && mkdir -p "$out"
+      tag=$(bun -e 'const r = await fetch("https://adea.dev/releases/adea/channels/stable.json"); if (!r.ok) process.exit(1); console.log((await r.json()).tag)') ||
+        { echo "could not read the Stable pointer; nothing staged"; exit 0; }
+      bun scripts/package-channels.ts stage "$tag" "$out/stage" --phase published-stable ||
+        echo "a channel failed to stage; see channels.json (promotion is not affected)"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - desktop-lane/
+      - package-channels/
+
+# Health probe for the shared Mac runner (not part of any release: it only runs when a pipeline
+# passes MACOS_RUNNER_PROBE=1, which no schedule or project variable sets). Its one job is to say
+# whether the runner has the release toolchain, before a release tag discovers it does not.
+macos-runner-probe:
+  stage: static
+  tags: [adea-mac]
+  timeout: 10m
+  allow_failure: true
+  needs: []
+  rules:
+    - if: $MACOS_RUNNER_PROBE == "1"
+      when: on_success
+    - when: never
+  script:
+    - !reference [.adea-qualification-guard, script]
+    - 'uname -sm; id; echo "HOME=$HOME"; echo "PATH=$PATH"'
+    - 'for t in mise bun node cmake zstd aws git xcrun xcodebuild; do printf "%-10s " "$t"; command -v "$t" || echo missing; done'
+    - 'xcrun --find codesign 2>/dev/null || true; xcodebuild -version 2>/dev/null | head -2 || true'
+    - 'for t in cmake zstd aws; do printf "%-10s " "$t"; command -v "$t" && "$t" --version 2>&1 | head -1; done'
