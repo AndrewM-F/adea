@@ -175,6 +175,15 @@ function errorCode(error: unknown): string {
     : 'unavailable'
 }
 
+/** The runtime's own sentence for a refusal, cleaned for display; never a secret. */
+function errorMessage(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const message = (error as { message?: unknown }).message
+  if (typeof message !== 'string') return undefined
+  const clean = message.replace(/\s+/g, ' ').trim()
+  return clean.length > 0 ? clean.slice(0, 300) : undefined
+}
+
 /** True when the error means the Dev Runtime cannot serve connections here. */
 export function isConnectionsUnavailable(error: unknown): boolean {
   return UNAVAILABLE_CODES.has(errorCode(error))
@@ -195,6 +204,8 @@ export function connectionsNotice(action: string, error: unknown): string {
       return `${action} was refused: the credential or account no longer exists.`
     case 'name_collision':
       return `${action} was refused: an account with that name already exists.`
+    case 'no_new_version':
+      return errorMessage(error) ?? `${action} finished, but nothing newer was installed.`
     default:
       return isConnectionsUnavailable(error)
         ? `${action} is unavailable: the desktop runtime is not connected.`

@@ -9396,6 +9396,7 @@ type DevErrorCode =
   | 'cleanup_partial'
   | 'recovery_required'
   | 'rollback_failed'
+  | 'no_new_version'
 
 type DevError = {
   code: DevErrorCode
@@ -9433,7 +9434,9 @@ Stable codes include:
   `cookie_import_failed`, `rate_limited`, `remote_host_untrusted`,
   `remote_changed`, `branch_protected`, `force_push_denied`;
 - cleanup: `leased`, `ownership_unproven`, `plan_stale`, `cleanup_blocked`,
-  `cleanup_partial`, `recovery_required`, `rollback_failed`.
+  `cleanup_partial`, `recovery_required`, `rollback_failed`;
+- harness updates: `no_new_version` (the requested update finished without
+  installing anything newer).
 
 Messages may change; code, retryability, and remediation shape are API. Unknown
 host failures map to `invalid_state`/`unsupported_version`, never success.

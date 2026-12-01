@@ -11,6 +11,7 @@ import {
   npmPackageOfPath,
   resolveHarnessUpdate,
   runHarnessUpdate,
+  unchangedUpdateNotice,
 } from '../shell/src/dev-runtime/harness/update'
 
 const none = () => false
@@ -66,6 +67,95 @@ describe('the update command for an install', () => {
     expect(update?.plan).toEqual({ manager: 'pnpm', command: 'pnpm add -g opencode-ai@latest' })
   })
 
+  test('a yarn classic global updates through yarn', () => {
+    const update = resolveHarnessUpdate({
+      executable: '/Users/a/.config/yarn/global/node_modules/@google/gemini-cli/dist/index.js',
+      exists: none,
+    })
+    expect(update?.plan).toEqual({
+      manager: 'yarn',
+      command: 'yarn global add @google/gemini-cli@latest',
+    })
+  })
+
+  test('a Windows npm global uses the npm beside it', () => {
+    const prefix = 'C:/Users/a/AppData/Roaming/npm'
+    const update = resolveHarnessUpdate({
+      executable: `${prefix}/node_modules/@openai/codex/bin/codex.js`,
+      exists: (path) => path === `${prefix}/npm.cmd`,
+    })
+    expect(update?.plan.manager).toBe('npm')
+    expect(update?.argv[0]).toBe(`${prefix}/npm.cmd`)
+  })
+
+  test('a volta tool updates through volta, never through the npm it wraps', () => {
+    const update = resolveHarnessUpdate({
+      executable:
+        '/Users/a/.volta/tools/image/packages/@openai/codex/lib/node_modules/@openai/codex/bin/codex.js',
+      exists: (path) => path === '/Users/a/.volta/bin/volta',
+    })
+    expect(update?.plan).toEqual({
+      manager: 'volta',
+      command: 'volta install @openai/codex@latest',
+    })
+    expect(update?.argv).toEqual(['/Users/a/.volta/bin/volta', 'install', '@openai/codex@latest'])
+  })
+
+  test('a mise npm tool upgrades through mise, bumping its pin and pruning the old version', () => {
+    // Pi installed with `mise use -g npm:@earendil-works/pi-coding-agent@1.6.1`: mise owns the
+    // version folder and the exact pin in its config, so Pi's own `update` changes nothing.
+    const update = resolveHarnessUpdate({
+      executable:
+        '/Users/a/.local/share/mise/installs/npm-earendil-works-pi-coding-agent/1.6.1/node_modules/.bin/pi',
+      spec: { npmPackage: '@earendil-works/pi-coding-agent', selfUpdateArgv: ['update'] },
+      exists: (path) => path === '/Users/a/.local/bin/mise',
+    })
+    expect(update?.plan).toEqual({
+      manager: 'mise',
+      command: 'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent',
+    })
+    expect(update?.argv).toEqual([
+      '/Users/a/.local/bin/mise',
+      'upgrade',
+      '--global',
+      '--bump',
+      '--prune',
+      'npm:@earendil-works/pi-coding-agent',
+    ])
+    expect(update?.pathDirs).toContain('/Users/a/.local/bin')
+    expect(update?.npmPackage).toBe('@earendil-works/pi-coding-agent')
+  })
+
+  test('a mise tool with no npm request is left alone rather than handed to its own updater', () => {
+    expect(
+      resolveHarnessUpdate({
+        executable: '/Users/a/.local/share/mise/installs/ubi-openai-codex/1.0.0/bin/codex',
+        spec: { selfUpdateArgv: ['update'] },
+        exists: none,
+      })
+    ).toBeUndefined()
+  })
+
+  test('a distro package updates through pacman, elevated for the desktop', () => {
+    const pacman = (path: string) => path === '/usr/bin/pacman' || path === '/usr/bin/pkexec'
+    const update = resolveHarnessUpdate({
+      executable: '/usr/lib/claude-code/claude',
+      exists: pacman,
+    })
+    expect(update?.plan).toEqual({
+      manager: 'pacman',
+      command: 'pacman -S --noconfirm claude-code',
+    })
+    expect(update?.argv).toEqual(['/usr/bin/pkexec', 'pacman', '-S', '--noconfirm', 'claude-code'])
+    // No elevation helper: a window with no terminal cannot answer sudo, so nothing is offered.
+    expect(
+      resolveHarnessUpdate({
+        executable: '/usr/lib/claude-code/claude',
+        exists: (path) => path === '/usr/bin/pacman',
+      })
+    ).toBeUndefined()
+  })
+
   test('a Homebrew formula or cask upgrades through brew, even when it wraps an npm package', () => {
     const formula = resolveHarnessUpdate({
       executable:
@@ -115,6 +205,25 @@ describe('the update command for an install', () => {
     expect(isNewerVersion('0.10.0', '0.9.3')).toBe(true)
     expect(isNewerVersion('1.2.3', '1.2.3')).toBe(false)
     expect(isNewerVersion('1.2.2', '1.2.3')).toBe(false)
+  })
+
+  test('an update that changes nothing says which manager had nothing to give', () => {
+    expect(
+      unchangedUpdateNotice(
+        { manager: 'brew', command: 'brew upgrade gemini-cli' },
+        'Gemini CLI',
+        '0.9.0'
+      )
+    ).toBe(
+      'brew upgrade gemini-cli finished, but Gemini CLI is still 0.9.0: Homebrew has no newer build yet.'
+    )
+    expect(
+      unchangedUpdateNotice(
+        { manager: 'mise', command: 'mise upgrade --global --bump --prune npm:pi' },
+        'Pi',
+        '1.6.1'
+      )
+    ).toContain('mise kept the configured version')
   })
 })
 

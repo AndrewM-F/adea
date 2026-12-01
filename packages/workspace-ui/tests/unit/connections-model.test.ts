@@ -151,5 +151,13 @@ describe('workspace connections view model', () => {
     expect(isConnectionsUnavailable({ code: 'capability_unavailable' })).toBe(true)
     expect(isConnectionsUnavailable({ code: 'stale_version' })).toBe(false)
     expect(isConnectionsUnavailable(new Error('boom'))).toBe(true)
+    // An update that changed nothing is not a disconnect: its own sentence is shown instead.
+    expect(
+      connectionsNotice('Updating Pi', {
+        code: 'no_new_version',
+        message: 'mise upgrade finished, but Pi is still 1.6.1: mise kept the configured version.',
+      })
+    ).toBe('mise upgrade finished, but Pi is still 1.6.1: mise kept the configured version.')
+    expect(isConnectionsUnavailable({ code: 'no_new_version' })).toBe(false)
   })
 })

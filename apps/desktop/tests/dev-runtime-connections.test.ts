@@ -305,6 +305,61 @@ describe('every discovered harness is listed', () => {
       rmSync(dataDir, { recursive: true, force: true })
     }
   })
+
+  test('an update command that installs nothing newer is reported, not counted as success', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-connections-same-'))
+    try {
+      const verifier = createOwnerApprovalVerifier({ dataDir })
+      const vault = createCredentialVault({
+        dataDir,
+        approvalVerifier: verifier,
+        credentialStore: createInMemoryVaultKeyStore(),
+      })
+      const { authority, handlers } = fakeAuthority()
+      const installed = [
+        {
+          harnessId: 'pi',
+          displayName: 'Pi',
+          auth: 'ready' as const,
+          version: '1.6.1',
+          executable:
+            '/Users/a/.local/share/mise/installs/npm-earendil-works-pi-coding-agent/1.6.1/node_modules/.bin/pi',
+        },
+      ]
+      registerConnectionsRuntime({
+        authority,
+        dataDir,
+        scope: SCOPE_A,
+        vault,
+        discoveredHarnesses: () => installed,
+        updater: {
+          resolve: () => ({
+            plan: {
+              manager: 'mise',
+              command: 'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent',
+            },
+            argv: ['mise'],
+            pathDirs: [],
+            npmPackage: '@earendil-works/pi-coding-agent',
+          }),
+          latest: () => '1.7.0',
+          refreshLatest: async () => {},
+          // Exits 0 without moving the install, the way `pi update` did under mise.
+          run: async () => {},
+        },
+      })
+      const handler = handlers.get('dev.harness.update')!
+      await expect(
+        handler(commandFor('dev.harness.update', SCOPE_A, { harnessId: 'pi' }))
+      ).rejects.toMatchObject({
+        code: 'no_new_version',
+        message:
+          'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent finished, but Pi is still 1.6.1: mise kept the configured version; a project or global pin may hold it back.',
+      })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('workspace connection bindings', () => {
