@@ -494,13 +494,27 @@ describe('cleanup worktree facts: merge journal and the production git runner', 
 
 describe.skipIf(process.platform === 'win32')('the production process sampler', () => {
   test('samples a live process without holding the event loop while ps answers', async () => {
-    const sample = createProcessSampler()
-    let ticked = false
+    // Deterministic, and still about blocking: the injected `ps` parks until the timer below
+    // releases it, so the timer can only fire first if the sampler awaits rather than holding the
+    // loop. Racing a real `ps` against setTimeout(0) was a scheduling coin-flip under load.
+    const order: string[] = []
+    let releasePs: (() => void) | undefined
+    const parked = new Promise<void>((resolve) => {
+      releasePs = resolve
+    })
+    const sample = createProcessSampler({
+      runPs: async () => {
+        await parked
+        order.push('ps')
+        return { exitCode: 0, stdout: `${process.pid} 0:00.42 2048\n`, stderr: '' }
+      },
+    })
     setTimeout(() => {
-      ticked = true
+      order.push('timer')
+      releasePs?.()
     }, 0)
     const samples = await sample([process.pid])
-    expect(ticked).toBe(true)
-    expect(samples.map((entry) => entry.pid)).toEqual([process.pid])
+    expect(order).toEqual(['timer', 'ps'])
+    expect(samples).toEqual([{ pid: process.pid, cpuSeconds: 0.42, residentBytes: 2048 * 1024 }])
   })
 })
