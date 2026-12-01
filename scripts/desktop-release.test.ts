@@ -71,9 +71,7 @@ describe('CircleCI desktop release', () => {
   test('GitLab runs the Linux desktop release from a release tag', () => {
     const gitlab = read('.gitlab-ci.yml')
     const block =
-      gitlab.match(
-        /(?:^|\n)desktop-daily-linux:\n([\s\S]*?)(?=\n[a-zA-Z0-9_-]+:\n|$)/
-      )?.[1] ?? ''
+      gitlab.match(/(?:^|\n)desktop-daily-linux:\n([\s\S]*?)(?=\n[a-zA-Z0-9_-]+:\n|$)/)?.[1] ?? ''
     expect(block).toContain('bash scripts/desktop-release.sh daily')
     expect(block).toContain('CI_COMMIT_TAG')
     expect(block).toContain('linux-x64')
