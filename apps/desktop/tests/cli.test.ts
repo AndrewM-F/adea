@@ -48,6 +48,8 @@ import {
   PI_DEVICE_SEED_SERVICE,
   derivePiDeviceIdentity,
 } from '../shell/src/pi-device/identity'
+import { pinRelayPrimary } from '../shell/src/pi-device/relay-pin'
+import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import {
   CLI_VERSION,
   parseArguments,
@@ -111,7 +113,6 @@ import {
   writeRelayApprovals,
   writeServeStatus,
 } from '../shell/src/cli/state'
-import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { broadGrants, windowsOwnerAcl } from '../shell/src/windows-owner-acl'
 
 const windows = process.platform === 'win32'
@@ -1942,6 +1943,30 @@ describe('adea run (local check, adea-ai/adea#258)', () => {
     expect(await refusal(machine(revoked.keyring, primary))).toMatch(
       /RUN_DEVICE_NOT_APPROVED|RUN_HOST_KEYRING_INVALID/
     )
+  })
+
+  test('accepts the primary pin actually stored during pairing and rejects a different primary', async () => {
+    const { keyring, primary } = await keyringFor()
+    const state = machine(keyring)
+    pinRelayPrimary(state.store, {
+      controlPlaneWorkspaceId: RUN_WORKSPACE,
+      relay: { primaryDeviceId: 'dev_main', primarySigningPublicKey: primary.publicKey },
+    } as PiDevicePairing)
+    expect(state.store.get(PI_DEVICE_SEED_SERVICE, `relay-primary:${RUN_WORKSPACE}`)?.length).toBe(
+      32
+    )
+    const read = await readRunKeyring({ ...state, identity, workspaceId: RUN_WORKSPACE })
+    expect(read.entry.deviceId).toBe('dev_vps')
+    expect(read.primary.publicKey).toBe(primary.publicKey)
+
+    const forged = await keyringFor({ signer: 'stranger' })
+    const relay = join(state.dataDir, 'components', 'pi-host', RUN_WORKSPACE, 'relay')
+    writeFileSync(join(relay, 'keyring.json'), JSON.stringify(forged.keyring))
+    await expect(
+      readRunKeyring({ ...state, identity, workspaceId: RUN_WORKSPACE })
+    ).rejects.toMatchObject({
+      code: 'RUN_HOST_KEYRING_INVALID',
+    })
   })
 
   test('reads only the keyring of the workspace serve runs now, not an earlier one left on disk', async () => {

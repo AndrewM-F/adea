@@ -184,16 +184,27 @@ async function pinnedPrimary(
   // The main machine this one pinned when it first paired with the workspace (relay-pin.ts).
   const pinned = store.get(PI_DEVICE_SEED_SERVICE, `relay-primary:${keyring.workspaceId}`)
   if (!pinned) throw new RunError('RUN_PRIMARY_NOT_PINNED')
-  let primaryDeviceId: unknown
-  let publicKey: unknown
-  try {
-    ;[primaryDeviceId, publicKey] = JSON.parse(pinned.toString('utf8')) as unknown[]
-  } catch {
-    throw new RunError('RUN_PRIMARY_NOT_PINNED')
+  // The keyring supplies a candidate public key, never authority: accept it only when the
+  // pairing pin matches both its primary device and that key. Current pins are SHA-256 digests;
+  // file stores may still contain the earlier raw JSON representation. The caller then verifies
+  // the keyring's signature against this pinned identity.
+  const primary = keyring.entries.find(
+    (entry) =>
+      entry.kind === 'device' &&
+      entry.deviceId === keyring.primaryDeviceId &&
+      entry.senderKeyId === keyring.primarySigningKeyId &&
+      typeof entry.signingPublicKey === 'string'
+  )
+  if (!primary || typeof keyring.primaryDeviceId !== 'string')
+    throw new RunError('RUN_HOST_KEYRING_INVALID')
+  const raw = Buffer.from(JSON.stringify([keyring.primaryDeviceId, primary.signingPublicKey]))
+  const digest = createHash('sha256').update(raw).digest()
+  if (!pinned.equals(digest) && !pinned.equals(raw)) throw new RunError('RUN_HOST_KEYRING_INVALID')
+  return {
+    primaryDeviceId: keyring.primaryDeviceId,
+    keyId: await relaySigningKeyId('device', primary.signingPublicKey),
+    publicKey: primary.signingPublicKey,
   }
-  if (typeof primaryDeviceId !== 'string' || typeof publicKey !== 'string')
-    throw new RunError('RUN_PRIMARY_NOT_PINNED')
-  return { primaryDeviceId, keyId: await relaySigningKeyId('device', publicKey), publicKey }
 }
 
 /** Opens a session to the host on `hostOrigin` that signs as this machine's device key. */
