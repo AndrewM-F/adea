@@ -6,7 +6,7 @@
       "name": "adea",
       "devDependencies": {
         "@adea-ai/app-framework": "0.67.1",
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@babel/core": "^8.1.0",
         "@babel/parser": "^8.1.0",
         "@babel/preset-typescript": "^8.0.7",
@@ -43,7 +43,7 @@
         "skills": "1.9.0",
       },
       "devDependencies": {
-        "@adea-ai/app-framework-release-tools": "0.13.0",
+        "@adea-ai/app-framework-release-tools": "0.13.1",
       },
     },
     "apps/mobile": {
@@ -78,7 +78,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@adea-ai/voice": "0.7.3",
         "@adea-ai/workspace-nav": "workspace:*",
         "@adea-ai/workspace-ui": "workspace:*",
@@ -129,7 +129,7 @@
       "name": "@adea-ai/audio",
       "version": "0.144.1",
       "dependencies": {
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@lucide/solid": "1.78.0",
         "@solidjs/web": "2.0.3",
         "solid-js": "2.0.3",
@@ -193,7 +193,7 @@
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@adea-ai/workspace-nav": "workspace:*",
         "@codemirror/commands": "^6.11.1",
         "@codemirror/lang-css": "^6.3.1",
@@ -251,7 +251,7 @@
       "name": "@adea-ai/app-ui",
       "version": "0.144.1",
       "dependencies": {
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@lucide/solid": "1.78.0",
         "@solidjs/web": "2.0.3",
         "solid-js": "2.0.3",
@@ -268,7 +268,7 @@
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@lucide/solid": "1.78.0",
         "@solidjs/web": "2.0.3",
         "solid-js": "2.0.3",
@@ -292,7 +292,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.162.25",
+        "@adea-ai/ui": "0.162.27",
         "@adea-ai/workspace-nav": "workspace:*",
         "@jsquash/webp": "1.5.0",
         "@lucide/solid": "1.78.0",
@@ -309,7 +309,6 @@
   },
   "patchedDependencies": {
     "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch",
-    "@ui-sdk/core@0.1.0-beta.13": "patches/@ui-sdk%2Fcore@0.1.0-beta.13.patch",
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
   },
   "overrides": {
@@ -336,7 +335,7 @@
 
     "@adea-ai/app-framework": ["@adea-ai/app-framework@0.67.1", "", { "dependencies": { "@adea-ai/voice": "0.7.3", "tar": "^7.5.22" }, "peerDependencies": { "@adea-ai/ui": "^0.161.0 || ^0.162.1", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-ETFH3K/cpp4SGB7z8Ofx8KKZ1mda2blIuILM02CaYadpcC4g4I2+tx5np7/iZ8+wqc3CIqn6wv8HNs1P78g02g=="],
 
-    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.13.0", "", { "dependencies": { "@aws-sdk/client-s3": "3.1178.0", "effect": "4.1.6", "tar": "^7.5.22" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-Np+1Ck/W/QfzW6YdJkl3FidjDESKbnoJzlXM6zcN3NQONatSnP7cy7nUhnhnpgTV8azMmplIHTEokSwtN4HiuQ=="],
+    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.13.1", "", { "dependencies": { "@aws-sdk/client-s3": "3.1178.0", "effect": "4.1.7", "tar": "^7.5.22" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-KYLkTBng3hINJgHAUt85tu9AIv7krKa2VDoWFBpEtTW91xF4mTIrxJQD5jGQBB4xJKRJNHQVDg2Nt/kJaMG2uw=="],
 
     "@adea-ai/app-ui": ["@adea-ai/app-ui@workspace:packages/ui"],
 
@@ -368,11 +367,11 @@
 
     "@adea-ai/state": ["@adea-ai/state@workspace:packages/state"],
 
-    "@adea-ai/themes": ["@adea-ai/themes@0.13.1", "", {}, "sha512-p24yXbfZewmJhNyzZapmzc8AqWpFrLBoU1n1Ts0wt8jrAx/d+3g02XdLOirpe+UcZHu3TPxUpIPXzU0zcb1YFg=="],
+    "@adea-ai/themes": ["@adea-ai/themes@0.13.2", "", {}, "sha512-AujCd5GAfdvxSK5lhIBpEXm0h5ovfnBEqEuv/ZF335zXEv0eYhf+l+N8Zv0ZX0/CpodicjVtNRG1AD5qVWx7dQ=="],
 
     "@adea-ai/types": ["@adea-ai/types@workspace:packages/types"],
 
-    "@adea-ai/ui": ["@adea-ai/ui@0.162.25", "", { "dependencies": { "@adea-ai/themes": "^0.13.1", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.77.0", "@ui-sdk/core": "0.1.0-beta.13", "@ui-sdk/solid": "0.1.0-beta.13", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.3", "@babel/parser": "^8.1.3", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.3", "chart.js": "^4.6.1", "embla-carousel": "^8.6.0", "solid-js": "^2.0.3", "vite": "^8.3.8" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "embla-carousel", "vite"] }, "sha512-98lVpgEb7cHepjhwBkA/4cAD5excL9Kuueh3MHp9p9OmRvnayPKg1KTPDZwvtt7LDkZfIYxIMt+KGQfmhVtUOQ=="],
+    "@adea-ai/ui": ["@adea-ai/ui@0.162.27", "", { "dependencies": { "@adea-ai/themes": "^0.13.2", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.78.0", "@ui-sdk/core": "0.1.0-beta.16", "@ui-sdk/solid": "0.1.0-beta.16", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.3", "@babel/parser": "^8.1.3", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.3", "chart.js": "^4.6.1", "embla-carousel": "^8.6.0", "solid-js": "^2.0.3", "vite": "^8.3.8" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "embla-carousel", "vite"] }, "sha512-PFZ6+VR1TVIHzOrx+n/q58AWoB/EXSRApy4t1AYEke2NpSOcxJGsCig03UE2BVEGAhhxQeAvaoCwNF8chiHP1g=="],
 
     "@adea-ai/voice": ["@adea-ai/voice@0.7.3", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-talhSosC9xX4FLrkUefe4HWJdO28U4U9+2q6UgoY8o3+ga/VJU5eDQYjoRlmEoHWH+IfLsD1xoXQuMT60JWoyQ=="],
 
@@ -1216,9 +1215,9 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@ui-sdk/core": ["@ui-sdk/core@0.1.0-beta.13", "", {}, "sha512-URjk9hqdc/cZKDtw6Gb9NqjY48U8l0EgoP4d5ghlooa3av+GrR0iSmsav133UU4oelcuKIO1ZPJ4j7gIPMr1Vg=="],
+    "@ui-sdk/core": ["@ui-sdk/core@0.1.0-beta.16", "", {}, "sha512-I2GMqOviLS/lYfIj2lTqKLbae0V9uSnysK+bSdbhuw2De8zNvrLZiDTc0qzsPNiZvB/bMmUZJS5UDA5Q2Pq4Ng=="],
 
-    "@ui-sdk/solid": ["@ui-sdk/solid@0.1.0-beta.13", "", { "peerDependencies": { "@solidjs/web": "^2.0.0", "@ui-sdk/core": "^0.1.0-beta.13", "solid-js": "^2.0.0" } }, "sha512-/YLOk1OGHzRvgVxmMpTXc4OSOCAucTbQ7XElaVAYlvcGqn6F8ALyc39nkcNAroREqyAKzbdxkVtYTLXPOVV13g=="],
+    "@ui-sdk/solid": ["@ui-sdk/solid@0.1.0-beta.16", "", { "peerDependencies": { "@solidjs/web": "^2.0.0", "@ui-sdk/core": "^0.1.0-beta.16", "solid-js": "^2.0.0" } }, "sha512-EIl/XMTVbG796Yf+b6Lgdhf/Xt1XTeVO38GJ1p0Xx/90K93s8duiEFjjQ7vSODg2N/+E/V4YyK1MJmN2kg3gIA=="],
 
     "@vitest/browser": ["@vitest/browser@5.1.1", "", { "dependencies": { "@blazediff/core": "1.10.0", "@vitest/mocker": "5.1.1", "@vitest/ui": "5.1.1", "@vitest/utils": "5.1.1", "magic-string": "^1.4.5", "pngjs": "^7.0.0", "sirv": "^3.0.2", "tinyrainbow": "^3.2.0", "ws": "^8.22.1" }, "peerDependencies": { "vitest": "5.1.1" } }, "sha512-xxWAtzfr7tuRXtKLdyCY1hWEP74oLeb7hrGMFcoFBOTsvJnl5bmeQ9W2Wzzh8IJN1gHYp1eIRaduP/WHn+jUcA=="],
 
@@ -1904,9 +1903,7 @@
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
-    "@adea-ai/app-framework-release-tools/effect": ["effect@4.1.6", "", {}, "sha512-P3CxMsdcSCle/7/FnPILd9GJkNqGtduKam2LX9Xsb8LoOjmeQ9Kmsuh16JwtIthaxLyiTCOzUUt+PZsXIohl+A=="],
-
-    "@adea-ai/ui/@lucide/solid": ["@lucide/solid@1.77.0", "", { "peerDependencies": { "solid-js": "^2.0.0-rc.0" } }, "sha512-d1wQC9wYkIBSJZ800pz/EztvhLpouZd978V33VDCxXkhd9cwexv8UsdGipaRoKPhH2i7156plPTcKA8CTYWUUw=="],
+    "@adea-ai/app-framework-release-tools/effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
 
     "@ampproject/remapping/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
