@@ -6,12 +6,15 @@
 // skips and says so.
 import { spawnSync } from 'node:child_process'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { connect, createServer } from 'node:net'
@@ -81,6 +84,19 @@ async function startInRoot(binary: string, root: string): Promise<TestSshd> {
   chmodSync(root, 0o755)
   const remoteHome = join(root, 'home')
   mkdirSync(join(remoteHome, 'run'), { recursive: true, mode: 0o700 })
+  // The remote starts without Core even when the test host has a system-wide
+  // installation. Keep real system tools available, but expose Core only
+  // after the test installs it in the private remote home.
+  const toolPath = join(root, 'system-bin')
+  mkdirSync(toolPath)
+  const names = new Set<string>()
+  for (const directory of ['/usr/bin', '/bin']) {
+    for (const name of readdirSync(directory)) {
+      if (name === 'herdr-core' || name === 'hc' || names.has(name)) continue
+      names.add(name)
+      symlinkSync(join(directory, name), join(toolPath, name))
+    }
+  }
   const hostKey = join(root, 'host')
   const identityFile = join(root, 'user')
   run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', hostKey])
@@ -103,9 +119,18 @@ async function startInRoot(binary: string, root: string): Promise<TestSshd> {
       'PermitRootLogin yes',
       'UsePAM no',
       'StrictModes no',
-      `ForceCommand env HOME=${remoteHome} XDG_STATE_HOME=${remoteHome}/state XDG_CONFIG_HOME=${remoteHome}/config XDG_RUNTIME_DIR=${remoteHome}/run /bin/sh -c "$SSH_ORIGINAL_COMMAND"`,
+      `ForceCommand env HOME=${remoteHome} XDG_STATE_HOME=${remoteHome}/state XDG_CONFIG_HOME=${remoteHome}/config XDG_RUNTIME_DIR=${remoteHome}/run PATH=${remoteHome}/.local/bin:${toolPath} /bin/sh -c "$SSH_ORIGINAL_COMMAND"`,
     ].join('\n') + '\n'
   )
+  // These cases intentionally submit bad keys and cancel authentication.
+  // Newer OpenSSH otherwise rate-limits later cases sharing 127.0.0.1. Older
+  // sshd versions lack this setting, so add it only when the binary accepts it.
+  if (
+    spawnSync(binary, ['-T', '-f', config, '-o', 'PerSourcePenalties=no'], {
+      stdio: 'ignore',
+    }).status === 0
+  )
+    appendFileSync(config, 'PerSourcePenalties no\n')
   const fingerprint = run(['ssh-keygen', '-lf', `${hostKey}.pub`]).split(/\s+/)[1]!
   const publicKey = readFileSync(`${hostKey}.pub`, 'utf8').trim().split(/\s+/)
   let running = false

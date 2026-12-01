@@ -285,12 +285,16 @@ sys.exit(17)
             os.close(foreign)
 
     def test_nonempty_and_unowned_mode_are_rejected(self):
+        # Repeated validation must observe entries added and removed after the
+        # root descriptor was opened, including on Btrfs.
+        self.lease.validate()
         path = Path(self.lease.root, "unknown")
         path.write_text("preserve")
         with self.assertRaisesRegex(ValueError, "unexpected entries"):
             self.lease.validate()
         self.assertEqual(path.read_text(), "preserve")
         path.unlink()
+        self.lease.validate()
         # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.lease.root, 0o755)
         with self.assertRaisesRegex(ValueError, "not private and owned"):

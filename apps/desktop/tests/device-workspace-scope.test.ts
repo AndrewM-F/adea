@@ -8,7 +8,7 @@
 // never read, rewritten, or deleted after the switch.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createDesktopDevScopeSelector } from '../../web/src/lib/desktop-dev-scope'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -523,9 +523,49 @@ describe('device workspace scope through the shell entry', () => {
       const window: Record<string, unknown> = {
         __ADEA_LAUNCH_BOOTSTRAP__: gateway.bootstrapToken(),
       }
-      new Function('window', 'EventSource', gateway.bridgeScript())(
+      let releaseSwitch!: () => void
+      let switchReplyReady!: () => void
+      const switchReplyHeld = new Promise<void>((resolve) => {
+        switchReplyReady = resolve
+      })
+      const switchReplyRelease = new Promise<void>((resolve) => {
+        releaseSwitch = resolve
+      })
+      let released = false
+      let resourceSentBeforeRelease = false
+      // Keep cryptography real, but synchronous within the promise queue, so a
+      // request that does not wait for the handoff is observable without sleeps.
+      const bridgeCrypto = {
+        randomUUID: () => randomUUID(),
+        getRandomValues: <T extends ArrayBufferView>(value: T) => crypto.getRandomValues(value),
+        subtle: {
+          importKey: async (_format: string, key: Uint8Array) => key,
+          digest: async (_algorithm: string, data: Uint8Array) =>
+            createHash('sha256').update(data).digest(),
+          sign: async (_algorithm: string, key: Uint8Array, data: Uint8Array) =>
+            createHmac('sha256', key).update(data).digest(),
+        },
+      }
+      const request: typeof fetch = async (input, init) => {
+        const payload = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+        if (payload?.args?.command?.operation === 'dev.resources.snapshot' && !released)
+          resourceSentBeforeRelease = true
+        const response = await fetch(input, init)
+        if (
+          payload?.cmd === 'desktop_identity_select_workspace' &&
+          payload.args?.workspaceId === WORKSPACE_A &&
+          !released
+        ) {
+          switchReplyReady()
+          await switchReplyRelease
+        }
+        return response
+      }
+      new Function('window', 'EventSource', 'fetch', 'crypto', gateway.bridgeScript())(
         window,
-        function EventSource() {}
+        function EventSource() {},
+        request,
+        bridgeCrypto
       )
       const bridge = window.__adeaDesktop as {
         invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
@@ -560,10 +600,26 @@ describe('device workspace scope through the shell entry', () => {
 
       // A verified selection: the reply is the new scope, and the bridge
       // swallowed the re-handshake bootstrap (it never reaches the caller).
-      const selected = (await bridge.invoke('desktop_identity_select_workspace', {
+      const switching = bridge.invoke('desktop_identity_select_workspace', {
         workspaceId: WORKSPACE_A,
         credential: guest(),
-      })) as { scope: Scope; kind: string }
+      })
+      await switchReplyHeld
+      const oldResource = bridge.devExecute(commandFor('dev.resources.snapshot', guestScope))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const sentEarly = resourceSentBeforeRelease
+      released = true
+      releaseSwitch()
+      const selected = (await switching) as { scope: Scope; kind: string }
+      const oldResourceResult = await oldResource
+      expect(sentEarly).toBe(false)
+      expect(oldResourceResult).toMatchObject({
+        ok: false,
+        error: { code: 'channel_unauthorized' },
+      })
+      expect(
+        await bridge.devExecute(commandFor('dev.resources.snapshot', selected.scope))
+      ).toMatchObject({ ok: true })
       expect(selected.kind).toBe('device')
       expect(selected).not.toHaveProperty('rehandshake')
       expect(selected.scope).toEqual({ ...guestScope, workspaceId: WORKSPACE_A })
