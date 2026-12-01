@@ -435,6 +435,13 @@ test.describe('account directory routes behind real sign-in', () => {
       url: /\/api\/v1\/account\//,
     })
     consoleGuard.expect({
+      // The same revoked session fences the workspace routes the open app keeps reading: the
+      // workspace sync reads the machine relay keyring on reconnect and is answered 401.
+      why: 'the revoked session also fences the workspace relay keyring read on reconnect',
+      status: 401,
+      url: /\/api\/v1\/workspaces\/[^/]+\/relay\/keyring$/,
+    })
+    consoleGuard.expect({
       why: 'the test takes the browser offline before revoking the session',
       offline: true,
     })
