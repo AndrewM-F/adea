@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import config, { previewEnv, productionEnv } from '../cloudflare.config'
@@ -32,6 +33,168 @@ const selection = {
   ADEA_PREVIEW_AUTH_BASE_URL_SECRET: 'ADEA_PREVIEW_AUTH_BASE_URL',
   ADEA_PREVIEW_AUTH_COOKIE_SECRET_NAME: 'ADEA_PREVIEW_AUTH_COOKIE_SECRET',
   ADEA_PREVIEW_AUTH_TRUSTED_ORIGINS_SECRET: 'ADEA_PREVIEW_AUTH_TRUSTED_ORIGINS',
+}
+
+// Run the installed cf binary against a synthetic API. The preload refuses every connection except
+// this server, and the upload endpoint returns a sentinel error without accepting any content.
+async function probeCfComparison(
+  mode: 'unchanged' | 'removed-binding' | 'changed-zone',
+  mutateComparator = false
+) {
+  const scratch = await mkdtemp(join(tmpdir(), 'adea-cf-comparison-'))
+  const calls: string[] = []
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      calls.push(`${request.method} ${url.pathname}`)
+      let result: unknown
+      if (url.pathname.endsWith('/workers/services/example-worker')) {
+        result = {
+          id: 'test-service',
+          default_environment: {
+            environment: 'production',
+            script: { tag: 'test', last_deployed_from: 'dash' },
+          },
+        }
+      } else if (url.pathname.endsWith('/environments/production/bindings')) {
+        result = [
+          { type: 'send_email', name: 'MAIL', allowed_sender_addresses: ['sender@example.test'] },
+        ]
+      } else if (url.pathname.endsWith('/workers/domains/records')) {
+        result = [
+          {
+            hostname: 'app.example.test',
+            zone_name: mode === 'changed-zone' ? 'other.test' : 'example.test',
+            enabled: true,
+            previews_enabled: false,
+          },
+        ]
+      } else if (url.pathname.endsWith('/environments/production/subdomain')) {
+        result = { enabled: false, previews_enabled: false }
+      } else if (url.pathname.endsWith('/environments/production')) {
+        result = { script: { compatibility_date: '2025-01-01', compatibility_flags: [] } }
+      } else if (url.pathname.endsWith('/schedules')) {
+        result = { schedules: [] }
+      } else if (url.pathname.endsWith('/deployments')) {
+        result = { deployments: [] }
+      } else if (url.pathname.endsWith('/settings')) {
+        result = {}
+      } else if (request.method === 'POST' && url.pathname.endsWith('/versions')) {
+        return Response.json(
+          {
+            success: false,
+            errors: [{ code: 9999, message: 'FAKE_UPLOAD_REACHED' }],
+            messages: [],
+            result: null,
+          },
+          { status: 400 }
+        )
+      } else {
+        return new Response(`unexpected request: ${request.method} ${url.pathname}`, {
+          status: 500,
+        })
+      }
+      return Response.json({
+        success: true,
+        errors: [],
+        messages: [],
+        result,
+        result_info: { page: 1, per_page: 100, total_pages: 1, count: 0, total_count: 0 },
+      })
+    },
+  })
+  try {
+    const output = join(scratch, '.cloudflare/output/v1/workers/default')
+    await mkdir(join(output, 'bundle'), { recursive: true })
+    await writeFile(
+      join(scratch, '.cloudflare/output/v1/config.json'),
+      JSON.stringify({ buildContext: { isPreview: false } })
+    )
+    await writeFile(
+      join(output, 'worker.config.json'),
+      JSON.stringify({
+        name: 'example-worker',
+        compatibilityDate: '2025-01-01',
+        manifest: {
+          type: 'complete',
+          mainModule: 'index.js',
+          modules: { 'index.js': { type: 'esm' } },
+        },
+        domains: ['app.example.test'],
+        ...(mode === 'removed-binding'
+          ? {}
+          : {
+              env: {
+                MAIL: { type: 'send-email', allowedSenderAddresses: ['sender@example.test'] },
+              },
+            }),
+      })
+    )
+    await writeFile(
+      join(output, 'bundle/index.js'),
+      'export default { fetch() { return new Response("ok") } }'
+    )
+    const fence = join(scratch, 'network-fence.cjs')
+    await writeFile(
+      fence,
+      `const net = require('node:net'); const connect = net.Socket.prototype.connect; net.Socket.prototype.connect = function (...args) { const first = Array.isArray(args[0]) ? args[0][0] : args[0]; const options = typeof first === 'object' ? first : { port: first, host: args[1] }; if (options.host !== '127.0.0.1' || Number(options.port) !== ${server.port}) throw new Error('blocked non-fixture network connection'); return connect.apply(this, args) }`
+    )
+    // Mutation control: patch only the loaded copy of cf's comparator, never the installed package.
+    // The exact replacement count is checked by the test so a changed bundle cannot silently pass.
+    const mutation = join(scratch, 'mutation.mjs')
+    await writeFile(
+      mutation,
+      `import { registerHooks } from 'node:module'; registerHooks({ load(url, context, next) { const result = next(url, context); if (url.includes('/cf/dist/') && result.source) { const source = result.source.toString(); const pattern = /nonDestructive:[A-Za-z_$][\\w$]*\\([A-Za-z_$][\\w$]*\\)/g; const matches = source.match(pattern) ?? []; if (matches.length === 1) { result.source = source.replace(pattern, 'nonDestructive:true'); process.stderr.write('CF_COMPARATOR_MUTATION_APPLIED\\n') } } return result } })`
+    )
+    const cf = dirname(dirname(Bun.fileURLToPath(import.meta.resolve('cf'))))
+    const proc = Bun.spawn(
+      [
+        'node',
+        ...(mutateComparator ? ['--import', mutation] : []),
+        '-r',
+        fence,
+        join(cf, 'bin/cf'),
+        'deploy',
+        '--prebuilt',
+      ],
+      {
+        cwd: scratch,
+        env: {
+          PATH: process.env.PATH,
+          SYSTEMROOT: process.env.SYSTEMROOT,
+          HOME: scratch,
+          USERPROFILE: scratch,
+          TMPDIR: scratch,
+          TEMP: scratch,
+          TMP: scratch,
+          CI: 'true',
+          NO_COLOR: '1',
+          CLOUDFLARE_ACCOUNT_ID: 'test-account',
+          CLOUDFLARE_API_TOKEN: ['synthetic', 'token'].join('-'),
+          CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${server.port}/client/v4`,
+          CLOUDFLARE_SEND_METRICS: 'false',
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      }
+    )
+    const timeout = setTimeout(() => proc.kill(), 15_000)
+    try {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ])
+      return { calls, output: stdout + stderr, code }
+    } finally {
+      clearTimeout(timeout)
+    }
+  } finally {
+    server.stop(true)
+    await rm(scratch, { recursive: true, force: true })
+  }
 }
 
 // A Preview Worker runs unreviewed pull-request code. These pin that a Preview
@@ -218,7 +381,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.preview_urls).toBe(true)
   })
 
-  test('the pinned cf normalizes live Custom Domain route metadata before its strict comparison', async () => {
+  test('the pinned cf normalizes metadata but refuses destructive changes before upload', async () => {
     // The live route is read back as { pattern, zone_name, custom_domain, enabled, previews_enabled },
     // but `domains` can only declare { pattern, custom_domain }. cf 1.0.0-beta.14 and later default
     // the local `enabled`/`previews_enabled` and drop a remote `zone_name` the pattern already implies;
@@ -235,24 +398,35 @@ describe('cloudflare.config.ts preview isolation', () => {
       version: string
     }
     expect(Bun.semver.order(version, '1.0.0-beta.20')).toBeGreaterThanOrEqual(0)
-    // The comparator's chunk name changes between releases (containers-*.mjs through beta.26,
-    // static-assets-*.mjs in beta.29), so search every emitted chunk for it.
-    const dist = join(root, 'dist')
-    const bundles = await Promise.all(
-      (await readdir(dist))
-        .filter((name) => name.endsWith('.mjs'))
-        .map((name) => readFile(join(dist, name), 'utf8'))
+    // Use the actual bundled comparator, not its minified symbol names. The mock returns the same
+    // route defaults and omitted optional email fields the live API returns. A fake upload is
+    // stopped by the fixture; a real removal or mismatched zone must be rejected before that point.
+    const unchanged = await probeCfComparison('unchanged')
+    expect(unchanged.calls.some((call) => call.endsWith('/environments/production/bindings'))).toBe(
+      true
     )
-    const diff = bundles.find((text) => text.includes('`getRemoteConfigDiff`'))
-    expect(diff).toBeDefined()
-    expect(diff).toContain('`normalizeCustomDomainRoute`')
-    expect(diff).toContain('`normalizeRemoteCustomDomainRoute`')
-    // The comparator drops undefined properties from both sides before diffing, so an absent key
-    // and an undefined key are equal. Removed keys with a value stay destructive: the strict check
-    // still aborts on a real difference.
-    expect(diff).toContain('`omitUndefinedProperties`')
-    expect(diff).toContain('`isNonDestructive`')
-  })
+    expect(unchanged.calls.some((call) => call.endsWith('/workers/domains/records'))).toBe(true)
+    expect(
+      unchanged.calls.some((call) => call.startsWith('POST ') && call.endsWith('/versions'))
+    ).toBe(true)
+    expect(unchanged.output).toContain('FAKE_UPLOAD_REACHED')
+    for (const mode of ['removed-binding', 'changed-zone'] as const) {
+      const changed = await probeCfComparison(mode)
+      expect(changed.code).not.toBe(0)
+      expect(changed.output).toContain('Aborting the upload operation because of conflicts')
+      expect(
+        changed.calls.some((call) => call.startsWith('POST ') && call.endsWith('/versions'))
+      ).toBe(false)
+    }
+    // A deliberately broken comparator must make the same removal reach the fake upload. This
+    // proves the negative-control fixture exercises the comparator instead of another early exit.
+    const mutated = await probeCfComparison('removed-binding', true)
+    expect(mutated.output.match(/CF_COMPARATOR_MUTATION_APPLIED/g)).toHaveLength(1)
+    expect(mutated.output).toContain('FAKE_UPLOAD_REACHED')
+    expect(
+      mutated.calls.some((call) => call.startsWith('POST ') && call.endsWith('/versions'))
+    ).toBe(true)
+  }, 30_000)
 
   test('the pinned cf runs on the Node range the production deploy selects', async () => {
     // The shared deploy workflow has no Node input; it runs the runner image's own Node. The product
