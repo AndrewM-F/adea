@@ -205,16 +205,14 @@ describe('CircleCI publish decision covers every published package', () => {
   })
 
   test('tag retry, shared-package fallback and final guard use the per-package check', () => {
-    const config = read('.circleci/config.yml')
-    const pendingProbe = 'node "$pending/publish-pending.mjs" "$v"'
+    const config = read('.gitlab-ci.yml')
+    const pendingProbe = 'node "$TMP/publish-pending.mjs" "$v"'
     expect(config).toContain(
       'git rev-parse -q --verify "refs/tags/v$v" >/dev/null && ' + pendingProbe + '; then'
     )
     expect(config).toContain('elif ' + pendingProbe + '; then')
     expect(config).toContain('if ! ' + pendingProbe + '; then')
     expect(config).not.toMatch(/npm view "@adea-ai\/audio/)
-    expect(config).toContain(
-      'cp scripts/publish-pending.mjs scripts/publish-version.mjs "$pending/"'
-    )
+    expect(config).toContain('cp scripts/publish-pending.mjs scripts/publish-version.mjs "$TMP/"')
   })
 })

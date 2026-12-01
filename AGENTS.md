@@ -103,9 +103,10 @@ Run from the repository root unless a package directory is specified.
   when the work is done quit it and delete the copy, its `build*/` bundle and
   its data folder. A plain `electrobun dev` build (`Adea-dev.app`) uses the
   installed app's identifier, so do not leave one running or lying around.
-- CI runs as GitLab merge request pipelines in `.gitlab-ci.yml` and
-  `.gitlab/*.yml`; tests run on the merge train. CircleCI runs releases from
-  `main` (`.circleci/config.yml`).
+- CI runs on the self-hosted GitLab runners, in `.gitlab-ci.yml`. Merge request
+  pipelines run the static checks, the build and the security scans; tests run
+  on the merge train; the release and publish jobs run from `main`, and the
+  release tag runs the desktop lane. There is no CircleCI configuration.
 
 ## Module specs: read the spec before touching the subsystem
 
