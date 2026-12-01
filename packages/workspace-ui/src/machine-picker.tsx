@@ -8,7 +8,13 @@ import {
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
 import { Show } from 'solid-js'
-import { lastSeenCopy, machineChoiceCopy } from './machine-selection'
+import {
+  chooseMachine,
+  lastSeenCopy,
+  LOCAL_MACHINE_ID,
+  machineChoiceCopy,
+  machineSelection,
+} from './machine-selection'
 
 type MachineOption = Readonly<{
   value: string
@@ -85,6 +91,49 @@ export function MachinePicker(props: {
         <MachineStatusNotice choice={props.choice} />
       </Show>
     </div>
+  )
+}
+
+/** The current workspace's machine, available beside the Agent conversation. */
+export function WorkspaceMachinePicker(props: { workspaceId: string }) {
+  const selection = () => machineSelection(props.workspaceId)
+  return (
+    <section aria-label="Machine that runs Octy" class="flex flex-col gap-1">
+      <Show
+        when={selection()}
+        fallback={
+          <EmptyDescription role="status">
+            Machine selection is unavailable. Check this workspace’s machine connection.
+          </EmptyDescription>
+        }
+      >
+        {(current) => (
+          <Show
+            when={current().machines.length > 0}
+            fallback={
+              <EmptyDescription role="status">
+                No machines are available for this workspace.
+              </EmptyDescription>
+            }
+          >
+            <span class="text-muted-foreground text-xs">Machine that runs Octy</span>
+            <MachinePicker
+              machines={current().machines}
+              choice={current().choice}
+              onChoose={(deviceId) => chooseMachine(props.workspaceId, deviceId)}
+            />
+            <Show
+              when={
+                current().machines.length === 1 &&
+                current().machines[0]?.deviceId === LOCAL_MACHINE_ID
+              }
+            >
+              <EmptyDescription>This workspace runs on this computer.</EmptyDescription>
+            </Show>
+          </Show>
+        )}
+      </Show>
+    </section>
   )
 }
 

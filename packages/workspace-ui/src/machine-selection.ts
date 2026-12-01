@@ -26,6 +26,13 @@ export type MachineSelection = Readonly<{
 const [chosen, setChosen] = createSignal<Readonly<Record<string, string | null>>>({})
 const [libraries, setLibraries] = createSignal<Readonly<Record<string, SyncedLibrary>>>({})
 const [selections, setSelections] = createSignal<Readonly<Record<string, MachineSelection>>>({})
+const choiceListeners = new Set<(workspaceId: string) => void>()
+
+/** Invalidate routing synchronously before a changed choice becomes observable. */
+export function subscribeMachineChoice(listener: (workspaceId: string) => void): () => void {
+  choiceListeners.add(listener)
+  return () => choiceListeners.delete(listener)
+}
 
 function stored(workspaceId: string): string | null {
   try {
@@ -43,6 +50,9 @@ export function chosenMachine(workspaceId: string): string | null {
 
 /** Records the person's choice; null goes back to the primary device. */
 export function chooseMachine(workspaceId: string, deviceId: string | null): void {
+  if (chosenMachine(workspaceId) !== deviceId) {
+    for (const listener of choiceListeners) listener(workspaceId)
+  }
   try {
     if (deviceId === null) globalThis.localStorage?.removeItem(`${STORAGE_PREFIX}${workspaceId}`)
     else globalThis.localStorage?.setItem(`${STORAGE_PREFIX}${workspaceId}`, deviceId)

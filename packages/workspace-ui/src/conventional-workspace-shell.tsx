@@ -706,6 +706,7 @@ export function ConventionalWorkspaceShell(props: {
                   }
                 >
                   <ConversationSurface
+                    showWorkspaceMachinePicker
                     agents={controller.agents}
                     artifacts={controller.artifacts}
                     channel={controller.selectedChannel}
