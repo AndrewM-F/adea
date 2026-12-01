@@ -69,14 +69,24 @@ test('a slow read holds the next ticks instead of stacking a second one under it
 
 test('a failing tick keeps the cadence', async () => {
   let calls = 0
+  const fifthTick = Promise.withResolvers<void>()
   const stop = visibleInterval(() => {
     calls++
+    if (calls === 5) fifthTick.resolve()
     if (calls % 2) throw new Error('read failed')
     return Promise.reject(new Error('read failed'))
   }, 5)
-  await wait(40)
-  expect(calls).toBeGreaterThanOrEqual(4)
-  stop()
+  const timeout = setTimeout(() => {
+    fifthTick.reject(new Error(`Expected 5 ticks after alternating failures; saw ${calls}`))
+  }, 2_000)
+  try {
+    // Observe continued polling after two synchronous throws and two asynchronous rejections.
+    await fifthTick.promise
+    expect(calls).toBe(5)
+  } finally {
+    clearTimeout(timeout)
+    stop()
+  }
 })
 
 test('works without a document (server render, Bun tests)', async () => {
