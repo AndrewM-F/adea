@@ -21,6 +21,7 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
   deny(requestId: string): Promise<void>
 }> {
   const [approvals, setApprovals] = createSignal<readonly RelayApprovalRequest[]>([])
+  const answering = new Set<string>()
   async function refresh() {
     if (!service) return
     try {
@@ -30,13 +31,14 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
     }
   }
   async function answer(requestId: string, approve: boolean) {
-    if (!service) return
-    // The request leaves the list at once, so a second press cannot answer it twice.
-    setApprovals((current) => current.filter((request) => request.requestId !== requestId))
+    if (!service || answering.has(requestId)) return
+    answering.add(requestId)
     try {
       await service.answer(requestId, approve)
-    } finally {
+      setApprovals((current) => current.filter((request) => request.requestId !== requestId))
       await refresh()
+    } finally {
+      answering.delete(requestId)
     }
   }
   onSettled(() => {

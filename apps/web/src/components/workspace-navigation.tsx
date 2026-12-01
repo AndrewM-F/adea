@@ -99,7 +99,11 @@ import {
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
-import { relayApprovalRequest } from '@adea-ai/workspace-ui/approval-requests'
+import {
+  ApprovalRequests,
+  MachineApprovalPrompt,
+  relayApprovalRequest,
+} from '@adea-ai/workspace-ui/approval-requests'
 import { useCortanaMemoryProposals } from '@adea-ai/workspace-ui/cortana-add-on'
 import { useRelayApprovals, useSpendAlert } from '@adea-ai/workspace-ui/relay-approvals'
 import { relaySessionAccess, useRelayAccess } from '@adea-ai/workspace-ui/relay-access'
@@ -1156,6 +1160,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // closed Threads counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
+  const machineRequests = createMemo(() =>
+    approvalRequests().filter((request) => request.kind === 'machine')
+  )
+  const threadRequests = createMemo(() =>
+    approvalRequests().filter((request) => request.kind !== 'machine')
+  )
   const spendAlert = useSpendAlert(props.services.spendAlert)
   const memoryProposals = useCortanaMemoryProposals(() => props.services.cortanaMemoryProposals)
   // A browser reads the workspace's history only once the main machine approves it; while Threads
@@ -1187,8 +1197,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       ) === true
     )
   }
-  const waitingApprovals = () =>
-    view() !== 'dev' && !threadsOpen() ? approvalRequests().length : 0
+  const waitingApprovals = () => (view() !== 'dev' && !threadsOpen() ? threadRequests().length : 0)
   const rightSidebarLabel = () =>
     view() === 'dev'
       ? rightSidebarOpen()
@@ -1898,7 +1907,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   )
   const openHomeTarget = (target: HomeOpen | undefined) => {
     if (!target) return
-    if (target.kind === 'session') openDevSession(target)
+    if (target.kind === 'machines') openSettings('workspace-machines')
+    else if (target.kind === 'session') openDevSession(target)
     else if (target.kind === 'pull-request') {
       // Source control opens the pull request; off the rail, its forge page opens instead.
       if (resolveWorkspaceApp(railPreferences(), 'source-control')?.id === 'source-control') {
@@ -2200,6 +2210,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       <Show when={settingsWorkspace()}>
         {(workspace) => (
           <Loading fallback={<LoadingIndicator label="Loading settings" />}>
+            <Show when={section === 'workspace-machines' && machineRequests().length > 0}>
+              <ApprovalRequests
+                requests={machineRequests()}
+                onApprove={relayApprovals.approve}
+                onDeny={relayApprovals.deny}
+              />
+            </Show>
             <WorkspaceSettingsSection
               section={section}
               accountAuthenticated={props.account.authenticated}
@@ -2909,7 +2926,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   approvals={
                     props.services.relayApprovals
                       ? {
-                          requests: approvalRequests(),
+                          requests: threadRequests(),
                           onApprove: relayApprovals.approve,
                           onDeny: relayApprovals.deny,
                         }
@@ -2954,6 +2971,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               />
             )}
           </Show>
+          <MachineApprovalPrompt
+            requests={machineRequests()}
+            onApprove={relayApprovals.approve}
+            onDeny={relayApprovals.deny}
+          />
           <Show when={settingsOpen()}>
             <SettingsNavigationSearch
               onPick={(entry) =>
