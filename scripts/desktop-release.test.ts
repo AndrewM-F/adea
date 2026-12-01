@@ -50,6 +50,8 @@ type GitLabJob = {
   artifacts?: { when?: string; paths?: string[] }
   resource_group?: string
   tags?: string[]
+  variables?: Record<string, string>
+  script?: string[]
 }
 
 /** GitLab's `extends` merge: parents in order, later ones and the job's own keys win. */
@@ -118,6 +120,7 @@ describe('CircleCI desktop release', () => {
     })
     const laneJobs = [
       'desktop-daily-macos',
+      'desktop-daily-windows',
       'desktop-daily-linux',
       'desktop-daily-linux-formats',
       'desktop-daily-linux-catch-up',
@@ -132,7 +135,10 @@ describe('CircleCI desktop release', () => {
     expect(lanes).toEqual(['adea-desktop-release'])
     // Every job except the macOS one runs on the native x86-64 runner: Electrobun's linux-x64
     // Hutch cannot run under emulation.
-    for (const job of laneJobs.filter((candidate) => candidate !== 'desktop-daily-macos')) {
+    const nativeHosts = laneJobs.filter(
+      (candidate) => !['desktop-daily-macos', 'desktop-daily-windows'].includes(candidate)
+    )
+    for (const job of nativeHosts) {
       expect(gitlab[job]!.tags, job).toContain('linux-x64')
       expect(gitlab[job]!.tags, job).toContain('size-medium-plus')
     }
@@ -142,6 +148,7 @@ describe('CircleCI desktop release', () => {
     expect(needs('desktop-daily-advance')).toEqual(
       expect.arrayContaining([
         'desktop-daily-macos',
+        'desktop-daily-windows',
         'desktop-daily-linux',
         'desktop-daily-linux-formats',
         'desktop-qualify-linux',
@@ -166,6 +173,19 @@ describe('CircleCI desktop release', () => {
         job
       ).toContain('never')
     }
+  })
+
+  test('the Windows daily runs on the declared CI build host through Git Bash', () => {
+    const raw = Bun.YAML.parse(read('.gitlab-ci.yml')) as Record<string, GitLabJob>
+    const job = resolveExtends(raw, 'desktop-daily-windows')
+    // The patched-installer build refuses an unnamed host; the job names the one it runs on.
+    expect(job.variables?.ADEA_CI_BUILD_HOST).toBe('adea-windows-11')
+    // The runner's shell executor is PowerShell, so the release runs through Git Bash.
+    const script = (job.script ?? []).join('\n')
+    expect(script).toContain('Git\\bin\\bash.exe')
+    expect(script).toContain('bash scripts/desktop-release.sh daily')
+    expect(script).toContain('aws')
+    expect(job.tags).toContain('adea-windows')
   })
 
   test('the macOS daily runs on the shared Mac runner and names a missing tool', () => {

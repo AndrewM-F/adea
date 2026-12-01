@@ -1,7 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: 830490f9a5ca1d41f555828d9737548f8e2288eb
+    ref: 3b3971103e9d92ca3437ba695f94d0999b0047eb
     file:
       - templates/base.yml
       - templates/security.yml
@@ -1134,6 +1134,47 @@ desktop-daily-macos:
       export CI_COMMIT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
       bash scripts/desktop-release.sh daily
 
+# The Windows x64 daily on the CI-only Windows build host. The runner is a PowerShell shell
+# executor, so the job hands the release to Git Bash, which is what scripts/desktop-release.sh
+# expects (its platform detection reads MINGW64_NT). The build is unsigned — there is no
+# Authenticode certificate yet — and has no Windows install proof, so the Daily gate lists the
+# Windows installer as pending, never requires it, and reports Windows as raw and untrusted.
+# ADEA_CI_BUILD_HOST declares the host to the patched-installer build
+# (scripts/build-windows-electrobun-extractor.mjs), which refuses an unnamed machine.
+desktop-daily-windows:
+  extends: [.desktop-release-lane]
+  stage: static
+  tags: [adea-windows, exec-shell]
+  timeout: 180m
+  variables:
+    ADEA_CI_BUILD_HOST: adea-windows-11
+  needs:
+    - job: desktop-daily-linux
+      artifacts: false
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      $bash = 'C:\Program Files\Git\bin\bash.exe'
+      if (-not (Test-Path $bash)) { throw "Git Bash is not on this runner: $bash" }
+      $script = @'
+      set -euo pipefail
+      export PATH="/c/Program Files/Amazon/AWSCLIV2:/c/Tools/mise/data/shims:$PATH"
+      git config --global --add safe.directory "$CI_PROJECT_DIR" || true
+      for tool in bun node git aws; do command -v "$tool" >/dev/null || { echo "the Windows runner is missing: $tool"; exit 1; }; done
+      bun --version; node --version; aws --version
+      test "$(uname -s)" != "" || exit 1
+      bash scripts/desktop-release.sh daily
+      '@
+      & $bash --noprofile --norc -eo pipefail -c $script
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # Moves the Daily channel pointers to this tag only when the Daily gate passes on the tag's
 # published release.json and this lane's evidence; a refused gate leaves the previous complete
 # Daily. Linux x64, because the package-manager channels publish from here.
@@ -1155,6 +1196,9 @@ desktop-daily-advance:
       artifacts: true
       optional: true
     - job: desktop-qualify-linux
+      artifacts: true
+      optional: true
+    - job: desktop-daily-windows
       artifacts: true
       optional: true
   rules:
@@ -1238,3 +1282,27 @@ macos-runner-probe:
     - 'for t in mise bun node cmake zstd aws git xcrun xcodebuild; do printf "%-10s " "$t"; command -v "$t" || echo missing; done'
     - 'xcrun --find codesign 2>/dev/null || true; xcodebuild -version 2>/dev/null | head -2 || true'
     - 'for t in cmake zstd aws; do printf "%-10s " "$t"; command -v "$t" && "$t" --version 2>&1 | head -1; done'
+
+# Health probe for the Windows build host (not part of any release: it runs only when a pipeline
+# passes WINDOWS_RUNNER_PROBE=1, which no schedule or project variable sets). It reports whether the
+# runner has the toolchain the Windows daily needs, before a release tag discovers it does not.
+windows-runner-probe:
+  stage: static
+  tags: [adea-windows, exec-shell]
+  timeout: 10m
+  allow_failure: true
+  needs: []
+  rules:
+    - if: $WINDOWS_RUNNER_PROBE == "1"
+      when: on_success
+    - when: never
+  script:
+    - |
+      $ErrorActionPreference = 'Continue'
+      "whoami: $(whoami)"
+      "host: $env:COMPUTERNAME"
+      foreach ($t in @('git','bash','bun','node','aws','tar','zig')) {
+        $c = Get-Command $t -ErrorAction SilentlyContinue
+        if ($c) { "$t`t$($c.Source)" } else { "$t`tMISSING" }
+      }
+      & 'C:\Program Files\Git\bin\bash.exe' --noprofile --norc -c 'uname -sm; bun --version; aws --version'
