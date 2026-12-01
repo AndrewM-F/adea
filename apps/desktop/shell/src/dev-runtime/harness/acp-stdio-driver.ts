@@ -284,10 +284,21 @@ export function createStdioAcpDriver(
           input.onExit?.(detail)
         },
       })
-      const fail = (message: string) => {
+      const fail = async (message: string) => {
         connection.closing = true
-        child.kill()
         ended(connection)
+        try {
+          child.kill()
+          await awaitHarnessExit(child.exited, 2_000)
+        } catch {
+          // A harness may ignore SIGTERM during startup. It has no owner after a failed start.
+          try {
+            child.kill('SIGKILL')
+          } catch {
+            // Already gone.
+          }
+          await awaitHarnessExit(child.exited)
+        }
         return { ok: false as const, code: 'spawn_failed' as const, message }
       }
       const timeout = new Promise<Json>((resolve) =>
