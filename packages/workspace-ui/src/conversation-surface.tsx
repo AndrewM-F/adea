@@ -69,7 +69,7 @@ import {
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { ThreadPanel } from './thread-panel'
-import { MachineStatusNotice } from './machine-picker'
+import { MachineStatusNotice, WorkspaceMachinePicker } from './machine-picker'
 import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
@@ -270,6 +270,8 @@ export function ConversationSurface(props: {
   onOpenSearch?: () => void
   /** Shown before the title, such as a back link on a page with no sidebar. */
   headerLeading?: JSX.Element
+  /** This host connects the workspace and exposes its machine selection. */
+  showWorkspaceMachinePicker?: boolean
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkThreadRead: (rootId: string, lastReadSequence: number) => Promise<void>
@@ -1028,7 +1030,16 @@ export function ConversationSurface(props: {
                 </Alert>
               </Show>
               <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
-                <MachineStatusNotice choice={machineSelection(props.workspaceId)?.choice ?? null} />
+                <Show
+                  when={props.showWorkspaceMachinePicker}
+                  fallback={
+                    <MachineStatusNotice
+                      choice={machineSelection(props.workspaceId)?.choice ?? null}
+                    />
+                  }
+                >
+                  <WorkspaceMachinePicker workspaceId={props.workspaceId} />
+                </Show>
                 <Show when={props.client} keyed>
                   {(client) => (
                     <Loading fallback={null}>

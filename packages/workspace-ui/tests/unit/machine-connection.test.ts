@@ -103,7 +103,51 @@ const client = {
   listWorkspaceMembers: async () => ({ members: [] }),
   hasLocalAgent: () => false,
   localAgentPort: () => undefined,
+  useMachineLeadTurns: () => undefined,
+  useMachineModelConnections: () => undefined,
 } as unknown as AgentHqApiClient
+
+test('switching machines immediately fences turns until the chosen machine connects', async () => {
+  let turns: string | null = null
+  let models: string | null = null
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => (finish = resolve))
+  const routingClient = {
+    ...client,
+    useMachineLeadTurns: (_id: string, value: string | null) => (turns = value),
+    useMachineModelConnections: (_id: string, value: string | null) => (models = value),
+  } as unknown as AgentHqApiClient
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client: routingClient,
+      workspaceId: () => 'ws-switch-fence',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          if (input.chosenDeviceId === laptopId) await pending
+          if (input.current?.()) {
+            turns = input.chosenDeviceId ?? deskId
+            models = turns
+          }
+          return connection(input.chosenDeviceId ?? deskId, 'Machine')
+        },
+      },
+    })
+  )
+  await settle()
+  expect(turns).toBe(deskId)
+  chooseMachine('ws-switch-fence', laptopId)
+  expect(turns).toBeNull()
+  expect(models).toBeNull()
+  await settle()
+  expect(turns).toBeNull()
+  finish()
+  await settle()
+  expect(turns).toBe(laptopId)
+  dispose()
+})
 
 test('connects the workspace machine on its own and publishes what it resolved', async () => {
   const connected: string[] = []

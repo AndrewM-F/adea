@@ -5,9 +5,16 @@ import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { MachinePicker, machineOptionLabel } = await import('../../src/machine-picker')
-const { chooseMachine, chosenMachine, lastSeenCopy, machineChoiceCopy, turnMachineName } =
-  await import('../../src/machine-selection')
+const { MachinePicker, WorkspaceMachinePicker, machineOptionLabel } =
+  await import('../../src/machine-picker')
+const {
+  chooseMachine,
+  chosenMachine,
+  lastSeenCopy,
+  machineChoiceCopy,
+  publishMachineSelection,
+  turnMachineName,
+} = await import('../../src/machine-selection')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -78,6 +85,71 @@ test('the picker preselects the choice and shows its offline state', async () =>
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(root.textContent).toContain('Laptop · offline, last seen 5 min ago')
   expect(root.textContent).toContain('Octy on Laptop is offline')
+})
+
+test('the conversation picker follows the workspace machine list without relying on Threads', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <WorkspaceMachinePicker workspaceId="conversation-ws" />, root)
+  expect(root.textContent).toContain('Machine selection is unavailable')
+
+  publishMachineSelection('conversation-ws', {
+    machines: [],
+    choice: { machine: null, reason: 'no_machine' },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.textContent).toContain('No machines are available')
+
+  publishMachineSelection('conversation-ws', {
+    machines: [desk, laptop, old],
+    choice: { machine: laptop, reason: 'chosen' },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.querySelector('[aria-label="Machine that runs Octy"]')).not.toBeNull()
+  expect(root.textContent).toContain('Laptop · offline')
+  expect(root.textContent).toContain('Nothing moves to another machine on its own')
+})
+
+test('choosing another machine from the conversation records that workspace choice', async () => {
+  publishMachineSelection('conversation-choice', {
+    machines: [desk, laptop, old],
+    choice: { machine: desk, reason: 'primary' },
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <WorkspaceMachinePicker workspaceId="conversation-choice" />, root)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const trigger = root.querySelector<HTMLElement>(
+    '[data-machine-picker] [aria-label="Machine that runs Octy"]'
+  )
+  expect(trigger).not.toBeNull()
+  trigger!.click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+    item.textContent?.includes('Laptop')
+  )
+  expect(option).toBeDefined()
+  option!.click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(chosenMachine('conversation-choice')).toBe(laptop.deviceId)
+})
+
+test('the conversation picker explains a local-only workspace', async () => {
+  const local: RelayMachine = {
+    ...desk,
+    runtimeNodeId: 'local',
+    deviceId: 'local',
+    name: 'This computer',
+  }
+  publishMachineSelection('local-conversation', {
+    machines: [local],
+    choice: { machine: local, reason: 'primary' },
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <WorkspaceMachinePicker workspaceId="local-conversation" />, root)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.textContent).toContain('This workspace runs on this computer.')
 })
 
 test('a choice is kept per workspace, and the primary is the default', () => {

@@ -2,7 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
 import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
 import {
@@ -12,6 +12,7 @@ import {
   type MachineSelection,
   publishMachineSelection,
   publishSyncedLibrary,
+  subscribeMachineChoice,
 } from './machine-selection'
 import { createMembershipHintFlight } from './membership-hint-flight'
 import type { SelfRelaySessionService } from './platform'
@@ -115,6 +116,16 @@ export function createMachineConnection(options: {
       (await import('./machine-relay')).approveOwnRelaySession
     )(input)
   const presenceMs = options.deps?.presenceMs ?? MACHINE_PRESENCE_MS
+  const fenceRouting = (workspaceId: string) => {
+    options.client.useMachineLeadTurns(workspaceId, null)
+    options.client.useMachineModelConnections(workspaceId, null)
+  }
+  onCleanup(
+    subscribeMachineChoice((workspaceId) => {
+      if (options.workspaceId() === workspaceId && !options.client.hasLocalAgent(workspaceId))
+        fenceRouting(workspaceId)
+    })
+  )
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
   // Only message pages hold sealed bodies that a newly arrived content key opens. The channel list,
@@ -175,8 +186,10 @@ export function createMachineConnection(options: {
               return
             const before = machineSelection(workspaceId)?.choice?.machine?.deviceId ?? null
             const after = read.choice?.machine?.deviceId ?? null
-            if (before !== after) setRoute((count) => count + 1)
-            else publishMachineSelection(workspaceId, read)
+            if (before !== after) {
+              fenceRouting(workspaceId)
+              setRoute((count) => count + 1)
+            } else publishMachineSelection(workspaceId, read)
           })
           .catch(() => undefined)
       }, presenceMs)
