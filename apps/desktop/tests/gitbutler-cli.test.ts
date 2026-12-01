@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -35,6 +37,7 @@ import {
   flatpakCandidates,
   GitButlerInstallError,
   installRecordPath,
+  upgradeLegacyFlatpakLauncher,
   type FetchLike,
   type RunProcess,
 } from '../shell/src/gitbutler/install'
@@ -572,11 +575,77 @@ esac
     })
 
     test('the launcher only runs the Flathub app’s but, and refuses an unsafe flatpak path', () => {
-      expect(flatpakButLauncher('/usr/bin/flatpak')).toContain(
-        `exec '/usr/bin/flatpak' run --command=but com.gitbutler.gitbutler "$@"`
-      )
+      expect(flatpakButLauncher('/usr/bin/flatpak')).toContain(`exec '/usr/bin/flatpak' run "$@"`)
       for (const bad of ['flatpak', "/tmp/it's/flatpak", '/usr/bin/flat\npak'])
         expect(() => flatpakButLauncher(bad)).toThrow(GitButlerInstallError)
+    })
+
+    test('grants only the temporary worktree and separate Git common directory', () => {
+      const dir = tempDir()
+      const git = join(dir, 'git')
+      const flatpak = join(dir, 'flatpak')
+      const launcher = join(dir, 'but')
+      writeFileSync(
+        git,
+        '#!/bin/sh\ncase "$*" in *show-toplevel*) printf "/tmp/repo with space\\n";; *git-common-dir*) printf "/tmp/main/.git\\n";; esac\n'
+      )
+      writeFileSync(flatpak, '#!/bin/sh\nprintf "<%s>\\n" "$@"\n')
+      writeFileSync(launcher, flatpakButLauncher(flatpak))
+      for (const file of [git, flatpak, launcher]) chmodSync(file, 0o755)
+      const result = spawnSync(launcher, ['status'], {
+        cwd: dir,
+        env: { ...process.env, PATH: dir },
+        encoding: 'utf8',
+      })
+      expect(result.status).toBe(0)
+      expect(result.stdout.trim().split('\n')).toEqual([
+        '<run>',
+        '<--filesystem=/tmp/main/.git>',
+        '<--filesystem=/tmp/repo with space>',
+        '<--command=but>',
+        '<com.gitbutler.gitbutler>',
+        '<status>',
+      ])
+    })
+
+    test('refuses ambiguous temporary paths without invoking Flatpak', () => {
+      const dir = tempDir()
+      const git = join(dir, 'git')
+      const flatpak = join(dir, 'flatpak')
+      const launcher = join(dir, 'but')
+      writeFileSync(git, '#!/bin/sh\nprintf "%s\\n" "$TEST_REPO"\n')
+      writeFileSync(flatpak, '#!/bin/sh\necho should-not-run\n')
+      writeFileSync(launcher, flatpakButLauncher(flatpak))
+      for (const file of [git, flatpak, launcher]) chmodSync(file, 0o755)
+      for (const repo of ['/tmp', '/tmp/repo:ro', '/tmp/repo\n', '/tmp/a\nb']) {
+        const result = spawnSync(launcher, ['status'], {
+          cwd: dir,
+          env: { ...process.env, PATH: dir, TEST_REPO: repo },
+          encoding: 'utf8',
+        })
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('move')
+        expect(result.stdout).not.toContain('should-not-run')
+      }
+    })
+
+    test('upgrades the exact old managed launcher but preserves customized files', () => {
+      const root = tempDir()
+      const path = flatpakButPath(root)
+      const bin = join(root, 'bin')
+      mkdirSync(bin)
+      const old = `#!/bin/sh\n# Written by ADEA: runs \`but\` from GitButler's Flathub app (com.gitbutler.gitbutler).\nexec '/usr/bin/flatpak' run --command=but com.gitbutler.gitbutler "$@"\n`
+      writeFileSync(
+        installRecordPath(root),
+        JSON.stringify({ path, source: 'flathub', appId: 'com.gitbutler.gitbutler' })
+      )
+      writeFileSync(path, old)
+      chmodSync(path, 0o755)
+      upgradeLegacyFlatpakLauncher(root)
+      expect(readFileSync(path, 'utf8')).toBe(flatpakButLauncher('/usr/bin/flatpak'))
+      writeFileSync(path, `${old}# customized\n`)
+      upgradeLegacyFlatpakLauncher(root)
+      expect(readFileSync(path, 'utf8')).toBe(`${old}# customized\n`)
     })
 
     test('flatpak is looked for on PATH, then /usr/bin and /usr/local/bin', () => {

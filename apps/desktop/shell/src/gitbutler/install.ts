@@ -9,7 +9,16 @@
 //   what it downloads) and puts a small `but` launcher for that app beside the install record.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 
 import compat from './compat.json'
@@ -55,7 +64,7 @@ export const FLATPAK_MISSING_MESSAGE =
 export const flatpakButPath = (root: string) => join(root, 'bin', 'but')
 
 /** The launcher: runs the `but` CLI GitButler's Flathub app ships, with the caller's arguments. */
-export function flatpakButLauncher(flatpak: string): string {
+function legacyFlatpakButLauncher(flatpak: string): string {
   if (!flatpak.startsWith('/') || /['\n\r\0]/.test(flatpak))
     throw new GitButlerInstallError('gitbutler_install_failed', `unusable flatpak path: ${flatpak}`)
   return [
@@ -64,6 +73,67 @@ export function flatpakButLauncher(flatpak: string): string {
     `exec '${flatpak}' run --command=but ${compat.flathub.appId} "$@"`,
     '',
   ].join('\n')
+}
+
+export function flatpakButLauncher(flatpak: string): string {
+  legacyFlatpakButLauncher(flatpak) // Validate before embedding in the script.
+  return [
+    '#!/bin/sh',
+    `# Written by ADEA: runs \`but\` from GitButler's Flathub app (${compat.flathub.appId}).`,
+    // Flatpak's host permission excludes /tmp. Only grant the selected repository and, for a
+    // linked worktree, its common Git directory; never expose all of the host's temporary files.
+    // Preserve trailing newlines in paths while removing Git's one output delimiter. Shell command
+    // substitution would otherwise silently strip them and could grant a different directory.
+    'repo=$(git rev-parse --show-toplevel 2>/dev/null && printf x) || repo=',
+    'repo=${repo%x}; repo=${repo%?}',
+    'common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null && printf x) || common=',
+    'common=${common%x}; common=${common%?}',
+    "newline='\n'",
+    'for path in "$repo" "$common"; do',
+    '  case "$path" in',
+    '    /tmp) echo "GitButler cannot grant access to all of /tmp; move this repository to its own directory." >&2; exit 1 ;;',
+    '    /tmp/*) case "$path" in *:*|*"$newline"*) echo "GitButler cannot safely grant this temporary path; move the repository to a path without colons or newlines." >&2; exit 1 ;; esac ;;',
+    '  esac',
+    'done',
+    'set -- --command=but ' + compat.flathub.appId + ' "$@"',
+    'case "$repo" in /tmp/*) set -- "--filesystem=$repo" "$@" ;; esac',
+    'case "$common" in /tmp/*) case "$common" in "$repo"/*) ;; *) set -- "--filesystem=$common" "$@" ;; esac ;; esac',
+    `exec '${flatpak}' run "$@"`,
+    '',
+  ].join('\n')
+}
+
+/** Upgrade only the exact launcher Adea previously wrote, preserving customized files. */
+export function upgradeLegacyFlatpakLauncher(root: string): void {
+  const path = flatpakButPath(root)
+  try {
+    const record = JSON.parse(readFileSync(installRecordPath(root), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    if (
+      record.path !== path ||
+      record.source !== 'flathub' ||
+      record.appId !== compat.flathub.appId
+    )
+      return
+    const stat = lstatSync(path)
+    if (!stat.isFile() || (stat.mode & 0o777) !== 0o755) return
+    const current = readFileSync(path, 'utf8')
+    const match = current.match(/\nexec '([^'\n]+)' run --command=but /)
+    if (!match || current !== legacyFlatpakButLauncher(match[1]!)) return
+    const next = `${path}.${process.pid}.upgrade`
+    writeFileSync(next, flatpakButLauncher(match[1]!), { mode: 0o755, flag: 'wx' })
+    try {
+      chmodSync(next, 0o755)
+      if (readFileSync(path, 'utf8') !== current) return
+      renameSync(next, path)
+    } finally {
+      rmSync(next, { force: true })
+    }
+  } catch {
+    // A missing, changed or unwritable launcher is left alone; detection still reports it normally.
+  }
 }
 
 /** The first `flatpak` on PATH, then the usual places. */
