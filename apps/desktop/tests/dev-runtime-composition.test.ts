@@ -168,6 +168,10 @@ async function boot(
   // lets the shell re-prove node eligibility.
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  // Prepared-worktree cases exercise Adea's worktree pool. Do not let a
+  // GitButler installed on the test host switch that pool off in auto mode.
+  if (options.preparedWorktrees)
+    writeFileSync(join(stateDir, 'preferences.json'), JSON.stringify({ worktrees: 'on' }))
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
   const identity = createDesktopIdentityAuthority({

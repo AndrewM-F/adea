@@ -445,13 +445,18 @@ esac
       chmodSync(binary, 0o755)
       return { binary, log }
     }
-    const locateIn = (root: string, home: string) => async () => {
-      const found = await detectGitButler({
+    const detectionOptions = (root: string, home: string) =>
+      ({
         platform: 'linux',
         env: { PATH: '' },
         home,
         installRecordPath: installRecordPath(root),
-      })
+        // This installer fixture owns only its launcher; a real /usr/bin/but
+        // on the test host must not replace the installation under test.
+        exists: (candidate: string) => candidate === flatpakButPath(root) && existsSync(candidate),
+      }) as const
+    const locateIn = (root: string, home: string) => async () => {
+      const found = await detectGitButler(detectionOptions(root, home))
       return found.state === 'installed' && found.supported ? found.path : undefined
     }
 
@@ -493,14 +498,16 @@ esac
       })
       expect(phases.at(-1)).toBe('done')
       // Detection now reports the launcher as Adea's own install.
-      expect(
-        await detectGitButler({
-          platform: 'linux',
-          env: { PATH: '' },
-          home,
-          installRecordPath: installRecordPath(root),
-        })
-      ).toMatchObject({ state: 'installed', path, version: '0.23.2', channel: 'adea' })
+      expect(await detectGitButler(detectionOptions(root, home))).toMatchObject({
+        state: 'installed',
+        path,
+        version: '0.23.2',
+        channel: 'adea',
+      })
+      rmSync(path)
+      expect(await detectGitButler(detectionOptions(root, home))).toEqual({ state: 'missing' })
+      writeFileSync(path, '#!/bin/sh\nexit 3\n', { mode: 0o755 })
+      expect(await detectGitButler(detectionOptions(root, home))).toEqual({ state: 'missing' })
     })
 
     test('no flatpak: a clear message, and nothing runs or downloads', async () => {

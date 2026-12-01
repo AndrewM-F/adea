@@ -115,6 +115,9 @@ class OwnedNativeLease:
         except BlockingIOError as error:
             raise ValueError("native lease is held by another owner") from error
         # The root never gains data: the WKWebView store is in memory only.
+        # Rewind the held descriptor so files created since it was opened or
+        # last scanned are visible on filesystems such as Btrfs.
+        os.lseek(self.root_fd, 0, os.SEEK_SET)
         if os.listdir(self.root_fd) != [".native-lease"]:
             raise ValueError("native lease root has unexpected entries")
 
