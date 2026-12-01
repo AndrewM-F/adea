@@ -5,8 +5,8 @@ Adea's only test gate: merge request and merge train pipelines run static checks
 security scans, and no test lane (`.gitlab-ci.yml`). Release Please maintains the lockstep source
 package versions and the canonical root CHANGELOG.md:
 
-- On each push to main, CircleCI's `release` job (`.circleci/config.yml`, script
-  `circleci/release-please-gitlab.mjs` from adea-ai/misc/ci-templates at `release_tooling_ref`)
+- On each push to main, the `release` job in `.gitlab-ci.yml` (script
+  `circleci/release-please-gitlab.mjs` from adea-ai/misc/ci-templates at the pinned include ref)
   keeps Adea's release merge request up to date as a draft, so the ready queue never merges it.
 - test-suite's scheduled fleet run qualifies the head of main. Its `fleet-release` job marks the
   draft release merge request ready and adds it to the merge train, only when Adea and its
@@ -21,14 +21,15 @@ lands, with no fleet check. Cortana is the only other repository gated like Adea
 
 ## Desktop release lane
 
-The desktop app releases from CircleCI on each release tag, with the app-framework's local
-release mode (`.circleci/config.yml` workflow `desktop-release`, `scripts/desktop-release.sh`).
-GitLab's runners only test merge requests. The jobs are thin wrappers around the script, which
-reads GitLab, CircleCI or GitHub Actions variable names, so the lane can move to another CI as is.
+The desktop app releases from the self-hosted GitLab runners on each release tag, with the
+app-framework's local release mode (`scripts/desktop-release.sh`). Linux runs in containers on the
+Docker runners; macOS and Windows run on their own machines. The jobs are thin wrappers around the
+script, so the lane logic is in one place.
 
-- Release Please (CircleCI) tags each release `v<version>` on main, and CircleCI's GitLab
-  "Tag Push" trigger starts the `desktop-release` workflow for the tag.
-  `desktop-daily-macos` (CircleCI macOS, Apple silicon) cuts the daily for the tag's commit,
+- The `release` job tags each release `v<version>` on main and starts that tag's pipeline. GitLab
+  creates a tag through the Releases API without a push event, so the release step starts the
+  pipeline itself; without that step the desktop lane would never run.
+  `desktop-daily-macos` (the shared Apple silicon Mac runner) cuts the daily for the tag's commit,
   builds the macOS ARM64 installer, update archive and CLI archive (ad-hoc signed; there is no
   Developer ID), signs the channel descriptors with the update key, uploads the staged tree to
   the release feed (Cloudflare R2, served at `https://adea.dev/releases/adea/`), verifies the
@@ -38,10 +39,8 @@ reads GitLab, CircleCI or GitHub Actions variable names, so the lane can move to
 - `desktop-daily-linux` adds the Linux x64 app and CLI to the same release, on a native x86-64
   VM. Electrobun's linux-x64 Hutch cannot run under Rosetta, which is why this left the Mac's
   emulated Docker runner. `desktop-qualify-linux` then runs the real installer from the feed on a
-  disposable VM (`release-step qualify`) and keeps the receipts as job artifacts. The framework
-  qualifies only on GitHub-hosted runners or GitLab tag pipelines, so the job passes CircleCI's
-  tag, commit and build number under GitLab's variable names (`GITLAB_CI`, `CI_COMMIT_TAG`,
-  `CI_COMMIT_SHA`, `CI_PIPELINE_ID`, `CI_JOB_ID`) on its fresh VM.
+  disposable container (`release-step qualify`) and keeps the receipts as job artifacts. The
+  framework qualifies only on hosted runners or GitLab tag pipelines, which a GitLab tag job is.
 - `desktop-daily-linux-catch-up` publishes the Linux app and CLI for the release before the tag
   when that release's own workflow ended without them (v0.137.0, v0.137.1 and v0.138.1 were
   cancelled mid-lane, adea#17). It builds that release's own commit with its own
@@ -55,14 +54,16 @@ reads GitLab, CircleCI or GitHub Actions variable names, so the lane can move to
   `STABLE_PROMOTION_HELD=true` in the `release-feed` context holds promotion. When nothing has
   soaked yet it promotes nothing and succeeds; after the soak, rerun `desktop-stable` in the
   newest tag's workflow (or wait for the next release tag) to promote.
-- The jobs form one job group, `desktop-release-lane`, serialized as a unit by the `serial-group`
-  on its workflow invocation, so one tag's lane finishes before the next tag's starts. Inside a
-  tag, the Linux daily runs after the macOS daily (whatever its outcome), since both rewrite the
-  release's shared files. Secrets live in CircleCI contexts:
-  `release-feed` (R2 token), `adea-desktop-release` (update key) and `release-please`
-  (`GITLAB_RELEASE_TOKEN`, for the release links). The script decodes the key into the signing
-  process's environment alone.
-- Windows x64 has no release runner yet, so a release records it as skipped.
+- Every job shares the `adea-desktop-release` resource group, so one lane job runs at a time
+  across all pipelines. Inside a tag, the Linux daily runs after the macOS daily (whatever its
+  outcome), since both rewrite the release's shared files. The held channel pointers and the gate's
+  evidence travel between jobs as artifacts under `desktop-lane/`. Secrets are protected project CI
+  variables: `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and
+  `DESKTOP_UPDATE_SIGNING_KEY_B64`; the release links use `CI_JOB_TOKEN`. The script decodes the
+  key into the signing process's environment alone.
+- `desktop-daily-windows` builds the Windows x64 daily on the CI-only Windows build host. It is
+  unsigned (no Authenticode certificate) and has no install proof, so the Daily gate reports it as
+  raw and does not require it.
   `release-local.sh desktop` (adea-ai/misc/local-release) runs the same steps from a machine by
   hand and stays the fallback (daily and stable only; it refuses an Adea dev release). Off GitHub Actions the script
   sets its own `RUNNER_TEMP`, which the Linux build's Hutch/Cottontail preflight requires.
