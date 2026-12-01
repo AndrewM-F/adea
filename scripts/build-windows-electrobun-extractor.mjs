@@ -207,11 +207,19 @@ export const CIRCLECI_CLOUD_WINDOWS_CLASSES = [
   'windows.2xlarge',
 ]
 
+// GitLab CI Windows build hosts. The self-hosted runner is a long-lived machine, so it is not
+// "disposable" in CircleCI's sense; it is a CI-only Windows build host that holds no developer
+// installation the patched installer must stay out of. A job names its host in
+// ADEA_CI_BUILD_HOST, the way a CircleCI job names its resource class, and an undeclared host is
+// still refused — a developer's own Windows machine never matches this list.
+export const GITLAB_CI_WINDOWS_BUILD_HOSTS = ['adea-windows-11']
+
 /**
- * The run-owned scratch root when this is a disposable CI host, else undefined.
+ * The run-owned scratch root when this is a CI build host, else undefined.
  * GitHub Actions: its run identity and RUNNER_TEMP. CircleCI: a cloud executor only, named by the
  * job's ADEA_CI_RESOURCE_CLASS (set in .circleci/config.yml beside resource_class), with its build
- * number and the job-owned RUNNER_TEMP that scripts/desktop-release.sh creates.
+ * number and the job-owned RUNNER_TEMP that scripts/desktop-release.sh creates. GitLab: a declared
+ * CI build host, its pipeline id, and the same job-owned RUNNER_TEMP.
  */
 export function disposableRunnerTemp(env) {
   const runnerTemp = env.RUNNER_TEMP
@@ -222,6 +230,15 @@ export function disposableRunnerTemp(env) {
     env.CIRCLECI === 'true' &&
     /^[1-9]\d{0,19}$/.test(env.CIRCLE_BUILD_NUM ?? '') &&
     CIRCLECI_CLOUD_WINDOWS_CLASSES.includes(env.ADEA_CI_RESOURCE_CLASS ?? '') &&
+    isAbsolute(runnerTemp) &&
+    existsSync(runnerTemp) &&
+    statSync(runnerTemp).isDirectory()
+  )
+    return runnerTemp
+  if (
+    env.GITLAB_CI === 'true' &&
+    /^[1-9]\d{0,19}$/.test(env.CI_PIPELINE_ID ?? '') &&
+    GITLAB_CI_WINDOWS_BUILD_HOSTS.includes(env.ADEA_CI_BUILD_HOST ?? '') &&
     isAbsolute(runnerTemp) &&
     existsSync(runnerTemp) &&
     statSync(runnerTemp).isDirectory()
@@ -248,7 +265,7 @@ export async function buildPatchedWindowsInstaller({
   const runnerTemp = disposableRunnerTemp(env)
   if (!runnerTemp) {
     throw new Error(
-      'The patched Electrobun installer build requires a disposable GitHub Actions runner or CircleCI cloud executor'
+      'The patched Electrobun installer build requires a GitHub Actions runner, a CircleCI cloud executor or a declared GitLab CI build host'
     )
   }
 

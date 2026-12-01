@@ -416,7 +416,7 @@ describe('Windows Electrobun extractor source build', () => {
     }
     await expect(
       buildPatchedWindowsInstaller({ platform: 'win32', arch: 'x64', env: incomplete })
-    ).rejects.toThrow('requires a disposable GitHub Actions runner')
+    ).rejects.toThrow('requires a GitHub Actions runner')
     expect(readdirSync(runnerTemp)).toEqual([])
   })
 
@@ -446,7 +446,8 @@ describe('Windows Electrobun extractor source build', () => {
 
     const refused: Record<string, string | undefined>[] = [
       {},
-      // The self-hosted windows11 runner is a long-lived machine, not a disposable one.
+      // An undeclared self-hosted CircleCI class still matches nothing: the host has to be named,
+      // either as a cloud executor here or as a GitLab CI build host below.
       { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
       { ...circle, ADEA_CI_RESOURCE_CLASS: undefined },
       { ...circle, ADEA_CI_RESOURCE_CLASS: 'medium' },
@@ -471,8 +472,40 @@ describe('Windows Electrobun extractor source build', () => {
         arch: 'x64',
         env: { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
       })
-    ).rejects.toThrow('or CircleCI cloud executor')
+    ).rejects.toThrow('declared GitLab CI build host')
     expect(readdirSync(runnerTemp)).toEqual([])
+  })
+
+  test('accepts a declared GitLab CI Windows build host with a job-owned temp dir only', () => {
+    const directory = makeTemporaryDirectory()
+    const runnerTemp = join(directory, 'runner-temp')
+    mkdirSync(runnerTemp)
+    const gitlab = {
+      GITLAB_CI: 'true',
+      CI_PIPELINE_ID: '3136152563',
+      ADEA_CI_BUILD_HOST: 'adea-windows-11',
+      RUNNER_TEMP: runnerTemp,
+    }
+    expect(disposableRunnerTemp(gitlab)).toBe(runnerTemp)
+    // The CircleCI and GitHub branches are unaffected by the GitLab one.
+    expect(disposableRunnerTemp({ ...gitlab, GITLAB_CI: undefined })).toBeUndefined()
+
+    const refused: Record<string, string | undefined>[] = [
+      // A host that is not declared, a developer machine included, still matches nothing.
+      { ...gitlab, ADEA_CI_BUILD_HOST: undefined },
+      { ...gitlab, ADEA_CI_BUILD_HOST: 'WINDOWS11' },
+      { ...gitlab, ADEA_CI_BUILD_HOST: 'amf-laptop' },
+      { ...gitlab, GITLAB_CI: 'false' },
+      { ...gitlab, CI_PIPELINE_ID: undefined },
+      { ...gitlab, CI_PIPELINE_ID: '0' },
+      { ...gitlab, CI_PIPELINE_ID: 'abc' },
+      { ...gitlab, RUNNER_TEMP: undefined },
+      { ...gitlab, RUNNER_TEMP: 'relative\\temp' },
+      { ...gitlab, RUNNER_TEMP: join(directory, 'missing') },
+      // A CircleCI identity without a declared cloud class is refused, whichever branch it takes.
+      { ...gitlab, GITLAB_CI: undefined, CIRCLECI: 'true' },
+    ]
+    for (const env of refused) expect(disposableRunnerTemp(env)).toBeUndefined()
   })
 
   test('builds the patched installer on a CircleCI cloud Windows executor', async () => {
