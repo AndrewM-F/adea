@@ -873,6 +873,8 @@ desktop-daily-linux:
       touch "$d/held/.keep-$CI_JOB_NAME" "$d/evidence/.keep-$CI_JOB_NAME"
       export DESKTOP_RELEASE_HOLD_LIVE="$d/held" DESKTOP_RELEASE_EVIDENCE="$d/evidence"
       test "$(uname -m)" = x86_64
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${CIRCLE_TAG:-}}"
+      export CI_COMMIT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
       bash scripts/desktop-release.sh daily
       printf '{"tag":"%s","runId":"%s"}\n' "$CI_COMMIT_TAG" "$CI_PIPELINE_ID" > "$DESKTOP_RELEASE_EVIDENCE/linux-x64-run.json"
       mkdir -p "$CI_PROJECT_DIR/desktop-daily-artifacts"
