@@ -377,7 +377,11 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
       if (harness.update !== undefined) {
         const update = record(harness.update, `${at}.update`)
         exactKeys(update, ['manager', 'command'], [], `${at}.update`)
-        literal(update.manager, ['bun', 'npm', 'pnpm', 'brew', 'self'], `${at}.update.manager`)
+        literal(
+          update.manager,
+          ['bun', 'npm', 'pnpm', 'yarn', 'brew', 'mise', 'volta', 'pacman', 'self'],
+          `${at}.update.manager`
+        )
         stringValue(update.command, `${at}.update.command`, 1, 256)
       }
       literal(harness.auth, ['ready', 'required', 'expired', 'unknown'], `${at}.auth`)

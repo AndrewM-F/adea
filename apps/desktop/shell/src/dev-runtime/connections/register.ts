@@ -49,7 +49,7 @@ import {
   workspaceAuditFile,
 } from './store'
 import type { GitHostingResolution } from './transport-env'
-import type { ResolvedHarnessUpdate } from '../harness/update'
+import { unchangedUpdateNotice, type ResolvedHarnessUpdate } from '../harness/update'
 
 /** Provider API hosts an account profile may name, and the one environment
  *  variable each delivers its key through (the harness sanitized-env
@@ -470,8 +470,23 @@ export function registerConnectionsRuntime(input: {
       const update = input.updater?.resolve(entry)
       if (!input.updater || !update)
         throw devError('capability_unavailable', `no update command is known for ${harnessId}`)
+      const installedBefore = entry.version
       try {
         await input.updater.run(update)
+        // A manager that exits 0 without installing anything (an exact pin, a lagging Homebrew
+        // build, a vendor updater that no-ops) must not read as a successful update.
+        const installed = (input.discoveredHarnesses?.() ?? []).find(
+          (candidate) => candidate.harnessId === harnessId
+        )?.version
+        if (installedBefore && installed !== undefined && installed === installedBefore)
+          throw devError(
+            'no_new_version',
+            unchangedUpdateNotice(
+              update.plan,
+              entry.displayName.slice(0, 128) || harnessId,
+              installedBefore
+            )
+          )
         record('harness.update', harnessId, 'granted', { manager: update.plan.manager })
       } catch (error) {
         record('harness.update', harnessId, 'failed', { manager: update.plan.manager })

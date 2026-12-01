@@ -75,6 +75,7 @@ export const devErrorCodes = [
   'cleanup_partial',
   'recovery_required',
   'rollback_failed',
+  'no_new_version',
 ] as const
 
 export type DevErrorCode = (typeof devErrorCodes)[number]

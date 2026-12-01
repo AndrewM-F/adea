@@ -2,10 +2,17 @@
 //
 // A harness is updated the way it was installed. Discovery identifies an install by its real path,
 // and that path names the installer: a bun or npm global lives under that tool's `node_modules`, a
-// Homebrew formula or cask under `Cellar` or `Caskroom`, and anything else is the vendor's own
-// binary, which updates itself. The update is one fixed-argv child (`bun add -g <package>@latest`,
-// `npm install -g …`, `pnpm add -g …`, `brew upgrade …`, `<harness> update`); nothing a caller
-// sends reaches the command line, and only the exit code crosses back.
+// pnpm or yarn global under its own global folder, a Homebrew formula or cask under `Cellar` or
+// `Caskroom`, a mise tool under `installs/`, a volta tool under its image, a distro package under
+// `/usr/lib`, and anything else is the vendor's own binary, which updates itself. The update is one
+// fixed-argv child (`bun add -g <package>@latest`, `npm install -g …`, `pnpm add -g …`,
+// `yarn global add …`, `brew upgrade …`, `mise upgrade …`, `volta install …`, `pacman -S …`,
+// `<harness> update`); nothing a caller sends reaches the command line, and only the exit code
+// crosses back.
+//
+// An update leaves no second copy behind: mise replaces the version it installed (`--prune`), brew
+// cleans its old Cellar version, and the npm-family managers replace the package in place. Adea
+// never copies a harness, so there is no Adea-owned backup to grow.
 //
 // The newest version comes from the npm registry's public `latest` tag for the install's own
 // package. It is read on request, kept for a few hours, and sends nothing but the package name.
@@ -39,6 +46,10 @@ const LATEST_TTL_MS = 15 * 60_000
 const LATEST_TIMEOUT_MS = 5_000
 const NPM_PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const BREW_NAME = /^[a-z0-9][a-z0-9@._+-]*$/
+const DISTRO_PACKAGE = /^[a-z0-9][a-z0-9@._+-]*$/
+// Where a GUI launch finds `brew`, `mise`, `volta`, `pacman` and the shell tools they call.
+const SYSTEM_BINS = ['/usr/bin', '/usr/sbin', '/bin', '/sbin']
+const HOMEBREW_BINS = ['/opt/homebrew/bin', '/usr/local/bin']
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
@@ -69,6 +80,25 @@ export function npmPackageOfPath(path: string): string | undefined {
   if (!last) return undefined
   const wrapper = names.find((name) => name !== last && last.startsWith(`${name}-`))
   return wrapper ?? last
+}
+
+/**
+ * The program to run and the folder it lives in: an absolute path when the install root carries its
+ * own copy, else the bare name for PATH. A GUI launch has no shell PATH, so `dir` joins it.
+ */
+function findProgram(
+  candidates: readonly string[],
+  fallback: string,
+  exists: (path: string) => boolean
+): Readonly<{ program: string; dir?: string }> {
+  const found = candidates.find((candidate) => exists(candidate))
+  return found ? { program: found, dir: dirname(found) } : { program: fallback }
+}
+
+/** `dirs` without the holes an optional root leaves, and without repeats. */
+function dirsOf(...dirs: readonly (string | undefined)[]): string[] {
+  const kept = dirs.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
+  return [...new Set(kept)]
 }
 
 /** The folder that holds `.bun` for a bun-managed install (`/Users/a` for `/Users/a/.bun/…`). */
@@ -104,6 +134,22 @@ export function resolveHarnessUpdate(input: {
     }
   }
 
+  // Volta owns its tool images: replacing the package any other way would leave its shims pointing
+  // at a version volta no longer tracks.
+  const volta = executable.match(/^(.*)\/\.volta\/tools\/image\/packages\/((?:@[^/]+\/)?[^/]+)\//)
+  if (volta && NPM_PACKAGE.test(volta[2]!)) {
+    const root = volta[1]!
+    const packageName = volta[2]!
+    const found = findProgram([`${root}/.volta/bin/volta`], 'volta', exists)
+    const target = `${packageName}@latest`
+    return {
+      plan: { manager: 'volta', command: `volta install ${target}` },
+      argv: [found.program, 'install', target],
+      pathDirs: dirsOf(found.dir, `${root}/.volta/bin`, ...own),
+      npmPackage: packageName,
+    }
+  }
+
   const packageName = npmPackageOfPath(executable)
   if (packageName) {
     const target = `${packageName}@latest`
@@ -125,14 +171,88 @@ export function resolveHarnessUpdate(input: {
         npmPackage: packageName,
       }
     }
-    const npm = executable.indexOf('/lib/node_modules/')
-    if (npm > 0) {
-      const local = `${executable.slice(0, npm)}/bin/npm`
+    // Yarn's classic global folder. Yarn Berry has no `global add`, so only this layout counts.
+    if (/\/yarn\/global\/node_modules\//.test(executable)) {
       return {
-        plan: { manager: 'npm', command: `npm install -g ${target}` },
-        argv: [exists(local) ? local : 'npm', 'install', '-g', target],
+        plan: { manager: 'yarn', command: `yarn global add ${target}` },
+        argv: ['yarn', 'global', 'add', target],
         pathDirs: own,
         npmPackage: packageName,
+      }
+    }
+    // npm's own prefix, on POSIX (`<prefix>/lib/node_modules`) and Windows (`<prefix>/node_modules`
+    // with `npm.cmd` beside it).
+    const lib = executable.indexOf('/lib/node_modules/')
+    const prefix = lib > 0 ? executable.slice(0, lib) : undefined
+    const windows = /^(.*\/AppData\/Roaming\/npm)\/node_modules\//i.exec(executable)?.[1]
+    const npmPrefix = prefix ?? windows
+    if (npmPrefix !== undefined) {
+      const local = [`${npmPrefix}/bin/npm`, `${npmPrefix}/npm.cmd`].find((path) => exists(path))
+      return {
+        plan: { manager: 'npm', command: `npm install -g ${target}` },
+        argv: [local ?? 'npm', 'install', '-g', target],
+        pathDirs: own,
+        npmPackage: packageName,
+      }
+    }
+  }
+
+  // mise keeps each tool in its own version folder (`installs/<tool>/<version>`). Only mise may move
+  // the pin its config holds, including an exact one (`--bump`), and only `--prune` removes the
+  // version it replaced instead of leaving it on disk. A tool whose request Adea cannot name (a
+  // non-npm backend) stays unoffered: its own updater would write into a folder mise owns, which is
+  // how a "successful" update changes nothing.
+  const mise = executable.match(/^(.*\/mise)\/installs\/([^/]+)\/[^/]+\//)
+  if (mise) {
+    if (!mise[2]!.startsWith('npm-') || !spec?.npmPackage) return undefined
+    const dataDir = mise[1]!
+    const home = dataDir.endsWith('/.local/share/mise')
+      ? dataDir.slice(0, -'/.local/share/mise'.length)
+      : undefined
+    const found = findProgram(
+      [
+        ...dirsOf(home && `${home}/.local/bin/mise`),
+        ...HOMEBREW_BINS.map((bin) => `${bin}/mise`),
+        '/usr/bin/mise',
+      ],
+      'mise',
+      exists
+    )
+    const tool = `npm:${spec.npmPackage}`
+    const args = ['upgrade', '--global', '--bump', '--prune', tool]
+    return {
+      plan: { manager: 'mise', command: `mise ${args.join(' ')}` },
+      argv: [found.program, ...args],
+      pathDirs: dirsOf(found.dir, home && `${home}/.local/bin`, ...HOMEBREW_BINS, ...SYSTEM_BINS),
+      npmPackage: spec.npmPackage,
+    }
+  }
+
+  // A distro package lives under `/usr/lib/<name>`; only pacman may replace it, and only as root,
+  // so the command runs through the desktop's elevation helper. Without one, the install is named
+  // but not offered: a GUI launch cannot answer sudo's password prompt.
+  const distro = executable.match(/^\/usr\/lib\/([^/]+)\//)
+  if (
+    distro &&
+    distro[1] !== 'node_modules' &&
+    DISTRO_PACKAGE.test(distro[1]!) &&
+    exists('/usr/bin/pacman')
+  ) {
+    const distroPackage = distro[1]!
+    // pacman needs root: pkexec asks through the desktop, while sudo -n never prompts, so a
+    // missing credential fails loudly instead of hanging a window that has no terminal.
+    const elevate = exists('/usr/bin/pkexec')
+      ? ['/usr/bin/pkexec']
+      : exists('/usr/bin/sudo')
+        ? ['/usr/bin/sudo', '-n']
+        : []
+    if (elevate.length > 0) {
+      const args = ['pacman', '-S', '--noconfirm', distroPackage]
+      return {
+        plan: { manager: 'pacman', command: `pacman -S --noconfirm ${distroPackage}` },
+        argv: [...elevate, ...args],
+        pathDirs: [...SYSTEM_BINS],
+        ...(spec?.npmPackage ? { npmPackage: spec.npmPackage } : {}),
       }
     }
   }
@@ -156,6 +276,29 @@ export function isNewerVersion(latest: string, installed: string): boolean {
   return compareVersions(latest, installed) > 0
 }
 
+/**
+ * What to say when the update command exits 0 but the install did not move. Silence reads as a
+ * broken button, so the notice names the command and why that manager had nothing to give.
+ */
+export function unchangedUpdateNotice(
+  plan: HarnessUpdatePlan,
+  harnessName: string,
+  version: string
+): string {
+  const reason = {
+    brew: 'Homebrew has no newer build yet.',
+    bun: 'bun installed nothing newer.',
+    mise: 'mise kept the configured version; a project or global pin may hold it back.',
+    npm: 'npm installed nothing newer for this package.',
+    pacman: 'pacman has no newer package yet.',
+    pnpm: 'pnpm installed nothing newer.',
+    self: "the harness's own updater changed nothing.",
+    volta: 'volta installed nothing newer.',
+    yarn: 'yarn installed nothing newer.',
+  } satisfies Record<HarnessUpdatePlan['manager'], string>
+  return `${plan.command} finished, but ${harnessName} is still ${version}: ${reason[plan.manager]}`
+}
+
 /** Runs the update and resolves when it exits 0; rejects with a classified error otherwise. */
 export function runHarnessUpdate(
   update: ResolvedHarnessUpdate,
@@ -169,9 +312,14 @@ export function runHarnessUpdate(
       stdio: 'ignore',
       env: {
         ...env,
-        // A GUI launch has no shell PATH: the program's own directory carries its runtime.
+        // A GUI launch has no shell PATH: the program's own directory carries its runtime, and
+        // the system folders carry the shell tools a manager calls.
         PATH: prependPath(
-          [...update.pathDirs, ...(program.startsWith('/') ? [dirname(program)] : [])],
+          [
+            ...update.pathDirs,
+            ...(program.startsWith('/') ? [dirname(program)] : []),
+            ...SYSTEM_BINS,
+          ],
           env.PATH
         ),
         // The child has no terminal: it must not stop to ask.

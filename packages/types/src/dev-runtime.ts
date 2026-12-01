@@ -1332,7 +1332,7 @@ export type ConnectableHarness = Readonly<{
 
 /** The one command that updates a harness install, named by how it was installed. */
 export type HarnessUpdatePlan = Readonly<{
-  manager: 'bun' | 'npm' | 'pnpm' | 'brew' | 'self'
+  manager: 'bun' | 'npm' | 'pnpm' | 'yarn' | 'brew' | 'mise' | 'volta' | 'pacman' | 'self'
   /** The command as a person would type it, for the button's tooltip. Never executed as text. */
   command: string
 }>
