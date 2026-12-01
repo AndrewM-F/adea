@@ -816,9 +816,11 @@ publish:
 # stable are added after this lane is green.
 desktop-daily-linux:
   extends: .adea-linux
-  stage: security
+  stage: static
   tags: [linux-x64, size-medium-plus]
   timeout: 90m
+  interruptible: false
+  needs: []
   resource_group: adea-desktop-release
   variables:
     ADEA_RUNNER_SIZE: size-medium-plus
