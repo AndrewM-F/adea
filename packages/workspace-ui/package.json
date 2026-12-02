@@ -60,6 +60,13 @@
       "import": "./dist/relay-access.js",
       "default": "./dist/relay-access.js"
     },
+    "./machine-selection": {
+      "types": "./dist/machine-selection.d.ts",
+      "solid": "./src/machine-selection.ts",
+      "development": "./src/machine-selection.ts",
+      "import": "./dist/machine-selection.js",
+      "default": "./dist/machine-selection.js"
+    },
     "./machine-relay": {
       "types": "./dist/machine-relay.d.ts",
       "solid": "./src/machine-relay.ts",

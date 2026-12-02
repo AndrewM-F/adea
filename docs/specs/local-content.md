@@ -262,6 +262,11 @@ sixty-second member-revocation check is unchanged. Stopping or switching the
 workspace stops its poller; hiding the window does not imply the shell stopped.
 This behavior ships in the desktop artifact, not just the web Worker.
 
+An approved browser on the hosted Octy conversation page may choose a workspace
+machine for its next lead turn. Chat and Approvals share the connection. A
+machine change clears the former command drivers before reconnecting. If the
+selected machine is unavailable, the picker retains the choice and reports it.
+
 A requesting desktop shows its own pending device fingerprint in Settings ›
 Machines for the active workspace. The view hides expired codes while the shell
 renews the request. A workspace switch or a stopped host clears the displayed
