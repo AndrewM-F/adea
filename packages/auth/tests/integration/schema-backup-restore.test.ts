@@ -327,7 +327,9 @@ function poolFor(url: string, queryTimeoutMs: number = DB_QUERY_TIMEOUT_MS): Poo
  * opened and forgotten when it is closed, so the cleanup closes whatever a
  * failed phase left behind.
  */
-const ownedPools = new Set<{ end: () => Promise<void> }>()
+type OwnedPool = { end: () => Promise<void> }
+const ownedPools = new Set<OwnedPool>()
+const closingOwnedPools = new WeakMap<OwnedPool, Promise<void>>()
 
 /**
  * Opens a pool this file owns. The pool is registered until it is closed, so a
@@ -349,14 +351,26 @@ export function ownedPoolCount(): number {
  * Closes a pool this file owns and forgets it. A close that rejects is
  * reported, and the pool stays owned, so the owner's cleanup tries it again.
  */
-async function closeOwnedPool(pool: { end: () => Promise<void> }): Promise<string | undefined> {
+async function closeOwnedPool(pool: OwnedPool): Promise<string | undefined> {
   try {
-    await pool.end()
-    ownedPools.delete(pool)
+    await beginOwnedPoolClose(pool)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : 'unexpected non-error failure'
   }
+}
+
+function beginOwnedPoolClose(pool: OwnedPool): Promise<void> {
+  const pending = closingOwnedPools.get(pool)
+  if (pending) return pending
+  const close = Promise.resolve()
+    .then(() => pool.end())
+    .then(() => {
+      ownedPools.delete(pool)
+    })
+    .finally(() => closingOwnedPools.delete(pool))
+  closingOwnedPools.set(pool, close)
+  return close
 }
 
 /**
@@ -380,24 +394,27 @@ export type OwnedPoolCloseResult = {
  * reported as unsettled, the pool stays owned, and the cleanup refuses to drop
  * a database while a close of this file is unconfirmed.
  */
-export async function closeOwnedPools(boundMs = CONNECT_TIMEOUT_MS): Promise<OwnedPoolCloseResult> {
-  const pools = [...ownedPools]
-  const attempts = pools.map(async (pool, index) => {
-    try {
-      await withDeadline(pool.end(), boundMs)
-      ownedPools.delete(pool)
-      return { index, state: 'closed' as const }
-    } catch (error) {
-      if (error instanceof CleanupTimeoutError) {
-        return { index, state: 'unsettled' as const }
+export async function closeOwnedPools(
+  boundMs = CONNECT_TIMEOUT_MS,
+  pools: Iterable<OwnedPool> = ownedPools
+): Promise<OwnedPoolCloseResult> {
+  const attempts = [...pools]
+    .filter((pool) => ownedPools.has(pool))
+    .map(async (pool, index) => {
+      try {
+        await withDeadline(beginOwnedPoolClose(pool), boundMs)
+        return { index, state: 'closed' as const }
+      } catch (error) {
+        if (error instanceof CleanupTimeoutError) {
+          return { index, state: 'unsettled' as const }
+        }
+        return {
+          index,
+          state: 'failed' as const,
+          failure: error instanceof Error ? error.message : 'unexpected non-error failure',
+        }
       }
-      return {
-        index,
-        state: 'failed' as const,
-        failure: error instanceof Error ? error.message : 'unexpected non-error failure',
-      }
-    }
-  })
+    })
   const outcomes = await Promise.all(attempts)
   const failures: string[] = []
   const unsettled: string[] = []
@@ -414,6 +431,29 @@ export async function closeOwnedPools(boundMs = CONNECT_TIMEOUT_MS): Promise<Own
     failures.push(`owned pool ${outcome.index}: ${outcome.failure}`)
   }
   return { closed, failures, unsettled }
+}
+
+/** Close before yielding to the next test. The outer cleanup still owns any unconfirmed close. */
+function withPhasePools(run: (open: typeof ownPool) => Promise<void>): () => Promise<void> {
+  return async () => {
+    const pools: Pool[] = []
+    let outcome: { succeeded: true } | { succeeded: false; failure: unknown }
+    try {
+      await run((url) => {
+        const pool = ownPool(url)
+        pools.push(pool)
+        return pool
+      })
+      outcome = { succeeded: true }
+    } catch (failure) {
+      outcome = { succeeded: false, failure }
+    }
+    const close = await closeOwnedPools(CONNECT_TIMEOUT_MS, pools)
+    if (!outcome.succeeded) throw outcome.failure
+    const problems = [...close.failures, ...close.unsettled]
+    if (problems.length > 0)
+      throw new Error(`phase pool cleanup did not finish: ${problems.join('; ')}`)
+  }
 }
 
 /**
@@ -1184,6 +1224,41 @@ describe('loopback target guard and bounded cleanup (no database needed)', () =>
     expect(outcome.unsettled).toEqual(['stalled'])
   }, 10_000)
 
+  test('a failed phase keeps its original error and closes only the pools it opened', async () => {
+    const url = 'postgresql://fixture:fixture@127.0.0.1:1/fixture'
+    const other = ownPool(url)
+    const opened: Pool[] = []
+    const primary = new Error('the restore command failed')
+    const phase = withPhasePools(async (open) => {
+      opened.push(open(url), open(url))
+      throw primary
+    })
+    try {
+      await expect(phase()).rejects.toBe(primary)
+      expect(opened).toHaveLength(2)
+      for (const pool of opened) {
+        expect(pool.ended).toBe(true)
+        expect(pool.totalCount).toBe(0)
+      }
+      expect(other.ended).toBe(false)
+      expect(ownedPoolCount()).toBe(1)
+    } finally {
+      await closeOwnedPool(other)
+    }
+  })
+
+  test('a phase that throws a falsy value still fails after cleanup', async () => {
+    const url = 'postgresql://fixture:fixture@127.0.0.1:1/fixture'
+    for (const failure of [false, 0, '', null, undefined]) {
+      const phase = withPhasePools(async (open) => {
+        open(url)
+        throw failure
+      })
+      await expect(phase()).rejects.toBe(failure)
+      expect(ownedPoolCount()).toBe(0)
+    }
+  })
+
   test('every pool this file owns is closed, even when one close rejects', async () => {
     // The owner's close attempts every pool it owns, even when one of them
     // rejects, and it reports the rejection. Nothing is left owned afterwards.
@@ -1286,6 +1361,15 @@ describe('loopback target guard and bounded cleanup (no database needed)', () =>
 })
 
 describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic data)', () => {
+  let restoreVerified = false
+  let restoreFailure: unknown
+  function requireVerifiedRestore(phase: string): void {
+    if (!restoreVerified)
+      throw new Error(`${phase} blocked: the preceding dump and restore proof did not complete`, {
+        cause: restoreFailure,
+      })
+  }
+
   beforeAll(async () => {
     for (const name of ROUTING_ENVIRONMENT_NAMES) {
       if (process.env[name]) {
@@ -1363,91 +1447,96 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
     if (problems.length > 0) throw new Error(`cleanup did not finish: ${problems.join('; ')}`)
   }, AFTER_ALL_BUDGET_MS)
 
+  const proveRestore = withPhasePools(async (open) => {
+    const validated = target!
+    const sourceConnection = urlFor(validated, validated.pathname.slice(1))
+    const sourceSearchPath = urlFor(validated, validated.pathname.slice(1), schema)
+    const restoredConnection = urlFor(validated, restoredDatabase)
+    const sourcePool = open(sourceConnection)
+
+    // 1. Create the schema with the explicit initializer, then fill it with synthetic rows.
+    const applied = await runInitializer('apply', sourceSearchPath)
+    expect(applied.applied).toBe(true)
+    expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
+
+    await admin!.query(
+      `INSERT INTO "${schema}"."user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+       VALUES ('synthetic-user-1', 'Synthetic One', 'synthetic-1@example.test', true, $1, $1),
+              ('synthetic-user-2', 'Synthetic Two', 'synthetic-2@example.test', false, $1, $1)`,
+      [at]
+    )
+    await admin!.query(
+      `INSERT INTO "${schema}".session (id, "expiresAt", token, "createdAt", "updatedAt", "userId")
+       VALUES ('synthetic-session-1', $1, 'synthetic-token-1', $1, $1, 'synthetic-user-1')`,
+      [at]
+    )
+    await admin!.query(
+      `INSERT INTO "${schema}".account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('synthetic-account-1', 'synthetic-subject-1', 'synthetic-provider', 'synthetic-user-1', $1, $1)`,
+      [at]
+    )
+    await admin!.query(
+      `INSERT INTO "${schema}".verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
+       VALUES ('synthetic-verification-1', 'synthetic-1@example.test', 'synthetic-value-1', $1, $1, $1)`,
+      [at]
+    )
+    const source = await snapshotOf(sourcePool, schema)
+    await closeOwnedPool(sourcePool)
+    expect(source.tables).toEqual(expectedTables)
+    expect(source.counts).toEqual({ account: 1, session: 1, user: 2, verification: 1 })
+
+    // 2. Dump only the schema in custom format, then restore it into an empty database.
+    // The application schema rides in the same dump: the disposable lane migrated it into
+    // this instance before this file ran, so one dump carries both schemas and one restore
+    // lands both in the same per-run target.
+    const dumpFile = join(workDirectory!, 'schema.dump')
+    const dumped = await runTool([
+      'pg_dump',
+      '--format=custom',
+      `--schema=${schema}`,
+      `--schema=${applicationSchema}`,
+      `--file=${dumpFile}`,
+      `--dbname=${sourceConnection}`,
+    ])
+    expect({ code: dumped.code, stderr: dumped.stderr }).toEqual({ code: 0, stderr: '' })
+
+    const restored = await runTool([
+      'pg_restore',
+      '--no-owner',
+      '--no-privileges',
+      '--exit-on-error',
+      `--dbname=${restoredConnection}`,
+      dumpFile,
+    ])
+    expect({ code: restored.code }).toEqual({ code: 0 })
+    const restoredPool = open(restoredConnection)
+
+    // 3. The restored schema matches the source exactly: tables, columns, counts and rows.
+    const copy = await snapshotOf(restoredPool, schema)
+    expect(copy.tables).toEqual(source.tables)
+    expect(copy.columns).toEqual(source.columns)
+    expect(copy.counts).toEqual(source.counts)
+    expect(copy.rows).toEqual(source.rows)
+
+    // 4. The restored schema reports no pending work, and planning writes nothing.
+    const planned = await runInitializer('plan', urlFor(validated, restoredDatabase, schema))
+    expect(planned.applied).toBe(false)
+    expect(planned.before).toEqual({ add: [], create: [], indexes: [] })
+    const after = await snapshotOf(restoredPool, schema)
+    expect(after.counts).toEqual(source.counts)
+    expect(await tablesIn(schema)).toEqual(expectedTables)
+  })
+
   test(
     'a fresh schema is dumped and restored with the same tables, columns and rows, and nothing pending',
     async () => {
-      const validated = target!
-      const sourceConnection = urlFor(validated, validated.pathname.slice(1))
-      const sourceSearchPath = urlFor(validated, validated.pathname.slice(1), schema)
-      const restoredConnection = urlFor(validated, restoredDatabase)
-      // Two connections for the whole phase: the source is read once and the
-      // restored target is read twice, on the pool of its own target. Both are
-      // owned by this file, so a phase that fails before it closes them still
-      // leaves them to the owner's cleanup.
-      const sourcePool = ownPool(sourceConnection)
-      const restoredPool = ownPool(restoredConnection)
-
-      // 1. Create the schema with the explicit initializer, then fill it with synthetic rows.
-      const applied = await runInitializer('apply', sourceSearchPath)
-      expect(applied.applied).toBe(true)
-      expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
-
-      await admin!.query(
-        `INSERT INTO "${schema}"."user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
-       VALUES ('synthetic-user-1', 'Synthetic One', 'synthetic-1@example.test', true, $1, $1),
-              ('synthetic-user-2', 'Synthetic Two', 'synthetic-2@example.test', false, $1, $1)`,
-        [at]
-      )
-      await admin!.query(
-        `INSERT INTO "${schema}".session (id, "expiresAt", token, "createdAt", "updatedAt", "userId")
-       VALUES ('synthetic-session-1', $1, 'synthetic-token-1', $1, $1, 'synthetic-user-1')`,
-        [at]
-      )
-      await admin!.query(
-        `INSERT INTO "${schema}".account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
-       VALUES ('synthetic-account-1', 'synthetic-subject-1', 'synthetic-provider', 'synthetic-user-1', $1, $1)`,
-        [at]
-      )
-      await admin!.query(
-        `INSERT INTO "${schema}".verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
-       VALUES ('synthetic-verification-1', 'synthetic-1@example.test', 'synthetic-value-1', $1, $1, $1)`,
-        [at]
-      )
-      const source = await snapshotOf(sourcePool, schema)
-      await closeOwnedPool(sourcePool)
-      expect(source.tables).toEqual(expectedTables)
-      expect(source.counts).toEqual({ account: 1, session: 1, user: 2, verification: 1 })
-
-      // 2. Dump only the schema in custom format, then restore it into an empty database.
-      // The application schema rides in the same dump: the disposable lane migrated it into
-      // this instance before this file ran, so one dump carries both schemas and one restore
-      // lands both in the same per-run target.
-      const dumpFile = join(workDirectory!, 'schema.dump')
-      const dumped = await runTool([
-        'pg_dump',
-        '--format=custom',
-        `--schema=${schema}`,
-        `--schema=${applicationSchema}`,
-        `--file=${dumpFile}`,
-        `--dbname=${sourceConnection}`,
-      ])
-      expect({ code: dumped.code, stderr: dumped.stderr }).toEqual({ code: 0, stderr: '' })
-
-      const restored = await runTool([
-        'pg_restore',
-        '--no-owner',
-        '--no-privileges',
-        '--exit-on-error',
-        `--dbname=${restoredConnection}`,
-        dumpFile,
-      ])
-      expect({ code: restored.code }).toEqual({ code: 0 })
-
-      // 3. The restored schema matches the source exactly: tables, columns, counts and rows.
-      const copy = await snapshotOf(restoredPool, schema)
-      expect(copy.tables).toEqual(source.tables)
-      expect(copy.columns).toEqual(source.columns)
-      expect(copy.counts).toEqual(source.counts)
-      expect(copy.rows).toEqual(source.rows)
-
-      // 4. The restored schema reports no pending work, and planning writes nothing.
-      const planned = await runInitializer('plan', urlFor(validated, restoredDatabase, schema))
-      expect(planned.applied).toBe(false)
-      expect(planned.before).toEqual({ add: [], create: [], indexes: [] })
-      const after = await snapshotOf(restoredPool, schema)
-      await closeOwnedPool(restoredPool)
-      expect(after.counts).toEqual(source.counts)
-      expect(await tablesIn(schema)).toEqual(expectedTables)
+      try {
+        await proveRestore()
+        restoreVerified = true
+      } catch (error) {
+        restoreFailure = error
+        throw error
+      }
     },
     DUMP_RESTORE_BUDGET_MS
   )
@@ -1455,6 +1544,7 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
   test(
     'the restored target keeps the fence immutable and one admission per target',
     async () => {
+      requireVerifiedRestore('Restored target immutability and admission proof')
       const validated = target!
       const restoredConnection = urlFor(validated, restoredDatabase)
 
@@ -1631,16 +1721,13 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
 
   test(
     'the application schema is restored with its tables, columns, rows, schema objects and migration ledger, and a wrong target is refused',
-    async () => {
+    withPhasePools(async (open) => {
+      requireVerifiedRestore('Restored application schema comparison')
       const validated = target!
       const sourceConnection = urlFor(validated, validated.pathname.slice(1))
       const restoredConnection = urlFor(validated, restoredDatabase)
-      // Two connections for the whole phase: the source is read once and the
-      // restored target is read three times, on the pool of its own target. Both
-      // are owned by this file, so a phase that fails before it closes them
-      // still leaves them to the owner's cleanup.
-      const sourcePool = ownPool(sourceConnection)
-      const restoredPool = ownPool(restoredConnection)
+      const sourcePool = open(sourceConnection)
+      const restoredPool = open(restoredConnection)
 
       // The phases the proof runs against the restored target, in the order it runs
       // them. The raw comparison has to come first: the database package's own
@@ -1746,7 +1833,7 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       const refused = await runMigrationVerifier(restoredDatabase)
       expect(refused.code).not.toBe(0)
       expect(refused.stderr).toContain('Migration history preflight failed')
-    },
+    }),
     APPLICATION_DOCUMENT_BUDGET_MS
   )
 
