@@ -106,6 +106,8 @@ export async function freeLoopbackPort(preferred: number): Promise<number> {
   return (await listenOnLoopback(preferred)) ?? (await listenOnLoopback(0)) ?? preferred
 }
 
+export type PiDeviceRelayAdmission = 'local' | 'paired' | 'update_required'
+
 export type PiDeviceStatus =
   | 'idle'
   | 'running'
@@ -232,6 +234,8 @@ export function createPiDeviceManager(
    * reconcile that follows starts a fresh one. A host that is up is left as it is.
    */
   start(): Promise<PiDeviceStatus>
+  /** Hosted relay admission, independently of whether the device-local host is ready. */
+  relayAdmission(): PiDeviceRelayAdmission
   /** The Pi host running for the current workspace, for the keys entered on this machine. */
   localHost(): PiDeviceLocalHost | undefined
   /** The loopback port this machine's Pi host runs on, or will start on. */
@@ -295,6 +299,7 @@ export function createPiDeviceManager(
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
   let lastStatus: PiDeviceStatus | undefined
   let lastReason: string | undefined
+  let relayUpdateRequiredFor: string | undefined
   let wakeApprovals: (() => void) | undefined
   let spendAlert: PiHostSpendAlert | undefined
 
@@ -386,18 +391,20 @@ export function createPiDeviceManager(
     try {
       target = readTarget()
     } catch {
+      relayUpdateRequiredFor = undefined
       // A Keychain failure is not "signed out": nothing serves until the store answers again.
       const stopped = await stopRunning()
       if (managerStopped || capturedGeneration !== generation) return 'idle'
       return stopped ? 'credential_store_unavailable' : 'host_not_ready'
     }
+    const { session, workspaceId, cortana, key } = target
+    if (relayUpdateRequiredFor !== key) relayUpdateRequiredFor = undefined
     if (running?.state === 'store_held') {
       if (!(await stopRunning())) return 'host_not_ready'
       // A timed-out host may exit between reconciles. Retry its stop above, then make sure this
       // reconcile still owns the same scope before it can create a replacement.
       if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     }
-    const { session, workspaceId, cortana, key } = target
     const isCurrent = async () => {
       if (targetIsCurrent(target, capturedGeneration)) return true
       // The old scope must no longer serve while its replacement waits in the queue.
@@ -439,6 +446,7 @@ export function createPiDeviceManager(
             error instanceof PiDevicePairingError &&
             (error.code === 'update_required' || error.code === 'revoked')
           ) {
+            relayUpdateRequiredFor = error.code === 'update_required' ? key : undefined
             if (!(await stopRunning())) return 'host_not_ready'
             if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
             return startDeviceLocal(target, capturedGeneration)
@@ -475,12 +483,17 @@ export function createPiDeviceManager(
         softwareVersion: options.softwareVersion,
         fetchImpl: options.fetchImpl,
       })
-    } catch {
+    } catch (error) {
       if (!(await isCurrent())) return 'idle'
+      if (error instanceof PiDevicePairingError) {
+        if (error.code === 'update_required') relayUpdateRequiredFor = key
+        else if (error.code === 'revoked') relayUpdateRequiredFor = undefined
+      }
       // Not reachable, refused or revoked: the agent does not wait on Adea.
       return startDeviceLocal(target, capturedGeneration)
     }
     if (!(await isCurrent())) return 'idle'
+    relayUpdateRequiredFor = undefined
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
@@ -849,6 +862,11 @@ export function createPiDeviceManager(
       // In the reconcile queue, so the stop never overlaps a reconcile.
       queue = queue.then(clearStopped, clearStopped)
       return reconcile()
+    },
+    relayAdmission() {
+      if (managerStopped) return 'local'
+      if (relayUpdateRequiredFor !== undefined) return 'update_required'
+      return running?.keyringInput && running.state !== 'store_held' ? 'paired' : 'local'
     },
     localHost: () => running?.local,
     hostPort: () => port,

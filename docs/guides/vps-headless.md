@@ -129,11 +129,12 @@ adea sessions revoke <code>   # take back an approved session at once (adea serv
 
 ## 8. Update
 
-A VPS that is older than the minimum version Adea accepts (today 0.113.0, the first build on contract 4) is refused when it
-pairs, and a machine that is already running stops serving within an hour of the minimum passing
-it. `adea serve` then says `not serving: this Adea version is too old for the workspace`; run
-`adea update`, reinstall the service (below) and start it again. A machine that cannot reach
-Adea keeps serving until it can.
+A VPS below the minimum version Adea accepts (0.113.0, the first build on contract 4) is refused
+when it tries to pair. If the minimum rises while the VPS is already paired, the relay disconnects
+on the next hourly check and the Pi agent keeps running locally. `adea serve` tells you when the
+version is too old for the workspace. Run `adea update`, then restart a foreground `adea serve` or
+rerun the service install command to refresh and restart the service. A network outage alone leaves
+an existing pairing in place until the VPS can reach Adea again.
 
 ```sh
 adea update

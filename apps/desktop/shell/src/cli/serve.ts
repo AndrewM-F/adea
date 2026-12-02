@@ -267,17 +267,13 @@ export function startServe(options: ServeOptions): ServeHandle {
       log(`${what} failed: ${(error as Error)?.message}; retrying`)
     }
   }
-  // Without a live session and a chosen workspace the manager serves the device-local pairing,
-  // which never talks to the relay: say so, rather than that the machine is reachable.
-  const reachable = (): ServeReach => {
+  // Direct pairing is reserved for setups with no live session on a chosen hosted workspace.
+  const wantsHostedPairing = () => {
     try {
       const workspaceId = readCliConfig(options.dataDir).workspaceId
-      return currentSession() && workspaceId && WORKSPACE_UUID.test(workspaceId)
-        ? 'relay'
-        : 'this_machine'
+      return !!(currentSession() && workspaceId && WORKSPACE_UUID.test(workspaceId))
     } catch {
-      // A secret store that cannot answer right now: the status line errs on the cautious side.
-      return 'this_machine'
+      return false
     }
   }
   // Set once stop begins: the host exiting under it is the stop itself, not a host that is not
@@ -285,13 +281,27 @@ export function startServe(options: ServeOptions): ServeHandle {
   let stopping = false
   const report = (status: string, reason?: string) => {
     if (stopping && status !== 'stopped') return
-    const line = serveStatusLine(status, reachable(), reason)
+    const relayAdmission = manager.relayAdmission()
+    const hostLine = serveStatusLine(
+      status,
+      relayAdmission === 'paired'
+        ? 'relay'
+        : wantsHostedPairing()
+          ? 'workspace_unavailable'
+          : 'this_machine',
+      reason
+    )
+    const line =
+      relayAdmission === 'update_required'
+        ? `${serveStatusLine('pairing_update_required')} ${status === 'running' ? 'The Pi agent is still running locally.' : hostLine}`
+        : hostLine
     const changed = line !== lastLine
     lastLine = line
     try {
       const record: CliServeStatus = {
         pid: process.pid,
         status,
+        relayAdmission,
         workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
         hostPort: hostPort(),
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
@@ -357,7 +367,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       void manager.stop()
       throw error
     }
-    if (reachable() === 'relay')
+    if (wantsHostedPairing())
       log(
         'this machine is signed in to a workspace, so direct pairing stays closed: it pairs only a machine with no account (adea logout)'
       )
@@ -427,9 +437,9 @@ const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 /**
  * Whether the running agent is paired with a workspace and so reachable through the relay, or
- * serves only this machine because no account is signed in or no workspace is chosen.
+ * serves only this machine, with or without a selected hosted workspace.
  */
-export type ServeReach = 'relay' | 'this_machine'
+export type ServeReach = 'relay' | 'this_machine' | 'workspace_unavailable'
 
 /** One line per status change, saying what the operator can do about it. */
 export function serveStatusLine(
@@ -443,11 +453,15 @@ export function serveStatusLine(
     case 'running':
       return reach === 'relay'
         ? 'this machine’s Pi agent is running and paired; it is reachable through the relay'
-        : 'this machine’s Pi agent is running for this machine only; nothing can reach it through the relay until you sign in with adea login and choose a workspace with adea workspace use <id>'
+        : reach === 'workspace_unavailable'
+          ? 'this machine’s Pi agent is running for this machine only; it could not pair with the workspace relay'
+          : 'this machine’s Pi agent is running for this machine only; nothing can reach it through the relay until you sign in with adea login and choose a workspace with adea workspace use <id>'
     case 'host_starting':
       return reach === 'relay'
         ? 'paired; waiting for this machine’s Pi host to report ready'
-        : 'waiting for this machine’s Pi host to report ready (not connected to an account)'
+        : reach === 'workspace_unavailable'
+          ? 'waiting for this machine’s Pi host to report ready (not paired with the workspace relay)'
+          : 'waiting for this machine’s Pi host to report ready (not connected to an account)'
     case 'host_not_ready':
       // The host named what keeps it from starting: that, not a guess at a damaged store. A held
       // store is found by the shell before any host starts, so the Pi host log has nothing on it;
@@ -474,7 +488,7 @@ export function serveStatusLine(
     case 'pairing_revoked':
       return 'not serving: this machine was revoked in Settings › Machines'
     case 'pairing_update_required':
-      return 'not serving: this Adea version is too old for the workspace; update the desktop app or the adea CLI to the latest release, then restart it'
+      return 'This Adea version is too old for the workspace. Run adea update, then restart adea serve, or run adea service install again if you use a service.'
     default:
       return status.startsWith('pairing_')
         ? `not serving: pairing failed (${status.slice('pairing_'.length)}); retrying`
