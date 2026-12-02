@@ -28,8 +28,6 @@ import { AgentChildThread } from './agent-child-thread'
 import { childHandoff, subagentProgress } from './agent-thread-handoff'
 import { leadChildJobRows, type LeadChildJobsRead } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
-import { MachinePicker } from './machine-picker'
-import { chooseMachine, machineSelection } from './machine-selection'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
@@ -334,26 +332,6 @@ export function AgentThreads(props: {
         <h2 class="text-sm font-medium">Threads</h2>
       </header>
       <div class="flex flex-col gap-3 overflow-y-auto px-3 pb-3" data-threads-body="">
-        <Show
-          when={(() => {
-            const workspaceId = props.workspaceId
-            const selection = workspaceId ? machineSelection(workspaceId) : undefined
-            return workspaceId && selection?.machines.length
-              ? { workspaceId, selection }
-              : undefined
-          })()}
-        >
-          {(current) => (
-            <section aria-label="Machine">
-              <MachinePicker
-                machines={current().selection.machines}
-                choice={current().selection.choice}
-                notice={false}
-                onChoose={(deviceId) => chooseMachine(current().workspaceId, deviceId)}
-              />
-            </section>
-          )}
-        </Show>
         <Show
           when={(() => {
             const state = props.access?.state
