@@ -748,7 +748,13 @@ describe('test suite boundaries', () => {
     }
     for (const job of ['sim-frame-host', 'cloudflare-preview-guard']) {
       expect(pipeline[job]!.rules![0]).toEqual({
-        if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"',
+        if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ' +
+          '$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train" && ' +
+          '($CI_MERGE_REQUEST_EVENT_TYPE != "detached" || ' +
+          '$CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID || ' +
+          '$CI_MERGE_REQUEST_TARGET_PROJECT_ID != $CI_PROJECT_ID || ' +
+          '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME != $CI_DEFAULT_BRANCH || ' +
+          '$CI_MERGE_REQUEST_DRAFT == "true")',
         when: 'never',
       })
       expect(pipeline[job]!.rules![1]).toEqual(['.adea-rules', 'skip-main-push'])
