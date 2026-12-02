@@ -31,6 +31,7 @@ import {
   win32,
 } from 'node:path'
 
+import type { PiDeviceRelayAdmission } from '../pi-device'
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
 
@@ -163,6 +164,7 @@ export function writeCliConfig(dataDir: string, config: CliConfig): void {
 export type CliServeStatus = Readonly<{
   pid: number
   status: string
+  relayAdmission?: PiDeviceRelayAdmission
   workspaceId: string | null
   hostPort: number
   /**
@@ -196,6 +198,11 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
   return {
     pid: value.pid,
     status: value.status,
+    ...(value.relayAdmission === 'local' ||
+    value.relayAdmission === 'paired' ||
+    value.relayAdmission === 'update_required'
+      ? { relayAdmission: value.relayAdmission }
+      : {}),
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,
     hostPort: value.hostPort,
     hostWorkspaceId: typeof value.hostWorkspaceId === 'string' ? value.hostWorkspaceId : null,

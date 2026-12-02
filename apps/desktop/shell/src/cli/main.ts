@@ -545,7 +545,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const serve = readServeStatus(dataDir)
         const serving =
           serve && serve.status !== 'stopped' && processAlive(serve.pid)
-            ? `${serve.status}${serve.reason ? ` (${serve.reason})` : ''} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
+            ? `${serve.status}${serve.reason ? ` (${serve.reason})` : ''}${serve.relayAdmission === 'update_required' ? ' for this machine only (relay requires adea update)' : ''} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
             : 'not running'
         const pending = readRelayApprovals(dataDir).pending.length
         if (flags.has('json')) {

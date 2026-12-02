@@ -89,7 +89,8 @@ export function providerServeState(
       kind: 'not_serving',
       status: SERVE_STATUS.test(serve.status) ? serve.status : undefined,
     }
-  return serve.workspaceId
+  return serve.workspaceId &&
+    (serve.relayAdmission === undefined || serve.relayAdmission === 'paired')
     ? { kind: 'workspace', serve, workspaceId: serve.workspaceId }
     : { kind: 'this_machine', serve }
 }
