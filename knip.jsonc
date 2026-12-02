@@ -64,6 +64,8 @@
     "apps/desktop": {
       "entry": [
         "shell/src/bun/index.ts",
+        // Bundled as a standalone launcher helper by the desktop post-build hook.
+        "shell/src/linux-instance-activation.ts",
         "shell/scripts/**/*.{ts,mjs}",
         "shell/*.config.ts",
         "scripts/**/*.{ts,mjs}",

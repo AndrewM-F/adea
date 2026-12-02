@@ -25,6 +25,12 @@ import {
   verifyReleasePayload,
 } from '../apps/desktop/scripts/verify-release-payload.mjs'
 import { machoCodeDigest } from '../apps/desktop/scripts/macho-code-digest.mjs'
+import {
+  LINUX_ACTIVATION_GUARD,
+  LINUX_ACTIVATION_LOADER,
+  linuxInstanceActivationBytes,
+  packageLinuxInstanceActivation,
+} from '../apps/desktop/shell/scripts/package-linux-instance-activation'
 import { DESKTOP_RENDERERS } from '../apps/desktop/shell/src/desktop-renderer'
 
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
@@ -92,6 +98,7 @@ const verify = (
 ) =>
   verifyReleasePayload(platform, path, {
     voiceAppRoot: VOICE_APP_ROOT,
+    requireLinuxActivation: false,
     patchedNativeWrapper: PATCHED_WRAPPER,
     ...options,
   })
@@ -374,6 +381,66 @@ describe('verifyReleasePayload', () => {
     })
   }
 
+  test('rejects a legacy launcher when the pinned Framework requires activation', () => {
+    withArchive('linux-x64', {}, (path) =>
+      expect(() => verify('linux-x64', path, { requireLinuxActivation: true })).toThrow(
+        'The pinned Framework requires the Linux launcher instance activation guard'
+      )
+    )
+  })
+
+  test('the new Linux launcher requires the source-built helper as a regular file', async () => {
+    const helper = 'Resources/linux-instance-activation.js'
+    const launcher = `${LINUX_ACTIVATION_LOADER}
+${LINUX_ACTIVATION_GUARD}30000))) return;`
+    const bytes = await linuxInstanceActivationBytes()
+    const replacement = { 'Resources/main.js': launcher }
+    const check = (path: string) =>
+      verifyReleasePayload('linux-x64', path, {
+        patchedLinuxActivationHelper: bytes,
+        requireLinuxActivation: true,
+      })
+    withArchive('linux-x64', { replace: { ...replacement, [helper]: bytes } }, (path) =>
+      expect(check(path).singleInstance).toBe(true)
+    )
+    withArchive('linux-x64', { replace: replacement }, (path) =>
+      expect(() => check(path)).toThrow('exactly one regular Linux instance activation helper')
+    )
+    withArchive('linux-x64', { replace: { ...replacement, [helper]: 'unrelated' } }, (path) =>
+      expect(() => check(path)).toThrow('differs from its source build')
+    )
+    withArchive('linux-x64', { replace: replacement, links: { [helper]: 'main.js' } }, (path) =>
+      expect(() => check(path)).toThrow('exactly one regular Linux instance activation helper')
+    )
+  })
+
+  test('the Linux postBuild stage leaves legacy launchers alone and stages the fixed helper once', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'adea-release-activation-'))
+    try {
+      const legacy = join(directory, 'legacy/Resources')
+      const patched = join(directory, 'patched/Resources')
+      const helper = 'linux-instance-activation.js'
+      mkdirSync(legacy, { recursive: true })
+      mkdirSync(patched, { recursive: true })
+      writeFileSync(join(legacy, 'main.js'), LOCKED_LAUNCHER)
+      writeFileSync(
+        join(patched, 'main.js'),
+        `${LINUX_ACTIVATION_LOADER}
+${LINUX_ACTIVATION_GUARD}`
+      )
+      await packageLinuxInstanceActivation(directory)
+      await packageLinuxInstanceActivation(directory)
+      expect(readFileSync(join(patched, helper))).toEqual(await linuxInstanceActivationBytes())
+      expect(() => readFileSync(join(legacy, helper))).toThrow('ENOENT')
+      writeFileSync(join(patched, helper), 'unrelated')
+      await expect(packageLinuxInstanceActivation(directory)).rejects.toThrow(
+        'differs from its source build'
+      )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   test('does not require a Linux launcher on Windows', () => {
     expect(
       withArchive('windows-x64', {}, (path) => verify('windows-x64', path)).singleInstance
@@ -387,7 +454,9 @@ describe('verifyReleasePayload', () => {
       resolve(import.meta.dir, '../apps/desktop')
     )
     const lock = readFileSync(join(dirname(buildHook), 'linux-instance-lock.js'), 'utf8')
-    expect(lock).toContain(LINUX_INSTANCE_LOCK_GUARD)
+    expect(lock.includes(LINUX_INSTANCE_LOCK_GUARD) || lock.includes(LINUX_ACTIVATION_GUARD)).toBe(
+      true
+    )
   })
 
   test('pins the same stock CEF helper digests as the framework build hook', () => {
