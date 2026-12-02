@@ -1937,6 +1937,10 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   await expect(page.getByText('Direct Conversation', { exact: true })).toBeVisible()
+  // The conversation shell is visible before the browser opens its sealed message body.
+  await expect(
+    page.getByText('Private planning with Research Agent.', { exact: true })
+  ).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-direct-agent.png', { animations: 'disabled' })
 
   await page.getByRole('button', { name: 'Launch group', exact: true }).click()
