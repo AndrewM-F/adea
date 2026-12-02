@@ -1,4 +1,7 @@
-import { ServiceCredentialClaimsSchema, type ServiceCredentialClaims } from '@adea-ai/contracts'
+import {
+  ServiceCredentialClaimsSchema,
+  type ServiceCredentialClaims,
+} from '@adea-ai/contracts/service-credential'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 import { runtimeNodeServiceIssuer } from './runtime-node-service-issuer'
 
