@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.145.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.145.0...v0.145.1) (2026-12-02)
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.1.38 ([3025a38](https://gitlab.com/adea-ai/ade/adea/commit/3025a38329acfa353259593491b01dd466def9fa))
+
 ## [0.145.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.144.1...v0.145.0) (2026-12-02)
 
 
