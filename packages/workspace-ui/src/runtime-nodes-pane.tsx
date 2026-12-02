@@ -247,7 +247,11 @@ function RuntimeNodesContent(props: {
                         enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
                     )
                   return (
-                    <SettingsRow label={node.displayName}>
+                    <SettingsRow
+                      label={node.displayName}
+                      class="flex-wrap"
+                      data-runtime-inventory-machine-row
+                    >
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="text-xs text-muted-foreground">
                           {node.platform} · {node.softwareVersion}
