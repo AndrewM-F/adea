@@ -823,6 +823,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The machine controls may wrap beneath their label in a narrower settings panel. */
+[data-runtime-inventory-machine-row] > [data-slot='settings-row-control'] {
+  max-inline-size: 100%;
+}
+
 .conventional-settings-panel {
   /* The panel, not its tab content, scrolls: sticky footers (the appearance
      editor's save bar) pin against the padded scrollport as before. */
