@@ -1,5 +1,127 @@
 # Changelog
 
+## [0.145.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.144.1...v0.145.0) (2026-12-02)
+
+
+### Features
+
+* **desktop:** export and restore device-local Home ([aabf5ff](https://gitlab.com/adea-ai/ade/adea/commit/aabf5ffd76806adca360ed3f7e9c67d86c8742e1))
+* **packaging:** stage verified Linux package-manager inputs ([bf770a4](https://gitlab.com/adea-ai/ade/adea/commit/bf770a49e6ca97c6ec53536fd2715f4aa6ae4917))
+
+
+### Bug Fixes
+
+* **agent:** drop the duplicate machine picker from Threads ([471b60e](https://gitlab.com/adea-ai/ade/adea/commit/471b60ee0f45e6effa42e56f6f966a1c7bb3dc88)), refs [#307](https://gitlab.com/adea-ai/ade/adea/issues/307)
+* **agent:** surface workspace machine selection ([894a5aa](https://gitlab.com/adea-ai/ade/adea/commit/894a5aa1abcd486d3eafa9cabaeb593d4f01ac40))
+* **ci:** format suite boundary check ([73bc1ae](https://gitlab.com/adea-ai/ade/adea/commit/73bc1aed8468b0e8bc8a4fa67705d4005dccf6fd))
+* **ci:** install the Linux desktop qualifier runtime libraries ([b260ffb](https://gitlab.com/adea-ai/ade/adea/commit/b260ffbf5510edf0b00fa07e4abecf83085ae7ff))
+* **ci:** isolate desktop release jobs from fleet tests ([c3b3723](https://gitlab.com/adea-ai/ade/adea/commit/c3b3723ce93ce43e17fbe6a3872ae5728d84e3fa))
+* **ci:** retain screenshot evidence from failing browser tests ([a61fb78](https://gitlab.com/adea-ai/ade/adea/commit/a61fb7844fb2591c1fac7b37b2ac08d0242e6854))
+* **ci:** reuse native Bun for the Windows release extractor ([70b9bee](https://gitlab.com/adea-ai/ade/adea/commit/70b9beea915c2619a0353e4b1bbc95dbf0b0cbb2))
+* **ci:** route release metadata to the self-hosted Linux runner ([66cd482](https://gitlab.com/adea-ai/ade/adea/commit/66cd4824dec3f461cee5972d3cd941e5c363ffc8))
+* **ci:** run Adea Linux x64 desktop builds on our runner ([a6ad5ce](https://gitlab.com/adea-ai/ade/adea/commit/a6ad5ce3c1c5eeaac85c7bc0b4b26a506f8543e5))
+* **ci:** run real checks on ordinary Adea MRs ([c1c8c79](https://gitlab.com/adea-ai/ade/adea/commit/c1c8c79f9ce13669d1f3cab5c4b04745db04d54f))
+* **cli:** provider keys on a direct-only host, and a Windows service a standard user can install ([3061463](https://gitlab.com/adea-ai/ade/adea/commit/3061463071ed2223138d619d838debc7930f35fe))
+* **cli:** report hosted relay admission separately ([2dd7ded](https://gitlab.com/adea-ai/ade/adea/commit/2dd7dede6c8dc8bb7ee1277574a6f9f179c1cf9e))
+* **cli:** verify persisted relay primary pins ([661a2b4](https://gitlab.com/adea-ai/ade/adea/commit/661a2b499e0baf611023df6e12824caf0ff1f805))
+* **data:** stop reading an archived workspace while the shell moves off it ([c743b96](https://gitlab.com/adea-ai/ade/adea/commit/c743b961063a0c21951c420c3d36e44dd1ffa2bd))
+* **deps:** pin patched ws across workspaces ([ad5ce9e](https://gitlab.com/adea-ai/ade/adea/commit/ad5ce9e9250b8712a256e86d68e7a0e9dfac61ae))
+* **deps:** refresh verified release package pins ([107063c](https://gitlab.com/adea-ai/ade/adea/commit/107063c0f228079e3f6d0b46f74ddc61b33ab3a6))
+* **deps:** update dependency @adea-ai/ui to v0.162.23 ([f9ed16e](https://gitlab.com/adea-ai/ade/adea/commit/f9ed16eeb9ea0323a722184ed9f91e154b8065de))
+* **deps:** update dependency @adea-ai/ui to v0.162.25 ([42f7ed6](https://gitlab.com/adea-ai/ade/adea/commit/42f7ed6a367dc49d1c3a4de35950a610cefb68a6))
+* **deps:** update dependency ccusage to v20.1.2 ([4493bc3](https://gitlab.com/adea-ai/ade/adea/commit/4493bc361fd87efbfb11e675463e325270c55b1d))
+* **deps:** update external dependencies and verify cf deploy guards ([c1d66d6](https://gitlab.com/adea-ai/ade/adea/commit/c1d66d602a8e48b605f5a770d097421e2562dd47))
+* **deps:** update external non-major dependencies ([bfbd311](https://gitlab.com/adea-ai/ade/adea/commit/bfbd311ffe28e01f16134c9aab96250f4773b0c6))
+* **deps:** update tar and its Framework consumer ([b62713d](https://gitlab.com/adea-ai/ade/adea/commit/b62713d45cfd1ea368fbdb100847995fd3081d94))
+* **deps:** update vite-plus to 1.8.0 ([7a34ec0](https://gitlab.com/adea-ai/ade/adea/commit/7a34ec04d193a87ec0dabe027778f5b1f5b28f11))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([a6932be](https://gitlab.com/adea-ai/ade/adea/commit/a6932be0a6b8a09f5b780b3a52b564edd91c2b2f))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([29432a5](https://gitlab.com/adea-ai/ade/adea/commit/29432a5105d9aacc5cb3a439a4affbd062e45f7b))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([d64ecd5](https://gitlab.com/adea-ai/ade/adea/commit/d64ecd56cf74f0ec870f7780b125ef928d375ed1))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([6d7a130](https://gitlab.com/adea-ai/ade/adea/commit/6d7a13014c4bc665ac34fac65c8a016f78d07102))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([7f1f17e](https://gitlab.com/adea-ai/ade/adea/commit/7f1f17ea4049b85af8cca175584dc82ebede162e))
+* **desktop:** package Linux AppImage instance activation ([a408b98](https://gitlab.com/adea-ai/ade/adea/commit/a408b989d00c7c501ebd9acad9ebf64f3e46aff7))
+* **desktop:** prepare the pinned CEF helper before Windows packaging ([9e7e29f](https://gitlab.com/adea-ai/ade/adea/commit/9e7e29f0269022e6ed43b6ec8da6f0b0da4c6114))
+* **desktop:** require full Home backup GCM tags ([6a077f2](https://gitlab.com/adea-ai/ade/adea/commit/6a077f23fe1d982001807404ec8c61e54bac30d9))
+* **desktop:** update each harness through the manager that installed it ([892e272](https://gitlab.com/adea-ai/ade/adea/commit/892e27242576de4d10e5d7bedab727fc3e1afae0))
+* **desktop:** use the verified Windows CEF codec fallback ([86e54da](https://gitlab.com/adea-ai/ade/adea/commit/86e54dafe36184527fb8aeb525c6c8305d33be31))
+* **evidence:** refresh native lease directory scans ([48abdab](https://gitlab.com/adea-ai/ade/adea/commit/48abdabf9bb3a3f64e06afbf1f43055ded5c464b))
+* **gitbutler:** allow scoped temporary repositories ([0d26b53](https://gitlab.com/adea-ai/ade/adea/commit/0d26b5314eebdddc4eb96e9db73b9371c8c12268)), refs [#306](https://gitlab.com/adea-ai/ade/adea/issues/306)
+* **harness:** explain when OpenCode 2 cannot isolate native config ([c7b9c06](https://gitlab.com/adea-ai/ade/adea/commit/c7b9c069fce901f86a75f474e5ff39161ce627cd))
+* **harness:** reap ACP processes after failed starts ([6677cf9](https://gitlab.com/adea-ai/ade/adea/commit/6677cf9d4de38340ca7b677c424949af82e063e0))
+* **machines:** show approval, denial, and renewal feedback ([58245f7](https://gitlab.com/adea-ai/ade/adea/commit/58245f71a105e44236403dae567df87794618112)), refs [#309](https://gitlab.com/adea-ai/ade/adea/issues/309)
+* **machines:** surface enrollment requests in settings ([73ecce3](https://gitlab.com/adea-ai/ade/adea/commit/73ecce3e26466ff7044f422272fd81a5656839a1))
+* **relay:** respect the machine chosen in hosted Chat ([1deb3da](https://gitlab.com/adea-ai/ade/adea/commit/1deb3da5087c696627cc771cc9544d852b25337c))
+* **release:** keep Linux x64 build receipts as JSON ([2eeb458](https://gitlab.com/adea-ai/ade/adea/commit/2eeb458475e00b6de84fdc4e2f6bcd26998d612e))
+* **release:** verify Adea Linux ARM64 package payloads ([5b278df](https://gitlab.com/adea-ai/ade/adea/commit/5b278df6960e60d236586086ab1c9104f49c903b))
+* run the pinned Hutch preflight natively on ARM64 ([556794b](https://gitlab.com/adea-ai/ade/adea/commit/556794bba1038c492c46d80ac0264530c1b24d4d))
+* **runtime:** wait for scope handoff before reading resources ([0812c85](https://gitlab.com/adea-ai/ade/adea/commit/0812c851abeccc2388ed53f6119e24ebe10b6c1b))
+* **settings:** wrap runtime inventory machine controls ([b440882](https://gitlab.com/adea-ai/ade/adea/commit/b440882861fd5941a86c83871ec7401aaa0af5f7)), refs [#310](https://gitlab.com/adea-ai/ade/adea/issues/310)
+* **sim:** restore HQ on designer return and prevent duplicate launches ([24f9293](https://gitlab.com/adea-ai/ade/adea/commit/24f92932c11fd6d720e6380c0c3e129bfac00ae2))
+* **sim:** use CSP-compatible styles in the hosted frame ([bdf377e](https://gitlab.com/adea-ai/ade/adea/commit/bdf377ecb593077d215a703252b26bc4622abf10))
+* **test:** bind the Adea acceptance harness to the traced worker ([4fab2f4](https://gitlab.com/adea-ai/ade/adea/commit/4fab2f4e6b7d7a8e163a942be78652bf07381320))
+* **test:** clean up pools after a failed restore proof ([cf1bbc4](https://gitlab.com/adea-ai/ade/adea/commit/cf1bbc4a28ba74e83f9987c24289aa94d0786fbf))
+* **web:** pin wrangler 4.164.0 so octy-web deploys with cf rc.2 ([42082c1](https://gitlab.com/adea-ai/ade/adea/commit/42082c164554d5aa0634007588ffc9fc06bfe571))
+* **windows:** verify the Adea standalone EXE on hosted CI ([1866f04](https://gitlab.com/adea-ai/ade/adea/commit/1866f04c104c9cecd528f4fd4e4207658aa08aa1))
+* **workspace-ui:** keep hidden file pickers from overflowing their dialog ([bdd9a34](https://gitlab.com/adea-ai/ade/adea/commit/bdd9a346ddac882c73e0791974f07193fc0f214f))
+* **workspace:** sync machine selection entry-point map ([87c6e40](https://gitlab.com/adea-ai/ade/adea/commit/87c6e4018ecdcbd543b40bf499af62ddbd9d9127))
+
+
+### Performance
+
+* **octy:** load the narrow service credential schema ([ba90de9](https://gitlab.com/adea-ai/ade/adea/commit/ba90de95274a4cb150a4bd4a312f280065692650))
+
+
+### Tests
+
+* align suite boundary with ordinary MR rules ([40e2383](https://gitlab.com/adea-ai/ade/adea/commit/40e2383deaa626bb799c753814ca1636bbdace2b))
+* cover ordinary MR qualification rules ([4c76888](https://gitlab.com/adea-ai/ade/adea/commit/4c76888da35083425f6c791dab477105c132e907))
+* **db:** port the test-suite overlay's database test fixes ([4a6bfd0](https://gitlab.com/adea-ai/ade/adea/commit/4a6bfd0e3ba3d260c33a1c9c03d76d1e30c2ae96))
+* **desktop:** make the process sampler's event-loop test deterministic ([56bf238](https://gitlab.com/adea-ai/ade/adea/commit/56bf23893edd28a9e1f3a692b06b5b87daaea87f))
+* **desktop:** port the test-suite overlay's desktop test fixes ([9011678](https://gitlab.com/adea-ai/ade/adea/commit/90116782d1de34eaf5193a215a588924b65c04f5))
+* **desktop:** wait for prepared worktree retirement ([cb40ad3](https://gitlab.com/adea-ai/ade/adea/commit/cb40ad3b93e043a0a087e31da3e8ab3de292f49d))
+* **dev-view:** port the test-suite overlay's dev-view test fixes ([9607125](https://gitlab.com/adea-ai/ade/adea/commit/9607125cd9d34810ed09cdd88bb509c92df4f647))
+* **e2e:** declare the relay keyring 401 the revoked session causes ([e90cfc8](https://gitlab.com/adea-ai/ade/adea/commit/e90cfc8d3de175f91d7bbac7f58c0e6b57919be8))
+* **e2e:** guard the workspace archive lifecycle against unexpected page problems ([a6ac50e](https://gitlab.com/adea-ai/ade/adea/commit/a6ac50e55998bcd40c8356641f79c81a40764bb3))
+* **e2e:** judge the streaming delta against this machine's frame floor ([216d2a6](https://gitlab.com/adea-ai/ade/adea/commit/216d2a6eefb08d5a2d058880557ddc2f65c8cf45))
+* **e2e:** port the test-suite overlay's e2e fixes ([0b2cb3f](https://gitlab.com/adea-ai/ade/adea/commit/0b2cb3f6a8f47e91b0ca631147bbe20b9656a8ad))
+* **e2e:** stop matching the ui-sdk announcer as the app's alert ([1725676](https://gitlab.com/adea-ai/ade/adea/commit/17256768cec47d91ecd37587c9c4a62b2c686bbb))
+* expect the GitLab Linux desktop release job ([2941daa](https://gitlab.com/adea-ai/ade/adea/commit/2941daacf6699ce3aa1108abdb16d32b4420d0e7))
+* **harness:** seed offline OpenCode plugin dependencies ([cb09179](https://gitlab.com/adea-ai/ade/adea/commit/cb091794f2cca6ea1b3957d8ba6b5878a837c206))
+* **release:** cover Flatpak manifest staging directly ([725dcb4](https://gitlab.com/adea-ai/ade/adea/commit/725dcb45247c5533e98f4dec05c6f77fca2a93af))
+* **scripts:** port the test-suite overlay's script test fixes ([d4a0034](https://gitlab.com/adea-ai/ade/adea/commit/d4a00349fc6ec0457d15c73813f1e3bbd5684d1f))
+* **state:** wait for observed ticks after failures ([82e279b](https://gitlab.com/adea-ai/ade/adea/commit/82e279b44bb06390b5c7e97e627a587bc17a232f))
+* verify native ARM64 Debian and AppImage launches ([3950c68](https://gitlab.com/adea-ai/ade/adea/commit/3950c688eab2b2cd5504033c1f4fb921bd5bc573))
+* **web:** port the test-suite overlay's web unit and integration test fixes ([3452562](https://gitlab.com/adea-ai/ade/adea/commit/3452562660c6798ac022b614f6f1959ae979d9c8))
+* **web:** refresh Linux Threads snapshots ([3e84e5c](https://gitlab.com/adea-ai/ade/adea/commit/3e84e5c71ea8bfdf9bcec38341c43a5f4dc993d9))
+* **web:** wait for the Dev sidebar presentation to mount ([42b0386](https://gitlab.com/adea-ai/ade/adea/commit/42b0386087e38cb97ca1df8cef54cc42971d60e8))
+* **workspace-ui:** port the test-suite overlay's workspace-ui and ui test fixes ([53a5a6e](https://gitlab.com/adea-ai/ade/adea/commit/53a5a6ea87336011ff332ab3ba3359939416658c))
+
+
+### CI
+
+* allow Linux desktop dry-run on main ([53d77c3](https://gitlab.com/adea-ai/ade/adea/commit/53d77c3a4e197abb1f37c22d71959881a6b19c5d))
+* clean the checkout before the Linux desktop release ([711fc0c](https://gitlab.com/adea-ai/ade/adea/commit/711fc0ca6313a5940c1b84b76033d46dd8d77d27))
+* clear e2e receipt dirs before the Linux desktop release ([1da9c9c](https://gitlab.com/adea-ai/ade/adea/commit/1da9c9cdf001ede801c7f6ccc04314703aba55ed))
+* export the release tag for the Linux desktop script ([f02c551](https://gitlab.com/adea-ai/ade/adea/commit/f02c55116409a4e67948083cf0f0c0bcb7b55858))
+* **merge:** keep required checks on ordinary merge requests ([34eb526](https://gitlab.com/adea-ai/ade/adea/commit/34eb5268d68c28ad5a24a58e6c4484de6757d8da))
+* retire CircleCI; the release lane is on GitLab ([f08d3ba](https://gitlab.com/adea-ai/ade/adea/commit/f08d3ba29370eaef589d798fd46efca3cbecdab2))
+* run Adea Daily and Stable coordination on owned Linux ([9515078](https://gitlab.com/adea-ai/ade/adea/commit/9515078fad3c987f0e85b725fcffcea5622f36d4))
+* run Adea Linux desktop releases on hosted CircleCI ([310f45a](https://gitlab.com/adea-ai/ade/adea/commit/310f45a1f86b2b42b43efcceda7da82350fc6849))
+* run Adea release metadata and npm on hosted CircleCI ([cb2c827](https://gitlab.com/adea-ai/ade/adea/commit/cb2c82783e2020bf8ac2d70f83069d1704ef5bb4))
+* run the whole desktop release lane on GitLab ([c14eb34](https://gitlab.com/adea-ai/ade/adea/commit/c14eb34673bebb66d01cd39fd727a6b27704904c))
+* run the Windows desktop daily, and pin the release tag pipeline ([3d9e54f](https://gitlab.com/adea-ai/ade/adea/commit/3d9e54fc11e3c7ff470660bcc9fdd386ad84f0ab))
+* stage Adea Linux ARM64 packages on hosted CircleCI ([c18d6f8](https://gitlab.com/adea-ai/ade/adea/commit/c18d6f8416c4eecad8e667b951f76f096fe4a4ac))
+* start the Linux desktop release immediately ([9422aaa](https://gitlab.com/adea-ai/ade/adea/commit/9422aaa7d682f4dd2713a34cef929f61fe469b4c))
+* use shared release template ([5a2be98](https://gitlab.com/adea-ai/ade/adea/commit/5a2be98cb1c47cfecad7dba1833777f237a59940))
+* verify Adea ARM64 package artifacts on protected main ([3c99993](https://gitlab.com/adea-ai/ade/adea/commit/3c9999300f430522c83a37026aa40775423ddcc5))
+* verify the acceptance worker in the existing static lane ([296604b](https://gitlab.com/adea-ai/ade/adea/commit/296604b585636a5e18f8a35a7a52b46f9a66d8b8))
+
+
+### Maintenance
+
+* **deps:** lock file maintenance ([edb0b8b](https://gitlab.com/adea-ai/ade/adea/commit/edb0b8b8139fe33c4df42e9eaf81bbde40f14f8e))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.1.27 ([25fdff8](https://gitlab.com/adea-ai/ade/adea/commit/25fdff827a06bb1b6cf93256dc376df9c4ad96b3))
+
 ## [0.144.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.144.0...v0.144.1) (2026-11-29)
 
 
