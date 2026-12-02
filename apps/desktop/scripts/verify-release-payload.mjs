@@ -8,8 +8,14 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
+import * as frameworkDesktopHook from '@adea-ai/app-framework/desktop-build-hook'
 import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
+import {
+  LINUX_ACTIVATION_HELPER,
+  launcherUsesLinuxActivation,
+  linuxInstanceActivationBytes,
+} from '../shell/scripts/package-linux-instance-activation'
 import { machoCodeDigest } from './macho-code-digest.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
@@ -149,9 +155,24 @@ function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
 }
 
 /** Throws unless the Linux archive's launcher takes the single-instance lock before it starts. */
-function assertSingleInstanceLauncher(platform, archive, resources) {
+function assertSingleInstanceLauncher(platform, archive, resources, entries, options) {
   if (!platform.startsWith('linux-')) return false
   const launcher = tar(['-xOf', archive, `${resources}/main.js`])
+  if (launcherUsesLinuxActivation(launcher)) {
+    const path = `${resources}/${LINUX_ACTIVATION_HELPER}`
+    const matches = entries.filter((entry) => entry.replace(/^\.\//, '') === path)
+    const [helper] = matches
+    if (matches.length !== 1 || !tar(['-tvf', archive, helper]).startsWith('-'))
+      throw new Error('The app archive needs exactly one regular Linux instance activation helper')
+    if (!options.patchedLinuxActivationHelper?.equals(tar(['-xOf', archive, helper], 'buffer')))
+      throw new Error('The Linux instance activation helper differs from its source build')
+    return true
+  }
+  if (
+    options.requireLinuxActivation ??
+    frameworkDesktopHook.linuxLauncherSupportsActivation === true
+  )
+    throw new Error('The pinned Framework requires the Linux launcher instance activation guard')
   if (!launcher.includes(LINUX_INSTANCE_LOCK_GUARD))
     throw new Error(
       'The app archive ships the stock Linux launcher, which has no single-instance lock'
@@ -239,7 +260,13 @@ export function verifyReleasePayload(platform, archive, options = {}) {
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
   const voiceHelpers = mac ? assertPinnedVoiceHelpers(archive, entries, resources, options) : 0
-  const singleInstance = assertSingleInstanceLauncher(platform, archive, resources)
+  const singleInstance = assertSingleInstanceLauncher(
+    platform,
+    archive,
+    resources,
+    entries,
+    options
+  )
   return {
     files: listing.size,
     cloudOrigin: clientTarget.cloudOrigin,
@@ -266,10 +293,24 @@ export async function nativeWrapperProvenanceBytes(platform, env = process.env) 
   return bytes
 }
 
+export async function linuxActivationProvenanceBytes(platform, archive) {
+  if (!platform.startsWith('linux-')) return undefined
+  const launcher = tar(['-xOf', archive, 'Adea/Resources/main.js'])
+  return launcherUsesLinuxActivation(launcher) ? linuxInstanceActivationBytes() : undefined
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [platform, archive, ...extra] = process.argv.slice(2)
   if (!platform || !archive || extra.length)
     throw new Error('usage: verify-release-payload.mjs PLATFORM ARCHIVE')
   const patchedNativeWrapper = await nativeWrapperProvenanceBytes(platform)
-  console.log(JSON.stringify(verifyReleasePayload(platform, archive, { patchedNativeWrapper })))
+  const patchedLinuxActivationHelper = await linuxActivationProvenanceBytes(platform, archive)
+  console.log(
+    JSON.stringify(
+      verifyReleasePayload(platform, archive, {
+        patchedNativeWrapper,
+        patchedLinuxActivationHelper,
+      })
+    )
+  )
 }

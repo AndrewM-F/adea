@@ -39,7 +39,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.67.11",
+    "@adea-ai/app-framework": "0.67.16",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/auth": "workspace:*",
@@ -53,7 +53,7 @@
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
     "@adea-ai/ui": "0.162.39",
-    "@adea-ai/voice": "0.7.5",
+    "@adea-ai/voice": "0.7.11",
     "@adea-ai/workspace-nav": "workspace:*",
     "@adea-ai/workspace-ui": "workspace:*",
     "@lucide/solid": "1.79.0",

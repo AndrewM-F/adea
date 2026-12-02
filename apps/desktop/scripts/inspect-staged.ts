@@ -3,7 +3,11 @@
 // contents gate.
 import { readFile } from 'node:fs/promises'
 import { inspectStagedStep, releasePlatform } from '@adea-ai/app-framework/release-steps'
-import { nativeWrapperProvenanceBytes, verifyReleasePayload } from './verify-release-payload.mjs'
+import {
+  linuxActivationProvenanceBytes,
+  nativeWrapperProvenanceBytes,
+  verifyReleasePayload,
+} from './verify-release-payload.mjs'
 
 // `--local`: a local release; the framework inspects the staged installer read-only on this
 // (matching) machine instead of requiring a disposable GitHub-hosted runner.
@@ -20,6 +24,7 @@ const { identity, archive } = await inspectStagedStep(
   directory
 )
 const contents = verifyReleasePayload(platform, archive, {
+  patchedLinuxActivationHelper: await linuxActivationProvenanceBytes(platform, archive),
   patchedNativeWrapper: await nativeWrapperProvenanceBytes(platform),
 })
 console.log(JSON.stringify({ identity, contents }))

@@ -10,12 +10,14 @@
 // (privacy-usage-descriptions.ts).
 import secureDesktopBuild from '@adea-ai/app-framework/desktop-build-hook'
 import { addPrivacyUsageDescriptions } from './privacy-usage-descriptions'
+import { packageLinuxInstanceActivation } from './package-linux-instance-activation'
 import { pruneCefLocales } from './prune-cef-locales'
 
 export default async function postBuild(): Promise<void> {
   await secureDesktopBuild()
   const root = process.env.ELECTROBUN_BUILD_DIR
   if (!root) throw new Error('Invalid Electrobun build context')
+  if (process.env.ELECTROBUN_OS === 'linux') await packageLinuxInstanceActivation(root)
   const freed = await pruneCefLocales(root)
   if (freed) process.stdout.write(`Removed non-English CEF locales: ${freed} bytes\n`)
   if (process.platform === 'darwin')

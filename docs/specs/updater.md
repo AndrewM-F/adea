@@ -91,6 +91,11 @@ bundled by `electrobun.config.ts`) and quits; the helper swaps the staged tree i
 after the app exits and relaunches it. On the next start the shell reports what
 the helper did and cleans up after it.
 
+On Linux, another launch of the same application and channel first asks the
+running window to activate when its profile answers on the local socket. A
+relaunch during shutdown waits for the old process to release the launcher lock
+if its activation socket has already closed.
+
 ## User-visible policy
 
 The native version-dialog host is gated by the shared desktop-components build
