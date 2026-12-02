@@ -377,8 +377,8 @@ test('the answer is sent once while it is sending', async () => {
   expect(calls).toBe(1)
 })
 
-test('Threads leads with the machine that runs Octy and records a new choice', async () => {
-  const { publishMachineSelection, chosenMachine } = await import('../../src/machine-selection')
+test('Threads holds no machine controls; the composer and Machines settings own them', async () => {
+  const { publishMachineSelection } = await import('../../src/machine-selection')
   const desk = {
     runtimeNodeId: 'n1',
     deviceId: `rnr_${'1'.repeat(26)}`,
@@ -387,17 +387,18 @@ test('Threads leads with the machine that runs Octy and records a new choice', a
     state: 'online',
     lastSeenAt: null,
   } as const
-  const laptop = {
-    ...desk,
-    runtimeNodeId: 'n2',
-    deviceId: `rnr_${'2'.repeat(26)}`,
-    name: 'Laptop',
-    primary: false,
-    state: 'offline',
-  } as const
   publishMachineSelection('w-machines', {
-    machines: [desk, laptop],
-    choice: { machine: laptop, reason: 'chosen' } as never,
+    machines: [
+      desk,
+      {
+        ...desk,
+        runtimeNodeId: 'n2',
+        deviceId: `rnr_${'2'.repeat(26)}`,
+        name: 'Laptop',
+        primary: false,
+      },
+    ],
+    choice: { machine: desk, reason: 'primary' } as never,
   })
   const root = document.createElement('div')
   document.body.append(root)
@@ -407,33 +408,11 @@ test('Threads leads with the machine that runs Octy and records a new choice', a
         client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
         workspaceId="w-machines"
         channelId="c"
-        onClose={() => undefined}
-      />
-    ),
-    root
-  )
-  await until(
-    () => document.querySelector('[aria-label="Machine that runs Octy"]') !== null,
-    'the machine picker'
-  )
-  const machine = document.querySelector('[aria-label="Machine"]')!
-  expect(machine.querySelector('[aria-label="Machine that runs Octy"]')!.textContent).toContain(
-    'Laptop · offline'
-  )
-  // The composer carries the offline line, so Threads does not repeat it.
-  expect(machine.querySelector('[role="status"]')).toBeNull()
-  expect(chosenMachine('w-machines')).toBeNull()
-})
-
-test('a workspace with no machine list shows no picker', async () => {
-  const root = document.createElement('div')
-  document.body.append(root)
-  dispose = render(
-    () => (
-      <AgentThreads
-        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
-        workspaceId="w-none"
-        channelId="c"
+        approvals={{
+          requests: [{ id: 'm', kind: 'member', name: 'Ana', code: 'WXYZ' }],
+          onApprove: async () => undefined,
+          onDeny: async () => undefined,
+        }}
         onClose={() => undefined}
       />
     ),
@@ -441,6 +420,10 @@ test('a workspace with no machine list shows no picker', async () => {
   )
   await shows('No threads yet.')
   expect(document.querySelector('[aria-label="Machine"]')).toBeNull()
+  expect(document.querySelector('[aria-label="Machine that runs Octy"]')).toBeNull()
+  expect(document.querySelector('[data-machine-picker]')).toBeNull()
+  // Member requests stay in Threads.
+  expect(document.querySelector('[aria-label="Requests"]')).not.toBeNull()
 })
 
 const digest = `sha256:${'a'.repeat(64)}`
