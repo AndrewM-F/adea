@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Adea
+Comment=Desktop workspace for local coding agents
+Exec=adea %U
+Icon=dev.adea.desktop
+Terminal=false
+Categories=Development;

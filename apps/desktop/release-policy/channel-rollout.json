@@ -61,9 +61,9 @@
         "echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/adea.gpg] https://adea.dev/releases/apt/adea stable main' | sudo tee /etc/apt/sources.list.d/adea.list >/dev/null",
         "sudo apt update"
       ],
-      "install": "sudo apt install adea",
-      "upgrade": "sudo apt update && sudo apt install --only-upgrade adea",
-      "uninstall": "sudo apt remove adea",
+      "install": "sudo apt install adea-desktop",
+      "upgrade": "sudo apt update && sudo apt install --only-upgrade adea-desktop",
+      "uninstall": "sudo apt remove adea-desktop",
       "updates": "manager",
       "waitingOn": [
         "Linux x64 .deb in the release (adea#290)",
@@ -154,7 +154,7 @@
       "uninstall": "flatpak uninstall dev.adea.desktop",
       "updates": "manager",
       "waitingOn": [
-        "proof that local projects, terminals and host agent CLIs work in the sandbox (linux-channel-proof flatpak)",
+        "maintained build dependencies, host agent CLIs and qualification on supported desktop environments",
         "Flathub submission and verified app id"
       ]
     }

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+for archive in *.deb; do
+  dir=$(mktemp -d)
+  member=$(ar t "$archive" | awk '/^data.tar.(xz|zst|gz)$/ { print }')
+  test -n "$member"
+  ar p "$archive" "$member" > "$dir/$member"
+  mkdir "$dir/payload"
+  tar -xf "$dir/$member" -C "$dir/payload"
+  cp -a "$dir/payload/usr/lib/x86_64-linux-gnu/"*.so.* /app/lib/
+  set -- "$dir/payload/usr/share/doc/"*/copyright
+  install -Dm644 "$1" "/app/share/licenses/${archive%.deb}/copyright"
+  rm -rf -- "$dir"
+done

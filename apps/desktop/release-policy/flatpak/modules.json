@@ -1,0 +1,137 @@
+[
+  {
+    "name": "libxcb",
+    "buildsystem": "autotools",
+    "config-opts": ["--disable-static"],
+    "sources": [
+      {
+        "type": "archive",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb_1.17.0.orig.tar.gz",
+        "sha256": "2c69287424c9e2128cb47ffe92171e10417041ec2963bceafb65cb3fcf8f0b85"
+      },
+      {
+        "type": "patch",
+        "path": "libxcb-pathname-only.patch"
+      }
+    ],
+    "post-install": [
+      "install -Dm644 /run/build/libxcb/COPYING /app/share/licenses/libxcb-1.17.0/COPYING"
+    ],
+    "cleanup": ["/lib/libxcb-*", "/lib/libxcb.so", "/include", "/lib/pkgconfig"]
+  },
+  {
+    "name": "libfontenc",
+    "buildsystem": "autotools",
+    "sources": [
+      {
+        "type": "archive",
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/libfontenc-1.1.10.tar.xz",
+        "sha256": "daa186a49e3cc2b6fc585ca09971351e6f010f618abc6a164eda82e42e4aa4d6"
+      }
+    ],
+    "config-opts": ["--disable-static"],
+    "post-install": [
+      "install -Dm644 /run/build/libfontenc/COPYING /app/share/licenses/libfontenc-1.1.10/COPYING"
+    ]
+  },
+  {
+    "name": "libXfont2",
+    "buildsystem": "autotools",
+    "sources": [
+      {
+        "type": "archive",
+        "url": "https://xorg.freedesktop.org/archive/individual/lib/libXfont2-2.0.10.tar.xz",
+        "sha256": "cef1f4ad9cd69f439bb1ac484bdc8f9d7f8e70215b92d8ca86b96e31513e5f9c"
+      }
+    ],
+    "config-opts": ["--disable-static"],
+    "post-install": [
+      "install -Dm644 /run/build/libXfont2/COPYING /app/share/licenses/libXfont2-2.0.10/COPYING"
+    ]
+  },
+  {
+    "name": "libxcvt",
+    "buildsystem": "meson",
+    "sources": [
+      {
+        "type": "archive",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcvt/libxcvt_0.1.3.orig.tar.xz",
+        "sha256": "a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01"
+      }
+    ],
+    "config-opts": [],
+    "post-install": [
+      "install -Dm644 /run/build/libxcvt/COPYING /app/share/licenses/libxcvt-0.1.3/COPYING"
+    ]
+  },
+  {
+    "name": "xwayland",
+    "buildsystem": "meson",
+    "sources": [
+      {
+        "type": "archive",
+        "url": "https://xorg.freedesktop.org/archive/individual/xserver/xwayland-24.1.15.tar.xz",
+        "sha256": "7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e"
+      }
+    ],
+    "config-opts": [
+      "-Dsecure-rpc=false",
+      "-Dxdmcp=false",
+      "-Dlisten_tcp=false",
+      "-Dlisten_local=false",
+      "-Dlisten_unix=false",
+      "-Dxwayland_ei=false",
+      "-Dsystemd_notify=false",
+      "-Dxvfb=false",
+      "-Ddocs=false",
+      "-Ddevel-docs=false",
+      "-Dxkb_dir=/usr/share/xkeyboard-config-2",
+      "-Dxkb_output_dir=/tmp",
+      "-Dxkb_bin_dir=/usr/bin"
+    ],
+    "post-install": [
+      "install -Dm644 /run/build/xwayland/COPYING /app/share/licenses/xwayland-24.1.15/COPYING"
+    ]
+  },
+  {
+    "name": "ayatana-runtime",
+    "buildsystem": "simple",
+    "build-commands": ["sh install-ayatana-libraries"],
+    "sources": [
+      {
+        "type": "file",
+        "path": "install-ayatana-libraries"
+      },
+      {
+        "type": "file",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-appindicator/libayatana-appindicator3-1_0.5.94-1build1_amd64.deb",
+        "sha256": "bd33f95efc37c2dfe11d8fd365524d124e96e48e4157c35bf0351fae3c494b9d",
+        "dest-filename": "libayatana-appindicator3-1.deb"
+      },
+      {
+        "type": "file",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-indicator/libayatana-indicator3-7_0.9.4-2_amd64.deb",
+        "sha256": "e86190cb4138ded3e408527d41e7e2bd56a7c651b17e1a53e6b0eb46a2533309",
+        "dest-filename": "libayatana-indicator3-7.deb"
+      },
+      {
+        "type": "file",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/ayatana-ido/libayatana-ido3-0.4-0_0.10.4-1build1_amd64.deb",
+        "sha256": "4370ae093a09ec3b5193b080937ba73a23197c0d8aefb9b0ef964fbe156bb53a",
+        "dest-filename": "libayatana-ido3-0.4-0.deb"
+      },
+      {
+        "type": "file",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdbusmenu/libdbusmenu-glib4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
+        "sha256": "92e0340601b2cae7bc3780f309bc7d1bef2812413a03a0430e92da638df8be15",
+        "dest-filename": "libdbusmenu-glib4.deb"
+      },
+      {
+        "type": "file",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdbusmenu/libdbusmenu-gtk3-4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
+        "sha256": "0e36b3dfba6349cd8d35bf59a64049ed43efc88e9f12e4bebd9d3093889ecba5",
+        "dest-filename": "libdbusmenu-gtk3-4.deb"
+      }
+    ]
+  }
+]

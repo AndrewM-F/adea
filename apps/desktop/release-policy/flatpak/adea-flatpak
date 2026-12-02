@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; then
+  echo 'Adea Flatpak requires a Wayland session without a host X11 socket.' >&2
+  exit 1
+fi
+
+state=$(mktemp -d "${XDG_RUNTIME_DIR:?}/adea-display.XXXXXX")
+display_pid=
+app_pid=
+cleanup() {
+  if [ -n "$app_pid" ]; then
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+  fi
+  if [ -n "$display_pid" ]; then
+    kill "$display_pid" 2>/dev/null || true
+    wait "$display_pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$state"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+export DISPLAY=unix/:55 XAUTHORITY="$state/authority"
+export ADEA_LINUX_PACKAGE_FORMAT=flatpak
+/app/libexec/private-xwayland "$XAUTHORITY" &
+display_pid=$!
+if ! timeout 10 sh -c '
+  while kill -0 "$1" 2>/dev/null; do
+    if /app/libexec/private-xwayland --ready; then exit 0; fi
+    sleep .2
+  done
+  exit 1
+' sh "$display_pid"; then
+  echo 'Adea could not start its private Xwayland display.' >&2
+  exit 1
+fi
+
+/app/lib/adea/bin/launcher "$@" &
+app_pid=$!
+status=0
+wait "$app_pid" || status=$?
+app_pid=
+exit "$status"

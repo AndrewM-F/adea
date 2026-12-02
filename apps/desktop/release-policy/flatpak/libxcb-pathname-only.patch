@@ -1,0 +1,9 @@
+--- a/configure
++++ b/configure
+@@ -21548,5 +21548,3 @@
+ linux*)
+-
+-printf "%s\n" "#define HAVE_ABSTRACT_SOCKETS 1" >>confdefs.h
+-
++        # The Adea sandbox uses a private pathname socket for every X11 client.
+         ;;
