@@ -1,10 +1,38 @@
 import type { ApiRuntimeConnection, ApiRuntimeNodeConnectionsResponse } from '@adea-ai/api-client'
+import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 
 const FRESHNESS_WINDOW_MS = 5 * 60 * 1000
 export type NodeProof = Pick<
   ApiRuntimeNodeConnectionsResponse['node'],
   'health' | 'pairingState' | 'lastProofAt'
 >
+
+/** Registration and signed relay approval are separate observations. */
+export function runtimeNodeApproval(
+  node: Pick<
+    ApiRuntimeNodeConnectionsResponse['node'],
+    'pairingState' | 'controlPlaneRuntimeNodeRefId'
+  >,
+  machine: RelayMachine | undefined,
+  denied = false
+): Readonly<{ label: string; variant: 'outline' | 'secondary' | 'destructive' }> {
+  if (node.pairingState === 'revoked') return { label: 'Revoked', variant: 'destructive' }
+  const state = machine?.deviceId === node.controlPlaneRuntimeNodeRefId ? machine?.state : undefined
+  if (denied && (state === undefined || state === 'not_approved'))
+    return { label: 'Denied', variant: 'destructive' }
+  switch (state) {
+    case undefined:
+      return { label: 'Paired · approval status unavailable', variant: 'outline' }
+    case 'online':
+      return { label: 'Approved and online', variant: 'secondary' }
+    case 'offline':
+      return { label: 'Approved · offline', variant: 'secondary' }
+    case 'not_approved':
+      return { label: 'Paired, waiting for approval', variant: 'outline' }
+    case 'revoked':
+      return { label: 'Revoked', variant: 'destructive' }
+  }
+}
 
 /** Either authoritative registration read can downgrade the inspector. */
 export function conservativeNodeProof(first: NodeProof, second: NodeProof, now: number): NodeProof {

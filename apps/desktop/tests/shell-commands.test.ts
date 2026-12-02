@@ -102,7 +102,25 @@ describe('desktop shell command surface', () => {
         deviceFingerprint: 'CCCC-DDDD',
         requestedAt: '2026-10-31T12:00:00.000Z',
       })
-      const wired = createCommandSurface(dataDir, { relayApprovals })
+      const pending = { code: 'ABCD-EFGH', expiresAt: '2026-10-31T12:10:00.000Z' }
+      const wired = createCommandSurface(dataDir, {
+        relayApprovals: {
+          ...relayApprovals,
+          pendingEnrollment: (workspaceId) => (workspaceId === 'w1' ? pending : undefined),
+        },
+      })
+      expect(await wired('relay_device_pending_enrollment', { workspaceId: 'w1' })).toEqual({
+        ok: true,
+        value: pending,
+      })
+      expect(await wired('relay_device_pending_enrollment', { workspaceId: 'w2' })).toEqual({
+        ok: true,
+        value: null,
+      })
+      expect(await wired('relay_device_pending_enrollment')).toEqual({
+        ok: false,
+        error: 'relay_enrollment_invalid',
+      })
       expect(await wired('relay_approvals_list')).toMatchObject({
         ok: true,
         value: [{ requestId: 'r1', kind: 'session', sessionFingerprint: 'AAAA-BBBB' }],

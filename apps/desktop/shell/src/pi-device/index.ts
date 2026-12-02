@@ -46,6 +46,8 @@ import {
   publishPrimaryRelayKeyring,
   relayDeviceEnrolled,
   requestRelayDeviceApproval,
+  type RelayApprovalDecision,
+  type RelayDeviceApprovalRequest,
   revokeDepartedMembers,
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
@@ -137,6 +139,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Host states Start replaces with a fresh host: it exited, or it never became ready. */
 const STOPPED_HOST_STATES: ReadonlySet<PiHostState> = new Set(['exited', 'not_ready', 'unverified'])
 
+export type PiDevicePendingEnrollment = Readonly<{
+  code: string
+  expiresAt: string
+  denied?: true
+  deviceId?: string
+}>
+
 export function createPiDeviceManager(
   options: Readonly<{
     dataDir: string
@@ -176,7 +185,7 @@ export function createPiDeviceManager(
      * Asks this machine's person whether to let a browser or phone session send commands, after
      * comparing both fingerprints. Without it the primary device approves nothing.
      */
-    confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<boolean>
+    confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision>
     /**
      * Whether the person is at the app window, where they answer those prompts. While they are not,
      * an idle approval round waits longer (relay-approval-poll.ts); `wakeRelayApprovals` runs one
@@ -229,6 +238,9 @@ export function createPiDeviceManager(
   hostPort(): number
   /** The synced folder running with the relay, with the folder it syncs. */
   deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+  /** The active hosted workspace’s unconfirmed device enrollment request. */
+  pendingEnrollment(workspaceId: string): PiDevicePendingEnrollment | undefined
+  retryEnrollment(workspaceId: string): Promise<boolean>
   /** The latest time the running host reported its spend reaching the alert line, if it has. */
   spendAlert(): PiHostSpendAlert | undefined
   /**
@@ -271,6 +283,8 @@ export function createPiDeviceManager(
          */
         liveSession: LiveSession | undefined
         pairedAt: number
+        pendingEnrollment?: () => PiDevicePendingEnrollment | undefined
+        retryEnrollment?: () => Promise<boolean>
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
         stop(): Promise<boolean>
       }
@@ -581,42 +595,56 @@ export function createPiDeviceManager(
         : undefined
     // Any other machine asks the primary device to add its key, until the primary signs it in.
     let enrolling = false
-    let pending: { code: string; expiresAt: string } | undefined
-    const enrollTick = () => {
-      if (enrolling) return
+    let pending: RelayDeviceApprovalRequest | undefined
+    let stopped = false
+    const enrollTick = async (retry = false): Promise<boolean> => {
+      if (stopped || enrolling || (retry && !pending?.denied)) return false
       enrolling = true
-      void (async () => {
-        const state = await isEnrolled(keyringInput).catch(() => 'unavailable' as const)
-        if (state === 'primary') {
-          clearInterval(enrollment)
-          return
-        }
-        if (state === 'enrolled') {
+      try {
+        const state = await isEnrolled(keyringInput, retry ? undefined : pending?.requestId)
+        if (stopped || !targetIsCurrent(target, capturedGeneration)) return false
+        if (state === 'primary' || state === 'enrolled') {
           clearInterval(enrollment)
           pending = undefined
-          options.onEnrollment?.({ state: 'enrolled' })
-          return
+          if (state === 'enrolled') options.onEnrollment?.({ state: 'enrolled' })
+          return false
         }
-        if (state !== 'not_enrolled') return
-        if (pending && Date.parse(pending.expiresAt) > Date.now()) return
-        const asked = await requestEnrollment({ ...keyringInput, label: options.displayName })
-        if (typeof asked === 'string') return
-        pending = { code: asked.fingerprint, expiresAt: asked.expiresAt }
+        if (state === 'denied' && pending) {
+          pending = { ...pending, denied: true }
+          return false
+        }
+        if (state !== 'not_enrolled') return false
+        // Desktops have a Retry action. A headless requester can ask once the receipt expires.
+        if (
+          pending &&
+          !retry &&
+          ((pending.denied && options.machine !== 'vps') || Date.parse(pending.expiresAt) > now())
+        )
+          return false
+        const asked = await requestEnrollment({
+          ...keyringInput,
+          label: options.displayName,
+          ...(retry && pending ? { retryRequestId: pending.requestId } : {}),
+        })
+        if (stopped || !targetIsCurrent(target, capturedGeneration) || typeof asked === 'string')
+          return false
+        pending = asked
+        if (asked.denied) return false
         options.onEnrollment?.({
           state: 'waiting',
           code: asked.fingerprint,
           expiresAt: asked.expiresAt,
         })
-      })()
-        .catch(() => undefined)
-        .finally(() => {
-          enrolling = false
-        })
+        return true
+      } catch {
+        return false
+      } finally {
+        enrolling = false
+      }
     }
     const enrollment = setInterval(enrollTick, RELAY_ENROLLMENT_POLL_MS)
-    enrollTick()
+    void enrollTick()
     let shutdown: Promise<boolean> | undefined
-    let stopped = false
     running = {
       key,
       local: Object.freeze({
@@ -632,6 +660,15 @@ export function createPiDeviceManager(
       keyringInput,
       liveSession,
       pairedAt: now(),
+      pendingEnrollment: () =>
+        !stopped && pending
+          ? {
+              code: pending.fingerprint,
+              expiresAt: pending.expiresAt,
+              ...(pending.denied ? { denied: true, deviceId: pairing.runtimeNodeRefId } : {}),
+            }
+          : undefined,
+      retryEnrollment: () => enrollTick(true),
       sync: undefined,
       stop() {
         if (shutdown) return shutdown
@@ -775,6 +812,7 @@ export function createPiDeviceManager(
             root: target.root,
             // The host's sessions join the log as session history; read on loopback each round.
             piHost: () => (running === entry ? entry.local : undefined),
+            enrollment: () => (running === entry ? entry.pendingEnrollment?.() : undefined),
             ...(options.harnessSessions ? { harness: options.harnessSessions } : {}),
           }),
         }
@@ -815,6 +853,22 @@ export function createPiDeviceManager(
     localHost: () => running?.local,
     hostPort: () => port,
     deviceSync: () => running?.sync,
+    pendingEnrollment(workspaceId) {
+      if (
+        running?.local.workspaceId !== workspaceId ||
+        options.currentWorkspaceId() !== workspaceId
+      )
+        return undefined
+      return running.pendingEnrollment?.()
+    },
+    retryEnrollment(workspaceId) {
+      if (
+        running?.local.workspaceId !== workspaceId ||
+        options.currentWorkspaceId() !== workspaceId
+      )
+        return Promise.resolve(false)
+      return running.retryEnrollment?.() ?? Promise.resolve(false)
+    },
     spendAlert: () => spendAlert,
     async approvedOwnSession(sessionFingerprint) {
       const input = running?.keyringInput

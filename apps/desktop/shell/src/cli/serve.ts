@@ -24,6 +24,7 @@ import {
   answerRelaySessionApprovals,
   revokeRelaySessionKey,
   type RelaySessionApprovalPrompt,
+  type RelayApprovalDecision,
 } from '../pi-device/relay-keyring'
 import { startDirectService, type DirectService } from './direct'
 import {
@@ -73,7 +74,7 @@ export function createOperatorApproval(
     sleep?: (ms: number) => Promise<void>
     now?: () => number
   }>
-): (prompt: RelaySessionApprovalPrompt) => Promise<boolean> {
+): (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision> {
   const waitMs = input.waitMs ?? RELAY_APPROVAL_WAIT_MS
   const pollMs = input.pollMs ?? 1_000
   const sleep = input.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -85,7 +86,7 @@ export function createOperatorApproval(
       pending: file.pending.filter((entry) => entry.sessionFingerprint !== code),
       decisions: Object.fromEntries(Object.entries(file.decisions).filter(([key]) => key !== code)),
     })
-    return decision === 'approve'
+    return decision === 'approve' ? true : decision === 'deny' ? 'denied' : false
   }
   return async (prompt) => {
     const code = prompt.sessionFingerprint

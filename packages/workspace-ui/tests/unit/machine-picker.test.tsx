@@ -5,6 +5,7 @@ import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { MachinePicker, WorkspaceMachinePicker, machineOptionLabel } =
   await import('../../src/machine-picker')
 const {
@@ -183,4 +184,38 @@ test("this computer offline says its agent host isn't responding, never to start
   expect(
     machineChoiceCopy({ machine: { ...local, state: 'online' }, reason: 'primary' })
   ).toBeNull()
+})
+
+test('the conversation machine picker links waiting requests to review', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const [review, setReview] = createSignal(true)
+  let opened = 0
+  dispose = render(
+    () => (
+      <WorkspaceMachinePicker
+        workspaceId="approval-ws"
+        approvalReview={
+          review()
+            ? {
+                count: 2,
+                open: () => {
+                  opened++
+                },
+              }
+            : undefined
+        }
+      />
+    ),
+    root
+  )
+  const button = [...root.querySelectorAll('button')].find((entry) =>
+    entry.textContent?.includes('2 pending machine approvals')
+  )
+  expect(button).toBeDefined()
+  button?.click()
+  expect(opened).toBe(1)
+  setReview(false)
+  flush()
+  expect(root.textContent).not.toContain('pending machine approvals')
 })

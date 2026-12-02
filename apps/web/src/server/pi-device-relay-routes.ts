@@ -14,12 +14,16 @@ import {
 } from '@adea-ai/db'
 import {
   isPiRelaySenderKeyId,
+  isPiRelayDeviceDenialSignature,
+  parsePiRelaySessionApproval,
+  verifyPiRelayDeviceDenial,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
   PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
 import { Data, Effect } from 'effect'
 
+import { readBoundedRequestBytes } from './bounded-request-body'
 import { provideRequestDatabase } from './database'
 import { desktopSessionCompanion } from './desktop-session-companion'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
@@ -533,7 +537,31 @@ export const handlePiDeviceRelayKeyringReadProgram = (
     if (stored.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
     const keyring = routingFields(yield* Effect.promise(() => stored.text()))
     if (!keyring) return yield* Effect.fail(new RelayServiceUnavailable())
-    return workspaceJsonResponse({ keyring }, access.resolution, request)
+    const requestId = new URL(request.url).searchParams.get('approvalRequest')
+    let denial
+    if (requestId && REQUEST_ID.test(requestId)) {
+      const result = yield* Effect.promise(() =>
+        relayObject(
+          access.namespace,
+          access.workspaceId,
+          `/session-approvals?principal=${encodeURIComponent(access.principalId)}&request=${requestId}`
+        ).catch(() => null)
+      )
+      const approval = result?.ok
+        ? parsePiRelaySessionApproval(yield* Effect.promise(() => result.json().catch(() => null)))
+        : null
+      if (
+        approval?.denialSignature &&
+        approval.principalId === access.principalId &&
+        approval.requestId === requestId
+      )
+        denial = approval
+    }
+    return workspaceJsonResponse(
+      { keyring, ...(denial ? { denial } : {}) },
+      access.resolution,
+      request
+    )
   })
 
 export function handlePiDeviceRelayKeyringRead(
@@ -649,14 +677,22 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
         request
       )
     }
+    const retry = new URL(request.url).searchParams.get('retry')
+    if (retry !== null && !REQUEST_ID.test(retry))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const asked = yield* Effect.promise(() => request.text())
     if (asked.length > 1_024) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const created = yield* Effect.promise(() =>
-      relayObject(access.namespace, access.workspaceId, path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: asked,
-      })
+      relayObject(
+        access.namespace,
+        access.workspaceId,
+        retry === null ? path : `${path}&retry=${retry}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: asked,
+        }
+      )
     )
     if (created.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     if (created.status === 429)
@@ -713,13 +749,49 @@ export const handlePiDeviceRelaySessionApprovalProgram = (
       !(yield* Effect.promise(() => managesWorkspace(access, params.workspaceId)))
     )
       return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    const closed = yield* Effect.promise(() =>
-      relayObject(
-        access.namespace,
-        access.workspaceId,
-        `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`,
-        { method: 'DELETE' }
+    const path = `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`
+    if (request.method === 'PUT') {
+      const body = yield* Effect.promise(() => readBoundedRequestBytes(request, 86))
+      const signature = body ? new TextDecoder().decode(body) : null
+      if (!isPiRelayDeviceDenialSignature(signature))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const listed = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, path)
       )
+      if (listed.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (listed.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      const approval = parsePiRelaySessionApproval(yield* Effect.promise(() => listed.json()))
+      if (
+        !approval ||
+        approval.principalId !== principalId ||
+        approval.requestId !== params.requestId
+      )
+        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const database = yield* (yield* RequestDatabase).client
+      const nodes = yield* Effect.promise(() =>
+        listRuntimeNodesForUser(database, params.workspaceId)
+      )
+      const primary = relayPrimaryDevice(nodes)
+      if (
+        !primary ||
+        !(yield* Effect.promise(() =>
+          verifyPiRelayDeviceDenial(
+            access.workspaceId,
+            { ...approval, denialSignature: signature },
+            primary.primarySigningPublicKey
+          )
+        ))
+      )
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const result = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, path, { method: 'PUT', body: signature })
+      )
+      if (result.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (result.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse({ denied: true }, access.resolution, request)
+    }
+    const closed = yield* Effect.promise(() =>
+      relayObject(access.namespace, access.workspaceId, path, { method: 'DELETE' })
     )
     if (closed.status === 404) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     if (closed.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())

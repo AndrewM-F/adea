@@ -26,6 +26,7 @@ import {
 } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -177,6 +178,7 @@ function VoiceSettings(props: { client: VoiceClient }) {
  */
 export function workspaceSettingsSections(options: {
   workspaceName(): string
+  machineApprovalCount?: () => number
   render(section: SettingsSection): JSX.Element
   /** The device's voice client; the Voice section renders the framework's panel over it. */
   voice?: () => VoiceClient | undefined
@@ -189,7 +191,27 @@ export function workspaceSettingsSections(options: {
       id: section,
       label: settingsSectionLabels[section],
       group: settingsSectionGroups[section],
-      icon: <Icon aria-hidden="true" />,
+      icon:
+        section === 'workspace-machines' && options.machineApprovalCount ? (
+          <span class="inline-flex items-center gap-1">
+            <Icon aria-hidden="true" />
+            <Show when={options.machineApprovalCount?.()}>
+              {(count) => (
+                <Badge
+                  aria-label={
+                    count() === 1
+                      ? '1 pending machine approval'
+                      : `${count()} pending machine approvals`
+                  }
+                >
+                  {count()}
+                </Badge>
+              )}
+            </Show>
+          </span>
+        ) : (
+          <Icon aria-hidden="true" />
+        ),
     }
     if (section === 'voice')
       return {

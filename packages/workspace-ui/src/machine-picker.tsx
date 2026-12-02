@@ -1,5 +1,6 @@
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -94,11 +95,31 @@ export function MachinePicker(props: {
   )
 }
 
+export type MachineApprovalReview = Readonly<{ count: number; open(): void }>
+
 /** The current workspace's machine, available beside the Agent conversation. */
-export function WorkspaceMachinePicker(props: { workspaceId: string }) {
+export function WorkspaceMachinePicker(props: {
+  workspaceId: string
+  approvalReview?: MachineApprovalReview
+}) {
   const selection = () => machineSelection(props.workspaceId)
   return (
     <section aria-label="Machine that runs Octy" class="flex flex-col gap-1">
+      <Show when={props.approvalReview}>
+        {(review) => (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            class="self-start"
+            onClick={() => review().open()}
+          >
+            {review().count === 1
+              ? '1 pending machine approval'
+              : `${review().count} pending machine approvals`}
+          </Button>
+        )}
+      </Show>
       <Show
         when={selection()}
         fallback={

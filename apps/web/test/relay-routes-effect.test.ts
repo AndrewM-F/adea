@@ -5,7 +5,14 @@
 // and the response helpers are the real ones. Outside this file's tests every seam hands the call
 // to the real module, so other suites in the same run see the real code.
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
-import { parsePiDeviceRelayPresence } from '@adea-ai/types/pi-device-relay'
+import {
+  parsePiDeviceRelayPresence,
+  piRelayDeviceDenialSigningInput,
+} from '@adea-ai/types/pi-device-relay'
+import {
+  generateRelaySigningKeyPair,
+  encodeBase64Url,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Effect } from 'effect'
 import { familyProblems } from './contracts/route-families-encoded'
 import { requestDatabaseLayer } from '../src/server/effect/database'
@@ -120,7 +127,10 @@ mock.module('@adea-ai/db', () => ({
     async (...args: unknown[]) => {
       record('listRuntimeNodesForUser', args.slice(1))
       failing('listNodes')
-      return [NODE]
+      const primarySigningPublicKey = failures.get('primarySigningPublicKey')
+      return typeof primarySigningPublicKey === 'string'
+        ? [{ ...NODE, keys: [{ ...NODE.keys[0]!, publicKey: primarySigningPublicKey }] }]
+        : [NODE]
     }
   ),
   readLeadTurnRuntime: through(realDb, 'readLeadTurnRuntime', async (...args: unknown[]) => {
@@ -908,6 +918,46 @@ describe('relay session approvals', () => {
       params: { requestId: REQUEST_ID, workspaceId: WORKSPACE_ID },
     })
     expect(await snapshot(badPrincipal)).toMatchObject({ body: invalid, status: 400 })
+  })
+
+  test('keeps only a denial signed by the workspace primary for the exact device request', async () => {
+    const primary = await generateRelaySigningKeyPair('device')
+    failures.set('primarySigningPublicKey', primary.publicKey)
+    const approval = {
+      requestId: REQUEST_ID,
+      principalId: 'user:user-1',
+      deviceId: 'rnr_01JABCDEF0123456789ABCDEFJ',
+      label: 'Office laptop',
+      signingPublicKey: Buffer.alloc(32, 8).toString('base64url'),
+      encryptionPublicKey: Buffer.alloc(32, 9).toString('base64url'),
+      encryptionKeySignature: Buffer.alloc(64, 10).toString('base64url'),
+      requestedAt: '2031-01-01T00:00:00.000Z',
+      expiresAt: '2031-01-01T00:10:00.000Z',
+    }
+    const sign = async (workspaceId: string) =>
+      encodeBase64Url(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            'Ed25519',
+            primary.privateKey,
+            piRelayDeviceDenialSigningInput(workspaceId, approval)
+          )
+        )
+      )
+    objectReply = (_path, init) =>
+      init?.method === 'PUT' ? new Response(null, { status: 204 }) : json(200, approval)
+    const submit = (signature: string) =>
+      approvalRoute.PUT!({
+        request: send('PUT', `${path}/${REQUEST_ID}`, { body: signature }),
+        params: { requestId: REQUEST_ID, workspaceId: WORKSPACE_ID },
+      })
+    expect((await submit(await sign('different-workspace'))).status).toBe(400)
+    expect(callsNamed('relayObject').map(({ args }) => args[2])).toEqual(['GET'])
+    expect(await snapshot(await submit(await sign(CP_WORKSPACE)))).toMatchObject({
+      body: { denied: true },
+      status: 200,
+    })
+    expect(callsNamed('relayObject').map(({ args }) => args[2])).toEqual(['GET', 'GET', 'PUT'])
   })
 
   test("closes another member's request only for a manager, 404 for a member", async () => {

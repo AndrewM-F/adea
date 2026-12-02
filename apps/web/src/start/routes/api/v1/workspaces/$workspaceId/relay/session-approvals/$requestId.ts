@@ -7,6 +7,7 @@ export const Route = createFileRoute(
   server: {
     handlers: {
       DELETE: ({ request, params }) => handlePiDeviceRelaySessionApproval(request, params),
+      PUT: ({ request, params }) => handlePiDeviceRelaySessionApproval(request, params),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

@@ -262,6 +262,21 @@ sixty-second member-revocation check is unchanged. Stopping or switching the
 workspace stops its poller; hiding the window does not imply the shell stopped.
 This behavior ships in the desktop artifact, not just the web Worker.
 
+A requesting desktop shows its own pending device fingerprint in Settings ›
+Machines for the active workspace. The view hides expired codes while the shell
+renews the request. A workspace switch or a stopped host clears the displayed
+request. The view reads the pending request already held by the shell.
+The Machines list distinguishes registration, approval and relay presence using
+the latest verified keyring and the matching registered device.
+An unanswered machine request stays visible in the matching workspace through
+a count in Settings › Machines and a review button beside the composer’s machine
+selector.
+The main machine signs an explicit denial for the exact request, workspace,
+principal and device key. The relay keeps the decision briefly for the
+requester. Automatic enrollment reuses that request while it is retained. A
+desktop that verified a denial waits for Retry before asking again. Request
+expiry, a failed verification and an unavailable relay carry no denial.
+
 The primary device keeps the workspace's signed sender keyring in
 `<workspace>.keyring.json`, a last-good copy in `<workspace>.keyring.json.bak`, and
 its content-key versions (no key, only version numbers, rotation time, the revoked

@@ -1163,6 +1163,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const machineRequests = createMemo(() =>
     approvalRequests().filter((request) => request.kind === 'machine')
   )
+  const workspaceMachineRequests = (workspaceId: string | undefined) =>
+    workspaceId
+      ? relayApprovals
+          .approvals()
+          .filter((request) => request.kind === 'device' && request.workspaceId === workspaceId)
+      : []
+  const machineApprovalCount = (workspaceId: string) => workspaceMachineRequests(workspaceId).length
   const threadRequests = createMemo(() =>
     approvalRequests().filter((request) => request.kind !== 'machine')
   )
@@ -1790,6 +1797,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       active={agentShowing}
       restoreFocusRef={sidebarOpener}
       taskBoardOnly={taskBoardOnly()}
+      reviewMachineApprovals={(workspaceId) => {
+        if (workspaceId !== props.activeWorkspace?.id) return undefined
+        const count = machineApprovalCount(workspaceId)
+        return count > 0 ? { count, open: () => openSettings('workspace-machines') } : undefined
+      }}
       client={props.client}
       deepLink={deepLink}
       onConsumeDeepLink={consumeDeepLink}
@@ -2210,9 +2222,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       <Show when={settingsWorkspace()}>
         {(workspace) => (
           <Loading fallback={<LoadingIndicator label="Loading settings" />}>
-            <Show when={section === 'workspace-machines' && machineRequests().length > 0}>
+            <Show
+              when={section === 'workspace-machines' && machineApprovalCount(workspace().id) > 0}
+            >
               <ApprovalRequests
-                requests={machineRequests()}
+                requests={workspaceMachineRequests(workspace().id).map(relayApprovalRequest)}
                 onApprove={relayApprovals.approve}
                 onDeny={relayApprovals.deny}
               />
@@ -2346,6 +2360,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const settingsConfig: ApplicationSettingsConfig = {
     sections: workspaceSettingsSections({
       workspaceName: () => props.activeWorkspace?.name ?? '',
+      machineApprovalCount: () => workspaceMachineRequests(settingsWorkspace()?.id).length,
       render: settingsSectionPanel,
       voice: () => props.services.voice,
     }),

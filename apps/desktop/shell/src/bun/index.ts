@@ -780,7 +780,12 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   authStore,
   appVersion: APP_VERSION,
   localAgent,
-  relayApprovals,
+  relayApprovals: {
+    list: relayApprovals.list,
+    answer: relayApprovals.answer,
+    pendingEnrollment: (workspaceId) => piDevice.pendingEnrollment(workspaceId),
+    retryEnrollment: (workspaceId) => piDevice.retryEnrollment(workspaceId),
+  },
   selfRelaySessions,
   piSpend: { alert: () => piDevice.spendAlert() },
   cortana: cortanaAddOn,

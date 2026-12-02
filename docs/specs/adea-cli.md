@@ -165,6 +165,9 @@ unit uses the same store.
   is waiting, by recording the decision for that request in `cli/relay-decisions.json` (each file
   has one writer, so neither side can drop the other's change); no answer within two minutes
   declines it, and the browser can ask again.
+  An explicit `adea sessions deny <code>` for a machine signs a denial receipt
+  that the requesting desktop can verify and retry. A headless requester can ask
+  again after the receipt expires.
 - On the primary device, `adea sessions` also lists the approved keys, by the code the operator
   compared, which a running serve copies from the signed keyring into `cli/relay-sessions.json`.
   `adea sessions revoke <code>` records the code in `cli/relay-revocations.json` (written only by

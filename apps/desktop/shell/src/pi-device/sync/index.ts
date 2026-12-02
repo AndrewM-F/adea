@@ -46,6 +46,8 @@ export type PiDeviceSyncInput = KeyringInput &
     dataDir: string
     /** The synced folder. */
     root: string
+    /** The host owns enrollment while syncing runs alongside it. */
+    enrollment?: () => Readonly<{ code: string; expiresAt: string; denied?: true }> | undefined
     /** This machine's Pi host, whose sessions become synced session history. */
     piHost?: () => PiDeviceLocalHost | undefined
     /** The Dev runtime's harness sessions (Claude Code, Codex), also synced as session history. */
@@ -170,10 +172,18 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       keyId: signingKey.keyId,
       log,
       requestApproval: async () => {
+        if (input.enrollment) {
+          const pending = input.enrollment()
+          return pending && !pending.denied && Date.parse(pending.expiresAt) > Date.now()
+            ? { fingerprint: pending.code, expiresAt: pending.expiresAt }
+            : 'refused'
+        }
         const asked = await requestRelayDeviceApproval({ ...input, label: hostname() })
         return typeof asked === 'string'
           ? asked
-          : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
+          : asked.denied
+            ? 'refused'
+            : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
       // Only the engine writes, so only its client delivers the queue.
       client: (hlc) => (roundClient = syncClient(hlc, outbox)),

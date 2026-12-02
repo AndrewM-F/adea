@@ -6,12 +6,16 @@ import {
   type WorkspaceNavHost,
 } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
+import type { ComponentProps } from '@solidjs/web'
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 
 export function ConventionalWorkspaceEntry(props: {
   /** False while the frame keeps this view mounted behind another one. */
   active?: () => boolean
+  reviewMachineApprovals?: ComponentProps<
+    typeof ConventionalWorkspaceShell
+  >['reviewMachineApprovals']
   client: AgentHqApiClient
   restoreFocusRef?: () => HTMLElement | undefined
   deepLink?: () => WorkspaceDeepLink
@@ -29,6 +33,7 @@ export function ConventionalWorkspaceEntry(props: {
       <ViewActiveProvider value={() => props.active?.() ?? true}>
         <ConventionalWorkspaceShell
           taskBoardOnly={props.taskBoardOnly}
+          reviewMachineApprovals={props.reviewMachineApprovals}
           restoreFocusRef={props.restoreFocusRef}
           deepLink={props.deepLink}
           onBootstrapFallbackChange={props.onBootstrapFallbackChange}

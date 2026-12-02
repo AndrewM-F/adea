@@ -1628,8 +1628,69 @@ describe('Pi device manager', () => {
       expect(events).toEqual([
         { state: 'waiting', code: 'ABCD-EFGH', expiresAt: expect.any(String) },
       ])
+      expect(instance.pendingEnrollment(WORKSPACE)).toEqual({
+        code: 'ABCD-EFGH',
+        expiresAt: expect.any(String),
+      })
+      expect(instance.pendingEnrollment('another-workspace')).toBeUndefined()
+      await instance.stop()
+      expect(instance.pendingEnrollment(WORKSPACE)).toBeUndefined()
     } finally {
       instance.stop()
+      presentedRelay = relayPrimary
+    }
+  })
+
+  test('a denied enrollment retries once and only in its active workspace', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    presentedRelay = { ...relayPrimary, primaryDeviceId: 'rnr_01JABCDEF0123456789ABCDEFJ' }
+    const attempts: (string | undefined)[] = []
+    const blocked = Promise.withResolvers<'not_enrolled'>()
+    let pauseEnrollment = false
+    const { instance, state } = manager({
+      credentialStore: store,
+      start: {
+        host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => undefined }),
+        keyring: async () => 'not_primary',
+        enrolled: async () => (pauseEnrollment ? blocked.promise : 'not_enrolled'),
+        requestEnrollment: async (input) => {
+          attempts.push(input.retryRequestId)
+          const expiresAt = new Date(Date.now() + 600_000).toISOString()
+          return input.retryRequestId
+            ? { requestId: 'new', fingerprint: 'QRST-UVWX', expiresAt }
+            : { requestId: 'denied', fingerprint: 'ABCD-EFGH', expiresAt, denied: true }
+        },
+      },
+    })
+    try {
+      expect(await instance.reconcile()).toBe('running')
+      await settle()
+      expect(instance.pendingEnrollment(WORKSPACE)).toMatchObject({ denied: true })
+      expect(await instance.retryEnrollment('another-workspace')).toBe(false)
+      expect(attempts).toEqual([undefined])
+      pauseEnrollment = true
+      const oldWorkspaceRetry = instance.retryEnrollment(WORKSPACE)
+      state.workspace = 'another-workspace'
+      blocked.resolve('not_enrolled')
+      expect(await oldWorkspaceRetry).toBe(false)
+      expect(attempts).toEqual([undefined])
+      pauseEnrollment = false
+      state.workspace = WORKSPACE
+      expect(
+        await Promise.all([
+          instance.retryEnrollment(WORKSPACE),
+          instance.retryEnrollment(WORKSPACE),
+        ])
+      ).toEqual([true, false])
+      expect(attempts).toEqual([undefined, 'denied'])
+      expect(instance.pendingEnrollment(WORKSPACE)).toEqual({
+        code: 'QRST-UVWX',
+        expiresAt: expect.any(String),
+      })
+    } finally {
+      await instance.stop()
       presentedRelay = relayPrimary
     }
   })
