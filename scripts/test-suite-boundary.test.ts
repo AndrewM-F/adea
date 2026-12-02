@@ -748,7 +748,8 @@ describe('test suite boundaries', () => {
     }
     for (const job of ['sim-frame-host', 'cloudflare-preview-guard']) {
       expect(pipeline[job]!.rules![0]).toEqual({
-        if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ' +
+        if:
+          '$CI_PIPELINE_SOURCE == "merge_request_event" && ' +
           '$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train" && ' +
           '($CI_MERGE_REQUEST_EVENT_TYPE != "detached" || ' +
           '$CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID || ' +
