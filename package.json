@@ -64,7 +64,7 @@
     "test:browser:desktop-client": "bunx playwright install --with-deps chromium && bun apps/desktop/scripts/client.mjs && node scripts/check-desktop-client-browser.mjs"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "0.67.1",
+    "@adea-ai/app-framework": "0.67.11",
     "@adea-ai/ui": "0.162.38",
     "@babel/core": "^8.1.0",
     "@babel/parser": "^8.1.0",
@@ -100,6 +100,7 @@
     "seroval": "1.8.2",
     "seroval-plugins": "1.8.0",
     "sharp": "0.35.5",
+    "tar": "8.0.4",
     "undici": "8.13.1",
     "uuid": "^14.0.0",
     "ws": "8.23.1",
