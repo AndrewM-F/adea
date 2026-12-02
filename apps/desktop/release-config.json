@@ -40,6 +40,8 @@
       "gtk3",
       "librsvg",
       "nss",
+      "webkit2gtk-4.1",
+      "libayatana-appindicator",
       "nspr",
       "alsa-lib",
       "at-spi2-core",

@@ -27,10 +27,12 @@ import { createReadStream, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { stageFlatpakManifest } from './stage-flatpak-manifest'
 
 export const root = resolve(import.meta.dir, '..')
 const policyDir = join(root, 'apps/desktop/release-policy')
 const releaseCli = join(root, 'apps/desktop/node_modules/.bin/adea-release')
+const gitlabTags = 'https://gitlab.com/api/v4/projects/adea-ai%2Fade%2Fadea/repository/tags/'
 
 export const CHANNEL_IDS = ['homebrew', 'winget', 'apt', 'pacman', 'aur', 'rpm', 'flatpak'] as const
 type ChannelId = (typeof CHANNEL_IDS)[number]
@@ -54,7 +56,7 @@ export type RolloutChannel = {
 }
 export type Rollout = { schema: string; feed: string; policy: string; channels: RolloutChannel[] }
 type Asset = { name: string; size: number; sha256: string }
-type Manifest = { tag: string; channel?: string; assets: Asset[] }
+type Manifest = { tag: string; channel?: string; publishedAt?: string; assets: Asset[] }
 
 const json = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T
 export const loadPolicies = async () => ({
@@ -240,9 +242,35 @@ async function listFiles(dir: string, base = dir): Promise<string[]> {
   return out.toSorted()
 }
 
+type FetchReleaseTag = (url: URL, init: RequestInit) => Promise<Response>
+
+async function protectedReleaseSource(tag: string, fetchTag: FetchReleaseTag): Promise<string> {
+  const response = await fetchTag(new URL(encodeURIComponent(tag), gitlabTags), {
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok)
+    throw new Error(`Could not verify the protected release tag ${tag}: HTTP ${response.status}`)
+  const ref = (await response.json()) as {
+    name?: string
+    protected?: boolean
+    commit?: { id?: string }
+  } | null
+  const source = ref?.commit?.id
+  if (
+    ref?.name !== tag ||
+    ref.protected !== true ||
+    typeof source !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(source)
+  )
+    throw new Error(`Could not verify the protected release tag ${tag}`)
+  return source
+}
+
 export async function stage(
   options: Readonly<{ tag: string; out: string; phase: string; feed: string; receipts?: string }>,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  fetchTag: FetchReleaseTag = fetch
 ) {
   const { tag, out, phase, feed, receipts } = options
   if (!TAG.test(tag)) throw new Error('Expected a release tag v<major>.<minor>.<patch>')
@@ -258,6 +286,12 @@ export async function stage(
     phase === 'published-stable' ? await readFeed(feed, 'channels/stable.json') : undefined
   if (stablePointer && stablePointer.tag !== tag)
     throw new Error(`Stable is ${stablePointer.tag}, not ${tag}`)
+  // Promotion can select a tag older than the pipeline checkout. Only the protected release tag
+  // supplies the expected source for published native receipts. Staging without receipts still
+  // works when there is no catalog candidate.
+  const catalogSourceSha =
+    stablePointer && receipts ? await protectedReleaseSource(tag, fetchTag) : undefined
+  const sourceSha = catalogSourceSha ?? env.SOURCE_SHA ?? env.CI_COMMIT_SHA ?? env.CIRCLE_SHA1
 
   await mkdir(out) // refuses an existing directory
   const scratch = await mkdtemp(join(tmpdir(), 'adea-channels-'))
@@ -267,7 +301,6 @@ export async function stage(
   await writeFile(manifestPath, JSON.stringify(manifest))
   const pointerPath = stablePointer ? join(inputs, 'stable.json') : undefined
   if (pointerPath) await writeFile(pointerPath, JSON.stringify(stablePointer))
-  const sourceSha = env.SOURCE_SHA ?? env.CI_COMMIT_SHA ?? env.CIRCLE_SHA1
   const outcomes: Outcome[] = []
   try {
     for (const channel of policies.rollout.channels) {
@@ -276,6 +309,23 @@ export async function stage(
       const asset = manifest.assets.find((row) => row.name === assetName)
       const skip = (reason: string) => outcomes.push({ ...base, status: 'skipped', reason })
       try {
+        if (channel.id === 'flatpak' && phase === 'preflight') {
+          if (!asset) {
+            skip(`${assetName} is not in the release`)
+            continue
+          }
+          const target = join(out, channel.id)
+          await stageFlatpakManifest(
+            target,
+            join(policyDir, 'flatpak'),
+            policies.rollout.feed,
+            tag,
+            asset,
+            manifest
+          )
+          outcomes.push({ ...base, status: 'staged', files: await listFiles(target) })
+          continue
+        }
         if (channel.state === 'deferred') {
           outcomes.push({ ...base, status: 'deferred', reason: channel.waitingOn.join('; ') })
           continue
@@ -377,6 +427,7 @@ export async function stage(
       schema: 'adea-channel-stage/v1',
       tag,
       phase,
+      ...(catalogSourceSha ? { catalogSourceSha } : {}),
       planner,
       channels: outcomes,
       commands: liveCommands(policies.rollout),

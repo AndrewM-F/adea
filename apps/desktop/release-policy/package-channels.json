@@ -44,7 +44,7 @@
       "silentWithProgress": "--silent"
     },
     "apt": {
-      "packageName": "adea",
+      "packageName": "adea-desktop",
       "artifact": "Adea-{tag}-linux-x64.deb",
       "repository": "https://adea.dev/releases/apt/adea/",
       "suite": "stable",
@@ -66,7 +66,7 @@
       "bundleRoot": "Adea",
       "launcher": "bin/launcher",
       "executable": "adea",
-      "requires": ["gtk3", "nss"],
+      "requires": ["gtk3", "nss", "webkit2gtk4.1", "libayatana-appindicator-gtk3"],
       "formatEnvironment": "ADEA_LINUX_PACKAGE_FORMAT"
     },
     "flatpak": {

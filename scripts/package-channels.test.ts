@@ -60,6 +60,11 @@ test('a live channel must pin the key its commands verify, and then shows it', a
   const [live] = liveCommands(policies.rollout)
   expect(live?.id).toBe('apt')
   expect(live?.setup.join('\n')).toContain(`fpr:::::::::${'A'.repeat(40)}:`)
+  expect(live).toMatchObject({
+    install: 'sudo apt install adea-desktop',
+    upgrade: 'sudo apt update && sudo apt install --only-upgrade adea-desktop',
+    uninstall: 'sudo apt remove adea-desktop',
+  })
   expect(JSON.stringify(live)).not.toContain('{fingerprint}')
 })
 
@@ -75,7 +80,7 @@ test('the check rejects drift between the policies', async () => {
       'winget: asset differs from stable-catalog.json',
     ],
     [
-      (p) => void (p.apt.packageName = 'adea-desktop'),
+      (p) => void (p.apt.packageName = 'adea'),
       'apt: package name differs between package-channels and apt-repository',
     ],
     [
@@ -212,10 +217,21 @@ function feedFixture(tamper = false) {
 test('stage generates the cask from the exact Stable release and reports every other channel', async () => {
   const { dir, feed, tag, receipts, sourceSha } = feedFixture()
   const out = join(dir, 'out')
+  let requests = 0
   const summary = await stage(
     { tag, out, phase: 'published-stable', feed, receipts },
-    { SOURCE_SHA: sourceSha }
+    { CI_COMMIT_SHA: 'a'.repeat(40), SOURCE_SHA: 'c'.repeat(40) },
+    async (url, init) => {
+      requests += 1
+      expect(url.href).toBe(
+        `https://gitlab.com/api/v4/projects/adea-ai%2Fade%2Fadea/repository/tags/${tag}`
+      )
+      expect(init.redirect).toBe('error')
+      return Response.json({ name: tag, protected: true, commit: { id: sourceSha } })
+    }
   )
+  expect(requests).toBe(1)
+  expect(summary.catalogSourceSha).toBe(sourceSha)
   const status = Object.fromEntries(summary.channels.map((row) => [row.id, row.status]))
   expect(status).toEqual({
     homebrew: 'staged',
@@ -237,6 +253,37 @@ test('stage generates the cask from the exact Stable release and reports every o
   expect(JSON.parse(readFileSync(join(out, 'channels.json'), 'utf8')).schema).toBe(
     'adea-channel-stage/v1'
   )
+})
+
+test('stage refuses a Stable catalog receipt for a checkout other than its protected tag', async () => {
+  const { dir, feed, tag, receipts, sourceSha } = feedFixture()
+  const out = join(dir, 'out')
+  const summary = await stage(
+    { tag, out, phase: 'published-stable', feed, receipts },
+    { CI_COMMIT_SHA: sourceSha, SOURCE_SHA: sourceSha },
+    async () => Response.json({ name: tag, protected: true, commit: { id: 'a'.repeat(40) } })
+  )
+  expect(summary.channels.find((row) => row.id === 'homebrew')).toMatchObject({
+    status: 'failed',
+    reason: expect.stringContaining('Receipt source differs from the protected candidate source'),
+  })
+  expect(existsSync(join(out, 'homebrew'))).toBe(false)
+})
+
+test('stage refuses an absent, wrong, or unprotected Stable tag before producing catalog files', async () => {
+  const { dir, feed, tag, receipts, sourceSha } = feedFixture()
+  const out = join(dir, 'out')
+  for (const fetchTag of [
+    async () => new Response('', { status: 404 }),
+    async () => Response.json({ name: 'v1.2.2', protected: true, commit: { id: sourceSha } }),
+    async () => Response.json({ name: tag, protected: false, commit: { id: sourceSha } }),
+    async () => Response.json({ name: tag, protected: true, commit: { id: 'main' } }),
+  ]) {
+    await expect(
+      stage({ tag, out, phase: 'published-stable', feed, receipts }, {}, fetchTag)
+    ).rejects.toThrow(`Could not verify the protected release tag ${tag}`)
+    expect(existsSync(out)).toBe(false)
+  }
 })
 
 test('stage fails a channel whose fetched bytes differ from the manifest, and nothing is written', async () => {
@@ -439,6 +486,8 @@ test.skipIf(!hasPlanner())(
     )
     expect(stable.channels.homebrew.install).toBe('brew install --cask adea-ai/tap/adea')
     expect(stable.channels.winget.install).toBe('winget install --exact --id Adea.Adea')
+    expect(stable.channels.apt.install).toContain('/apt/adea/adea-desktop.sources')
+    expect(stable.channels.apt.install.endsWith(' && sudo apt install adea-desktop')).toBe(true)
     expect(existsSync(join(out, 'daily', 'homebrew', 'Casks', 'adea@daily.rb'))).toBe(true)
     expect(
       readFileSync(
@@ -461,7 +510,7 @@ test.skipIf(!hasPlanner() || !hasTool('gpg') || !hasTool('dpkg-deb'))(
     mkdirSync(join(root, 'DEBIAN'), { recursive: true })
     writeFileSync(
       join(root, 'DEBIAN/control'),
-      'Package: adea\nVersion: 1.2.3\nArchitecture: amd64\nMaintainer: Adea <team@adea.dev>\nDescription: fixture\n'
+      'Package: adea-desktop\nVersion: 1.2.3\nArchitecture: amd64\nMaintainer: Adea <team@adea.dev>\nDescription: fixture\n'
     )
     const name = `Adea-${tag}-linux-x64.deb`
     const deb = join(feed, tag, name)
@@ -496,9 +545,12 @@ test.skipIf(!hasPlanner() || !hasTool('gpg') || !hasTool('dpkg-deb'))(
     const apt = summary.channels.find((row) => row.id === 'apt')
     expect(apt).toMatchObject({ status: 'staged' })
     expect(apt?.files).toEqual(
-      expect.arrayContaining(['dists/stable/InRelease', `pool/main/a/adea/${name}`])
+      expect.arrayContaining(['dists/stable/InRelease', `pool/main/a/adea-desktop/${name}`])
     )
-    expect(readFileSync(join(dir, 'out/apt/pool/main/a/adea', name))).toEqual(bytes)
+    expect(readFileSync(join(dir, 'out/apt/pool/main/a/adea-desktop', name))).toEqual(bytes)
+    expect(
+      readFileSync(join(dir, 'out/apt/dists/stable/main/binary-amd64/Packages'), 'utf8')
+    ).toContain('Package: adea-desktop\n')
   },
   120_000
 )

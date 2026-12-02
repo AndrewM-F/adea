@@ -39,7 +39,7 @@ test('the stable catalog policy carries Adea cask and WinGet identity', () => {
 
 test('the APT policy carries the Adea Daily amd64 identity', () => {
   expect(apt).toMatchObject({
-    packageName: 'adea',
+    packageName: 'adea-desktop',
     architecture: 'amd64',
     assetName: 'Adea-{tag}-linux-x64.deb',
     suite: 'daily',
