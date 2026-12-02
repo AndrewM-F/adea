@@ -227,6 +227,7 @@
         "./relay-approvals": "client",
         "./relay-access": "client",
         "./machine-relay": "client",
+        "./machine-selection": "client",
         "./relay-session-panel": "client",
         "./conversation-surface": "client",
         "./approval-requests": "client",
