@@ -16,6 +16,7 @@ import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { ConversationSurface } from '@adea-ai/workspace-ui/conversation-surface'
+import { chosenMachine } from '@adea-ai/workspace-ui/machine-selection'
 
 import { remoteClient, remoteUserId } from '../../lib/remote-client'
 import { connectRemoteWorkspace } from '../../lib/remote-relay'
@@ -43,8 +44,11 @@ function Conversation(props: ConversationProps) {
     async (id) => (await client.listWorkspaces()).find((entry) => entry.id === id) ?? null
   )
   const [access] = createAsyncResource(
-    () => workspace() ?? undefined,
-    (entry) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
+    () => {
+      const entry = workspace()
+      return entry ? { entry, deviceId: chosenMachine(entry.id) } : undefined
+    },
+    ({ entry }) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
   )
   const [userId] = createAsyncResource(remoteUserId)
   const workspaceId = () => props.workspaceId
@@ -101,14 +105,9 @@ function Conversation(props: ConversationProps) {
                   </Link>
                 </Callout>
               </Show>
-              <Show when={access() === 'no_machine'}>
-                <Callout variant="warning" size="sm">
-                  <CalloutTitle>No machine is online</CalloutTitle>
-                  Messages wait for one to wake.
-                </Callout>
-              </Show>
               <div class="flex min-h-0 flex-1 flex-col">
                 <ConversationSurface
+                  showWorkspaceMachinePicker={access() === 'connected' || access() === 'no_machine'}
                   agents={agents.data ?? []}
                   artifacts={artifacts.data ?? []}
                   channel={current()}

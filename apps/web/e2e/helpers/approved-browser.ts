@@ -1,6 +1,9 @@
 import type { Page } from '@playwright/test'
 import {
+  DeviceRelayRequestSchema,
   generateRelayEncryptionKeyPair,
+  InMemoryRelayReplayStore,
+  openAuthenticatedRelayCommand,
   generateRelaySigningKeyPair,
   relaySigningKeyId,
   signAuthorizedSenderKeyring,
@@ -33,10 +36,16 @@ type SealedBody = Readonly<{
  */
 export async function approveBrowser(
   page: Page,
-  input: Readonly<{ workspaceId: string; userId: string; bootstrap: Record<string, unknown> }>
+  input: Readonly<{
+    workspaceId: string
+    userId: string
+    bootstrap: Record<string, unknown>
+    primaryDeviceId?: string
+    secondaryDevice?: { deviceId: string; displayName: string }
+  }>
 ) {
   const cpWorkspaceId = `cp-${input.workspaceId}`
-  const primaryDeviceId = 'primary-machine'
+  const primaryDeviceId = input.primaryDeviceId ?? 'primary-machine'
   const primary = await generateRelaySigningKeyPair('device')
   const primaryEncryption = await generateRelayEncryptionKeyPair()
   const sessionEncryption = await generateRelayEncryptionKeyPair()
@@ -62,6 +71,13 @@ export async function approveBrowser(
       .replaceAll('/', '_')
       .replace(/=+$/, '')
   })
+  const secondary = input.secondaryDevice
+    ? {
+        ...input.secondaryDevice,
+        signing: await generateRelaySigningKeyPair('device'),
+        encryption: await generateRelayEncryptionKeyPair(),
+      }
+    : undefined
   const keyId = await relaySigningKeyId('session', signingPublicKey)
   const keyring = await signAuthorizedSenderKeyring(
     {
@@ -82,6 +98,20 @@ export async function approveBrowser(
           encryptionPublicKey: primaryEncryption.publicKey,
           approvedAt,
         },
+        ...(secondary
+          ? [
+              {
+                senderKeyId: secondary.signing.keyId,
+                kind: 'device' as const,
+                principalId: input.userId,
+                deviceId: secondary.deviceId,
+                signingPublicKey: secondary.signing.publicKey,
+                encryptionKeyId: secondary.encryption.keyId,
+                encryptionPublicKey: secondary.encryption.publicKey,
+                approvedAt,
+              },
+            ]
+          : []),
         {
           senderKeyId: keyId,
           kind: 'session',
@@ -204,12 +234,51 @@ export async function approveBrowser(
             platform: 'darwin',
             softwareVersion: '1.0.0',
           },
+          ...(secondary
+            ? [
+                {
+                  id: 'runtime-node-secondary',
+                  controlPlaneRuntimeNodeRefId: secondary.deviceId,
+                  kind: 'local_device',
+                  displayName: secondary.displayName,
+                  health: 'healthy',
+                  pairingState: 'paired',
+                  lastProofAt: approvedAt,
+                  lastSeenAt: approvedAt,
+                  platform: 'linux',
+                  softwareVersion: '1.0.0',
+                },
+              ]
+            : []),
         ],
       },
     })
   )
   if (opened !== 'about:blank') await page.goto(opened)
+  const replay = new InMemoryRelayReplayStore()
   return {
+    /** Opens a fixture device's command so the browser test can identify a typed turn. */
+    async openDeviceCommand(deviceId: string, envelope: unknown) {
+      const recipient =
+        deviceId === primaryDeviceId
+          ? primaryEncryption
+          : secondary?.deviceId === deviceId
+            ? secondary.encryption
+            : undefined
+      if (!recipient) throw new Error(`Unknown fixture device: ${deviceId}`)
+      const openedCommand = await openAuthenticatedRelayCommand({
+        envelope,
+        recipient,
+        deviceId,
+        workspaceId: cpWorkspaceId,
+        keyring,
+        replay,
+        now: new Date(),
+      })
+      return DeviceRelayRequestSchema.parse(
+        JSON.parse(new TextDecoder().decode(openedCommand.plaintext))
+      )
+    },
     /** The text of a body the app sealed with the workspace content key. */
     open(sealed: SealedBody): Promise<string> {
       const { ckv, nonce, ciphertext, ...binding } = sealed

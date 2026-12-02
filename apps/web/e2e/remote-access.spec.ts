@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import { resolve } from 'node:path'
 
 import { expect, test } from './helpers/app-harness-test'
@@ -287,6 +288,224 @@ test.describe('machines', () => {
 })
 
 test.describe('chat', () => {
+  test('an approved hosted conversation switches to the VPS and keeps it on reopening', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    consoleGuard.expect({
+      why: 'the browser fixture registers devices without running their model commands',
+      status: 409,
+      url: /\/runtime-nodes\/[^/]+\/relay$/,
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockWorkspace(page)
+    await page.route('**/brand/octy-face.webp', (route) =>
+      route.fulfill({
+        path: resolve('apps/web/public/brand/octy-face.webp'),
+        contentType: 'image/webp',
+      })
+    )
+    const base = `**/api/v1/workspaces/${workspace.id}`
+    const primaryDeviceId = `rnr_${'0'.repeat(26)}`
+    const vps = { deviceId: `rnr_${'1'.repeat(26)}`, displayName: 'Remote VPS' }
+    await page.route(`**/api/workspaces/${workspace.id}/provider-keys`, (route) =>
+      route.fulfill(json({ canManage: false, connections: [] }))
+    )
+    await page.route('**/api/auth/get-session', (route) =>
+      route.fulfill(json({ user: { id: userId }, session: { id: 'fixture' } }))
+    )
+    await page.route(`${base}/read-state/channels/chn-octy`, (route) =>
+      route.fulfill(json({ readState: [] }))
+    )
+    const expectedIntentId = 'intent-from-hosted-composer'
+    let message:
+      | { id: string; bodySealed: { ckv: number; nonce: string; ciphertext: string } }
+      | undefined
+    const recordedTurn = () =>
+      message
+        ? {
+            schemaVersion: 'adea-lead-turn/v1',
+            intentId: expectedIntentId,
+            messageId: message.id,
+            state: 'blocked',
+            availability: 'unavailable',
+            reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+          }
+        : null
+    await page.route(
+      (url) => url.pathname === `/api/v1/workspaces/${workspace.id}/channels/chn-octy/lead-turn`,
+      (route) => route.fulfill(json({ leadTurn: recordedTurn() }))
+    )
+    await page.route(`${base}/lead-turns/${expectedIntentId}`, (route) =>
+      route.fulfill(json({ leadTurn: recordedTurn() }))
+    )
+    await page.route(`${base}/channels/chn-octy/messages`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      const incoming = route.request().postDataJSON()
+      expect(incoming.leadTurn).toBe(true)
+      expect(incoming.bodyText).toBeUndefined()
+      expect(incoming.bodySealed).toBeDefined()
+      const saved = {
+        id: incoming.messageId,
+        bodySealed: incoming.bodySealed,
+        workspaceId: workspace.id,
+        channelId: 'chn-octy',
+        sender: { kind: 'user', userId },
+        artifactIds: [],
+        mentions: [],
+        deleted: false,
+        sequence: 1,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        version: 1,
+      }
+      message = saved
+      return route.fulfill(
+        json({
+          message: saved,
+          leadTurn: {
+            schemaVersion: 'pi-lead-intent/v1',
+            intentId: expectedIntentId,
+            messageId: saved.id,
+            state: 'blocked',
+            reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+          },
+        })
+      )
+    })
+    await page.route(`${base}/lead-turns/${expectedIntentId}/relay-intent`, (route) =>
+      route.fulfill(
+        json({
+          admittedAt: new Date().toISOString(),
+          intent: {
+            schemaVersion: 'pi-lead-intent/v1',
+            intentId: expectedIntentId,
+            workspaceId: `cp-${workspace.id}`,
+            projectId: null,
+            messageRef: message!.id,
+            authorityRevision: 1,
+            principalRef: userId,
+            canonicalActorPrincipalId: userId,
+            scopeRef: workspace.id,
+            expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            sealedPrompt: message!.bodySealed,
+            ...DEVICE_LEAD_PROFILE_PIN,
+            decisionMode: 'auto',
+          },
+        })
+      )
+    )
+    await page.route(`${base}/channels`, (route) =>
+      route.fulfill(
+        json([{ ...channel('chn-octy', 'Octy', 'direct_agent', timestamp), agentId: 'agent-lead' }])
+      )
+    )
+    await page.route(`${base}/agents`, (route) =>
+      route.fulfill(
+        json([
+          {
+            id: 'agent-lead',
+            workspaceId: workspace.id,
+            name: 'Octy',
+            isWorkspaceLead: true,
+            lifecycleState: 'active',
+            presentationMetadata: {},
+            profile: {
+              id: DEVICE_LEAD_PROFILE_PIN.profileId,
+              state: 'available',
+              version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+            },
+            projectId: null,
+            revision: 0,
+            updatedAt: timestamp,
+            createdAt: timestamp,
+          },
+        ])
+      )
+    )
+    await page.route(`${base}/relay/presence`, (route) =>
+      route.fulfill(
+        json({
+          machines: [primaryDeviceId, vps.deviceId].map((deviceId) => ({
+            deviceId,
+            online: true,
+            lastSeenAt: timestamp,
+          })),
+        })
+      )
+    )
+    const approvedDeviceFixture = await approveBrowser(page, {
+      workspaceId: workspace.id,
+      userId,
+      primaryDeviceId,
+      secondaryDevice: vps,
+      bootstrap: {
+        activeWorkspace: workspace,
+        principal: { temporary: false, userId },
+        sessionRotated: false,
+        workspaces: [workspace],
+      },
+    })
+
+    const sentIntents: Array<{ path: string; intentId: string; messageRef: string }> = []
+    await page.route(`${base}/runtime-nodes/*/relay`, async (route) => {
+      const path = new URL(route.request().url()).pathname
+      const deviceId = path.endsWith('/runtime-node-secondary/relay')
+        ? vps.deviceId
+        : primaryDeviceId
+      const command = await approvedDeviceFixture.openDeviceCommand(
+        deviceId,
+        route.request().postDataJSON()
+      )
+      if (command.method === 'POST' && command.path === '/v1/relay/lead-intents') {
+        const delivered = command.body as {
+          intent: { intentId: string; messageRef: string; sealedPrompt: unknown }
+        }
+        expect(delivered.intent.sealedPrompt).toEqual(message?.bodySealed)
+        sentIntents.push({
+          path,
+          intentId: delivered.intent.intentId,
+          messageRef: delivered.intent.messageRef,
+        })
+        // The receipt stops at the route. A terminal host refusal cannot initiate or queue a turn.
+        return route.fulfill({ ...json({ code: 'RELAY_HOST_NOT_READY' }), status: 409 })
+      }
+      return route.fulfill({
+        ...json({ code: 'RELAY_DEVICE_OFFLINE', queued: false }),
+        status: 409,
+      })
+    })
+
+    const conversation = `/chat/${workspace.id}/chn-octy`
+    await open(page, conversation)
+    const picker = page.getByRole('combobox', { name: 'Machine that runs Octy' })
+    await expect(picker).toContainText('Main machine (main) · online')
+    await picker.click()
+    await page.getByRole('option', { name: 'Remote VPS · online' }).click()
+    await expect(picker).toContainText('Remote VPS · online')
+
+    const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
+    await composer.fill('Plan the fixture release from the VPS.')
+    await composer.press('Enter')
+    await expect
+      .poll(() => sentIntents)
+      .toEqual([
+        {
+          path: `/api/v1/workspaces/${workspace.id}/runtime-nodes/runtime-node-secondary/relay`,
+          intentId: expectedIntentId,
+          messageRef: expect.any(String),
+        },
+      ])
+    expect(sentIntents[0]?.messageRef).toBe(message?.id)
+
+    await open(page, conversation)
+    await expect(picker).toContainText('Remote VPS · online')
+  })
+
   test('lists conversations newest first and opens one full screen with a way back', async ({
     page,
     consoleGuard,
