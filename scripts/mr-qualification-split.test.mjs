@@ -91,15 +91,22 @@ test('MR build/security guards contain no test suite commands', () => {
   assert.match(job('cloudflare-preview-tests'), /bun test/)
 })
 
-test('expensive verification is excluded from pre-train MR pipelines', () => {
+test('ordinary same-project default-branch MRs run real verification, not admission only', () => {
+  const denyUntrustedMr =
+    '$CI_PIPELINE_SOURCE == "merge_request_event" && ' +
+    '$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train" && ' +
+    '($CI_MERGE_REQUEST_EVENT_TYPE != "detached" || ' +
+    '$CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID || ' +
+    '$CI_MERGE_REQUEST_TARGET_PROJECT_ID != $CI_PROJECT_ID || ' +
+    '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME != $CI_DEFAULT_BRANCH || ' +
+    '$CI_MERGE_REQUEST_DRAFT == "true")'
   for (const name of ['static', 'build', 'sim-frame-host', 'cloudflare-preview-guard']) {
-    assert.match(
-      job(name),
-      /rules:\n    - if: \$CI_PIPELINE_SOURCE == "merge_request_event" && \$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"\n      when: never/
-    )
+    // The first rule rejects drafts, forks and non-default targets, not eligible ordinary MRs.
+    assert.ok(job(name).includes('rules:\n    - if: ' + denyUntrustedMr + '\n      when: never'))
     assert.match(job(name), /!reference \[.adea-rules, skip-main-push\]/)
   }
 })
+
 test('admission is honest, checkout-free and excludes drafts and trains', () => {
   assert.match(job('mr-admission'), /GIT_STRATEGY: none/)
   assert.match(job('mr-admission'), /before_script: \[\]/)
