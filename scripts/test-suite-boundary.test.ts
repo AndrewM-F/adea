@@ -753,7 +753,7 @@ describe('test suite boundaries', () => {
           '$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train" && ' +
           '($CI_MERGE_REQUEST_EVENT_TYPE != "detached" || ' +
           '$CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID || ' +
-          '$CI_MERGE_REQUEST_TARGET_PROJECT_ID != $CI_PROJECT_ID || ' +
+          '$CI_MERGE_REQUEST_PROJECT_ID != $CI_PROJECT_ID || ' +
           '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME != $CI_DEFAULT_BRANCH || ' +
           '$CI_MERGE_REQUEST_DRAFT == "true")',
         when: 'never',
