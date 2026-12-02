@@ -422,6 +422,10 @@ export function createCommandSurface(
     relayApprovals?: Readonly<{
       list(): readonly RelayApprovalPrompt[]
       answer(requestId: string, approved: boolean): boolean
+      pendingEnrollment?(
+        workspaceId: string
+      ): Readonly<{ code: string; expiresAt: string; denied?: true; deviceId?: string }> | undefined
+      retryEnrollment?(workspaceId: string): Promise<boolean>
     }>
     /**
      * This app window's own relay session (`relay_self_session`): the main machine approves the
@@ -1204,6 +1208,16 @@ export function createCommandSurface(
     // A request for this workspace's keys waits on this machine; the person answers in the app
     // after comparing both fingerprints.
     relay_approvals_list: () => options?.relayApprovals?.list() ?? [],
+    relay_device_pending_enrollment: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_enrollment_invalid')
+      return options?.relayApprovals?.pendingEnrollment?.(workspaceId) ?? null
+    },
+    relay_device_retry_enrollment: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_enrollment_invalid')
+      return options?.relayApprovals?.retryEnrollment?.(workspaceId) ?? false
+    },
     relay_approval_answer: (args) => {
       const requestId = args?.requestId
       if (typeof requestId !== 'string' || typeof args?.approved !== 'boolean')

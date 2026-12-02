@@ -23,6 +23,7 @@ import {
   publishPrimaryRelayKeyring,
   revokeDepartedMembers,
   requestRelayDeviceApproval,
+  relayDeviceEnrolled,
   revokeRelaySessionKey,
   type RelaySessionApprovalPrompt,
 } from '../shell/src/pi-device/relay-keyring'
@@ -358,6 +359,7 @@ describe('primary device session approvals', () => {
       // The person saw both fingerprints, and was never asked about someone who is not a member.
       expect(prompts).toEqual([
         {
+          workspaceId: WORKSPACE,
           requestId: 'a'.repeat(32),
           kind: 'session',
           memberName: 'Andrew',
@@ -530,7 +532,7 @@ describe('primary device session approvals', () => {
 })
 
 describe("approving another of the member's machines", () => {
-  test('the primary lists a second desktop it confirmed under its own device key, and can revoke it', async () => {
+  test('the primary can deny, approve a retry, and revoke a second desktop', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-device-approvals-'))
     try {
       const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
@@ -591,6 +593,66 @@ describe("approving another of the member's machines", () => {
         })
       ).toBe('primary')
 
+      let denialSignature: string | undefined
+      const legacyMethods: string[] = []
+      const legacyFetch = (async (_url: string, init: RequestInit) => {
+        if (init.method === 'GET') return Response.json({ approvals: [stored(asked!, 'a')] })
+        legacyMethods.push(String(init.method))
+        return new Response(null, { status: init.method === 'PUT' ? 405 : 204 })
+      }) as unknown as typeof fetch
+      expect(
+        await answerRelaySessionApprovals({
+          ...base,
+          pairing,
+          identity,
+          fetchImpl: legacyFetch,
+          confirm: async () => 'denied',
+        })
+      ).toEqual({ approved: 0, declined: 1 })
+      expect(legacyMethods).toEqual(['PUT', 'DELETE'])
+
+      const denyFetch = (async (url: string, init: RequestInit) => {
+        if (init.method === 'GET') return Response.json({ approvals: [stored(asked!, 'a')] })
+        expect(url).toEndWith(`/session-approvals/${'a'.repeat(32)}?principal=user%3Auser-1`)
+        expect(init.method).toBe('PUT')
+        denialSignature = init.body as string
+        return Response.json({ denied: true })
+      }) as unknown as typeof fetch
+      expect(
+        await answerRelaySessionApprovals({
+          ...base,
+          pairing,
+          identity,
+          fetchImpl: denyFetch,
+          confirm: async () => 'denied',
+        })
+      ).toEqual({ approved: 0, declined: 1 })
+      expect(denialSignature).toMatch(/^[A-Za-z0-9_-]{86}$/)
+      const denied = { ...stored(asked!, 'a'), denialSignature }
+      const requester = { ...base, pairing: secondPairing, identity: second }
+      const keyringFetch = (async (url: string) => {
+        expect(url).toEndWith(`/keyring?approvalRequest=${'a'.repeat(32)}`)
+        return Response.json({
+          keyring: JSON.parse(readFileSync(statePath, 'utf8')),
+          denial: denied,
+        })
+      }) as unknown as typeof fetch
+      expect(
+        await relayDeviceEnrolled({ ...requester, fetchImpl: keyringFetch }, 'a'.repeat(32))
+      ).toBe('denied')
+      const retryFetch = (async (url: string, init: RequestInit) => {
+        expect(url).toEndWith(`/session-approvals?retry=${'a'.repeat(32)}`)
+        return Response.json(stored(JSON.parse(init.body as string), 'c'), { status: 201 })
+      }) as unknown as typeof fetch
+      expect(
+        await requestRelayDeviceApproval({
+          ...requester,
+          label: 'Studio desktop',
+          retryRequestId: 'a'.repeat(32),
+          fetchImpl: retryFetch,
+        })
+      ).toMatchObject({ requestId: 'c'.repeat(32) })
+
       // Adea also offers a key claiming to be the primary machine itself: it is never listed.
       const impostor = derivePiDeviceIdentity(Buffer.alloc(32, 11))
       const impostorEncryption = await relayEncryptionKeyPairFromPrivateKey(
@@ -628,7 +690,7 @@ describe("approving another of the member's machines", () => {
           })
         if (init.method === 'GET')
           return Response.json({
-            approvals: [stored(impostorRequest, 'b'), stored(asked!, 'a')],
+            approvals: [stored(impostorRequest, 'b'), stored(asked!, 'c')],
           })
         return Response.json({}, { status: 200 })
       }) as unknown as typeof fetch
@@ -647,7 +709,7 @@ describe("approving another of the member's machines", () => {
       ).toEqual({ approved: 1, declined: 0 })
       expect(prompts).toEqual([
         expect.objectContaining({
-          requestId: 'a'.repeat(32),
+          requestId: 'c'.repeat(32),
           kind: 'device',
           label: 'Studio desktop',
           sessionFingerprint: await piRelayKeyFingerprint(second.signingPublicKey),

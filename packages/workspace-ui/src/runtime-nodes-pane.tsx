@@ -16,14 +16,20 @@ import {
   conservativeNodeProof,
   nodeProofState,
   runtimeInspectionState,
+  runtimeNodeApproval,
   runtimeInventoryLoadNotice,
   runtimeStateLabel,
   type NodeProof,
 } from './runtime-inventory-model'
 import { HarnessMark, harnessDisplayName } from './harness-mark'
+import { machineSelection } from './machine-selection'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { RelaySessionPanel } from './relay-session-panel'
-import type { NativeSessionInventoryDiagnosticService } from './platform'
+import type {
+  NativeSessionInventoryDiagnosticService,
+  RelayApprovalService,
+  RelayPendingEnrollment,
+} from './platform'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
@@ -33,10 +39,13 @@ const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
 const HELP = 'Machines paired with this workspace: desktops and servers running adea serve.'
+const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
 
 export default function RuntimeNodesPane(props: {
   client?: AgentHqApiClient
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
+  pendingEnrollment?: RelayApprovalService['pendingEnrollment']
+  retryEnrollment?: RelayApprovalService['retryEnrollment']
   /**
    * The desktop app approves its own relay session on the main machine it runs on (the platform's
    * selfRelaySession), so the approval section stays hidden once that approval holds.
@@ -71,6 +80,8 @@ export default function RuntimeNodesPane(props: {
         {(current) => (
           <RuntimeNodesContent
             client={current.client}
+            pendingEnrollment={props.pendingEnrollment}
+            retryEnrollment={props.retryEnrollment}
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
             workspaceId={current.workspaceId}
           />
@@ -82,12 +93,93 @@ export default function RuntimeNodesPane(props: {
 
 function RuntimeNodesContent(props: {
   client: AgentHqApiClient
+  pendingEnrollment?: RelayApprovalService['pendingEnrollment']
+  retryEnrollment?: RelayApprovalService['retryEnrollment']
   selfApprovesRelaySession: boolean
   workspaceId: string
 }) {
   const nodes = useRuntimeNodesQuery(props.client, () => props.workspaceId)
   const [selectedId, setSelectedId] = createSignal<string>()
   const [now, setNow] = createSignal(Date.now())
+  const [observation, setObservation] = createSignal<{
+    workspaceId: string
+    pending: RelayPendingEnrollment
+    renewalNoticeUntil: number
+  } | null>(null)
+  const activeObservation = () => {
+    const current = observation()
+    return current?.workspaceId === props.workspaceId ? current : null
+  }
+  const enrollment = () => activeObservation()?.pending ?? null
+  const [retrying, setRetrying] = createSignal(false)
+  const [retryFailed, setRetryFailed] = createSignal(false)
+  let refreshEnrollment: (() => Promise<void>) | undefined
+  async function retryEnrollment() {
+    if (retrying() || !props.retryEnrollment) return
+    setRetrying(true)
+    setRetryFailed(false)
+    try {
+      if (await props.retryEnrollment(props.workspaceId)) await refreshEnrollment?.()
+      else setRetryFailed(true)
+    } catch {
+      setRetryFailed(true)
+    } finally {
+      setRetrying(false)
+    }
+  }
+  const enrollmentExpired = () => {
+    const current = enrollment()
+    return current !== null && Date.parse(current.expiresAt) <= now()
+  }
+  onSettled(() => {
+    const read = props.pendingEnrollment
+    if (!read) return
+    let mounted = true
+    let reading = false
+    const refresh = async () => {
+      if (reading || document.visibilityState === 'hidden') return
+      reading = true
+      const workspaceId = props.workspaceId
+      try {
+        const pending = await read(workspaceId)
+        if (!mounted || workspaceId !== props.workspaceId) return
+        if (!pending) {
+          setObservation(null)
+          return
+        }
+        const checkedAt = Date.now()
+        const previous = activeObservation()
+        // A renewal can replace the expired code before the next display tick.
+        const renewed =
+          previous &&
+          !previous.pending.denied &&
+          Date.parse(previous.pending.expiresAt) <= checkedAt &&
+          Date.parse(pending.expiresAt) > checkedAt
+        let renewalNoticeUntil = 0
+        if (!pending.denied) {
+          renewalNoticeUntil = renewed
+            ? checkedAt + ENROLLMENT_RENEWAL_NOTICE_MS
+            : (previous?.renewalNoticeUntil ?? 0)
+        }
+        setNow(checkedAt)
+        setObservation({ workspaceId, pending, renewalNoticeUntil })
+      } catch {
+        if (mounted && workspaceId === props.workspaceId) setObservation(null)
+      } finally {
+        reading = false
+      }
+    }
+    refreshEnrollment = refresh
+    void refresh()
+    const timer = setInterval(() => void refresh(), 5_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      mounted = false
+      refreshEnrollment = undefined
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  })
   // Age the displayed observations without issuing background discovery calls.
   // The clock stops while the window is hidden and catches up on return.
   const tick = () => {
@@ -103,6 +195,15 @@ function RuntimeNodesContent(props: {
   })
   const inventory = () => (nodes.isFetching ? undefined : settledData(nodes))
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
+  const relayMachinesByNode = createMemo(
+    () =>
+      new Map(
+        machineSelection(props.workspaceId)?.machines.map((machine) => [
+          machine.runtimeNodeId,
+          machine,
+        ])
+      )
+  )
   return (
     <>
       <SettingsSection
@@ -137,33 +238,89 @@ function RuntimeNodesContent(props: {
                 <EmptyDescription role="status">No machines yet.</EmptyDescription>
               </Show>
               <For each={page().nodes}>
-                {(node) => (
-                  <SettingsRow label={node.displayName}>
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="text-xs text-muted-foreground">
-                        {node.platform} · {node.softwareVersion}
-                      </span>
-                      <Badge variant={node.pairingState === 'revoked' ? 'destructive' : 'outline'}>
-                        {node.pairingState === 'revoked' ? 'Revoked' : 'Paired'}
-                      </Badge>
-                      <Badge variant="secondary">{nodeProofState(node, now())}</Badge>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`View runtimes on ${node.displayName}`}
-                        aria-pressed={selectedId() === node.id ? 'true' : 'false'}
-                        onClick={() => setSelectedId(node.id)}
-                      >
-                        View runtimes
-                      </Button>
-                    </div>
-                  </SettingsRow>
-                )}
+                {(node) => {
+                  const approval = () =>
+                    runtimeNodeApproval(
+                      node,
+                      relayMachinesByNode().get(node.id),
+                      enrollment()?.denied === true &&
+                        enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
+                    )
+                  return (
+                    <SettingsRow label={node.displayName}>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs text-muted-foreground">
+                          {node.platform} · {node.softwareVersion}
+                        </span>
+                        <Badge variant={approval().variant}>{approval().label}</Badge>
+                        <Badge variant="secondary">{nodeProofState(node, now())}</Badge>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`View runtimes on ${node.displayName}`}
+                          aria-pressed={selectedId() === node.id ? 'true' : 'false'}
+                          onClick={() => setSelectedId(node.id)}
+                        >
+                          View runtimes
+                        </Button>
+                      </div>
+                    </SettingsRow>
+                  )
+                }}
               </For>
             </>
           )}
         </Show>
       </SettingsSection>
+      <Show when={enrollment()}>
+        {(pending) => (
+          <SettingsSection title="This machine">
+            <SettingsRow
+              label={
+                pending().denied
+                  ? 'Denied on your main machine'
+                  : enrollmentExpired()
+                    ? 'Code expired, asking again'
+                    : 'Waiting for your main machine'
+              }
+              description={
+                pending().denied || enrollmentExpired()
+                  ? undefined
+                  : 'Match this code on your main machine to approve this device.'
+              }
+            >
+              <Show when={pending().denied && props.retryEnrollment}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={retrying()}
+                  onClick={() => void retryEnrollment()}
+                >
+                  Retry
+                </Button>
+              </Show>
+              <Show when={!pending().denied && !enrollmentExpired()}>
+                <Badge variant="outline">
+                  <span class="font-mono">{pending().code}</span>
+                </Badge>
+              </Show>
+            </SettingsRow>
+            <Show
+              when={
+                !pending().denied &&
+                !enrollmentExpired() &&
+                now() < (activeObservation()?.renewalNoticeUntil ?? 0)
+              }
+            >
+              <EmptyDescription role="status">Code expired, asking again</EmptyDescription>
+            </Show>
+            <Show when={pending().denied && retryFailed()}>
+              <EmptyDescription role="alert">Couldn’t ask again. Try retrying.</EmptyDescription>
+            </Show>
+          </SettingsSection>
+        )}
+      </Show>
       <RelaySessionPanel
         client={props.client}
         hideWhenApproved={props.selfApprovesRelaySession}

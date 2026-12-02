@@ -151,3 +151,32 @@ describe('workspace settings sections', () => {
     ).toEqual(['General', 'Providers', 'Machines', 'Connections', 'Memory'])
   })
 })
+
+test('the Machines navigation badge follows the waiting approval count', () => {
+  const [count, setCount] = createSignal(0)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () =>
+      defineSections({
+        workspaceName: () => 'Desk',
+        machineApprovalCount: count,
+        render: () => null,
+      }).find((section) => section.id === 'workspace-machines')?.icon,
+    root
+  )
+  try {
+    expect(root.querySelector('[data-slot="badge"]')).toBeNull()
+    setCount(2)
+    flush()
+    expect(root.querySelector('[data-slot="badge"]')?.getAttribute('aria-label')).toBe(
+      '2 pending machine approvals'
+    )
+    setCount(0)
+    flush()
+    expect(root.querySelector('[data-slot="badge"]')).toBeNull()
+  } finally {
+    dispose()
+    root.remove()
+  }
+})

@@ -69,7 +69,11 @@ import {
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { ThreadPanel } from './thread-panel'
-import { MachineStatusNotice, WorkspaceMachinePicker } from './machine-picker'
+import {
+  MachineStatusNotice,
+  WorkspaceMachinePicker,
+  type MachineApprovalReview,
+} from './machine-picker'
 import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
@@ -272,6 +276,7 @@ export function ConversationSurface(props: {
   headerLeading?: JSX.Element
   /** This host connects the workspace and exposes its machine selection. */
   showWorkspaceMachinePicker?: boolean
+  machineApprovalReview?: MachineApprovalReview
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkThreadRead: (rootId: string, lastReadSequence: number) => Promise<void>
@@ -1038,7 +1043,10 @@ export function ConversationSurface(props: {
                     />
                   }
                 >
-                  <WorkspaceMachinePicker workspaceId={props.workspaceId} />
+                  <WorkspaceMachinePicker
+                    workspaceId={props.workspaceId}
+                    approvalReview={props.machineApprovalReview}
+                  />
                 </Show>
                 <Show when={props.client} keyed>
                   {(client) => (

@@ -139,6 +139,7 @@ export type PiRelaySessionApproval = Readonly<{
   encryptionKeySignature: string
   /** Set when another of the member's machines asks, as its runtime node reference. */
   deviceId?: string
+  denialSignature?: string
   requestedAt: string
   expiresAt: string
 }>
@@ -226,8 +227,11 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
         'requestedAt',
         'expiresAt',
       ],
-      ['deviceId']
+      ['deviceId', 'denialSignature']
     ) ||
+    (value.denialSignature !== undefined &&
+      (typeof value.deviceId !== 'string' ||
+        !isPiRelayDeviceDenialSignature(value.denialSignature))) ||
     typeof value.requestId !== 'string' ||
     !REQUEST_ID.test(value.requestId) ||
     typeof value.principalId !== 'string' ||
@@ -252,8 +256,71 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
     requestId: value.requestId,
     principalId: value.principalId,
     ...request,
+    ...(typeof value.denialSignature === 'string'
+      ? { denialSignature: value.denialSignature }
+      : {}),
     requestedAt: value.requestedAt,
     expiresAt: value.expiresAt,
+  }
+}
+
+/** Only a denial signed by the workspace primary names an explicit decision. */
+export function isPiRelayDeviceDenialSignature(value: unknown): value is string {
+  return typeof value === 'string' && RAW_SIGNATURE.test(value)
+}
+
+export function piRelayDeviceDenialSigningInput(
+  workspaceId: string,
+  approval: Pick<
+    PiRelaySessionApproval,
+    'requestId' | 'principalId' | 'deviceId' | 'signingPublicKey'
+  >
+): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(
+    JSON.stringify([
+      'adea-relay-device-denial-v1',
+      workspaceId,
+      approval.requestId,
+      approval.principalId,
+      approval.deviceId,
+      approval.signingPublicKey,
+    ])
+  )
+}
+
+function decodePiRelayKeyBytes(value: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), (character) =>
+    character.charCodeAt(0)
+  )
+}
+
+export async function verifyPiRelayDeviceDenial(
+  workspaceId: string,
+  approval: PiRelaySessionApproval,
+  primarySigningPublicKey: string
+): Promise<boolean> {
+  if (
+    !approval.deviceId ||
+    !isPiRelayDeviceDenialSignature(approval.denialSignature) ||
+    !RAW_PUBLIC_KEY.test(primarySigningPublicKey)
+  )
+    return false
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      decodePiRelayKeyBytes(primarySigningPublicKey),
+      'Ed25519',
+      false,
+      ['verify']
+    )
+    return await crypto.subtle.verify(
+      'Ed25519',
+      key,
+      decodePiRelayKeyBytes(approval.denialSignature),
+      piRelayDeviceDenialSigningInput(workspaceId, approval)
+    )
+  } catch {
+    return false
   }
 }
 

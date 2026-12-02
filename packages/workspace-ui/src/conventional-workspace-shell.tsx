@@ -116,6 +116,9 @@ export function ConventionalWorkspaceShell(props: {
    */
   onBootstrapFallbackChange?: (fallback: boolean) => void
   onViewChange?: (view: WorkspaceView) => void
+  reviewMachineApprovals?: (
+    workspaceId: string
+  ) => import('./machine-picker').MachineApprovalReview | undefined
   services?: WorkspacePlatformServices
   view?: WorkspaceView
   /**
@@ -707,6 +710,7 @@ export function ConventionalWorkspaceShell(props: {
                 >
                   <ConversationSurface
                     showWorkspaceMachinePicker
+                    machineApprovalReview={props.reviewMachineApprovals?.(controller.workspaceId!)}
                     agents={controller.agents}
                     artifacts={controller.artifacts}
                     channel={controller.selectedChannel}

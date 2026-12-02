@@ -132,6 +132,8 @@ describe('acceptance-only worker entry', () => {
       'desktop_user_session_save',
       'desktop_user_session_clear',
       'desktop_identity_bind',
+      'relay_device_pending_enrollment',
+      'relay_device_retry_enrollment',
       'desktop_temporary_workspace_save',
       'shell_open_external',
       'cortana_add_on_review',

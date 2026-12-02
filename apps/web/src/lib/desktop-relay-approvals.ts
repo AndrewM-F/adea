@@ -3,6 +3,7 @@
 import type {
   RelayApprovalRequest,
   RelayApprovalService,
+  RelayPendingEnrollment,
   SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
@@ -11,6 +12,10 @@ import { invoke } from './desktop-bridge'
 
 export const desktopRelayApprovals: RelayApprovalService = Object.freeze({
   list: () => invoke<readonly RelayApprovalRequest[]>('relay_approvals_list'),
+  pendingEnrollment: (workspaceId: string) =>
+    invoke<RelayPendingEnrollment | null>('relay_device_pending_enrollment', { workspaceId }),
+  retryEnrollment: (workspaceId: string) =>
+    invoke<boolean>('relay_device_retry_enrollment', { workspaceId }),
   answer: async (requestId: string, approve: boolean) => {
     await invoke('relay_approval_answer', { requestId, approved: approve })
   },

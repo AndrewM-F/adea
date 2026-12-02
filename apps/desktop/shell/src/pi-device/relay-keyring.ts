@@ -21,6 +21,8 @@ import {
 
 import {
   parsePiRelaySessionApproval,
+  piRelayDeviceDenialSigningInput,
+  verifyPiRelayDeviceDenial,
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
   type PiRelaySessionApproval,
@@ -90,6 +92,7 @@ export type RelayDeviceApprovalRequest = Readonly<{
   /** This machine shows it, for its person to match against the primary device's prompt. */
   fingerprint: string
   expiresAt: string
+  denied?: true
 }>
 
 /**
@@ -99,7 +102,7 @@ export type RelayDeviceApprovalRequest = Readonly<{
  * so Adea cannot swap it. The primary device answers in its approval queue.
  */
 export async function requestRelayDeviceApproval(
-  input: KeyringInput & Readonly<{ label: string }>
+  input: KeyringInput & Readonly<{ label: string; retryRequestId?: string }>
 ): Promise<RelayDeviceApprovalRequest | 'primary' | 'refused'> {
   const { pairing, identity } = input
   if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
@@ -114,10 +117,11 @@ export async function requestRelayDeviceApproval(
       piRelayEncryptionKeySigningInput(signing.publicKey, encryption.publicKey)
     )
   )
+  const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
   let response: Response
   try {
     response = await cloudFetch(input.fetchImpl)(
-      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`,
+      input.retryRequestId ? `${base}?retry=${encodeURIComponent(input.retryRequestId)}` : base,
       {
         method: 'POST',
         headers: desktopHeaders(input),
@@ -135,41 +139,83 @@ export async function requestRelayDeviceApproval(
   }
   if (response.status !== 201) return 'refused'
   const approval = parsePiRelaySessionApproval(await response.json().catch(() => null))
-  if (!approval || approval.signingPublicKey !== signing.publicKey) return 'refused'
+  if (
+    !approval ||
+    approval.encryptionPublicKey !== encryption.publicKey ||
+    !ownsDeviceRequest(input, approval, signing.publicKey)
+  )
+    return 'refused'
+  if (
+    approval.denialSignature &&
+    !(await verifyPiRelayDeviceDenial(
+      pairing.controlPlaneWorkspaceId,
+      approval,
+      pairing.relay.primarySigningPublicKey
+    ))
+  )
+    return 'refused'
   return {
     requestId: approval.requestId,
     fingerprint: await piRelayKeyFingerprint(signing.publicKey),
     expiresAt: approval.expiresAt,
+    ...(approval.denialSignature ? { denied: true as const } : {}),
   }
 }
 
+function ownsDeviceRequest(
+  input: KeyringInput,
+  approval: PiRelaySessionApproval,
+  signingPublicKey: string
+) {
+  return (
+    approval.principalId === input.pairing.relay.principalId &&
+    approval.deviceId === input.pairing.runtimeNodeRefId &&
+    approval.signingPublicKey === signingPublicKey
+  )
+}
+
 /**
- * Whether this machine's own signing key is on the workspace keyring the primary device signed,
- * not revoked: `primary` for the primary device itself, `unavailable` when the keyring could not be
- * read or does not verify. Only a verified keyring counts; Adea cannot say a machine is enrolled.
+ * Only the pinned primary's signed keyring counts as approval. An optional denial for the exact
+ * pending request comes back with the same keyring read.
  */
 export async function relayDeviceEnrolled(
-  input: KeyringInput
-): Promise<'primary' | 'enrolled' | 'not_enrolled' | 'unavailable'> {
+  input: KeyringInput,
+  requestId?: string
+): Promise<'primary' | 'enrolled' | 'not_enrolled' | 'denied' | 'unavailable'> {
   const { pairing, identity } = input
   if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
-  let keyring
   try {
-    keyring = await verifiedRelayKeyring(input)
+    const answer = await readRelayKeyring(input, requestId)
+    const keyring = await verifyRelayKeyringAnswer(input, answer?.keyring)
+    const own = await deviceSigningKey(identity)
+    if (
+      keyring.entries.some(
+        (entry) =>
+          entry.kind === 'device' && entry.signingPublicKey === own.publicKey && !entry.revokedAt
+      )
+    )
+      return 'enrolled'
+    const denial = parsePiRelaySessionApproval(answer?.denial)
+    if (
+      requestId &&
+      denial?.requestId === requestId &&
+      ownsDeviceRequest(input, denial, own.publicKey) &&
+      (await verifyPiRelayDeviceDenial(
+        pairing.controlPlaneWorkspaceId,
+        denial,
+        pairing.relay.primarySigningPublicKey
+      ))
+    )
+      return 'denied'
+    return 'not_enrolled'
   } catch {
     return 'unavailable'
   }
-  const own = await deviceSigningKey(identity)
-  return keyring.entries.some(
-    (entry) =>
-      entry.kind === 'device' && entry.signingPublicKey === own.publicKey && !entry.revokedAt
-  )
-    ? 'enrolled'
-    : 'not_enrolled'
 }
 
 /** What the primary device's person compares before approving a session or another machine. */
 export type RelaySessionApprovalPrompt = Readonly<{
+  workspaceId?: string
   requestId: string
   /** `device` when another of the member's machines asks, `session` for a browser or phone. */
   kind: 'device' | 'session'
@@ -186,6 +232,9 @@ export type RelaySessionApprovalPrompt = Readonly<{
   deviceFingerprint: string
   requestedAt: string
 }>
+
+/** Only an explicit answer can produce a denial receipt. */
+export type RelayApprovalDecision = true | false | 'denied'
 
 /** A workspace member as the primary device reads them from Adea. */
 type WorkspaceMember = Readonly<{ displayName: string | null; role: string; userId: string }>
@@ -221,7 +270,7 @@ async function workspaceMembers(input: KeyringInput): Promise<Map<string, Worksp
  */
 export async function answerRelaySessionApprovals(
   input: KeyringInput &
-    Readonly<{ confirm: (prompt: RelaySessionApprovalPrompt) => Promise<boolean> }>
+    Readonly<{ confirm: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision> }>
 ): Promise<Readonly<{ approved: number; declined: number }> | 'not_primary' | 'refused'> {
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
@@ -256,6 +305,7 @@ export async function answerRelaySessionApprovals(
   let keyring = current.keyring
   let approved = 0
   let declined = 0
+  let denialRefused = false
   for (const approval of approvals) {
     const kind = approval.deviceId === undefined ? 'session' : 'device'
     const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
@@ -271,11 +321,12 @@ export async function answerRelaySessionApprovals(
     const isSelf = approval.principalId === input.pairing.relay.principalId
     const member = members.get(approval.principalId)
     const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
-    const accept =
+    const decision =
       !known &&
       (isSelf || member !== undefined) &&
       (await vouchesForEncryptionKey(approval)) &&
       (await input.confirm({
+        workspaceId: input.workspaceId,
         requestId: approval.requestId,
         kind,
         memberName: member?.displayName ?? (isSelf ? 'You' : 'A workspace member'),
@@ -286,7 +337,7 @@ export async function answerRelaySessionApprovals(
         deviceFingerprint,
         requestedAt: approval.requestedAt,
       }))
-    if (accept) {
+    if (decision === true) {
       const issuedAt = (input.now?.() ?? new Date()).toISOString()
       const { signature: _signature, ...body } = keyring
       keyring = await signCloudKeyring(
@@ -316,18 +367,40 @@ export async function answerRelaySessionApprovals(
       if ((await publish(input, keyring)) === 'refused') return 'refused'
       approved += 1
     } else if (!known) declined += 1
+    const explicitDeviceDenial = decision === 'denied' && approval.deviceId !== undefined
     try {
-      await cloudFetch(input.fetchImpl)(
-        `${base}/${approval.requestId}?principal=${encodeURIComponent(approval.principalId)}`,
-        { method: 'DELETE', headers: desktopHeaders(input) }
-      )
+      const path = `${base}/${approval.requestId}?principal=${encodeURIComponent(approval.principalId)}`
+      if (explicitDeviceDenial) {
+        const signature = new Uint8Array(
+          await crypto.subtle.sign(
+            'Ed25519',
+            current.primary.privateKey,
+            piRelayDeviceDenialSigningInput(input.pairing.controlPlaneWorkspaceId, approval)
+          )
+        )
+        const response = await cloudFetch(input.fetchImpl)(path, {
+          method: 'PUT',
+          headers: desktopHeaders(input),
+          body: encodeBase64Url(signature),
+        })
+        if (response.ok) continue
+        if (![404, 405, 501].includes(response.status)) {
+          denialRefused = true
+          continue
+        }
+        // Older workers let the primary close a request and let the requester expire its code.
+      }
+      await cloudFetch(input.fetchImpl)(path, {
+        method: 'DELETE',
+        headers: desktopHeaders(input),
+      })
     } catch {
-      // The request expires on its own; an approved key is already in the keyring.
+      if (explicitDeviceDenial) denialRefused = true
     }
   }
   if (approved > 0 && (await publishContentKeys(input, { ...current, keyring })) === 'refused')
     return 'refused'
-  return { approved, declined }
+  return denialRefused ? 'refused' : { approved, declined }
 }
 
 /**
@@ -413,22 +486,37 @@ export async function verifiedRelayKeyring(
     if (typeof current === 'string') throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
     return current.keyring
   }
-  const response = await cloudFetch(input.fetchImpl)(
-    `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
-    { method: 'GET', headers: desktopHeaders(input) }
-  )
-  if (!response.ok) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
-  const answer = (await response.json().catch(() => null)) as { keyring?: unknown } | null
-  return verifyAuthorizedSenderKeyring({
-    keyring: answer?.keyring,
-    pinned: {
-      primaryDeviceId: pairing.relay.primaryDeviceId,
-      keyId: await relaySigningKeyId('device', pairing.relay.primarySigningPublicKey),
-      publicKey: pairing.relay.primarySigningPublicKey,
-    },
-    workspaceId: pairing.controlPlaneWorkspaceId,
-    ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
+  return verifyRelayKeyringAnswer(input, (await readRelayKeyring(input))?.keyring)
+}
+
+async function readRelayKeyring(input: KeyringInput, requestId?: string) {
+  const url = new URL(`${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`)
+  if (requestId) url.searchParams.set('approvalRequest', requestId)
+  const response = await cloudFetch(input.fetchImpl)(url.toString(), {
+    method: 'GET',
+    headers: desktopHeaders(input),
   })
+  if (!response.ok) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+  return (await response.json().catch(() => null)) as { keyring?: unknown; denial?: unknown } | null
+}
+
+function verifyRelayKeyringAnswer(
+  input: KeyringInput & Readonly<{ minimumRevision?: number }>,
+  keyring: unknown
+) {
+  const { pairing } = input
+  return relaySigningKeyId('device', pairing.relay.primarySigningPublicKey).then((keyId) =>
+    verifyAuthorizedSenderKeyring({
+      keyring,
+      pinned: {
+        primaryDeviceId: pairing.relay.primaryDeviceId,
+        keyId,
+        publicKey: pairing.relay.primarySigningPublicKey,
+      },
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
+    })
+  )
 }
 
 /** Whether the session's signing key, the one its person compares, signed its encryption key. */

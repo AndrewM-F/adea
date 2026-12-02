@@ -7,6 +7,7 @@ import {
   PI_RELAY_SESSION_APPROVAL_LIMIT,
   PI_RELAY_SESSION_APPROVAL_TTL_MS,
   isPiRelaySenderKeyId,
+  isPiRelayDeviceDenialSignature,
   parsePiRelayContentKeyWraps,
   parsePiRelaySessionApproval,
   parsePiRelaySessionApprovalRequest,
@@ -229,10 +230,32 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * primary device's alone: it signs the key into the keyring after its person compares the key.
    */
   async requestSessionApproval(
-    input: Omit<PiRelaySessionApproval, 'requestId' | 'requestedAt' | 'expiresAt'>
+    input: Omit<
+      PiRelaySessionApproval,
+      'requestId' | 'requestedAt' | 'expiresAt' | 'denialSignature'
+    >,
+    retryRequestId?: string
   ): Promise<PiRelaySessionApproval | null> {
-    const waiting = await this.#approvals()
-    if (waiting.length >= PI_RELAY_SESSION_APPROVAL_LIMIT) return null
+    let waiting = await this.#approvals()
+    const previous =
+      input.deviceId === undefined
+        ? undefined
+        : waiting.find(
+            (approval) =>
+              approval.principalId === input.principalId &&
+              approval.deviceId === input.deviceId &&
+              approval.signingPublicKey === input.signingPublicKey &&
+              approval.encryptionPublicKey === input.encryptionPublicKey
+          )
+    if (previous) {
+      if (!previous.denialSignature || previous.requestId !== retryRequestId) return previous
+      waiting = waiting.filter((approval) => approval !== previous)
+    }
+    if (
+      waiting.filter((approval) => !approval.denialSignature).length >=
+      PI_RELAY_SESSION_APPROVAL_LIMIT
+    )
+      return null
     const at = this.now()
     const approval = {
       requestId: frameId(),
@@ -244,24 +267,52 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return approval
   }
 
-  /** One principal's unexpired approval requests, oldest first. */
+  /** One principal's unexpired approval requests and verified denials. */
   async sessionApprovals(principalId: string): Promise<PiRelaySessionApproval[]> {
     return (await this.#approvals()).filter((approval) => approval.principalId === principalId)
   }
 
-  /** Every member's unexpired approval requests, oldest first, for the primary device. */
+  /** Every member's unanswered requests, oldest first, for the primary device. */
   async allSessionApprovals(): Promise<PiRelaySessionApproval[]> {
-    return this.#approvals()
+    return (await this.#approvals()).filter((approval) => !approval.denialSignature)
   }
 
-  /** Removes one of a principal's approval requests once it is answered. */
+  /** Removes one of a principal's waiting requests once it is answered. */
   async closeSessionApproval(principalId: string, requestId: string): Promise<boolean> {
     const waiting = await this.#approvals()
     const kept = waiting.filter(
-      (approval) => approval.principalId !== principalId || approval.requestId !== requestId
+      (approval) =>
+        approval.principalId !== principalId ||
+        approval.requestId !== requestId ||
+        approval.denialSignature !== undefined
     )
     if (kept.length === waiting.length) return false
     await this.state.storage?.put(APPROVALS_KEY, kept)
+    return true
+  }
+
+  /** The workspace route has verified this decision with the primary device's key. */
+  async denySessionApproval(
+    principalId: string,
+    requestId: string,
+    denialSignature: string
+  ): Promise<boolean> {
+    const all = await this.#approvals()
+    const target = all.find(
+      (approval) =>
+        approval.principalId === principalId &&
+        approval.requestId === requestId &&
+        approval.deviceId !== undefined
+    )
+    if (!target) return false
+    if (target.denialSignature) return target.denialSignature === denialSignature
+    const expiresAt = new Date(this.now() + PI_RELAY_SESSION_APPROVAL_TTL_MS).toISOString()
+    const pending = all.filter((approval) => approval !== target && !approval.denialSignature)
+    const denials = [
+      ...all.filter((approval) => approval.denialSignature),
+      { ...target, denialSignature, expiresAt },
+    ].slice(-PI_RELAY_SESSION_APPROVAL_LIMIT)
+    await this.state.storage?.put(APPROVALS_KEY, [...pending, ...denials])
     return true
   }
 
@@ -732,12 +783,28 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       return Response.json({ approvals: await hub.allSessionApprovals() })
     const principalId = url.searchParams.get('principal') ?? ''
     if (!USER_PRINCIPAL.test(principalId)) return new Response(null, { status: 400 })
-    if (request.method === 'GET')
-      return Response.json({ approvals: await hub.sessionApprovals(principalId) })
+    if (request.method === 'GET') {
+      const approvals = await hub.sessionApprovals(principalId)
+      const requestId = url.searchParams.get('request')
+      if (requestId === null) return Response.json({ approvals })
+      const match = approvals.find((approval) => approval.requestId === requestId)
+      return match ? Response.json(match) : new Response(null, { status: 404 })
+    }
+    if (request.method === 'PUT') {
+      const requestId = url.searchParams.get('request') ?? ''
+      const signature = await request.text()
+      if (!isPiRelayDeviceDenialSignature(signature)) return new Response(null, { status: 400 })
+      return new Response(null, {
+        status: (await hub.denySessionApproval(principalId, requestId, signature)) ? 204 : 404,
+      })
+    }
     if (request.method === 'POST') {
       const asked = parsePiRelaySessionApprovalRequest(await request.text())
       if (!asked) return new Response(null, { status: 400 })
-      const approval = await hub.requestSessionApproval({ principalId, ...asked })
+      const approval = await hub.requestSessionApproval(
+        { principalId, ...asked },
+        url.searchParams.get('retry') ?? undefined
+      )
       return approval
         ? Response.json(approval, { status: 201 })
         : new Response(null, { status: 429 })

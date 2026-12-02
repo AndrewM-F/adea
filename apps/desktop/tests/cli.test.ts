@@ -502,7 +502,7 @@ describe('operator approval of relay sessions', () => {
         decideRelaySession(dataDir, 'ABCD-EFGH', 'deny')
       },
     })
-    expect(await denied(prompt)).toBe(false)
+    expect(await denied(prompt)).toBe('denied')
   })
 })
 

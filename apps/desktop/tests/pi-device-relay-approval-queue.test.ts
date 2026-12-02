@@ -27,7 +27,7 @@ describe('relay approval queue', () => {
     expect(queue.answer('one', true)).toBe(true)
     expect(queue.answer('two', false)).toBe(true)
     expect(await first).toBe(true)
-    expect(await second).toBe(false)
+    expect(await second).toBe('denied')
     expect(queue.list()).toEqual([])
   })
 
@@ -63,6 +63,6 @@ describe('relay approval queue', () => {
     queue.answer('machine', true)
     queue.answer('browser', false)
     expect(await machine).toBe(true)
-    expect(await session).toBe(false)
+    expect(await session).toBe('denied')
   })
 })

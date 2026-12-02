@@ -44,6 +44,7 @@ export type PrivateContentResolver = Readonly<{
 
 /** A member's session asking the main machine for the workspace's keys. */
 export type RelayApprovalRequest = Readonly<{
+  workspaceId?: string
   requestId: string
   /** `device` when another of the member's machines asks, `session` for a browser or phone. */
   kind: 'device' | 'session'
@@ -62,12 +63,21 @@ export type RelayApprovalRequest = Readonly<{
   requestedAt: string
 }>
 
-/** The main machine's approvals of members' sessions; only the desktop has one. */
+export type RelayPendingEnrollment = Readonly<{
+  code: string
+  expiresAt: string
+  denied?: true
+  deviceId?: string
+}>
+
+/** The desktop's pending machine enrollment and the main machine's approval queue. */
 export type RelayApprovalService = Readonly<{
   /** The requests waiting for this machine's person, oldest first. */
   list(): Promise<readonly RelayApprovalRequest[]>
   /** Approves or denies one request. */
   answer(requestId: string, approve: boolean): Promise<void>
+  pendingEnrollment?(workspaceId: string): Promise<RelayPendingEnrollment | null>
+  retryEnrollment?(workspaceId: string): Promise<boolean>
 }>
 
 /**

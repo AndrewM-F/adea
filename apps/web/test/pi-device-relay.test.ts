@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { SYNC_RATE_LIMIT } from '../src/server/device-sync-rate-limit'
 import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
 import {
+  encodeBase64Url,
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
   sealAuthenticatedRelayCommand,
@@ -9,8 +10,11 @@ import {
 import {
   parsePiDeviceRelayFrame,
   PI_DEVICE_RELAY_AUDIENCE,
+  PI_RELAY_SESSION_APPROVAL_LIMIT,
   parsePiDeviceRelayPresence,
   piRelayKeyFingerprint,
+  piRelayDeviceDenialSigningInput,
+  verifyPiRelayDeviceDenial,
   type PiDeviceRelayEnvelopeFrame,
 } from '@adea-ai/types/pi-device-relay'
 import { runtimeNodeServiceIssuer } from '../src/server/lead-product-service-auth'
@@ -1096,4 +1100,76 @@ test('a command id already queued for one machine is not queued again for anothe
   // Once withdrawn, the session may queue it for the machine it picks instead.
   expect(await hub.withdraw('user:alice', 'cmd_shared00')).toBe(true)
   expect(await keep(otherDevice, 'user:alice', 'd')).toMatchObject({})
+})
+
+test('a signed device denial is scoped to one request and survives automatic enrollment', async () => {
+  const relayState = { ...state(), storage: memoryStorage(new Map()) }
+  let at = Date.parse('2026-10-30T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
+  const primary = await generateRelaySigningKeyPair('device')
+  const requester = await generateRelaySigningKeyPair('device')
+  const encryption = await generateRelayEncryptionKeyPair()
+  const input = {
+    principalId: 'user:alice',
+    label: 'Studio desktop',
+    deviceId: runtimeNodeRefId,
+    signingPublicKey: requester.publicKey,
+    encryptionPublicKey: encryption.publicKey,
+    encryptionKeySignature: Buffer.alloc(64, 4).toString('base64url'),
+  }
+  const original = await hub.requestSessionApproval(input)
+  expect(original).not.toBeNull()
+  expect((await hub.requestSessionApproval(input))?.requestId).toBe(original!.requestId)
+  const signature = encodeBase64Url(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        'Ed25519',
+        primary.privateKey,
+        piRelayDeviceDenialSigningInput(workspaceId, original!)
+      )
+    )
+  )
+  const denied = { ...original!, denialSignature: signature }
+  expect(await verifyPiRelayDeviceDenial(workspaceId, denied, primary.publicKey)).toBe(true)
+  expect(await verifyPiRelayDeviceDenial('elsewhere', denied, primary.publicKey)).toBe(false)
+  expect(
+    await verifyPiRelayDeviceDenial(
+      workspaceId,
+      { ...denied, principalId: 'user:bob' },
+      primary.publicKey
+    )
+  ).toBe(false)
+  expect(await verifyPiRelayDeviceDenial(workspaceId, denied, requester.publicKey)).toBe(false)
+  expect(await hub.denySessionApproval('user:bob', original!.requestId, signature)).toBe(false)
+  at += 599_000
+  expect(await hub.denySessionApproval(input.principalId, original!.requestId, signature)).toBe(
+    true
+  )
+  at += 2_000
+  expect(await hub.allSessionApprovals()).toEqual([])
+  expect(await hub.sessionApprovals('user:bob')).toEqual([])
+  expect((await hub.requestSessionApproval(input))?.denialSignature).toBe(signature)
+  expect(await hub.closeSessionApproval(input.principalId, original!.requestId)).toBe(false)
+  expect((await hub.requestSessionApproval(input, 'invalid-request'))?.requestId).toBe(
+    original!.requestId
+  )
+  const retried = await hub.requestSessionApproval(input, original!.requestId)
+  expect(retried?.requestId).not.toBe(original!.requestId)
+  expect(retried?.denialSignature).toBeUndefined()
+  expect((await hub.requestSessionApproval(input, original!.requestId))?.requestId).toBe(
+    retried?.requestId
+  )
+  expect(await hub.allSessionApprovals()).toEqual([retried])
+  for (let index = 0; index <= PI_RELAY_SESSION_APPROVAL_LIMIT; index += 1) {
+    const entry = await hub.requestSessionApproval({ ...input, deviceId: `other-device-${index}` })
+    expect(entry).not.toBeNull()
+    if (entry)
+      expect(await hub.denySessionApproval(input.principalId, entry.requestId, signature)).toBe(
+        true
+      )
+  }
+  expect(
+    (await hub.sessionApprovals(input.principalId)).filter((row) => row.denialSignature)
+  ).toHaveLength(PI_RELAY_SESSION_APPROVAL_LIMIT)
+  expect(await hub.allSessionApprovals()).toEqual([retried])
 })
