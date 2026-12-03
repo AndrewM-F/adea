@@ -97,7 +97,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
               <span>{placeholderLabel()}</span>
             </TabsTrigger>
           </Show>
-          <For each={props.tabs}>
+          {/* Keyed by id: the host builds new tab objects on every session update, and keying by
+              object remounted every tab (closing its open menu, flashing the strip) each time. */}
+          <For each={props.tabs} keyed={(tab) => tab.id}>
             {(tab) => (
               // The close button sits inside the tab's own highlight and focus ring, the way a
               // browser tab holds its X: the trigger keeps room at its end and the button is laid
@@ -107,19 +109,19 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                   <ContextMenuTrigger class="contents">
                     <TabsTrigger
                       appearance="segmented"
-                      value={tab.id}
-                      data-dev-session-tab={tab.id}
-                      onDblClick={() => props.onRename?.(tab.id)}
-                      onPointerEnter={() => props.onIntent?.(tab.id)}
-                      onFocus={() => props.onIntent?.(tab.id)}
+                      value={tab().id}
+                      data-dev-session-tab={tab().id}
+                      onDblClick={() => props.onRename?.(tab().id)}
+                      onPointerEnter={() => props.onIntent?.(tab().id)}
+                      onFocus={() => props.onIntent?.(tab().id)}
                     >
                       <LeafStatusIcon
-                        status={tab.status}
+                        status={tab().status}
                         class="size-3.5"
-                        detail={tab.detail}
+                        detail={tab().detail}
                         tooltip
                       />
-                      <Show when={tab.agent}>
+                      <Show when={tab().agent}>
                         {(agent) => (
                           <span
                             class="inline-flex"
@@ -134,19 +136,19 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           </span>
                         )}
                       </Show>
-                      <span>{tab.label}</span>
+                      <span>{tab().label}</span>
                     </TabsTrigger>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
                     <Show when={props.onRename}>
                       {(rename) => (
-                        <ContextMenuItem onSelect={() => rename()(tab.id)}>
+                        <ContextMenuItem onSelect={() => rename()(tab().id)}>
                           <Pencil aria-hidden="true" />
                           Rename
                         </ContextMenuItem>
                       )}
                     </Show>
-                    <ContextMenuItem onSelect={() => props.onClose(tab.id)}>
+                    <ContextMenuItem onSelect={() => props.onClose(tab().id)}>
                       <X aria-hidden="true" />
                       Close
                     </ContextMenuItem>
@@ -157,9 +159,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                   variant="ghost"
                   size="icon-xs"
                   tooltip="Close session"
-                  aria-label={`Close ${tab.label}`}
-                  data-dev-session-tab-close={tab.id}
-                  onClick={() => props.onClose(tab.id)}
+                  aria-label={`Close ${tab().label}`}
+                  data-dev-session-tab-close={tab().id}
+                  onClick={() => props.onClose(tab().id)}
                 >
                   <X aria-hidden="true" />
                 </ActionButton>
