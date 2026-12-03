@@ -132,7 +132,7 @@ export async function freeLoopbackPort(preferred: number): Promise<number> {
   return (await listenOnLoopback(preferred)) ?? (await listenOnLoopback(0)) ?? preferred
 }
 
-export type PiDeviceRelayAdmission = 'local' | 'paired' | 'update_required'
+export type PiDeviceRelayAdmission = 'local' | 'paired' | 'update_required' | 'revoked'
 
 export type PiDeviceStatus =
   | 'idle'
@@ -161,6 +161,11 @@ export const RELAY_MEMBERSHIP_POLL_MS = 60_000
  * without waiting for a restart. An unreachable answer never stops it.
  */
 export const PAIRING_RECHECK_MS = 60 * 60_000
+/**
+ * When Adea refuses or closes the relay socket, the machine asks again about its pairing now, at
+ * most this often, so a revoke is seen at once and a network outage does not hammer Adea.
+ */
+export const PAIRING_REFUSED_RECHECK_MS = 60_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -366,6 +371,11 @@ export function createPiDeviceManager(
   let lastStatus: PiDeviceStatus | undefined
   let lastReason: string | undefined
   let relayUpdateRequiredFor: string | undefined
+  /** The session key Adea revoked this machine under: it serves only itself until that changes. */
+  let relayRevokedFor: string | undefined
+  /** Adea refused or closed the relay: the next reconcile asks about the pairing at once. */
+  let pairingRecheckDue = false
+  let refusedRecheckAt = -Infinity
   let wakeApprovals: (() => void) | undefined
   let spendAlert: PiHostSpendAlert | undefined
 
@@ -458,6 +468,7 @@ export function createPiDeviceManager(
       target = readTarget()
     } catch {
       relayUpdateRequiredFor = undefined
+      relayRevokedFor = undefined
       // A Keychain failure is not "signed out": nothing serves until the store answers again.
       const stopped = await stopRunning()
       if (managerStopped || capturedGeneration !== generation) return 'idle'
@@ -465,6 +476,7 @@ export function createPiDeviceManager(
     }
     const { session, workspaceId, cortana, key } = target
     if (relayUpdateRequiredFor !== key) relayUpdateRequiredFor = undefined
+    if (relayRevokedFor !== key) relayRevokedFor = undefined
     if (running?.state === 'store_held') {
       if (!(await stopRunning())) return 'host_not_ready'
       // A timed-out host may exit between reconciles. Retry its stop above, then make sure this
@@ -488,7 +500,8 @@ export function createPiDeviceManager(
     if (running?.key === key) {
       // A refreshed credential of the same session: the running rounds present it from now on.
       if (running.liveSession) Object.assign(running.liveSession, session)
-      if (now() - running.pairedAt >= PAIRING_RECHECK_MS) {
+      if (pairingRecheckDue || now() - running.pairedAt >= PAIRING_RECHECK_MS) {
+        pairingRecheckDue = false
         try {
           await pairPiDevice({
             cloudOrigin: options.cloudOrigin,
@@ -513,6 +526,7 @@ export function createPiDeviceManager(
             (error.code === 'update_required' || error.code === 'revoked')
           ) {
             relayUpdateRequiredFor = error.code === 'update_required' ? key : undefined
+            relayRevokedFor = error.code === 'revoked' ? key : undefined
             if (!(await stopRunning())) return 'host_not_ready'
             if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
             return startDeviceLocal(target, capturedGeneration)
@@ -553,13 +567,17 @@ export function createPiDeviceManager(
       if (!(await isCurrent())) return 'idle'
       if (error instanceof PiDevicePairingError) {
         if (error.code === 'update_required') relayUpdateRequiredFor = key
-        else if (error.code === 'revoked') relayUpdateRequiredFor = undefined
+        else if (error.code === 'revoked') {
+          relayUpdateRequiredFor = undefined
+          relayRevokedFor = key
+        }
       }
       // Not reachable, refused or revoked: the agent does not wait on Adea.
       return startDeviceLocal(target, capturedGeneration)
     }
     if (!(await isCurrent())) return 'idle'
     relayUpdateRequiredFor = undefined
+    relayRevokedFor = undefined
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
@@ -611,6 +629,13 @@ export function createPiDeviceManager(
       hostOrigin: `http://127.0.0.1:${port}`,
       hostReady: () => host.ready(),
       recheckHost: () => host.recheck(),
+      // Adea refused the socket, or closed it on a revoke: ask about the pairing now.
+      onRefused: () => {
+        if (now() - refusedRecheckAt < PAIRING_REFUSED_RECHECK_MS) return
+        refusedRecheckAt = now()
+        pairingRecheckDue = true
+        void reconcile().catch(() => undefined)
+      },
       // This machine's own say over who may command it, on top of the keyring the host verifies.
       gate: createAccountControlGate({
         store: createControlGrantStore({ path: controlGrantsPath(options.dataDir) }),
@@ -958,6 +983,7 @@ export function createPiDeviceManager(
     relayAdmission() {
       if (managerStopped) return 'local'
       if (relayUpdateRequiredFor !== undefined) return 'update_required'
+      if (relayRevokedFor !== undefined) return 'revoked'
       return running?.keyringInput && running.state !== 'store_held' ? 'paired' : 'local'
     },
     localHost: () => running?.local,

@@ -15,6 +15,7 @@ import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/
 import { parseRuntimeNodeRevocation } from '../../../../../../../../server/runtime-node-request'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import {
+  endRevokedMachineRelay,
   readJsonBody,
   runtimeNodeRefusalResponse,
 } from '../../../../../../../../server/runtime-node-route'
@@ -37,6 +38,10 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
             reason: parsed.reason,
             runtimeNodeId,
             workspaceId,
+          })
+          await endRevokedMachineRelay(database, {
+            workspaceId,
+            runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
           })
           return workspaceJsonResponse({ node }, resolution, request, {
             headers: { 'cache-control': 'private, no-store' },

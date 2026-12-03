@@ -55,6 +55,8 @@ import {
 } from '../shell/src/pi-device/pairing'
 import {
   RELAY_ASSERTION_LIFETIME_MS,
+  RELAY_HOST_READY_POLL_MS,
+  RELAY_REVOKED_CLOSE_CODE,
   RELAY_ROTATE_BEFORE_MS,
   answerRelayEnvelope,
   relayConnectUrl,
@@ -388,7 +390,7 @@ class FakeSocket implements RelaySocket {
   addEventListener(type: string, listener: (event: never) => void) {
     this.listeners.set(type, listener as (event?: unknown) => void)
   }
-  emit(type: 'open' | 'close' | 'message', event?: { data: unknown }) {
+  emit(type: 'open' | 'close' | 'message', event?: { data?: unknown; code?: number }) {
     this.listeners.get(type)!(event)
   }
 }
@@ -396,7 +398,8 @@ class FakeSocket implements RelaySocket {
 function relayHarness(
   hostFetch: typeof fetch,
   host: { ready: boolean; rechecks: number } = { ready: true, rechecks: 0 },
-  gate?: Parameters<typeof startPiDeviceRelay>[0]['gate']
+  gate?: Parameters<typeof startPiDeviceRelay>[0]['gate'],
+  onRefused?: () => void
 ) {
   let clock = Date.parse('2026-10-30T12:00:00.000Z')
   const sockets: FakeSocket[] = []
@@ -411,6 +414,7 @@ function relayHarness(
       host.rechecks += 1
     },
     ...(gate ? { gate } : {}),
+    ...(onRefused ? { onRefused } : {}),
     now: () => clock,
     fetchImpl: hostFetch,
     open: (url, headers) => {
@@ -622,6 +626,30 @@ describe('Pi device relay client', () => {
     relay.stop()
   })
 
+  test('a keyring refused while the host was starting is asked for again on a new socket once it is ready', async () => {
+    const host = { ready: false, rechecks: 0 }
+    const { sockets, timers, relay } = relayHarness(fetch, host)
+    sockets[0]!.emit('open')
+    const keyring = { data: frame({ type: 'keyring', keyring: '{}', envelope: undefined }) }
+    sockets[0]!.emit('message', keyring)
+    sockets[0]!.emit('message', keyring)
+    await settle()
+    expect(sockets[0]!.sent.map((text) => JSON.parse(text).status)).toEqual([503, 503])
+    const checks = () => timers.filter((timer) => timer.ms === RELAY_HOST_READY_POLL_MS)
+    // One check at a time, however many frames it refused.
+    expect(checks()).toHaveLength(1)
+    // Still starting: it checks again later and opens nothing.
+    checks()[0]!.callback()
+    expect(sockets).toHaveLength(1)
+    expect(checks()).toHaveLength(2)
+    // Ready: a new socket, which Adea hands the keyring and the kept commands again.
+    host.ready = true
+    checks()[1]!.callback()
+    expect(sockets).toHaveLength(2)
+    expect(checks()).toHaveLength(2)
+    relay.stop()
+  })
+
   test('hands sealed envelopes and keyrings to the Pi host unchanged', async () => {
     const seen: { url: string; method: string; body: string }[] = []
     const host = (async (url: URL, init: RequestInit) => {
@@ -706,6 +734,26 @@ describe('Pi device relay client', () => {
     sockets.at(-1)!.emit('close')
     expect(timers.filter((timer) => !timer.cleared)).toHaveLength(0)
     expect(sockets).toHaveLength(count)
+  })
+
+  test('a refused socket, or one Adea closes on a revoke, asks about the pairing; a dropped one does not', () => {
+    let refused = 0
+    const { sockets, fire } = relayHarness(fetch, undefined, undefined, () => {
+      refused += 1
+    })
+    // Refused before it opened.
+    sockets[0]!.emit('close')
+    expect(refused).toBe(1)
+    fire()
+    // An open socket that drops is retried without asking.
+    sockets.at(-1)!.emit('open')
+    sockets.at(-1)!.emit('close', { code: 1006 })
+    expect(refused).toBe(1)
+    fire()
+    // Adea closed it because the machine was revoked.
+    sockets.at(-1)!.emit('open')
+    sockets.at(-1)!.emit('close', { code: RELAY_REVOKED_CLOSE_CODE })
+    expect(refused).toBe(2)
   })
 })
 
@@ -1671,6 +1719,45 @@ describe('Pi device manager', () => {
     expect(await instance.reconcile()).toBe('running')
     expect(instance.localHost()?.pairing.relay.principalId).toBe(localPrincipal)
     expect(stopped).toEqual(['relay', 'host', 'host', 'relay', 'host'])
+    // It says it was revoked, not merely unpaired, until a pairing succeeds again.
+    expect(instance.relayAdmission()).toBe('revoked')
+    answer = 'ok'
+    expect(await instance.reconcile()).toBe('running')
+    expect(instance.relayAdmission()).toBe('paired')
+  })
+
+  test('a relay Adea refuses or closes on a revoke has the machine ask about its pairing at once', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let clock = 1_000_000
+    let revoked = false
+    let pairCalls = 0
+    const { instance, relayInputs } = manager({
+      credentialStore: store,
+      now: () => clock,
+      fetchImpl: (async (url: string) => {
+        if (url.endsWith('/runtime-nodes')) return pairingFetch(url)
+        if (!url.endsWith('/runtime-nodes/pair')) return pairingFetch(url)
+        pairCalls += 1
+        if (revoked) return Response.json({ code: 'revoked' }, { status: 403 })
+        return pairingFetch(url)
+      }) as unknown as typeof fetch,
+    })
+    expect(await instance.reconcile()).toBe('running')
+    expect(instance.relayAdmission()).toBe('paired')
+    const calls = pairCalls
+    revoked = true
+    // Well within the hour, the relay reports Adea closed it.
+    clock += 1_000
+    relayInputs.at(-1)!.onRefused!()
+    await settle()
+    expect(pairCalls).toBe(calls + 1)
+    expect(instance.relayAdmission()).toBe('revoked')
+    expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
+    // Another refusal within the minute does not ask again on its own.
+    relayInputs.at(-1)!.onRefused!()
+    await settle()
+    expect(pairCalls).toBe(calls + 1)
   })
 
   test('a machine no manager has approved asks for approval once, says the code and names its approvers', async () => {

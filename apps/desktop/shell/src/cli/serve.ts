@@ -309,7 +309,9 @@ export function startServe(options: ServeOptions): ServeHandle {
     const line =
       relayAdmission === 'update_required'
         ? `${serveStatusLine('pairing_update_required')} ${status === 'running' ? 'The Pi agent is still running locally.' : hostLine}`
-        : hostLine
+        : relayAdmission === 'revoked'
+          ? `${serveStatusLine('pairing_revoked')} ${status === 'running' ? 'Its Pi agent still runs for this machine only, and its data is kept.' : hostLine}`
+          : hostLine
     const changed = line !== lastLine
     lastLine = line
     try {
@@ -529,7 +531,7 @@ export function serveStatusLine(
     case 'relay_primary_changed':
       return 'not serving: the workspace key changed since this machine paired; re-pair deliberately'
     case 'pairing_revoked':
-      return 'not serving: this machine was revoked in Settings › Machines'
+      return 'this machine was revoked from the workspace: nothing reaches it through the relay.'
     case 'pairing_update_required':
       return 'This Adea version is too old for the workspace. Run adea update, then restart adea serve, or run adea service install again if you use a service.'
     default:
