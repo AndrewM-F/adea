@@ -856,8 +856,10 @@ describe('Pi device host', () => {
       bundle,
     ])
     expect(launches[0]!.stdin).toBe(piHostSecrets(identity, pairing))
-    launches[0]!.exit(1)
+    expect(host.lastExitCode?.()).toBeUndefined()
+    launches[0]!.exit(7)
     await settle()
+    expect(host.lastExitCode?.()).toBe(7)
     // The first readiness probe, then the restart.
     expect(timers.map((timer) => timer.ms)).toEqual([100, 1_000])
     timers[1]!.callback()
@@ -865,8 +867,9 @@ describe('Pi device host', () => {
 
     // A bundle changed on disk is never launched.
     writeFileSync(bundle, 'console.log("tampered")')
-    launches[1]!.exit(1)
+    launches[1]!.exit(23)
     await settle()
+    expect(host.lastExitCode?.()).toBe(23)
     expect(timers.map((timer) => timer.ms)).toEqual([100, 1_000, 100, 2_000])
     timers[3]!.callback()
     expect(launches).toHaveLength(2)
