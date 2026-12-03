@@ -25,6 +25,7 @@ import {
 } from '@adea-ai/ui/lib/themes'
 import { verifyRegistryArtifacts } from '../../../packages/workspace-ui/src/marketplace-catalog'
 import { approveBrowser } from './helpers/approved-browser'
+import { MARK_UNREAD } from './support/chords'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const modifierKey = (page: Page) =>
@@ -2756,7 +2757,7 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
   const unreadRequest = page.waitForRequest((request) =>
     request.url().includes('/read-state/channels/channel-product')
   )
-  await page.keyboard.press('Control+Shift+u')
+  await page.keyboard.press(MARK_UNREAD)
   expect((await unreadRequest).postDataJSON()).toEqual({ action: 'unread' })
 })
 

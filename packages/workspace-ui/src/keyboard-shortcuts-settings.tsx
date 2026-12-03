@@ -1,17 +1,21 @@
-// Settings › Keyboard shortcuts. Every chord Adea binds, derived from the same registry the
-// handlers and the Help Center read, so a chord that is listed is handled. Every chord can be
-// moved: Change listens for the next keys, a clash or an unusable key is refused with the reason,
-// and Reset puts a chord (or all of them) back. A row that stands for a group (the pane-move
-// arrows, Go to tab 1–9) takes the new modifiers and each chord in it keeps its key.
+// Settings › Keyboard shortcuts. Every shortcut Adea binds, derived from the same registry the
+// handlers and the Help Center read, so a shortcut that is listed is handled. Every shortcut can be
+// moved or turned off: Change listens for the next keys, a clash or an unusable key is refused with
+// the reason, Turn off frees the keys, and Reset puts a shortcut (or all of them) back. A row that
+// stands for a group (the pane-move arrows, Go to tab 1–9) takes the new modifiers and each
+// shortcut in it keeps its key. Keys the operating system or the desktop takes first (Omarchy's
+// Super chords, GNOME's workspace keys) are named on the row. Changes stay on this device.
 import {
-  chordKeyOf,
+  chordOfEvent,
   effectiveShortcuts,
+  isShortcutOff,
   isShortcutChanged,
   resetShortcuts,
   setShortcutChord,
   shortcutConflicts,
   shortcutRows,
   shortcutScopeLabels,
+  shortcutSystemConflict,
   subscribeShortcuts,
   type ShortcutScope,
 } from '@adea-ai/dev-view/shortcuts'
@@ -22,7 +26,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
-const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev']
+const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev', 'focus']
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 
 // A row whose id names no single chord stands for a group.
@@ -51,12 +55,7 @@ export function KeyboardShortcutsSettings() {
         setRefusal(undefined)
         return
       }
-      const result = setShortcutChord(id, {
-        mod: event.metaKey || event.ctrlKey,
-        shift: event.shiftKey,
-        alt: event.altKey,
-        key: chordKeyOf(event),
-      })
+      const result = setShortcutChord(id, chordOfEvent(event))
       if (result.ok) {
         setListening(undefined)
         setRefusal(undefined)
@@ -109,7 +108,7 @@ export function KeyboardShortcutsSettings() {
           return (
             <SettingsSection
               title={shortcutScopeLabels[section().scope]}
-              help="Press Escape to cancel a change."
+              help="Saved on this device only. Press Escape to cancel a change."
               action={
                 section().scope === sections()[0]?.scope && anyChanged() ? (
                   <Button
@@ -141,13 +140,18 @@ export function KeyboardShortcutsSettings() {
                               : 'Press the new keys, or Escape to cancel.'))
                           : conflicts().has(row().id)
                             ? `Also used by ${conflicts().get(row().id)!.map(labelOf).join(', ')}.`
-                            : undefined
+                            : (revision() >= 0 && shortcutSystemConflict(row().id)) || undefined
                       }
                     >
                       <div class="flex items-center gap-2">
-                        <KbdGroup aria-label={row().keys.join(' ')} role="img">
-                          <For each={row().keys}>{(key) => <Kbd>{key}</Kbd>}</For>
-                        </KbdGroup>
+                        <Show
+                          when={row().keys.length > 0}
+                          fallback={<span class="text-sm text-muted-foreground">Off</span>}
+                        >
+                          <KbdGroup aria-label={row().keys.join(' ')} role="img">
+                            <For each={row().keys}>{(key) => <Kbd>{key}</Kbd>}</For>
+                          </KbdGroup>
+                        </Show>
                         <Button
                           type="button"
                           variant="outline"
@@ -161,6 +165,21 @@ export function KeyboardShortcutsSettings() {
                         >
                           {listening() === row().id ? 'Listening…' : 'Change'}
                         </Button>
+                        <Show when={revision() >= 0 && !isShortcutOff(row().id)}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Turn off the shortcut for ${row().label}`}
+                            onClick={() => {
+                              setListening(undefined)
+                              setRefusal(undefined)
+                              setShortcutChord(row().id, null)
+                            }}
+                          >
+                            Turn off
+                          </Button>
+                        </Show>
                         <Show when={revision() >= 0 && isShortcutChanged(row().id)}>
                           <Button
                             type="button"

@@ -1,4 +1,5 @@
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
+import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRow } from '@adea-ai/ui/components/composites/list-row'
@@ -796,10 +797,9 @@ export function HomeView(props: HomeViewProps) {
       endDrag()
     },
     onKeyDown: (event) => {
-      if (!event.altKey) return
-      const direction = (
-        { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const
-      )[event.key as 'ArrowUp']
+      const direction = (['up', 'down', 'left', 'right'] as const).find((candidate) =>
+        matchShortcut(event, `focus.home-widget-move-${candidate}`)
+      )
       if (!direction) return
       event.preventDefault()
       const next = stepHomeWidget(settings().layout, id, direction, shown, singleColumn())

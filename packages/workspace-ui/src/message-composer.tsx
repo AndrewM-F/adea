@@ -3,6 +3,7 @@ import { AtSign, Check } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { shortcutText, subscribeShortcuts } from '@adea-ai/dev-view/shortcuts'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import {
   createDictation,
@@ -350,6 +351,11 @@ export function MessageComposer(props: {
 
   const [sendKey, setSendKey] = createSignal(composerSendKey())
   onCleanup(subscribeComposerSendKey(() => setSendKey(composerSendKey())))
+  // The focus chord as the person has it (Settings › Keyboard shortcuts).
+  const [focusComposerKeys, setFocusComposerKeys] = createSignal(
+    shortcutText('agent.focus-composer')
+  )
+  onCleanup(subscribeShortcuts(() => setFocusComposerKeys(shortcutText('agent.focus-composer'))))
 
   return (
     <section
@@ -365,7 +371,10 @@ export function MessageComposer(props: {
           textarea = element
         }}
         inputId={`composer-${props.channelId}`}
-        inputDescription={`${composerSendHint(sendKey(), platformModifierKey())} · ${platformModifierKey()}+Shift+M focus`}
+        inputDescription={[
+          composerSendHint(sendKey(), platformModifierKey()),
+          ...(focusComposerKeys() ? [`${focusComposerKeys()} focus`] : []),
+        ].join(' · ')}
         value={fieldValue()}
         onValueChange={props.onDraftChange}
         onSubmit={submit}

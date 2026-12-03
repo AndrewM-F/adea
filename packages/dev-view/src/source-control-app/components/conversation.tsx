@@ -4,6 +4,7 @@
  * and resolve, and lifecycle events — then the comment box. Every provider
  * string renders as text; nothing here forwards text to an agent.
  */
+import { matchShortcut } from '../../shortcuts'
 import type { GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -469,7 +470,7 @@ export function Conversation(props: {
               disabled={posting()}
               onInput={(event) => setComment(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                if (matchShortcut(event, 'focus.submit')) {
                   event.preventDefault()
                   void post()
                 }

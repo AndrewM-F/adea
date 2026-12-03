@@ -1,5 +1,11 @@
 import { devSessionTabsOn } from './layout/session-layout'
-import { matchShortcut, matchingShortcut } from './shortcuts'
+import {
+  isShortcutChanged,
+  matchShortcut,
+  matchingShortcut,
+  shortcutPlatform,
+  type ShortcutEntry,
+} from './shortcuts'
 import { routePaneKey } from './terminal/pane-keys'
 
 /**
@@ -43,8 +49,7 @@ export type DevShortcutActions = {
   quickOpen(): void
 }
 
-export const isMacPlatform = () =>
-  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+export const isMacPlatform = () => shortcutPlatform() === 'mac'
 
 /** Whether the event came from inside a terminal pane (its grid, input line or search field). */
 export function isTerminalTarget(target: EventTarget | null): boolean {
@@ -53,16 +58,30 @@ export function isTerminalTarget(target: EventTarget | null): boolean {
   return (element as Element).closest('.dev-terminal-pane') !== null
 }
 
-type ModifierEvent = Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>>
+type ModifierEvent = Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>> &
+  Partial<Pick<KeyboardEvent, 'key' | 'code'>>
+
+/** Keys that a terminal program does not read with Ctrl held, so Ctrl alone may take them. */
+const CTRL_SAFE_IN_TERMINAL = /^(?:pageup|pagedown|tab|f(?:[1-9]|1[0-2]))$/
 
 /**
  * Whether a chord typed in a terminal may be taken from the program running there. Control keys
- * are that program's own (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes), so on a
- * Mac only Cmd chords are taken, and elsewhere only Ctrl chords that also hold Shift or Alt.
+ * are that program's own (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes) and so are
+ * Alt keys (Alt+B and Alt+F move by word). So on a Mac only Cmd chords are taken, and elsewhere a
+ * chord that holds two modifiers among Ctrl, Alt and Shift, a Super chord, Alt with a digit, or
+ * Ctrl with a key no program reads (Page Up, Tab, F1–F12).
  */
 export function terminalYieldsChord(event: ModifierEvent, mac = isMacPlatform()): boolean {
   if (mac) return event.metaKey === true
-  return event.ctrlKey === true && (event.shiftKey === true || event.altKey === true)
+  if (event.metaKey === true) return true
+  const ctrl = event.ctrlKey === true
+  const alt = event.altKey === true
+  const shift = event.shiftKey === true
+  if ((ctrl && (shift || alt)) || (alt && shift)) return true
+  const key = typeof event.key === 'string' ? event.key.toLowerCase() : ''
+  const digit = typeof event.code === 'string' ? /^Digit\d$/.test(event.code) : /^\d$/.test(key)
+  if (alt && !ctrl && digit) return true
+  return ctrl && !alt && CTRL_SAFE_IN_TERMINAL.test(key)
 }
 
 /** A Ctrl chord with no Cmd, Shift or Alt on a Mac: the shell's own key, not a Dev view chord. */
@@ -77,23 +96,36 @@ export function isBareControlOnMac(event: ModifierEvent, mac = isMacPlatform()):
 }
 
 /**
+ * Dev chords that never act from inside a terminal: the pane's own keys (search, copy, command
+ * blocks), the editor's file tabs, Open a file (Ctrl+P is the shell's), and the browser chords
+ * (Ctrl+Shift+C copies there).
+ */
+function staysOutOfTerminal(entry: ShortcutEntry): boolean {
+  return entry.terminal !== undefined || (entry.id.startsWith('dev.tab-') && !devSessionTabsOn())
+}
+
+/**
+ * The Dev chord a key press in a terminal stands for, or undefined when the key is the program's.
+ * A chord the person set themselves is taken even on keys the program could read: they chose it.
+ */
+function devChordFromTerminal(
+  event: Pick<KeyboardEvent, 'key'> & ModifierEvent,
+  mac: boolean
+): ShortcutEntry | undefined {
+  const chord = matchingShortcut(event, 'dev')
+  if (!chord || staysOutOfTerminal(chord)) return undefined
+  return terminalYieldsChord(event, mac) || isShortcutChanged(chord.id) ? chord : undefined
+}
+
+/**
  * True for a keydown the terminal must leave alone because it is a Dev view chord. The terminal
  * pane asks this before it encodes a key, so the chord is not also typed into the program.
  */
 export function isDevChordInTerminal(
-  event: Pick<KeyboardEvent, 'key'> & ModifierEvent & Partial<Pick<KeyboardEvent, 'code'>>,
+  event: Pick<KeyboardEvent, 'key'> & ModifierEvent,
   mac = isMacPlatform()
 ): boolean {
-  if (!terminalYieldsChord(event, mac)) return false
-  const chord = matchingShortcut(event, 'dev')
-  // The tab chords are the program's own keys again in the vertical layout, which has no tabs.
-  // The browser chords never reach into a terminal (Ctrl+Shift+C copies there).
-  return (
-    chord !== undefined &&
-    chord.id !== 'dev.quick-open' &&
-    !chord.id.startsWith('dev.browser-') &&
-    (!chord.id.startsWith('dev.tab-') || devSessionTabsOn())
-  )
+  return devChordFromTerminal(event, mac) !== undefined
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -219,7 +251,7 @@ export function createDevKeyboardController(options: {
     let fromEditor = false
     const fromTerminal = isTerminalTarget(keyEvent.target)
     if (fromTerminal) {
-      if (!terminalYieldsChord(keyEvent, options.mac)) return
+      if (!devChordFromTerminal(keyEvent, options.mac ?? isMacPlatform())) return
       // The terminal pane's own keys (search, copy) belong to the pane, which handles them first.
       if (routePaneKey(keyEvent, 'raw') !== 'none') return
     } else if (isEditableTarget(keyEvent.target)) {
@@ -234,7 +266,6 @@ export function createDevKeyboardController(options: {
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
     if (
       shortcut &&
-      (!fromTerminal || shortcut.id !== 'dev.quick-open') &&
       (!fromField || FIELD_CHORDS.has(shortcut.id)) &&
       (!fromEditor || shortcut.fromEditor === true)
     ) {

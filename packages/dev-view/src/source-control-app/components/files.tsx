@@ -4,6 +4,7 @@
  * in place, and pending review comments that stay local (and survive a
  * reload) until Submit review sends them with one verdict.
  */
+import { matchShortcut } from '../../shortcuts'
 import type { GitHubChangedFile, GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -171,7 +172,7 @@ function InlineAnnotations(props: {
                 onInput={(event) => setText(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') props.onCancel()
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && text().trim()) {
+                  if (matchShortcut(event, 'focus.submit') && text().trim()) {
                     event.preventDefault()
                     props.onAdd(text().trim())
                     setText('')

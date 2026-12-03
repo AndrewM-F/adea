@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { paneMove } from './support/chords'
 
 // The terminal's search: Cmd+F on a Mac, Ctrl+Shift+F elsewhere (Cmd+Shift+F is focus mode).
 const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f'
@@ -549,6 +550,6 @@ test('cert 1.3.1/2.1.1: splitter geometry and pane regions are exposed and opera
   const movedPane = page.locator('[data-pane-id]').first()
   await movedPane.click()
   const movedPaneId = await movedPane.getAttribute('data-pane-id')
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowRight')
+  await page.keyboard.press(paneMove('Right'))
   await expect(page.locator(`[data-pane-id="${movedPaneId}"]`)).toBeFocused()
 })

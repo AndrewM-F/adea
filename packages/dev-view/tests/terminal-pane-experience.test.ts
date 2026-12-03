@@ -32,6 +32,7 @@ import {
   searchStep,
   searchToggleCaseSensitive,
 } from '../src/terminal/search-model'
+import { setShortcutPlatform } from '../src/shortcuts'
 
 describe('terminal connection error feedback', () => {
   test('explains generation drops and ambiguous input without exposing host messages', () => {
@@ -251,12 +252,17 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
   })
 
   test('search opens via Cmd+F and Ctrl+Shift+F; copy mirrors the convention', () => {
+    setShortcutPlatform('mac')
     expect(routePaneKey(key({ key: 'f', metaKey: true }), 'raw')).toBe('search')
-    expect(routePaneKey(key({ key: 'F', ctrlKey: true, shiftKey: true }), 'raw')).toBe('search')
     expect(routePaneKey(key({ key: 'c', metaKey: true }), 'raw')).toBe('copy-selection')
+    setShortcutPlatform('linux')
+    expect(routePaneKey(key({ key: 'F', ctrlKey: true, shiftKey: true }), 'raw')).toBe('search')
     expect(routePaneKey(key({ key: 'C', ctrlKey: true, shiftKey: true }), 'raw')).toBe(
       'copy-selection'
     )
+    // Omarchy's Super+C sends Ctrl+Insert, the old universal copy.
+    expect(routePaneKey(key({ key: 'Insert', ctrlKey: true }), 'raw')).toBe('copy-selection')
+    setShortcutPlatform(undefined)
   })
 
   test('shifted Ctrl+C with alt and unmodified keys stay terminal-bound', () => {
@@ -275,9 +281,11 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
   })
 
   test('routing is identical in both editor modes (raw mode is pass-through)', () => {
+    setShortcutPlatform('mac')
     for (const mode of ['compose', 'raw'] as const) {
       expect(routePaneKey(key({ key: 'a' }), mode)).toBe('none')
       expect(routePaneKey(key({ key: 'f', metaKey: true }), mode)).toBe('search')
     }
+    setShortcutPlatform(undefined)
   })
 })

@@ -6,6 +6,7 @@
 // multiline paste (bracketed), IME-safe shortcuts, raw-mode TUI pass-through,
 // per-worktree identity, and the typed fallback shell chooser. Composition
 // only — every decision lives in the tested pure modules beside this file.
+import { matchShortcut } from '../shortcuts'
 import type { HarnessInstallPort } from '../harness-install'
 import {
   createEffect,
@@ -791,13 +792,14 @@ export function TerminalPane(props: TerminalPaneProps) {
   function runGridKey(event: KeyboardEvent): boolean {
     if (event.type !== 'keydown' || isImeComposing(event) || !gridBlocks() || altScreen())
       return false
-    const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
-    const blockChord = mac
-      ? event.metaKey && !event.ctrlKey && !event.altKey
-      : event.ctrlKey && event.shiftKey && !event.altKey
-    if (blockChord && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    const blockStep = matchShortcut(event, 'dev.terminal-block-previous')
+      ? -1
+      : matchShortcut(event, 'dev.terminal-block-next')
+        ? 1
+        : 0
+    if (blockStep !== 0) {
       event.preventDefault()
-      stepBlock(event.key === 'ArrowUp' ? -1 : 1)
+      stepBlock(blockStep)
       return true
     }
     if (event.key === 'Escape' && selectedBlock() !== undefined) {

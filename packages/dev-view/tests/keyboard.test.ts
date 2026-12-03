@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
 import {
   createDevKeyboardController,
@@ -7,8 +7,13 @@ import {
   isEditableTarget,
   terminalYieldsChord,
 } from '../src/keyboard'
+import { setShortcutPlatform } from '../src/shortcuts'
 import type { DevShortcutActions } from '../src/keyboard'
 import { setDevSessionLayout } from '../src/layout/session-layout'
+
+// These cases are written against a Mac's defaults; the per-platform ones pick their own.
+beforeAll(() => setShortcutPlatform('mac'))
+afterAll(() => setShortcutPlatform(undefined))
 
 function keyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
   const event = new Event('keydown', { cancelable: true })
@@ -89,17 +94,19 @@ describe('Dev keyboard controller', () => {
     expect(actions.calls).toEqual(['quick-open'])
     controller.dispose()
   })
-  test('Ctrl+Shift+F in a terminal is its search, not focus mode, off a Mac', () => {
-    // The terminal pane opens its search on Ctrl+Shift+F (pane-keys.ts); the same chord is focus
-    // mode everywhere else in the Dev view. On a Mac, Cmd+Shift+F stays focus mode in the terminal.
+  test('Ctrl+Shift+F in a terminal is its search off a Mac; focus mode has its own keys there', () => {
+    // The terminal pane opens its search on Ctrl+Shift+F (pane-keys.ts), so off a Mac focus mode
+    // is Ctrl+Shift+Z, which works from a terminal too. On a Mac, Cmd+Shift+F stays focus mode.
+    setShortcutPlatform('linux')
     const target = new EventTarget()
     const actions = recordingActions()
     const linux = createDevKeyboardController({ target, actions, mac: false })
     target.dispatchEvent(terminalKeyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))
     expect(actions.calls).toEqual([])
-    target.dispatchEvent(keyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'Z', ctrlKey: true, shiftKey: true }))
     expect(actions.calls).toEqual(['focus'])
     linux.dispose()
+    setShortcutPlatform('mac')
     const mac = createDevKeyboardController({ target, actions, mac: true })
     target.dispatchEvent(terminalKeyEvent({ key: 'f', metaKey: true, shiftKey: true }))
     expect(actions.calls).toEqual(['focus', 'focus'])
@@ -114,7 +121,7 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(keyEvent({ key: 'f', metaKey: true, shiftKey: true }))
     expect(actions.calls).toEqual(['focus'])
 
-    target.dispatchEvent(keyEvent({ key: 'ArrowRight', ctrlKey: true, altKey: true }))
+    target.dispatchEvent(keyEvent({ key: 'ArrowRight', metaKey: true, altKey: true }))
     expect(actions.calls).toEqual(['focus', 'move:1:row'])
 
     controller.dispose()
@@ -178,7 +185,7 @@ describe('Dev keyboard controller', () => {
     const actions = recordingActions()
     const shortcuts = devShortcuts(actions)
     const run = (key: string) => {
-      const event = keyEvent({ key, ctrlKey: true, altKey: true })
+      const event = keyEvent({ key, metaKey: true, altKey: true })
       const shortcut = shortcuts.find((candidate) => candidate.test(event as KeyboardEvent))
       shortcut?.run(event as KeyboardEvent)
     }
@@ -197,10 +204,11 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(chord)
     expect(actions.calls).toEqual(['new-worktree'])
     expect((chord as KeyboardEvent).defaultPrevented).toBe(true)
+    // On a Mac, Ctrl is not ⌘: Ctrl+Shift+N is not the chord.
     target.dispatchEvent(keyEvent({ key: 'n', ctrlKey: true, shiftKey: true }))
     target.dispatchEvent(keyEvent({ key: 'n', metaKey: true }))
     target.dispatchEvent(keyEvent({ key: 'n' }))
-    expect(actions.calls).toEqual(['new-worktree', 'new-worktree', 'session'])
+    expect(actions.calls).toEqual(['new-worktree', 'session'])
     controller.dispose()
   })
 
@@ -286,6 +294,7 @@ describe('Dev keyboard controller', () => {
   })
 
   test('inside a terminal elsewhere, plain Ctrl keys stay with the program', () => {
+    setShortcutPlatform('linux')
     const target = new EventTarget()
     const actions = recordingActions()
     const controller = createDevKeyboardController({ target, actions, mac: false })
@@ -294,12 +303,26 @@ describe('Dev keyboard controller', () => {
       target.dispatchEvent(terminalKeyEvent({ key, ctrlKey: true }))
     expect(actions.calls).toEqual([])
 
+    // Linux's own defaults: Ctrl+Shift with the Mac's letters.
+    target.dispatchEvent(terminalKeyEvent({ key: 'T', ctrlKey: true, shiftKey: true }))
     target.dispatchEvent(terminalKeyEvent({ key: 'D', ctrlKey: true, shiftKey: true }))
-    target.dispatchEvent(terminalKeyEvent({ key: 't', code: 'KeyT', ctrlKey: true, altKey: true }))
-    expect(actions.calls).toEqual(['split:column', 'agent-terminal'])
+    target.dispatchEvent(terminalKeyEvent({ key: 'D', code: 'KeyD', altKey: true, shiftKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'W', ctrlKey: true, shiftKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'A', ctrlKey: true, shiftKey: true }))
+    expect(actions.calls).toEqual([
+      'terminal',
+      'split:row',
+      'split:column',
+      'close',
+      'agent-terminal',
+    ])
     expect(terminalYieldsChord({ ctrlKey: true }, false)).toBe(false)
+    expect(terminalYieldsChord({ altKey: true, key: 'b' }, false)).toBe(false)
     expect(terminalYieldsChord({ ctrlKey: true, shiftKey: true }, false)).toBe(true)
+    expect(terminalYieldsChord({ altKey: true, key: '3', code: 'Digit3' }, false)).toBe(true)
+    expect(terminalYieldsChord({ ctrlKey: true, key: 'PageDown' }, false)).toBe(true)
     controller.dispose()
+    setShortcutPlatform('mac')
   })
 
   test('an editor or a form field outside a terminal still keeps every key', () => {

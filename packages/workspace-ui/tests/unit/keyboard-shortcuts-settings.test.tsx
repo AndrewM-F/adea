@@ -8,7 +8,10 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { matchShortcut, resetShortcuts } = await import('@adea-ai/dev-view/shortcuts')
+const { matchShortcut, resetShortcuts, setShortcutChord, setShortcutPlatform } =
+  await import('@adea-ai/dev-view/shortcuts')
+// Written against Linux's defaults (Ctrl+Shift for the Dev chords, Alt with the tab numbers).
+setShortcutPlatform('linux')
 const { KeyboardShortcutsSettings } = await import('../../src/keyboard-shortcuts-settings')
 
 const disposers: Array<() => void> = []
@@ -19,6 +22,7 @@ afterEach(() => {
   resetShortcuts()
 })
 afterAll(async () => {
+  setShortcutPlatform(undefined)
   await GlobalRegistrator.unregister()
 })
 
@@ -69,7 +73,7 @@ describe('Keyboard shortcuts page', () => {
     ).toBe(true)
     button('Reset the shortcut for Go to tab')!.click()
     await waitFor(() => button('Reset the shortcut for Go to tab') === null, 'the reset')
-    expect(matchShortcut({ key: '7', ctrlKey: true }, 'dev.tab-7')).toBe(true)
+    expect(matchShortcut({ key: '7', code: 'Digit7', altKey: true }, 'dev.tab-7')).toBe(true)
   })
 
   test('an app-wide chord moves too', async () => {
@@ -105,9 +109,9 @@ describe('Keyboard shortcuts page', () => {
     await waitFor(() => container.textContent!.includes('Already used by'), 'the refusal')
     expect(button(RESET_UNREAD)).toBeNull()
     press({ key: 'x' })
-    await waitFor(() => container.textContent!.includes('Use ⌘/Ctrl or Alt'), 'the plain-key note')
+    await waitFor(() => container.textContent!.includes('Hold a modifier'), 'the plain-key note')
     press({ key: 'Escape' })
-    await waitFor(() => !container.textContent!.includes('Use ⌘/Ctrl or Alt'), 'the cancel')
+    await waitFor(() => !container.textContent!.includes('Hold a modifier'), 'the cancel')
     expect(button(CHANGE_UNREAD)!.textContent).toBe('Change')
   })
 
@@ -122,5 +126,28 @@ describe('Keyboard shortcuts page', () => {
     await waitFor(() => resetAll() !== undefined, 'Reset all')
     resetAll()!.click()
     await waitFor(() => button(RESET_UNREAD) === null && resetAll() === undefined, 'the reset')
+  })
+
+  test('a shortcut can be turned off, shows Off, and Reset brings it back', async () => {
+    const { container, button } = mount()
+    button('Turn off the shortcut for Close the focused pane')!.click()
+    await waitFor(
+      () => button('Reset the shortcut for Close the focused pane') !== null,
+      'the Reset button'
+    )
+    expect(button('Turn off the shortcut for Close the focused pane')).toBeNull()
+    expect(container.textContent).toContain('Off')
+    expect(matchShortcut({ key: 'W', ctrlKey: true, shiftKey: true }, 'dev.close-pane')).toBe(false)
+    button('Reset the shortcut for Close the focused pane')!.click()
+    await waitFor(
+      () => button('Turn off the shortcut for Close the focused pane') !== null,
+      'the reset'
+    )
+  })
+
+  test('a chord the desktop takes first is named on its row', async () => {
+    const { container } = mount()
+    setShortcutChord('dev.new-terminal', { meta: true, key: 'enter' })
+    await waitFor(() => container.textContent!.includes('Omarchy'), 'the desktop warning')
   })
 })

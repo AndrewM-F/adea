@@ -4,6 +4,7 @@
  * a file or loses its edits. The preview tab is shown in italics (see `editor-tabs.ts`); a dot
  * marks unsaved edits, and closing such a tab asks once more before it discards them.
  */
+import { matchShortcut } from '../shortcuts'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
@@ -66,10 +67,15 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
       value={tabValue(props.state.activeKey ?? '')}
       onChange={(value) => props.onActivate(decodeURIComponent(value))}
       onKeyDown={(event: KeyboardEvent) => {
-        // Ctrl+Tab and Ctrl+Shift+Tab step through the open files, as in Zed and VS Code.
+        // Ctrl+Tab and Ctrl+Shift+Tab step through the open files by default, as in Zed and VS Code.
         if (event.key === 'Escape') setConfirmingClose(undefined)
-        if (event.key !== 'Tab' || !event.ctrlKey || event.metaKey || event.altKey) return
-        const next = cycleEditorTab(props.state, event.shiftKey ? -1 : 1).activeKey
+        const step = matchShortcut(event, 'dev.editor-tab-next')
+          ? 1
+          : matchShortcut(event, 'dev.editor-tab-previous')
+            ? -1
+            : 0
+        if (step === 0) return
+        const next = cycleEditorTab(props.state, step).activeKey
         if (next === undefined || next === props.state.activeKey) return
         event.preventDefault()
         props.onActivate(next)

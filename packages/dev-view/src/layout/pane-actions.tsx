@@ -7,7 +7,7 @@ import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 
-import { chordCaps } from '../shortcuts'
+import { ariaKeyshortcuts, chordCaps } from '../shortcuts'
 
 export type PaneActionsProps = Readonly<{
   /** "terminal" or "editor": names the pane in each button's accessible name. */
@@ -23,19 +23,6 @@ export type PaneActionsProps = Readonly<{
   onZoom(): void
   onClose(): void
 }>
-
-function ariaKeys(caps: readonly string[]): string {
-  const names: Readonly<Record<string, string>> = {
-    '⌘': 'Meta',
-    Ctrl: 'Control',
-    '⇧': 'Shift',
-    Shift: 'Shift',
-    '⌥': 'Alt',
-    Alt: 'Alt',
-    '↩': 'Enter',
-  }
-  return caps.map((cap) => names[cap] ?? cap).join('+')
-}
 
 function PaneAction(props: {
   title: string
@@ -55,7 +42,7 @@ function PaneAction(props: {
       tooltip={props.title}
       tooltipShortcut={caps()}
       aria-label={props.label}
-      aria-keyshortcuts={ariaKeys(caps())}
+      aria-keyshortcuts={ariaKeyshortcuts(props.shortcut)}
       aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
       disabled={props.disabled}
       data-pane-action={props.shortcut}

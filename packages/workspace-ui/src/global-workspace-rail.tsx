@@ -1,4 +1,5 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
+import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
 import {
@@ -56,17 +57,30 @@ export type RailReorderHandlers = {
  */
 export const RAIL_REORDER_HINT = 'Press Alt with Arrow Up or Arrow Down to move this view.'
 
+/** The reorder hint for the keys the person has (Settings › Keyboard shortcuts). */
+function railReorderHint(): string | undefined {
+  const up = ariaKeyshortcuts('focus.rail-move-up')
+  const down = ariaKeyshortcuts('focus.rail-move-down')
+  if (!up || !down) return undefined
+  if (up === 'Alt+ArrowUp' && down === 'Alt+ArrowDown') return RAIL_REORDER_HINT
+  return `Press ${up} or ${down} to move this view.`
+}
+
 /** Alt+Arrow moves the focused rail view; every other chord keeps its default. */
 function railReorderKeyDown(
   event: KeyboardEvent,
   rowId: string,
   move: (direction: 'down' | 'up') => void
 ): void {
-  if (!event.altKey) return
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  const direction = matchShortcut(event, 'focus.rail-move-up')
+    ? 'up'
+    : matchShortcut(event, 'focus.rail-move-down')
+      ? 'down'
+      : undefined
+  if (!direction) return
   event.preventDefault()
   event.stopPropagation()
-  move(event.key === 'ArrowUp' ? 'up' : 'down')
+  move(direction)
   // A reorder re-renders the section; put focus back on the moved row.
   requestAnimationFrame(() => {
     document.querySelector<HTMLElement>(`[data-row-id="${rowId}"]`)?.focus()
@@ -206,7 +220,7 @@ export function globalWorkspaceRailSlots(props: {
                     aria-pressed={active() ? 'true' : undefined}
                     label={VIEW_LABELS[view] ?? view}
                     aria-label={VIEW_LABELS[view] ?? view}
-                    aria-description={reorderable() ? RAIL_REORDER_HINT : undefined}
+                    aria-description={reorderable() ? railReorderHint() : undefined}
                     data-row-id={rowId}
                     draggable={reorderable() ? 'true' : 'false'}
                     onClick={() => props.onViewChange(view)}

@@ -9,11 +9,14 @@
 // copy mirrors it, so unmodified control keys always reach the PTY byte for
 // byte. IME composition keydowns (isComposing / keyCode 229) are never
 // intercepted, so composition confirm/cancel keys are untouched.
+import { matchShortcut } from '../shortcuts'
 import type { EditorMode } from './editor'
 
 /** The minimal key facts the routing decision needs (DOM-event shaped). */
 export type PaneKeyEvent = Readonly<{
   key: string
+  /** The physical key, read for Alt and Shift chords (see `chordKeyOf`). */
+  code?: string
   metaKey: boolean
   ctrlKey: boolean
   shiftKey: boolean
@@ -31,23 +34,21 @@ export function isImeComposing(event: PaneKeyEvent): boolean {
 }
 
 /**
- * Search: Cmd+F on macOS, Ctrl+Shift+F elsewhere. Never plain Ctrl+F (readline's forward-char),
- * and never Cmd+Shift+F, which is the Dev view's focus mode on a Mac.
+ * Search (`dev.terminal-search`): Cmd+F on macOS, Ctrl+Shift+F elsewhere by default. Never plain
+ * Ctrl+F (readline's forward-char) unless the person chose it.
  */
-function isSearchShortcut(event: PaneKeyEvent): boolean {
-  const key = event.key.toLowerCase()
-  if (key !== 'f') return false
-  if (event.metaKey && !event.ctrlKey) return !event.shiftKey && !event.altKey
-  return event.ctrlKey && event.shiftKey && !event.altKey
-}
+const isSearchShortcut = (event: PaneKeyEvent) => matchShortcut(event, 'dev.terminal-search')
 
-/** Copy selection: Cmd+C on macOS, Ctrl+Shift+C elsewhere. */
-function isCopyShortcut(event: PaneKeyEvent): boolean {
-  const key = event.key.toLowerCase()
-  if (key !== 'c') return false
-  if (event.metaKey && !event.ctrlKey && !event.altKey) return true
-  return event.ctrlKey && event.shiftKey && !event.altKey
-}
+/** Copy selection (`dev.terminal-copy`): Cmd+C on macOS, Ctrl+Shift+C elsewhere by default. */
+const isCopyShortcut = (event: PaneKeyEvent) =>
+  matchShortcut(event, 'dev.terminal-copy') || isInsertCopy(event)
+
+/**
+ * Ctrl+Insert, the old universal copy, always copies too: Omarchy's Super+C sends it to every app,
+ * so a person there copies from a terminal the way they copy everywhere else.
+ */
+const isInsertCopy = (event: PaneKeyEvent) =>
+  event.key === 'Insert' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
 
 /**
  * Routes one surface keydown. `'none'` hands the key to the terminal

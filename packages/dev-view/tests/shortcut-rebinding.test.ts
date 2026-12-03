@@ -1,18 +1,26 @@
-// Moving a chord (or a group of chords): the rules that keep typing and other chords safe, what
-// a move changes for the handlers and the page, and that a choice survives a reload.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+// Moving or turning off a shortcut (or a group of them): the rules that keep typing and other
+// shortcuts safe, what a move changes for the handlers and the page, and that a choice is kept on
+// this device only, for the platform it was made on.
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import {
+  defaultShortcuts,
   effectiveShortcuts,
   isShortcutChanged,
+  isShortcutOff,
   matchShortcut,
   resetShortcuts,
   setShortcutChord,
-  shortcutRegistry,
+  setShortcutPlatform,
   shortcutRows,
+  shortcutSystemConflict,
   shortcutsForView,
   subscribeShortcuts,
 } from '../src/shortcuts'
+
+const KEY = 'adea:shortcut-overrides:v2'
+const LEGACY_KEY = 'adea:shortcut-overrides:v1'
+const STATE = Symbol.for('adea.dev-view.shortcut-rebinding')
 
 const memory = new Map<string, string>()
 const stub = {
@@ -24,26 +32,54 @@ const stub = {
 beforeEach(() => {
   memory.clear()
   Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true })
+  setShortcutPlatform('mac')
   resetShortcuts()
 })
 afterEach(() => {
   resetShortcuts()
   Reflect.deleteProperty(globalThis, 'localStorage')
 })
+afterAll(() => setShortcutPlatform(undefined))
+
+/** A fresh copy of the module, as after a reload: nothing shared in memory, only what was saved. */
+async function reload(tag: string, platform: 'mac' | 'linux' | 'windows') {
+  Reflect.deleteProperty(globalThis, STATE)
+  const fresh = (await import(`../src/shortcuts.ts?${tag}`)) as typeof import('../src/shortcuts')
+  fresh.setShortcutPlatform(platform)
+  return fresh
+}
 
 describe('rebinding shortcuts', () => {
-  test('every chord can be moved, the app-wide ones included', () => {
-    expect(setShortcutChord('app.search', { mod: true, key: 'j' })).toEqual({ ok: true })
-    expect(matchShortcut({ key: 'j', ctrlKey: true }, 'app.search')).toBe(true)
-    expect(matchShortcut({ key: 'k', ctrlKey: true }, 'app.search')).toBe(false)
+  test('every shortcut can be moved, the app-wide ones included', () => {
+    expect(setShortcutChord('app.search', { meta: true, key: 'j' })).toEqual({ ok: true })
+    expect(matchShortcut({ key: 'j', metaKey: true }, 'app.search')).toBe(true)
+    expect(matchShortcut({ key: 'k', metaKey: true }, 'app.search')).toBe(false)
     expect(
-      setShortcutChord('dev.pane-move-left', { mod: true, shift: true, key: 'arrowleft' })
+      setShortcutChord('dev.pane-move-left', { meta: true, shift: true, key: 'arrowleft' })
     ).toEqual({ ok: true })
-    expect(setShortcutChord('nope', { mod: true, key: 'j' })).toMatchObject({ ok: false })
+    expect(setShortcutChord('nope', { meta: true, key: 'j' })).toMatchObject({ ok: false })
+    for (const entry of effectiveShortcuts())
+      expect([entry.id, setShortcutChord(entry.id, null)]).toEqual([entry.id, { ok: true }])
   })
 
-  test('a group row moves as one: its chords take the new modifiers and keep their keys', () => {
-    expect(setShortcutChord('dev.tab-go', { mod: true, alt: true, key: 'x' })).toEqual({ ok: true })
+  test('`mod` means ⌘ on a Mac and Ctrl elsewhere; Ctrl and ⌘ are told apart', () => {
+    expect(setShortcutChord('dev.focus-mode', { mod: true, key: 'y' })).toEqual({ ok: true })
+    expect(matchShortcut({ key: 'y', metaKey: true }, 'dev.focus-mode')).toBe(true)
+    expect(setShortcutChord('dev.focus-mode', { ctrl: true, alt: true, key: 'y' })).toEqual({
+      ok: true,
+    })
+    expect(
+      matchShortcut({ key: 'y', code: 'KeyY', ctrlKey: true, altKey: true }, 'dev.focus-mode')
+    ).toBe(true)
+    expect(
+      matchShortcut({ key: 'y', code: 'KeyY', metaKey: true, altKey: true }, 'dev.focus-mode')
+    ).toBe(false)
+  })
+
+  test('a group row moves as one: its shortcuts take the new modifiers and keep their keys', () => {
+    expect(setShortcutChord('dev.tab-go', { meta: true, alt: true, key: 'x' })).toEqual({
+      ok: true,
+    })
     expect(isShortcutChanged('dev.tab-go')).toBe(true)
     expect(
       matchShortcut({ key: '3', code: 'Digit3', metaKey: true, altKey: true }, 'dev.tab-3')
@@ -52,131 +88,183 @@ describe('rebinding shortcuts', () => {
     const row = shortcutRows(shortcutsForView('dev'), '⌘').find((r) => r.id === 'dev.tab-go')
     expect(row?.keys).toEqual(['⌘', 'Alt', '1–9'])
     // Shift turns a digit into its symbol and a bracket into a brace; the chord still matches.
-    expect(setShortcutChord('dev.tab-go', { mod: true, shift: true, key: '!' })).toEqual({
+    expect(setShortcutChord('dev.tab-go', { meta: true, shift: true, key: '!' })).toEqual({
       ok: true,
     })
     expect(
-      matchShortcut({ key: '!', code: 'Digit1', ctrlKey: true, shiftKey: true }, 'dev.tab-1')
+      matchShortcut({ key: '!', code: 'Digit1', metaKey: true, shiftKey: true }, 'dev.tab-1')
     ).toBe(true)
-    expect(setShortcutChord('dev.tab-focus', { mod: true, alt: true, key: 'q' })).toEqual({
+    expect(setShortcutChord('dev.tab-focus', { meta: true, alt: true, key: 'q' })).toEqual({
       ok: true,
     })
     expect(matchShortcut({ key: '[', metaKey: true, altKey: true }, 'dev.tab-previous')).toBe(true)
-    expect(
-      matchShortcut({ key: '}', metaKey: true, altKey: true, shiftKey: true }, 'dev.tab-next')
-    ).toBe(false)
-    // The other groups move the same way.
-    expect(setShortcutChord('dev.pane-focus', { mod: true, key: 'x' })).toEqual({ ok: true })
-    expect(setShortcutChord('dev.pane-move', { mod: true, key: 'x' })).toEqual({ ok: true })
-    expect(setShortcutChord('agent.channel-move', { mod: true, alt: true, key: 'x' })).toEqual({
-      ok: true,
-    })
     resetShortcuts('dev.tab-go')
     expect(isShortcutChanged('dev.tab-go')).toBe(false)
     expect(isShortcutChanged('dev.tab-1')).toBe(false)
   })
 
-  test('a group refuses keys one of its chords would share with another chord', () => {
-    // Cmd+Shift+[ / ] are the tab chords already.
-    expect(setShortcutChord('dev.pane-focus', { mod: true, shift: true, key: 'x' })).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining('Previous tab'),
-    })
+  test('a group refuses keys one of its shortcuts would share with another', () => {
+    // ⌘⇧[ / ] are the tab chords already.
+    expect(setShortcutChord('dev.pane-focus', { meta: true, shift: true, key: 'x' })).toMatchObject(
+      {
+        ok: false,
+        reason: expect.stringContaining('Previous tab'),
+      }
+    )
     expect(isShortcutChanged('dev.pane-focus')).toBe(false)
   })
 
-  test('a moved chord is what the handlers match, and the old keys stop matching', () => {
-    expect(setShortcutChord('agent.search-conversation', { mod: true, key: 'j' })).toEqual({
-      ok: true,
-    })
-    expect(matchShortcut({ key: 'j', metaKey: true }, 'agent.search-conversation')).toBe(true)
-    expect(matchShortcut({ key: 'f', metaKey: true }, 'agent.search-conversation')).toBe(false)
-    expect(isShortcutChanged('agent.search-conversation')).toBe(true)
-    const row = shortcutRows(shortcutsForView('agent'), '⌘').find(
-      (candidate) => candidate.id === 'agent.search-conversation'
-    )
-    expect(row?.keys).toEqual(['⌘', 'J'])
-  })
-
-  test('refuses plain keys, editing keys and chords another shortcut already uses', () => {
+  test('refuses plain keys outside lists, unusable keys, and keys another shortcut uses', () => {
     for (const chord of [
-      { mod: false, key: 'j' },
-      { mod: true, key: 'escape' },
-      { mod: true, key: 'tab' },
-      { mod: true, key: ' ' },
-      { mod: true, key: 'shift' },
-      { mod: true, key: '' },
+      { key: 'j' },
+      { meta: true, key: 'escape' },
+      { meta: true, key: 'shift' },
+      { meta: true, key: '' },
     ])
       expect(setShortcutChord('dev.focus-mode', chord)).toMatchObject({ ok: false })
-    // Cmd+K is the app-wide search; Cmd+Shift+M is the composer in the Agent view only.
-    expect(setShortcutChord('agent.mark-unread', { mod: true, key: 'k' })).toMatchObject({
+    // A list's own keys may be plain letters.
+    expect(setShortcutChord('focus.diff-hunk-next', { key: 'l' })).toEqual({ ok: true })
+    expect(setShortcutChord('focus.diff-hunk-next', { key: 'enter' })).toMatchObject({ ok: false })
+    // F-keys work alone anywhere.
+    expect(setShortcutChord('dev.focus-mode', { key: 'f11' })).toEqual({ ok: true })
+    // ⌘K is the app-wide search; ⌘⇧M is the composer in the Agent view only.
+    expect(setShortcutChord('agent.mark-unread', { meta: true, key: 'k' })).toMatchObject({
       ok: false,
       reason: expect.stringContaining('Search the workspace'),
     })
     expect(
-      setShortcutChord('agent.mark-unread', { mod: true, shift: true, key: 'm' })
+      setShortcutChord('agent.mark-unread', { meta: true, shift: true, key: 'm' })
     ).toMatchObject({ ok: false, reason: expect.stringContaining('Focus the composer') })
     // The same keys in the Dev view do not clash with the Agent view.
-    expect(setShortcutChord('dev.focus-mode', { mod: true, shift: true, key: 'm' })).toEqual({
+    expect(setShortcutChord('dev.focus-mode', { meta: true, shift: true, key: 'm' })).toEqual({
       ok: true,
     })
-    expect(isShortcutChanged('agent.mark-unread')).toBe(false)
+    // Lists on different surfaces never clash: N is next file in a diff and a note in annotation.
+    expect(setShortcutChord('focus.annotate-note', { key: 'j' })).toEqual({ ok: true })
   })
 
-  test('moving a chord back to its default clears the change; reset restores one or all', () => {
-    setShortcutChord('agent.mark-all-read', { mod: true, key: 'y' })
-    setShortcutChord('dev.focus-mode', { mod: true, key: 'y' })
-    expect(setShortcutChord('agent.mark-all-read', { mod: true, shift: true, key: 'a' })).toEqual({
+  test('a shortcut can be turned off, which frees its keys for another', () => {
+    expect(setShortcutChord('dev.close-pane', null)).toEqual({ ok: true })
+    expect(isShortcutOff('dev.close-pane')).toBe(true)
+    expect(isShortcutChanged('dev.close-pane')).toBe(true)
+    expect(matchShortcut({ key: 'w', metaKey: true }, 'dev.close-pane')).toBe(false)
+    const row = shortcutRows(shortcutsForView('dev'), '⌘').find((r) => r.id === 'dev.close-pane')
+    expect(row?.keys).toEqual([])
+    expect(setShortcutChord('dev.focus-mode', { meta: true, key: 'w' })).toEqual({ ok: true })
+    expect(setShortcutChord('dev.pane-move', null)).toEqual({ ok: true })
+    expect(isShortcutOff('dev.pane-move')).toBe(true)
+    expect(
+      shortcutRows(shortcutsForView('dev'), '⌘').find((r) => r.id === 'dev.pane-move')?.keys
+    ).toEqual([])
+    resetShortcuts('dev.close-pane')
+    expect(isShortcutOff('dev.close-pane')).toBe(false)
+  })
+
+  test('keys the system takes are allowed but named', () => {
+    setShortcutPlatform('linux')
+    expect(setShortcutChord('dev.new-terminal', { meta: true, key: 'return' })).toEqual({
+      ok: true,
+    })
+    expect(shortcutSystemConflict('dev.new-terminal')).toContain('Omarchy')
+    expect(setShortcutChord('dev.pane-move', { ctrl: true, alt: true, key: 'x' })).toEqual({
+      ok: true,
+    })
+    expect(shortcutSystemConflict('dev.pane-move')).toContain('switch workspaces')
+    expect(shortcutSystemConflict('dev.split-right')).toBeUndefined()
+  })
+
+  test('moving a shortcut back to its default clears the change; reset restores one or all', () => {
+    setShortcutChord('agent.mark-all-read', { meta: true, key: 'y' })
+    setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })
+    expect(setShortcutChord('agent.mark-all-read', { meta: true, shift: true, key: 'a' })).toEqual({
       ok: true,
     })
     expect(isShortcutChanged('agent.mark-all-read')).toBe(false)
     resetShortcuts('dev.focus-mode')
     expect(isShortcutChanged('dev.focus-mode')).toBe(false)
-    setShortcutChord('agent.mark-unread', { mod: true, key: 'y' })
+    setShortcutChord('agent.mark-unread', { meta: true, key: 'y' })
     resetShortcuts()
-    expect(effectiveShortcuts()).toEqual(shortcutRegistry)
+    expect(effectiveShortcuts()).toEqual(defaultShortcuts('mac'))
     expect(memory.size).toBe(0)
   })
 
-  test('a choice is saved on the device and survives a reload; bad saved values are dropped', async () => {
-    setShortcutChord('dev.focus-mode', { mod: true, key: 'y' })
-    expect(JSON.parse(memory.get('adea:shortcut-overrides:v1')!)).toEqual({
-      'dev.focus-mode': { mod: true, key: 'y' },
+  test('choices are saved on this device with their platform and survive a reload', async () => {
+    setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })
+    setShortcutChord('dev.close-pane', null)
+    expect(JSON.parse(memory.get(KEY)!)).toEqual({
+      version: 2,
+      platform: 'mac',
+      bindings: { 'dev.focus-mode': 'cmd+y', 'dev.close-pane': null },
     })
+    const fresh = await reload('mac', 'mac')
+    expect(fresh.isShortcutChanged('dev.focus-mode')).toBe(true)
+    expect(fresh.isShortcutOff('dev.close-pane')).toBe(true)
+    expect(fresh.matchShortcut({ key: 'y', metaKey: true }, 'dev.focus-mode')).toBe(true)
+  })
+
+  test('keys saved on another platform are not applied, and bad saved values are dropped', async () => {
     memory.set(
-      'adea:shortcut-overrides:v1',
+      KEY,
+      JSON.stringify({ version: 2, platform: 'mac', bindings: { 'dev.focus-mode': 'cmd+y' } })
+    )
+    const linux = await reload('linux', 'linux')
+    expect(linux.isShortcutChanged('dev.focus-mode')).toBe(false)
+    memory.set(
+      KEY,
       JSON.stringify({
-        'dev.focus-mode': { mod: true, key: 'y' },
-        'app.search': { mod: true, key: 'j' },
-        'dev.pane-move-left': { mod: true, shift: true, key: 'arrowleft' },
-        'agent.mark-unread': { mod: false, key: 'x' },
-        'agent.focus-composer': 'junk',
-        unknown: { mod: true, key: 'q' },
+        version: 2,
+        platform: 'linux',
+        bindings: {
+          'dev.focus-mode': 'ctrl+alt+y',
+          'agent.mark-unread': 'x',
+          'agent.focus-composer': 'hyper+q',
+          'app.search': 7,
+          unknown: 'ctrl+q',
+        },
       })
     )
-    // A reload starts with no shared state in memory, so the registry reads what was saved.
-    Reflect.deleteProperty(globalThis, Symbol.for('adea.dev-view.shortcut-rebinding'))
-    const fresh = await import('../src/shortcuts.ts?reload')
+    const mixed = await reload('mixed', 'linux')
     expect(
-      fresh
+      mixed
         .effectiveShortcuts()
-        .filter((entry) => fresh.isShortcutChanged(entry.id))
+        .filter((entry) => mixed.isShortcutChanged(entry.id))
         .map((entry) => entry.id)
-    ).toEqual(['app.search', 'dev.focus-mode', 'dev.pane-move-left'])
-    memory.set('adea:shortcut-overrides:v1', 'not json')
-    Reflect.deleteProperty(globalThis, Symbol.for('adea.dev-view.shortcut-rebinding'))
-    const broken = await import('../src/shortcuts.ts?broken')
-    expect(broken.effectiveShortcuts()).toEqual(shortcutRegistry)
+    ).toEqual(['dev.focus-mode'])
+    memory.set(KEY, 'not json')
+    const broken = await reload('broken', 'linux')
+    expect(broken.effectiveShortcuts()).toEqual(broken.defaultShortcuts('linux'))
+  })
+
+  test('the first saved format is read once, for this platform, and replaced', async () => {
+    memory.set(
+      LEGACY_KEY,
+      JSON.stringify({
+        'dev.focus-mode': { mod: true, key: 'y' },
+        'dev.tab-previous': { mod: true, alt: true, key: '{' },
+        'agent.mark-unread': { mod: false, key: 'x' },
+      })
+    )
+    const fresh = await reload('legacy', 'linux')
+    expect(fresh.matchShortcut({ key: 'y', ctrlKey: true }, 'dev.focus-mode')).toBe(true)
+    expect(
+      fresh.matchShortcut(
+        { key: '[', code: 'BracketLeft', ctrlKey: true, altKey: true },
+        'dev.tab-previous'
+      )
+    ).toBe(true)
+    expect(fresh.isShortcutChanged('agent.mark-unread')).toBe(false)
+    expect(memory.has(LEGACY_KEY)).toBe(false)
+    expect(JSON.parse(memory.get(KEY)!)).toMatchObject({ version: 2, platform: 'linux' })
   })
 
   test('listeners hear every change and can stop listening', () => {
     let heard = 0
     const stop = subscribeShortcuts(() => void (heard += 1))
-    setShortcutChord('dev.focus-mode', { mod: true, key: 'y' })
+    setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })
     resetShortcuts('dev.focus-mode')
     expect(heard).toBe(2)
     stop()
-    setShortcutChord('dev.focus-mode', { mod: true, key: 'y' })
+    setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })
     expect(heard).toBe(2)
   })
 })
