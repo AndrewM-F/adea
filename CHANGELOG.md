@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.146.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.145.1...v0.146.0) (2026-12-03)
+
+
+### Features
+
+* approve or deny harness permission requests inline ([494206b](https://gitlab.com/adea-ai/ade/adea/commit/494206b972f32a74472fecece870332db78af605))
+* **cli:** adea model, and set up a key's models when it is saved ([6050d78](https://gitlab.com/adea-ai/ade/adea/commit/6050d78b15780cb7959d3e85ca6c0a53887ef019))
+* **conversation:** one transcript for the Agent view and Dev chat at an output detail ([0f46e9c](https://gitlab.com/adea-ai/ade/adea/commit/0f46e9c87074893662f382d8f9f5393cfdeac323))
+* **conversation:** shared fold and summary composites in dev chat, markdown agent messages ([eddd68d](https://gitlab.com/adea-ai/ade/adea/commit/eddd68d476c8bfda50b8e3bf94dd867b6292604b))
+* **desktop:** qualify the published .deb and AppImage before the Daily advances ([ec42357](https://gitlab.com/adea-ai/ade/adea/commit/ec423574b5ba1bcf317fc52bd2dbf9927a3ee7e1))
+* **desktop:** qualify the published Linux CLI through install.sh before the Daily advances ([e8f5821](https://gitlab.com/adea-ai/ade/adea/commit/e8f582158acabbce2eb307efc3a56bd9bd309146))
+* **octy:** pin the Octy lead profile v3 on pi-host workspace-v10.3.0 ([b20afb5](https://gitlab.com/adea-ai/ade/adea/commit/b20afb56fd182e3d060af9294d0646bd28488fa9))
+* peer machine control, add machine sheet, multi-host project folders, peer sessions ([da6fd33](https://gitlab.com/adea-ai/ade/adea/commit/da6fd336d13fa202038dc454e6d921afc0b13aae))
+* **shortcuts:** per-OS defaults, every shortcut editable or off, kept per device ([438f333](https://gitlab.com/adea-ai/ade/adea/commit/438f33347519dde5950237122d646455620b5b0f))
+* **web:** rename and revoke machines from Octy's Machines page ([4ab95dd](https://gitlab.com/adea-ai/ade/adea/commit/4ab95dd176ae4e82e81ec7cf79c3fcefefeab413))
+
+
+### Bug Fixes
+
+* **api-client:** read a prepared lead turn on its machine so Start enables ([e8695f2](https://gitlab.com/adea-ai/ade/adea/commit/e8695f2d5d67b858f62910701be5bbfc92c664d3))
+* **build:** keep Windows absolute paths bundled in library builds ([ea44932](https://gitlab.com/adea-ai/ade/adea/commit/ea44932a162a8f7a360915fccdddc5c234a7571f))
+* **cli:** keep the machine's name when adding a provider key ([ea81755](https://gitlab.com/adea-ai/ade/adea/commit/ea81755c8746c03d9c4879385e6565244195f6b2))
+* **cli:** name a taken Pi host port instead of a damaged store ([c4beb17](https://gitlab.com/adea-ai/ade/adea/commit/c4beb17deede50903aab4b8d7e3dd706f9f79355))
+* **cli:** notice a revoke at once and say so; reconnect once the host is ready ([b32344d](https://gitlab.com/adea-ai/ade/adea/commit/b32344dd78b5b9ec2bb604bc768710be639fc6a5))
+* **cli:** say a revoked machine's Pi agent is restarting, not that its store may be damaged ([2bc1999](https://gitlab.com/adea-ai/ade/adea/commit/2bc19992819da360ed05dfb18537a9ff633ebaa8))
+* Dec 2 app feedback round (Agent view, Dev terminal, settings, search, notifications) ([2188611](https://gitlab.com/adea-ai/ade/adea/commit/218861172dbbb16deda1f77481e744040eea17a5))
+* **deps:** update adea-ai design system ([097076b](https://gitlab.com/adea-ai/ade/adea/commit/097076b8e9066b7bde1b392dc3960d02c1772fdc))
+* **desktop:** say why a harness update failed instead of blaming the runtime ([dae1376](https://gitlab.com/adea-ai/ade/adea/commit/dae1376b3863a632c03ae1cc9cd1978f0631fd77))
+* **device-sync:** bound a former keyring manager's sync acts to its terms ([0b2641f](https://gitlab.com/adea-ai/ade/adea/commit/0b2641f169a55e900e3a3b76a5d4f4bab04b207a))
+* **skills:** offer Try again after a 429 cooldown and resend the same query ([18d40ff](https://gitlab.com/adea-ai/ade/adea/commit/18d40ff842940ffb2721022d7fc5e414697c0bd1)), refs [#318](https://gitlab.com/adea-ai/ade/adea/issues/318)
+* **web:** give the notifications badge the accent fill ([2b5c222](https://gitlab.com/adea-ai/ade/adea/commit/2b5c2224a491110c872e9815e6c0257859852387)), refs [#123](https://gitlab.com/adea-ai/ade/adea/issues/123)
+* **web:** hash passwords in a Durable Object so sign-in fits Workers Free ([7798fc8](https://gitlab.com/adea-ai/ade/adea/commit/7798fc8008ac110904792c59953056b768c6b213))
+* **web:** run octy-web next to the production database ([d687b44](https://gitlab.com/adea-ai/ade/adea/commit/d687b442e9b73ba4a2c303c2a36eb6b7f41274a2))
+
+
+### Performance
+
+* **web:** cut per-request auth and query round trips ([c1e3e4b](https://gitlab.com/adea-ai/ade/adea/commit/c1e3e4b59e1ba62c03a312dd61cf546bab1fbf9b))
+* **web:** provide request services without building layers ([475da73](https://gitlab.com/adea-ai/ade/adea/commit/475da73aa3548a0bbaa71cda6f52205eef212840))
+
+
+### Tests
+
+* **desktop:** align the live Pi host fixture with the product pin ([a3f5b04](https://gitlab.com/adea-ai/ade/adea/commit/a3f5b04c55ec4f325e244e7d21b104770ed1351f))
+* **dev:** isolate Dev View test files ([38a79c6](https://gitlab.com/adea-ai/ade/adea/commit/38a79c6d22d668f93c2a8428e0e6ff6725520d0c))
+* **web:** select the exact generic new conversation action ([9757c70](https://gitlab.com/adea-ai/ade/adea/commit/9757c70d1babd463d2fd92721e50a6fa60705742))
+
+
+### CI
+
+* give the security scans the one-CPU lane ([38cf695](https://gitlab.com/adea-ai/ade/adea/commit/38cf6958c9f5222f8f9446dcc5473169555e8c5f))
+* **release:** run the throttled-retry release helper ([ce52a3d](https://gitlab.com/adea-ai/ade/adea/commit/ce52a3d3fda3bc59375c6fa9e384d50c376da5fd))
+
+
+### Maintenance
+
+* **desktop:** pin pi-host workspace-v10.3.8 ([76a9486](https://gitlab.com/adea-ai/ade/adea/commit/76a948648063bc49d643a45f942c056116661e32))
+
 ## [0.145.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.145.0...v0.145.1) (2026-12-02)
 
 
