@@ -294,6 +294,16 @@ suite('ssh machines through Herdr Core', () => {
     expect(() =>
       createMachines({ core: core.host, knownHostsPath: '/tmp/with space/known_hosts' })
     ).toThrow(MachineError)
+    // Windows: a drive path is absolute (Adea's data directory there has no spaces).
+    expect(() =>
+      createMachines({
+        core: core.host,
+        knownHostsPath: 'C:\\Users\\amf\\AppData\\Local\\Adea\\dev-runtime\\ssh\\known_hosts',
+      })
+    ).not.toThrow()
+    expect(() =>
+      createMachines({ core: core.host, knownHostsPath: 'C:\\Users\\a b\\known_hosts' })
+    ).toThrow(MachineError)
   })
 })
 

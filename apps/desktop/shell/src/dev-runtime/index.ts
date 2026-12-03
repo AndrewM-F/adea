@@ -802,7 +802,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             session: ADEA_CORE_SESSION,
             runtime: process.execPath,
           })
-          const machines = createMachines({ core: input.core, knownHostsPath, askpass })
+          let machines: ReturnType<typeof createMachines>
+          try {
+            machines = createMachines({ core: input.core, knownHostsPath, askpass })
+          } catch (error) {
+            // A machines setup fault leaves SSH machines off; it never takes the Dev Runtime down.
+            console.error(
+              `dev runtime: SSH machines are unavailable (${error instanceof Error ? error.message : 'setup failed'})`
+            )
+            return undefined
+          }
           const notify = input.askpassNotification
           const notifier = notify
             ? createAskpassNotifier({
