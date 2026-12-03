@@ -549,6 +549,14 @@ export function registerProjectSessionRuntime(input: {
     remaining: readonly ProjectRootRefs[]
   }) => void | (() => Promise<void>)
   /**
+   * Archive session (`dev.session.archive`, also how a session tab with activity closes) ends the
+   * session's terminals and their harness runs once the archive is saved: an archived session is
+   * off every list, so a shell or agent left running there has no pane, no tab and no way to be
+   * stopped short of removing the project. Restoring it from the archive shelf opens a new shell.
+   * The command replies after it settles; a failure there never undoes the archive.
+   */
+  releaseSessionTerminals?: (runtimeSessionId: string) => Promise<void>
+  /**
    * `dev.project.createNew` (the project picker's New project, ported from T3
    * Code): the composition creates a named folder under the owner's projects
    * folder and starts a Git repository in it. Absent, New project refuses
@@ -1489,7 +1497,13 @@ export function registerProjectSessionRuntime(input: {
       }
       save()
       publishSession(next, 'session.archived')
-      return archived
+      const release = input.releaseSessionTerminals
+      return release
+        ? release(session.id).then(
+            () => archived,
+            () => archived
+          )
+        : archived
     },
     'dev.session.rename': (command) => {
       requireScope(command, input.scope)
@@ -1547,7 +1561,7 @@ export function registerProjectSessionRuntime(input: {
           `runtime session ${session.id} is owned by generation ${session.generation}`,
           session.version
         )
-      // Only an archived session can go: it has no terminal or harness left to stop, and the
+      // Only an archived session can go: archiving ended its terminals and harness runs, and the
       // archive shelf is where a person chose to clear it.
       if (!session.archived)
         throw new DevAuthorityError(

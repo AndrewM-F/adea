@@ -704,6 +704,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             await endTerminals(ending, PROJECT_REMOVED)
           }
         },
+        // An archived session (a closed session tab) keeps nothing running: its shells and
+        // harnesses end, their runs first as cancelled, as for a removed project.
+        releaseSessionTerminals: (runtimeSessionId) =>
+          endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),
@@ -966,6 +970,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // the launch transaction can deliver initial prompts through its guarded
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
   // their own adapter).
+  /** Ends the terminals `which` picks, their harness runs first as cancelled. */
+  async function endSessionTerminals(
+    which: (entry: Readonly<{ runtimeSessionId: string }>) => boolean
+  ): Promise<void> {
+    if (!terminal) return
+    const ending = terminal
+      .terminals()
+      .filter(which)
+      .map((entry) => entry.terminalId)
+    if (ending.length === 0) return
+    harness?.endTerminalRuns(new Set(ending), SESSION_ARCHIVED)
+    await terminal.endTerminals(ending, SESSION_ARCHIVED)
+  }
+
   const terminal =
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
@@ -1103,6 +1121,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           : {}),
       })
     : undefined
+  // A session archived while Herdr Core was unreachable, or by an Adea from before archiving ended
+  // its terminals, still has programs running in Core with no pane or tab left to stop them. They
+  // end once Core is up; a live session's terminals, and any terminal no session here knows, stay.
+  if (terminal && projectSession && input.core) {
+    void input.core.ready
+      .then(() =>
+        endSessionTerminals(
+          (entry) => projectSession.getSession(entry.runtimeSessionId)?.archived === true
+        )
+      )
+      .catch(() => undefined)
+  }
   const attachments =
     input.scope && projectSession && harness
       ? registerChatAttachmentRuntime({
@@ -1653,6 +1683,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
 /** Why Remove project ended a run and closed its terminal's streams. */
 const PROJECT_REMOVED = 'project removed'
+/** Why archiving a session (closing its tab) ended a run and closed its terminal's streams. */
+const SESSION_ARCHIVED = 'session archived'
 
 /** One checkout per repository kept ready in the shipped shell, so New session skips
  *  `git worktree add`. Kept here, not in `bun/index.ts`, whose digest the acceptance entry pins. */
