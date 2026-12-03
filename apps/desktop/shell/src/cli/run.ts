@@ -23,6 +23,7 @@ import {
   type RelayLeadIntent,
 } from '@adea-ai/api-client/relay-lead'
 import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
+import { unwrapSyncContentKeys } from '@adea-ai/api-client/device-sync'
 import { createRelaySession, type RelaySessionRecord } from '@adea-ai/api-client/relay-session'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
@@ -30,7 +31,6 @@ import {
   openContent,
   sealContent,
   contentKeyWrapSigners,
-  unwrapContentKey,
   type ContentKey,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
@@ -369,23 +369,15 @@ export function workspaceRunContent(
     } catch {
       // No wraps kept yet.
     }
-    const opened: ContentKey[] = []
-    for (const wrap of wraps) {
-      try {
-        opened.push(
-          await unwrapContentKey({
-            wrap,
-            signers,
-            workspaceId: input.workspaceId,
-            recipientKeyId: input.recipientKeyId,
-            encryptionPrivateKey: input.encryptionPrivateKey,
-          })
-        )
-      } catch {
-        // Not a manager's wrap for this machine.
-      }
-    }
-    return opened.toSorted((left, right) => right.ckv - left.ckv)
+    // One key per version, newest first; a wrap that is not a manager's for this machine is
+    // skipped, and a current manager's wrap of a version is taken over a former manager's.
+    const { keys: opened } = await unwrapSyncContentKeys(wraps, {
+      signers,
+      workspaceId: input.workspaceId,
+      recipientKeyId: input.recipientKeyId,
+      encryptionPrivateKey: input.encryptionPrivateKey,
+    })
+    return opened
   }
   const binding = (messageId: string, field: string) => ({
     workspaceId: input.workspaceId,

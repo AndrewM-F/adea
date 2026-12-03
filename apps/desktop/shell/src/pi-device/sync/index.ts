@@ -10,7 +10,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import { authorityKeyIds, createDeviceSync } from '@adea-ai/api-client/device-sync'
+import { createDeviceSync } from '@adea-ai/api-client/device-sync'
 import {
   authorsFromKeyring,
   createSyncedLibrary,
@@ -162,7 +162,6 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       statePath: piSyncCheckpointViewPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
       controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
       keyId: signingKey.keyId,
-      managerKeyIds: async () => authorityKeyIds(await keyring()),
       enabled: () => piSyncCheckpointsEnabled(input.environment),
       readersCurrent: async () => {
         const readerVersion = piSyncCheckpointReaderVersion(input.environment)

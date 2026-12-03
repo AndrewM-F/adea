@@ -1250,6 +1250,9 @@ describe('sync keys and codes', () => {
     ])
     // The forged version 3 is skipped; the others match what the primary derives.
     expect(other.map((key) => key.ckv)).toEqual([2, 1])
+    // Each version carries the revision its wrap was made at: a former manager's rewraps and
+    // checkpoints count only under versions placed before it stopped managing.
+    expect(other.map((key) => key.existedAtRevision)).toEqual([keyring.revision, keyring.revision])
 
     // The device keeps the verified wraps as served, owner-only: sealed to it, never a raw key.
     const keptFile = otherInput.wrapsPath
@@ -1269,6 +1272,7 @@ describe('sync keys and codes', () => {
     )
     const kept = await keptSyncContentKeys(otherInput)!()
     expect(kept.map((key) => key.ckv)).toEqual([2, 1])
+    expect(kept.map((key) => key.existedAtRevision)).toEqual([keyring.revision, keyring.revision])
     // The genesis device keeps wraps too (another manager may make the next version), and still
     // derives the versions from before managers that no wrap holds.
     const genesisKept = keptSyncContentKeys({
@@ -1280,6 +1284,8 @@ describe('sync keys and codes', () => {
       wrapsPath: piSyncWrapsPath(join(directory, 'genesis-data'), CP_WORKSPACE),
     })
     expect((await genesisKept!()).map((key) => key.ckv)).toEqual([3, 2, 1])
+    // No wrap places a version the genesis device derived alone.
+    expect(own.map((key) => key.existedAtRevision)).toEqual([undefined, undefined, undefined])
   })
 
   test('log codes never carry a message', () => {

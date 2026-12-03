@@ -116,6 +116,7 @@ export type PiSyncCheckpointClient = Pick<
   | 'pull'
   | 'checkpoint'
   | 'resealDataKey'
+  | 'syncAuthorities'
   | 'uploadSnapshot'
   | 'sealCheckpoint'
   | 'appendSealed'
@@ -186,8 +187,6 @@ export function createPiSyncCheckpointer(
     controlPlaneWorkspaceId: string
     /** This device's key, a manager's: the engine runs the writer on the coordinator only. */
     keyId: string
-    /** The keys whose rewraps count in a snapshot (`authorityKeyIds` of the current keyring). */
-    managerKeyIds: () => Promise<readonly string[]>
     /** Whether writing is turned on (`piSyncCheckpointsEnabled`); off by default. */
     enabled: () => boolean
     /** The rollout gate (`checkpointReadersCurrent` over Adea's machine list). */
@@ -371,7 +370,9 @@ export function createPiSyncCheckpointer(
     const entryId = newSyncEntryId()
     const prev = latest ? { entryId: latest.entryId, throughSeq: latest.throughSeq } : null
     const items = await syncSnapshotItems(state.entries, {
-      managerKeyIds: await options.managerKeyIds(),
+      // Whose rewraps count: the current keyring's managers, a former one's only under a version
+      // placed before it stopped managing (`syncManagerActCounts`).
+      ...(await sync.syncAuthorities()),
       tombstonesSinceMs: at - PI_SYNC_TOMBSTONE_MS,
       reseal: (objectId, dataKey) => sync.resealDataKey(objectId, dataKey),
     })

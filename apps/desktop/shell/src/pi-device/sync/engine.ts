@@ -89,7 +89,7 @@ export type PiSyncClient = Pick<
   Partial<
     Pick<
       ReturnType<typeof createDeviceSync>,
-      'usage' | 'flush' | 'pending' | 'replayRevoked' | 'ack'
+      'usage' | 'flush' | 'pending' | 'replayRevoked' | 'ack' | 'fold'
     >
   >
 
@@ -422,7 +422,15 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   }
 
   /** Folds newly pulled entries onto each item's known heads. */
-  async function foldIn(current: PiSyncState, folder: string, entries: readonly OpenedSyncEntry[]) {
+  async function foldIn(
+    current: PiSyncState,
+    folder: string,
+    entries: readonly OpenedSyncEntry[],
+    sync: PiSyncClient
+  ) {
+    // The client's fold counts a rewrap only from a manager of the keyring it opened the entries
+    // with, a former manager's only under a version placed before it stopped managing.
+    const fold = sync.fold ?? ((all: Iterable<OpenedSyncEntry>) => foldSyncItems(all))
     const disk = directView(folder)
     const pace = createPacer()
     let supersededIds: Set<string> | undefined
@@ -445,10 +453,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       const named = new Set(writes.flatMap((entry) => entry.parents))
       const heads = writes.filter((entry) => !named.has(entry.entryId))
       // A rewrap replaces the sealed data key of the version holding its object.
-      const folded = foldSyncItems([
-        ...heads,
-        ...list.filter((entry) => entry.kind === 'rewrap'),
-      ]).get(itemId)
+      const folded = fold([...heads, ...list.filter((entry) => entry.kind === 'rewrap')]).get(
+        itemId
+      )
       const versions = [...(folded?.current ? [folded.current] : []), ...(folded?.conflicts ?? [])]
       const nextHeads = heads.map((head) => {
         const version = versions.find((candidate) => candidate.entryId === head.entryId)
@@ -794,7 +801,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       log('SYNC_LOG_COMPACTED_ADOPTED')
       gone = await rebase(current, folder, pulled.base, pulled.entries)
     }
-    await foldIn(current, folder, pulled.entries)
+    await foldIn(current, folder, pulled.entries, sync)
     // The folded heads and the cursor are saved before any file is written: a file changed in
     // place by a step that never finished is then recognised as the version that landed.
     current.cursor = pulled.cursor

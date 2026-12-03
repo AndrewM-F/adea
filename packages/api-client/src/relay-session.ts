@@ -10,11 +10,7 @@ import {
   type AuthorizedSenderKeyring,
   type RelayEncryptionKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import {
-  contentKeyWrapSigners,
-  unwrapContentKey,
-  type ContentKey,
-} from '@adea-ai/runtime-gateway-protocol/content-key'
+import { contentKeyWrapSigners } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   parsePiRelayApprovers,
   piRelayEncryptionKeySigningInput,
@@ -22,6 +18,8 @@ import {
   type PiRelayApprover,
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
+
+import { unwrapSyncContentKeys, type SyncContentKey } from './device-sync.js'
 
 /** This browser's relay signing key. The private half is a non-extractable WebCrypto key. */
 export type RelaySessionKey = Readonly<{ keyId: string; publicKey: string; privateKey: CryptoKey }>
@@ -344,7 +342,7 @@ export function createRelaySession(options: {
      * A wrap no manager of the verified keyring signed (before one is read, the pinned genesis
      * device), or one for another session, is skipped.
      */
-    async contentKeys(): Promise<readonly ContentKey[]> {
+    async contentKeys(): Promise<readonly SyncContentKey[]> {
       const current = await record()
       if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
       const pinned = current.primary
@@ -356,23 +354,15 @@ export function createRelaySession(options: {
         `${base}/content-keys/${encodeURIComponent(current.key.keyId)}`,
         { method: 'GET' }
       )
-      const keys: ContentKey[] = []
-      for (const wrap of Array.isArray(wraps) ? wraps : []) {
-        try {
-          keys.push(
-            await unwrapContentKey({
-              wrap,
-              signers,
-              workspaceId: current.primary.workspaceId,
-              recipientKeyId: current.key.keyId,
-              encryptionPrivateKey: current.encryption.privateKey,
-            })
-          )
-        } catch {
-          // Not a manager's word for this session; never a key to seal or open with.
-        }
-      }
-      return keys.toSorted((a, b) => b.ckv - a.ckv)
+      // One key per version, a current manager's wrap over a former's, each with the revision by
+      // which it existed (`unwrapSyncContentKeys`).
+      const { keys } = await unwrapSyncContentKeys(Array.isArray(wraps) ? wraps : [], {
+        signers,
+        workspaceId: current.primary.workspaceId,
+        recipientKeyId: current.key.keyId,
+        encryptionPrivateKey: current.encryption.privateKey,
+      })
+      return keys
     },
 
     /** Seals one command to a machine in the trusted keyring. */

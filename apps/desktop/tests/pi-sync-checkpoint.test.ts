@@ -124,7 +124,6 @@ async function world(
                 ADEA_SYNC_CHECKPOINTS: options.checkpoints === false ? undefined : 'on',
               }),
             readersCurrent: options.readersCurrent ?? (async () => true),
-            managerKeyIds: async () => [keys.a.keyId],
             now,
             log: (code) => logs.push(code),
           })

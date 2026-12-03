@@ -47,7 +47,7 @@
     "@adea-ai/data": "workspace:*",
     "@adea-ai/db": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
-    "@adea-ai/runtime-gateway-protocol": "1.19.0",
+    "@adea-ai/runtime-gateway-protocol": "1.19.2",
     "@adea-ai/sdk": "4.3.3",
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",

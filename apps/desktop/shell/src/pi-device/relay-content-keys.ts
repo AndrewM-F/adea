@@ -323,8 +323,11 @@ async function ownContentKeys(
   const answer = (await response.json().catch(() => null)) as { wraps?: unknown } | null
   const signers = contentKeyWrapSigners(input.keyring, input.pinned)
   const own = new Map<number, OwnVersion>()
+  // The versions whose kept wrap a former manager signed: a current manager's replaces it.
+  const fromFormer = new Set<number>()
   for (const wrap of Array.isArray(answer?.wraps) ? answer.wraps : []) {
     try {
+      // A former manager's wrap opens only when it made it while it managed.
       const opened = await unwrapContentKeyBytes({
         wrap,
         signers,
@@ -333,10 +336,21 @@ async function ownContentKeys(
         encryptionPrivateKey: input.identity.relaySecrets.encryptionPrivateKey,
       })
       const wrappedAt = ContentKeyWrapSchema.parse(wrap).wrappedAt
+      const former =
+        signers.find((signer) => signer.keyId === opened.signerKeyId)?.terms !== undefined
       const earlier = own.get(opened.ckv)
-      if (earlier && earlier.wrappedAt <= wrappedAt) opened.raw.fill(0)
+      // A current manager's wrap of a version is taken over a former manager's, whose revision
+      // is its own claim; among equals, the earliest.
+      const keepEarlier =
+        earlier !== undefined &&
+        (fromFormer.has(opened.ckv) === former
+          ? earlier.wrappedAt <= wrappedAt
+          : !fromFormer.has(opened.ckv))
+      if (keepEarlier) opened.raw.fill(0)
       else {
         earlier?.raw.fill(0)
+        if (former) fromFormer.add(opened.ckv)
+        else fromFormer.delete(opened.ckv)
         own.set(opened.ckv, {
           raw: opened.raw,
           wrappedAt,

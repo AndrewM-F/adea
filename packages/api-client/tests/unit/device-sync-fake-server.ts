@@ -262,6 +262,7 @@ type CheckpointClient = Pick<
   ReturnType<typeof createDeviceSync>,
   | 'pull'
   | 'resealDataKey'
+  | 'syncAuthorities'
   | 'uploadSnapshot'
   | 'sealCheckpoint'
   | 'appendSealed'
@@ -295,7 +296,7 @@ export async function writeCheckpoint(
   const throughSeq = input.claim ?? pulled.cursor
   const entryId = newSyncEntryId()
   const items = await syncSnapshotItems(opened, {
-    primarySigningKeyId: input.primarySigningKeyId,
+    ...(await client.syncAuthorities()),
     tombstonesSinceMs: 0,
     reseal: (objectId, dataKey) => client.resealDataKey(objectId, dataKey),
   })
