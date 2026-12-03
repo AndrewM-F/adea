@@ -50,13 +50,15 @@ mock.module('../../src/server/auth-database', () => ({
 mock.module('../../src/server/workspace-authorization', () => ({
   authorizeWorkspace: async () => ({ allowed: true }),
 }))
+const readAccountSession = async () => {
+  if (accountOutage) throw accountOutage
+  return accountSignedIn ? ACCOUNT_SESSION : null
+}
 mock.module('@adea-ai/auth/server', () => ({
   ...actualAuthServer,
   createAuthServerAdapter: () => ({
-    getSession: async () => {
-      if (accountOutage) throw accountOutage
-      return accountSignedIn ? ACCOUNT_SESSION : null
-    },
+    getSession: readAccountSession,
+    refreshSession: readAccountSession,
   }),
 }))
 mock.module('../../src/server/desktop-principal', () => ({

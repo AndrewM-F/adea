@@ -71,21 +71,24 @@ mock.module('../../src/server/auth-database', () => ({
 mock.module('../../src/server/desktop-principal', () => ({
   resolveOrProvisionDesktopPrincipal: async () => ({ userId: 'user-1' }),
 }))
+// Counted together: the authorize route reads the durable session (`refreshSession`).
+const readAccountSession = async () => {
+  calls.getSession += 1
+  return signedIn
+    ? {
+        profile: { email: 'member@example.test' },
+        session: {
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          id: 'provider-1',
+        },
+      }
+    : null
+}
 mock.module('@adea-ai/auth/server', () => ({
   ...actualAuthServer,
   createAuthServerAdapter: () => ({
-    getSession: async () => {
-      calls.getSession += 1
-      return signedIn
-        ? {
-            profile: { email: 'member@example.test' },
-            session: {
-              expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-              id: 'provider-1',
-            },
-          }
-        : null
-    },
+    getSession: readAccountSession,
+    refreshSession: readAccountSession,
   }),
 }))
 mock.module('@adea-ai/db', () => ({

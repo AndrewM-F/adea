@@ -51,7 +51,9 @@ async function get(
     const authentication = await createAuthServerAdapter(() => requestContext, undefined, {
       registerCleanup: registerRequestCleanup,
       databaseConnectionString,
-    }).getSession()
+      // A desktop session outlives the browser one, so it is issued only from the durable session
+      // row, never from the session-data cookie cache.
+    }).refreshSession()
     if (!authentication) {
       const signIn = createDesktopSignInUrl(new URL(request.url))
       return new Response(null, {

@@ -43,6 +43,15 @@ const memberRow = (userId: string, name: string, role: string) => [
   userId,
 ]
 
+/** The values a statement binds, whether sent plain or wrapped with a stated type. */
+function boundValues(params: readonly unknown[]): unknown[] {
+  return params.map((value) =>
+    value !== null && typeof value === 'object' && 'value' in value
+      ? (value as { value: unknown }).value
+      : value
+  )
+}
+
 describe('listWorkspaceMembersForUser', () => {
   test('a member reads the roster in one statement', async () => {
     const { db, statements, close } = recording(() => [
@@ -79,8 +88,9 @@ describe('listWorkspaceMembersForUser', () => {
       expect(statement!.sql).toMatch(
         /exists \(select .* from "app"\."workspace_memberships" "own_membership" where/
       )
-      expect(statement!.params).toContain(PRINCIPAL.userId)
-      expect(statement!.params.filter((value) => value === WORKSPACE_ID)).toHaveLength(2)
+      const bound = boundValues(statement!.params)
+      expect(bound).toContain(PRINCIPAL.userId)
+      expect(bound.filter((value) => value === WORKSPACE_ID)).toHaveLength(2)
     } finally {
       await close()
     }
