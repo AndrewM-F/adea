@@ -4,7 +4,9 @@
 // inside Herdr Core until the app quit, out of reach of the UI. Remove now ends every Core
 // terminal whose session (or, without a session record, whose worktree) belongs to the removed
 // project: restart off, Core's kill (hangup, then terminate, then kill), and the terminal removed,
-// so a kept shell never comes back. The harness run ends `cancelled` for "project removed".
+// so a kept shell never comes back. Archiving the project's sessions, Remove project's first step,
+// already ends their terminals (dev-runtime-session-archive-terminals.test.ts), so the run ends
+// `cancelled` for "session archived"; terminals with no session record end with the project.
 // Another project's terminals, a shared repository's other project's included, stay up.
 // Real host, real Herdr Core, real git folders.
 import { describe, expect, test } from 'bun:test'
@@ -358,11 +360,12 @@ describe('Remove project ends its terminals', () => {
         (await shell.run(commandFor('dev.terminal.list', SCOPE, { runtimeSessionId: session.id })))
           .items
       ).toEqual([])
-      // The run ended for the reason it did, not as a lost harness.
+      // The run ended for the reason it did, not as a lost harness: archiving the session (the
+      // first step of Remove project) already ended it.
       expect(shell.host.harness!.history.get(run.id)?.state).toBe('cancelled')
       expect(shell.host.harness!.history.transitions(run.id).at(-1)).toMatchObject({
         to: 'cancelled',
-        detail: 'project removed',
+        detail: 'session archived',
       })
 
       // The other project's shell is untouched.
