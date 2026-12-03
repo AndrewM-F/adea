@@ -755,9 +755,9 @@ const relayApprovalLabel = (count: number) =>
 
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 /**
- * The toast stack's focus shortcut, Alt+Shift+T as before: plain Alt+T fires Dev view's New agent
- * terminal chord. Dev view keeps the same keys; they are repeated here because this file may load
- * the Dev package only through its dynamic import.
+ * The toast stack's focus shortcut until the shortcut registry loads, Alt+Shift+T: plain Alt+T
+ * fires Dev view's New agent terminal chord. Repeated here because this file may load the Dev
+ * package only through its dynamic import; after that the person's own keys apply.
  */
 const TOAST_REGION_SHORTCUT = 'alt+shift+t'
 
@@ -2418,6 +2418,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       stop?.()
     }
   })
+  const toastRegionShortcut = () => {
+    appChordRevision()
+    return shortcuts()?.toastRegionHotkey() ?? TOAST_REGION_SHORTCUT
+  }
   const appChordCaps = (id: string, fallback: readonly string[]) => {
     appChordRevision()
     return shortcuts()?.chordCaps(id, platformModifierKey()) ?? fallback
@@ -2662,7 +2666,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             </Alert>
           </Show>
           <Portal>
-            <Toaster position="bottom-right" shortcut={TOAST_REGION_SHORTCUT} />
+            <Toaster position="bottom-right" shortcut={toastRegionShortcut()} />
           </Portal>
           <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
             {(mount) => (

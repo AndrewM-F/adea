@@ -13,6 +13,7 @@
  * imports, and unavailable capability renders as typed states. See NOTICE
  * and docs/research/dev-view-donor-audit.md.
  */
+import { matchShortcut } from '../shortcuts'
 import type {
   BrowserAnnotation,
   BrowserCapture,
@@ -410,13 +411,13 @@ export function BrowserPane(props: BrowserPaneProps) {
       void submitAnnotation()
       return
     }
-    if (!event.metaKey && !event.ctrlKey && !event.altKey) {
-      if (event.key === 'r' || event.key === 'R') {
+    {
+      if (matchShortcut(event, 'focus.annotate-region')) {
         event.preventDefault()
         setAnnotateTool('region')
         return
       }
-      if (event.key === 'n' || event.key === 'N') {
+      if (matchShortcut(event, 'focus.annotate-note')) {
         event.preventDefault()
         setAnnotateTool('note')
         return

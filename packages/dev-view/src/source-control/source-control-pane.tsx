@@ -16,6 +16,7 @@ import type {
   GitHubRepository,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   ChevronRight,
@@ -526,7 +527,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const rowButtons = () =>
     [...(list?.querySelectorAll<HTMLElement>('[data-sc-row]') ?? [])] as HTMLElement[]
   function onListKeyDown(event: KeyboardEvent): void {
-    if (event.metaKey || event.ctrlKey || event.altKey) return
+    const listChord =
+      matchShortcut(event, 'focus.changes-stage') || matchShortcut(event, 'focus.changes-discard')
+    if (!listChord && (event.metaKey || event.ctrlKey || event.altKey)) return
     const buttons = rowButtons()
     const index = buttons.indexOf(event.target as HTMLElement)
     if (index < 0) return
@@ -534,10 +537,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       buttons[moveChangeFocus(buttons.length, index, event.key === 'ArrowDown' ? 1 : -1)]?.focus()
-    } else if (row && (event.key === 's' || event.key === 'S')) {
+    } else if (row && matchShortcut(event, 'focus.changes-stage')) {
       event.preventDefault()
       void toggleStage(row)
-    } else if (row?.discardable && (event.key === 'd' || event.key === 'D')) {
+    } else if (row?.discardable && matchShortcut(event, 'focus.changes-discard')) {
       event.preventDefault()
       setDiscardTarget(row)
     }
@@ -550,7 +553,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return current ? branchLabel(current) : 'no repository state'
   }
   const hunkDirection = () => (diffMode() === 'staged' ? ('unstage' as const) : ('stage' as const))
-  const commitShortcut = isMacPlatform() ? '⌘↩' : 'Ctrl+Enter'
+  const commitShortcut = chordCaps('focus.submit', isMacPlatform() ? '⌘' : 'Ctrl').join(
+    isMacPlatform() ? '' : '+'
+  )
 
   const remote = createRemote({
     runtime: props.runtime,
@@ -599,7 +604,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             value={message()}
             onInput={(event) => setMessage(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+              if (!matchShortcut(event, 'focus.submit')) return
               event.preventDefault()
               if (canCommit()) void run('commit', commitStaged)
             }}

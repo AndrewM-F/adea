@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from './support/fixtures'
+import { FOCUS_MODE, paneMove } from './support/chords'
 
 /*
  * Flow test for the keyboard shortcuts the Help Center lists and for the path the
@@ -117,9 +118,9 @@ test.describe('the Help Center lists only chords the open view handles', () => {
     await page.keyboard.press('Escape')
     await expect(help).toBeHidden()
 
-    await page.keyboard.press('Meta+Shift+f')
+    await page.keyboard.press(FOCUS_MODE)
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
-    await page.keyboard.press('Meta+Shift+f')
+    await page.keyboard.press(FOCUS_MODE)
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
   })
 
@@ -139,7 +140,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await page.addInitScript(() => {
       if (sessionStorage.getItem('shortcut-test-started')) return
       sessionStorage.setItem('shortcut-test-started', '1')
-      localStorage.removeItem('adea:shortcut-overrides:v1')
+      localStorage.removeItem('adea:shortcut-overrides:v2')
     })
     await openView(page, '/?view=dev&devE2e=preserved')
     await page.evaluate(() => {
@@ -153,7 +154,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await change.click()
     await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
     // A chord another Dev view action uses is refused with its reason, and the row keeps listening.
-    await page.keyboard.press('Control+Alt+ArrowRight')
+    await page.keyboard.press(paneMove('Right'))
     await expect(settings.getByText(/Already used by/)).toBeVisible()
     await page.keyboard.press('Control+y')
     await expect(
@@ -168,7 +169,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await page.keyboard.press('Control+y')
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
     // Had the old keys toggled it on, the new ones would now turn it off.
-    await page.keyboard.press('Meta+Shift+f')
+    await page.keyboard.press(FOCUS_MODE)
     await page.keyboard.press('Control+y')
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
     await page.keyboard.press('Control+y')

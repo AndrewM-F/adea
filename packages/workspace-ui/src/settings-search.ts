@@ -2,7 +2,7 @@
 // in and the words they might use for it; the command palette ranks it and a pick opens the
 // section and flashes the row (see `settings-highlight.ts`). A test reads the panels' sources and
 // fails when an entry names a label no panel renders, so a renamed row cannot leave a dead link.
-import { shortcutRegistry, shortcutRows } from '@adea-ai/dev-view/shortcuts'
+import { defaultShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
 import { settingsSectionLabels, type SettingsSection } from './settings-section'
 
 /** A section id the palette can open: Adea's own, or the framework's Appearance. */
@@ -288,16 +288,17 @@ const staticEntries: readonly SettingsSearchEntry[] = Object.entries(table).flat
 )
 
 // Every chord the Keyboard shortcuts page lists is a setting too ("Toggle focus mode").
-const shortcutEntries: readonly SettingsSearchEntry[] = shortcutRows(shortcutRegistry, 'Ctrl').map(
-  (row): SettingsSearchEntry => ({
-    id: `keyboard.${kebab(row.label)}`,
-    section: 'keyboard',
-    label: row.label,
-    title: row.label,
-    keywords: ['shortcut', 'keybinding', 'hotkey', 'chord', 'keys', 'rebind'],
-    flash: true,
-  })
-)
+const shortcutEntries: readonly SettingsSearchEntry[] = shortcutRows(
+  defaultShortcuts('linux'),
+  'Ctrl'
+).map((row): SettingsSearchEntry => ({
+  id: `keyboard.${kebab(row.label)}`,
+  section: 'keyboard',
+  label: row.label,
+  title: row.label,
+  keywords: ['shortcut', 'keybinding', 'hotkey', 'chord', 'keys', 'rebind'],
+  flash: true,
+}))
 
 /** Every searchable setting, in table order. */
 export const settingsSearchEntries: readonly SettingsSearchEntry[] = [

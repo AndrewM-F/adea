@@ -740,14 +740,13 @@ test.describe('terminal pane (real xterm surface)', () => {
         if (event.ctrlKey && event.key.length === 1) seen.push(event.key.toLowerCase())
       })
     })
-    // Split down and the agent terminal: held with Shift or Alt, they are not control bytes.
+    // Split right (Ctrl+Shift+D off a Mac): held with Shift, it is not a control byte.
     await page.keyboard.press('Control+Shift+D')
-    await page.keyboard.press('Control+Alt+T')
     await page.keyboard.type('x')
     expect((await report(page)).inputsByGeneration['1']).toEqual(['x'])
     expect(
       await page.evaluate(() => (window as unknown as { devChordsSeen: string[] }).devChordsSeen)
-    ).toEqual(['d', 't'])
+    ).toEqual(['d'])
     // Plain Ctrl+D is the program's own end-of-input and still arrives byte for byte.
     await page.keyboard.press('Control+D')
     expect((await report(page)).inputsByGeneration['1']).toEqual(['x', '\u0004'])

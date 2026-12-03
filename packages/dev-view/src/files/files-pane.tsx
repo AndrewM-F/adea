@@ -6,6 +6,7 @@
  * through their dry-run plan summaries (#399 residue). Selecting a file
  * hands a WorkspacePath + identity to the central editor surface.
  */
+import { matchShortcut } from '../shortcuts'
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Copy, ExternalLink, FilePlus, Pencil, Trash2, RefreshCw, Search } from '@lucide/solid'
@@ -1432,19 +1433,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
   )
 
-  /** F2 renames; Delete (or Cmd+Backspace) deletes the focused row: the first press arms it, the
-   *  second confirms, as the row's own Delete button does. */
+  /** F2 renames; Delete (Cmd+Backspace on a Mac) deletes the focused row: the first press arms
+   *  it, the second confirms, as the row's own Delete button does. Both follow the person's keys. */
   function treeKeyDown(event: KeyboardEvent): void {
-    const deleteChord =
-      event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey && !event.ctrlKey)
-    if (event.defaultPrevented || event.altKey) return
-    if (!deleteChord && (event.metaKey || event.ctrlKey)) return
+    const deleteChord = matchShortcut(event, 'focus.files-delete')
+    const renameChord = matchShortcut(event, 'focus.files-rename')
+    if (event.defaultPrevented || (!deleteChord && !renameChord)) return
     const target = event.target as HTMLElement | null
     if (target?.closest('input, textarea, [contenteditable="true"]')) return
     const id = activeRowId()
     const node = id === null ? undefined : nodeIndex().get(id)
     if (!node) return
-    if (event.key === 'F2') {
+    if (renameChord) {
       event.preventDefault()
       beginRename(node)
     } else if (deleteChord) {
@@ -1485,16 +1485,15 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       onKeyDown={(event) => {
         if (event.target instanceof Element && event.target.closest('[data-files-tree]'))
           treeKeyDown(event)
-        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-          // With a host, Cmd/Ctrl+P is the Dev view's own shortcut, which skips text fields; here
-          // it only closes the box from its own input.
+        // With a host, Open a file is the Dev view's own shortcut, which skips text fields; here
+        // it only closes the box from its own input.
+        if (matchShortcut(event, 'dev.quick-open')) {
           const inField = event.target instanceof HTMLInputElement
-          if (event.key.toLowerCase() === 'p' && (!props.registerQuickOpen || inField)) {
+          if (!props.registerQuickOpen || inField) {
             event.preventDefault()
             if (quickOpenOpen()) closeQuickOpen()
             else openQuickOpen()
           }
-          return
         }
       }}
     >

@@ -64,7 +64,7 @@ import { Portal } from '@solidjs/web'
 import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible, createPoll } from '../polling'
-import { effectiveShortcuts, shortcutRows } from '../shortcuts'
+import { ariaKeyshortcuts, effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { DevCleanupPlan } from './dev-nav-actions'
 import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
 import { withPendingProjects, type DevPendingStarts } from './pending-starts'
@@ -157,14 +157,7 @@ function newWorktreeKeys(): readonly string[] {
 }
 
 function newWorktreeAriaKeys(): string | undefined {
-  const chord = newWorktreeChord().at(0)
-  if (!chord) return undefined
-  const modifiers = [
-    ...(chord.mod ? ['Meta'] : []),
-    ...(chord.shift ? ['Shift'] : []),
-    ...(chord.alt ? ['Alt'] : []),
-  ]
-  return [...modifiers, chord.key.toUpperCase()].join('+')
+  return ariaKeyshortcuts('dev.new-worktree')
 }
 
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */

@@ -7,6 +7,8 @@
  * pane binds it.
  */
 
+import { matchShortcut } from '../shortcuts'
+
 /** A focused hunk: its file group and its index inside that group. */
 export type DiffPosition = Readonly<{ group: number; hunk: number }>
 
@@ -78,35 +80,25 @@ export function moveDiffFocus(
   }
 }
 
-/** One key interpreter for the diff surface. Plain keys only: anything with
- *  ctrl/meta/alt belongs to the workspace shortcuts and is ignored here. */
+/** One key interpreter for the diff surface. The letters are the person's own keys
+ *  (`focus.diff-*`); the arrows walk changes and Enter acts, as in any list. */
 export function diffKeyAction(event: {
   key: string
+  code?: string
   ctrlKey?: boolean
   metaKey?: boolean
   altKey?: boolean
+  shiftKey?: boolean
 }): DiffKeyAction | undefined {
-  if (event.ctrlKey || event.metaKey || event.altKey) return undefined
-  switch (event.key) {
-    case 'j':
-    case 'J':
-    case 'ArrowDown':
-      return 'next-hunk'
-    case 'k':
-    case 'K':
-    case 'ArrowUp':
-      return 'previous-hunk'
-    case 'n':
-    case 'N':
-      return 'next-file'
-    case 'p':
-    case 'P':
-      return 'previous-file'
-    case 'Enter':
-      return 'primary'
-    default:
-      return undefined
-  }
+  if (matchShortcut(event, 'focus.diff-hunk-next')) return 'next-hunk'
+  if (matchShortcut(event, 'focus.diff-hunk-previous')) return 'previous-hunk'
+  if (matchShortcut(event, 'focus.diff-file-next')) return 'next-file'
+  if (matchShortcut(event, 'focus.diff-file-previous')) return 'previous-file'
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return undefined
+  if (event.key === 'ArrowDown') return 'next-hunk'
+  if (event.key === 'ArrowUp') return 'previous-hunk'
+  if (event.key === 'Enter') return 'primary'
+  return undefined
 }
 
 /** The focused hunk's primary action for the diff's mode. */

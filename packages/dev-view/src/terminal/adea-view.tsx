@@ -4,6 +4,7 @@
 //
 // Clean-room: behavior described from the outside (what other block terminals show), built
 // from Adea's own UI primitives. No donor UI code, names or strings.
+import { matchShortcut } from '../shortcuts'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -1037,7 +1038,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             value={text()}
             onInput={(event) => setText(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              if (matchShortcut(event, 'focus.submit')) {
                 event.preventDefault()
                 send()
               }

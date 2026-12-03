@@ -265,12 +265,12 @@ describe('source control settings', () => {
     )
     expect(text(container)).toContain('New worktree')
     expect(text(container)).toContain('Creates a worktree and starts a session.')
-    // The bound chord with the platform's modifier: ⌘ on Apple, Ctrl elsewhere.
+    // The bound chord with the platform's keys: ⌘⇧N on Apple, Alt+Shift+N elsewhere.
     expect(
       [...container.querySelectorAll('[data-slot="kbd-group"] [data-slot="kbd"]')].map(
         (cap) => cap.textContent
       )
-    ).toEqual([platformModifierKey(), '⇧', 'N'])
+    ).toEqual(platformModifierKey() === '⌘' ? ['⌘', '⇧', 'N'] : ['⇧', 'Alt', 'N'])
     expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
       '<project folder>/adea-worktrees/<repo>/<name>'
     )
