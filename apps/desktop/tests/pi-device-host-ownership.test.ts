@@ -735,6 +735,23 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(piHostErrorCode('no code here')).toBeUndefined()
   })
 
+  test('a host that dies because its port is taken reads as PI_HOST_PORT_IN_USE', () => {
+    const fatal = (code: string) =>
+      JSON.stringify({
+        level: 'error',
+        event: 'service.fatal',
+        details: { source: 'startup', cause: [{ name: 'Error', code }] },
+      })
+    expect(piHostErrorCode(fatal('EADDRINUSE'))).toBe('PI_HOST_PORT_IN_USE')
+    // Another startup failure names no port, and a cause outside a fatal event is not read.
+    expect(piHostErrorCode(fatal('EACCES'))).toBeUndefined()
+    expect(
+      piHostErrorCode(
+        JSON.stringify({ level: 'warn', details: { cause: [{ code: 'EADDRINUSE' }] } })
+      )
+    ).toBeUndefined()
+  })
+
   test('a holder listing that answers later starts the host once it says clear, or holds on failure', async () => {
     let answer!: (inspection: LegacyStoreInspection) => void
     const clear = harness({

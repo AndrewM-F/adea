@@ -183,15 +183,32 @@ export function storeHeldBy(pids: readonly number[]): string {
     : `${PI_HOST_STORE_HELD}: in use by pid ${pids.join(', ')}`
 }
 
+/** The host could not listen: another process (often another `adea serve`) holds its port. */
+export const PI_HOST_PORT_IN_USE = 'PI_HOST_PORT_IN_USE'
+
 /**
  * The first `PI_HOST_*` error code in a line the host wrote (a JSON log's `code` field, or the
- * code in its text), or undefined. Only the code is kept: a message may name local paths.
+ * code in its text), or undefined. Only the code is kept: a message may name local paths. A host
+ * that dies at startup because its port is taken logs a `service.fatal` whose cause is
+ * `EADDRINUSE`; that reads as PI_HOST_PORT_IN_USE, so serve names it instead of guessing at a
+ * damaged store.
  */
 export function piHostErrorCode(line: string): string | undefined {
   if (line.startsWith('{')) {
     try {
-      const code = (JSON.parse(line) as { code?: unknown } | null)?.code
+      const parsed = JSON.parse(line) as {
+        code?: unknown
+        event?: unknown
+        details?: { cause?: unknown }
+      } | null
+      const code = parsed?.code
       if (typeof code === 'string' && /^PI_HOST_[A-Z0-9_]+$/.test(code)) return code
+      const cause = parsed?.event === 'service.fatal' ? parsed.details?.cause : undefined
+      if (
+        Array.isArray(cause) &&
+        cause.some((item) => (item as { code?: unknown } | null)?.code === 'EADDRINUSE')
+      )
+        return PI_HOST_PORT_IN_USE
     } catch {
       /* not JSON: read as text below */
     }
