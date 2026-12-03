@@ -43,9 +43,10 @@ sign-in handoff below.
 The Electrobun command registry keeps the user session, pending authorization
 attempt, and temporary workspace credential in the operating-system credential
 store under the service `com.adea.desktop`, through
-`apps/desktop/shell/src/desktop-auth-store.ts`. macOS `/usr/bin/security` is the
-single backend; an unavailable, locked, or denied store fails closed and a file
-is never a fallback. Values written before this adapter
+`apps/desktop/shell/src/desktop-auth-store.ts`. macOS uses `/usr/bin/security`;
+Linux and Windows use the Secret Service and Credential Manager through
+Bun.secrets, under the same service and account names. An unavailable, locked,
+or denied store fails closed and a file is never a fallback. Values written before this adapter
 (`desktop-state/{session,auth-attempt,temporary-workspace}.sealed`, AES-256-GCM
 under the local `device.key`) are migrated on first read: the legacy value is
 decrypted, validated, written to the OS store, read back for exact equality, and
@@ -403,6 +404,12 @@ store is the only writer in the shell process: its own save and clear drop the
 cached read at once, so the next load reads the store back, and a failed read is never kept. A write from
 another process (for example a revocation cleared by another app instance) is
 therefore seen within 30 seconds.
+
+Bun.secrets is asynchronous, so on Linux and Windows the three entries are read
+once at boot and kept in memory for that process. A save or clear changes memory
+at once and reaches the keyring in order behind it; a write the keyring refuses
+is logged with a fixed reason. A keyring that cannot be read at boot fails
+closed: every read and write throws, as an unavailable Keychain does on macOS.
 
 ## Session lifecycle
 

@@ -8,7 +8,8 @@
 //   desktop-user-session            the opaque desktop session (JSON)
 //   temporary-workspace-session     the guest credential (`adea_tmp_…`)
 //
-// macOS `/usr/bin/security` is the single canonical backend. There is no
+// macOS `/usr/bin/security` is the canonical backend there; Linux and Windows
+// use Bun.secrets (`createSecretsKeychainPort`). On macOS there is no
 // implicit Bun.secrets/security slot switching: the two own different Keychain
 // item classes, so mixing them would double-write a secret. The port is
 // synchronous and injectable; only the production adapter shells out. An
@@ -37,8 +38,11 @@ import {
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from './desktop-profile'
 import { loadDeviceKey } from './device-key'
 import {
+  classifyKeyringFailure,
   KeychainAccessError,
   securityCommand,
+  type BunSecretsApi,
+  type KeyringProblem,
   type SecurityCommandRunner,
   type SecurityRun,
 } from './dev-runtime/vault'
@@ -150,6 +154,118 @@ export function createSystemKeychainPort(options?: {
         throw storeFailure(new KeychainAccessError(run.reason, run.message, run.exitCode))
     },
   }
+}
+
+/** What the Linux and Windows port found when it loaded the keyring at boot. */
+export type SecretsKeychainPort = DesktopAuthKeychainPort &
+  Readonly<{
+    /** Null when the keyring answered; otherwise which piece of it is missing. */
+    problem: KeyringProblem | null
+    /** Resolves once every write and delete sent so far has reached the keyring. */
+    flushed(): Promise<void>
+  }>
+
+/** A port whose every call fails closed, naming the missing piece of the keyring. */
+function unavailableSecretsPort(problem: KeyringProblem): SecretsKeychainPort {
+  const fail = (): never => {
+    throw storeFailure(
+      new KeychainAccessError(
+        'unavailable_executable',
+        `the OS keyring is unavailable (${problem})`
+      )
+    )
+  }
+  return { delete: fail, get: fail, set: fail, problem, flushed: async () => undefined }
+}
+
+/**
+ * The Linux and Windows adapter: the Secret Service (Linux) or Credential Manager (Windows),
+ * reached through Bun.secrets, under the same service and account names as the macOS Keychain.
+ *
+ * Bun.secrets is asynchronous and the port is synchronous, so the three entries are read once
+ * here, at boot, and kept in memory. This store is the only writer, so memory stays the truth for
+ * this process: a write or delete lands in memory at once and reaches the keyring in order behind
+ * it. A keyring that cannot be read at boot fails closed: every call throws, and Sign in reports the
+ * store as unavailable rather than starting an attempt it cannot keep. A later write the keyring
+ * refuses is reported through `onWriteFailure`; the value still holds for this run.
+ */
+export async function createSecretsKeychainPort(options: {
+  secrets: BunSecretsApi | undefined
+  service?: string
+  /** The accounts this port may hold, read at boot; the sign-in entries by default. */
+  accounts?: readonly string[]
+  onWriteFailure?: (problem: KeyringProblem) => void
+}): Promise<SecretsKeychainPort> {
+  const service = options.service ?? DESKTOP_AUTH_SERVICE
+  const { secrets } = options
+  const accounts = options.accounts ?? Object.values(DESKTOP_AUTH_ACCOUNTS)
+  if (!secrets) return unavailableSecretsPort('keyring_unknown')
+
+  const values = new Map<string, string>()
+  try {
+    for (const account of accounts) {
+      const value = await secrets.get({ service, name: account })
+      if (value !== null && value.length > 0) values.set(account, value)
+    }
+  } catch (error) {
+    return unavailableSecretsPort(classifyKeyringFailure(error))
+  }
+
+  let pending: Promise<void> = Promise.resolve()
+  const persist = (write: () => Promise<unknown>): void => {
+    pending = pending.then(write).then(
+      () => undefined,
+      (error: unknown) => options.onWriteFailure?.(classifyKeyringFailure(error))
+    )
+  }
+
+  return {
+    problem: null,
+    flushed: () => pending,
+    get(account) {
+      if (!accounts.includes(account)) throw new Error('credential store account is not declared')
+      return values.get(account)
+    },
+    set(account, value) {
+      if (!accounts.includes(account)) throw new Error('credential store account is not declared')
+      if (value.length === 0) throw new Error('credential store refuses an empty value')
+      values.set(account, value)
+      persist(() => secrets.set({ service, name: account, value }))
+    },
+    delete(account) {
+      values.delete(account)
+      // Bun.secrets without delete (an older runtime) cannot remove; overwrite is refused for an
+      // empty value, so the stale item is left and reported.
+      persist(async () => {
+        if (!secrets.delete) throw new Error('keyring delete is unavailable')
+        await secrets.delete({ service, name: account })
+      })
+    },
+  }
+}
+
+/**
+ * The port for this platform: the macOS Keychain through `security`, or the Secret Service /
+ * Credential Manager through Bun.secrets everywhere else.
+ */
+export async function createPlatformKeychainPort(options?: {
+  service?: string
+  accounts?: readonly string[]
+  onWriteFailure?: (problem: KeyringProblem) => void
+}): Promise<DesktopAuthKeychainPort & Readonly<{ problem: KeyringProblem | null }>> {
+  if (process.platform === 'darwin') {
+    return Object.assign(
+      createSystemKeychainPort(options?.service ? { service: options.service } : undefined),
+      { problem: null }
+    )
+  }
+  const runtime = (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun
+  return createSecretsKeychainPort({
+    secrets: runtime?.secrets,
+    ...(options?.service ? { service: options.service } : {}),
+    ...(options?.accounts ? { accounts: options.accounts } : {}),
+    ...(options?.onWriteFailure ? { onWriteFailure: options.onWriteFailure } : {}),
+  })
 }
 
 /** Parses a JSON legacy plaintext without throwing. */

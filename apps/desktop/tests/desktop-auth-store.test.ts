@@ -12,12 +12,13 @@ import {
 import {
   createDesktopAuthStore,
   createMemoryKeychainPort,
+  createSecretsKeychainPort,
   createSystemKeychainPort,
   DESKTOP_AUTH_ACCOUNTS,
   DESKTOP_AUTH_SERVICE,
   type DesktopAuthKeychainPort,
 } from '../shell/src/desktop-auth-store'
-import { KeychainAccessError } from '../shell/src/dev-runtime/vault'
+import { KeychainAccessError, type BunSecretsApi } from '../shell/src/dev-runtime/vault'
 
 const SESSION_ID = '11111111-1111-4111-8111-111111111111'
 const TEMPORARY = `adea_tmp_${'b'.repeat(43)}`
@@ -353,5 +354,122 @@ describe('desktop auth store: system keychain port (injected runner)', () => {
       '-a',
       'desktop-user-session',
     ])
+  })
+})
+
+/** An in-memory Bun.secrets stand-in that records every call. */
+function fakeSecrets(seed: Record<string, string> = {}, fail?: { get?: Error; set?: Error }) {
+  const items = new Map<string, string>(Object.entries(seed))
+  const calls: string[] = []
+  const api: BunSecretsApi = {
+    get: async ({ service, name }) => {
+      calls.push(`get ${service}/${name}`)
+      if (fail?.get) throw fail.get
+      return items.get(`${service}/${name}`) ?? null
+    },
+    set: async ({ service, name, value }) => {
+      calls.push(`set ${service}/${name}`)
+      if (fail?.set) throw fail.set
+      items.set(`${service}/${name}`, value)
+    },
+    delete: async ({ service, name }) => {
+      calls.push(`delete ${service}/${name}`)
+      return items.delete(`${service}/${name}`)
+    },
+  }
+  return { api, items, calls }
+}
+
+describe('desktop auth store on Linux and Windows: the keyring through Bun.secrets', () => {
+  const key = (account: string) => `${DESKTOP_AUTH_SERVICE}/${account}`
+
+  test('reads the saved sign-in at boot and keeps it under the same service and accounts', async () => {
+    const { api } = fakeSecrets({
+      [key(DESKTOP_AUTH_ACCOUNTS.userSession)]: JSON.stringify(SESSION),
+    })
+    const port = await createSecretsKeychainPort({ secrets: api })
+    expect(port.problem).toBeNull()
+    withDataDir((dataDir) => {
+      const store = createDesktopAuthStore({ dataDir, port })
+      expect(store.loadUserSession()).toEqual(SESSION)
+      expect(store.loadAuthorizationAttempt()).toBeNull()
+    })
+  })
+
+  test('a sign-in attempt and session are written through to the keyring, and sign-out removes them', async () => {
+    const { api, items } = fakeSecrets()
+    const port = await createSecretsKeychainPort({ secrets: api })
+    withDataDir((dataDir) => {
+      const store = createDesktopAuthStore({ dataDir, port })
+      store.saveAuthorizationAttempt(ATTEMPT)
+      store.saveUserSession(SESSION)
+      expect(store.loadAuthorizationAttempt()).toEqual(ATTEMPT)
+    })
+    await port.flushed()
+    expect(items.get(key(DESKTOP_AUTH_ACCOUNTS.userSession))).toBe(JSON.stringify(SESSION))
+    expect(items.get(key(DESKTOP_AUTH_ACCOUNTS.authorizationAttempt))).toBe(JSON.stringify(ATTEMPT))
+
+    port.delete(DESKTOP_AUTH_ACCOUNTS.userSession)
+    expect(port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBeUndefined()
+    await port.flushed()
+    expect(items.has(key(DESKTOP_AUTH_ACCOUNTS.userSession))).toBe(false)
+
+    // A fresh boot reads back exactly what the keyring kept.
+    const next = await createSecretsKeychainPort({ secrets: api })
+    expect(next.get(DESKTOP_AUTH_ACCOUNTS.authorizationAttempt)).toBe(JSON.stringify(ATTEMPT))
+    expect(next.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBeUndefined()
+  })
+
+  test('a keyring that cannot be read at boot fails closed and names what is missing', async () => {
+    const { api } = fakeSecrets(
+      {},
+      { get: new Error('Could not connect: No such file or directory') }
+    )
+    const port = await createSecretsKeychainPort({ secrets: api })
+    expect(port.problem).toBe('no_session_bus')
+    expect(() => port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toThrow(
+      /credential store unavailable/
+    )
+    expect(() => port.set(DESKTOP_AUTH_ACCOUNTS.userSession, 'x')).toThrow(
+      /credential store unavailable/
+    )
+  })
+
+  test('no Bun.secrets at all fails closed', async () => {
+    const port = await createSecretsKeychainPort({ secrets: undefined })
+    expect(port.problem).toBe('keyring_unknown')
+    expect(() => port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toThrow(
+      /credential store unavailable/
+    )
+  })
+
+  test('a refused write is reported, and the value holds for this run', async () => {
+    const { api } = fakeSecrets(
+      {},
+      { set: new Error('Cannot create an item in a locked collection') }
+    )
+    const problems: string[] = []
+    const port = await createSecretsKeychainPort({
+      secrets: api,
+      onWriteFailure: (problem) => problems.push(problem),
+    })
+    port.set(DESKTOP_AUTH_ACCOUNTS.userSession, 'value')
+    await port.flushed()
+    expect(problems).toEqual(['keyring_locked'])
+    expect(port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBe('value')
+  })
+
+  test('only the declared accounts are read, under the given service', async () => {
+    const { api, calls } = fakeSecrets()
+    const port = await createSecretsKeychainPort({
+      secrets: api,
+      service: 'com.adea.usage-limits',
+      accounts: ['cursor', 'opencode'],
+    })
+    expect(calls).toEqual([
+      'get com.adea.usage-limits/cursor',
+      'get com.adea.usage-limits/opencode',
+    ])
+    expect(() => port.get('claude')).toThrow(/not declared/)
   })
 })

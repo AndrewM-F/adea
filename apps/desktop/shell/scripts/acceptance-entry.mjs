@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '7e9672e06a724cbb1b371fbb7b81cf397bdb5bcd805962be60e6e4f4121c7a26'
+export const SOURCE_SHA256 = 'e18179a87b045ab0dbc33b61f78294c39f76cde43fcae70a665374b7fcbe0cd0'
 
 function replaceExactlyOnce(source, before, after) {
   const at = source.indexOf(before)
@@ -28,6 +28,17 @@ export function acceptanceEntryFrom(source) {
     result,
     'const bootCredentialStore = await resolveBootCredentialStore({\n  runtimeVersion: Bun.version,\n})',
     "const bootCredentialStore = { store: acceptancePorts.vault, degraded: true, reason: 'the OS credential store is unavailable' }"
+  )
+  // Sign-in and pasted usage keys stay in memory: acceptance never reads or writes the OS keyring.
+  result = replaceExactlyOnce(
+    result,
+    'const authKeychain = await createPlatformKeychainPort({',
+    'const authKeychain = Object.assign(acceptancePorts.authKeychain, { problem: null }, {'
+  )
+  result = replaceExactlyOnce(
+    result,
+    'const usageLimitKeys = await createPlatformKeychainPort({',
+    'const usageLimitKeys = Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null }, {'
   )
   result = replaceExactlyOnce(
     result,
@@ -80,6 +91,7 @@ export function acceptanceEntryFrom(source) {
     "import { acceptanceCloudProxyRequest } from '../acceptance/cloud-proxy'\n" +
     "import { createAcceptanceInvoke, acceptanceDevCommandAllowed } from '../acceptance/command-surface'\n" +
     "import { createAcceptancePorts } from '../acceptance/ports'\n" +
+    "import { createMemoryKeychainPort as createAcceptanceMemoryKeychainPort } from '../desktop-auth-store'\n" +
     "import { requireNativeAcceptanceWKStore } from '../acceptance/native-guard'\n" +
     result
   )
