@@ -33,6 +33,7 @@ function evidence(files: Record<string, unknown> = {}) {
     'qualified-linux-x64.json': { tag, passed: true },
     'qualified-linux-x64-deb.json': { tag, passed: true },
     'qualified-linux-x64-appimage.json': { tag, passed: true },
+    'qualified-linux-x64-cli.json': { tag, passed: true },
     'signing-macos-arm64.json': { signed: false },
     'signing-linux-x64.json': { signed: false },
     ...files,
@@ -122,10 +123,11 @@ describe('Daily gate (adea#290)', () => {
     ).toThrow('does not describe v1.2.3')
   })
 
-  test('the .deb and AppImage each need their own qualification receipt for the tag', () => {
+  test('the .deb, AppImage and CLI each need their own qualification receipt for the tag', () => {
     for (const [file, check] of [
       ['qualified-linux-x64-deb.json', 'qualify-deb-linux-x64'],
       ['qualified-linux-x64-appimage.json', 'qualify-appimage-linux-x64'],
+      ['qualified-linux-x64-cli.json', 'qualify-command-cli-linux-x64'],
     ]) {
       for (const receipt of [undefined, { tag: 'v1.2.2', passed: true }, { tag, passed: false }]) {
         const gate = dailyGate(releaseConfig, tag, release(), evidence({ [file]: receipt }))

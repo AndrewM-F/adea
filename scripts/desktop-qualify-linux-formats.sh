@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Qualifies a release tag's Linux x64 .deb and AppImage from the release feed (adea#290, adea#36).
+# Qualifies a release tag's Linux x64 .deb, AppImage and `adea` CLI from the release feed
+# (adea#290, adea#36, adea#17).
 #
 #   scripts/desktop-qualify-linux-formats.sh <tag> <evidence-dir>
 #
@@ -14,9 +15,14 @@
 # receipt says so. The AppImage is extracted (--appimage-extract) because CI containers have no
 # FUSE; native FUSE launch stays a device check.
 #
-# On success it writes <evidence-dir>/qualified-linux-x64-deb.json and
-# qualified-linux-x64-appimage.json, which the Daily gate (apps/desktop/scripts/daily-gate.mjs)
-# requires. A format that fails writes no receipt and the script exits 1.
+# The CLI is installed the way users install it: the checked-in scripts/install.sh with
+# ADEA_INSTALL=cli and ADEA_VERSION=<tag>, into the fresh profile. It passes when `adea --version`
+# is the tag's version and `adea serve`, signed out, reports itself running in `adea status --json`.
+#
+# On success it writes <evidence-dir>/qualified-linux-x64-deb.json,
+# qualified-linux-x64-appimage.json and qualified-linux-x64-cli.json, which the Daily gate
+# (apps/desktop/scripts/daily-gate.mjs) requires. A format that fails writes no receipt and the
+# script exits 1.
 #
 # ADEA_RELEASE_URL overrides the feed (default https://adea.dev/releases/adea).
 set -euo pipefail
@@ -38,7 +44,9 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$evidence"
-rm -f -- "$evidence/qualified-linux-x64-deb.json" "$evidence/qualified-linux-x64-appimage.json"
+rm -f -- "$evidence/qualified-linux-x64-deb.json" "$evidence/qualified-linux-x64-appimage.json" \
+  "$evidence/qualified-linux-x64-cli.json"
+here=$(cd "$(dirname "$0")" && pwd)
 
 curl -fsS --retry 3 -o "$work/release.json" "$base/release.json"
 [ "$(jq -r .tag "$work/release.json")" = "$tag" ] || { echo "release.json does not describe $tag"; exit 1; }
@@ -162,6 +170,47 @@ if appimage_sha=$(fetch "$appimage"); then
     else status=1; fi
   else
     echo "$appimage: could not extract it, or its version.json is not $version"
+    status=1
+  fi
+else
+  status=1
+fi
+
+# CLI, through the one-command installer
+cli="adea-cli-$tag-linux-x64.tar.gz"
+if cli_sha=$(fetch "$cli"); then
+  root="$work/profile-cli"
+  mkdir -p "$root"/{home,data,config,state,cache}
+  cli_env=(HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config"
+    XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache" ADEA_SECRET_STORE=file)
+  adea="$root/home/.local/bin/adea"
+  cli_port=$((20000 + RANDOM % 20000))
+  if env "${cli_env[@]}" ADEA_INSTALL=cli ADEA_VERSION="$tag" ADEA_RELEASE_URL="${base%/"$tag"}" \
+    sh "$here/install.sh" >"$work/cli-install.log" 2>&1 &&
+    [ "$(env "${cli_env[@]}" "$adea" --version)" = "$version" ]; then
+    env "${cli_env[@]}" "$adea" serve --port "$cli_port" >"$work/cli-serve.log" 2>&1 &
+    serve=$!
+    serving=false
+    for _ in $(seq 1 30); do
+      sleep 1
+      kill -0 "$serve" 2>/dev/null || break
+      if env "${cli_env[@]}" "$adea" status --json 2>/dev/null |
+        jq -e '.serve | startswith("running")' >/dev/null; then serving=true; break; fi
+    done
+    kill -TERM "$serve" 2>/dev/null; wait "$serve" 2>/dev/null || true
+    echo "cli: version=$version serve=$serving"
+    if [ "$serving" = true ]; then
+      # Online (the installer downloads the release), and no window or renderer: serve is the check.
+      jq -n --arg tag "$tag" --arg name "$cli" --arg sha "$cli_sha" --arg run "${CI_PIPELINE_ID:-0}" \
+        '{tag: $tag, platform: "linux-x64", format: "cli", asset: $name, sha256: $sha,
+          mode: "installer", offline: false, serve: true, passed: true, runId: $run}' \
+        > "$evidence/qualified-linux-x64-cli.json"
+      echo "qualified $cli (installer)"
+    else
+      echo "cli: adea serve did not report running; its log:"; tail -20 "$work/cli-serve.log"; status=1
+    fi
+  else
+    echo "cli: install.sh failed or adea --version is not $version:"; tail -20 "$work/cli-install.log"
     status=1
   fi
 else

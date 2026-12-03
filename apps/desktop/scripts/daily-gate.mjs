@@ -17,9 +17,10 @@
 // evidence-dir holds what the lane's jobs wrote: signing-<platform>.json from each daily job and
 // qualified-<platform>.json from installer qualification. A required platform without its
 // qualification receipt fails the gate, as does a platform whose signing is required but whose
-// signing record says it was not signed. The checks in QUALIFIED_CHECKS (the Linux .deb and
-// AppImage) also need their own receipt for the tag, written by desktop-qualify-linux-formats
-// after it installs or unpacks the exact published package and launches the app from it.
+// signing record says it was not signed. The checks in QUALIFIED_CHECKS (the Linux .deb,
+// AppImage and CLI) also need their own receipt for the tag, written by
+// desktop-qualify-linux-formats after it installs or unpacks the exact published package and
+// launches the app from it (for the CLI: installs it with install.sh and starts adea serve).
 //
 // gate.json also reports every platform of the full release matrix separately as raw (which of
 // its files the tag published) and trusted (whether its installer carries an OS code signature),
@@ -48,6 +49,7 @@ export const PENDING = {
 export const QUALIFIED_CHECKS = {
   'deb-linux-x64': 'qualified-linux-x64-deb.json',
   'appimage-linux-x64': 'qualified-linux-x64-appimage.json',
+  'command-cli-linux-x64': 'qualified-linux-x64-cli.json',
 }
 
 /** Platforms whose installer signing is not required yet, with the missing credential. */
