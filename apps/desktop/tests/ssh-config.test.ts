@@ -9,10 +9,13 @@ import { join } from 'node:path'
 import type { CoreHost } from '../shell/src/herdr-core/host'
 import { createMachines, MachineError, type SshTools } from '../shell/src/herdr-core/machines'
 import {
+  discoverSshHosts,
   knownHostsLookup,
   listConfigAliases,
+  parseKnownHosts,
   parseKnownKeys,
   parseResolvedHost,
+  parseSshConfigLine,
 } from '../shell/src/herdr-core/ssh-config'
 
 const ED25519 = 'AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C7okWi0dh2l9GKJl'
@@ -71,6 +74,103 @@ describe('the SSH config', () => {
   test('a host name that could be read as an option is never listed', () => {
     writeFileSync(join(home, '.ssh', 'config'), 'Host -oProxyCommand=x ok;rm fine\n')
     expect(listConfigAliases({ home })).toEqual(['fine'])
+  })
+})
+
+describe('discovery, as T3 Code does it', () => {
+  let home: string
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'adea-ssh-discover-'))
+    mkdirSync(join(home, '.ssh', 'conf.d'), { recursive: true })
+  })
+  afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+  test('config lines split as OpenSSH splits them: quotes, escapes, "=" and comments', () => {
+    expect(parseSshConfigLine('Host "two words" plain')).toEqual({
+      directive: 'host',
+      args: ['two words', 'plain'],
+    })
+    expect(parseSshConfigLine('  HostName=box\\ one # note')).toEqual({
+      directive: 'hostname',
+      args: ['box one'],
+    })
+    expect(parseSshConfigLine('Host "unclosed')).toEqual({ directive: 'host', args: null })
+    expect(parseSshConfigLine('# only a comment')).toBeNull()
+  })
+
+  test('known_hosts names in the clear are read; hashed lines and wildcards are not', () => {
+    expect(
+      parseKnownHosts(
+        [
+          `|1|salt=|hash= ssh-ed25519 ${ED25519}`,
+          `*.corp ssh-ed25519 ${ED25519}`,
+          `!bad ssh-ed25519 ${ED25519}`,
+          `build.example.com,10.0.0.9 ssh-ed25519 ${ED25519}`,
+          `[git.example.com]:2222 ssh-ed25519 ${ED25519}`,
+          `@cert-authority ca.example.com ssh-ed25519 ${ED25519}`,
+          `@revoked old.example.com ssh-ed25519 ${ED25519}`,
+        ].join('\n')
+      )
+    ).toEqual([
+      { hostname: '10.0.0.9', port: null },
+      { hostname: 'build.example.com', port: null },
+      { hostname: 'ca.example.com', port: null },
+      { hostname: 'git.example.com', port: 2222 },
+    ])
+  })
+
+  test('Include globs match like OpenSSH: byte-sorted, dot files only by name, nested once', () => {
+    writeFileSync(
+      join(home, '.ssh', 'config'),
+      'Include conf.d/* ~/.ssh/conf.d/../extra\nHost main\n'
+    )
+    writeFileSync(join(home, '.ssh', 'conf.d', 'b'), 'Host bravo\n')
+    writeFileSync(join(home, '.ssh', 'conf.d', 'A'), 'Host upper\n')
+    writeFileSync(join(home, '.ssh', 'conf.d', '.hidden'), 'Host hidden\n')
+    writeFileSync(join(home, '.ssh', 'extra'), 'Include ~/.ssh/config\nHost extra\n')
+    expect(discoverSshHosts({ home }).map((host) => host.alias)).toEqual([
+      'upper',
+      'bravo',
+      'extra',
+      'main',
+    ])
+  })
+
+  test('known_hosts adds the hosts no alias covers, after the config hosts', () => {
+    writeFileSync(
+      join(home, '.ssh', 'config'),
+      [
+        'Host devbox',
+        '  HostName 10.0.0.4',
+        'Host git',
+        '  HostName git.example.com',
+        '  Port 2222',
+        'Host *',
+        '  User me',
+      ].join('\n')
+    )
+    writeFileSync(
+      join(home, '.ssh', 'known_hosts'),
+      [
+        `10.0.0.4 ssh-ed25519 ${ED25519}`,
+        `[git.example.com]:2222 ssh-ed25519 ${ED25519}`,
+        `[git.example.com]:22 ssh-ed25519 ${ED25519}`,
+        `build.example.com ssh-ed25519 ${ED25519}`,
+        `|1|salt=|hash= ssh-ed25519 ${ED25519}`,
+        `-oProxyCommand=x ssh-ed25519 ${ED25519}`,
+      ].join('\n')
+    )
+    expect(discoverSshHosts({ home })).toEqual([
+      { alias: 'devbox', hostname: '10.0.0.4', port: null, source: 'ssh-config' },
+      { alias: 'git', hostname: 'git.example.com', port: null, source: 'ssh-config' },
+      {
+        alias: 'build.example.com',
+        hostname: 'build.example.com',
+        port: null,
+        source: 'known-hosts',
+      },
+      { alias: 'git.example.com', hostname: 'git.example.com', port: 22, source: 'known-hosts' },
+    ])
   })
 })
 
@@ -164,8 +264,22 @@ describe('machines from the SSH config', () => {
 
   test('lists each alias as ssh resolves it, and whether its key is already trusted', async () => {
     expect(await machines().configHosts()).toEqual([
-      { alias: 'devbox', hostname: '10.0.0.4', port: 2222, user: 'me', known: true },
-      { alias: 'gpu', hostname: 'gpu.internal', port: 22, user: 'me', known: false },
+      {
+        alias: 'devbox',
+        hostname: '10.0.0.4',
+        port: 2222,
+        user: 'me',
+        known: true,
+        source: 'ssh-config',
+      },
+      {
+        alias: 'gpu',
+        hostname: 'gpu.internal',
+        port: 22,
+        user: 'me',
+        known: false,
+        source: 'ssh-config',
+      },
     ])
   })
 
@@ -201,6 +315,35 @@ describe('machines from the SSH config', () => {
       source: 'tailscale',
       label: 'nas',
     })
+  })
+
+  test('known_hosts hosts follow, with their port, unless ssh resolves them to a config host', async () => {
+    resolves['build.example.com'] = sshG({ hostname: 'build.example.com' })
+    resolves['10.0.0.4'] = sshG({ hostname: '10.0.0.4', port: '2222' })
+    const list = createMachines({
+      core,
+      knownHostsPath,
+      ssh: {
+        ...tools,
+        discover: () => [
+          { alias: 'devbox', hostname: 'devbox', port: null, source: 'ssh-config' },
+          { alias: '10.0.0.4', hostname: '10.0.0.4', port: 2222, source: 'known-hosts' },
+          {
+            alias: 'build.example.com',
+            hostname: 'build.example.com',
+            port: 2200,
+            source: 'known-hosts',
+          },
+        ],
+      },
+      keyscan: async () => '',
+    })
+    const hosts = await list.configHosts()
+    expect(hosts.map((host) => [host.alias, host.source])).toEqual([
+      ['devbox', 'ssh-config'],
+      ['build.example.com', 'known-hosts'],
+    ])
+    expect(asked.at(-1)).toEqual({ host: 'build.example.com', port: 2200 })
   })
 
   test('a key the person trusts is copied to Adea under the name ssh checks, and nothing else is', async () => {

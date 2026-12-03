@@ -34,6 +34,42 @@ export function runtimeNodeApproval(
   }
 }
 
+/**
+ * A machine's role for the workspace's devices: whether it approves new devices and sessions and
+ * can revoke them (`Manages devices`), or only runs work (`Member`). Unknown before this browser
+ * reads the keyring.
+ */
+export function runtimeNodeRole(
+  machine: RelayMachine | undefined
+): Readonly<{ label: string; manager: boolean }> | null {
+  if (!machine || machine.state === 'revoked' || machine.state === 'not_approved') return null
+  return machine.manager
+    ? { label: 'Manages devices', manager: true }
+    : { label: 'Member', manager: false }
+}
+
+/** What the person reads when a change to a machine's role or access was not made. */
+export function deviceChangeNotice(result: string): string | null {
+  switch (result) {
+    case 'done':
+      return null
+    case 'last_manager':
+      return 'One machine must keep managing devices. Make another machine a manager first.'
+    case 'not_manager':
+      return 'Only a machine that manages devices can change this. Open ADEA on one of them.'
+    case 'not_owner':
+      return 'Only your own machines with full access can manage devices.'
+    case 'unknown_device':
+      return 'That machine is not approved yet.'
+    case 'outdated':
+      return 'Update ADEA on every machine first: an older version cannot follow a second manager.'
+    case 'not_running':
+      return 'This machine is not connected to the workspace right now.'
+    default:
+      return 'That did not work. Try again.'
+  }
+}
+
 /** Either authoritative registration read can downgrade the inspector. */
 export function conservativeNodeProof(first: NodeProof, second: NodeProof, now: number): NodeProof {
   const firstAt = Date.parse(first.lastProofAt ?? '')

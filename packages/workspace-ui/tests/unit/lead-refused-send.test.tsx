@@ -124,13 +124,13 @@ test("a send whose turn this computer's host refused before it ran reads Not sen
     runtimeNodeId: 'local',
     deviceId: 'local',
     name: 'This computer',
-    primary: true,
+    manager: true,
     state: 'offline',
     lastSeenAt: null,
   } as const
   publishMachineSelection('w-refused', {
     machines: [local],
-    choice: { machine: local, reason: 'primary' },
+    choice: { machine: local, reason: 'last_used' },
   })
   const host = workspace()
   const [draft, setDraft] = createSignal('')

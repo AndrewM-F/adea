@@ -81,7 +81,7 @@ const laptop = {
   controlPlaneRuntimeNodeRefId: laptopDeviceId,
 }
 
-test('an approved browser runs lead turns and model connections on its main machine', async () => {
+test('an approved browser runs lead turns and model connections on a machine that can run them', async () => {
   const host = client([paired])
   const connected = await connectMachine({
     client: host.client,
@@ -93,7 +93,7 @@ test('an approved browser runs lead turns and model connections on its main mach
   // Synced items open from the sync log with this session's own key, whichever machine serves.
   expect(typeof connected.synced?.refresh).toBe('function')
   expect(connected.choice).toMatchObject({
-    reason: 'primary',
+    reason: 'available',
     machine: { deviceId: primaryDeviceId },
   })
   expect(host.routed).toEqual([
@@ -208,7 +208,7 @@ test("another machine's sessions are read on that machine, and an offline one is
     deviceId: laptopDeviceId,
     runtimeNodeId: 'node-2',
     name: 'Laptop',
-    primary: false,
+    manager: false,
     state: 'offline',
     lastSeenAt: null,
   } as const
@@ -232,7 +232,7 @@ test("another machine's sessions are read on that machine, and an offline one is
   expect(posted).toHaveLength(1)
 })
 
-test('the signed-in desktop on the main machine drives its own machine over the relay too', async () => {
+test('the signed-in desktop on a managing machine drives its own machine over the relay too', async () => {
   // A signed-in desktop has no local agent port, so choosing the primary must still leave working
   // turn, model and event drivers; clearing them would make every turn fail as not connected.
   const own = client([paired, laptop])
@@ -248,7 +248,7 @@ test('the signed-in desktop on the main machine drives its own machine over the 
     laptopDeviceId,
   ])
   expect(connected.choice).toMatchObject({
-    reason: 'primary',
+    reason: 'available',
     machine: { deviceId: primaryDeviceId },
   })
   expect(own.routed).toEqual([
@@ -258,7 +258,7 @@ test('the signed-in desktop on the main machine drives its own machine over the 
     'events:workspace:function:function',
   ])
 
-  // Switching to another machine and back to the primary keeps the drivers installed each time.
+  // Switching to another machine and back to the default keeps the drivers installed each time.
   const other = client([paired, laptop])
   const chosen = await connectMachine({
     client: other.client,
@@ -275,7 +275,7 @@ test('the signed-in desktop on the main machine drives its own machine over the 
     chosenDeviceId: null,
     session: session('approved'),
   })
-  expect(back.choice).toMatchObject({ reason: 'primary', machine: { deviceId: primaryDeviceId } })
+  expect(back.choice).toMatchObject({ reason: 'available', machine: { deviceId: primaryDeviceId } })
   expect(other.routed.filter((route) => route.endsWith(':adea'))).toEqual([])
 })
 
@@ -298,7 +298,7 @@ function ownSession(primaryFingerprint: string) {
       },
       approval: async () => {
         polls += 1
-        // The main machine approves after the window asked and checked once.
+        // The managing desktop approves after the window asked and checked once.
         if (state === 'pending' && polls > 2 && calls.includes('request:This desktop app'))
           state = 'confirm_primary'
         return state === 'confirm_primary'
@@ -315,7 +315,7 @@ function ownSession(primaryFingerprint: string) {
   }
 }
 
-test('the desktop approves its own session and pins only the main machine it runs on', async () => {
+test('the desktop approves its own session and pins only the workspace key it vouches for', async () => {
   const { approveOwnRelaySession } = await import('../../src/machine-relay')
   const registered: string[] = []
   const desktop = (answer: string | null) => ({
@@ -337,7 +337,7 @@ test('the desktop approves its own session and pins only the main machine it run
   expect(own.calls).toEqual(['request:This desktop app', 'pin:true'])
   expect(registered.every((fingerprint) => fingerprint === 'SESS-FPRT-0000-0001')).toBe(true)
 
-  // A keyring signed by any other main machine is never pinned.
+  // A keyring under any other workspace key is never pinned.
   registered.length = 0
   const foreign = ownSession('ELSE-FPRT-0000-0001')
   expect(
@@ -351,7 +351,7 @@ test('the desktop approves its own session and pins only the main machine it run
   ).toBe(false)
   expect(foreign.calls).toEqual(['request:This desktop app'])
 
-  // A desktop that is not the main machine never hears back, and gives up without pinning.
+  // A desktop that does not manage never hears back, and gives up without pinning.
   registered.length = 0
   const elsewhere = ownSession('ELSE-FPRT-0000-0001')
   expect(

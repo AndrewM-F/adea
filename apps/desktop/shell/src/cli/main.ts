@@ -59,7 +59,8 @@ Usage:
                               run this machine's Pi agent until stopped. --listen also
                               accepts direct pairing, with no account, on this machine's
                               Tailscale address (lan: its LAN address; all: every interface)
-  adea pair                   show a one-time code another machine's Adea pairs with
+  adea pair [--view]          show a one-time code another machine's Adea pairs with
+                              (--view: that machine only reads history here)
                               (needs adea serve --listen running)
   adea status [--json]        show sign-in, workspace, synced folder and serve state
   adea run "<prompt>" [--model msel_<id>:<revision>]
@@ -137,7 +138,7 @@ const COMMAND_SHAPES: Readonly<
   workspace: { words: 2 },
   sync: { words: 2 },
   serve: { flags: ['port', 'name', 'listen'], words: 0 },
-  pair: { words: 0 },
+  pair: { flags: ['view'], words: 0 },
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
   provider: { words: 2 },
@@ -656,7 +657,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           io.err('adea pair needs adea serve --listen running on this machine')
           return 1
         }
-        const requestId = requestDirectPairCode(dataDir)
+        const requestId = requestDirectPairCode(dataDir, Date.now, {
+          access: flags.has('view') ? 'view' : 'full',
+          direction: 'it-controls-this',
+        })
         const sleep = io.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
         for (let waited = 0; waited <= PAIR_WAIT_MS; waited += PAIR_POLL_MS) {
           const issued = takeDirectPairCode(dataDir, requestId)

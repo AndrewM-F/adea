@@ -1,14 +1,18 @@
 import {
+  keyringGenesis,
+  keyringManagers,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
   parsePiDeviceRelayPresence,
   type PiDeviceRelayPresence,
 } from '@adea-ai/types/pi-device-relay'
 
 /**
  * The person's machines that can run Octy, and which one runs the next turn. Each machine runs its
- * own Octy with its own keys; nothing is pooled. The primary device runs a workspace's turns unless
- * the person chose another machine. A machine that is offline stays the choice and says so: Adea
- * never moves a turn to another machine by itself.
- */
+ * own Octy with its own keys; nothing is pooled. The machine the person chose runs a workspace's
+ * turns; with no choice, the one they used last, else this machine. A machine that is offline stays
+ * the choice and says so: Adea never moves a turn to another machine by itself.
 
 /** How one machine stands for running a turn now. */
 export type RelayMachineState =
@@ -16,9 +20,9 @@ export type RelayMachineState =
   | 'online'
   /** Enrolled and approved, but not connected; work for it waits or is refused, never moved. */
   | 'offline'
-  /** Unpaired, or its key was revoked on the primary device. It cannot be chosen. */
+  /** Unpaired, or its key was revoked. It cannot be chosen. */
   | 'revoked'
-  /** Paired, but the primary device has not approved its key yet. It cannot be chosen. */
+  /** Paired, but no device that manages the workspace approved its key yet. It cannot be chosen. */
   | 'not_approved'
 
 export type RelayMachine = Readonly<{
@@ -27,7 +31,14 @@ export type RelayMachine = Readonly<{
   /** The machine's relay device id, as the keyring and each turn record name it. */
   deviceId: string
   name: string
-  primary: boolean
+  /** Whether it manages the workspace's devices: approves new ones, and can revoke them. */
+  manager: boolean
+  /**
+   * Whether it is the workspace's first machine, whose key every machine pins (the keyring's
+   * genesis device). A machine paired after it is revoked still trusts that key until it accepts a
+   * keyring (see relay-keyring.ts `acceptedHead`), so revoking it says so.
+   */
+  genesis?: true
   state: RelayMachineState
   /** When the relay last saw the machine connect or disconnect; null when never. */
   lastSeenAt: string | null
@@ -41,11 +52,8 @@ type RuntimeNodeInput = Readonly<{
   pairingState: string
 }>
 
-/** The parts of the trusted keyring this needs; the session has already verified it. */
-type KeyringInput = Readonly<{
-  primaryDeviceId: string
-  entries: readonly Readonly<{ kind: string; deviceId?: string; revokedAt?: string }>[]
-}>
+/** The trusted keyring; the session has already verified it. */
+type KeyringInput = AuthorizedSenderKeyring
 
 /** Whether a machine can be chosen to run a turn. */
 export function relayMachineSelectable(machine: RelayMachine): boolean {
@@ -53,8 +61,8 @@ export function relayMachineSelectable(machine: RelayMachine): boolean {
 }
 
 /**
- * The workspace's machines, primary first: each paired runtime node with a relay device id, its
- * approval in the keyring the session trusts, and its presence from the relay.
+ * The workspace's machines, by name: each paired runtime node with a relay device id, its approval
+ * and role in the keyring the session trusts, and its presence from the relay.
  */
 export function relayMachines(
   input: Readonly<{
@@ -65,6 +73,8 @@ export function relayMachines(
   }>
 ): RelayMachine[] {
   const at = (input.now ?? new Date()).getTime()
+  const managers = new Set(keyringManagers(input.keyring).map((manager) => manager.deviceId))
+  const genesis = keyringGenesis(input.keyring).deviceId
   const machines: RelayMachine[] = []
   for (const node of input.nodes) {
     const deviceId = node.controlPlaneRuntimeNodeRefId
@@ -80,42 +90,64 @@ export function relayMachines(
       runtimeNodeId: node.id,
       deviceId,
       name: node.displayName,
-      primary: deviceId === input.keyring.primaryDeviceId,
+      manager: managers.has(deviceId),
+      ...(deviceId === genesis ? { genesis: true as const } : {}),
       state: revoked ? 'revoked' : !entry ? 'not_approved' : seen?.online ? 'online' : 'offline',
       lastSeenAt: seen?.lastSeenAt ?? null,
     })
   }
-  return machines.toSorted(
-    (left, right) =>
-      Number(right.primary) - Number(left.primary) || left.name.localeCompare(right.name)
-  )
+  return machines.toSorted((left, right) => left.name.localeCompare(right.name))
 }
 
 /** Which machine runs the next turn, and why. */
 export type RelayMachineChoice =
-  | Readonly<{ machine: RelayMachine; reason: 'primary' | 'chosen' }>
+  | Readonly<{
+      machine: RelayMachine
+      /**
+       * `chosen`: the person picked it. Otherwise the default: `last_used`, the machine that ran
+       * the last turn from here; `this_machine`, the computer this app runs on; `available`, the
+       * one that can run turns (the most recently seen, when several can).
+       */
+      reason: 'chosen' | 'last_used' | 'this_machine' | 'available'
+    }>
   /** The person chose a machine that cannot run turns now (revoked, unapproved or gone). */
   | Readonly<{ machine: null; reason: 'chosen_unavailable'; chosenDeviceId: string }>
-  /** No primary device is enrolled and approved yet. */
+  /** No machine is enrolled and approved yet. */
   | Readonly<{ machine: null; reason: 'no_machine' }>
 
 /**
- * The primary device, unless the person chose another machine. An offline choice stays the choice.
- * A choice that can no longer run turns is reported, not replaced: the person picks again.
+ * The machine the person chose; with no choice, the one they used last, else this machine, else
+ * the one that can run turns. An offline choice stays the choice. A choice that can no longer run
+ * turns is reported, not replaced: the person picks again.
  */
 export function chooseRelayMachine(
   machines: readonly RelayMachine[],
-  chosenDeviceId: string | null
+  chosenDeviceId: string | null,
+  defaults: Readonly<{ lastUsedDeviceId?: string | null; thisDeviceId?: string | null }> = {}
 ): RelayMachineChoice {
   if (chosenDeviceId !== null) {
     const chosen = machines.find((machine) => machine.deviceId === chosenDeviceId)
     return chosen && relayMachineSelectable(chosen)
-      ? { machine: chosen, reason: chosen.primary ? 'primary' : 'chosen' }
+      ? { machine: chosen, reason: 'chosen' }
       : { machine: null, reason: 'chosen_unavailable', chosenDeviceId }
   }
-  const primary = machines.find((machine) => machine.primary)
-  return primary && relayMachineSelectable(primary)
-    ? { machine: primary, reason: 'primary' }
+  const selectable = (deviceId: string | null | undefined) =>
+    deviceId
+      ? machines.find((machine) => machine.deviceId === deviceId && relayMachineSelectable(machine))
+      : undefined
+  const lastUsed = selectable(defaults.lastUsedDeviceId)
+  if (lastUsed) return { machine: lastUsed, reason: 'last_used' }
+  const self = selectable(defaults.thisDeviceId)
+  if (self) return { machine: self, reason: 'this_machine' }
+  const available = machines
+    .filter(relayMachineSelectable)
+    .toSorted(
+      (left, right) =>
+        Number(right.state === 'online') - Number(left.state === 'online') ||
+        (right.lastSeenAt ?? '').localeCompare(left.lastSeenAt ?? '')
+    )[0]
+  return available
+    ? { machine: available, reason: 'available' }
     : { machine: null, reason: 'no_machine' }
 }
 

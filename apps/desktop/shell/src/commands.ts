@@ -415,22 +415,39 @@ export function createCommandSurface(
      */
     updates?: DesktopUpdater
     /**
-     * Requests waiting for this main machine's approval (`relay_approvals_list`,
+     * Requests waiting for this machine's approval (`relay_approvals_list`,
      * `relay_approval_answer`), whatever their kind.
      * Absent, nothing is waiting and every answer is refused.
      */
     relayApprovals?: Readonly<{
       list(): readonly RelayApprovalPrompt[]
       answer(requestId: string, approved: boolean): boolean
-      pendingEnrollment?(
-        workspaceId: string
-      ): Readonly<{ code: string; expiresAt: string; denied?: true; deviceId?: string }> | undefined
+      pendingEnrollment?(workspaceId: string):
+        | Readonly<{
+            code: string
+            expiresAt: string
+            denied?: true
+            deviceId?: string
+            approvers?: readonly Readonly<{ deviceId: string; name: string }>[]
+          }>
+        | undefined
       retryEnrollment?(workspaceId: string): Promise<boolean>
+      /** On a manager machine: who manages the workspace's devices (`relay_device_set_manager`). */
+      setDeviceManager?(workspaceId: string, deviceId: string, manage: boolean): Promise<string>
+      /** On a manager machine: revokes another machine's key (`relay_device_revoke`). */
+      revokeDevice?(workspaceId: string, deviceId: string): Promise<string>
+      /**
+       * On the genesis machine, once: which of the owner's machines may manage beside it
+       * (`relay_manager_choice`); null when there is nothing to ask.
+       */
+      managerChoice?(workspaceId: string): Promise<unknown>
+      /** The answer to that question (`relay_choose_managers`): `done` or why it was not. */
+      chooseManagers?(workspaceId: string, deviceIds: readonly string[]): Promise<string>
     }>
     /**
-     * This app window's own relay session (`relay_self_session`): the main machine approves the
-     * key the window registered without asking, and answers its own fingerprint for the window to
-     * pin. Absent, the command is refused.
+     * This app window's own relay session (`relay_self_session`): a machine that manages the
+     * workspace approves the key the window registered without asking, and answers the workspace
+     * key's fingerprint for the window to pin. Absent, the command is refused.
      */
     selfRelaySessions?: Readonly<{
       register(sessionFingerprint: string): Promise<Readonly<{ primaryFingerprint: string | null }>>
@@ -1217,6 +1234,51 @@ export function createCommandSurface(
       const workspaceId = args?.workspaceId
       if (typeof workspaceId !== 'string') throw new Error('relay_enrollment_invalid')
       return options?.relayApprovals?.retryEnrollment?.(workspaceId) ?? false
+    },
+    // Settings > Machines on a machine that manages the workspace: make another of the person's
+    // machines a manager, stop one managing, or revoke one. Each answers `done` or why it was not.
+    relay_device_set_manager: (args) => {
+      const workspaceId = args?.workspaceId
+      const deviceId = args?.deviceId
+      if (
+        typeof workspaceId !== 'string' ||
+        typeof deviceId !== 'string' ||
+        typeof args?.manage !== 'boolean'
+      )
+        throw new Error('relay_device_manager_invalid')
+      return (
+        options?.relayApprovals?.setDeviceManager?.(workspaceId, deviceId, args.manage) ??
+        'not_running'
+      )
+    },
+    // Asked once on the genesis machine: which of the person's machines manage beside it. Only
+    // explicit choices make a manager; nothing is promoted on its own.
+    relay_manager_choice: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_manager_choice_invalid')
+      return options?.relayApprovals?.managerChoice?.(workspaceId) ?? null
+    },
+    relay_choose_managers: (args) => {
+      const workspaceId = args?.workspaceId
+      const deviceIds = args?.deviceIds
+      if (
+        typeof workspaceId !== 'string' ||
+        !Array.isArray(deviceIds) ||
+        deviceIds.length > 64 ||
+        !deviceIds.every((deviceId) => typeof deviceId === 'string')
+      )
+        throw new Error('relay_manager_choice_invalid')
+      return (
+        options?.relayApprovals?.chooseManagers?.(workspaceId, deviceIds as string[]) ??
+        'not_running'
+      )
+    },
+    relay_device_revoke: (args) => {
+      const workspaceId = args?.workspaceId
+      const deviceId = args?.deviceId
+      if (typeof workspaceId !== 'string' || typeof deviceId !== 'string')
+        throw new Error('relay_device_revoke_invalid')
+      return options?.relayApprovals?.revokeDevice?.(workspaceId, deviceId) ?? 'not_running'
     },
     relay_approval_answer: (args) => {
       const requestId = args?.requestId

@@ -348,15 +348,15 @@ function DeviceSyncStateAlert(props: {
       <Show when={props.status.state === 'waiting_for_key'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Waiting for the newest key. Open ADEA on your primary device.
+            Waiting for the newest key. Open ADEA on a device that manages this workspace.
           </AlertDescription>
         </Alert>
       </Show>
       <Show when={props.status.state === 'waiting_for_approval'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Approve this device on your primary device to start syncing. Open ADEA there and check
-            that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
+            Approve this device on another of your devices to start syncing. Open ADEA there and
+            check that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
           </AlertDescription>
         </Alert>
       </Show>

@@ -4,11 +4,15 @@
 // It never opens an envelope or judges a sender; the host verifies every envelope against the
 // keyring this machine signed.
 //
-// It accepts six routes and nothing else: the three pairing steps (only while a code is live), a
+// It accepts eight routes and nothing else: the three pairing steps (only while a code is live), a
 // read of the signed keyring, a paired session's read of its content key wraps (each sealed to that
-// session and signed here, direct-content-keys.ts), and the envelope route. No keyring upload (the keyring is made
-// here), no Dev Runtime ops, no files, no shell. Every body is capped before it is read, each
-// address is rate limited, and no body is ever logged.
+// session and signed here, direct-content-keys.ts), the envelope route, a paired session's offer
+// to be controlled back (direct-reverse-offer.ts), and the Dev route (direct-dev.ts, adea#315):
+// sealed requests for this machine's Dev Runtime, each checked against this machine's grant for its
+// sender. Before an envelope is forwarded, this machine's own grants (control-gate.ts) may refuse
+// its sender: a `view` grant or a revoked one never reaches the host. No keyring upload (the
+// keyring is made here), no files, no shell. Every body is capped before it is read, each address is
+// rate limited per route kind, and no body is ever logged.
 //
 // The transport is plain HTTP on purpose. What it carries is already sealed and signed end to
 // end, the same as through Adea's relay, and pairing runs CPace, which is safe over an open channel:
@@ -35,7 +39,11 @@ import {
   PI_DEVICE_RELAY_MAX_ENVELOPE,
   PI_DEVICE_RELAY_TIMEOUT_MS,
 } from '../../../../../packages/types/src/pi-device-relay'
+import type { ControlGate } from './control-gate'
+import { PEER_DEV_MAX_ENVELOPE, PEER_DEV_PATH } from '../../../../../packages/types/src/peer-dev'
+import type { DirectDevHandler } from './direct-dev'
 import { peerNetwork, type DirectPairing } from './direct-pairing'
+import { DIRECT_REVERSE_OFFER_PATH } from './direct-reverse-offer'
 
 /** Which addresses `--listen` binds: the Tailscale one by default. */
 export type DirectListenScope = 'tailscale' | 'lan' | 'all'
@@ -47,8 +55,20 @@ const PAIR_REQUESTS_PER_MINUTE = 20
 const RELAY_REQUESTS_PER_MINUTE = 600
 /** Envelopes forwarded at once, as relay-client.ts allows. */
 const MAX_IN_FLIGHT = 32
+/**
+ * Dev requests one address may send a minute: a terminal read waits up to 1.5 s for output, so an
+ * attached terminal costs about one a second while idle and a few while busy.
+ */
+const DEV_REQUESTS_PER_MINUTE = 900
+/** Dev requests answered at once, all addresses together. */
+const MAX_DEV_IN_FLIGHT = 16
 /** Requests one address may have open at once, reading or forwarding. */
 const MAX_OPEN_PER_ADDRESS = 4
+/**
+ * Dev requests one address may have open at once, counted apart from the others: each attached
+ * terminal keeps one read waiting, and pairing or relay requests must never queue behind them.
+ */
+const MAX_DEV_OPEN_PER_ADDRESS = 8
 /**
  * Envelope bytes all requests together may be reading at once, and one address's share of it:
  * a little over one largest envelope, so filling the whole budget takes 16 addresses.
@@ -228,6 +248,18 @@ export type DirectListenerOptions = Readonly<{
   contentKeyWraps?: (recipientKeyId: string) => Promise<readonly unknown[] | undefined>
   /** Serializes keyring changes with forwards: a forward waits for any change already queued. */
   barrier: () => Promise<unknown>
+  /** This machine's grants: a refusal answers the sender and nothing reaches the host. */
+  gate?: ControlGate
+  /**
+   * A paired session's offer to let this machine control it back. Absent: the route answers 404.
+   * It answers at once; the person decides later.
+   */
+  reverseOffer?: (body: unknown) => Promise<{ status: number; body: unknown }>
+  /**
+   * Dev requests from paired sessions (direct-dev.ts). Absent: the route answers 404. It opens the
+   * envelope, checks the grant and answers sealed.
+   */
+  dev?: DirectDevHandler
   /** The host refused the direct keyring at this revision: it holds a newer one. */
   onKeyringRefused?: (revision: number) => void
   fetchImpl?: typeof fetch
@@ -361,6 +393,7 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
   const fetchImpl = options.fetchImpl ?? fetch
   const allow = createLimiter(now)
   let inFlight = 0
+  let devInFlight = 0
   const reading: ReadingBudget = { total: 0, byAddress: new Map() }
   const open = new Map<string, number>()
   let handed: { hostOrigin: string; revision: number; at: number } | undefined
@@ -410,6 +443,15 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     try {
       // A forward that follows a revocation reaches the host only after the revoking keyring.
       await options.barrier()
+      if (options.gate) {
+        let refusal
+        try {
+          refusal = await options.gate(text)
+        } catch {
+          return refused(503, 'CONTROL_GRANTS_UNAVAILABLE')
+        }
+        if (refusal) return refused(refusal.status, refusal.code)
+      }
       if (!(await ensureKeyring(host))) return refused(503, 'RELAY_DEVICE_OFFLINE')
       const answer = await fetchImpl(
         new URL(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, host.hostOrigin),
@@ -444,6 +486,29 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     }
   }
 
+  const devRequest = async (request: Request, address: string): Promise<Response> => {
+    if (devInFlight >= MAX_DEV_IN_FLIGHT)
+      return refused(503, 'RELAY_DEVICE_BUSY', { 'retry-after': '1' })
+    const read = await boundedText(request, PEER_DEV_MAX_ENVELOPE, {
+      reading,
+      address: peerNetwork(address),
+    })
+    if ('refused' in read) return bodyRefused(read.refused, 'PEER_DEV_TOO_LARGE')
+    if (devInFlight >= MAX_DEV_IN_FLIGHT)
+      return refused(503, 'RELAY_DEVICE_BUSY', { 'retry-after': '1' })
+    devInFlight += 1
+    try {
+      // A request that follows a revocation is checked against the revoking keyring and grants.
+      await options.barrier()
+      const answer = await options.dev!(read.text)
+      return json(answer.status, answer.body)
+    } catch {
+      return refused(502, 'RELAY_UNAVAILABLE')
+    } finally {
+      devInFlight -= 1
+    }
+  }
+
   const pairStep = async (
     request: Request,
     step: (
@@ -472,19 +537,23 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
       pathname === DIRECT_PAIR_CONFIRM_PATH
     const contentKeys =
       options.contentKeyWraps !== undefined && pathname.startsWith(DIRECT_CONTENT_KEYS_PATH)
+    const offer = options.reverseOffer !== undefined && pathname === DIRECT_REVERSE_OFFER_PATH
+    const dev = options.dev !== undefined && pathname === PEER_DEV_PATH
     const relay =
       pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH ||
       pathname === DIRECT_KEYRING_PATH ||
       contentKeys
-    if (!pairing && !relay) return refused(404, 'NOT_FOUND')
+    if (!pairing && !relay && !offer && !dev) return refused(404, 'NOT_FOUND')
     // Adea's own clients never send an Origin; a web page always does (DNS rebinding included).
     if (request.headers.has('origin')) return refused(403, 'ORIGIN_REFUSED')
-    if (
-      !allow(
-        `${pairing ? 'pair' : 'relay'} ${address}`,
-        pairing ? PAIR_REQUESTS_PER_MINUTE : RELAY_REQUESTS_PER_MINUTE
-      )
-    )
+    const kind = pairing || offer ? 'pair' : dev ? 'dev' : 'relay'
+    const limit =
+      kind === 'pair'
+        ? PAIR_REQUESTS_PER_MINUTE
+        : kind === 'dev'
+          ? DEV_REQUESTS_PER_MINUTE
+          : RELAY_REQUESTS_PER_MINUTE
+    if (!allow(`${kind} ${address}`, limit))
       return refused(429, 'RATE_LIMITED', { 'retry-after': '60' })
     if (pathname === DIRECT_KEYRING_PATH) {
       if (request.method !== 'GET') return refused(405, 'METHOD_NOT_ALLOWED')
@@ -512,6 +581,21 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     }
     if (request.method !== 'POST') return refused(405, 'METHOD_NOT_ALLOWED')
     if (pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH) return forward(request, address)
+    if (dev) return devRequest(request, address)
+    if (offer) {
+      const read = await boundedText(request, DIRECT_PAIR_MAX_BODY)
+      if ('refused' in read) return bodyRefused(read.refused, 'DIRECT_PAIR_TOO_LARGE')
+      let body: unknown
+      try {
+        body = JSON.parse(read.text)
+      } catch {
+        return refused(400, 'DIRECT_REVERSE_OFFER_INVALID')
+      }
+      // An offer that follows a revocation is checked against the revoking keyring.
+      await options.barrier()
+      const answer = await options.reverseOffer!(body)
+      return json(answer.status, answer.body)
+    }
     if (pathname === DIRECT_PAIR_HELLO_PATH)
       return pairStep(request, (body) => options.pairing.hello(body, address))
     if (pathname === DIRECT_PAIR_SHARE_PATH)
@@ -519,17 +603,21 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     return pairStep(request, (body) => options.pairing.confirm(body, address))
   }
 
+  const devOpen = new Map<string, number>()
   return async (request: Request, address: string): Promise<Response> => {
-    const held = open.get(address) ?? 0
-    if (held >= MAX_OPEN_PER_ADDRESS) return refused(429, 'RATE_LIMITED', { 'retry-after': '5' })
-    if (held === 0 && open.size >= MAX_TRACKED_ADDRESSES) return refused(503, 'RELAY_DEVICE_BUSY')
-    open.set(address, held + 1)
+    const dev = options.dev !== undefined && new URL(request.url).pathname === PEER_DEV_PATH
+    const counts = dev ? devOpen : open
+    const held = counts.get(address) ?? 0
+    if (held >= (dev ? MAX_DEV_OPEN_PER_ADDRESS : MAX_OPEN_PER_ADDRESS))
+      return refused(429, 'RATE_LIMITED', { 'retry-after': '5' })
+    if (held === 0 && counts.size >= MAX_TRACKED_ADDRESSES) return refused(503, 'RELAY_DEVICE_BUSY')
+    counts.set(address, held + 1)
     try {
       return await route(request, address)
     } finally {
-      const left = (open.get(address) ?? 1) - 1
-      if (left === 0) open.delete(address)
-      else open.set(address, left)
+      const left = (counts.get(address) ?? 1) - 1
+      if (left === 0) counts.delete(address)
+      else counts.set(address, left)
     }
   }
 }

@@ -32,7 +32,7 @@ import {
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import {
   answerRelaySessionApprovals,
-  publishPrimaryRelayKeyring,
+  publishManagedRelayKeyring,
   revokeRelaySessionKey,
 } from '../shell/src/pi-device/relay-keyring'
 import { piRelayEncryptionKeySigningInput } from '../../../packages/types/src/pi-device-relay'
@@ -128,7 +128,7 @@ async function publishedLifecycle(): Promise<AuthorizedSenderKeyring[]> {
     const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
     const { signing, approval } = await browserApproval()
     const adea = cloud([approval])
-    await publishPrimaryRelayKeyring(
+    await publishManagedRelayKeyring(
       keyringInput(statePath, adea.fetchImpl, '2026-10-30T22:00:00.000Z')
     )
     await answerRelaySessionApprovals({
@@ -238,7 +238,7 @@ describe('the published keyring', () => {
       const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
       const adea = cloud()
       await expect(
-        publishPrimaryRelayKeyring(keyringInput(statePath, adea.fetchImpl, LOCAL_KEYRING_ISSUED_AT))
+        publishManagedRelayKeyring(keyringInput(statePath, adea.fetchImpl, LOCAL_KEYRING_ISSUED_AT))
       ).rejects.toThrow('PI_RELAY_KEYRING_RESERVED')
       expect(adea.published).toEqual([])
       expect(() =>
@@ -295,7 +295,7 @@ describe('the published keyring', () => {
       writeFileSync(statePath, `${JSON.stringify(old)}\n`)
       const adea = cloud()
       const input = keyringInput(statePath, adea.fetchImpl, '2026-10-31T00:00:00.000Z')
-      expect(await publishPrimaryRelayKeyring(input)).toBe('published')
+      expect(await publishManagedRelayKeyring(input)).toBe('published')
       const carried = await verifyAuthorizedSenderKeyring({
         keyring: adea.published[0],
         pinned: await pinned(),
@@ -307,7 +307,7 @@ describe('the published keyring', () => {
       // The same bytes on every call, so two callers never sign different keyrings at revision 3.
       expect(carried.issuedAt).toBe(old.issuedAt)
       expect(JSON.parse(readFileSync(statePath, 'utf8'))).toEqual(carried)
-      expect(await publishPrimaryRelayKeyring(input)).toBe('published')
+      expect(await publishManagedRelayKeyring(input)).toBe('published')
       expect(adea.published[1]).toEqual(carried)
     } finally {
       rmSync(directory, { recursive: true, force: true })

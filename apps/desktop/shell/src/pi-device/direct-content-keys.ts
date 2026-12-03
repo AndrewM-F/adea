@@ -2,7 +2,7 @@
 // (`adea serve --listen`). A paired app seals prompts and answers under the content key, as a
 // browser does for a signed-in machine; with no Adea to publish wraps through, the listener hands
 // each session its own wraps when it asks (direct-listener.ts). A wrap is ciphertext sealed to that
-// session's encryption key and signed by this machine's primary key, so anyone may fetch one and
+// session's encryption key and signed by this machine's own device key, so anyone may fetch one and
 // only the session it names can open it.
 //
 // Versions follow relay-content-keys.ts: a revocation, and every 30 days, starts a new version the
@@ -21,7 +21,7 @@ import type { PiDeviceIdentity } from './identity'
 import {
   advanceContentKeyState,
   keptContentKeyVersions,
-  primaryContentKey,
+  derivedContentKey,
   saveContentKeyState,
 } from './relay-content-keys'
 
@@ -52,7 +52,7 @@ export async function directContentKeyWraps(
   const advanced = advanceContentKeyState(input.statePath, input.keyring, now)
   if (advanced === 'refused') return undefined
   if (advanced.rotate) saveContentKeyState(input.statePath, advanced.state)
-  const primary = await relaySigningKeyPairFromSeed(
+  const signer = await relaySigningKeyPairFromSeed(
     'device',
     input.identity.relaySecrets.signingSeed
   )
@@ -60,10 +60,10 @@ export async function directContentKeyWraps(
   for (const ckv of keptContentKeyVersions(advanced.state.ckv))
     wraps.push(
       await wrapContentKey({
-        contentKey: primaryContentKey(input.identity, input.keyring.workspaceId, ckv),
+        contentKey: derivedContentKey(input.identity, input.keyring.workspaceId, ckv),
         keyring: input.keyring,
         recipientKeyId: recipient.senderKeyId,
-        primary,
+        signer,
         now,
       })
     )

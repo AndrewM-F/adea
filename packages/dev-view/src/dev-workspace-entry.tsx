@@ -114,6 +114,7 @@ import {
   devBindingsFromProjection,
   type DevNavBinding,
   type DevNavLocationTarget,
+  type DevNavPeerTarget,
 } from './sidebar/dev-nav-model'
 import {
   createDevPendingStarts,
@@ -402,6 +403,9 @@ const LocationFilesPane = lazy(() =>
 )
 const LocationChangesPane = lazy(() =>
   import('./locations/folder-panel').then((module) => ({ default: module.LocationChangesPane }))
+)
+const PeerSessionPane = lazy(() =>
+  import('./peers/peer-session-pane').then((module) => ({ default: module.PeerSessionPane }))
 )
 const LocationTerminalPane = lazy(() =>
   import('./locations/location-terminal-pane').then((module) => ({
@@ -1790,6 +1794,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const [selectedLocation, setSelectedLocation] = createCurrentSignal<
     DevNavLocationTarget | undefined
   >()
+  // A session on a machine this computer controls directly (adea#315); any other selection leaves it.
+  const [selectedPeer, setSelectedPeer] = createCurrentSignal<DevNavPeerTarget | undefined>()
   const selectSession = (
     projectId: string,
     sessionId: string | null,
@@ -1799,6 +1805,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }>
   ) => {
     setSelectedLocation(undefined)
+    setSelectedPeer(undefined)
     // A session just created is drawn and selected before the projection lists it, so its pane and
     // its first terminal open now instead of after the next projection read.
     if (sessionId && options?.session)
@@ -2498,6 +2505,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           pendingStarts={fixtureMode() ? undefined : pendingStarts}
           selectedLocationId={selectedLocation()?.leafId}
           onSelectLocation={setSelectedLocation}
+          selectedPeerLeafId={selectedPeer()?.leafId}
+          onSelectPeer={setSelectedPeer}
           onBindingsChanged={() => loadProjection()}
           onSelectedLeafChange={setSelectedBreadcrumb}
           announce={setAnnouncement}
@@ -2536,136 +2545,157 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               })()}
             />
             <Show
-              when={selectedLocation()}
+              when={selectedPeer()}
               fallback={
-                <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
-                  <>
-                    <Show when={chatTarget()} keyed>
-                      {(target) => (
-                        <div class="dev-center-chat" data-dev-center-chat="">
-                          {props.renderSessionChat?.(target)}
-                        </div>
-                      )}
-                    </Show>
-                    {/* Covered, not unmounted or resized: the terminals keep their size, stream and
+                <Show
+                  when={selectedLocation()}
+                  fallback={
+                    <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
+                      <>
+                        <Show when={chatTarget()} keyed>
+                          {(target) => (
+                            <div class="dev-center-chat" data-dev-center-chat="">
+                              {props.renderSessionChat?.(target)}
+                            </div>
+                          )}
+                        </Show>
+                        {/* Covered, not unmounted or resized: the terminals keep their size, stream and
                     scrollback while chat is in front, so the PTY never sees a resize. */}
-                    <div
-                      ref={(element) => {
-                        centerPanes = element
-                      }}
-                      class="dev-center-panes"
-                      data-covered={chatShown() ? '' : undefined}
-                      inert={chatShown() || undefined}
-                      aria-hidden={chatShown() ? 'true' : undefined}
-                    >
-                      <Loading
-                        fallback={
-                          <LoadingIndicator class="h-full" label="Loading workspace panes" />
-                        }
-                      >
-                        <DevLayoutView
-                          state={gridLayout()}
-                          floating={floatingLeaf()}
-                          paneActions={paneActionHandlers}
-                          unavailable={runtimeState().status === 'unavailable'}
-                          renderTerminalLeaf={(leaf) => {
-                            if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
-                              return (
-                                <Loading
-                                  fallback={<LoadingIndicator label="Loading test terminal" />}
-                                >
-                                  <FixtureTerminalPane
-                                    connect={createFixtureTerminalConnect()}
-                                    fromSequence="0"
-                                    subscribeToObservations={fixtureTerminalObservations}
-                                    write={() => true}
-                                    worktreeLabel="Example project"
-                                  />
-                                </Loading>
-                              )
+                        <div
+                          ref={(element) => {
+                            centerPanes = element
+                          }}
+                          class="dev-center-panes"
+                          data-covered={chatShown() ? '' : undefined}
+                          inert={chatShown() || undefined}
+                          aria-hidden={chatShown() ? 'true' : undefined}
+                        >
+                          <Loading
+                            fallback={
+                              <LoadingIndicator class="h-full" label="Loading workspace panes" />
+                            }
+                          >
+                            <DevLayoutView
+                              state={gridLayout()}
+                              floating={floatingLeaf()}
+                              paneActions={paneActionHandlers}
+                              unavailable={runtimeState().status === 'unavailable'}
+                              renderTerminalLeaf={(leaf) => {
+                                if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                                  return (
+                                    <Loading
+                                      fallback={<LoadingIndicator label="Loading test terminal" />}
+                                    >
+                                      <FixtureTerminalPane
+                                        connect={createFixtureTerminalConnect()}
+                                        fromSequence="0"
+                                        subscribeToObservations={fixtureTerminalObservations}
+                                        write={() => true}
+                                        worktreeLabel="Example project"
+                                      />
+                                    </Loading>
+                                  )
 
-                            return renderRuntimeTerminalLeaf(leaf)
-                          }}
-                          renderEditorLeaf={(leaf) => {
-                            // Only "is anything open here" re-runs this; the deck follows its tabs
-                            // itself, so a tab change never re-mounts the open editors.
-                            if (!editorPaneOpen(leaf.id)) return undefined
-                            const scope = props.runtime.preferenceScope?.()
-                            if (!scope) return undefined
-                            const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
-                              setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
-                            return (
-                              <Loading fallback={<LoadingIndicator label="Loading editor" />}>
-                                <EditorDeck
-                                  runtime={props.runtime}
-                                  state={editorPaneTabs(editorPanes(), leaf.id)}
-                                  onActivate={(key) =>
-                                    update((tabs) => activateEditorTab(tabs, key))
-                                  }
-                                  onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
-                                  onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
-                                  onDirtyChange={(key, dirty) =>
-                                    update((tabs) => setEditorTabDirty(tabs, key, dirty))
-                                  }
-                                />
-                              </Loading>
-                            )
-                          }}
-                          onClose={closeLeaf}
-                          onRenamePane={setRenamingPaneId}
-                          paneDetail={(leaf) =>
-                            leaf.pane === 'terminal'
-                              ? terminalShellName(
-                                  leaf.resourceId ??
-                                    (firstUnboundTerminalLeafId() === leaf.id
-                                      ? selectedSessionRecord()?.terminalId
-                                      : undefined)
+                                return renderRuntimeTerminalLeaf(leaf)
+                              }}
+                              renderEditorLeaf={(leaf) => {
+                                // Only "is anything open here" re-runs this; the deck follows its tabs
+                                // itself, so a tab change never re-mounts the open editors.
+                                if (!editorPaneOpen(leaf.id)) return undefined
+                                const scope = props.runtime.preferenceScope?.()
+                                if (!scope) return undefined
+                                const update = (
+                                  change: (tabs: EditorTabsState) => EditorTabsState
+                                ) =>
+                                  setEditorPanes((state) =>
+                                    updateEditorPane(state, leaf.id, change)
+                                  )
+                                return (
+                                  <Loading fallback={<LoadingIndicator label="Loading editor" />}>
+                                    <EditorDeck
+                                      runtime={props.runtime}
+                                      state={editorPaneTabs(editorPanes(), leaf.id)}
+                                      onActivate={(key) =>
+                                        update((tabs) => activateEditorTab(tabs, key))
+                                      }
+                                      onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
+                                      onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
+                                      onDirtyChange={(key, dirty) =>
+                                        update((tabs) => setEditorTabDirty(tabs, key, dirty))
+                                      }
+                                    />
+                                  </Loading>
                                 )
-                              : undefined
-                          }
-                          onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
-                          onResize={(splitId, ratio) =>
-                            updateLayout((state) =>
-                              resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
-                            )
-                          }
-                          onMoveTo={(leafId, targetLeafId, placement, direction) => {
-                            const suffix = ++nextPaneId
-                            updateLayout((state) =>
-                              movePane(
-                                state,
-                                leafId,
-                                targetLeafId,
-                                placement,
-                                direction,
-                                `dev-move-${suffix}`
-                              )
-                            )
-                            focusPaneElement(leafId)
-                            setAnnouncement('Pane moved')
-                          }}
-                        />
-                      </Loading>
-                    </div>
-                  </>
+                              }}
+                              onClose={closeLeaf}
+                              onRenamePane={setRenamingPaneId}
+                              paneDetail={(leaf) =>
+                                leaf.pane === 'terminal'
+                                  ? terminalShellName(
+                                      leaf.resourceId ??
+                                        (firstUnboundTerminalLeafId() === leaf.id
+                                          ? selectedSessionRecord()?.terminalId
+                                          : undefined)
+                                    )
+                                  : undefined
+                              }
+                              onFocus={(leafId) =>
+                                updateLayout((state) => focusPane(state, leafId))
+                              }
+                              onResize={(splitId, ratio) =>
+                                updateLayout((state) =>
+                                  resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
+                                )
+                              }
+                              onMoveTo={(leafId, targetLeafId, placement, direction) => {
+                                const suffix = ++nextPaneId
+                                updateLayout((state) =>
+                                  movePane(
+                                    state,
+                                    leafId,
+                                    targetLeafId,
+                                    placement,
+                                    direction,
+                                    `dev-move-${suffix}`
+                                  )
+                                )
+                                focusPaneElement(leafId)
+                                setAnnouncement('Pane moved')
+                              }}
+                            />
+                          </Loading>
+                        </div>
+                      </>
+                    </Show>
+                  }
+                >
+                  {(location) => (
+                    <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
+                      <Show when={activeScope()}>
+                        {(scope) => (
+                          <LocationTerminalPane
+                            runtime={props.runtime}
+                            scope={scope()}
+                            location={location()}
+                            capabilityStatus={capabilitySnapshotStatus()}
+                            canAttach={capabilities().get('dev.terminal.attach')?.granted}
+                            canInput={capabilities().get('dev.terminal.input')?.granted}
+                            canManage={capabilities().get('dev.machine.manage')?.granted}
+                          />
+                        )}
+                      </Show>
+                    </Loading>
+                  )}
                 </Show>
               }
             >
-              {(location) => (
+              {(peer) => (
                 <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
-                  <Show when={activeScope()}>
-                    {(scope) => (
-                      <LocationTerminalPane
-                        runtime={props.runtime}
-                        scope={scope()}
-                        location={location()}
-                        capabilityStatus={capabilitySnapshotStatus()}
-                        canAttach={capabilities().get('dev.terminal.attach')?.granted}
-                        canInput={capabilities().get('dev.terminal.input')?.granted}
-                        canManage={capabilities().get('dev.machine.manage')?.granted}
-                      />
-                    )}
-                  </Show>
+                  <PeerSessionPane
+                    runtime={props.runtime}
+                    target={peer()}
+                    capabilityStatus={capabilitySnapshotStatus()}
+                  />
                 </Loading>
               )}
             </Show>

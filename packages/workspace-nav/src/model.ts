@@ -27,6 +27,23 @@ export const leafStatusLabel: Readonly<Record<LeafStatus, string>> = {
 
 export type LeafKind = 'checkout' | 'worktree' | 'task'
 
+/** What kind of computer a host is; it picks the host mark's icon. */
+export type NavHostKind = 'this-computer' | 'laptop' | 'desktop' | 'server' | 'cloud'
+
+/**
+ * The machine a leaf's folder is on, as its host mark shows it: an icon for the kind, an off
+ * variant when it cannot be reached, and the words its tooltip and screen readers give.
+ */
+export type NavHost = Readonly<{
+  kind: NavHostKind
+  /** The person's name for the machine, or "This computer". */
+  title: string
+  /** The tooltip and accessible text, e.g. "On devbox · Linux · reachable". */
+  label: string
+  /** Not reachable now: the mark is drawn in its off variant. */
+  off: boolean
+}>
+
 export type NavLeaf = Readonly<{
   /** Stable identity: the worktree id for checkout/worktree leaves, else the task id. */
   id: string
@@ -65,6 +82,8 @@ export type NavLeaf = Readonly<{
    * name. Such a leaf is a location, so it offers none of a worktree's actions.
    */
   machine?: string
+  /** The machine the leaf's folder is on; the row shows its host mark. Absent shows none. */
+  host?: NavHost
 }>
 
 export type ProjectSource = 'none' | 'local_repo' | 'remote_only'

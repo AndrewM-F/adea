@@ -28,7 +28,7 @@ function newRequestId(): string {
  * so Agent view's static graph stays clear of the relay lead client.
  */
 function replyErrorMessage(role: string, error: unknown): string {
-  if (error instanceof MachineNotConnectedError) return 'Connect your main machine to reply.'
+  if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to reply.'
   const code = (error as { code?: unknown } | undefined)?.code
   if (code === 'PI_CHILD_NOT_RUNNING')
     return `${role} has finished, so it can't take a reply. Ask Octy in the conversation instead.`

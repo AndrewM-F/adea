@@ -1110,7 +1110,7 @@
     "dev.machine.add": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user?: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
+      "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user?: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean; nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud'; direction?: 'this-controls-it'|'it-controls-this'|'both' }",
       "reply": "Machine"
     },
     "dev.machine.askpassAnswer": {
@@ -1124,6 +1124,12 @@
       "resource": null,
       "body": "{}",
       "reply": "Page<AskpassPrompt>"
+    },
+    "dev.machine.describe": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ name?: string(1..32); directId?: string(1..64); nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud' }",
+      "reply": "MachineDescription"
     },
     "dev.machine.directCheck": {
       "capabilities": ["dev.machine.read"],
@@ -1140,7 +1146,7 @@
     "dev.machine.directPair": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ invite: string(1..1024); name: string(1..32) }",
+      "body": "{ invite: string(1..1024); name: string(1..32); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud'; direction?: 'this-controls-it'|'it-controls-this'|'both' }",
       "reply": "DirectMachine"
     },
     "dev.machine.directRemove": {
@@ -1154,6 +1160,24 @@
       "resource": null,
       "body": "{ id?: string(1..64) }",
       "reply": "Page<DirectMachine>"
+    },
+    "dev.machine.grantList": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<MachineControlGrant>"
+    },
+    "dev.machine.grantRevoke": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ id: string(1..64) }",
+      "reply": "MachineControlGrant"
+    },
+    "dev.machine.linkList": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<MachineControlLink>"
     },
     "dev.machine.fileList": {
       "capabilities": ["dev.machine.read"],
@@ -1275,6 +1299,36 @@
       "body": "{ runtimeSessionId: string; expectedGeneration: integer; text: string(1..2000) }",
       "reply": "MemoryProposalReceipt"
     },
+    "dev.peer.exec": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ machineId: string(1..64); peerOperation: string(1..64); body: PeerOperationBody; binding?: PeerResourceBinding }",
+      "reply": "PeerReply"
+    },
+    "dev.peer.list": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ refresh?: boolean }",
+      "reply": "Page<PeerMachine>"
+    },
+    "dev.peer.projects": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ machineId: string(1..64); cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<Project>"
+    },
+    "dev.peer.sessions": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ machineId: string(1..64); projectId?: string; cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<RuntimeSession>"
+    },
+    "dev.peer.worktrees": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ machineId: string(1..64); projectId?: string; cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<Worktree>"
+    },
     "dev.project.archive": {
       "capabilities": ["dev.project.manage"],
       "resource": "project:required",
@@ -1328,6 +1382,24 @@
       "resource": null,
       "body": "{ projectId: string; rootBookmarkId: string; preferredRuntimeNodeId?: string }",
       "reply": "Project"
+    },
+    "dev.project.folderAdd": {
+      "capabilities": ["dev.project.manage"],
+      "resource": null,
+      "body": "{ projectId: string; rootBookmarkId?: string; machineRootId?: string(1..64); label?: string(1..128) }",
+      "reply": "ProjectFolder"
+    },
+    "dev.project.folderList": {
+      "capabilities": ["dev.project.read"],
+      "resource": null,
+      "body": "{ projectId?: string }",
+      "reply": "Page<ProjectFolder>"
+    },
+    "dev.project.folderRemove": {
+      "capabilities": ["dev.project.manage"],
+      "resource": null,
+      "body": "{ projectId: string; folderId: string(1..64) }",
+      "reply": "ProjectFolder"
     },
     "dev.project.list": {
       "capabilities": ["dev.project.read"],

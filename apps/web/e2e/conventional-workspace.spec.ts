@@ -1680,7 +1680,7 @@ test('Synced opens from the sidebar, says an unapproved browser has nothing to r
   await expect(main.getByRole('heading', { name: 'Synced', exact: true })).toBeVisible()
   // This browser never trusted a main machine: no key, no request, and a plain way forward.
   await expect(main.getByText('Browser not approved yet')).toBeVisible()
-  await expect(main.getByText('Approve this browser on your main machine')).toBeVisible()
+  await expect(main.getByText('Approve this browser on another of your devices')).toBeVisible()
   await expect(main.getByRole('button', { name: 'Refresh' })).toHaveCount(0)
 
   await page.reload()

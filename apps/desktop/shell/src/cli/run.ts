@@ -2,12 +2,13 @@
 // (adea-ai/adea#258). It is a setup check, not a chat client, and it never records the turn in
 // the workspace.
 //
-// The command signs as this machine's own device key, which the keyring the workspace's main machine
-// signed lists, and sends the turn straight to the host on loopback. When the host opens the
-// workspace content keys from this machine's wraps (`features.contentKeyWraps`, adea-ai/adea#266),
-// and this machine is not the primary, the prompt is sealed under the workspace content key, as a
-// browser's would be. Otherwise it is a local check: sealed with this machine's own content-key root,
-// which proves the host takes, runs and answers a turn, but not that it can open workspace content.
+// The command signs as this machine's own device key, which the workspace's keyring lists (verified
+// from the genesis device this machine pinned), and sends the turn straight to the host on
+// loopback. When the host opens the workspace content keys from this machine's wraps
+// (`features.contentKeyWraps`, adea-ai/adea#266), the prompt is sealed under the workspace content
+// key, as a browser's would be. On a machine's own device-local workspace, or a host without that
+// feature, it is a local check: sealed with this machine's own content-key root, which proves the
+// host takes, runs and answers a turn, but not that it can open workspace content.
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,11 +29,13 @@ import {
   deriveContentKey,
   openContent,
   sealContent,
+  contentKeyWrapSigners,
   unwrapContentKey,
   type ContentKey,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   relayEncryptionKeyPairFromPrivateKey,
+  keyringGenesis,
   relaySigningKeyId,
   relaySigningKeyPairFromSeed,
   verifyAuthorizedSenderKeyring,
@@ -101,20 +104,21 @@ export type RunContent = Readonly<{
 }>
 
 /**
- * The workspace content key when the host opens it from this machine's wraps and this machine is
- * not the primary (whose own root already is the workspace's); this machine's own root otherwise.
+ * The workspace content key when the host opens it from this machine's wraps, as every host of an
+ * account workspace does; this machine's own root on its device-local workspace (`local`), whose
+ * host derives its keys from that root.
  */
 export function runContentMode(
-  input: Readonly<{ features: unknown; primary: boolean }>
+  input: Readonly<{ features: unknown; local: boolean }>
 ): RunContentMode {
   const features = input.features as { contentKeyWraps?: unknown } | null | undefined
-  return !input.primary && features?.contentKeyWraps === true ? 'workspace' : 'local'
+  return !input.local && features?.contentKeyWraps === true ? 'workspace' : 'local'
 }
 
 /**
- * The keyring the host holds, verified against the main machine this one pinned when it paired, and
- * this machine's own entry in it. A keyring this machine signed itself (it is the main machine, or
- * serves its device-local workspace) is verified against its own key.
+ * The keyring the host holds, verified against the genesis device this machine pinned when it
+ * paired, and this machine's own entry in it. With no pin, a keyring this machine signed itself (it
+ * serves its device-local workspace) is verified against its own key (`local`).
  */
 export async function readRunKeyring(
   input: Readonly<{
@@ -128,6 +132,8 @@ export async function readRunKeyring(
   Readonly<{
     keyring: AuthorizedSenderKeyring
     primary: Readonly<{ primaryDeviceId: string; keyId: string; publicKey: string }>
+    /** The keyring is this machine's own, for its device-local workspace. */
+    local: boolean
     entry: AuthorizedSenderKeyring['entries'][number]
   }>
 > {
@@ -155,7 +161,7 @@ export async function readRunKeyring(
   if (claimed.workspaceId !== workspaceId) throw new RunError('RUN_HOST_KEYRING_INVALID')
   if (!claimed.entries?.some?.((candidate) => candidate.senderKeyId === device.keyId))
     throw new RunError('RUN_DEVICE_NOT_APPROVED')
-  const primary = await pinnedPrimary(input.store, claimed, device)
+  const { local, ...primary } = await pinnedPrimary(input.store, claimed, device)
   let keyring: AuthorizedSenderKeyring
   try {
     keyring = await verifyAuthorizedSenderKeyring({
@@ -169,43 +175,54 @@ export async function readRunKeyring(
   const own = keyring.entries.find((candidate) => candidate.senderKeyId === device.keyId)!
   if (own.kind !== 'device' || own.revokedAt !== undefined || own.scope === 'content')
     throw new RunError('RUN_DEVICE_NOT_APPROVED')
-  return { keyring, primary, entry: own }
+  return { keyring, primary, local, entry: own }
 }
 
 async function pinnedPrimary(
   store: VaultKeyStore,
   keyring: AuthorizedSenderKeyring,
   device: Readonly<{ keyId: string; publicKey: string }>
-) {
-  if (keyring.primarySigningKeyId === device.keyId)
-    return {
-      primaryDeviceId: keyring.primaryDeviceId,
-      keyId: device.keyId,
-      publicKey: device.publicKey,
-    }
-  // The main machine this one pinned when it first paired with the workspace (relay-pin.ts).
-  const pinned = store.get(PI_DEVICE_SEED_SERVICE, `relay-primary:${keyring.workspaceId}`)
-  if (!pinned) throw new RunError('RUN_PRIMARY_NOT_PINNED')
-  // The keyring supplies a candidate public key, never authority: accept it only when the
-  // pairing pin matches both its primary device and that key. Current pins are SHA-256 digests;
-  // file stores may still contain the earlier raw JSON representation. The caller then verifies
-  // the keyring's signature against this pinned identity.
-  const primary = keyring.entries.find(
-    (entry) =>
-      entry.kind === 'device' &&
-      entry.deviceId === keyring.primaryDeviceId &&
-      entry.senderKeyId === keyring.primarySigningKeyId &&
-      typeof entry.signingPublicKey === 'string'
-  )
-  if (!primary || typeof keyring.primaryDeviceId !== 'string')
+): Promise<
+  Readonly<{ primaryDeviceId: string; keyId: string; publicKey: string; local: boolean }>
+> {
+  let genesis: ReturnType<typeof keyringGenesis>
+  try {
+    genesis = keyringGenesis(keyring)
+  } catch {
     throw new RunError('RUN_HOST_KEYRING_INVALID')
-  const raw = Buffer.from(JSON.stringify([keyring.primaryDeviceId, primary.signingPublicKey]))
+  }
+  // The genesis device this one pinned when it first paired with the workspace (relay-pin.ts).
+  const pinned = store.get(PI_DEVICE_SEED_SERVICE, `relay-primary:${keyring.workspaceId}`)
+  if (!pinned) {
+    if (genesis.signingKeyId === device.keyId)
+      return {
+        primaryDeviceId: genesis.deviceId,
+        keyId: device.keyId,
+        publicKey: device.publicKey,
+        local: true,
+      }
+    throw new RunError('RUN_PRIMARY_NOT_PINNED')
+  }
+  // The keyring supplies a candidate public key, never authority: accept it only when the
+  // pairing pin matches both its genesis device and that key. Current pins are SHA-256 digests;
+  // file stores may still contain the earlier raw JSON representation. The caller then verifies
+  // the keyring's signature chain against this pinned identity.
+  const entry = keyring.entries.find(
+    (candidate) =>
+      candidate.kind === 'device' &&
+      candidate.deviceId === genesis.deviceId &&
+      candidate.senderKeyId === genesis.signingKeyId &&
+      typeof candidate.signingPublicKey === 'string'
+  )
+  if (!entry || typeof genesis.deviceId !== 'string') throw new RunError('RUN_HOST_KEYRING_INVALID')
+  const raw = Buffer.from(JSON.stringify([genesis.deviceId, entry.signingPublicKey]))
   const digest = createHash('sha256').update(raw).digest()
   if (!pinned.equals(digest) && !pinned.equals(raw)) throw new RunError('RUN_HOST_KEYRING_INVALID')
   return {
-    primaryDeviceId: keyring.primaryDeviceId,
-    keyId: await relaySigningKeyId('device', primary.signingPublicKey),
-    publicKey: primary.signingPublicKey,
+    primaryDeviceId: genesis.deviceId,
+    keyId: await relaySigningKeyId('device', entry.signingPublicKey),
+    publicKey: entry.signingPublicKey,
+    local: false,
   }
 }
 
@@ -227,7 +244,7 @@ export async function openRunDeviceSession(
   } catch {
     throw new RunError('RUN_DEVICE_IDENTITY_UNAVAILABLE')
   }
-  const { keyring, primary, entry } = await readRunKeyring({
+  const { keyring, primary, local, entry } = await readRunKeyring({
     ...input,
     identity,
     workspaceId: input.hostWorkspaceId,
@@ -283,15 +300,13 @@ export async function openRunDeviceSession(
       return undefined
     }
   )
-  const contentMode = runContentMode({
-    features,
-    primary: keyring.primarySigningKeyId === signing.keyId,
-  })
+  const contentMode = runContentMode({ features, local })
   const content =
     contentMode === 'workspace'
       ? workspaceRunContent({
           wrapsPath: piSyncWrapsPath(input.dataDir, keyring.workspaceId),
           pinned: primary,
+          keyring,
           workspaceId: keyring.workspaceId,
           recipientKeyId: signing.keyId,
           encryptionPrivateKey: identity.relaySecrets.encryptionPrivateKey,
@@ -328,18 +343,24 @@ export function localRunContent(identity: PiDeviceIdentity, workspaceId: string)
 }
 
 /**
- * The workspace content key, from the wraps the pinned primary made for this machine, which the
- * host opens too (pi-device/host-content-keys.ts). It seals with the newest version.
+ * The workspace content key, from the wraps a manager of the verified keyring made for this
+ * machine, which the host opens too (pi-device/host-content-keys.ts). It seals with the newest
+ * version.
  */
 export function workspaceRunContent(
   input: Readonly<{
     wrapsPath: string
     pinned: Readonly<{ primaryDeviceId: string; keyId: string; publicKey: string }>
+    /** The verified keyring whose managers' wraps count; without it, only the pinned key's. */
+    keyring?: AuthorizedSenderKeyring
     workspaceId: string
     recipientKeyId: string
     encryptionPrivateKey: string
   }>
 ): RunContent {
+  const signers = input.keyring
+    ? contentKeyWrapSigners(input.keyring, input.pinned)
+    : [input.pinned]
   const keys = async (): Promise<ContentKey[]> => {
     let wraps: unknown[] = []
     try {
@@ -354,14 +375,14 @@ export function workspaceRunContent(
         opened.push(
           await unwrapContentKey({
             wrap,
-            pinned: input.pinned,
+            signers,
             workspaceId: input.workspaceId,
             recipientKeyId: input.recipientKeyId,
             encryptionPrivateKey: input.encryptionPrivateKey,
           })
         )
       } catch {
-        // Not the pinned primary's wrap for this machine.
+        // Not a manager's wrap for this machine.
       }
     }
     return opened.toSorted((left, right) => right.ckv - left.ckv)

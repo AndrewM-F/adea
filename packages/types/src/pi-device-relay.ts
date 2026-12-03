@@ -3,7 +3,7 @@
  * one of the user's machines.
  *
  * The machine dials out to Adea over one WebSocket, so nothing on the user's network is exposed.
- * Adea forwards sealed envelopes and the primary device's signed sender keyring down that socket,
+ * Adea forwards sealed envelopes and the manager-signed sender keyring down that socket,
  * and the machine returns sealed results. Adea reads only routing fields, keeps no copy of a frame,
  * and neither side logs a frame's body.
  */
@@ -17,7 +17,7 @@ export const PI_DEVICE_RELAY_CONNECT_PATH = '/api/v1/pi-relay/connect'
 /**
  * End-to-end relay (device relay v2). A browser, phone or another of the user's devices seals each
  * command to the target machine's own key and signs it; the machine verifies, opens and answers it
- * with a result only the sender can open. Adea forwards the envelope text and the primary device's
+ * with a result only the sender can open. Adea forwards the envelope text and the managers'
  * signed sender keyring unchanged and reads only the routing fields: it cannot read, forge, replay
  * or redirect a command. The Pi host serves both at these loopback paths.
  */
@@ -37,7 +37,7 @@ export type PiDeviceRelayEnvelopeFrame = Readonly<{
   envelope: string
 }>
 
-/** The primary device's newest signed sender keyring, for the machine's Pi host to verify. */
+/** The newest sender keyring a manager device signed, for the machine's Pi host to verify. */
 export type PiDeviceRelayKeyringFrame = Readonly<{ type: 'keyring'; id: string; keyring: string }>
 
 export type PiDeviceRelayFrame = PiDeviceRelayEnvelopeFrame | PiDeviceRelayKeyringFrame
@@ -117,18 +117,25 @@ function parseFrame(text: unknown): Record<string, unknown> | null {
   }
 }
 
-/** How long a session's approval request waits for the primary device. */
+/**
+ * The first release that reads a version 2 sender keyring (several managers, chained to the
+ * previous revision). A manager switches the keyring from version 1 only once every live machine
+ * Adea lists runs this release or newer, so no machine is cut off from its keyring.
+ */
+export const KEYRING_V2_MINIMUM_SOFTWARE_VERSION = '0.146.0'
+
+/** How long a session's approval request waits for a manager device. */
 export const PI_RELAY_SESSION_APPROVAL_TTL_MS = 10 * 60_000
 
 /** Approval requests the relay holds for one workspace at a time. */
 export const PI_RELAY_SESSION_APPROVAL_LIMIT = 16
 
 /**
- * A signed-in session, or another of the member's machines, asking the workspace's primary device to
- * add its relay signing key to the sender keyring. Adea stamps the principal and the times; the session supplies a label, its signing
- * key, and the X25519 key the primary device wraps the workspace content key to, signed with the
- * signing key so the relay cannot swap it. The relay holds it until the primary device answers or
- * it expires, and nothing in it is secret.
+ * A signed-in session, or another of the member's machines, asking the workspace's manager devices
+ * to add its relay signing key to the sender keyring. Adea stamps the principal and the times; the
+ * session supplies a label, its signing key, and the X25519 key the managers wrap the workspace
+ * content key to, signed with the signing key so the relay cannot swap it. The relay holds it until
+ * a manager answers (the first answer wins) or it expires, and nothing in it is secret.
  */
 export type PiRelaySessionApproval = Readonly<{
   requestId: string
@@ -162,8 +169,8 @@ type PiRelaySessionApprovalRequest = Readonly<{
 const DEVICE_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
 /**
- * What a session signs with its signing key to vouch for its encryption key. The primary device
- * checks it against the signing key whose fingerprint its person compared.
+ * What a session signs with its signing key to vouch for its encryption key. The approving manager
+ * device checks it against the signing key whose fingerprint its person compared.
  */
 export function piRelayEncryptionKeySigningInput(
   signingPublicKey: string,
@@ -264,7 +271,7 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
   }
 }
 
-/** Only a denial signed by the workspace primary names an explicit decision. */
+/** Only a denial signed by a manager device of the keyring names an explicit decision. */
 export function isPiRelayDeviceDenialSignature(value: unknown): value is string {
   return typeof value === 'string' && RAW_SIGNATURE.test(value)
 }
@@ -294,40 +301,78 @@ function decodePiRelayKeyBytes(value: string): Uint8Array<ArrayBuffer> {
   )
 }
 
+/**
+ * Whether a manager device of the workspace's keyring signed this denial. `managerSigningPublicKeys`
+ * are the managers of a keyring the caller verified (one key, for a keyring with a single signer).
+ */
 export async function verifyPiRelayDeviceDenial(
   workspaceId: string,
   approval: PiRelaySessionApproval,
-  primarySigningPublicKey: string
+  managerSigningPublicKeys: string | readonly string[]
 ): Promise<boolean> {
-  if (
-    !approval.deviceId ||
-    !isPiRelayDeviceDenialSignature(approval.denialSignature) ||
-    !RAW_PUBLIC_KEY.test(primarySigningPublicKey)
-  )
-    return false
-  try {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      decodePiRelayKeyBytes(primarySigningPublicKey),
-      'Ed25519',
-      false,
-      ['verify']
-    )
-    return await crypto.subtle.verify(
-      'Ed25519',
-      key,
-      decodePiRelayKeyBytes(approval.denialSignature),
-      piRelayDeviceDenialSigningInput(workspaceId, approval)
-    )
-  } catch {
-    return false
+  const keys =
+    typeof managerSigningPublicKeys === 'string'
+      ? [managerSigningPublicKeys]
+      : managerSigningPublicKeys
+  if (!approval.deviceId || !isPiRelayDeviceDenialSignature(approval.denialSignature)) return false
+  for (const publicKey of keys) {
+    if (!RAW_PUBLIC_KEY.test(publicKey)) continue
+    try {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        decodePiRelayKeyBytes(publicKey),
+        'Ed25519',
+        false,
+        ['verify']
+      )
+      if (
+        await crypto.subtle.verify(
+          'Ed25519',
+          key,
+          decodePiRelayKeyBytes(approval.denialSignature),
+          piRelayDeviceDenialSigningInput(workspaceId, approval)
+        )
+      )
+        return true
+    } catch {
+      // Not this key; try the next manager's.
+    }
   }
+  return false
+}
+
+/** A device that can approve a waiting machine or session, as `GET relay/keyring?approvers=1` names it. */
+export type PiRelayApprover = Readonly<{ deviceId: string; name: string }>
+
+/** Parses `{ approvers: [...] }`; anything malformed is left out. */
+export function parsePiRelayApprovers(value: unknown): PiRelayApprover[] {
+  const list = isRecord(value) && Array.isArray(value.approvers) ? value.approvers : []
+  return list.flatMap((entry: unknown) =>
+    isRecord(entry) &&
+    typeof entry.deviceId === 'string' &&
+    DEVICE_ID.test(entry.deviceId) &&
+    typeof entry.name === 'string' &&
+    entry.name.length > 0 &&
+    entry.name.length <= 128
+      ? [{ deviceId: entry.deviceId, name: entry.name }]
+      : []
+  )
+}
+
+/**
+ * How a waiting machine or session names where to approve it: "Approve on any of: MacBook Pro,
+ * omarchy". Falls back to "on another of your devices" before the names are known.
+ */
+export function piRelayApproversLine(approvers: readonly PiRelayApprover[]): string {
+  if (approvers.length === 0) return 'Approve it on another of your devices.'
+  if (approvers.length === 1) return `Approve it on ${approvers[0]!.name}.`
+  return `Approve it on any of: ${approvers.map((approver) => approver.name).join(', ')}.`
 }
 
 const FINGERPRINT_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
 /**
- * The fingerprint a person compares between the session and the primary device before approving:
+ * The fingerprint a person compares between the session and the approving device before approving:
  * 80 bits of the key's SHA-256, as four groups of four Crockford base32 characters. Adea sees the
  * key, so the fingerprint is long enough that it cannot find another key that shows the same one.
  */
@@ -365,9 +410,9 @@ export type PiRelayContentKeyWrap = Readonly<{
 const SENDER_KEY_ID = /^(?:spk|dpk)_[a-f0-9]{32}$/
 
 /**
- * Parses the wraps the primary device publishes, `{ wraps: [...] }`, reading only the routing
+ * Parses the wraps the manager devices publish, `{ wraps: [...] }`, reading only the routing
  * fields: the workspace, the key version and the recipient. Each wrap is HPKE-sealed to its
- * recipient and signed by the primary device, so the relay stores it as it came.
+ * recipient and signed by a manager device, so the relay stores it as it came.
  */
 export function parsePiRelayContentKeyWraps(
   text: unknown,

@@ -7,11 +7,21 @@
  * guessed empty list, so the sidebar keeps what it last observed.
  */
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import {
+  isFolderHostId,
+  MACHINE_KINDS,
+  sanitizeMachineLabel,
+  type MachineKind,
+} from '@adea-ai/types/machine-host'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import {
   devOperationMetadataFor_dev_harness_runs,
   devOperationMetadataFor_dev_machine_list,
   devOperationMetadataFor_dev_machine_roots,
+  devOperationMetadataFor_dev_peer_list,
+  devOperationMetadataFor_dev_peer_projects,
+  devOperationMetadataFor_dev_peer_sessions,
+  devOperationMetadataFor_dev_project_folderList,
   devOperationMetadataFor_dev_terminal_list,
   devOperationMetadataFor_dev_worktree_diffSummary,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
@@ -26,6 +36,10 @@ import {
   DIFF_SUMMARY_BATCH_LIMIT,
   type DevNavLocation,
   type DevNavMachineConnection,
+  type DevNavPeer,
+  type DevNavPeerProject,
+  type DevNavPeerSession,
+  type DevNavProjectFolder,
   type DevNavRun,
   type DevNavWorktreeRecord,
 } from './dev-nav-model'
@@ -260,10 +274,19 @@ export async function listDevLocations(
     )
       return []
     const name = machine.name
+    const nickname = sanitizeMachineLabel(machine.nickname)
     return [
       {
         machine: name,
         connection: machine.state as DevNavMachineConnection,
+        ...(nickname ? { nickname } : {}),
+        ...(typeof machine.kind === 'string' &&
+        (MACHINE_KINDS as readonly string[]).includes(machine.kind)
+          ? { kind: machine.kind as MachineKind }
+          : {}),
+        ...(typeof machine.hostname === 'string' && machine.hostname.length > 0
+          ? { hostname: machine.hostname }
+          : {}),
         roots: (roots ?? []).flatMap((root) =>
           isRecord(root) &&
           root.machine === name &&
@@ -287,4 +310,177 @@ export async function listDevLocations(
       },
     ]
   })
+}
+
+/**
+ * Every project's folders in the scope (`dev.project.folderList`, adea#316). Undefined when they
+ * cannot be read, so a host without folder support lists none and a failed read keeps the last.
+ */
+export async function listDevProjectFolders(
+  runtime: Execute,
+  scope: Scope
+): Promise<DevNavProjectFolder[] | undefined> {
+  const value = await readValue(runtime, devOperationMetadataFor_dev_project_folderList, scope, {})
+  if (!isRecord(value) || !Array.isArray(value.items)) return undefined
+  return value.items.flatMap((item): DevNavProjectFolder[] => {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      typeof item.projectId !== 'string' ||
+      typeof item.path !== 'string' ||
+      !isFolderHostId(item.hostId)
+    )
+      return []
+    const text = (key: string) =>
+      typeof item[key] === 'string' && (item[key] as string).length > 0
+        ? { [key]: item[key] as string }
+        : {}
+    return [
+      {
+        id: item.id,
+        projectId: item.projectId,
+        hostId: item.hostId,
+        path: item.path,
+        ...text('label'),
+        ...text('repoIdentity'),
+        ...text('repoId'),
+        ...text('rootId'),
+      },
+    ]
+  })
+}
+
+/** The most controlled machines whose projects one refresh reads. */
+const PEER_READ_LIMIT = 8
+const PEER_SESSION_STATES: ReadonlySet<string> = new Set([
+  'preparing',
+  'ready',
+  'active',
+  'disconnected',
+  'completed',
+  'failed',
+  'cancelled',
+])
+const directStates: ReadonlySet<string> = new Set(['paired', 'reachable', 'unreachable', 'revoked'])
+
+function isScope(value: unknown): value is Scope {
+  return (
+    isRecord(value) &&
+    typeof value.accountId === 'string' &&
+    typeof value.workspaceId === 'string' &&
+    typeof value.runtimeNodeId === 'string'
+  )
+}
+
+/** A project's name from its first folder, as the machine knows it; its short id otherwise. */
+function peerProjectName(project: Record<string, unknown>, id: string): string {
+  const repos = Array.isArray(project.repos) ? project.repos : []
+  const root = isRecord(repos[0]) ? repos[0].canonicalRoot : undefined
+  const base =
+    typeof root === 'string'
+      ? root
+          .replace(/[\\/]+$/, '')
+          .split(/[\\/]/)
+          .at(-1)
+      : undefined
+  return base && base.length > 0 ? base.slice(0, 80) : id.split('-')[0] || id
+}
+
+function peerSession(value: unknown): DevNavPeerSession | undefined {
+  if (!isRecord(value) || value.archived === true) return undefined
+  const { id, repoId, worktreeId, lifecycle, generation } = value
+  if (
+    typeof id !== 'string' ||
+    typeof repoId !== 'string' ||
+    typeof worktreeId !== 'string' ||
+    typeof lifecycle !== 'string' ||
+    !PEER_SESSION_STATES.has(lifecycle) ||
+    typeof generation !== 'number'
+  )
+    return undefined
+  return {
+    id,
+    title:
+      typeof value.displayName === 'string' && value.displayName.trim() !== ''
+        ? value.displayName.slice(0, 120)
+        : `Session ${id.slice(0, 8)}`,
+    repoId,
+    worktreeId,
+    ...(typeof value.terminalId === 'string' ? { terminalId: value.terminalId } : {}),
+    state: lifecycle as DevNavPeerSession['state'],
+    generation,
+  }
+}
+
+/**
+ * Machines this computer controls through a direct pairing that let it in now (adea#315), with
+ * their projects and live sessions as each machine reports them. Undefined when the list cannot be
+ * read; a machine whose projects cannot be read is listed with none.
+ */
+export async function listDevPeers(
+  runtime: Execute,
+  scope: Scope
+): Promise<DevNavPeer[] | undefined> {
+  const listed = await readValue(runtime, devOperationMetadataFor_dev_peer_list, scope, {})
+  if (!isRecord(listed) || !Array.isArray(listed.items)) return undefined
+  const live = listed.items
+    .filter(
+      (item): item is Record<string, unknown> =>
+        isRecord(item) &&
+        item.grant === 'live' &&
+        typeof item.machineId === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.state === 'string' &&
+        directStates.has(item.state) &&
+        (item.access === 'full' || item.access === 'view') &&
+        isScope(item.scope)
+    )
+    .slice(0, PEER_READ_LIMIT)
+  return Promise.all(
+    live.map(async (machine): Promise<DevNavPeer> => {
+      const machineId = machine.machineId as string
+      const [projects, sessions] = await Promise.all([
+        readValue(runtime, devOperationMetadataFor_dev_peer_projects, scope, {
+          machineId,
+          limit: PAGE_LIMIT,
+        }),
+        readValue(runtime, devOperationMetadataFor_dev_peer_sessions, scope, {
+          machineId,
+          limit: PAGE_LIMIT,
+        }),
+      ])
+      const sessionItems = isRecord(sessions) && Array.isArray(sessions.items) ? sessions.items : []
+      const projectItems = isRecord(projects) && Array.isArray(projects.items) ? projects.items : []
+      const peerProjects: DevNavPeerProject[] = projectItems.flatMap((project) => {
+        if (!isRecord(project) || typeof project.id !== 'string') return []
+        if (project.lifecycle === 'archived') return []
+        const id = project.id
+        return [
+          {
+            id,
+            name: peerProjectName(project, id),
+            sessions: sessionItems.flatMap((item) => {
+              if (!isRecord(item) || item.projectId !== id) return []
+              const session = peerSession(item)
+              return session ? [session] : []
+            }),
+          },
+        ]
+      })
+      const nickname = sanitizeMachineLabel(machine.nickname)
+      return {
+        machineId,
+        name: machine.name as string,
+        ...(nickname ? { nickname } : {}),
+        ...(typeof machine.kind === 'string' &&
+        (MACHINE_KINDS as readonly string[]).includes(machine.kind)
+          ? { kind: machine.kind as MachineKind }
+          : {}),
+        state: machine.state as DevNavPeer['state'],
+        access: machine.access as DevNavPeer['access'],
+        scope: machine.scope as Scope,
+        projects: peerProjects,
+      }
+    })
+  )
 }

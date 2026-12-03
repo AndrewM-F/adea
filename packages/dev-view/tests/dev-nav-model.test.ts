@@ -488,6 +488,204 @@ describe('Dev NavTree builder: machine locations', () => {
   })
 })
 
+describe('Dev NavTree builder: host marks', () => {
+  const localHost = {
+    kind: 'this-computer' as const,
+    title: 'This computer',
+    label: 'On this computer · macOS',
+    off: false,
+  }
+  const local = (locations: DevNavInput['locations']) =>
+    buildDevNavSource(
+      input({
+        bindings: [
+          binding('p-a', [{ id: 's-1', title: 'Orphan', worktreeId: 'wt-x', state: 'active' }]),
+        ],
+        worktrees: [
+          worktree('wt-main', 'p-a', 'primary', { headRef: 'main' }),
+          worktree('wt-feat', 'p-a', 'managed', { branchRef: 'feat' }),
+        ],
+        localHost,
+        ...(locations ? { locations } : {}),
+      })
+    )
+
+  test('with only this computer no row carries a mark', () => {
+    const [project] = activeProjects(local(undefined))
+    expect(project!.leaves.every((leaf) => leaf.host === undefined)).toBe(true)
+  })
+
+  test('once another machine is listed every local row carries this computer', () => {
+    const projects = activeProjects(local([location('lab', 'connected')]))
+    expect(projects[0]!.leaves.map((leaf) => [leaf.id, leaf.host?.kind]).toSorted()).toEqual([
+      ['wt-feat', 'this-computer'],
+      ['wt-main', 'this-computer'],
+      ['wt-x', 'this-computer'],
+    ])
+  })
+
+  test('a folder on a machine carries that machine, named as the person named it', () => {
+    const source = buildDevNavSource(
+      input({
+        locations: [
+          {
+            ...location('lab', 'connected'),
+            nickname: 'Studio box',
+            kind: 'desktop',
+            hostname: 'lab-01.lan',
+          },
+          location('vps', 'unreachable'),
+        ],
+      })
+    )
+    const [lab, vps] = activeProjects(source)
+    expect(lab!.name).toBe('Studio box')
+    expect(lab!.leaves[0]!.host).toEqual({
+      kind: 'desktop',
+      title: 'Studio box',
+      label: 'On Studio box · lab-01.lan · reachable',
+      off: false,
+    })
+    expect(vps!.leaves[0]!.host).toEqual({
+      kind: 'server',
+      title: 'vps',
+      label: 'On vps · unreachable',
+      off: true,
+    })
+    expect(source.machineHosts.get('machine:vps')?.off).toBe(true)
+    expect(source.locationTargets.get('root-lab')?.machineTitle).toBe('Studio box')
+  })
+})
+
+describe('Dev NavTree builder: project folders on several machines', () => {
+  const localHost = {
+    kind: 'this-computer' as const,
+    title: 'This computer',
+    label: 'On this computer',
+    off: false,
+  }
+  const omarchy = {
+    machine: 'omarchy',
+    connection: 'connected' as const,
+    nickname: 'Omarchy',
+    kind: 'laptop' as const,
+    roots: [
+      {
+        id: 'root-app',
+        label: 'app',
+        path: '/home/me/app',
+        runtimeSessionId: 's-a',
+        status: 'running' as const,
+      },
+      {
+        id: 'root-loose',
+        label: 'scratch',
+        path: '/home/me/scratch',
+        runtimeSessionId: 's-b',
+        status: 'idle' as const,
+      },
+    ],
+  }
+  const folders: DevNavInput['projectFolders'] = [
+    {
+      id: 'f-local',
+      projectId: 'p-a',
+      hostId: 'local',
+      path: '/work/app',
+      repoId: 'repo-p-a',
+      repoIdentity: 'gitlab.com/me/app',
+    },
+    {
+      id: 'f-remote',
+      projectId: 'p-a',
+      hostId: 'ssh:omarchy',
+      path: '/home/me/app',
+      rootId: 'root-app',
+      repoIdentity: 'gitlab.com/me/app',
+    },
+  ]
+  const build = (overrides: Partial<DevNavInput> = {}) =>
+    buildDevNavSource(
+      input({
+        cloudProjects: [
+          { id: 'p-a', name: 'App', sortOrder: 0 },
+          { id: 'p-b', name: 'Remote only', sortOrder: 1 },
+        ],
+        bindings: [binding('p-a')],
+        worktrees: [worktree('wt-main', 'p-a', 'primary', { headRef: 'main' })],
+        locations: [omarchy],
+        localHost,
+        projectFolders: folders,
+        ...overrides,
+      })
+    )
+
+  test('a project lists its folder on another machine with that machine mark', () => {
+    const source = build()
+    const [app] = activeProjects(source)
+    expect(app!.leaves.map((leaf) => [leaf.id, leaf.host?.kind])).toEqual([
+      ['wt-main', 'this-computer'],
+      ['root-app', 'laptop'],
+    ])
+    const remote = app!.leaves[1]!
+    expect(remote).toMatchObject({
+      projectId: 'p-a',
+      machine: 'omarchy',
+      title: 'app',
+      status: 'running',
+    })
+    expect(source.locationTargets.get('root-app')).toMatchObject({
+      machine: 'omarchy',
+      root: { path: '/home/me/app' },
+      project: { id: 'p-a', name: 'App', folderId: 'f-remote' },
+    })
+  })
+
+  test('the same repository on two machines is named on hover', () => {
+    const [app] = activeProjects(build())
+    expect(app!.leaves[0]!.host?.label).toBe('On this computer · Also on Omarchy')
+    expect(app!.leaves[1]!.host?.label).toBe('On Omarchy · reachable · Also on this computer')
+  })
+
+  test('the machine row keeps only the folders no project has', () => {
+    const projects = activeProjects(build())
+    const machine = projects.find((project) => project.machine)!
+    expect(machine.leaves.map((leaf) => leaf.id)).toEqual(['root-loose'])
+    expect(build().locationTargets.get('root-loose')?.project).toBeUndefined()
+  })
+
+  test('a project with only a folder on a machine lists it; an unknown root lists nothing', () => {
+    const source = build({
+      projectFolders: [
+        ...folders!,
+        {
+          id: 'f-b',
+          projectId: 'p-b',
+          hostId: 'ssh:omarchy',
+          path: '/home/me/scratch',
+          rootId: 'root-loose',
+        },
+        {
+          id: 'f-gone',
+          projectId: 'p-b',
+          hostId: 'ssh:omarchy',
+          path: '/gone',
+          rootId: 'root-gone',
+        },
+      ],
+    })
+    const remoteOnly = activeProjects(source).find((project) => project.id === 'p-b')!
+    expect(remoteOnly.leaves.map((leaf) => leaf.id)).toEqual(['root-loose'])
+    expect(activeProjects(source).find((project) => project.machine)!.leaves).toEqual([])
+  })
+
+  test('without folders the tree is as it was', () => {
+    const before = activeProjects(build({ projectFolders: undefined }))
+    expect(before[0]!.leaves.map((leaf) => leaf.id)).toEqual(['wt-main'])
+    expect(before[0]!.leaves[0]!.host?.label).toBe('On this computer')
+  })
+})
+
 describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
   const sessions: DevNavBinding['sessions'] = [
     { id: 's-1', title: 'Fix login', worktreeId: 'wt-main', state: 'active' },
@@ -620,5 +818,75 @@ describe('New session never asks for a folder', () => {
     expect(sessionFallsBackToCheckout(undefined)).toBe(false)
     expect(sessionFallsBackToCheckout('base_not_found')).toBe(false)
     expect(sessionFallsBackToCheckout('remote_unavailable')).toBe(false)
+  })
+})
+
+describe('machines this computer controls directly (adea#315)', () => {
+  const scope = {
+    accountId: '00000000-0000-4000-8000-000000000001',
+    workspaceId: '00000000-0000-4000-8000-000000000002',
+    runtimeNodeId: '00000000-0000-4000-8000-000000000009',
+  }
+  const peer = (projects: NonNullable<DevNavInput['peers']>[number]['projects']) => ({
+    machineId: 'm1',
+    name: 'studio',
+    nickname: 'Studio',
+    kind: 'desktop' as const,
+    state: 'reachable' as const,
+    access: 'full' as const,
+    scope,
+    projects,
+  })
+
+  test('each project there is a row with the machine’s mark and its sessions as leaves', () => {
+    const source = buildDevNavSource(
+      input({
+        peers: [
+          peer([
+            {
+              id: 'p1',
+              name: 'adea',
+              sessions: [
+                {
+                  id: 's1',
+                  title: 'Amber Fox',
+                  repoId: 'r1',
+                  worktreeId: 'w1',
+                  state: 'active',
+                  generation: 1,
+                },
+              ],
+            },
+          ]),
+        ],
+      })
+    )
+    const projects = source.tree.workspaces[0]!.projects!
+    const row = projects.find((project) => project.id === 'peer:m1:p1')!
+    expect(row.name).toBe('adea on Studio')
+    expect(source.machineHosts.get(row.id)).toMatchObject({ kind: 'desktop', title: 'Studio' })
+    expect(row.leaves).toMatchObject([
+      { id: 'peer-session:m1:s1', title: 'Amber Fox', status: 'running', machine: 'Studio' },
+    ])
+    expect(source.peerTargets.get('peer-session:m1:s1')).toMatchObject({
+      machineId: 'm1',
+      machineTitle: 'Studio',
+      scope,
+      projectId: 'p1',
+      session: { id: 's1', worktreeId: 'w1' },
+    })
+    expect(source.peerProjects.get('peer:m1:p1')).toMatchObject({
+      machineId: 'm1',
+      project: { id: 'p1', name: 'adea' },
+    })
+    // The machine's rows never join this computer's project list or its targets.
+    expect(source.targets.has('peer-session:m1:s1')).toBe(false)
+  })
+
+  test('a machine with no project yet keeps a bare row with its mark', () => {
+    const source = buildDevNavSource(input({ peers: [peer([])] }))
+    const row = source.tree.workspaces[0]!.projects!.find((project) => project.id === 'peer:m1')!
+    expect(row).toMatchObject({ name: 'Studio', leaves: [], machine: { connection: 'connected' } })
+    expect(source.machineHosts.get('peer:m1')).toBeDefined()
   })
 })

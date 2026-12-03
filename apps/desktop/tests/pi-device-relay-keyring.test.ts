@@ -18,9 +18,9 @@ import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
   answerRelaySessionApprovals,
-  approvedOwnSessionPrimary,
+  approvedOwnSessionManager,
   keyringBackupPath,
-  publishPrimaryRelayKeyring,
+  publishManagedRelayKeyring,
   revokeDepartedMembers,
   requestRelayDeviceApproval,
   relayDeviceEnrolled,
@@ -50,10 +50,27 @@ const pairing: PiDevicePairing = {
   },
 }
 
+/** Adea's content key wraps: kept on PUT, and each device reads back those addressed to it. */
+function contentKeyStore() {
+  const wraps: Array<{ recipientKeyId: string }> = []
+  return (url: string, init: RequestInit): Response | undefined => {
+    const [, rest] = new URL(url).pathname.split('/relay/content-keys')
+    if (rest === undefined) return undefined
+    if (init.method === 'PUT') {
+      wraps.push(...JSON.parse(String(init.body)).wraps)
+      return new Response(null, { status: 204 })
+    }
+    const keyId = decodeURIComponent(rest.slice(1))
+    return Response.json({ wraps: wraps.filter((wrap) => wrap.recipientKeyId === keyId) })
+  }
+}
+
+/** A fake Adea; `sent` holds only the keyring revisions written to it, not reads or wraps. */
 function cloud(status = 200) {
   const sent: Array<{ url: string; init: RequestInit }> = []
   const fetchImpl = (async (url: string, init: RequestInit) => {
-    sent.push({ url, init })
+    if (init.method === 'PUT' && new URL(url).pathname.endsWith('/relay/keyring'))
+      sent.push({ url, init })
     return Response.json(status === 202 ? { delivered: false } : {}, { status })
   }) as unknown as typeof fetch
   return { sent, fetchImpl }
@@ -61,9 +78,9 @@ function cloud(status = 200) {
 
 async function publish(
   statePath: string,
-  overrides: Partial<Parameters<typeof publishPrimaryRelayKeyring>[0]> = {}
+  overrides: Partial<Parameters<typeof publishManagedRelayKeyring>[0]> = {}
 ) {
-  return publishPrimaryRelayKeyring({
+  return publishManagedRelayKeyring({
     cloudOrigin: 'https://octy.ink',
     shellOrigin: 'http://127.0.0.1:4789',
     session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
@@ -76,7 +93,7 @@ async function publish(
   })
 }
 
-describe('primary device sender keyring', () => {
+describe('manager device sender keyring', () => {
   test('an idle approval round fetches only pending approvals, never members', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-idle-'))
     try {
@@ -169,7 +186,7 @@ describe('primary device sender keyring', () => {
           fetchImpl: target.fetchImpl,
           pairing: { ...pairing, relay: { ...pairing.relay, primaryDeviceId: OTHER_NODE } },
         })
-      ).toBe('not_primary')
+      ).toBe('not_manager')
       expect(
         await publish(statePath, {
           fetchImpl: target.fetchImpl,
@@ -189,7 +206,7 @@ describe('primary device sender keyring', () => {
   })
 })
 
-describe('primary device keyring on disk', () => {
+describe('manager device keyring on disk', () => {
   test('each revision is kept with a last-good copy that a damaged or lost file falls back to', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-bak-'))
     try {
@@ -270,7 +287,7 @@ describe('primary device keyring on disk', () => {
   })
 })
 
-describe('primary device session approvals', () => {
+describe('manager device session approvals', () => {
   test('members confirmed by its person are added in a new signed revision, scoped by role', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-approvals-'))
     try {
@@ -312,8 +329,11 @@ describe('primary device session approvals', () => {
         expiresAt: '2026-10-30T22:09:00.000Z',
       })
       const sent: Array<{ url: string; method: string; body?: string }> = []
+      const contentKeys = contentKeyStore()
       const fetchImpl = (async (url: string, init: RequestInit) => {
         sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        const kept = contentKeys(url, init)
+        if (kept) return kept
         if (init.method === 'GET' && url.endsWith('/members'))
           return Response.json({
             members: [
@@ -437,14 +457,18 @@ describe('primary device session approvals', () => {
         fetchImpl,
       }
       const ownSession = async (signing: typeof browser) =>
-        approvedOwnSessionPrimary(keyringInput, await piRelayKeyFingerprint(signing.publicKey))
+        approvedOwnSessionManager(keyringInput, await piRelayKeyFingerprint(signing.publicKey))
       expect(await ownSession(browser)).toBe(await piRelayKeyFingerprint(identity.signingPublicKey))
       expect(await ownSession(phone)).toBeNull()
       expect(await ownSession(colleague)).toBeNull()
       expect(await ownSession(stranger)).toBeNull()
       expect(
-        await approvedOwnSessionPrimary(
-          { ...keyringInput, pairing: { ...pairing, runtimeNodeRefId: OTHER_NODE } },
+        await approvedOwnSessionManager(
+          {
+            ...keyringInput,
+            pairing: { ...pairing, runtimeNodeRefId: OTHER_NODE },
+            identity: derivePiDeviceIdentity(Buffer.alloc(32, 9)),
+          },
           await piRelayKeyFingerprint(browser.publicKey)
         )
       ).toBeNull()
@@ -453,6 +477,8 @@ describe('primary device session approvals', () => {
       sent.length = 0
       const departedFetch = (async (url: string, init: RequestInit) => {
         sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        const kept = contentKeys(url, init)
+        if (kept) return kept
         if (url.endsWith('/members'))
           return Response.json({
             members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],
@@ -511,7 +537,7 @@ describe('primary device session approvals', () => {
       // A revoked session is never recognised again.
       expect(await ownSession(browser)).toBeNull()
 
-      // Another machine answers nothing.
+      // A machine whose key does not manage the keyring answers nothing.
       expect(
         await answerRelaySessionApprovals({
           cloudOrigin: 'https://octy.ink',
@@ -519,12 +545,12 @@ describe('primary device session approvals', () => {
           session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
           workspaceId: WORKSPACE,
           pairing: { ...pairing, runtimeNodeRefId: OTHER_NODE },
-          identity,
+          identity: derivePiDeviceIdentity(Buffer.alloc(32, 9)),
           statePath,
           fetchImpl,
           confirm: async () => true,
         })
-      ).toBe('not_primary')
+      ).toBe('not_manager')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -582,7 +608,7 @@ describe("approving another of the member's machines", () => {
         encryptionPublicKey: secondEncryption.publicKey,
         deviceId: OTHER_NODE,
       })
-      // The primary device never asks itself.
+      // A manager never asks itself.
       expect(
         await requestRelayDeviceApproval({
           ...base,
@@ -591,7 +617,7 @@ describe("approving another of the member's machines", () => {
           label: 'Primary',
           fetchImpl: askFetch,
         })
-      ).toBe('primary')
+      ).toBe('manager')
 
       let denialSignature: string | undefined
       const legacyMethods: string[] = []
@@ -682,8 +708,11 @@ describe("approving another of the member's machines", () => {
       }
 
       const sent: Array<{ url: string; method: string; body?: string }> = []
+      const contentKeys = contentKeyStore()
       const fetchImpl = (async (url: string, init: RequestInit) => {
         sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        const kept = contentKeys(url, init)
+        if (kept) return kept
         if (init.method === 'GET' && url.endsWith('/members'))
           return Response.json({
             members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],

@@ -114,7 +114,7 @@ const status = () =>
   document.querySelector(
     '[aria-label="Message composer"] [data-slot="composer-notices"] > p[role="status"]'
   )
-const NOT_CONNECTED = 'Not sent. Connect your main machine to send messages. Your draft is kept.'
+const NOT_CONNECTED = 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
 
 test('an opening message that failed elsewhere says why until the person sends again', async () => {
   const root = document.createElement('div')
@@ -146,7 +146,7 @@ test('an opening message that failed elsewhere says why until the person sends a
   expect(sent).toHaveLength(1)
 })
 
-test('a send refused for want of the main machine says so; any other failure keeps the draft', async () => {
+test('a send refused for want of a connected machine says so; any other failure keeps the draft', async () => {
   const { composerFailureMessage } = await import('../../src/message-composer')
   expect(
     composerFailureMessage(Object.assign(new Error('x'), { code: 'MACHINE_NOT_CONNECTED' }))

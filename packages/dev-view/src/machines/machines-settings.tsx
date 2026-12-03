@@ -9,6 +9,7 @@ import { Show } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
+import { ControlLinksSection } from './control-links'
 import { MachinesSection } from './machines-section'
 
 function settingsContext(runtime: DevRuntimeService): DevUtilityContext {
@@ -29,6 +30,7 @@ export function MachinesSettings(props: { runtime?: DevRuntimeService | undefine
       {(runtime) => (
         <Show when={runtime().state().status === 'ready'} fallback={unavailable}>
           <MachinesSection variant="settings" context={() => settingsContext(runtime())} />
+          <ControlLinksSection context={() => settingsContext(runtime())} />
         </Show>
       )}
     </Show>

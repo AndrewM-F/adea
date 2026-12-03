@@ -42,6 +42,7 @@ type World = {
   failing: Set<string>
   /** Machines paired directly; the code that pairs is `RIGHT-CODE`. */
   direct?: DirectMachine[]
+  described?: Record<string, unknown>[]
   /** Questions ssh is waiting on, and what each was answered with (`null` for a cancel). */
   prompts?: AskpassPrompt[]
   answers?: Record<string, string | null>
@@ -183,6 +184,12 @@ function fakeRuntime(world: World) {
           })
           return ok({ items: world.direct, observedAt: '2026-11-01T00:00:00Z' })
         }
+        case 'dev.machine.describe':
+          world.described = [...(world.described ?? []), body]
+          return ok({
+            ...(body.nickname !== undefined ? { nickname: body.nickname } : {}),
+            ...(body.kind !== undefined ? { kind: body.kind } : {}),
+          })
         case 'dev.machine.directRemove': {
           const found = (world.direct ?? []).find((machine) => machine.id === body.id)
           world.direct = (world.direct ?? []).filter((machine) => machine.id !== body.id)
@@ -351,6 +358,63 @@ describe('adding from the SSH config', () => {
       await controller.loadConfigHosts()
       flush()
       expect(controller.configHosts().map((host) => host.alias)).toEqual(['devbox', 'gpu'])
+    })
+  })
+})
+
+describe('Add all, nicknames and directions', () => {
+  test('adds each host in turn; a host that needs its fingerprint waits for the person', async () => {
+    const state = world({ knownToYou: ['devbox', 'build'] })
+    await withController(state, async (controller, commands) => {
+      await controller.addAll([
+        { name: 'devbox', host: 'devbox', nickname: 'devbox', direction: 'this-controls-it' },
+        { name: 'gpu', host: 'gpu', nickname: 'gpu', direction: 'this-controls-it' },
+        { name: 'build', host: 'build', nickname: 'build', direction: 'this-controls-it' },
+      ])
+      for (let index = 0; index < 4; index += 1) await settle()
+      // devbox is trusted and added; gpu stops at its fingerprint, and build waits behind it.
+      expect(controller.add().step).toBe('confirm')
+      const added = () =>
+        commands
+          .filter((command) => command.operation === 'dev.machine.add')
+          .map((command) => command.body)
+      expect(added()).toEqual([
+        { name: 'devbox', host: 'devbox', nickname: 'devbox', direction: 'this-controls-it' },
+      ])
+      // Cancel at the fingerprint stops the rest.
+      controller.cancelAdd()
+      for (let index = 0; index < 4; index += 1) await settle()
+      expect(added()).toHaveLength(1)
+      expect(controller.add().step).toBe('idle')
+    })
+  })
+
+  test('a nickname or kind is set through dev.machine.describe', async () => {
+    const state = world()
+    await withController(state, async (controller) => {
+      await controller.describe({ name: 'lab' }, { nickname: 'Lab', kind: 'server' })
+      await controller.describe({ directId: 'direct-1' }, { kind: 'laptop' })
+      expect(state.described).toEqual([
+        { name: 'lab', nickname: 'Lab', kind: 'server' },
+        { directId: 'direct-1', kind: 'laptop' },
+      ])
+    })
+  })
+
+  test('a pairing carries the chosen direction and kind', async () => {
+    await withController(world(), async (controller, commands) => {
+      await controller.pairDirect('adea-pair:RIGHT-CODE@100.88.1.2:3290', 'nas', {
+        direction: 'both',
+        kind: 'desktop',
+      })
+      expect(
+        commands.find((command) => command.operation === 'dev.machine.directPair')?.body
+      ).toEqual({
+        invite: 'adea-pair:RIGHT-CODE@100.88.1.2:3290',
+        name: 'nas',
+        direction: 'both',
+        kind: 'desktop',
+      })
     })
   })
 })

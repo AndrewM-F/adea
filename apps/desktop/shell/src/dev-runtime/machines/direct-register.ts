@@ -6,6 +6,9 @@ import type {
   DevCommand,
   DevError,
   DevOperation,
+  DirectMachine,
+  MachineDirection,
+  MachineKind,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
@@ -14,6 +17,7 @@ import {
   type DirectMachineErrorCode,
   type DirectMachines,
 } from '../../pi-device/direct-machines'
+import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 
 const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
@@ -49,9 +53,14 @@ export function registerDirectMachinesRuntime(input: {
   authority: Pick<ChannelAuthority, 'registerCommandProvider'>
   scope: Scope
   direct: DirectMachines
+  /** Kinds and directions the person chose; without it machines are listed bare. */
+  meta?: MachineMeta
   now?: () => number
 }): readonly DevOperation[] {
   const now = input.now ?? Date.now
+  const { meta } = input
+  const described = (machine: DirectMachine): DirectMachine =>
+    meta ? { ...machine, ...meta.describe({ direct: machine.id }) } : machine
   const requireScope = (command: DevCommand) => {
     if (!sameScope(command.scope, input.scope))
       throw devError('channel_unauthorized', 'machines are not authorized for this scope')
@@ -69,34 +78,56 @@ export function registerDirectMachinesRuntime(input: {
       requireScope(command)
       devOperationDecoders['dev.machine.directList'].request(command.body)
       return guarded(() => ({
-        items: input.direct.list(),
+        items: input.direct.list().map(described),
         observedAt: new Date(now()).toISOString(),
       }))
     },
     'dev.machine.directPair': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directPair'].request(command.body)
-      return guarded(() =>
-        input.direct.pair({ invite: body.invite as string, name: body.name as string })
-      )
+      return guarded(async () => {
+        const paired = await input.direct.pair({
+          invite: body.invite as string,
+          name: body.name as string,
+          ...(body.direction === undefined
+            ? {}
+            : { direction: body.direction as MachineDirection }),
+        })
+        if (!meta) return paired
+        // The direction is kept as chosen; what each side may do is granted elsewhere.
+        return {
+          ...paired,
+          ...meta.set(
+            { direct: paired.id },
+            {
+              direction: (body.direction as MachineDirection | undefined) ?? 'this-controls-it',
+              ...(body.kind !== undefined ? { kind: body.kind as MachineKind } : {}),
+            }
+          ),
+        }
+      })
     },
     'dev.machine.directCheck': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directCheck'].request(command.body)
-      return guarded(() => input.direct.check(body.id as string))
+      return guarded(async () => described(await input.direct.check(body.id as string)))
     },
     'dev.machine.directUse': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directUse'].request(command.body)
       return guarded(async () => ({
-        items: await input.direct.use(body.id as string | undefined),
+        items: (await input.direct.use(body.id as string | undefined)).map(described),
         observedAt: new Date(now()).toISOString(),
       }))
     },
     'dev.machine.directRemove': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directRemove'].request(command.body)
-      return guarded(() => input.direct.remove(body.id as string))
+      return guarded(async () => {
+        const removed = described(await input.direct.remove(body.id as string))
+        meta?.forget({ direct: removed.id })
+        return removed
+      })
     },
   }
 

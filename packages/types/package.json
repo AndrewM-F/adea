@@ -36,6 +36,21 @@
       "development": "./src/dev-runtime.ts",
       "import": "./dist/dev-runtime.js"
     },
+    "./machine-host": {
+      "types": "./dist/machine-host.d.ts",
+      "development": "./src/machine-host.ts",
+      "import": "./dist/machine-host.js"
+    },
+    "./project-folders": {
+      "types": "./dist/project-folders.d.ts",
+      "development": "./src/project-folders.ts",
+      "import": "./dist/project-folders.js"
+    },
+    "./peer-dev": {
+      "types": "./dist/peer-dev.d.ts",
+      "development": "./src/peer-dev.ts",
+      "import": "./dist/peer-dev.js"
+    },
     "./dev-runtime-terminal": {
       "types": "./dist/dev-runtime-terminal.d.ts",
       "development": "./src/dev-runtime-terminal.ts",

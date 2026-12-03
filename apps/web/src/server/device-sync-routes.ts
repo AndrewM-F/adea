@@ -28,7 +28,7 @@ import {
   type RelayAccess,
   type RelayRouteDependencies,
 } from './pi-device-relay-routes'
-import { relayPrimaryDevice, type RelayPrimaryDevice } from './pi-device-relay-primary'
+import { relayKeyringAnchor, type RelayPrimaryDevice } from './pi-device-relay-primary'
 import { relayObject } from './pi-device-relay'
 import { runWriteRequest } from './effect/boundary'
 import {
@@ -53,7 +53,7 @@ export type DeviceSyncRouteDependencies = RelayRouteDependencies &
     now?: () => number
     /** The workspace's signed keyring as the relay keeps it, or null when none is published. */
     readKeyring?: (access: RelayAccess) => Promise<unknown>
-    /** The primary device whose key signs the keyring, or null before a machine pairs. */
+    /** The keyring's anchor (genesis) device, or null before a machine pairs. */
     readPrimary?: (workspaceId: string) => Promise<RelayPrimaryDevice | null>
     hop?: Omit<ControlPlaneHopDependencies, 'resolveControlPlaneScope'>
     /** Draws one call from the account's per-workspace budget (device-sync-rate-limit.ts). */
@@ -87,9 +87,10 @@ async function storedKeyring(access: RelayAccess): Promise<unknown> {
 
 async function primaryDevice(
   openDatabase: () => AgentHqDatabase,
-  workspaceId: string
+  workspaceId: string,
+  keyring: unknown
 ): Promise<RelayPrimaryDevice | null> {
-  return relayPrimaryDevice(await listRuntimeNodesForUser(openDatabase(), workspaceId))
+  return relayKeyringAnchor(await listRuntimeNodesForUser(openDatabase(), workspaceId), keyring)
 }
 
 /**
@@ -141,14 +142,15 @@ export function deviceSyncProgram(
     )
     if (!body) return workspaceInvalidRequestResponse(request)
     const nowMs = yield* Effect.sync(() => dependencies.now?.() ?? Date.now())
-    const [keyring, primary] = yield* workspaceRouteCommandStep(access.resolution, () =>
-      Promise.all([
-        (dependencies.readKeyring ?? storedKeyring)(access),
-        (dependencies.readPrimary ?? ((id: string) => primaryDevice(openDatabase, id)))(
-          params.workspaceId
-        ),
-      ])
-    )
+    const [keyring, primary] = yield* workspaceRouteCommandStep(access.resolution, async () => {
+      const stored = await (dependencies.readKeyring ?? storedKeyring)(access)
+      return [
+        stored,
+        await (
+          dependencies.readPrimary ?? ((id: string) => primaryDevice(openDatabase, id, stored))
+        )(params.workspaceId),
+      ] as const
+    })
     const authorized = yield* Effect.promise(() =>
       authorizeSyncRequest({
         action,

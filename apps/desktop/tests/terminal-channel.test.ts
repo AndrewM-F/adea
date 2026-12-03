@@ -88,6 +88,8 @@ async function makeHarness(
     onSessionInput?: (runtimeSessionId: string) => void
     /** The shell wrapper; none by default, so terminals run the script bare. */
     shellIntegration?: Parameters<typeof registerTerminalRuntime>[0]['shellIntegration']
+    /** Which runtime sessions are Dev sessions; none unless given. */
+    resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-terminal-channel-'))
@@ -130,6 +132,9 @@ async function makeHarness(
     shellDetection: shellsFor(shellPath),
     shellIntegration: options.shellIntegration ?? null,
     ...(options.onSessionInput ? { onSessionInput: options.onSessionInput } : {}),
+    ...(options.resolveSessionGeneration
+      ? { resolveSessionGeneration: options.resolveSessionGeneration }
+      : {}),
   })
 
   // A real handshake: identity + secret for HMAC-proved frames.
@@ -402,6 +407,33 @@ describe('terminal runtime over the m10 gate', () => {
     })
     expect(unknown.ok).toBe(false)
     if (!unknown.ok) expect(unknown.error.code).toBe('not_found')
+  })
+
+  test('a paired machine may watch only a Dev session’s terminal (round-2 N2)', async () => {
+    const viewer = {
+      generation: 1,
+      onData: () => undefined,
+      onClose: () => undefined,
+    }
+    // A terminal with no Dev session behind it is this machine's person's own shell.
+    const own = await makeHarness()
+    const shell = await own.createTerminal()
+    expect(own.registration.peerMaySee(shell)).toBe(false)
+    expect(own.registration.isDevSession(runtimeSessionId)).toBe(false)
+    await expect(
+      own.registration.openPeerViewer({ ...viewer, terminalId: shell })
+    ).rejects.toMatchObject({ code: 'not_found' })
+
+    const dev = await makeHarness({
+      resolveSessionGeneration: (id) => (id === runtimeSessionId ? 1 : undefined),
+    })
+    const terminal = await dev.createTerminal()
+    expect(dev.registration.isDevSession(runtimeSessionId)).toBe(true)
+    expect(dev.registration.isDevSession('00000000-0000-4000-8000-0000000000c1')).toBe(false)
+    expect(dev.registration.peerMaySee(terminal)).toBe(true)
+    expect(dev.registration.peerMaySee('not-a-terminal')).toBe(false)
+    const opened = await dev.registration.openPeerViewer({ ...viewer, terminalId: terminal })
+    opened.detach()
   })
 
   test('create, list, resize, interrupt, and terminate round-trip through Core', async () => {

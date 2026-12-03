@@ -304,19 +304,20 @@ export type SeqSyncEntry = OpenedSyncEntry & Readonly<{ seq: number }>
  * carry their log seq: per item, the heads `compactSyncedEntries` keeps, each put's data key taken
  * from its object's newest rewrap and then passed through `reseal` (sealed again under the newest
  * content key version). Delete heads are kept while newer than `tombstonesSinceMs`; an item left
- * with only older deletes is absent, which reads as deleted. Only the primary's rewraps count, as
- * in the protocol's fold. Items and heads come out in the snapshot's canonical order.
+ * with only older deletes is absent, which reads as deleted. Only the rewraps of
+ * `managerKeyIds` (the keyring's authorities, `authorityKeyIds`) count, as in the protocol's fold. Items and heads come out in the snapshot's canonical order.
  */
 export async function syncSnapshotItems(
   entries: Iterable<SeqSyncEntry>,
   options: Readonly<{
-    primarySigningKeyId: string
+    managerKeyIds: readonly string[]
     tombstonesSinceMs: number
     reseal: (objectId: string, dataKey: ContentSeal) => Promise<ContentSeal>
   }>
 ): Promise<SyncSnapshot['items']> {
+  const rewrappers = new Set(options.managerKeyIds)
   const primary = [...entries].filter(
-    (entry) => entry.kind !== 'rewrap' || entry.authorKeyId === options.primarySigningKeyId
+    (entry) => entry.kind !== 'rewrap' || rewrappers.has(entry.authorKeyId)
   )
   const byItem = new Map<string, SeqSyncEntry[]>()
   for (const entry of compactSyncedEntries(primary) as SeqSyncEntry[]) {

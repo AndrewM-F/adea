@@ -36,6 +36,10 @@ export type NavMenuItemId =
   | 'archive-sessions'
   /** Remove a project from the workspace. */
   | 'remove'
+  /** Dev: add a folder on this computer or on another machine to a project. */
+  | 'add-folder'
+  /** Dev: take a folder on another machine out of its project (the machine keeps it approved). */
+  | 'remove-folder'
 
 export type NavMenuItem = Readonly<{
   id: NavMenuItemId

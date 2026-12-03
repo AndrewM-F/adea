@@ -19,6 +19,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { sshFolderHostId, type FolderHostId } from '../../../../../packages/types/src/machine-host'
+import { parseGitRemoteConfig } from '../../../../../packages/types/src/project-folders'
 import type { Machines } from './machines'
 
 type MachineRoot = Readonly<{
@@ -34,6 +36,8 @@ type MachineRoot = Readonly<{
    * ends it.
    */
   runtimeSessionId: string
+  /** The machine the root is on as a folder host id (`ssh:<machine>`); derived, never stored. */
+  hostId: FolderHostId
 }>
 
 /** A UUID derived from the root's id: no randomness, so it survives restarts without being stored. */
@@ -91,6 +95,8 @@ export type MachineRoots = {
     relative: string,
     options?: { staged?: boolean; path?: string }
   ): Promise<{ diff: string; truncated: boolean }>
+  /** The remotes of the repository at the root (`remote.<name>.url`); none when it has none. */
+  gitRemotes(rootId: string): Promise<{ name: string; url: string }[]>
 }
 
 const DIFF_LIMIT = 1024 * 1024
@@ -160,12 +166,13 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
     try {
       const parsed = JSON.parse(readFileSync(input.storePath, 'utf8')) as {
         schemaVersion?: number
-        roots?: Omit<MachineRoot, 'runtimeSessionId'>[]
+        roots?: Omit<MachineRoot, 'runtimeSessionId' | 'hostId'>[]
       }
       if (parsed.schemaVersion === 1 && Array.isArray(parsed.roots))
         roots = parsed.roots.map((root) => ({
           ...root,
           runtimeSessionId: locationSessionId(root.id),
+          hostId: sshFolderHostId(root.machine),
         }))
     } catch {
       roots = []
@@ -180,7 +187,9 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       JSON.stringify(
         {
           schemaVersion: 1,
-          roots: roots.map(({ runtimeSessionId: _derived, ...stored }) => stored),
+          roots: roots.map(
+            ({ runtimeSessionId: _derived, hostId: _derivedHost, ...stored }) => stored
+          ),
         },
         null,
         2
@@ -234,6 +243,7 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
   }
 
   const store: MachineRoots = {
+    gitRemotes: (rootId) => gitRemotes(rootId),
     roots: (machine) => roots.filter((root) => machine === undefined || root.machine === machine),
 
     async add(machine, path, label) {
@@ -252,6 +262,7 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       const root: MachineRoot = {
         id,
         runtimeSessionId: locationSessionId(id),
+        hostId: sshFolderHostId(machine),
         machine,
         path: proven.canonicalRoot,
         label: label ?? proven.canonicalRoot.split('/').pop() ?? proven.canonicalRoot,
@@ -357,6 +368,18 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
     },
   }
 
+  async function gitRemotes(rootId: string): Promise<{ name: string; url: string }[]> {
+    const { root, directory } = await gitDirectory(rootId, '')
+    const result = await git(root.machine, directory, [
+      'config',
+      '--get-regexp',
+      '^remote\\..*\\.url$',
+    ])
+    // Exit 1 is git config's "no such key": a repository with no remote.
+    if (result.code === 1) return []
+    if (result.code !== 0) throw new RootError('unavailable', 'the remotes could not be read')
+    return parseGitRemoteConfig(result.stdout)
+  }
   function git(machine: string, directory: string, argv: readonly string[]) {
     return machines.exec(machine, {
       argv: ['git', '-C', directory, ...GIT_SAFE, ...argv],

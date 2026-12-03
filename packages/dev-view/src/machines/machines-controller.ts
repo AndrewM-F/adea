@@ -15,7 +15,10 @@ import type {
   DirectMachine,
   HostKeyOffer,
   Machine,
+  MachineDescription,
+  MachineDirection,
   MachineGitStatus,
+  MachineKind,
   MachineRoot,
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
@@ -40,7 +43,15 @@ export type MachineDraft = Readonly<{
   /** Only when typed; otherwise the SSH config decides. */
   user?: string
   identityFile?: string
+  /** What the person calls it; the shell starts it as the host they picked. */
+  nickname?: string
+  kind?: MachineKind
+  /** Which way control goes; an SSH machine is only ever controlled from here. */
+  direction?: MachineDirection
 }>
+
+/** Which machine a description is for: an SSH machine by name, a paired one by id. */
+export type MachineRef = Readonly<{ name: string }> | Readonly<{ directId: string }>
 
 const MACHINE_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/
@@ -153,6 +164,9 @@ const draftBody = (draft: MachineDraft, extra: Record<string, unknown> = {}) => 
   name: draft.name,
   ...hostBody(draft),
   ...(draft.identityFile ? { identityFile: draft.identityFile } : {}),
+  ...(draft.nickname ? { nickname: draft.nickname } : {}),
+  ...(draft.kind ? { kind: draft.kind } : {}),
+  ...(draft.direction ? { direction: draft.direction } : {}),
   ...extra,
 })
 
@@ -171,7 +185,16 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   // Read by the double-submit guard right after an action in the same frame set it.
   const [busy, setBusy] = createCurrentSignal(false)
   const [actionError, setActionError] = createSignal<string | undefined>()
-  const [add, setAdd] = createSignal<AddStep>(IDLE)
+  const [add, setAddStep] = createSignal<AddStep>(IDLE)
+  /** The hosts Add all still has to add, one at a time, after the one in progress. */
+  let queued: MachineDraft[] = []
+  const setAdd = (step: AddStep) => {
+    setAddStep(step)
+    if (step.step !== 'idle') return
+    const next = queued.shift()
+    // A microtask, so the add that just ended has returned before the next one starts.
+    if (next) queueMicrotask(() => void startAdd(next))
+  }
   const [gitByRoot, setGitByRoot] = createSignal<Record<string, MachineGitStatus | string>>({})
   const refetchKey = () => {
     const key = contextKey()
@@ -429,9 +452,32 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   }
 
   const cancelAdd = () => {
+    queued = []
     setAdd(IDLE)
     setActionError(undefined)
   }
+
+  /**
+   * Adds each host in turn. A host the person already trusts connects at once; any other stops at
+   * its fingerprint as a single add does, and Cancel there stops the rest.
+   */
+  const addAll = async (drafts: readonly MachineDraft[]) => {
+    if (drafts.length === 0 || add().step !== 'idle' || busy()) return
+    queued = drafts.slice(1)
+    await startAdd(drafts[0]!)
+  }
+
+  /** Sets the person's nickname or kind for a listed machine. */
+  const describe = (ref: MachineRef, patch: Pick<MachineDescription, 'nickname' | 'kind'>) =>
+    perform(
+      (fence) =>
+        send<MachineDescription>(fence, 'dev.machine.describe', {
+          ...ref,
+          ...(patch.nickname !== undefined ? { nickname: patch.nickname } : {}),
+          ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+        }),
+      "Couldn't save that."
+    )
 
   const reconnect = (name: string) =>
     perform((fence) => send(fence, 'dev.machine.reconnect', { name }), "Couldn't reconnect.")
@@ -460,10 +506,20 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     )
 
   /** Pairs from the line `adea pair` printed on the machine; the shell keeps the keys. */
-  const pairDirect = async (invite: string, name: string) => {
+  const pairDirect = async (
+    invite: string,
+    name: string,
+    options: Readonly<{ direction?: MachineDirection; kind?: MachineKind }> = {}
+  ) => {
     setAdd({ step: 'pairing', name })
     const paired = await perform(
-      (fence) => send<DirectMachine>(fence, 'dev.machine.directPair', { invite, name }),
+      (fence) =>
+        send<DirectMachine>(fence, 'dev.machine.directPair', {
+          invite,
+          name,
+          ...(options.direction ? { direction: options.direction } : {}),
+          ...(options.kind ? { kind: options.kind } : {}),
+        }),
       "Couldn't pair with that machine."
     )
     setAdd(IDLE)
@@ -525,6 +581,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     answerPrompt,
     gitStatus: (rootId: string) => gitByRoot()[rootId],
     startAdd,
+    addAll,
+    describe,
     approveHostKey,
     installAndAdd: (draft: MachineDraft) => addMachine(draft, true),
     cancelAdd,

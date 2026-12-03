@@ -293,6 +293,61 @@ Copyright (c) 2026 T3 Tools Inc.
 Licensed under the MIT License; the permission notice given above for the
 t3code portions applies to these portions as well.
 
+SSH host discovery for adding machines
+(`apps/desktop/shell/src/herdr-core/ssh-config.ts`: `parseSshConfigLine`, the
+Include glob, Host rules and `discoverSshHosts` with its known_hosts reading)
+contains portions translated and modified from t3code
+(https://github.com/pingdotgg/t3code) at revision
+`9b419ae7f490f6e7a626c151ea2c251f47e06882`, `packages/ssh/src/config.ts`:
+Copyright (c) 2026 T3 Tools Inc.
+Licensed under the MIT License; the permission notice given above for the
+t3code portions applies to these portions as well.
+
+Machine labels (`sanitizeMachineLabel` in `packages/types/src/machine-host.ts`)
+are translated and modified from Orca (https://github.com/stablyai/orca) at
+revision `d219a087441e7bf0f339d558561082fb8d5cfa54`,
+`src/shared/remote-runtime/pairing/device-key-proof.ts` (`sanitizeDeviceLabel`),
+and removed SSH hosts are remembered after Orca's `RemovedSshTargetTombstone`
+(`apps/desktop/shell/src/herdr-core/machine-meta.ts`):
+Copyright (c) 2026 Lovecast Inc.
+Licensed under the MIT License; the permission notice given above for the
+Orca portions applies to these portions as well.
+
+Folder hosts and host marks (`FolderHostId` in
+`packages/types/src/machine-host.ts`, `resolveHostDisplay` in
+`packages/dev-view/src/machines/host-display.ts` and `FolderHostMark` in
+`packages/workspace-nav/src/host-mark.tsx`) are translated and modified from
+Orca (https://github.com/stablyai/orca) at revision
+`d219a087441e7bf0f339d558561082fb8d5cfa54`,
+`src/shared/execution-host/execution-host.ts` (`ExecutionHostId`),
+`src/shared/execution-host/host-display-resolution.ts` (`resolveHostDisplay`),
+`src/renderer/src/components/host-picker/host-row-icon.tsx` and
+`src/renderer/src/components/sidebar/workspace-card/identity/worktree-card-header-items.tsx`
+(`WorktreeCardRuntimeHostMark`):
+Copyright (c) 2026 Lovecast Inc.
+Licensed under the MIT License; the permission notice given above for the
+Orca portions applies to these portions as well. The machine kinds the mark
+draws follow t3code's `EnvironmentMachineIcon.tsx`
+(https://github.com/pingdotgg/t3code): Copyright (c) 2026 T3 Tools Inc.,
+licensed under the MIT License; the permission notice given above for the
+t3code portions applies to it as well.
+
+Project folders (`ProjectFolder` and `resolveProjectFolder` in
+`packages/types/src/project-folders.ts`) are translated and modified from Orca
+(https://github.com/stablyai/orca) at revision
+`d219a087441e7bf0f339d558561082fb8d5cfa54`,
+`src/shared/project/project-types.ts` (`ProjectHostSetup`) and
+`src/shared/execution-host/worktree-execution-host-resolution.ts`
+(`resolveWorktreeExecutionHost`): Copyright (c) 2026 Lovecast Inc. Licensed
+under the MIT License; the permission notice given above for the Orca portions
+applies to these portions as well. The repository identity
+(`canonicalGitRemoteKey` in the same file) is translated and modified from
+t3code (https://github.com/pingdotgg/t3code) at revision
+`9b419ae7f490f6e7a626c151ea2c251f47e06882`, `packages/shared/src/git.ts`
+(`parseGitRemoteRepository`, `canonicalRepositoryPath`): Copyright (c) 2026 T3
+Tools Inc. Licensed under the MIT License; the permission notice given above
+for the t3code portions applies to these portions as well.
+
 Dev View file and folder icons (`packages/dev-view/src/file-icons/`) are
 adapted from the Terax explorer icon engine
 (https://github.com/crynta/terax-ai, `src/modules/explorer/lib/iconEngine.ts`,

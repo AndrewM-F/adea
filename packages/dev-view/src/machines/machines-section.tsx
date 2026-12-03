@@ -39,6 +39,8 @@ export function MachinesSection(props: MachinesSectionProps) {
         onOpenAdd={() => void machines.loadConfigHosts()}
         gitStatus={machines.gitStatus}
         onStartAdd={(draft) => void machines.startAdd(draft)}
+        onAddAll={(drafts) => void machines.addAll(drafts)}
+        onDescribe={(ref, patch) => void machines.describe(ref, patch)}
         onApproveHostKey={(draft, offer) => void machines.approveHostKey(draft, offer)}
         onInstall={(draft) => void machines.installAndAdd(draft)}
         onCancelAdd={machines.cancelAdd}
@@ -47,7 +49,7 @@ export function MachinesSection(props: MachinesSectionProps) {
         onAddRoot={(machine, path) => void machines.addRoot(machine, path)}
         onRemoveRoot={(rootId) => void machines.removeRoot(rootId)}
         onCheckGit={(rootId) => void machines.checkGit(rootId)}
-        onPair={(invite, name) => void machines.pairDirect(invite, name)}
+        onPair={(invite, name, options) => void machines.pairDirect(invite, name, options)}
         onCheckDirect={(id) => void machines.checkDirect(id)}
         onRemoveDirect={(id) => void machines.removeDirect(id)}
         onUseDirect={(id) => void machines.useDirect(id)}

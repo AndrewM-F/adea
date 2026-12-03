@@ -18,6 +18,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
   decodeRuntimeSession,
+  deviceFolderHostId,
   devOperationDecoders,
   isPiRuntimeSessionId,
 } from '../../../../../../packages/types/src/dev-runtime'
@@ -88,6 +89,14 @@ export type ProjectSessionRuntime = Readonly<{
     canonicalRoot: string
     defaultBaseRef?: string
   }): Project
+  /** Every binding in the scope, as the wire records `dev.project.list` returns. */
+  listProjects(): readonly Project[]
+  /**
+   * Adds a folder on this computer to a project (adea#316): an authorized root becomes one more
+   * repository binding of the project, or its first one when the project has none here yet. The
+   * root is bound once across projects, as import binds it.
+   */
+  addLocalRepo(input: { projectId: string; rootBookmarkId: string; canonicalRoot: string }): Project
   /** Test/ops introspection: the durable archive journal, oldest first. */
   archiveRecords(): readonly ArchiveRecord[]
   /** A workspace deletion must never turn a live session into fabricated
@@ -486,12 +495,13 @@ export function registerProjectSessionRuntime(input: {
   /** Shell event bus; session changes publish so Chat and Dev share them. */
   publish?: (event: string, payload: unknown) => void
   /** Fail-closed creation hook: the composition proves the worktree exists
-   *  and belongs to this scope before a session record is created. */
+   *  and belongs to this scope before a session record is created, and names
+   *  the folder the session will work in (the worktree's root). */
   validateSessionCreation?: (body: {
     projectId: string
     repoId: string
     worktreeId: string
-  }) => void
+  }) => void | Readonly<{ folderPath?: string }>
   /**
    * Fail-closed import hook (#398): the composition resolves an authorized
    * root bookmark through the roots authority and returns its canonical
@@ -1323,11 +1333,14 @@ export function registerProjectSessionRuntime(input: {
       }
       // The composition proves the referenced worktree is registered and
       // live on this node before any session record exists.
-      input.validateSessionCreation?.({
+      const proven = input.validateSessionCreation?.({
         projectId: body.projectId,
         repoId: body.repoId,
         worktreeId: body.worktreeId,
       })
+      // Where the session's folder is, recorded once: this runtime's own device and the worktree's
+      // root. A session continued from another machine still knows where its files are.
+      const folderPath = proven ? proven.folderPath : undefined
       const created: RuntimeSession = {
         id: randomUUID(),
         scope: input.scope,
@@ -1349,6 +1362,8 @@ export function registerProjectSessionRuntime(input: {
         ...(body.harnessInstallationId
           ? { harnessInstallationId: body.harnessInstallationId }
           : {}),
+        hostId: deviceFolderHostId(input.scope.runtimeNodeId),
+        ...(folderPath ? { folderPath } : {}),
       }
       record = {
         ...record,
@@ -1888,6 +1903,46 @@ export function registerProjectSessionRuntime(input: {
       return projected
     },
     archiveRecords: () => [...record.archiveRecords],
+    listProjects: () => record.projects.map(toProject),
+    addLocalRepo(add) {
+      if (!record.projects.some((entry) => entry.projectId === add.projectId))
+        return importAuthorizedRoot(add.projectId, add.rootBookmarkId, undefined, add.canonicalRoot)
+      if (
+        record.projects.some((project) =>
+          project.repos?.some((repo) => repo.rootBookmarkId === add.rootBookmarkId)
+        )
+      )
+        throw new DevAuthorityError(
+          'identity_mismatch',
+          'a project is already bound to this authorized root'
+        )
+      const binding = findBinding(add.projectId)
+      if (binding.lifecycle === 'archived')
+        throw new DevAuthorityError('invalid_state', `project ${add.projectId} is archived`)
+      const repoId = randomUUID()
+      const next: ProjectBinding = {
+        ...binding,
+        repoIds: [...binding.repoIds, repoId],
+        repos: [
+          ...(binding.repos ?? []),
+          { repoId, rootBookmarkId: add.rootBookmarkId, canonicalRoot: add.canonicalRoot },
+        ],
+        version: binding.version + 1,
+      }
+      const previous = record
+      replaceBinding(next)
+      try {
+        save()
+      } catch (error) {
+        record = previous
+        throw error
+      }
+      const projected = toProject(next)
+      publishProject(projected, 'project.updated')
+      // The new repository joins the registry as an imported one does.
+      notifyBound(projected)
+      return projected
+    },
   }
   providers['dev.session.attachRemote'] = async (command, identity) => {
     requireScope(command, input.scope)

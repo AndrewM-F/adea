@@ -15,9 +15,14 @@ import type {
   DevCommand,
   DevError,
   DevOperation,
+  MachineDirection,
+  MachineKind,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  devOperationDecoders,
+  sanitizeMachineLabel,
+} from '../../../../../../packages/types/src/dev-runtime'
 import {
   HARNESS_FAMILIES,
   MachineError,
@@ -26,6 +31,7 @@ import {
   type Machines,
 } from '../../herdr-core/machines'
 import type { SshAskpass } from '../../herdr-core/askpass'
+import type { MachineMeta } from '../../herdr-core/machine-meta'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 
@@ -144,9 +150,15 @@ export function registerMachinesRuntime(input: {
   roots: MachineRoots
   /** The questions ssh is waiting on; without it none are listed and none can be answered. */
   askpass?: Pick<SshAskpass, 'pending' | 'answer'>
+  /** Nicknames, kinds, directions and removed hosts; without it machines are listed bare. */
+  meta?: MachineMeta
   now?: () => number
 }): MachinesRuntimeRegistration {
   const now = input.now ?? Date.now
+  const { meta } = input
+  /** A machine as Core reports it, with what the person told Adea about it. */
+  const describedMachine = <T extends { name: string }>(machine: T): T =>
+    meta ? { ...machine, ...meta.describe({ ssh: machine.name }) } : machine
   /** Keys this process scanned and showed, by host:port:fingerprint. */
   const offered = new Map<string, { offer: HostKeyOffer; expiresAt: number }>()
   const offerKey = (host: string, port: number, fingerprint: string) =>
@@ -176,7 +188,7 @@ export function registerMachinesRuntime(input: {
     'dev.machine.list': async (command) => {
       requireScope(command)
       devOperationDecoders['dev.machine.list'].request(command.body)
-      return guarded(async () => page(await input.machines.list()))
+      return guarded(async () => page((await input.machines.list()).map(describedMachine)))
     },
 
     'dev.machine.scanHostKeys': async (command) => {
@@ -195,7 +207,27 @@ export function registerMachinesRuntime(input: {
     'dev.machine.sshHosts': async (command) => {
       requireScope(command)
       devOperationDecoders['dev.machine.sshHosts'].request(command.body)
-      return guarded(async () => page(await input.machines.configHosts()))
+      return guarded(async () => {
+        const hosts = await input.machines.configHosts()
+        // Which hosts a listed machine was added from, and which were removed. A Core that is not
+        // up lists nothing, so nothing reads as added.
+        const names = await input.machines.list().then(
+          (machines) => machines.map((machine) => machine.name),
+          () => [] as string[]
+        )
+        const addedHosts = new Set([...names, ...names.flatMap((name) => meta?.hostOf(name) ?? [])])
+        const removedHosts = new Set(meta?.tombstones().map((tombstone) => tombstone.host) ?? [])
+        return page(
+          hosts.map((host) => {
+            const alreadyAdded = addedHosts.has(host.alias)
+            return {
+              ...host,
+              alreadyAdded,
+              previouslyRemoved: !alreadyAdded && removedHosts.has(host.alias),
+            }
+          })
+        )
+      })
     },
 
     'dev.machine.trustKnownHost': async (command) => {
@@ -228,8 +260,17 @@ export function registerMachinesRuntime(input: {
     'dev.machine.add': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.add'].request(command.body)
-      return guarded(() =>
-        input.machines.add(
+      const direction = (body.direction as MachineDirection | undefined) ?? 'this-controls-it'
+      // ssh lets this machine run things there; the other way needs Adea on that machine.
+      if (direction !== 'this-controls-it')
+        throw devError(
+          'invalid_state',
+          'an SSH machine is controlled from here; two-way needs Adea on that machine'
+        )
+      if (body.nickname !== undefined && sanitizeMachineLabel(body.nickname) === undefined)
+        throw devError('invalid_state', 'the nickname has nothing to show')
+      return guarded(async () => {
+        const added = await input.machines.add(
           {
             name: body.name as string,
             host: body.host as string,
@@ -244,19 +285,41 @@ export function registerMachinesRuntime(input: {
             temporary: body.temporary === true,
           }
         )
-      )
+        if (!meta) return added
+        // The nickname starts as the host the person picked: the SSH Host alias.
+        const host = body.host as string
+        meta.revive(host)
+        return {
+          ...added,
+          ...meta.set(
+            { ssh: added.name },
+            {
+              nickname: (body.nickname as string | undefined) ?? host,
+              ...(body.kind !== undefined ? { kind: body.kind as MachineKind } : {}),
+              direction,
+              host,
+            }
+          ),
+        }
+      })
     },
 
     'dev.machine.reconnect': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.reconnect'].request(command.body)
-      return guarded(() => input.machines.reconnect(body.name as string))
+      return guarded(async () =>
+        describedMachine(await input.machines.reconnect(body.name as string))
+      )
     },
 
     'dev.machine.rename': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.rename'].request(command.body)
-      return guarded(() => input.machines.rename(body.name as string, body.newName as string))
+      return guarded(async () => {
+        const renamed = await input.machines.rename(body.name as string, body.newName as string)
+        meta?.rename(body.name as string, renamed.name)
+        return describedMachine(renamed)
+      })
     },
 
     'dev.machine.askpassList': async (command) => {
@@ -287,7 +350,9 @@ export function registerMachinesRuntime(input: {
         const known = (await input.machines.list()).find((machine) => machine.name === name)
         if (!known) throw new MachineError('unknown_machine', `no machine named ${name}`)
         await input.machines.remove(name)
-        return known
+        const description = meta?.describe({ ssh: name }) ?? {}
+        meta?.forget({ ssh: name })
+        return { ...known, ...description }
       })
     },
   }

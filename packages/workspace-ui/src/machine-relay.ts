@@ -1,5 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SelfRelaySessionService } from './platform'
+import { lastUsedMachine, rememberMachineUsed } from './machine-selection'
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
@@ -28,11 +29,11 @@ export async function machineRelaySession(
 }
 
 /**
- * The desktop app's own session: on the main machine the window and the approver are one app, so
- * the window registers its key with the desktop, asks for approval, and pins the main machine only
- * when the keyring's main machine is the one the desktop says it is. Resolves true once approved;
- * false when this desktop is not the main machine or the approval did not arrive in time (the
- * caller tries again on its next connect). Nothing here asks the person.
+ * The desktop app's own session: on a machine that manages the workspace the window and the
+ * approver are one app, so the window registers its key with the desktop, asks for approval, and
+ * pins the workspace key only when it is the one the desktop says it is. Resolves true once
+ * approved; false when this desktop does not manage the workspace or the approval did not arrive
+ * in time (the caller tries again on its next connect). Nothing here asks the person.
  */
 export async function approveOwnRelaySession(input: {
   client: AgentHqApiClient
@@ -54,7 +55,7 @@ export async function approveOwnRelaySession(input: {
     const state = await session.approval()
     if (state.state === 'confirm_primary') {
       const { primaryFingerprint } = await input.service.register(fingerprint)
-      // Only the main machine this window runs on is ever pinned.
+      // Only the workspace key the desktop this window runs on vouches for is ever pinned.
       if (primaryFingerprint === null) {
         await wait(2_000)
         continue
@@ -84,7 +85,7 @@ export function relayApprovalCopy(
     case 'revoked':
       return 'This browser was removed. Ask again.'
     case 'pending':
-      return 'Approve this browser on your main machine.'
+      return 'Approve this browser on another of your devices.'
     default:
       return undefined
   }
@@ -234,7 +235,12 @@ export async function readMachineSelection(input: {
     }),
     import('@adea-ai/api-client/relay-machines'),
   ])
-  return { machines, choice: chooseRelayMachine(machines, input.chosenDeviceId) }
+  return {
+    machines,
+    choice: chooseRelayMachine(machines, input.chosenDeviceId, {
+      lastUsedDeviceId: lastUsedMachine(input.workspaceId),
+    }),
+  }
 }
 
 /** A fresh abandoned result per call; a superseded connection must not share mutable state. */
@@ -247,8 +253,8 @@ const abandonedConnection = (): MachineConnection => ({
 
 /**
  * Once this browser's relay is approved, opens the workspace's sealed history with the content key
- * the primary device wrapped to this session, and runs the workspace on one of the person's
- * machines: the primary device, or the machine the person chose. Lead turns and their children are
+ * a manager device wrapped to this session, and runs the workspace on one of the person's
+ * machines: the machine the person chose, else the one they used last, else one that can. Lead turns and their children are
  * driven there and recorded on Adea, Octy's prompts and answers cross Adea sealed, and model
  * connections are read and changed there, where that machine's provider keys live. History opens
  * from the key alone, so it does not wait for, or depend on, any machine being reachable. A chosen
@@ -262,7 +268,7 @@ export async function connectMachine(input: {
   canManage: () => Promise<boolean>
   /** A superseded connection must not publish drivers into a shared client. */
   current?: () => boolean
-  /** The machine the person chose for this workspace, or null for the primary device. */
+  /** The machine the person chose for this workspace, or null for the default. */
   chosenDeviceId?: string | null
   session?: MachineRelaySession
 }): Promise<MachineConnection> {
@@ -274,7 +280,7 @@ export async function connectMachine(input: {
     input.client.useMachineLeadEvents(input.workspaceId, null)
   }
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
-  // A browser that never trusted a main machine stays quiet: no key, no request.
+  // A browser that never trusted the workspace key stays quiet: no key, no request.
   const approval = (await session.pinned()) ? await session.approval() : null
   if (!current()) return abandonedConnection()
   if (approval?.state !== 'approved') {
@@ -310,7 +316,9 @@ export async function connectMachine(input: {
     import('@adea-ai/api-client/relay-machines'),
   ])
   if (!current()) return abandonedConnection()
-  const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null)
+  const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null, {
+    lastUsedDeviceId: lastUsedMachine(input.workspaceId),
+  })
   if (!choice.machine) {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
@@ -358,6 +366,9 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
+  // A machine that is online and now takes this browser's turns is the default next time.
+  if (choice.machine.state === 'online')
+    rememberMachineUsed(input.workspaceId, choice.machine.deviceId)
   return { historyOpens: true, machines, choice, synced }
 }
 

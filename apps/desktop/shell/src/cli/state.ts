@@ -530,12 +530,42 @@ function directPairCodePath(dataDir: string): string {
   return join(dataDir, 'cli', 'direct-pair-code.json')
 }
 
+/**
+ * What the session a code pairs may do here: `full` runs work, `view` only reads history; `both`
+ * when this machine's person asked for a two-way link (the desktop app asking for the reverse code
+ * of a pairing it made), `it-controls-this` otherwise.
+ */
+export type DirectPairRequestGrant = Readonly<{
+  access: 'full' | 'view'
+  direction: 'it-controls-this' | 'both'
+}>
+
 /** `adea pair` asks the running serve for a new pairing code under this id. */
-export function requestDirectPairCode(dataDir: string, now: () => number = Date.now): string {
+export function requestDirectPairCode(
+  dataDir: string,
+  now: () => number = Date.now,
+  grant: DirectPairRequestGrant = { access: 'full', direction: 'it-controls-this' }
+): string {
   const requestId = randomBytes(12).toString('base64url')
   rmSync(directPairCodePath(dataDir), { force: true })
-  writeJson(directPairRequestPath(dataDir), { requestId, requestedAt: now() })
+  writeJson(directPairRequestPath(dataDir), {
+    requestId,
+    requestedAt: now(),
+    access: grant.access,
+    direction: grant.direction,
+  })
   return requestId
+}
+
+/** The grant the pending request asked for; a request from before grants asks for full access. */
+export function readDirectPairRequestGrant(dataDir: string): DirectPairRequestGrant {
+  const value = readJson(directPairRequestPath(dataDir)) as
+    | { access?: unknown; direction?: unknown }
+    | undefined
+  return {
+    access: value?.access === 'view' ? 'view' : 'full',
+    direction: value?.direction === 'both' ? 'both' : 'it-controls-this',
+  }
 }
 
 /** `adea pair` gave up: its request is withdrawn, and any code issued for it removed. */

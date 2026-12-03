@@ -1,6 +1,6 @@
 // Approved roots on SSH machines, against a scripted machine: what a remote `git status` reports.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -59,5 +59,19 @@ describe('a remote git status', () => {
         { index: '?', worktree: '?', path: 'fresh.txt' },
       ],
     })
+  })
+})
+
+describe('a root names its machine as a folder host', () => {
+  test('derived on add and on reload, never written to the store', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'machine-roots-'))
+    dirs.push(dir)
+    const storePath = join(dir, 'roots.json')
+    const roots = createMachineRoots({ machines: machine(''), storePath })
+    const root = await roots.add('box', '/srv/app')
+    expect(root.hostId).toBe('ssh:box')
+    expect(readFileSync(storePath, 'utf8')).not.toContain('hostId')
+    const reloaded = createMachineRoots({ machines: machine(''), storePath })
+    expect(reloaded.roots()[0]).toMatchObject({ id: root.id, hostId: 'ssh:box' })
   })
 })

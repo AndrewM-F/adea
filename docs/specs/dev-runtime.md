@@ -2238,7 +2238,46 @@ it revokes each root bookmark the project used (its bindings' bookmarks and its
 repository records' bookmarks) that no remaining project still uses through a
 binding, a shared repository id, or a repository record it owns. `dev.session.create`
 binds the session to an in-scope binding and rejects a `repoId` outside its
-bound repositories with `identity_mismatch`. Every mutation enforces the scope
+bound repositories with `identity_mismatch`. It records where the session's
+folder is: `hostId`, a folder host id naming this runtime's own device
+(`device:<runtimeNodeId>`), and `folderPath`, the worktree's canonical root as
+the composition proved it; neither comes from the request body. A folder host
+id is `local`, `ssh:<name>`, `direct:<id>` or `device:<runtimeNodeId>`, with
+the part after the colon URI-encoded (`packages/types/src/machine-host.ts`,
+after Orca's `ExecutionHostId`), and is read relative to the runtime in the
+record's scope: a viewer on that device reads its own `device:` id as `local`
+(`folderHostForViewer`). Sessions stored before these fields keep decoding and
+listing without them; the decoder refuses a malformed host id or a path with
+control characters.
+
+A project has any number of folders (adea#316, `packages/types/src/project-folders.ts`,
+after Orca's `ProjectHostSetup`). A folder on this computer is one of the
+project's repository bindings: `dev.project.folderAdd` with a `rootBookmarkId`
+resolves the bookmark through the roots authority (never a body path), binds it
+as the project's next repository (or its first, creating the binding) and
+auto-adopts it as import does; one root is still bound to one project. A folder
+on an SSH machine is one of that machine's approved roots
+(`machineRootId`): only the association is stored, and a root can be in one
+project. `dev.project.folderRemove` forgets a machine folder (the root stays
+approved); a folder on this computer leaves with its project for now
+(`invalid_state`). The associations and each folder's `repoIdentity` (the
+canonical git remote key, `origin` then `upstream` then the first other remote,
+after T3 Code's `parseGitRemoteRepository`) live in
+`<dataDir>/dev-runtime/project-folders/folders-<scope digest>.json`, schema
+version 1; with no file (version 0) every binding's repositories are its
+folders and the first list writes them, and a file of another version is
+refused with `corrupt_state` and never rewritten. Each list reconciles the file
+with the register (dropping folders whose binding or approved root is gone).
+`resolveProjectFolder` returns `resolved`, `missing` or `ambiguous` (after
+Orca's `worktree-execution-host-resolution`): a path on two hosts is ambiguous
+and a folder on a machine never resolves to a local path. `projectFolderTarget`
+turns a resolved folder into where work runs: this computer, an SSH machine's
+root, or (for a `direct:` host, adea#315) that machine's own Dev Runtime
+(`kind: 'peer'`, "Dev work on machines this app controls"); a folder on an
+account device has no target yet. A harness launched in
+a project with more than one folder gets one line per folder (machine name,
+path and repository) after the memory preamble, only when a first delivery is
+sent anyway. Every mutation enforces the scope
 triple (`unauthorized`), the ownership epoch (`stale_generation`), and
 optimistic concurrency (`stale_version`); a stored record that fails structural
 decode fails closed with `corrupt_state` and is retained unread. Other Dev
@@ -2334,6 +2373,36 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   review. **Diff counts** come from one `dev.worktree.diffSummary` batch for
   the worktree rows on screen (expanded projects only, checkout and
   session-derived rows excluded, at most 50 ids).
+- **Machines** (`dev.machine.list`, `dev.machine.roots`) follow the cloud
+  projects: one row per SSH machine, titled with its `nickname` (else its
+  name) and drawn with the icon of its `kind`, with the approved folders on it
+  as leaves. The grouping row stays so a machine with no folders yet is still
+  listed, but the folders carry the machine themselves.
+- **Host marks** (`resolveHostDisplay` in `machines/host-display.ts`, after
+  Orca's): every folder row on a machine ends with a small mark for that
+  machine (laptop, desktop, server or cloud, its off variant in the
+  destructive tone when it is unreachable or needs a login), and once any
+  other machine is listed every local worktree, checkout and session row ends
+  with a monitor for this computer; with this computer alone no row has one.
+  Hovering a mark names the machine ("On devbox · Linux · reachable"), and the
+  same words are in the row for screen readers. The title is always the
+  person's name for the machine; what the machine reports about itself (its
+  hostname) only ever fills the words after it.
+- **Project folders** (`dev.project.folderList`, adea#316): a project lists
+  every folder it has. Its folders on this computer are its checkout and
+  worktree rows as above; its folders on SSH machines follow them, one leaf
+  each with that machine's mark, and open like a machine's folder does (their
+  terminals and harnesses go through `dev.machine.terminalCreate` and
+  `dev.machine.harnessLaunch` with the folder's root). A machine row keeps only
+  the approved folders no project has. When two folders of a project hold the
+  same repository (the same canonical git remote, `origin` first), each mark's
+  hover adds "Also on" and the other machines. The project row menu's "Add
+  folder" picks This computer (the folder picker, then
+  `dev.project.authorizeRoot` and `dev.project.folderAdd`) or Another machine
+  (an approved folder there, or a path approved with `dev.machine.rootAdd`
+  first). A folder on a machine's leaf menu has "Remove from project". New
+  session on a project with no folder on this computer opens its first folder
+  on a machine.
 - **Counts** for collapsed workspaces and the "Needs you" strip add the
   desktop `dev.summary.workspaces` counts (polled by the desktop lane every
   60s while the document is visible and again when it becomes visible) to the
@@ -4565,14 +4634,38 @@ trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
   made), so the key it scans, stores and checks is under the name ssh checks:
   the resolved host name and port, or the config's `HostKeyAlias`.
 - `dev.machine.sshHosts` lists the concrete `Host` aliases of the person's
-  `~/.ssh/config` (following `Include`, leaving patterns out, at most 64), each
-  as ssh resolves it and with `known` set when Adea or the person's own
-  known_hosts already trusts its key. After them come the online machines of
+  `~/.ssh/config` (following `Include` with OpenSSH's glob rules, leaving
+  patterns and `Match` blocks out, at most 64; the discovery is ported from
+  T3 Code), each as ssh resolves it and with `known` set when Adea or the
+  person's own known_hosts already trusts its key, with `source:
+  "ssh-config"`. Then come the hosts the person's own `known_hosts` and
+  `known_hosts2` name in the clear that no alias already covers (hashed `|1|`
+  lines and wildcard names skipped, at most 32), with `source: "known-hosts"`
+  and their pinned port. After them come the online machines of
   the person's tailnet (`tailscale status --json`, at most 32, phones left out,
   none the config already names), with `source: "tailscale"` and their short
   `label`; their `alias` is the MagicDNS name, or the tailnet IPv4 address
-  without MagicDNS. Their host keys are approved like any other host's. Nothing
+  without MagicDNS. Their host keys are approved like any other host's. Each
+  host carries `alreadyAdded` (a listed machine was added from it) and
+  `previouslyRemoved` (a machine added from it was removed: the Add machine
+  sheet still lists it, but Add all skips it until it is added again). Nothing
   is connected to.
+- Adea keeps what it knows about a machine beyond its connection in
+  `<dataDir>/dev-runtime/ssh/machines.json`, never in Core: the person's
+  `nickname` (control, format and separator characters removed, at most 64,
+  as Orca's `sanitizeDeviceLabel` does), its `kind` (`this-computer`,
+  `laptop`, `desktop`, `server` or `cloud`), the `direction` chosen when it was
+  added (`this-controls-it`, `it-controls-this` or `both`), the host it was
+  added from, and the removed hosts' tombstones (at most 50). `dev.machine.add`
+  takes an optional `nickname` (the host as typed, which is the SSH Host alias,
+  when absent), `kind` and `direction`; an SSH machine is only ever controlled
+  from here, so any other direction is `invalid_state`. `dev.machine.directPair`
+  takes `kind` and `direction` and keeps them for the paired id; what each
+  side may do is granted elsewhere. `dev.machine.list`, `rename`, `reconnect`,
+  `remove` and the `direct*` replies carry the description.
+  `dev.machine.describe` with one of `name` (an SSH machine) or `directId` (a
+  paired one) sets a listed machine's `nickname` or `kind`; an unknown machine
+  is `not_found`.
 - Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
   fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
   fingerprint this process just showed (it expires after ten minutes) and a
@@ -4665,6 +4758,113 @@ or SSH:
   machine's store: each prompt is opened here and sealed again under that
   machine's content key, from the wraps its listener hands this session, and
   each answer is opened from that key and kept under this machine's own.
+- `dev.machine.directPair` also takes an optional `direction`. `this-controls-it` (the
+  default) pairs as above. `both` then offers the machine a one-time code for
+  this machine's own `adea serve --listen` (asked for the way `adea pair` asks),
+  sent as one authenticated relay command (`metadata_command`, the protocol's
+  HPKE seal and signature) from the session just paired to the machine's device
+  key (`pi-device/direct-reverse-offer.ts`). The machine's operator approves the
+  offer there (`adea sessions approve <code>`), and only then does it pair back,
+  so each direction is approved on the machine it controls. Nothing listening
+  here records `not_listening`; the pairing itself still succeeds.
+  `it-controls-this` asks only to be controlled: it needs this machine's
+  listener first (otherwise `permission_denied`, since the pairing would give
+  this app control instead), sends the same offer marked reverse-only, never
+  runs agents there, and once the machine links back it revokes this
+  session's grant, so only the machine's link to this one remains.
+
+#### Control grants
+
+Every machine keeps who may control it in `<data dir>/components/machines/
+control-grants.json` (`pi-device/control-grants.ts`): one grant per peer, with
+`access` (`full` runs work, the keyring's command scope; `view` only reads
+history, its content scope), `direction` (`it-controls-this`, or `both` when this
+machine also links to the peer), `via` (`direct`, `account` or `ssh`) and its
+grant and revocation times. A file that does not parse is never replaced, and
+then every peer but this machine's own keys is refused.
+
+- A direct pairing records its grant when this machine's listener approves it,
+  with the access `adea pair` was asked for (`--view` for view). Before an
+  envelope reaches the Pi host, the listener checks its sender's grant
+  (`pi-device/control-gate.ts`): no grant, a revoked one or a `view` one is
+  refused with 403 and never forwarded. On the first run with grants, every
+  session the direct keyring already listed before this machine first ran a
+  gate keeps its access as a grant marked `migrated`; the store records that
+  time (`installedAt`) as soon as a gate exists, and a key approved later is
+  never carried in (it needs a grant made here). Revoking a direct grant also revokes the key in the next keyring
+  revision, and a key revoked there loses its grant.
+- `dev.machine.grantList` lists this machine's grants ("Who can control this
+  machine"), live and revoked, including those of an `adea serve` on the same
+  machine. `dev.machine.grantRevoke` revokes one by id; a grant held by
+  `adea serve` is revoked by serve on its next round, through the same request
+  file `adea sessions revoke` writes.
+- `dev.machine.linkList` lists the machines this app controls, with which way
+  each link goes and where the reverse half of a two-way link stands.
+
+#### Dev work on machines this app controls
+
+A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
+`dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that
+machine; this app only sends sealed requests and reads the answers (`dev.peer.*`, all in this app's
+own scope, `channel_unauthorized` otherwise).
+
+- `dev.peer.list` lists every direct machine this app controls (not one linked only the other way)
+  as `PeerMachine`: `grant` is `live` once the machine answered `peer.hello` through a route whose
+  keyring the pinned primary key signed, with its `access` (`full` or `view`), its own Dev `scope`
+  and its label; `revoked` once it refused this app's key or grant; `unknown` until it answers. An
+  answer is reused for 30 seconds (`refresh` asks again). A machine that answers with this app's
+  runtime node id, or with one another machine also claims, is listed `unknown` with no scope, so
+  nothing is routed to it.
+- `dev.peer.projects`, `dev.peer.sessions` and `dev.peer.worktrees` read that machine's
+  `dev.project.list`, `dev.session.list` and `dev.worktree.list`. `dev.peer.exec` sends one listed
+  operation (`peerOperation`, its `body` and an optional resource `binding`); an operation off the
+  list is `unsupported_capability` and is never sent. The reply is the machine's own reply value,
+  or its own `DevError`.
+- Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
+  `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
+  closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
+  open to one machine; the machine's listener holds eight per address.
+- On the machine, each admitted request is built into a fresh `DevCommand` in that machine's own
+  scope (new request id and nonce, 30-second expiry, the registry's capabilities, a resource only
+  for an operation that binds one) and dispatched through the authority's in-process lane, so scope
+  admission, capability derivation and resource generation checks run as for its own window. The
+  asking machine names nothing but the body and resource. Operations that change something are
+  logged with the grant's label.
+- Only a Dev session's terminals are reachable (`peerMaySee`, `isDevSession` in
+  `dev-runtime/terminal/register.ts`): a terminal of this machine's person with no Dev session
+  behind it (an SSH folder's shell, a standalone shell) is `not_found` to `peer.terminal.read` and
+  `peer.terminal.write` (404) and to `dev.terminal.resize` and `dev.terminal.signal` (by body and
+  resource), is left out of `dev.terminal.list`, and `dev.terminal.list` and `dev.terminal.create`
+  refuse any `runtimeSessionId` that is not a Dev session. A `view` grant reads only: writes,
+  creates, resizes and signals are refused before they reach the Dev Runtime.
+- Terminals: `peer.terminal.read` returns output from a byte sequence (`PeerTerminalChunk`, up to
+  96 KiB, waiting up to 1.5 s for output) and `peer.terminal.write` sends up to 16 KiB of input.
+  The machine keeps one viewer and a 1 MiB window of output per asking machine and terminal
+  (`dev-runtime/peer/terminal-pump.ts`); a sequence outside the window, or a new generation, starts
+  a new viewer, which repaints the current screen first. Each machine holds at most eight viewers
+  (32 in all); one nobody read for a minute is detached, and the terminal keeps running. Input goes
+  through the terminal's input authority and the session's checkpoint check, as local input does.
+  While a machine holds viewers, the app checks every second that its grant in serve's store is
+  still live; once it is not, its viewers are detached and their buffered output dropped at once,
+  and a read waiting on them ends `lost` with no data.
+- The window (`apps/web/src/lib/desktop-peer-router.ts`) routes each command by its scope: this
+  app's scope goes to the shell as before; a scope a `live` machine answered with is wrapped as
+  `dev.peer.exec` and answered under the caller's operation and request id; a scope a machine once
+  answered with but whose grant is no longer live is `permission_denied`; any other scope is
+  `identity_mismatch`, and nothing is sent for either. `dev.terminal.attach` and
+  `dev.terminal.input` for a machine's terminal mint local stream grants in that machine's scope,
+  whose sockets poll `peer.terminal.read` and send `peer.terminal.write`. Output from a machine
+  passes through `apps/web/src/lib/peer-terminal-filter.ts` before the pane sees it: OSC 0, 1, 2
+  (titles), 4, 10, 11, 12 and their resets 104, 110, 111, 112 (colors) and 133 (prompt marks) are
+  kept; every other OSC (52 clipboard, 8 hyperlinks, 7 cwd, notifications, private ones) and every
+  DCS, APC, PM and SOS string, in ESC or UTF-8 C1 form, is replaced byte for byte with NUL, so
+  frame sequences still count the machine's bytes. A sequence cut across reads is held until it
+  can be decided, and frames stay contiguous.
+- The Dev sidebar lists each such machine's projects as rows named "{project} on {machine}" with the
+  machine's host mark, and their live sessions as leaves; a machine with no project keeps a bare
+  row. Opening a session shows its terminals in a pane titled "{session} on {machine}". New session
+  on such a row starts the session on the machine in the project's main checkout and opens its
+  first terminal there. A `view` grant shows the terminals read-only.
 
 #### Approved roots
 
@@ -4686,6 +4886,8 @@ weaker mode:
   only when both the top level and the git directory lie inside the root
   (`gitdir_unproven` otherwise, e.g. a `.git` file pointing out of the root, a
   repository above the root; `not_git_repo` when there is none).
+- A root reply carries `hostId` (`ssh:<machine>`), derived like its
+  `runtimeSessionId` and never stored; older hosts leave it out.
 - `dev.machine.terminalCreate` starts a terminal on the machine in a directory
   proven under a root; it is labelled with the root as its worktree and is
   adopted after an app restart for its own scope only.

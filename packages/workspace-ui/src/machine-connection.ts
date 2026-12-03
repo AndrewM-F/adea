@@ -18,19 +18,19 @@ import { createMembershipHintFlight } from './membership-hint-flight'
 import type { SelfRelaySessionService } from './platform'
 
 /**
- * The one machine a local workspace runs on: this one, always the primary and always present. It
- * reads online only while its agent host answers; offline, nothing runs anywhere else instead.
+ * The one machine a local workspace runs on: this one, always present. It reads online only while
+ * its agent host answers; offline, nothing runs anywhere else instead.
  */
 function localMachineSelection(online: boolean, lastSeenAt: string | null): MachineSelection {
   const machine = {
     runtimeNodeId: LOCAL_MACHINE_ID,
     deviceId: LOCAL_MACHINE_ID,
     name: 'This computer',
-    primary: true,
+    manager: true,
     state: online ? 'online' : 'offline',
     lastSeenAt: online ? null : lastSeenAt,
   } as const
-  return { machines: [machine], choice: { machine, reason: 'primary' } }
+  return { machines: [machine], choice: { machine, reason: 'this_machine' } }
 }
 
 /** When each local workspace's agent host last answered, for "offline, last seen 2 min ago". */

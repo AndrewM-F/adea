@@ -67,7 +67,7 @@ const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string
  * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
  */
 function questionAnswerErrorMessage(error: unknown): string {
-  if (error instanceof MachineNotConnectedError) return 'Connect your main machine to answer.'
+  if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to answer.'
   if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
     const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
     if (message) return message

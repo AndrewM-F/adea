@@ -35,6 +35,7 @@ import {
 } from '@adea-ai/types/dev-runtime'
 
 import { createDesktopStreamTransport } from './desktop-stream-transport'
+import { createPeerRouter } from './desktop-peer-router'
 import { sessionNameFor } from './session-name'
 import type { DevScopeSelection } from './desktop-dev-scope'
 
@@ -357,10 +358,15 @@ export function createDesktopDevRuntimeService(
       : undefined
 
   if (options.scope) {
+    // Commands for a machine this app controls go there; any other scope is refused (adea#315).
+    const boundScope = options.scope
+    const router = execute
+      ? createPeerRouter({ execute, self: () => boundScope, nameSession: sessionNameFor })
+      : undefined
     return createBoundService({
-      execute,
+      execute: router?.execute,
       shellScope: options.scope,
-      streams,
+      streams: router ? router.streams(streams) : streams,
       events,
       readCapabilitySnapshot,
     })
@@ -376,6 +382,9 @@ export function createDesktopDevRuntimeService(
   // The shell could not compose its Dev Runtime host (a fixed, typed reason; no detail).
   let runtimeFault: DevErrorCode | undefined
   let keyringProblem: DevKeyringProblem | undefined
+  // This app's own scope and the machines it controls (adea#315): every other scope is refused.
+  const router = createPeerRouter({ execute, self: () => shellScope, nameSession: sessionNameFor })
+  const routedStreams = router.streams(streams)
   // The scope projection settles after the first render of any view that reads `state()`, so
   // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.
   const [settled, setSettled] = createSignal(0)
@@ -504,7 +513,7 @@ export function createDesktopDevRuntimeService(
       settled()
       return shellScope
     },
-    ...(streams ? { streams: () => streams } : {}),
+    ...(streams ? { streams: () => routedStreams } : {}),
     ...(events ? { events: () => events } : {}),
     projection: async (requestedScope) => {
       const scope = await projectedScope
@@ -530,7 +539,7 @@ export function createDesktopDevRuntimeService(
     },
     execute: async (command) => {
       try {
-        return reviveBufferJson(await execute(command))
+        return reviveBufferJson(await router.execute(command))
       } catch (error) {
         return {
           schemaVersion: 1,

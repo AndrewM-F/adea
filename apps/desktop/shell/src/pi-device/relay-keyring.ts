@@ -1,30 +1,55 @@
-// The primary device's side of the sender keyring: it signs which keys may send this workspace's
-// machines a command, and publishes the newest revision through Adea, which only stores and
-// forwards it. The first revision lists this device alone; approving a browser or phone session, or
-// another of the member's machines, adds its key in a later revision. The keyring holds public keys only, so its file is not secret.
-// Its revisions start at CLOUD_KEYRING_FIRST_REVISION, above the loopback session's own keyring
-// signed by the same key (keyring-origin.ts), so the two never share a revision.
-import { readFileSync } from 'node:fs'
+// The manager devices' side of the sender keyring: any of them signs which keys may send this
+// workspace's machines a command, and publishes the newest revision through Adea, which verifies,
+// stores and forwards it. The genesis device (the first to pair, which every machine pins) signs
+// the first revision, listing itself alone. Approving a browser or phone session, or another of
+// the member's machines, adds its key in a later revision. A device manages only when a manager
+// makes it one; the genesis device asks its person once which of their machines manage beside it,
+// so the owner never depends on one device. Any manager approves, revokes, and makes another
+// device a manager or stops it managing; the keyring's manager certificates prove each one back to
+// the genesis key. Each device also keeps the head of the newest keyring it accepted (version,
+// revision, digest, last manager certificate and every revocation, `<keyring>.head.json`), and
+// takes only a keyring that extends it, so neither Adea nor a removed manager can roll it back or
+// fork it. The keyring holds public keys only, so its file is not secret. Its revisions start at CLOUD_KEYRING_FIRST_REVISION, above
+// the loopback session's own keyring (keyring-origin.ts), so the two never share a revision.
+import { existsSync, readFileSync } from 'node:fs'
 
 import {
+  appendManagerCertificate,
+  certifyKeyringManagers,
   decodeBase64Url,
   encodeBase64Url,
+  isKeyringManager,
+  keyringDigest,
+  keyringGenesis,
+  keyringHead,
+  KeyringHeadSchema,
+  keyringManagers,
   relayEncryptionKeyId,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
   relaySigningKeyPairFromSeed,
   signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
+  type AuthorizedSenderKey,
   type AuthorizedSenderKeyring,
+  type AuthorizedSenderKeyringBody,
+  type KeyringHead,
+  type KeyringManager,
+  type ManagedSenderKeyringBody,
   type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/release-version'
+
 import {
+  KEYRING_V2_MINIMUM_SOFTWARE_VERSION,
+  parsePiRelayApprovers,
   parsePiRelaySessionApproval,
   piRelayDeviceDenialSigningInput,
   verifyPiRelayDeviceDenial,
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
+  type PiRelayApprover,
   type PiRelaySessionApproval,
 } from '../../../../../packages/types/src/pi-device-relay'
 
@@ -40,7 +65,7 @@ import {
 import type { PiDevicePairing } from './pairing'
 import { contentKeyStatePath, publishContentKeyWraps } from './relay-content-keys'
 
-export type RelayKeyringPublication = 'not_primary' | 'published' | 'kept' | 'refused'
+export type RelayKeyringPublication = 'not_manager' | 'published' | 'kept' | 'refused'
 
 export type KeyringInput = Readonly<{
   cloudOrigin: string
@@ -54,58 +79,61 @@ export type KeyringInput = Readonly<{
   fetchImpl?: typeof fetch
 }>
 
+/** This device's signing key and the newest keyring it manages. */
+type Managed = Readonly<{ signer: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
+
 /**
- * On the primary device, makes sure the workspace has a signed keyring that lists this device and
- * hands the newest one to Adea. Another machine does nothing: it only verifies what it receives.
+ * On a manager device, makes sure the workspace has a signed keyring and hands the newest one to
+ * Adea, then wraps the content key to any key that lacks it. The genesis device signs the first
+ * revision. A device that does not manage the keyring does nothing: it only verifies what it gets.
  */
-export async function publishPrimaryRelayKeyring(
+export async function publishManagedRelayKeyring(
   input: KeyringInput
 ): Promise<RelayKeyringPublication> {
-  const current = await primaryKeyring(input)
+  const current = await managedKeyring(input)
   if (typeof current === 'string') return current
-  const published = await publish(input, current.keyring)
-  if (published !== 'refused') await publishContentKeys(input, current)
-  return published
+  const answer = await publish(input, current.keyring)
+  if (answer === 'refused') return answer
+  await publishContentKeys(input, current)
+  return answer === 'kept' ? 'kept' : 'published'
 }
 
 /** Wraps the workspace content key to every key in the newest keyring, rotating when needed. */
-function publishContentKeys(
-  input: KeyringInput,
-  current: Readonly<{ primary: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
-) {
+async function publishContentKeys(input: KeyringInput, current: Managed) {
   return publishContentKeyWraps({
     cloudOrigin: input.cloudOrigin,
     workspaceId: input.workspaceId,
     headers: desktopHeaders(input),
     identity: input.identity,
     keyring: current.keyring,
-    primary: current.primary,
+    signer: current.signer,
+    pinned: await pinnedGenesisKey(input.pairing),
     statePath: contentKeyStatePath(input.statePath),
     ...(input.now ? { now: input.now } : {}),
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
   })
 }
 
-/** The request another of the member's machines left for the primary device to answer. */
+/** The request another of the member's machines left for the manager devices to answer. */
 export type RelayDeviceApprovalRequest = Readonly<{
   requestId: string
-  /** This machine shows it, for its person to match against the primary device's prompt. */
+  /** This machine shows it, for its person to match against the prompt on a manager device. */
   fingerprint: string
   expiresAt: string
   denied?: true
 }>
 
 /**
- * On a machine that is not the workspace's primary device, asks the primary device to add this
- * machine's pairing key to the keyring, so it may sign to the workspace and receive content key
- * wraps. The encryption key travels signed by the signing key the primary device's person compares,
- * so Adea cannot swap it. The primary device answers in its approval queue.
+ * On a machine that does not manage the keyring, asks the manager devices to add this machine's
+ * pairing key to the keyring, so it may sign to the workspace and receive content key wraps. The
+ * encryption key travels signed by the signing key the approving person compares, so Adea cannot
+ * swap it. Every manager device shows the request; the first to answer decides.
  */
 export async function requestRelayDeviceApproval(
   input: KeyringInput & Readonly<{ label: string; retryRequestId?: string }>
-): Promise<RelayDeviceApprovalRequest | 'primary' | 'refused'> {
+): Promise<RelayDeviceApprovalRequest | 'manager' | 'refused'> {
   const { pairing, identity } = input
-  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
+  if (isGenesis(pairing)) return 'manager'
   const signing = await deviceSigningKey(identity)
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
     identity.relaySecrets.encryptionPrivateKey
@@ -145,20 +173,31 @@ export async function requestRelayDeviceApproval(
     !ownsDeviceRequest(input, approval, signing.publicKey)
   )
     return 'refused'
-  if (
-    approval.denialSignature &&
-    !(await verifyPiRelayDeviceDenial(
-      pairing.controlPlaneWorkspaceId,
-      approval,
-      pairing.relay.primarySigningPublicKey
-    ))
-  )
-    return 'refused'
+  if (approval.denialSignature && !(await deniedByManager(input, approval))) return 'refused'
   return {
     requestId: approval.requestId,
     fingerprint: await piRelayKeyFingerprint(signing.publicKey),
     expiresAt: approval.expiresAt,
     ...(approval.denialSignature ? { denied: true as const } : {}),
+  }
+}
+
+/**
+ * The devices that can approve this machine or session now, by the names the person gave them, so
+ * a waiting machine can say where to look. Empty when Adea cannot say.
+ */
+export async function relayApprovers(input: KeyringInput): Promise<PiRelayApprover[]> {
+  try {
+    const response = await cloudFetch(input.fetchImpl)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring?approvers=1`,
+      { method: 'GET', headers: desktopHeaders(input) }
+    )
+    if (!response.ok) return []
+    return parsePiRelayApprovers(await response.json().catch(() => null)).filter(
+      (approver) => approver.deviceId !== input.pairing.runtimeNodeRefId
+    )
+  } catch {
+    return []
   }
 }
 
@@ -174,20 +213,37 @@ function ownsDeviceRequest(
   )
 }
 
+/** Whether a manager of the verified keyring (the genesis key, before one) signed this denial. */
+async function deniedByManager(
+  input: KeyringInput,
+  denial: PiRelaySessionApproval,
+  keyring?: AuthorizedSenderKeyring
+): Promise<boolean> {
+  let managers: string[] = [input.pairing.relay.primarySigningPublicKey]
+  try {
+    const verified = keyring ?? (await verifiedRelayKeyring(input))
+    managers = keyringManagers(verified).map((manager) => manager.signingPublicKey)
+  } catch {
+    // No keyring yet: only the genesis device can have answered.
+  }
+  return verifyPiRelayDeviceDenial(input.pairing.controlPlaneWorkspaceId, denial, managers)
+}
+
 /**
- * Only the pinned primary's signed keyring counts as approval. An optional denial for the exact
- * pending request comes back with the same keyring read.
+ * Only a manager-signed keyring counts as approval. An optional denial for the exact pending
+ * request comes back with the same keyring read.
  */
 export async function relayDeviceEnrolled(
   input: KeyringInput,
   requestId?: string
-): Promise<'primary' | 'enrolled' | 'not_enrolled' | 'denied' | 'unavailable'> {
+): Promise<'manager' | 'enrolled' | 'not_enrolled' | 'denied' | 'unavailable'> {
   const { pairing, identity } = input
-  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
+  if (isGenesis(pairing)) return 'manager'
   try {
     const answer = await readRelayKeyring(input, requestId)
     const keyring = await verifyRelayKeyringAnswer(input, answer?.keyring)
     const own = await deviceSigningKey(identity)
+    if (isKeyringManager(keyring, own.keyId)) return 'manager'
     if (
       keyring.entries.some(
         (entry) =>
@@ -200,11 +256,7 @@ export async function relayDeviceEnrolled(
       requestId &&
       denial?.requestId === requestId &&
       ownsDeviceRequest(input, denial, own.publicKey) &&
-      (await verifyPiRelayDeviceDenial(
-        pairing.controlPlaneWorkspaceId,
-        denial,
-        pairing.relay.primarySigningPublicKey
-      ))
+      (await deniedByManager(input, denial, keyring))
     )
       return 'denied'
     return 'not_enrolled'
@@ -213,12 +265,16 @@ export async function relayDeviceEnrolled(
   }
 }
 
-/** What the primary device's person compares before approving a session or another machine. */
+/** What a manager device's person compares before approving a session or another machine. */
 export type RelaySessionApprovalPrompt = Readonly<{
   workspaceId?: string
   requestId: string
-  /** `device` when another of the member's machines asks, `session` for a browser or phone. */
-  kind: 'device' | 'session'
+  /**
+   * `device` when another of the member's machines asks, `session` for a browser or phone, and
+   * `control` when a device or session the keyring lists first sends this machine a command
+   * (account-control-gate.ts): approving lets it control this machine.
+   */
+  kind: 'device' | 'session' | 'control'
   /** The member who asked, as Adea names them; the fingerprints are what prove the key. */
   memberName: string
   /** Whether the member is this device's own person. */
@@ -228,7 +284,10 @@ export type RelaySessionApprovalPrompt = Readonly<{
   label: string
   /** Must match the fingerprint the session or machine shows. */
   sessionFingerprint: string
-  /** The session shows this one, for its person to match against this device. */
+  /**
+   * The workspace key's fingerprint (its genesis key, which every session pins), for the session
+   * to match against this device.
+   */
   deviceFingerprint: string
   requestedAt: string
 }>
@@ -236,7 +295,7 @@ export type RelaySessionApprovalPrompt = Readonly<{
 /** Only an explicit answer can produce a denial receipt. */
 export type RelayApprovalDecision = true | false | 'denied'
 
-/** A workspace member as the primary device reads them from Adea. */
+/** A workspace member as a manager device reads them from Adea. */
 type WorkspaceMember = Readonly<{ displayName: string | null; role: string; userId: string }>
 
 /** Roles whose sessions may run work on the machines; every other member only reads history. */
@@ -262,18 +321,17 @@ async function workspaceMembers(input: KeyringInput): Promise<Map<string, Worksp
 }
 
 /**
- * On the primary device, answers each workspace member's session that asked for the workspace's
- * keys. A session is approved only after this device's person confirmed that both fingerprints
- * match. Sessions of members who may run work get command access; every other member's session
- * only reads history. An approval adds the session's key in a new signed revision; any other
- * answer only removes the request.
+ * On every manager device, answers each workspace member's session or machine that asked for the
+ * workspace's keys. Every manager sees the same requests; the first answer wins, and the request is
+ * then gone for the others. A key is approved only after this device's person confirmed that both
+ * fingerprints match. Sessions of members who may run work get command access; every other
+ * member's session only reads history. Approving never makes a manager. An approval adds the key in a new signed revision; any other answer
+ * only removes the request.
  */
 export async function answerRelaySessionApprovals(
   input: KeyringInput &
     Readonly<{ confirm: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision> }>
-): Promise<Readonly<{ approved: number; declined: number }> | 'not_primary' | 'refused'> {
-  const current = await primaryKeyring(input)
-  if (typeof current === 'string') return current
+): Promise<Readonly<{ approved: number; declined: number }> | 'not_manager' | 'refused'> {
   const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
   let listed: unknown
   try {
@@ -293,7 +351,10 @@ export async function answerRelaySessionApprovals(
   )
     .map(parsePiRelaySessionApproval)
     .filter((approval): approval is PiRelaySessionApproval => approval !== null)
+  // An idle round reads nothing more: neither the keyring nor the roster (adea#292).
   if (approvals.length === 0) return { approved: 0, declined: 0 }
+  let current = await managedKeyring(input)
+  if (typeof current === 'string') return current
   // The roster decides only another member's request, so a round with none never reads it
   // (adea#292): the person's own sessions and machines are the usual requests.
   const others = approvals.some(
@@ -301,28 +362,29 @@ export async function answerRelaySessionApprovals(
   )
   const members = others ? await workspaceMembers(input) : new Map<string, WorkspaceMember>()
   if (!members) return 'refused'
-  const deviceFingerprint = await piRelayKeyFingerprint(current.primary.publicKey)
-  let keyring = current.keyring
+  const deviceFingerprint = await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey)
   let approved = 0
   let declined = 0
   let denialRefused = false
   for (const approval of approvals) {
     const kind = approval.deviceId === undefined ? 'session' : 'device'
     const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
-    // A revoked key is never listed again, and a machine still listed, this one above all, is
-    // never listed twice under a new key.
-    const known = keyring.entries.some(
-      (entry) =>
-        entry.senderKeyId === senderKeyId ||
-        (approval.deviceId !== undefined &&
-          entry.deviceId === approval.deviceId &&
-          entry.revokedAt === undefined)
-    )
+    const known = (keyring: AuthorizedSenderKeyring) =>
+      // A revoked key is never listed again, and a machine still listed, this one above all, is
+      // never listed twice under a new key.
+      keyring.entries.some(
+        (entry) =>
+          entry.senderKeyId === senderKeyId ||
+          (approval.deviceId !== undefined &&
+            entry.deviceId === approval.deviceId &&
+            entry.revokedAt === undefined)
+      )
     const isSelf = approval.principalId === input.pairing.relay.principalId
     const member = members.get(approval.principalId)
     const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
+    const wasKnown = known(current.keyring)
     const decision =
-      !known &&
+      !wasKnown &&
       (isSelf || member !== undefined) &&
       (await vouchesForEncryptionKey(approval)) &&
       (await input.confirm({
@@ -338,35 +400,28 @@ export async function answerRelaySessionApprovals(
         requestedAt: approval.requestedAt,
       }))
     if (decision === true) {
-      const issuedAt = (input.now?.() ?? new Date()).toISOString()
-      const { signature: _signature, ...body } = keyring
-      keyring = await signCloudKeyring(
-        {
-          ...body,
-          revision: keyring.revision + 1,
-          issuedAt,
-          entries: [
-            ...keyring.entries,
-            {
-              senderKeyId,
-              kind,
-              principalId: approval.principalId,
-              ...(approval.deviceId === undefined ? {} : { deviceId: approval.deviceId }),
-              signingPublicKey: approval.signingPublicKey,
-              encryptionKeyId: await relayEncryptionKeyId(approval.encryptionPublicKey),
-              encryptionPublicKey: approval.encryptionPublicKey,
-              approvedAt: issuedAt,
-              ...(access === 'content' ? { scope: 'content' as const } : {}),
-            },
-          ],
-        },
-        current.primary
-      )
-      // The signed revision is kept before it is published, so it is never lost or reused.
-      writeKeyring(input.statePath, keyring)
-      if ((await publish(input, keyring)) === 'refused') return 'refused'
+      const encryptionKeyId = await relayEncryptionKeyId(approval.encryptionPublicKey)
+      const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {
+        // Another manager approved it meanwhile: nothing more to sign.
+        if (known(keyring)) return null
+        const entry: AuthorizedSenderKey = {
+          senderKeyId,
+          kind,
+          principalId: approval.principalId,
+          ...(approval.deviceId === undefined ? {} : { deviceId: approval.deviceId }),
+          signingPublicKey: approval.signingPublicKey,
+          encryptionKeyId,
+          encryptionPublicKey: approval.encryptionPublicKey,
+          approvedAt: issuedAt,
+          ...(access === 'content' ? { scope: 'content' as const } : {}),
+        }
+        // Approving never makes a manager: only a manager's explicit choice does.
+        return { entries: [...keyring.entries, entry] }
+      })
+      if (committed === 'refused' || committed === 'not_manager') return 'refused'
+      current = committed
       approved += 1
-    } else if (!known) declined += 1
+    } else if (!wasKnown) declined += 1
     const explicitDeviceDenial = decision === 'denied' && approval.deviceId !== undefined
     try {
       const path = `${base}/${approval.requestId}?principal=${encodeURIComponent(approval.principalId)}`
@@ -374,7 +429,7 @@ export async function answerRelaySessionApprovals(
         const signature = new Uint8Array(
           await crypto.subtle.sign(
             'Ed25519',
-            current.primary.privateKey,
+            current.signer.privateKey,
             piRelayDeviceDenialSigningInput(input.pairing.controlPlaneWorkspaceId, approval)
           )
         )
@@ -388,7 +443,7 @@ export async function answerRelaySessionApprovals(
           denialRefused = true
           continue
         }
-        // Older workers let the primary close a request and let the requester expire its code.
+        // Older workers let a manager close a request and let the requester expire its code.
       }
       await cloudFetch(input.fetchImpl)(path, {
         method: 'DELETE',
@@ -398,29 +453,26 @@ export async function answerRelaySessionApprovals(
       if (explicitDeviceDenial) denialRefused = true
     }
   }
-  if (approved > 0 && (await publishContentKeys(input, { ...current, keyring })) === 'refused')
-    return 'refused'
+  if (approved > 0 && (await publishContentKeys(input, current)) === 'refused') return 'refused'
   return denialRefused ? 'refused' : { approved, declined }
 }
 
 /**
- * On the primary device, revokes the session keys of anyone who left the workspace, and the
- * command access of a member whose role no longer runs work. The revision is signed and published,
- * and the content key then rotates, so a revoked key never receives a version written after it.
+ * On a manager device, revokes the session keys of anyone who left the workspace, and the command
+ * access of a member whose role no longer runs work. The revision is signed and published, and the
+ * content key then rotates, so a revoked key never receives a version written after it.
  */
 export async function revokeDepartedMembers(
   input: KeyringInput
-): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
-  const current = await primaryKeyring(input)
+): Promise<Readonly<{ revoked: number }> | 'not_manager' | 'refused'> {
+  const current = await managedKeyring(input)
   if (typeof current === 'string') return current
   // Only another member's live key can be revoked here, so a keyring with none never reads the
   // roster (adea#292). A keyring that lists only this person's own keys is the usual one.
   if (
     !current.keyring.entries.some(
       (entry) =>
-        entry.principalId !== input.pairing.relay.principalId &&
-        entry.senderKeyId !== current.primary.keyId &&
-        entry.revokedAt === undefined
+        entry.principalId !== input.pairing.relay.principalId && entry.revokedAt === undefined
     )
   )
     return { revoked: 0 }
@@ -434,59 +486,501 @@ export async function revokeDepartedMembers(
 }
 
 /**
- * On the primary device, revokes one approved session or machine key at once. The entry stays in the signed
- * revision marked revoked, which is what rotates the content key, so the removed session never
- * receives a version written after it.
+ * On a manager device, revokes one approved session or machine key at once. The entry stays in the
+ * signed revision marked revoked, which is what rotates the content key, so the removed session
+ * never receives a version written after it. A manager machine also stops managing. This device's
+ * own key, and the last manager, are never revoked here: another manager revokes this one.
  */
 export async function revokeRelaySessionKey(
   input: KeyringInput & Readonly<{ senderKeyId: string }>
-): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
-  const current = await primaryKeyring(input)
+): Promise<Readonly<{ revoked: number }> | 'not_manager' | 'refused'> {
+  const current = await managedKeyring(input)
   if (typeof current === 'string') return current
   return revokeSenderKeys(input, current, (entry) => entry.senderKeyId === input.senderKeyId)
 }
 
+/** Why a change to who manages the keyring was not made. */
+export type RelayManagerChangeRefusal =
+  | 'not_manager'
+  | 'refused'
+  | 'unknown_device'
+  | 'not_owner'
+  | 'last_manager'
+  | 'outdated'
+
+/**
+ * On a manager device, makes another of the owner's machines a manager (`manage: true`), or stops a
+ * machine managing (`false`), this one included. The last manager always stays, so the owner never
+ * locks themself out. The first second manager turns the keyring into version 2, which a release
+ * before KEYRING_V2_MINIMUM_SOFTWARE_VERSION cannot read, so that waits (`outdated`) until every
+ * live machine runs one that can (`relayKeyringOutdatedDevices`).
+ */
+export async function setRelayDeviceManager(
+  input: KeyringInput & Readonly<{ deviceId: string; manage: boolean }>
+): Promise<Readonly<{ changed: boolean }> | RelayManagerChangeRefusal> {
+  const current = await managedKeyring(input)
+  if (typeof current === 'string') return current
+  if (
+    input.manage &&
+    current.keyring.keyringVersion === 1 &&
+    (await relayKeyringOutdatedDevices(input, current.keyring)).length > 0
+  )
+    return 'outdated'
+  let refusal: RelayManagerChangeRefusal | undefined
+  const committed = await commitKeyringChange(input, current, async (keyring) => {
+    const managers = keyringManagers(keyring)
+    const managing = managers.some((manager) => manager.deviceId === input.deviceId)
+    if (managing === input.manage) return null
+    if (!input.manage) {
+      if (managers.length <= 1) {
+        refusal = 'last_manager'
+        return null
+      }
+      return {
+        entries: keyring.entries,
+        managers: managers.filter((manager) => manager.deviceId !== input.deviceId),
+      }
+    }
+    const entry = keyring.entries.find(
+      (candidate) =>
+        candidate.kind === 'device' &&
+        candidate.deviceId === input.deviceId &&
+        candidate.revokedAt === undefined
+    )
+    if (!entry) {
+      refusal = 'unknown_device'
+      return null
+    }
+    if (
+      entry.scope !== undefined ||
+      !ownsKeyring({ ...input, principalId: entry.principalId }, keyring)
+    ) {
+      refusal = 'not_owner'
+      return null
+    }
+    return {
+      entries: keyring.entries,
+      managers: [
+        ...managers,
+        {
+          deviceId: input.deviceId,
+          signingKeyId: entry.senderKeyId,
+          signingPublicKey: entry.signingPublicKey,
+        },
+      ],
+    }
+  })
+  if (refusal) return refusal
+  if (typeof committed === 'string') return committed
+  return { changed: committed.keyring.revision !== current.keyring.revision }
+}
+
+/** One device or session key of the keyring, as the machines list shows it. */
+export type RelayKeyringMember = Readonly<{
+  senderKeyId: string
+  kind: 'device' | 'session'
+  deviceId?: string
+  principalId: string
+  manager: boolean
+  genesis: boolean
+  access: 'commands' | 'content'
+  approvedAt: string
+}>
+
+/**
+ * The live keys of the newest verified keyring, with who manages it, for the machines list. Null
+ * when no keyring can be read.
+ */
+export async function relayKeyringMembers(
+  input: KeyringInput
+): Promise<readonly RelayKeyringMember[] | null> {
+  let keyring: AuthorizedSenderKeyring
+  try {
+    keyring = await verifiedRelayKeyring(input)
+  } catch {
+    return null
+  }
+  const genesis = keyringGenesis(keyring)
+  return keyring.entries
+    .filter((entry) => entry.revokedAt === undefined)
+    .map((entry) => ({
+      senderKeyId: entry.senderKeyId,
+      kind: entry.kind,
+      ...(entry.deviceId === undefined ? {} : { deviceId: entry.deviceId }),
+      principalId: entry.principalId,
+      manager: isKeyringManager(keyring, entry.senderKeyId),
+      genesis: entry.senderKeyId === genesis.signingKeyId,
+      access: entry.scope === 'content' ? ('content' as const) : ('commands' as const),
+      approvedAt: entry.approvedAt,
+    }))
+}
+
 async function revokeSenderKeys(
   input: KeyringInput,
-  current: Exclude<Awaited<ReturnType<typeof primaryKeyring>>, string>,
+  current: Managed,
   revokes: (entry: AuthorizedSenderKeyring['entries'][number]) => boolean
 ): Promise<Readonly<{ revoked: number }> | 'refused'> {
-  const revokedAt = (input.now?.() ?? new Date()).toISOString()
   let revoked = 0
-  const entries = current.keyring.entries.map((entry) => {
-    // The primary device's own key is the keyring's anchor and is never revoked here.
-    if (entry.senderKeyId === current.primary.keyId || entry.revokedAt !== undefined) return entry
-    if (!revokes(entry)) return entry
-    revoked += 1
-    return { ...entry, revokedAt }
+  const committed = await commitKeyringChange(input, current, async (keyring, issuedAt) => {
+    revoked = 0
+    const entries = keyring.entries.map((entry) => {
+      // This device's own key signs the revision and is never revoked here.
+      if (entry.senderKeyId === current.signer.keyId || entry.revokedAt !== undefined) return entry
+      if (!revokes(entry)) return entry
+      revoked += 1
+      return { ...entry, revokedAt: issuedAt }
+    })
+    if (revoked === 0) return null
+    const live = new Set(
+      entries.filter((entry) => entry.revokedAt === undefined).map((entry) => entry.senderKeyId)
+    )
+    const managers = keyringManagers(keyring)
+    const kept = managers.filter((manager) => live.has(manager.signingKeyId))
+    return { entries, ...(kept.length === managers.length ? {} : { managers: kept }) }
   })
+  if (committed === 'refused' || committed === 'not_manager') return 'refused'
   if (revoked === 0) return { revoked }
-  const { signature: _signature, ...body } = current.keyring
-  const keyring = await signCloudKeyring(
-    { ...body, revision: current.keyring.revision + 1, issuedAt: revokedAt, entries },
-    current.primary
-  )
-  writeKeyring(input.statePath, keyring)
-  if ((await publish(input, keyring)) === 'refused') return 'refused'
-  if ((await publishContentKeys(input, { ...current, keyring })) === 'refused') return 'refused'
+  if ((await publishContentKeys(input, committed)) === 'refused') return 'refused'
   return { revoked }
 }
 
+/** The change one round makes to the newest keyring; null when there is nothing to change. */
+type KeyringChange = Readonly<{
+  entries: readonly AuthorizedSenderKey[]
+  /** The whole new manager set, when it changes. */
+  managers?: readonly KeyringManager[]
+}>
+
 /**
- * The workspace keyring this machine trusts: on the primary device the one it signed and keeps,
- * elsewhere the newest one Adea stores, verified against the pinned primary device key and never
- * older than `minimumRevision`. Adea only forwards it; a keyring that does not verify is refused.
+ * Signs `change` on top of the newest keyring and publishes it, and keeps it as the accepted
+ * keyring only once Adea took it. When another manager published first (Adea answers 409), reads
+ * the newest keyring and applies the change again on top of it, a few times; `change` returns null
+ * once there is nothing left to do. The keyring read after a 409 must extend the accepted one and be
+ * newer: Adea cannot answer 409 to hand back an older keyring or a branch (and so undo a revocation).
+ * A signed revision Adea never took is only pending: it is never kept, and the next attempt signs
+ * the same revision number again on top of whatever Adea then proves is newer.
+ */
+async function commitKeyringChange(
+  input: KeyringInput,
+  current: Managed,
+  change: (keyring: AuthorizedSenderKeyring, issuedAt: string) => Promise<KeyringChange | null>
+): Promise<Managed | 'not_manager' | 'refused'> {
+  let base = current
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const issuedAt = (input.now?.() ?? new Date()).toISOString()
+    const next = await change(base.keyring, issuedAt)
+    if (next === null) return base
+    const keyring = await signNextKeyring(input, base, next, issuedAt)
+    const published = await publish(input, keyring)
+    if (published === 'refused') return 'refused'
+    if (published !== 'conflict') {
+      await writeKeyring(input.statePath, keyring)
+      return { ...base, keyring }
+    }
+    // Another manager published first: start again from its revision, which must extend ours.
+    const fresh = await managedKeyring(input)
+    if (typeof fresh === 'string') return fresh
+    if (fresh.keyring.revision <= base.keyring.revision) return 'refused'
+    base = fresh
+  }
+  return 'refused'
+}
+
+/**
+ * The next revision: version 1 while the genesis device alone manages and signs, else version 2,
+ * with a new manager certificate when the manager set changes.
+ */
+async function signNextKeyring(
+  input: KeyringInput,
+  current: Managed,
+  change: KeyringChange,
+  issuedAt: string
+): Promise<AuthorizedSenderKeyring> {
+  const { keyring, signer } = current
+  const revision = keyring.revision + 1
+  const before = keyringManagers(keyring)
+  const managers = change.managers ?? before
+  const same =
+    managers.length === before.length &&
+    managers.every((manager) =>
+      before.some((previous) => previous.signingKeyId === manager.signingKeyId)
+    )
+  if (keyring.keyringVersion === 1 && same) {
+    const { signature: _signature, ...body } = keyring
+    return signCloudKeyring(
+      {
+        ...body,
+        revision,
+        issuedAt,
+        entries: [...change.entries],
+      } satisfies AuthorizedSenderKeyringBody,
+      signer
+    )
+  }
+  const genesis = keyringGenesis(keyring)
+  const chain = keyring.keyringVersion === 2 ? keyring.managerChain : []
+  const managerChain = same
+    ? chain
+    : appendManagerCertificate(
+        chain,
+        await certifyKeyringManagers({ keyring, revision, managers, signer })
+      )
+  const wasRevoked = new Set(
+    keyring.entries
+      .filter((entry) => entry.revokedAt !== undefined)
+      .map((entry) => entry.senderKeyId)
+  )
+  return signCloudKeyring(
+    {
+      keyringVersion: 2,
+      workspaceId: keyring.workspaceId,
+      revision,
+      issuedAt,
+      genesisDeviceId: genesis.deviceId,
+      genesisSigningKeyId: genesis.signingKeyId,
+      signerKeyId: signer.keyId,
+      previousKeyringDigest: await keyringDigest(keyring),
+      managerChain: [...managerChain],
+      // A key revoked in this revision says so, which is what rotates the content key past it.
+      entries: change.entries.map((entry) =>
+        entry.revokedAt !== undefined && !wasRevoked.has(entry.senderKeyId)
+          ? { ...entry, revokedInRevision: revision }
+          : entry
+      ),
+    } satisfies ManagedSenderKeyringBody,
+    signer
+  )
+}
+
+/** A machine the owner may choose to manage the keyring, as the genesis device offers it. */
+export type RelayManagerCandidate = Readonly<{ deviceId: string; approvedAt: string }>
+
+/** A live machine that runs a release too old to read a version 2 keyring. */
+export type RelayOutdatedDevice = Readonly<{
+  deviceId: string
+  displayName: string | null
+  softwareVersion: string | null
+}>
+
+/**
+ * The one question the genesis device asks its person, while it alone manages the keyring: which
+ * of their other live, full-access machines manage beside it. Null once answered (here or by
+ * making a manager by hand), on any other device, or when there is no such machine. `outdated`
+ * lists the machines that must update first.
+ */
+export async function relayManagerChoice(input: KeyringInput): Promise<Readonly<{
+  candidates: readonly RelayManagerCandidate[]
+  outdated: readonly RelayOutdatedDevice[]
+}> | null> {
+  if (!isGenesis(input.pairing) || managerChoiceAnswered(input.statePath)) return null
+  const current = await managedKeyring(input)
+  if (typeof current === 'string' || current.keyring.keyringVersion !== 1) return null
+  const candidates = managerCandidates(input, current.keyring)
+  if (candidates.length === 0) return null
+  return {
+    candidates: candidates.map((entry) => ({
+      deviceId: entry.deviceId!,
+      approvedAt: entry.approvedAt,
+    })),
+    outdated: await relayKeyringOutdatedDevices(input, current.keyring),
+  }
+}
+
+/**
+ * The genesis device person's answer to `relayManagerChoice`: the machines in `deviceIds` manage
+ * from the next revision on. An empty choice only records the answer. Refused while a machine is
+ * too old to read the version 2 keyring the choice makes (`outdated`).
+ */
+export async function chooseRelayManagers(
+  input: KeyringInput & Readonly<{ deviceIds: readonly string[] }>
+): Promise<Readonly<{ changed: boolean }> | 'not_manager' | 'refused' | 'outdated'> {
+  if (!isGenesis(input.pairing)) return 'not_manager'
+  const current = await managedKeyring(input)
+  if (typeof current === 'string') return current
+  if (input.deviceIds.length === 0) {
+    answerManagerChoice(input.statePath)
+    return { changed: false }
+  }
+  if (
+    current.keyring.keyringVersion === 1 &&
+    (await relayKeyringOutdatedDevices(input, current.keyring)).length > 0
+  )
+    return 'outdated'
+  const chosen = new Set(input.deviceIds)
+  const committed = await commitKeyringChange(input, current, async (keyring) => {
+    const managers = keyringManagers(keyring)
+    const added = managerCandidates(input, keyring).filter(
+      (entry) =>
+        chosen.has(entry.deviceId!) &&
+        !managers.some((manager) => manager.signingKeyId === entry.senderKeyId)
+    )
+    if (added.length === 0) return null
+    return {
+      entries: keyring.entries,
+      managers: [
+        ...managers,
+        ...added.map((entry) => ({
+          deviceId: entry.deviceId!,
+          signingKeyId: entry.senderKeyId,
+          signingPublicKey: entry.signingPublicKey,
+        })),
+      ],
+    }
+  })
+  if (typeof committed === 'string') return committed
+  answerManagerChoice(input.statePath)
+  if (committed.keyring.revision === current.keyring.revision) return { changed: false }
+  await publishContentKeys(input, committed)
+  return { changed: true }
+}
+
+/** The owner's other live, full-access machines that do not manage the keyring yet. */
+function managerCandidates(input: KeyringInput, keyring: AuthorizedSenderKeyring) {
+  if (!ownsKeyring(input, keyring)) return []
+  const owner = input.pairing.relay.principalId
+  return keyring.entries.filter(
+    (entry) =>
+      entry.kind === 'device' &&
+      entry.deviceId !== undefined &&
+      entry.principalId === owner &&
+      entry.revokedAt === undefined &&
+      entry.scope === undefined &&
+      !isKeyringManager(keyring, entry.senderKeyId)
+  )
+}
+
+function managerChoicePath(statePath: string): string {
+  return `${statePath}.manager-choice`
+}
+
+function managerChoiceAnswered(statePath: string): boolean {
+  try {
+    readFileSync(managerChoicePath(statePath))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function answerManagerChoice(statePath: string): void {
+  writeFileDurably(managerChoicePath(statePath), `${new Date().toISOString()}\n`)
+}
+
+/** The workspace's machines as Adea lists them; empty when it cannot say. */
+async function workspaceRuntimeNodes(input: KeyringInput): Promise<Array<Record<string, unknown>>> {
+  try {
+    const response = await cloudFetch(input.fetchImpl)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/runtime-nodes`,
+      { method: 'GET', headers: desktopHeaders(input) }
+    )
+    const body = response.ok
+      ? ((await response.json().catch(() => null)) as { nodes?: unknown } | null)
+      : null
+    return Array.isArray(body?.nodes) ? (body.nodes as Array<Record<string, unknown>>) : []
+  } catch {
+    return []
+  }
+}
+
+/** The name the person gave one of the workspace's machines, as Adea lists it. */
+export async function relayDeviceName(
+  input: KeyringInput,
+  deviceId: string
+): Promise<string | undefined> {
+  const node = (await workspaceRuntimeNodes(input)).find(
+    (candidate) => candidate?.controlPlaneRuntimeNodeRefId === deviceId
+  )
+  return typeof node?.displayName === 'string' ? node.displayName : undefined
+}
+
+/**
+ * The live machines of `keyring` that Adea lists with a release older than
+ * KEYRING_V2_MINIMUM_SOFTWARE_VERSION, or does not list at all: they could not read a version 2
+ * keyring, so the switch to one waits for them. Every machine counts as outdated when Adea cannot
+ * say. Browser and phone sessions run the web app Adea serves, which is current.
+ */
+export async function relayKeyringOutdatedDevices(
+  input: KeyringInput,
+  keyring: AuthorizedSenderKeyring
+): Promise<readonly RelayOutdatedDevice[]> {
+  // This device runs this release, whatever Adea last heard from it.
+  const live = keyring.entries.filter(
+    (entry) =>
+      entry.kind === 'device' &&
+      entry.revokedAt === undefined &&
+      entry.deviceId !== undefined &&
+      entry.deviceId !== input.pairing.runtimeNodeRefId
+  )
+  // Unknown: every machine counts as outdated below.
+  const nodes = await workspaceRuntimeNodes(input)
+  return live.flatMap((entry) => {
+    const node = nodes.find(
+      (candidate) =>
+        candidate?.controlPlaneRuntimeNodeRefId === entry.deviceId &&
+        candidate.pairingState === 'paired'
+    )
+    const version = typeof node?.softwareVersion === 'string' ? node.softwareVersion : null
+    if (
+      version !== null &&
+      isReleaseVersion(version) &&
+      !versionLessThan(version, KEYRING_V2_MINIMUM_SOFTWARE_VERSION)
+    )
+      return []
+    return [
+      {
+        deviceId: entry.deviceId!,
+        displayName: typeof node?.displayName === 'string' ? node.displayName : null,
+        softwareVersion: version,
+      },
+    ]
+  })
+}
+
+/** Whether this device's person owns the keyring: the person of its genesis device. */
+function ownsKeyring(
+  input: Readonly<{ pairing: PiDevicePairing; principalId?: string }>,
+  keyring: AuthorizedSenderKeyring
+): boolean {
+  const genesis = keyringGenesis(keyring)
+  const owner = keyring.entries.find(
+    (entry) => entry.kind === 'device' && entry.senderKeyId === genesis.signingKeyId
+  )?.principalId
+  return owner !== undefined && owner === (input.principalId ?? input.pairing.relay.principalId)
+}
+
+/**
+ * The workspace keyring this machine trusts: the newest one it verified, from its own copy or from
+ * Adea, checked against the pinned genesis key along the manager chain, never older than its own
+ * copy or `minimumRevision`, and extending the head it last accepted. Adea only forwards it; a
+ * keyring that does not verify is refused.
  */
 export async function verifiedRelayKeyring(
   input: KeyringInput & Readonly<{ minimumRevision?: number }>
 ): Promise<AuthorizedSenderKeyring> {
-  const { pairing } = input
-  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) {
-    const current = await primaryKeyring(input)
-    if (typeof current === 'string') throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
-    return current.keyring
+  const stored = await readKeyring(
+    input.statePath,
+    await pinnedGenesisKey(input.pairing),
+    input.pairing.controlPlaneWorkspaceId,
+    acceptedHead(input.statePath, input.pairing)
+  )
+  const trusted = typeof stored === 'object' ? stored : undefined
+  let fetched: AuthorizedSenderKeyring | undefined
+  try {
+    fetched = await verifyRelayKeyringAnswer(
+      input,
+      (await readRelayKeyring(input))?.keyring,
+      trusted
+    )
+  } catch (error) {
+    if (!trusted) throw error
   }
-  return verifyRelayKeyringAnswer(input, (await readRelayKeyring(input))?.keyring)
+  const newest =
+    fetched && (!trusted || fetched.revision >= trusted.revision) ? fetched : (trusted ?? fetched)
+  if (!newest || newest.revision < (input.minimumRevision ?? 1))
+    throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+  if (fetched && newest === fetched && fetched.revision !== trusted?.revision)
+    await writeKeyring(input.statePath, fetched)
+  return newest
 }
 
 async function readRelayKeyring(input: KeyringInput, requestId?: string) {
@@ -500,23 +994,81 @@ async function readRelayKeyring(input: KeyringInput, requestId?: string) {
   return (await response.json().catch(() => null)) as { keyring?: unknown; denial?: unknown } | null
 }
 
-function verifyRelayKeyringAnswer(
+async function verifyRelayKeyringAnswer(
   input: KeyringInput & Readonly<{ minimumRevision?: number }>,
-  keyring: unknown
+  keyring: unknown,
+  trusted?: AuthorizedSenderKeyring
 ) {
-  const { pairing } = input
-  return relaySigningKeyId('device', pairing.relay.primarySigningPublicKey).then((keyId) =>
-    verifyAuthorizedSenderKeyring({
-      keyring,
-      pinned: {
-        primaryDeviceId: pairing.relay.primaryDeviceId,
-        keyId,
-        publicKey: pairing.relay.primarySigningPublicKey,
-      },
-      workspaceId: pairing.controlPlaneWorkspaceId,
-      ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
-    })
-  )
+  const head = acceptedHead(input.statePath, input.pairing)
+  return verifyAuthorizedSenderKeyring({
+    keyring,
+    pinned: await pinnedGenesisKey(input.pairing),
+    workspaceId: input.pairing.controlPlaneWorkspaceId,
+    ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
+    ...(trusted === undefined ? {} : { trusted }),
+    ...(head === undefined ? {} : { head }),
+  })
+}
+
+/**
+ * The head of the newest keyring this machine accepted (`<keyring>.head.json`). A machine that has
+ * accepted none yet, and keeps no keyring, takes the head Adea handed it when it paired, so it
+ * trusts the chain from there rather than from the genesis key alone; Adea could lie to a brand-new
+ * machine, as it could about the genesis key (relay-pin.ts), but never about a keyring this machine
+ * has seen. A machine that keeps a keyring from before heads were kept verifies it from the genesis
+ * key and keeps its head from then on.
+ */
+export function acceptedHead(statePath: string, pairing: PiDevicePairing): KeyringHead | undefined {
+  try {
+    const parsed = KeyringHeadSchema.safeParse(
+      JSON.parse(readFileSync(keyringHeadPath(statePath), 'utf8'))
+    )
+    if (parsed.success) return parsed.data
+  } catch {
+    // No head kept yet, or a damaged one: read as none below.
+  }
+  if (existsSync(statePath) || existsSync(keyringBackupPath(statePath))) return undefined
+  return pairing.relay.keyringHead
+}
+
+/** Where the head of the newest accepted keyring is kept. */
+export function keyringHeadPath(path: string): string {
+  return `${path}.head.json`
+}
+
+/** The genesis key this machine pinned when it paired (relay-pin.ts), as the protocol takes it. */
+export async function pinnedGenesisKey(pairing: PiDevicePairing) {
+  return {
+    primaryDeviceId: pairing.relay.primaryDeviceId,
+    keyId: await relaySigningKeyId('device', pairing.relay.primarySigningPublicKey),
+    publicKey: pairing.relay.primarySigningPublicKey,
+  }
+}
+
+/**
+ * The keyring this machine last verified and kept, without asking Adea; undefined when it has none
+ * or it no longer verifies against the pinned genesis key.
+ */
+export async function storedRelayKeyring(
+  statePath: string,
+  pairing: PiDevicePairing
+): Promise<AuthorizedSenderKeyring | undefined> {
+  try {
+    const stored = await readKeyring(
+      statePath,
+      await pinnedGenesisKey(pairing),
+      pairing.controlPlaneWorkspaceId,
+      acceptedHead(statePath, pairing)
+    )
+    return typeof stored === 'object' ? stored : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether this machine is the keyring's genesis device: the one every machine pins. */
+export function isGenesis(pairing: PiDevicePairing): boolean {
+  return pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
 }
 
 /** Whether the session's signing key, the one its person compares, signed its encryption key. */
@@ -541,17 +1093,17 @@ async function vouchesForEncryptionKey(approval: PiRelaySessionApproval): Promis
 }
 
 /**
- * On the primary device, this machine's fingerprint when the keyring it signed and keeps already
- * holds the person's own session key with `sessionFingerprint`, live and with command access;
- * null otherwise, and on any other machine. The desktop window reads it after a restart: its
- * session may have been approved before the window pinned the main machine, and an approved key
- * is never asked about again.
+ * On a manager device, the workspace key's fingerprint when the newest keyring already holds the
+ * person's own session key with `sessionFingerprint`, live and with command access; null otherwise,
+ * and on any device that does not manage the keyring. The desktop window reads it after a restart:
+ * its session may have been approved before the window pinned the workspace key, and an approved
+ * key is never asked about again.
  */
-export async function approvedOwnSessionPrimary(
+export async function approvedOwnSessionManager(
   input: KeyringInput,
   sessionFingerprint: string
 ): Promise<string | null> {
-  const current = await primaryKeyring(input)
+  const current = await managedKeyring(input, { offline: true })
   if (typeof current === 'string') return null
   for (const entry of current.keyring.entries) {
     if (
@@ -562,7 +1114,7 @@ export async function approvedOwnSessionPrimary(
     )
       continue
     if ((await piRelayKeyFingerprint(entry.signingPublicKey)) === sessionFingerprint)
-      return piRelayKeyFingerprint(current.primary.publicKey)
+      return piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey)
   }
   return null
 }
@@ -582,36 +1134,66 @@ function deviceSigningKey(identity: PiDeviceIdentity): Promise<RelaySigningKeyPa
   return key
 }
 
-/** This primary device's signing key and its stored keyring, made on first use. */
-export async function primaryKeyring(input: KeyringInput) {
+/**
+ * This device's signing key and the newest keyring, when this device manages it; `not_manager`
+ * otherwise. The genesis device makes the first revision on first use, and only then: once it has
+ * accepted a keyring (its head is kept) it never starts over. Every manager reads the newest
+ * revision from Adea (another manager may have signed one), verified along the chain from the
+ * pinned genesis key and extending the copy and head it accepted, and keeps it only when it is
+ * newer. `offline` uses the own copy alone.
+ */
+export async function managedKeyring(
+  input: KeyringInput,
+  options: Readonly<{ offline?: boolean }> = {}
+): Promise<Managed | 'not_manager' | 'refused'> {
   const { pairing, identity } = input
-  if (pairing.runtimeNodeRefId !== pairing.relay.primaryDeviceId) return 'not_primary' as const
-  const primary = await deviceSigningKey(identity)
-  if (primary.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused' as const
-  const pinned = {
-    primaryDeviceId: pairing.relay.primaryDeviceId,
-    keyId: primary.keyId,
-    publicKey: primary.publicKey,
-  }
-  const stored = await readKeyring(input.statePath, pinned, pairing.controlPlaneWorkspaceId)
+  const signer = await deviceSigningKey(identity)
+  const genesis = isGenesis(pairing)
+  if (genesis && signer.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused'
+  const pinned = await pinnedGenesisKey(pairing).catch(() => null)
+  if (!pinned) return 'refused'
+  const head = acceptedHead(input.statePath, pairing)
+  const stored = await readKeyring(input.statePath, pinned, pairing.controlPlaneWorkspaceId, head)
   // A keyring file that no longer verifies is never replaced by a first revision: that would
   // drop every approval and revocation it recorded.
-  if (stored === 'invalid') return 'refused' as const
-  if (stored && stored.revision >= CLOUD_KEYRING_FIRST_REVISION) return { primary, keyring: stored }
-  const keyring = stored
-    ? await carriedForward(stored, primary, input.now)
-    : await firstKeyring(input, primary)
-  writeKeyring(input.statePath, keyring)
-  return { primary, keyring }
+  if (stored === 'invalid' && genesis) return 'refused'
+  let keyring = typeof stored === 'object' ? stored : undefined
+  if (genesis && keyring && keyring.revision < CLOUD_KEYRING_FIRST_REVISION) {
+    keyring = await carriedForward(keyring, signer, input.now)
+    await writeKeyring(input.statePath, keyring)
+  }
+  if (!options.offline) {
+    try {
+      const fetched = await verifyRelayKeyringAnswer(
+        input,
+        (await readRelayKeyring(input))?.keyring,
+        keyring
+      )
+      if (!keyring || fetched.revision > keyring.revision) {
+        keyring = fetched
+        await writeKeyring(input.statePath, fetched)
+      }
+    } catch {
+      // Adea has none yet, is unreachable, or answered with one that does not verify or extend
+      // this device's copy: the copy stands.
+    }
+  }
+  // The first revision, only on a genesis device that never accepted one.
+  if (genesis && !keyring && head === undefined) {
+    keyring = await firstKeyring(input, signer)
+    await writeKeyring(input.statePath, keyring)
+  }
+  if (!keyring) return head !== undefined && genesis ? 'refused' : 'not_manager'
+  return isKeyringManager(keyring, signer.keyId) ? { signer, keyring } : 'not_manager'
 }
 
 /** Signs a revision of the published keyring, never one the loopback session's keyring uses. */
 function signCloudKeyring(
   body: Parameters<typeof signAuthorizedSenderKeyring>[0],
-  primary: RelaySigningKeyPair
+  signer: RelaySigningKeyPair
 ): Promise<AuthorizedSenderKeyring> {
   assertCloudKeyringBody(body)
-  return signAuthorizedSenderKeyring(body, primary)
+  return signAuthorizedSenderKeyring(body, signer)
 }
 
 /**
@@ -621,13 +1203,14 @@ function signCloudKeyring(
  */
 function carriedForward(
   stored: AuthorizedSenderKeyring,
-  primary: RelaySigningKeyPair,
+  genesis: RelaySigningKeyPair,
   now: (() => Date) | undefined
 ): Promise<AuthorizedSenderKeyring> {
+  if (stored.keyringVersion !== 1) throw new Error('PI_RELAY_KEYRING_RESERVED')
   const { signature: _signature, ...body } = stored
   const issuedAt =
     keyringOrigin(stored) === 'cloud' ? stored.issuedAt : (now?.() ?? new Date()).toISOString()
-  return signCloudKeyring({ ...body, revision: CLOUD_KEYRING_FIRST_REVISION, issuedAt }, primary)
+  return signCloudKeyring({ ...body, revision: CLOUD_KEYRING_FIRST_REVISION, issuedAt }, genesis)
 }
 
 /** The signed-in desktop's headers for Adea's workspace routes. */
@@ -647,7 +1230,7 @@ export function desktopHeaders(
 async function publish(
   input: KeyringInput,
   keyring: AuthorizedSenderKeyring
-): Promise<RelayKeyringPublication> {
+): Promise<Exclude<RelayKeyringPublication, 'not_manager'> | 'conflict'> {
   let response: Response
   try {
     response = await cloudFetch(input.fetchImpl)(
@@ -657,13 +1240,18 @@ async function publish(
   } catch {
     return 'refused'
   }
+  // 409 CONFLICT: another manager published a revision first.
+  if (response.status === 409) {
+    const code = ((await response.json().catch(() => null)) as { code?: unknown } | null)?.code
+    return code === 'RELAY_KEYRING_CONFLICT' ? 'conflict' : 'refused'
+  }
   // 202: no machine is connected yet; Adea keeps the keyring and hands it over on connect.
   return response.status === 202 ? 'kept' : response.ok ? 'published' : 'refused'
 }
 
 async function firstKeyring(
   input: Readonly<{ pairing: PiDevicePairing; identity: PiDeviceIdentity; now?: () => Date }>,
-  primary: Awaited<ReturnType<typeof relaySigningKeyPairFromSeed>>
+  genesis: Awaited<ReturnType<typeof relaySigningKeyPairFromSeed>>
 ): Promise<AuthorizedSenderKeyring> {
   const issuedAt = (input.now?.() ?? new Date()).toISOString()
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
@@ -676,37 +1264,38 @@ async function firstKeyring(
       revision: CLOUD_KEYRING_FIRST_REVISION,
       issuedAt,
       primaryDeviceId: input.pairing.relay.primaryDeviceId,
-      primarySigningKeyId: primary.keyId,
+      primarySigningKeyId: genesis.keyId,
       entries: [
         {
-          senderKeyId: primary.keyId,
+          senderKeyId: genesis.keyId,
           kind: 'device',
           principalId: input.pairing.relay.principalId,
           deviceId: input.pairing.runtimeNodeRefId,
-          signingPublicKey: primary.publicKey,
+          signingPublicKey: genesis.publicKey,
           encryptionKeyId: encryption.keyId,
           encryptionPublicKey: encryption.publicKey,
           approvedAt: issuedAt,
         },
       ],
     },
-    primary
+    genesis
   )
 }
 
 /**
- * The stored keyring when it verifies against this primary key; undefined when none is stored.
- * When the file is damaged or gone but the last-good copy beside it verifies, that copy is used
- * and the file is restored from it, so a damaged file never wedges the primary device.
+ * The stored keyring when it verifies against the pinned genesis key; undefined when none is
+ * stored. When the file is damaged or gone but the last-good copy beside it verifies, that copy is
+ * used and the file is restored from it, so a damaged file never wedges a manager device.
  */
 async function readKeyring(
   path: string,
   pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned'],
-  workspaceId: string
+  workspaceId: string,
+  head: KeyringHead | undefined
 ): Promise<AuthorizedSenderKeyring | 'invalid' | undefined> {
-  const stored = await readKeyringFile(path, pinned, workspaceId)
+  const stored = await readKeyringFile(path, pinned, workspaceId, head)
   if (typeof stored === 'object') return stored
-  const backup = await readKeyringFile(keyringBackupPath(path), pinned, workspaceId)
+  const backup = await readKeyringFile(keyringBackupPath(path), pinned, workspaceId, head)
   if (typeof backup !== 'object') return stored
   console.warn(`[pi-device] relay keyring ${stored ?? 'missing'}; restored the last good copy`)
   writeFileDurably(path, `${JSON.stringify(backup)}\n`)
@@ -716,20 +1305,23 @@ async function readKeyring(
 async function readKeyringFile(
   path: string,
   pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned'],
-  workspaceId: string
+  workspaceId: string,
+  head: KeyringHead | undefined
 ): Promise<AuthorizedSenderKeyring | 'invalid' | undefined> {
+  const headText = head === undefined ? '' : JSON.stringify(head)
   let text: string
   try {
     text = readFileSync(path, 'utf8')
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'invalid'
   }
-  // Verification is a pure function of the text, the pinned key and the workspace, so the same
-  // file text proven against the same key is not verified again (each call used to check the
-  // signature and hash every entry's key). Any change to the file is a different text.
+  // Verification is a pure function of the text, the pinned key, the workspace and the head, so
+  // the same file text proven against the same key and head is not verified again (each call used
+  // to check the signature and hash every entry's key). Any change to the file is a different text.
   const proven = verifiedKeyringFiles.get(path)
   if (
     proven?.text === text &&
+    proven.head === headText &&
     proven.workspaceId === workspaceId &&
     proven.pinned.primaryDeviceId === pinned.primaryDeviceId &&
     proven.pinned.keyId === pinned.keyId &&
@@ -737,13 +1329,17 @@ async function readKeyringFile(
   )
     return structuredClone(proven.keyring)
   try {
+    // A kept keyring older than the head (its newer revision was lost) does not verify; the
+    // newest one is then read again from Adea, which must extend the head.
     const keyring = await verifyAuthorizedSenderKeyring({
       keyring: JSON.parse(text),
       pinned,
       workspaceId,
+      ...(head === undefined ? {} : { head }),
     })
     verifiedKeyringFiles.set(path, {
       text,
+      head: headText,
       workspaceId,
       pinned: { ...pinned },
       keyring: structuredClone(keyring),
@@ -759,6 +1355,7 @@ const verifiedKeyringFiles = new Map<
   string,
   Readonly<{
     text: string
+    head: string
     workspaceId: string
     pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned']
     keyring: AuthorizedSenderKeyring
@@ -771,11 +1368,14 @@ export function keyringBackupPath(path: string): string {
 }
 
 /**
- * Keeps a signed revision: the last-good copy first, then the file, each written atomically. The
- * copy is therefore never older than the file, and is only read when the file is damaged or gone.
+ * Keeps an accepted revision: the last-good copy first, then the file, then its head, each written
+ * atomically. The copy is therefore never older than the file, and is only read when the file is
+ * damaged or gone; the head is never newer than the file, and outlives it.
  */
-function writeKeyring(path: string, keyring: AuthorizedSenderKeyring): void {
+async function writeKeyring(path: string, keyring: AuthorizedSenderKeyring): Promise<void> {
   const text = `${JSON.stringify(keyring)}\n`
+  const head = `${JSON.stringify(await keyringHead(keyring))}\n`
   writeFileDurably(keyringBackupPath(path), text)
   writeFileDurably(path, text)
+  writeFileDurably(keyringHeadPath(path), head)
 }

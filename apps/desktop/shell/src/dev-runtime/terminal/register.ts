@@ -204,7 +204,33 @@ export type TerminalRuntimeRegistration = {
    * every one was tried; one that cannot be ended never stops the others.
    */
   endTerminals(terminalIds: readonly string[], reason: string): Promise<void>
+  /**
+   * A viewer for a paired machine's request (adea#315, dev-runtime/peer/): this machine's own
+   * terminal, attached the way a read stream attaches (Core repaints the screen first, and the
+   * shell wrapper's private sequences are filtered out exactly as for a local pane). Writes take
+   * the terminal's input authority as a `terminal_user`, like a local write stream, and re-take it
+   * when a later writer took it in between.
+   */
+  openPeerViewer(request: {
+    terminalId: string
+    generation: number
+    onData: (bytes: Uint8Array) => void
+    onClose: (reason: 'exited' | 'lost') => void
+  }): Promise<PeerTerminalViewer>
+  /**
+   * Whether a paired machine may see or use this terminal (round-2 N2): only a terminal of a Dev
+   * session, never a shell on an SSH folder or one with no session here.
+   */
+  peerMaySee(terminalId: string): boolean
+  /** Whether a runtime session id names a Dev session (not an SSH folder's location session). */
+  isDevSession(runtimeSessionId: string): boolean
 }
+
+/** A paired machine's view of one terminal here. */
+export type PeerTerminalViewer = Readonly<{
+  write(bytes: Uint8Array): Promise<void>
+  detach(): void
+}>
 
 /** One census entry: a live terminal, cited by terminal id (the #424 provenance unit). */
 type TerminalCensusEntry = {
@@ -1084,6 +1110,88 @@ export function registerTerminalRuntime(
     }
   }
 
+  const isDevSession = (runtimeSessionId: string): boolean =>
+    !isLocation(runtimeSessionId) &&
+    input.resolveSessionGeneration?.(runtimeSessionId) !== undefined
+  function peerMaySee(terminalId: string): boolean {
+    const entry = backend.get(terminalId)
+    return entry !== undefined && isDevSession(entry.runtimeSessionId)
+  }
+
+  async function openPeerViewer(request: {
+    terminalId: string
+    generation: number
+    onData: (bytes: Uint8Array) => void
+    onClose: (reason: 'exited' | 'lost') => void
+  }): Promise<PeerTerminalViewer> {
+    const { terminalId, generation } = request
+    const entry = backend.get(terminalId)
+    // A terminal a paired machine may not see answers as one that does not exist.
+    if (!entry || !isDevSession(entry.runtimeSessionId))
+      throw devError('not_found', 'terminal is not registered on this runtime node')
+    if (entry.generation !== generation)
+      throw devError('stale_generation', 'terminal generation is stale')
+    const wrapper = integration()
+    const shellEvents = createShellEventFilter(
+      wrapper ? wrapper.keyFor(terminalId) : null,
+      undefined,
+      entry.core.cwd
+    )
+    let open = true
+    let fence: InputFence | undefined
+    const finish = (reason: 'exited' | 'lost') => {
+      if (!open) return
+      open = false
+      if (fence) inputAuthorities.get(terminalId)?.releaseFence(fence)
+      request.onClose(reason)
+    }
+    const knownState = terminalShellState.get(terminalId)
+    if (knownState && knownState.size > 0)
+      request.onData(encodeShellState(knownState, entry.core.cwd))
+    let viewer: Awaited<ReturnType<typeof backend.attach>>
+    try {
+      viewer = await backend.attach(terminalId, {
+        onData: (bytes) => {
+          if (!open) return
+          const current = backend.get(terminalId)
+          if (!current || current.generation !== generation) {
+            finish('lost')
+            return
+          }
+          request.onData(shellEvents.filter(bytes))
+        },
+        onClose: (close) =>
+          finish(close.reason === 'exited' || close.reason === 'killed' ? 'exited' : 'lost'),
+      })
+    } catch (error) {
+      throw coreFailure(error)
+    }
+    return {
+      async write(bytes) {
+        if (!open) throw devError('invalid_state', 'the terminal viewer closed')
+        const current = backend.get(terminalId)
+        if (!current || current.generation !== generation)
+          throw devError('stale_generation', 'terminal generation is stale')
+        const authority = inputAuthorityFor(terminalId)
+        if (!fence || !authority.admitChunk(fence).ok) {
+          const admitted = authority.admit('terminal_user', generation)
+          if (!admitted.ok) throw devError('stale_generation', admitted.message)
+          fence = admitted.fence
+        }
+        assertInputAvailable(current.runtimeSessionId)
+        await backend.write(terminalId, bytes).catch((error: unknown) => {
+          throw coreFailure(error)
+        })
+      },
+      detach() {
+        if (!open) return
+        open = false
+        viewer.detach()
+        if (fence) inputAuthorities.get(terminalId)?.releaseFence(fence)
+      },
+    }
+  }
+
   input.gateway.registerStreamHandler('terminal-bytes-v1', (session) => {
     if (session.grant.resource.kind !== 'terminal') {
       session.close('incompatible', 'terminal streams bind terminal resources')
@@ -1472,6 +1580,9 @@ export function registerTerminalRuntime(
     terminalStatus,
     terminalAlive,
     census,
+    openPeerViewer,
+    peerMaySee,
+    isDevSession,
     dispose() {
       for (const state of readSessions.values()) {
         stopReadSession(state, {

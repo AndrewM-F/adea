@@ -1,0 +1,1019 @@
+// Dev work on a directly paired machine (adea#315), on loopback: `adea serve --listen` on the
+// machine opens each sealed request, checks this app's grant there and only then hands it to the
+// machine's Dev Runtime (a stub here). The app side seals with the protocol's own helpers.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
+import {
+  generateRelayEncryptionKeyPair,
+  generateRelaySigningKeyPair,
+  relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyPairFromSeed,
+  sealAuthenticatedRelayCommand,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import { formatDirectPairInvite } from '../../../packages/types/src/direct-pair'
+import {
+  PEER_DEV_COMMAND_LIFETIME_MS,
+  PEER_DEV_IN_FLIGHT_PER_PEER,
+  PEER_DEV_MAX_ENVELOPE,
+  PEER_DEV_PATH,
+  PEER_DEV_REQUEST_PATH,
+  type PeerDevRequest,
+} from '../../../packages/types/src/peer-dev'
+import type { DevCommand, DevReply, Scope } from '../../../packages/types/src/dev-runtime'
+import { startDirectService } from '../shell/src/cli/direct'
+import { requestDirectPairCode, takeDirectPairCode } from '../shell/src/cli/state'
+import { createDirectListenerHandler } from '../shell/src/pi-device/direct-listener'
+import { openDirectMachineSession, pairDirectMachine } from '../shell/src/pi-device/direct-client'
+import {
+  createDirectDevHandler,
+  type PeerDevCaller,
+  type PeerDevHost,
+} from '../shell/src/pi-device/direct-dev'
+import {
+  createPersistentReplayStore,
+  PERSISTENT_REPLAY_MAX,
+} from '../shell/src/pi-device/persistent-replay'
+import { createDirectMachines } from '../shell/src/pi-device/direct-machines'
+import { controlGrantsPath, createControlGrantStore } from '../shell/src/pi-device/control-grants'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import {
+  createPeerDevBridgeClient,
+  peerDevBridgePath,
+  startPeerDevBridge,
+} from '../shell/src/pi-device/peer-dev-bridge'
+import { registerPeerRuntime } from '../shell/src/dev-runtime/machines/peer-register'
+import { createPeerDevRuntimeHost, peerCommand } from '../shell/src/dev-runtime/peer/peer-host'
+import { createPeerTerminalPump } from '../shell/src/dev-runtime/peer/terminal-pump'
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).toReversed()) cleanup()
+})
+
+const loopback = (address: string) => address.startsWith('127.0.0.1:')
+const SCOPE_B: Scope = {
+  accountId: '11111111-1111-4111-8111-111111111111',
+  workspaceId: '22222222-2222-4222-8222-222222222222',
+  runtimeNodeId: '33333333-3333-4333-8333-333333333333',
+}
+const SCOPE_A: Scope = {
+  accountId: '11111111-1111-4111-8111-111111111111',
+  workspaceId: '22222222-2222-4222-8222-222222222222',
+  runtimeNodeId: '44444444-4444-4444-8444-444444444444',
+}
+
+type Seen = { request: PeerDevRequest; caller: PeerDevCaller }
+
+/** A machine running `adea serve --listen` on loopback whose Dev Runtime is `host`. */
+async function machine(fill: number, host?: PeerDevHost) {
+  const seed = Buffer.alloc(32, fill)
+  const identity = derivePiDeviceIdentity(seed)
+  const pairing = deriveLocalPiDevicePairing(seed, identity)
+  // Dev requests never reach the Pi host; it only has to be there for the listener to answer.
+  const piHost = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({}) })
+  cleanups.push(() => void piHost.stop(true))
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-peer-dev-'))
+  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+  const seen: Seen[] = []
+  const grants = createControlGrantStore({ path: controlGrantsPath(dataDir) })
+  const log: string[] = []
+  const started = startDirectService({
+    dataDir,
+    scope: 'tailscale',
+    grants,
+    dialable: loopback,
+    host: () => ({
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      hostOrigin: `http://127.0.0.1:${piHost.port}`,
+      pairing,
+      identity,
+      ready: () => true,
+      recheck: () => undefined,
+    }),
+    log: (line) => log.push(line),
+    peerDev: async (request, caller) => {
+      seen.push({ request, caller })
+      if (host) return host(request, caller)
+      if (request.operation === 'peer.hello')
+        return { status: 200, body: { scope: SCOPE_B, label: 'Server B', access: caller.access } }
+      return {
+        status: 200,
+        body: {
+          schemaVersion: 1,
+          operation: request.operation,
+          requestId: crypto.randomUUID(),
+          ok: true,
+          value: { items: [], observedAt: new Date().toISOString() },
+          observedAt: new Date().toISOString(),
+        },
+      }
+    },
+    start: (options) => {
+      const handler = createDirectListenerHandler(options)
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: (request, srv) => handler(request, srv.requestIP(request)?.address ?? 'unknown'),
+      })
+      cleanups.push(() => void server.stop(true))
+      return {
+        hostname: '127.0.0.1',
+        port: server.port!,
+        advertised: [`127.0.0.1:${server.port}`],
+        exposesPublic: false,
+        stop: () => void server.stop(true),
+      }
+    },
+    setTimer: () => undefined,
+    clearTimer: () => undefined,
+  })
+  cleanups.push(() => started.stop())
+  const code = async (grant?: Parameters<typeof requestDirectPairCode>[2]) => {
+    const requestId = requestDirectPairCode(dataDir, Date.now, grant)
+    await started.poll()
+    const issued = takeDirectPairCode(dataDir, requestId)!
+    return { code: issued.code, addresses: issued.routes }
+  }
+  const pairApp = async (grant?: Parameters<typeof requestDirectPairCode>[2]) => {
+    const issued = await code(grant)
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.addresses,
+      code: issued.code,
+      label: 'Laptop',
+    })
+    await started.poll()
+    return paired
+  }
+  return { dataDir, seen, grants, started, log, pairApp }
+}
+
+const ask = (operation: PeerDevRequest['operation'], body: Record<string, unknown> = {}) => ({
+  method: 'POST' as const,
+  path: PEER_DEV_REQUEST_PATH,
+  body: { v: 1, operation, body },
+})
+
+async function refusal(promise: Promise<unknown>) {
+  try {
+    await promise
+  } catch (error) {
+    if (error instanceof RelayDeviceError) return { status: error.status, code: error.code }
+    throw error
+  }
+  throw new Error('expected a refusal')
+}
+
+describe('Dev work on a directly paired machine', () => {
+  test('a full grant answers sealed as the machine and runs work there, named by the grant', async () => {
+    const b = await machine(41)
+    const paired = await b.pairApp()
+    const session = await openDirectMachineSession(paired.record)
+    const hello = await session.dev(ask('peer.hello'))
+    expect(hello).toMatchObject({
+      status: 200,
+      body: { scope: SCOPE_B, label: 'Server B', access: 'full' },
+    })
+    const created = await session.dev(
+      ask('dev.session.create', { projectId: 'p', repoId: 'r', worktreeId: 'w' })
+    )
+    expect(created.status).toBe(200)
+    expect(b.seen.map(({ request }) => request.operation)).toEqual([
+      'peer.hello',
+      'dev.session.create',
+    ])
+    expect(b.seen[1]!.caller).toMatchObject({ peerLabel: 'Laptop', access: 'full' })
+    expect(b.log.join('\n')).toContain('"Laptop" ran dev.session.create here')
+  })
+
+  test('a view grant lists and reads but cannot start sessions or type', async () => {
+    const b = await machine(42)
+    const paired = await b.pairApp({ access: 'view', direction: 'it-controls-this' })
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.dev(ask('peer.hello'))).body).toMatchObject({ access: 'view' })
+    expect((await session.dev(ask('dev.project.list'))).status).toBe(200)
+    for (const operation of [
+      'dev.session.create',
+      'dev.session.launchHarness',
+      'dev.terminal.create',
+      'peer.terminal.write',
+    ] as const)
+      expect(await refusal(session.dev(ask(operation)))).toEqual({
+        status: 403,
+        code: 'CONTROL_GRANT_VIEW_ONLY',
+      })
+    expect(b.seen.map(({ request }) => request.operation)).toEqual([
+      'peer.hello',
+      'dev.project.list',
+    ])
+  })
+
+  test('a revoked grant refuses the very next request, before the key is dropped', async () => {
+    const b = await machine(43)
+    const paired = await b.pairApp()
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.dev(ask('peer.hello'))).status).toBe(200)
+    const [grant] = b.grants.list()
+    b.grants.revoke(grant!.id)
+    // No poll: the grant store is read for every request.
+    expect(await refusal(session.dev(ask('dev.project.list')))).toEqual({
+      status: 403,
+      code: 'CONTROL_GRANT_REVOKED',
+    })
+    expect(b.seen).toHaveLength(1)
+  })
+
+  test('a key with no grant is refused, and so is a request that is not on the list', async () => {
+    const b = await machine(44)
+    const paired = await b.pairApp()
+    writeFileSync(b.grants.path, '{"version":1,"grants":[],"migrated":["*"]}\n')
+    const session = await openDirectMachineSession(paired.record)
+    const missing = await refusal(session.dev(ask('peer.hello')))
+    expect(missing.status).toBe(403)
+    expect(b.seen).toHaveLength(0)
+
+    const c = await machine(45)
+    const other = await c.pairApp()
+    const otherSession = await openDirectMachineSession(other.record)
+    for (const body of [
+      { v: 1, operation: 'dev.files.read', body: {} },
+      { v: 1, operation: 'dev.session.create', body: {}, scope: SCOPE_A },
+      { v: 1, operation: 'peer.hello', body: { pad: 'x'.repeat(70 * 1024) } },
+    ])
+      expect(
+        await refusal(otherSession.dev({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body }))
+      ).toMatchObject({ status: 400, code: 'PEER_DEV_INVALID' })
+    expect(c.seen).toHaveLength(0)
+  })
+
+  test('a route that answers as another machine is never sent a request', async () => {
+    const b = await machine(46)
+    const c = await machine(47)
+    const paired = await b.pairApp()
+    await c.pairApp()
+    // The record now names only C's address: C's keyring is not signed by B's pinned key.
+    const routeOfC = (c.started.routes as readonly string[])[0]!
+    const session = await openDirectMachineSession({ ...paired.record, addresses: [routeOfC] })
+    await expect(session.dev(ask('peer.hello'))).rejects.toThrow()
+    expect(c.seen).toHaveLength(0)
+    expect(b.seen).toHaveLength(0)
+  })
+})
+
+describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () => {
+  const WORKSPACE = 'ws'
+  async function handlerSetup(fill: number) {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, fill))
+    const encryption = await relayEncryptionKeyPairFromPrivateKey(
+      identity.relaySecrets.encryptionPrivateKey
+    )
+    const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    const senders = [
+      await generateRelaySigningKeyPair('session'),
+      await generateRelaySigningKeyPair('session'),
+    ]
+    const keyring = {
+      keyringVersion: 1,
+      workspaceId: WORKSPACE,
+      revision: 1,
+      issuedAt: '2026-12-01T00:00:00.000Z',
+      primaryDeviceId: 'dev',
+      primarySigningKeyId: signing.keyId,
+      entries: [
+        {
+          senderKeyId: signing.keyId,
+          kind: 'device',
+          deviceId: 'dev',
+          principalId: 'user:1',
+          signingPublicKey: signing.publicKey,
+          encryptionKeyId: encryption.keyId,
+          encryptionPublicKey: encryption.publicKey,
+          approvedAt: '2026-12-01T00:00:00.000Z',
+        },
+        ...senders.map((sender) => ({
+          senderKeyId: sender.keyId,
+          kind: 'session',
+          principalId: 'user:1',
+          signingPublicKey: sender.publicKey,
+          approvedAt: '2026-12-01T00:00:00.000Z',
+        })),
+      ],
+      signature: 'x',
+    } as unknown as AuthorizedSenderKeyring
+    const dir = mkdtempSync(join(tmpdir(), 'adea-peer-dev-handler-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const grants = createControlGrantStore({ path: controlGrantsPath(dir) })
+    for (const sender of senders)
+      grants.grant({
+        peerId: `key:${sender.keyId}`,
+        peerLabel: 'Laptop',
+        workspaceId: WORKSPACE,
+        access: 'full',
+        direction: 'it-controls-this',
+        via: 'direct',
+      })
+    const seal = async (
+      sender: (typeof senders)[number],
+      issuedAt: Date,
+      lifetimeMs = PEER_DEV_COMMAND_LIFETIME_MS
+    ) =>
+      sealAuthenticatedRelayCommand({
+        recipient: { keyId: encryption.keyId, publicKey: encryption.publicKey },
+        targetDeviceId: 'dev',
+        workspaceId: WORKSPACE,
+        commandId: `cmd_${crypto.randomUUID().replaceAll('-', '')}`,
+        payloadType: 'device_request',
+        payloadSchemaVersion: 1,
+        issuedAt: issuedAt.toISOString(),
+        expiresAt: new Date(issuedAt.getTime() + lifetimeMs).toISOString(),
+        plaintext: new TextEncoder().encode(
+          JSON.stringify({
+            method: 'POST',
+            path: PEER_DEV_REQUEST_PATH,
+            body: ask('peer.hello').body,
+          })
+        ),
+        returnKey: await generateRelayEncryptionKeyPair(),
+        sender: { keyId: sender.keyId, principalId: 'user:1', privateKey: sender.privateKey },
+      })
+    const handler = (
+      options: Readonly<{
+        startedAt: Date
+        now: () => Date
+        replay?: ReturnType<typeof createPersistentReplayStore>
+        host?: PeerDevHost
+      }>
+    ) =>
+      createDirectDevHandler({
+        keyring: async () => keyring,
+        workspaceId: WORKSPACE,
+        deviceId: 'dev',
+        principalId: 'user:1',
+        relaySecrets: identity.relaySecrets,
+        grants,
+        host: options.host ?? (async () => ({ status: 200, body: { ok: true } })),
+        startedAt: options.startedAt,
+        now: options.now,
+        ...(options.replay ? { replay: options.replay } : {}),
+      })
+    return { dir, senders, seal, handler }
+  }
+  const sealed = async (
+    setup: Awaited<ReturnType<typeof handlerSetup>>,
+    sender: number,
+    issuedAt: Date,
+    lifetimeMs?: number
+  ) => JSON.stringify(await setup.seal(setup.senders[sender]!, issuedAt, lifetimeMs))
+
+  test('refuses envelopes sealed before serve started, too long-lived, or seen before a restart', async () => {
+    const setup = await handlerSetup(61)
+    const started = new Date('2026-12-02T10:00:00.000Z')
+    const at = new Date('2026-12-02T10:00:30.000Z')
+    const replayPath = join(setup.dir, 'dev-replay.json')
+    const first = setup.handler({
+      startedAt: started,
+      now: () => at,
+      replay: createPersistentReplayStore(replayPath),
+    })
+    // Sealed before this serve started: it may have run before a restart.
+    const before = await sealed(setup, 0, new Date(started.getTime() - 1_000))
+    expect(await first(before)).toEqual({
+      status: 409,
+      body: { code: 'RELAY_ENVELOPE_REPLAYED' },
+    })
+    // An operate command lives two minutes at most.
+    const long = await sealed(setup, 0, at, PEER_DEV_COMMAND_LIFETIME_MS + 1_000)
+    expect(await first(long)).toEqual({ status: 400, body: { code: 'PEER_DEV_LIFETIME' } })
+    const fresh = await sealed(setup, 0, at)
+    expect((await first(fresh)).status).toBe(200)
+    expect(await first(fresh)).toEqual({ status: 409, body: { code: 'RELAY_ENVELOPE_REPLAYED' } })
+    // After a restart (same start time, so only the file can tell), it is still refused.
+    const restarted = setup.handler({
+      startedAt: started,
+      now: () => at,
+      replay: createPersistentReplayStore(replayPath),
+    })
+    expect(await restarted(fresh)).toEqual({
+      status: 409,
+      body: { code: 'RELAY_ENVELOPE_REPLAYED' },
+    })
+    expect(statSync(replayPath).mode & 0o777).toBe(0o600)
+  })
+
+  test('one machine holds at most six requests open, from however many addresses (round-2 N4)', async () => {
+    const setup = await handlerSetup(62)
+    const at = new Date()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const running: number[] = []
+    const handle = setup.handler({
+      startedAt: new Date(at.getTime() - 1_000),
+      now: () => new Date(),
+      host: async () => {
+        running.push(1)
+        await held
+        return { status: 200, body: { ok: true } }
+      },
+    })
+    const open = []
+    for (let index = 0; index < PEER_DEV_IN_FLIGHT_PER_PEER; index += 1)
+      open.push(handle(await sealed(setup, 0, at)))
+    while (running.length < PEER_DEV_IN_FLIGHT_PER_PEER) await Bun.sleep(1)
+    expect(await handle(await sealed(setup, 0, at))).toEqual({
+      status: 429,
+      body: { code: 'RATE_LIMITED' },
+    })
+    // Another machine has its own share.
+    const other = handle(await sealed(setup, 1, at))
+    while (running.length < PEER_DEV_IN_FLIGHT_PER_PEER + 1) await Bun.sleep(1)
+    release()
+    expect((await Promise.all([...open, other])).every((answer) => answer.status === 200)).toBe(
+      true
+    )
+    // Its slots come back once answered.
+    expect((await handle(await sealed(setup, 0, at))).status).toBe(200)
+  })
+
+  test('the replay file is bounded and says so rather than forgetting early', async () => {
+    const setup = await handlerSetup(63)
+    const path = join(setup.dir, 'full-replay.json')
+    const at = new Date()
+    writeFileSync(
+      path,
+      JSON.stringify({
+        v: 1,
+        entries: Array.from({ length: PERSISTENT_REPLAY_MAX }, (_, index) => ({
+          id: `spk_x\0n${index}\0cmd_${index}`,
+          expiresAt: at.getTime() + 60_000,
+        })),
+      })
+    )
+    const handle = setup.handler({
+      startedAt: new Date(at.getTime() - 1_000),
+      now: () => at,
+      replay: createPersistentReplayStore(path),
+    })
+    expect(await handle(await sealed(setup, 0, at))).toEqual({
+      status: 503,
+      body: { code: 'RELAY_DEVICE_BUSY' },
+    })
+  })
+})
+
+describe('the direct listener’s Dev route', () => {
+  const handlerWith = (dev: (text: string) => Promise<{ status: number; body: unknown }>) =>
+    createDirectListenerHandler({
+      pairing: { open: () => false } as never,
+      host: () => ({
+        hostOrigin: 'http://127.0.0.1:9',
+        ready: () => true,
+        recheck: () => undefined,
+      }),
+      keyring: async () => ({}) as never,
+      barrier: async () => undefined,
+      dev,
+    })
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    new Request(`http://x${PEER_DEV_PATH}`, { method: 'POST', body, headers })
+
+  test('caps the envelope, refuses a web page and limits what one address holds open', async () => {
+    const calls: string[] = []
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const handler = handlerWith(async (text) => {
+      calls.push(text)
+      await held
+      return { status: 200, body: {} }
+    })
+    expect((await handler(post('x'.repeat(PEER_DEV_MAX_ENVELOPE + 1)), '10.0.0.2')).status).toBe(
+      413
+    )
+    expect((await handler(post('{}', { origin: 'http://evil.example' }), '10.0.0.2')).status).toBe(
+      403
+    )
+    expect(calls).toHaveLength(0)
+
+    const open = Array.from({ length: 8 }, () => handler(post('{}'), '10.0.0.3'))
+    while (calls.length < 8) await Bun.sleep(1)
+    const ninth = await handler(post('{}'), '10.0.0.3')
+    expect(ninth.status).toBe(429)
+    // Another address is not held up by the first one's waits.
+    const elsewhere = handler(post('{}'), '10.0.0.4')
+    while (calls.length < 9) await Bun.sleep(1)
+    release()
+    expect((await Promise.all([...open, elsewhere])).map((answer) => answer.status)).toEqual(
+      Array(9).fill(200)
+    )
+  })
+
+  test('limits how many requests an address sends a minute', async () => {
+    const handler = handlerWith(async () => ({ status: 200, body: {} }))
+    const statuses: number[] = []
+    for (let index = 0; index < 901; index += 1)
+      statuses.push((await handler(post('{}'), '10.0.0.5')).status)
+    expect(statuses.slice(0, 900).every((status) => status === 200)).toBe(true)
+    expect(statuses[900]).toBe(429)
+  })
+})
+
+describe('the loopback bridge from serve to the app', () => {
+  const full: PeerDevCaller = { peerId: 'key:a', peerLabel: 'Laptop', access: 'full' }
+  const hello: PeerDevRequest = { v: 1, operation: 'peer.hello', body: {} }
+  const bridged = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-peer-bridge-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const seen: string[] = []
+    const bridge = startPeerDevBridge({
+      serveDataDir: dir,
+      host: async (request) => {
+        seen.push(request.operation)
+        return { status: 200, body: { ok: true } }
+      },
+    })
+    cleanups.push(() => bridge.stop())
+    return { dir, seen, bridge }
+  }
+
+  test('answers only serve, with its key, and never wider than serve admitted', async () => {
+    const { dir, seen, bridge } = bridged()
+    // Every byte serve sends, to show the key itself never crosses the socket.
+    const sent: Array<{ url: string; headers: Record<string, string>; body: string }> = []
+    const recording: typeof fetch = Object.assign(
+      async (url: string | URL | Request, init?: RequestInit) => {
+        sent.push({
+          url: String(url),
+          headers: Object.fromEntries(new Headers(init?.headers).entries()),
+          body: String(init?.body ?? ''),
+        })
+        return fetch(url, init)
+      },
+      { preconnect: fetch.preconnect }
+    )
+    const client = createPeerDevBridgeClient({ serveDataDir: dir, fetchImpl: recording })
+    const view: PeerDevCaller = { ...full, access: 'view' }
+    const create: PeerDevRequest = { v: 1, operation: 'dev.session.create', body: {} }
+    expect(await client(hello, full)).toEqual({ status: 200, body: { ok: true } })
+    expect(await client(create, view)).toMatchObject({
+      status: 403,
+      body: { code: 'CONTROL_GRANT_VIEW_ONLY' },
+    })
+    const file = JSON.parse(readFileSync(peerDevBridgePath(dir), 'utf8')) as { key: string }
+    expect(sent.length).toBe(4)
+    expect(JSON.stringify(sent)).not.toContain(file.key)
+    // A request without a fresh challenge, or sent again with the same one, is refused.
+    const url = `http://127.0.0.1:${bridge.port}/v1/peer-dev`
+    const raw = JSON.stringify({ request: hello, caller: full })
+    expect((await fetch(url, { method: 'POST', body: raw })).status).toBe(401)
+    const replayed = sent.find((request) => request.url === url)!
+    expect(
+      (await fetch(url, { method: 'POST', body: replayed.body, headers: replayed.headers })).status
+    ).toBe(401)
+    // A web page is refused outright.
+    expect(
+      (await fetch(url, { method: 'POST', body: raw, headers: { origin: 'http://evil.example' } }))
+        .status
+    ).toBe(403)
+    expect(seen).toEqual(['peer.hello'])
+
+    bridge.stop()
+    expect(await Bun.file(peerDevBridgePath(dir)).exists()).toBe(false)
+    expect(await client(hello, full)).toMatchObject({
+      status: 503,
+      body: { code: 'PEER_DEV_HOST_OFFLINE' },
+    })
+  })
+
+  test('a process holding the port without the key is told nothing (round-2 N1)', async () => {
+    const { dir, seen, bridge } = bridged()
+    const file = JSON.parse(readFileSync(peerDevBridgePath(dir), 'utf8')) as {
+      v: 2
+      port: number
+      key: string
+      pid: number
+    }
+    // The app died and another local process took a port: the file still names a live pid.
+    const heard: string[] = []
+    const squatter = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async (request) => {
+        heard.push(`${new URL(request.url).pathname} ${await request.text()}`)
+        return Response.json({ nonce: 'A'.repeat(43), proof: 'forged', status: 200, body: {} })
+      },
+    })
+    cleanups.push(() => void squatter.stop(true))
+    writeFileSync(peerDevBridgePath(dir), JSON.stringify({ ...file, port: squatter.port }))
+    const client = createPeerDevBridgeClient({ serveDataDir: dir })
+    expect(await client(hello, full)).toMatchObject({
+      status: 503,
+      body: { code: 'PEER_DEV_HOST_OFFLINE' },
+    })
+    // It saw one challenge nonce, never a request, a caller or the key.
+    expect(heard).toHaveLength(1)
+    expect(heard[0]).toStartWith('/v1/peer-dev/challenge ')
+    expect(heard[0]).not.toContain('peer.hello')
+    expect(heard[0]).not.toContain(file.key)
+
+    // A file whose writer is gone is not even dialled.
+    writeFileSync(peerDevBridgePath(dir), JSON.stringify(file))
+    const dead = createPeerDevBridgeClient({ serveDataDir: dir, alive: () => false })
+    expect(await dead(hello, full)).toMatchObject({ status: 503 })
+
+    // An answer changed on the way back is never sealed as this machine.
+    const tampering: typeof fetch = Object.assign(
+      async (url: string | URL | Request, init?: RequestInit) => {
+        const response = await fetch(url, init)
+        if (!String(url).endsWith('/v1/peer-dev')) return response
+        return new Response(JSON.stringify({ status: 200, body: { ok: 'forged' } }), {
+          status: response.status,
+          headers: response.headers,
+        })
+      },
+      { preconnect: fetch.preconnect }
+    )
+    const tampered = createPeerDevBridgeClient({ serveDataDir: dir, fetchImpl: tampering })
+    expect(await tampered(hello, full)).toEqual({
+      status: 502,
+      body: { code: 'PEER_DEV_HOST_OFFLINE' },
+    })
+    expect(seen).toEqual(['peer.hello'])
+    bridge.stop()
+  })
+})
+
+describe('the machine’s Dev Runtime answering a paired machine', () => {
+  const caller: PeerDevCaller = { peerId: 'key:a', peerLabel: 'Laptop', access: 'full' }
+
+  test('runs each request in its own scope with fresh ids, never one the peer named', async () => {
+    const commands: DevCommand[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      terminals: { peerMaySee: (id) => id === 't', isDevSession: () => true },
+      dispatch: async (command) => {
+        commands.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: {},
+          observedAt: new Date().toISOString(),
+        } as DevReply
+      },
+    })
+    const answer = await host(
+      {
+        v: 1,
+        operation: 'dev.terminal.resize',
+        body: { terminalId: 't', expectedGeneration: 1, cols: 80, rows: 24 },
+        resource: { kind: 'terminal', id: 't', generation: 1 },
+      },
+      caller
+    )
+    expect(answer.status).toBe(200)
+    expect(commands[0]).toMatchObject({
+      scope: SCOPE_B,
+      operation: 'dev.terminal.resize',
+      resource: { kind: 'terminal', id: 't', generation: 1 },
+    })
+    const listed = peerCommand(SCOPE_B, {
+      v: 1,
+      operation: 'dev.project.list',
+      body: {},
+      resource: { kind: 'project', id: 'p', generation: 0 },
+    })
+    // An operation that binds no resource never carries one the peer sent.
+    expect(listed.resource).toBeUndefined()
+    expect(Date.parse(listed.expiresAt) - Date.parse(listed.issuedAt)).toBe(30_000)
+    expect(await host({ v: 1, operation: 'peer.terminal.read', body: {} }, caller)).toMatchObject({
+      status: 503,
+    })
+  })
+
+  test('terminal reads resume from a sequence, wait for output and cap writes', async () => {
+    const written: string[] = []
+    let emit!: (bytes: Uint8Array) => void
+    let opened = 0
+    const pump = createPeerTerminalPump({
+      open: async (request) => {
+        opened += 1
+        emit = request.onData
+        return {
+          write: async (bytes) => void written.push(Buffer.from(bytes).toString()),
+          detach: () => {},
+        }
+      },
+      sleep: async () => emit(new TextEncoder().encode('hello')),
+    })
+    const first = await pump.read({
+      peerId: 'a',
+      terminalId: 't',
+      generation: 1,
+      from: 0n,
+      waitMs: 1,
+    })
+    expect(first).toMatchObject({ sequence: '0', nextSequence: '5' })
+    expect(Buffer.from(first.data, 'base64').toString()).toBe('hello')
+    emit(new TextEncoder().encode(' world'))
+    const second = await pump.read({ peerId: 'a', terminalId: 't', generation: 1, from: 5n })
+    expect(Buffer.from(second.data, 'base64').toString()).toBe(' world')
+    await pump.write({
+      peerId: 'a',
+      terminalId: 't',
+      generation: 1,
+      bytes: new TextEncoder().encode('ls\r'),
+    })
+    expect(written).toEqual(['ls\r'])
+    expect(opened).toBe(1)
+    // A new generation starts a new viewer; detaching a peer drops all of its viewers.
+    await pump.read({ peerId: 'a', terminalId: 't', generation: 2, from: 0n })
+    expect(opened).toBe(2)
+    pump.detach('a')
+    expect(pump.size()).toBe(0)
+
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'B',
+      dispatch: async () => {
+        throw new Error('unused')
+      },
+      openViewer: async () => ({ write: async () => undefined, detach: () => {} }),
+      terminals: { peerMaySee: () => true, isDevSession: () => true },
+    })
+    const tooBig = Buffer.alloc(16 * 1024 + 1).toString('base64')
+    expect(
+      await host(
+        {
+          v: 1,
+          operation: 'peer.terminal.write',
+          body: { terminalId: 't', generation: 1, data: tooBig },
+        },
+        caller
+      )
+    ).toMatchObject({ status: 413 })
+    expect(
+      await host(
+        {
+          v: 1,
+          operation: 'peer.terminal.read',
+          body: { terminalId: 't', generation: 1, fromSequence: '-1' },
+        },
+        caller
+      )
+    ).toMatchObject({ status: 400 })
+  })
+
+  test('a machine sees and operates only Dev sessions’ terminals, never this person’s own (round-2 N2)', async () => {
+    const commands: DevCommand[] = []
+    let opened = 0
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'B',
+      // `dev-t` belongs to the Dev session `rs_dev`; `own-shell` is a terminal this machine's
+      // person opened for themselves.
+      terminals: {
+        peerMaySee: (id) => id === 'dev-t',
+        isDevSession: (id) => id === 'rs_dev',
+      },
+      openViewer: async () => {
+        opened += 1
+        return { write: async () => undefined, detach: () => {} }
+      },
+      dispatch: async (command) => {
+        commands.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: { items: [{ id: 'dev-t' }, { id: 'own-shell' }] },
+          observedAt: new Date().toISOString(),
+        } as DevReply
+      },
+    })
+    const run = (
+      operation: PeerDevRequest['operation'],
+      body: Record<string, unknown>,
+      id?: string
+    ) =>
+      host(
+        {
+          v: 1,
+          operation,
+          body,
+          ...(id ? { resource: { kind: 'terminal', id, generation: 1 } } : {}),
+        },
+        caller
+      )
+    const notFound = { status: 200, body: { ok: false, error: { code: 'not_found' } } }
+    // Its output and its keys are out of reach, as if it did not exist.
+    for (const operation of ['peer.terminal.read', 'peer.terminal.write'] as const)
+      expect(
+        await run(operation, {
+          terminalId: 'own-shell',
+          generation: 1,
+          fromSequence: '0',
+          data: 'bHM=',
+        })
+      ).toMatchObject({ status: 404 })
+    expect(opened).toBe(0)
+    // Listed only as a Dev session's terminals; no list or new terminal in anything else.
+    const listed = await run('dev.terminal.list', {})
+    expect((listed.body as { value: { items: unknown[] } }).value.items).toEqual([{ id: 'dev-t' }])
+    expect(await run('dev.terminal.list', { runtimeSessionId: 'rs_mine' })).toMatchObject(notFound)
+    expect(await run('dev.terminal.create', { runtimeSessionId: 'rs_mine' })).toMatchObject(
+      notFound
+    )
+    expect(await run('dev.terminal.create', {})).toMatchObject(notFound)
+    // Resized or signalled only when both the body and the resource name a Dev terminal.
+    for (const operation of ['dev.terminal.resize', 'dev.terminal.signal'] as const) {
+      expect(await run(operation, { terminalId: 'own-shell' }, 'own-shell')).toMatchObject(notFound)
+      expect(await run(operation, { terminalId: 'dev-t' }, 'own-shell')).toMatchObject(notFound)
+    }
+    expect(commands.map((command) => command.operation)).toEqual(['dev.terminal.list'])
+    // A Dev session's terminal works as before.
+    expect(
+      await run('peer.terminal.read', { terminalId: 'dev-t', generation: 1, fromSequence: '0' })
+    ).toMatchObject({ status: 200 })
+    expect(await run('dev.terminal.create', { runtimeSessionId: 'rs_dev' })).toMatchObject({
+      status: 200,
+      body: { ok: true },
+    })
+    expect(opened).toBe(1)
+    host.detach()
+  })
+
+  test('a machine whose grant ends loses its viewers and their buffered output at once (round-2 N8)', async () => {
+    const live = new Set(['key:a'])
+    let emit!: (bytes: Uint8Array) => void
+    let detached = 0
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'B',
+      dispatch: async () => {
+        throw new Error('unused')
+      },
+      terminals: { peerMaySee: () => true, isDevSession: () => true },
+      openViewer: async (request) => {
+        emit = request.onData
+        return { write: async () => undefined, detach: () => void (detached += 1) }
+      },
+      granted: (peerId) => live.has(peerId),
+      grantCheckMs: 60_000,
+    })
+    const read = (fromSequence: string, waitMs = 0) =>
+      host(
+        {
+          v: 1,
+          operation: 'peer.terminal.read',
+          body: { terminalId: 't', generation: 1, fromSequence, waitMs },
+        },
+        caller
+      )
+    expect(await read('0')).toMatchObject({ status: 200, body: { data: '' } })
+    // Output the machine has not read yet, and a read waiting for more.
+    emit(new TextEncoder().encode('secret'))
+    const waiting = read('6', 1_500)
+    await Bun.sleep(10)
+    live.delete('key:a')
+    host.checkGrants()
+    await Bun.sleep(0)
+    expect(detached).toBe(1)
+    // The waiting read ends with nothing, and the held output is gone.
+    expect((await waiting).body).toMatchObject({ data: '', closed: 'lost' })
+    host.detach()
+  })
+
+  test('the pump drops a peer’s buffered output when it is detached (round-2 N8)', async () => {
+    let emit!: (bytes: Uint8Array) => void
+    let opened = 0
+    const pump = createPeerTerminalPump({
+      open: async (request) => {
+        opened += 1
+        emit = request.onData
+        return { write: async () => undefined, detach: () => {} }
+      },
+    })
+    await pump.read({ peerId: 'a', terminalId: 't', generation: 1, from: 0n })
+    emit(new TextEncoder().encode('secret'))
+    const waiting = pump.read({
+      peerId: 'a',
+      terminalId: 't',
+      generation: 1,
+      from: 6n,
+      waitMs: 1_500,
+    })
+    await Bun.sleep(10)
+    expect(pump.peerIds()).toEqual(['a'])
+    pump.detach('a')
+    expect(await waiting).toMatchObject({ data: '', closed: 'lost' })
+    expect(pump.size()).toBe(0)
+    // Back with a grant, it starts over: nothing from before is kept for it.
+    const again = await pump.read({ peerId: 'a', terminalId: 't', generation: 1, from: 0n })
+    expect(opened).toBe(2)
+    expect(Buffer.from(again.data, 'base64').toString()).not.toContain('secret')
+  })
+
+  test('caps the viewers one machine may hold', async () => {
+    const pump = createPeerTerminalPump({
+      open: async () => ({ write: async () => undefined, detach: () => {} }),
+    })
+    for (let index = 0; index < 8; index += 1)
+      await pump.read({ peerId: 'a', terminalId: `t${index}`, generation: 1, from: 0n })
+    await expect(
+      pump.read({ peerId: 'a', terminalId: 't9', generation: 1, from: 0n })
+    ).rejects.toMatchObject({ code: 'busy' })
+    // Another machine has its own share.
+    await pump.read({ peerId: 'b', terminalId: 't0', generation: 1, from: 0n })
+  })
+})
+
+describe('this app’s view of the machines it controls', () => {
+  test('lists a machine by the scope it answered with, refuses one that claims this one’s', async () => {
+    const b = await machine(48)
+    const c = await machine(49, async (request, caller) =>
+      request.operation === 'peer.hello'
+        ? { status: 200, body: { scope: SCOPE_A, label: 'Impostor', access: caller.access } }
+        : { status: 200, body: {} }
+    )
+    const dir = mkdtempSync(join(tmpdir(), 'adea-peer-app-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const key = Buffer.alloc(32, 7)
+    const direct = createDirectMachines({
+      path: join(dir, 'pi-device', 'direct-machines.json'),
+      key: () => key,
+      label: () => 'Laptop',
+      // Invites name a LAN address; the machines listen on loopback here.
+      pair: (input) =>
+        pairDirectMachine({
+          ...input,
+          addresses: input.addresses.map((address) =>
+            address.replace(/^192\.168\.1\.4:/, '127.0.0.1:')
+          ),
+          dialable: loopback,
+        }),
+      dialable: loopback,
+    })
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    registerPeerRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) =>
+          void providers.set(operation, handler as (command: DevCommand) => Promise<unknown>),
+      },
+      scope: SCOPE_A,
+      direct,
+    })
+    const invite = async (m: Awaited<ReturnType<typeof machine>>) => {
+      const requestId = requestDirectPairCode(m.dataDir, Date.now)
+      await m.started.poll()
+      const issued = takeDirectPairCode(m.dataDir, requestId)!
+      return formatDirectPairInvite({
+        code: issued.code,
+        addresses: issued.routes.map((address) =>
+          address.replace(/^127\.0\.0\.1:/, '192.168.1.4:')
+        ),
+      })
+    }
+    const toB = await direct.pair({ invite: await invite(b), name: 'server-b' })
+    await b.started.poll()
+    const toC = await direct.pair({ invite: await invite(c), name: 'server-c' })
+    await c.started.poll()
+    const run = (operation: string, body: Record<string, unknown>) =>
+      providers.get(operation)!({ scope: SCOPE_A, body } as DevCommand)
+
+    const listed = (await run('dev.peer.list', {})) as { items: Array<Record<string, unknown>> }
+    const byId = new Map(listed.items.map((item) => [item.machineId, item]))
+    expect(byId.get(toB.id)).toMatchObject({ grant: 'live', access: 'full', scope: SCOPE_B })
+    // C answered with this app's own scope: never routed to.
+    expect(byId.get(toC.id)).toMatchObject({ grant: 'unknown' })
+    expect(byId.get(toC.id)?.scope).toBeUndefined()
+
+    // Allowed work is sent; anything off the list is refused here without a request.
+    await run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.session.list', body: {} })
+    await expect(
+      run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.files.read', body: {} })
+    ).rejects.toMatchObject({ code: 'unsupported_capability' })
+
+    // B revokes this app: the next request is permission_denied and the list says revoked.
+    const [grant] = b.grants.list()
+    b.grants.revoke(grant!.id)
+    await expect(
+      run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.session.list', body: {} })
+    ).rejects.toMatchObject({ code: 'permission_denied', retryable: false })
+    const after = (await run('dev.peer.list', {})) as { items: Array<Record<string, unknown>> }
+    expect(after.items.find((item) => item.machineId === toB.id)).toMatchObject({
+      grant: 'revoked',
+    })
+    expect(b.seen.map(({ request }) => request.operation)).toEqual([
+      'peer.hello',
+      'dev.session.list',
+    ])
+  })
+})

@@ -17,7 +17,7 @@ import type { RelayAccessState } from './relay-access'
  */
 export type ApprovalRequest = Readonly<{
   id: string
-  kind: 'machine' | 'session' | 'member'
+  kind: 'machine' | 'session' | 'member' | 'control'
   /** Who is asking: a machine's or session's label, or a member's name. */
   name: string
   code: string
@@ -32,24 +32,38 @@ export type ApprovalRequest = Readonly<{
  * own browser or phone read under their own label; anyone else asks as a member.
  */
 export const relayApprovalRequest = (request: RelayApprovalRequest): ApprovalRequest => {
-  const kind = request.kind === 'device' ? 'machine' : request.isSelf ? 'session' : 'member'
+  const kind =
+    request.kind === 'control'
+      ? 'control'
+      : request.kind === 'device'
+        ? 'machine'
+        : request.isSelf
+          ? 'session'
+          : 'member'
   return {
     id: request.requestId,
     kind,
-    name: kind === 'member' ? request.memberName : request.label,
+    name:
+      kind === 'member'
+        ? request.memberName
+        : kind === 'control' && !request.isSelf
+          ? `${request.memberName}'s ${request.label}`
+          : request.label,
     code: request.sessionFingerprint,
     access: request.access,
   }
 }
 
 const requestLine = (request: ApprovalRequest) =>
-  request.kind === 'machine'
-    ? `Another of your machines, ${request.name}, wants to join this machine's keyring.`
-    : request.kind === 'session'
-      ? `${request.name} wants to use Octy on this machine.`
-      : request.conversation
-        ? `${request.name} wants to read ${request.conversation}.`
-        : `${request.name} wants to read this conversation.`
+  request.kind === 'control'
+    ? `${request.name} wants to control this machine.`
+    : request.kind === 'machine'
+      ? `Another of your machines, ${request.name}, wants to join this machine's keyring.`
+      : request.kind === 'session'
+        ? `${request.name} wants to use Octy on this machine.`
+        : request.conversation
+          ? `${request.name} wants to read ${request.conversation}.`
+          : `${request.name} wants to read this conversation.`
 
 /**
  * The Requests section at the top of Agent view's Threads sidebar. Only the
@@ -88,6 +102,11 @@ export function ApprovalRequests(props: {
                     <p class="text-sm">{requestLine(request)}</p>
                     <Show when={request.access === 'content'}>
                       <p class="text-muted-foreground text-xs">Read history only.</p>
+                    </Show>
+                    <Show when={request.kind === 'control' && request.access === 'commands'}>
+                      <p class="text-muted-foreground text-xs">
+                        Full access: it can run work on this machine.
+                      </p>
                     </Show>
                     <p class="text-muted-foreground text-xs">
                       Approve only if their screen shows{' '}
@@ -128,6 +147,10 @@ export function ApprovalRequests(props: {
   )
 }
 
+/** A request about this machine itself: one to join its keyring, or to control it. */
+const machineRequest = (request: ApprovalRequest) =>
+  request.kind === 'machine' || request.kind === 'control'
+
 /** Prompts once for each newly observed machine request; dismissal leaves it in settings. */
 export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>[0]) {
   const [open, setOpen] = createSignal(false)
@@ -135,7 +158,7 @@ export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>
   createEffect(
     () => props.requests,
     (requests) => {
-      const machines = requests.filter((request) => request.kind === 'machine')
+      const machines = requests.filter(machineRequest)
       const fresh = machines.some((request) => !seen.has(request.id))
       for (const request of machines) seen.add(request.id)
       if (fresh) setOpen(true)
@@ -149,16 +172,13 @@ export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>
       title="Machine access request"
       description="Compare the code on the requesting machine before deciding."
     >
-      <ApprovalRequests
-        {...props}
-        requests={props.requests.filter((request) => request.kind === 'machine')}
-      />
+      <ApprovalRequests {...props} requests={props.requests.filter(machineRequest)} />
     </ModalDialog>
   )
 }
 
 const ACCESS_COPY: Record<Exclude<RelayAccessState, 'approved'>, string> = {
-  pending: "History opens here once the owner's main machine approves this browser.",
+  pending: "History opens here once one of the owner's devices approves this browser.",
   confirm_primary: 'Approved. Confirm the code in Settings.',
   revoked: 'This browser was removed. Ask again in Settings.',
 }

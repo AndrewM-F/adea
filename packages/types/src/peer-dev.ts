@@ -1,0 +1,210 @@
+/*
+ * Dev work on a directly paired machine (adea#315): what one machine may ask another to do in its
+ * Dev Runtime, and how much access each request needs. The work always runs on the machine that
+ * holds the folder; the machine asking only reads the answers and the terminal output.
+ *
+ * A request travels as a sealed, signed `device_request` envelope (the same envelope relay
+ * sessions use) to the machine's direct listener at PEER_DEV_PATH. The machine opens it, checks the
+ * sender's control grant (control-grants.ts there) against the operation's tier and only then runs
+ * it in its own scope. A `view` grant may read (`read` tier); starting or continuing work needs
+ * `full` (`operate` tier). Anything not listed here is refused, so ops that touch the asking
+ * machine itself (opening files in an editor, notifications) are never proxied.
+ *
+ * The tiers follow Orca's per-method permission tiers and T3 Code's narrowing-only access ladder;
+ * no code from either is copied.
+ */
+
+/** The direct listener's route for Dev requests. */
+export const PEER_DEV_PATH = '/v1/direct/dev'
+/** The path a Dev request names inside its sealed `device_request`. */
+export const PEER_DEV_REQUEST_PATH = '/v1/dev/peer'
+/** The most bytes one sealed Dev envelope may have on the wire. */
+export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
+/** The most bytes one request's JSON body may have once opened. */
+export const PEER_DEV_MAX_BODY_BYTES = 64 * 1024
+/** The most terminal input bytes one write carries. */
+export const PEER_TERMINAL_MAX_WRITE_BYTES = 16 * 1024
+/** The most terminal output bytes one read returns. */
+export const PEER_TERMINAL_MAX_READ_BYTES = 96 * 1024
+/** The longest a terminal read waits for output before it answers with none. */
+export const PEER_TERMINAL_MAX_WAIT_MS = 1_500
+/** The longest a sealed Dev request is valid: a recorded one cannot run later than this. */
+export const PEER_DEV_COMMAND_LIFETIME_MS = 2 * 60_000
+/** Dev requests one paired machine may have open at once, from all its addresses together. */
+export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
+
+/** What a request needs: `read` lists and reads, `operate` starts or changes work. */
+export type PeerAccessTier = 'read' | 'operate'
+/** What the machine's grant gives the asking machine (control-grants.ts `ControlAccess`). */
+export type PeerAccess = 'full' | 'view'
+
+/**
+ * Every operation a paired machine may ask for, with its tier. `peer.*` entries are the listener's
+ * own (who the machine is, terminal output and input); the rest are ordinary Dev Runtime
+ * operations, run in the machine's own scope.
+ */
+export const PEER_DEV_OPERATIONS = {
+  'peer.hello': 'read',
+  'peer.terminal.read': 'read',
+  'peer.terminal.write': 'operate',
+  'dev.project.list': 'read',
+  'dev.project.get': 'read',
+  'dev.project.folderList': 'read',
+  'dev.worktree.list': 'read',
+  'dev.session.list': 'read',
+  'dev.session.get': 'read',
+  'dev.terminal.list': 'read',
+  'dev.session.create': 'operate',
+  'dev.session.rename': 'operate',
+  'dev.session.launchDefault': 'operate',
+  'dev.session.launchHarness': 'operate',
+  'dev.session.resumeHarness': 'operate',
+  'dev.terminal.create': 'operate',
+  'dev.terminal.resize': 'operate',
+  'dev.terminal.signal': 'operate',
+} as const satisfies Record<string, PeerAccessTier>
+
+export type PeerDevOperation = keyof typeof PEER_DEV_OPERATIONS
+
+export function isPeerDevOperation(value: unknown): value is PeerDevOperation {
+  return typeof value === 'string' && Object.hasOwn(PEER_DEV_OPERATIONS, value)
+}
+
+/** The tier an operation needs; undefined for one a paired machine may never ask for. */
+export function peerDevTier(operation: unknown): PeerAccessTier | undefined {
+  return isPeerDevOperation(operation) ? PEER_DEV_OPERATIONS[operation] : undefined
+}
+
+/** Whether an access lets its holder make a request of that tier. */
+export function peerAccessAllows(access: PeerAccess, tier: PeerAccessTier): boolean {
+  return tier === 'read' || access === 'full'
+}
+
+/** A resource binding as a Dev command carries it (`DevResourceBinding`). */
+export type PeerResourceBinding = Readonly<{ kind: string; id: string; generation: number }>
+
+/** One request, as the asking machine seals it. */
+export type PeerDevRequest = Readonly<{
+  v: 1
+  operation: PeerDevOperation
+  body: Readonly<Record<string, unknown>>
+  resource?: PeerResourceBinding
+}>
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The JSON size of a value, or Infinity when it cannot be serialized. */
+export function peerJsonBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
+}
+
+/** A resource binding, strictly: three keys, bounded strings, a non-negative integer. */
+export function parsePeerResource(value: unknown): PeerResourceBinding | undefined {
+  if (!isRecord(value)) return undefined
+  const keys = Object.keys(value)
+  if (keys.length !== 3 || !['kind', 'id', 'generation'].every((key) => keys.includes(key)))
+    return undefined
+  const { kind, id, generation } = value
+  if (typeof kind !== 'string' || !/^[a-z_]{1,32}$/.test(kind)) return undefined
+  if (typeof id !== 'string' || id.length < 1 || id.length > 256) return undefined
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0)
+    return undefined
+  return { kind, id, generation }
+}
+
+/**
+ * A request as the machine reads it, or undefined: unknown keys, an operation not listed, a body
+ * that is not an object or is larger than PEER_DEV_MAX_BODY_BYTES are all refused.
+ */
+export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined {
+  if (!isRecord(value)) return undefined
+  const allowed = new Set(['v', 'operation', 'body', 'resource'])
+  if (Object.keys(value).some((key) => !allowed.has(key))) return undefined
+  if (value.v !== 1 || !isPeerDevOperation(value.operation) || !isRecord(value.body))
+    return undefined
+  if (peerJsonBytes(value.body) > PEER_DEV_MAX_BODY_BYTES) return undefined
+  let resource: PeerResourceBinding | undefined
+  if (value.resource !== undefined) {
+    resource = parsePeerResource(value.resource)
+    if (!resource) return undefined
+  }
+  return {
+    v: 1,
+    operation: value.operation,
+    body: value.body,
+    ...(resource ? { resource } : {}),
+  }
+}
+
+/** Who answered `peer.hello`: its own Dev scope (what its records carry) and its label. */
+export type PeerHello = Readonly<{
+  scope: Readonly<{ accountId: string; workspaceId: string; runtimeNodeId: string }>
+  label: string
+  /** What this machine's grant there allows. */
+  access: PeerAccess
+}>
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function parsePeerHello(value: unknown): PeerHello | undefined {
+  if (!isRecord(value) || !isRecord(value.scope)) return undefined
+  const scope = value.scope
+  const ids = [scope.accountId, scope.workspaceId, scope.runtimeNodeId]
+  if (!ids.every((id) => typeof id === 'string' && UUID.test(id))) return undefined
+  if (typeof value.label !== 'string' || value.label.length < 1 || value.label.length > 128)
+    return undefined
+  if (value.access !== 'full' && value.access !== 'view') return undefined
+  return {
+    scope: {
+      accountId: scope.accountId as string,
+      workspaceId: scope.workspaceId as string,
+      runtimeNodeId: scope.runtimeNodeId as string,
+    },
+    label: value.label,
+    access: value.access,
+  }
+}
+
+/** `peer.terminal.read`'s answer: output from `sequence` up to `nextSequence`. */
+export type PeerTerminalChunk = Readonly<{
+  sequence: string
+  nextSequence: string
+  /** The bytes, base64. */
+  data: string
+  /** Set once the terminal ended or its output can no longer be read. */
+  closed?: 'exited' | 'lost'
+}>
+
+const UINT64 = /^(0|[1-9][0-9]{0,19})$/
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+export function parsePeerTerminalChunk(value: unknown): PeerTerminalChunk | undefined {
+  if (!isRecord(value)) return undefined
+  const { sequence, nextSequence, data, closed } = value
+  if (typeof sequence !== 'string' || !UINT64.test(sequence)) return undefined
+  if (typeof nextSequence !== 'string' || !UINT64.test(nextSequence)) return undefined
+  if (BigInt(nextSequence) < BigInt(sequence)) return undefined
+  if (typeof data !== 'string' || data.length > (PEER_TERMINAL_MAX_READ_BYTES * 4) / 3 + 4)
+    return undefined
+  if (!BASE64.test(data)) return undefined
+  if (closed !== undefined && closed !== 'exited' && closed !== 'lost') return undefined
+  return { sequence, nextSequence, data, ...(closed ? { closed } : {}) }
+}
+
+/**
+ * Refusals a machine answers in the clear, before or instead of a sealed answer. Grant refusals
+ * come only after the envelope's signature verified, so they tell nothing to anyone else.
+ */
+export type PeerDevRefusal =
+  | 'CONTROL_GRANT_REQUIRED'
+  | 'CONTROL_GRANT_REVOKED'
+  | 'CONTROL_GRANT_VIEW_ONLY'
+  | 'CONTROL_GRANTS_UNAVAILABLE'
+  | 'PEER_DEV_INVALID'
+  | 'PEER_DEV_HOST_OFFLINE'
+  | 'PEER_DEV_TOO_LARGE'

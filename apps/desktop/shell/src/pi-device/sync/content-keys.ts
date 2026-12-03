@@ -1,21 +1,22 @@
 // The workspace content key versions this device opens and seals sync entries with, newest first.
-// The primary device derives every version it made from its own content-key root, so it needs no
-// network. Any other device reads the wraps the primary device made for its keyring key and opens
-// them with its X25519 relay key; a wrap the pinned primary did not sign is skipped.
+// Every device reads the wraps a manager device made for its keyring key and opens them with its
+// X25519 relay key; a wrap no manager of its verified keyring signed is skipped. The genesis device
+// also derives the versions it made from its own content-key root before managers, so it still
+// opens them after the relay stopped keeping their wraps.
 //
-// Any other device also keeps the wraps it verified, exactly as served (signed by the primary and
-// sealed to its own X25519 key; never an unwrapped key), owner-only beside its sync queue. They
-// open its own queue and index when the relay cannot or will not serve them (offline, or revoked
-// before it could re-send its queue), and never seal a write.
+// Each device keeps the wraps it verified, exactly as served (signed by a manager and sealed to its
+// own X25519 key; never an unwrapped key), owner-only beside its sync queue. They open its own queue
+// and index when the relay cannot or will not serve them (offline, or revoked before it could
+// re-send its queue), and never seal a write.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
+  contentKeyWrapSigners,
   importContentKey,
   unwrapContentKey,
   type ContentKey,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
-import { relaySigningKeyId } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { cloudFetch } from '../../cloud-fetch'
 import { writeFileDurably } from '../../durable-file'
@@ -23,9 +24,10 @@ import type { PiDeviceIdentity } from '../identity'
 import type { PiDevicePairing } from '../pairing'
 import {
   contentKeyStatePath,
-  currentContentKeyVersion,
-  primaryContentKey,
+  derivedContentKey,
+  derivedContentKeyVersions,
 } from '../relay-content-keys'
+import { isGenesis, pinnedGenesisKey, storedRelayKeyring } from '../relay-keyring'
 
 export type SyncContentKeysInput = Readonly<{
   cloudOrigin: string
@@ -35,11 +37,11 @@ export type SyncContentKeysInput = Readonly<{
   identity: Pick<PiDeviceIdentity, 'contentKeySeed' | 'relaySecrets'>
   /** This device's keyring key id (`dpk_…`), which its wraps are addressed to. */
   recipientKeyId: string
-  /** The primary device's keyring state file; its content-key state sits beside it. */
+  /** This device's keyring state file; the content-key state of a manager sits beside it. */
   keyringStatePath: string
   headers: () => Record<string, string>
   fetchImpl?: typeof fetch
-  /** Where a device other than the primary keeps the wraps it verified (`piSyncWrapsPath`). */
+  /** Where this device keeps the wraps it verified (`piSyncWrapsPath`). */
   wrapsPath?: string
 }>
 
@@ -66,61 +68,55 @@ function keepWraps(path: string, wraps: readonly unknown[]) {
   writeFileDurably(path, JSON.stringify({ wraps: [...stored, ...fresh] }))
 }
 
-/** Opens the wraps the pinned primary signed for this device; any other wrap is skipped. */
+/** Opens the wraps a manager of this device's verified keyring signed for it; skips any other. */
 async function unwrapAll(
   input: SyncContentKeysInput,
   wraps: readonly unknown[]
 ): Promise<{ keys: ContentKey[]; verified: unknown[] }> {
   const { pairing } = input
-  const pinned = {
-    primaryDeviceId: pairing.relay.primaryDeviceId,
-    keyId: await relaySigningKeyId('device', pairing.relay.primarySigningPublicKey),
-    publicKey: pairing.relay.primarySigningPublicKey,
-  }
-  const keys: ContentKey[] = []
+  const pinned = await pinnedGenesisKey(pairing)
+  // Before this device has a verified keyring, only the pinned genesis key's wraps count.
+  const keyring = await storedRelayKeyring(input.keyringStatePath, pairing)
+  const signers = keyring ? contentKeyWrapSigners(keyring, pinned) : [pinned]
+  const keys = new Map<number, ContentKey>()
   const verified: unknown[] = []
   for (const wrap of wraps) {
     try {
-      keys.push(
-        await unwrapContentKey({
-          wrap,
-          pinned,
-          workspaceId: pairing.controlPlaneWorkspaceId,
-          recipientKeyId: input.recipientKeyId,
-          encryptionPrivateKey: input.identity.relaySecrets.encryptionPrivateKey,
-        })
-      )
+      const key = await unwrapContentKey({
+        wrap,
+        signers,
+        workspaceId: pairing.controlPlaneWorkspaceId,
+        recipientKeyId: input.recipientKeyId,
+        encryptionPrivateKey: input.identity.relaySecrets.encryptionPrivateKey,
+      })
+      keys.set(key.ckv, key)
       verified.push(wrap)
     } catch {
-      // Not the pinned primary's word for this device; never a key to seal or open with.
+      // Not a manager's word for this device; never a key to seal or open with.
     }
   }
-  return { keys: keys.toSorted((left, right) => right.ckv - left.ckv), verified }
+  return { keys: [...keys.values()], verified }
 }
 
-/**
- * The versions this device kept from earlier reads of its wraps, to open with only. The primary
- * device derives its keys and keeps nothing.
- */
-export function keptSyncContentKeys(
-  input: SyncContentKeysInput
-): (() => Promise<readonly ContentKey[]>) | undefined {
-  const path = input.wrapsPath
-  if (!path || input.pairing.runtimeNodeRefId === input.pairing.relay.primaryDeviceId) return
-  return async () => (await unwrapAll(input, readWraps(path))).keys
-}
-
-export function syncContentKeys(input: SyncContentKeysInput): () => Promise<readonly ContentKey[]> {
-  const { pairing } = input
-  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) {
-    const derived = new Map<number, ContentKey>()
-    return async () => {
-      const current = currentContentKeyVersion(contentKeyStatePath(input.keyringStatePath)) ?? 0
-      const keys: ContentKey[] = []
-      for (let ckv = current; ckv >= 1; ckv -= 1) {
+/** Adds the versions the genesis device derived before managers, where no wrap gave them. */
+function withDerived(
+  input: SyncContentKeysInput,
+  keys: readonly ContentKey[],
+  derived: Map<number, ContentKey>
+): Promise<ContentKey[]> {
+  return (async () => {
+    const all = new Map(keys.map((key) => [key.ckv, key]))
+    if (isGenesis(input.pairing)) {
+      const through = derivedContentKeyVersions(contentKeyStatePath(input.keyringStatePath))
+      for (let ckv = through; ckv >= 1; ckv -= 1) {
+        if (all.has(ckv)) continue
         let key = derived.get(ckv)
         if (!key) {
-          const { raw } = primaryContentKey(input.identity, pairing.controlPlaneWorkspaceId, ckv)
+          const { raw } = derivedContentKey(
+            input.identity,
+            input.pairing.controlPlaneWorkspaceId,
+            ckv
+          )
           try {
             key = await importContentKey(ckv, raw)
           } finally {
@@ -128,11 +124,25 @@ export function syncContentKeys(input: SyncContentKeysInput): () => Promise<read
           }
           derived.set(ckv, key)
         }
-        keys.push(key)
+        all.set(ckv, key)
       }
-      return keys
     }
-  }
+    return [...all.values()].toSorted((left, right) => right.ckv - left.ckv)
+  })()
+}
+
+/** The versions this device kept from earlier reads of its wraps, to open with only. */
+export function keptSyncContentKeys(
+  input: SyncContentKeysInput
+): (() => Promise<readonly ContentKey[]>) | undefined {
+  const path = input.wrapsPath
+  if (!path) return
+  const derived = new Map<number, ContentKey>()
+  return async () => withDerived(input, (await unwrapAll(input, readWraps(path))).keys, derived)
+}
+
+export function syncContentKeys(input: SyncContentKeysInput): () => Promise<readonly ContentKey[]> {
+  const derived = new Map<number, ContentKey>()
   return async () => {
     const response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/content-keys/${encodeURIComponent(input.recipientKeyId)}`,
@@ -145,6 +155,6 @@ export function syncContentKeys(input: SyncContentKeysInput): () => Promise<read
       Array.isArray(answer?.wraps) ? answer.wraps : []
     )
     if (input.wrapsPath) keepWraps(input.wrapsPath, verified)
-    return keys
+    return withDerived(input, keys, derived)
   }
 }

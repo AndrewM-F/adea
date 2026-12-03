@@ -7,6 +7,8 @@
 // machine never re-registers itself around a revocation.
 import { sign } from 'node:crypto'
 
+import { KeyringHeadSchema, type KeyringHead } from '@adea-ai/runtime-gateway-protocol/device-relay'
+
 import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { PiDeviceIdentity } from './identity'
@@ -29,8 +31,16 @@ export type PiDevicePairing = Readonly<{
   /**
    * The end-to-end relay: the principal this machine acts for, and the workspace's primary device,
    * whose key signs the sender keyring. The machine pins that key the first time (relay-pin.ts).
+   * `keyringHead` is the head of the keyring Adea holds (relay-keyring.ts `acceptedHead`): a
+   * machine that has accepted no keyring yet trusts the chain from there, not from the genesis key
+   * alone. Absent before the workspace has a keyring, and from a worker before heads.
    */
-  relay: Readonly<{ principalId: string; primaryDeviceId: string; primarySigningPublicKey: string }>
+  relay: Readonly<{
+    principalId: string
+    primaryDeviceId: string
+    primarySigningPublicKey: string
+    keyringHead?: KeyringHead
+  }>
 }>
 
 export class PiDevicePairingError extends Error {
@@ -135,6 +145,7 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
           principalId?: unknown
           primaryDeviceId?: unknown
           primarySigningPublicKey?: unknown
+          keyringHead?: unknown
         } | null
       }
     | undefined
@@ -169,6 +180,9 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
     !RAW_KEY.test(relay.primarySigningPublicKey)
   )
     throw new PiDevicePairingError('malformed')
+  const head =
+    relay.keyringHead === undefined ? undefined : KeyringHeadSchema.safeParse(relay.keyringHead)
+  if (head && !head.success) throw new PiDevicePairingError('malformed')
   return Object.freeze({
     runtimeNodeId: node.id,
     runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
@@ -179,6 +193,7 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
       principalId: relay.principalId,
       primaryDeviceId: relay.primaryDeviceId,
       primarySigningPublicKey: relay.primarySigningPublicKey,
+      ...(head?.success ? { keyringHead: head.data } : {}),
     }),
   })
 }

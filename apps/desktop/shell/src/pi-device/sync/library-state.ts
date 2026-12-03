@@ -15,13 +15,17 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  keyringGenesis,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { SyncEntrySchema } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import type {
-  DeviceSyncPull,
-  OpenedSyncEntry,
-  RejectedSyncEntry,
+import {
+  authorityKeyIds,
+  type DeviceSyncPull,
+  type OpenedSyncEntry,
+  type RejectedSyncEntry,
 } from '@adea-ai/api-client/device-sync'
 import { compactSyncedEntries, type SyncedSource } from '@adea-ai/api-client/synced-library'
 
@@ -58,11 +62,24 @@ export type PiSyncLibraryClient = Pick<SyncedSource, 'fold' | 'getObject' | 'usa
     holdsContentKey(ckv: number): Promise<boolean>
   }>
 
+/**
+ * The keys whose rewraps a read counted: a version 1 keyring's primary, or a version 2 keyring's
+ * genesis with its authorities (`authorityKeyIds`). A change makes kept state stale.
+ */
+function keyringAuthority(keyring: AuthorizedSenderKeyring): string {
+  if (keyring.keyringVersion === 1) return keyring.primarySigningKeyId
+  return [keyringGenesis(keyring).signingKeyId, ...authorityKeyIds(keyring).toSorted()].join('+')
+}
+
 type Body = {
   format: typeof FORMAT
   version: typeof VERSION
   controlPlaneWorkspaceId: string
   selfKeyId: string
+  /**
+   * Who may rewrite the keyring and its rewraps (`keyringAuthority`). The name predates managers:
+   * a version 1 keyring's value is still its primary's key id, so its kept state stays usable.
+   */
   primarySigningKeyId: string
   /** The keyring revision of the last read; refused entries are only kept under that revision. */
   keyringRevision: number
@@ -241,7 +258,7 @@ export function createPiSyncLibrarySource(
     if (!keyring) throw new SetAside('STATE_UNCHECKED')
     if (
       keyring.workspaceId !== body.controlPlaneWorkspaceId ||
-      keyring.primarySigningKeyId !== body.primarySigningKeyId
+      keyringAuthority(keyring) !== body.primarySigningKeyId
     )
       throw new SetAside('STATE_OTHER_DEVICE')
     // A refused entry may open under a keyring that names its author since.
@@ -285,10 +302,10 @@ export function createPiSyncLibrarySource(
     )
     // Anything held was opened under each author's recorded revocation; a change makes it stale.
     for (const [keyId, revokedAt] of authors) if (status.get(keyId) !== revokedAt) unkeepable = true
-    if (primarySigningKeyId !== undefined && primarySigningKeyId !== keyring.primarySigningKeyId)
+    if (primarySigningKeyId !== undefined && primarySigningKeyId !== keyringAuthority(keyring))
       unkeepable = true
     if (rejected.length > 0 && keyringRevision !== keyring.revision) unkeepable = true
-    primarySigningKeyId = keyring.primarySigningKeyId
+    primarySigningKeyId = keyringAuthority(keyring)
     keyringRevision = keyring.revision
     for (const sealed of pulled.sealed) ckvs.add(sealed.ckv)
     for (const entry of pulled.entries) {

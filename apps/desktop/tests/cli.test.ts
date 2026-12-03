@@ -646,9 +646,11 @@ describe('revoking an approved session', () => {
         return { approved: 0, declined: 0 }
       },
     })
-    const input = { statePath, confirm: async () => false } as unknown as Parameters<
-      typeof round
-    >[0]
+    const input = {
+      statePath,
+      identity: derivePiDeviceIdentity(Buffer.alloc(32, 6)),
+      confirm: async () => false,
+    } as unknown as Parameters<typeof round>[0]
     expect(await round(input)).toBe('refused')
     expect(await round(input)).toBe('refused')
     expect(asked).toEqual(['browser-key', 'browser-key'])
@@ -2142,16 +2144,15 @@ describe('adea run (local check, adea-ai/adea#258)', () => {
     expect(failed).toMatchObject({ state: 'refused', code: 'TURN_FAILED' })
   })
 
-  test('seals under the workspace content key when the host opens it from wraps, and never as the primary', () => {
-    expect(runContentMode({ features: { contentKeyWraps: true }, primary: false })).toBe(
-      'workspace'
-    )
-    // The primary's own root is the workspace's; a host without the feature cannot open wraps.
-    expect(runContentMode({ features: { contentKeyWraps: true }, primary: true })).toBe('local')
+  test('seals under the workspace content key when the host opens it from wraps, and never for a device-local workspace', () => {
+    // Every paired machine, the genesis device too, seals under the key it opens from its wraps.
+    expect(runContentMode({ features: { contentKeyWraps: true }, local: false })).toBe('workspace')
+    // A device-local workspace's root is its own; a host without the feature cannot open wraps.
+    expect(runContentMode({ features: { contentKeyWraps: true }, local: true })).toBe('local')
     expect(
-      runContentMode({ features: { leadIntentConversationProject: true }, primary: false })
+      runContentMode({ features: { leadIntentConversationProject: true }, local: false })
     ).toBe('local')
-    expect(runContentMode({ features: undefined, primary: false })).toBe('local')
+    expect(runContentMode({ features: undefined, local: false })).toBe('local')
   })
 
   test('the workspace key comes only from the pinned primary’s wraps for this machine', async () => {

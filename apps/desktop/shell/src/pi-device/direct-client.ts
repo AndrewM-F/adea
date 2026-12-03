@@ -49,6 +49,10 @@ import {
   PI_DEVICE_RELAY_TIMEOUT_MS,
   piRelayKeyFingerprint,
 } from '../../../../../packages/types/src/pi-device-relay'
+import {
+  PEER_DEV_COMMAND_LIFETIME_MS,
+  PEER_DEV_PATH,
+} from '../../../../../packages/types/src/peer-dev'
 
 /** How long one pairing request may take. */
 const PAIR_REQUEST_TIMEOUT_MS = 10_000
@@ -101,7 +105,7 @@ export class DirectPairSessionRevokedError extends DirectPairError {
  * everything after it is a sealed relay envelope, so the transport carries nothing a listener can
  * use. docs/privacy.md, "Adea listens on the network in one case only".
  */
-function directUrl(address: string, path: string): string {
+export function directUrl(address: string, path: string): string {
   return `http://${address}${path}`
 }
 
@@ -405,6 +409,63 @@ export async function openDirectMachineSession(
     deviceId: record.primaryDeviceId,
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
+  // Dev requests (adea#315) go only to a route that just answered as this machine: its keyring,
+  // signed by the pinned primary key, read from that same address. A route that answers as another
+  // machine is skipped and never sent anything; the envelope is sealed to the pinned machine's key
+  // either way.
+  let devRoute: { address: string; at: number } | undefined
+  const verifiedRoute = async (): Promise<string> => {
+    if (devRoute && Date.now() - devRoute.at < KEYRING_REFRESH_MS) return devRoute.address
+    let failure: unknown = new DirectPairError('DIRECT_PAIR_UNREACHABLE')
+    for (const address of routes) {
+      try {
+        const response = await fetchImpl(directUrl(address, DIRECT_KEYRING_PATH), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
+        })
+        const body = (await response.json().catch(() => null)) as { keyring?: unknown } | null
+        const verified = await trustedKeyring(body?.keyring, record, revision, signing.publicKey)
+        if (verified.revision > revision) {
+          revision = verified.revision
+          options.onRevision?.(revision)
+        }
+        cached = { keyring: verified, at: Date.now() }
+        devRoute = { address, at: Date.now() }
+        return address
+      } catch (error) {
+        // This machine revoked the session: final, whichever route said so.
+        if (error instanceof DirectPairSessionRevokedError) throw error
+        failure = error
+      }
+    }
+    throw failure
+  }
+  const dev = createRelayDeviceCall({
+    session,
+    keyring,
+    post: async (_path, envelope) => {
+      const address = await verifiedRoute()
+      try {
+        return await fetchImpl(directUrl(address, PEER_DEV_PATH), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(envelope),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS),
+        })
+      } catch (error) {
+        devRoute = undefined
+        throw error
+      }
+    },
+    // Short-lived: an operate command caught on the wire is worth little two minutes later.
+    lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
+    workspaceId: record.workspaceId,
+    runtimeNodeId: record.primaryDeviceId,
+    deviceId: record.primaryDeviceId,
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+  })
   // Prompts and answers are sealed under the machine's content key, from the wraps it made for
   // this session; the session opens each wrap only when the machine's pinned primary signed it.
   const content = createRelayContent({ session, workspaceId: record.workspaceId })
@@ -418,6 +479,8 @@ export async function openDirectMachineSession(
       ...(options.now ? { now: () => options.now!().getTime() } : {}),
     }),
     keyring,
+    /** Dev requests for the machine's own Dev Runtime (packages/types/src/peer-dev.ts). */
+    dev,
     routes: () => [...routes],
     /** This session's key, as the machine's keyring lists it. */
     senderKeyId: signing.keyId,

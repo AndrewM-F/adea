@@ -74,6 +74,19 @@ import { createDirectMachines, directPairLabel } from '../shell/src/pi-device/di
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { decodeDirectMachine, type DevCommand } from '../../../packages/types/src/dev-runtime'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { controlGrantsPath, createControlGrantStore } from '../shell/src/pi-device/control-grants'
+import {
+  DIRECT_REVERSE_OFFER_PATH,
+  sealDirectReverseOffer,
+} from '../shell/src/pi-device/direct-reverse-offer'
+import {
+  controlGrantSources,
+  registerControlLinksRuntime,
+} from '../shell/src/dev-runtime/machines/control-register'
+import {
+  decodeMachineControlGrant,
+  type MachineControlGrant,
+} from '../../../packages/types/src/dev-runtime'
 
 const cleanups: Array<() => void> = []
 /** These tests dial loopback, which a real invite may never name. */
@@ -1112,4 +1125,375 @@ test('only a verified revocation makes direct machine status permanent', async (
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('control links (adea#313)', () => {
+  /** An invite as a LAN machine would print it, dialled on loopback here. */
+  const asLan = (issued: { code: string; addresses: readonly string[] }) =>
+    formatDirectPairInvite({
+      code: issued.code,
+      addresses: issued.addresses.map((address) =>
+        address.replace(/^127\.0\.0\.1:/, '192.168.1.4:')
+      ),
+    })
+  const lan = (address: string) => address.replace(/^192\.168\.1\.4:/, '127.0.0.1:')
+  /** One machine running `adea serve --listen` on loopback, with its own seed and grants. */
+  async function node(fill: number, extra: Partial<Parameters<typeof startDirectService>[0]> = {}) {
+    const seed = Buffer.alloc(32, fill)
+    const identity = derivePiDeviceIdentity(seed)
+    const pairing = deriveLocalPiDevicePairing(seed, identity)
+    const standIn = await startStandInHost(seed, identity, pairing)
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-links-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const log: string[] = []
+    const grants = createControlGrantStore({ path: controlGrantsPath(dataDir) })
+    const started = startDirectService({
+      dataDir,
+      scope: 'tailscale',
+      grants,
+      dialable: loopback,
+      host: () => ({
+        workspaceId: pairing.controlPlaneWorkspaceId,
+        hostOrigin: standIn.origin,
+        pairing,
+        identity,
+        ready: () => true,
+        recheck: () => undefined,
+      }),
+      log: (line) => log.push(line),
+      start: (options) => {
+        const handler = createDirectListenerHandler(options)
+        const server = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch: (request, srv) => handler(request, srv.requestIP(request)?.address ?? 'unknown'),
+        })
+        cleanups.push(() => void server.stop(true))
+        return {
+          hostname: '127.0.0.1',
+          port: server.port!,
+          advertised: [`127.0.0.1:${server.port}`],
+          exposesPublic: false,
+          stop: () => void server.stop(true),
+        }
+      },
+      setTimer: () => undefined,
+      clearTimer: () => undefined,
+      ...extra,
+    })
+    cleanups.push(() => started.stop())
+    /** What `adea pair` does: ask serve for a code and take it. */
+    const code = async (grant?: Parameters<typeof requestDirectPairCode>[2]) => {
+      const requestId = requestDirectPairCode(dataDir, Date.now, grant)
+      await started.poll()
+      const issued = takeDirectPairCode(dataDir, requestId)!
+      return { code: issued.code, addresses: issued.routes, expiresAt: issued.expiresAt }
+    }
+    return { dataDir, log, started, standIn, grants, pairing, identity, code }
+  }
+
+  test('a view code pairs a session that reads but cannot run work', async () => {
+    const b = await node(21)
+    const issued = await b.code({ access: 'view', direction: 'it-controls-this' })
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.addresses,
+      code: issued.code,
+      label: 'Laptop',
+    })
+    await b.started.poll()
+    expect(readApprovedRelaySessions(b.dataDir)).toMatchObject([
+      { fingerprint: paired.sessionFingerprint, access: 'content' },
+    ])
+    expect(b.grants.list()).toMatchObject([
+      { peerLabel: 'Laptop', access: 'view', via: 'direct', peerCode: paired.sessionFingerprint },
+    ])
+    const session = await openDirectMachineSession(paired.record)
+    await expect(session.call({ method: 'GET', path: '/v1/x' })).rejects.toMatchObject({
+      status: 403,
+    })
+    expect(b.standIn.runs).toEqual([])
+    expect(b.log.join('\n')).toContain('can read history on this machine but not run work')
+  })
+
+  test('revoking a grant revokes the key, and sessions paired before grants keep access', async () => {
+    const b = await node(22)
+    // A session paired before this machine kept grants.
+    const issued = await b.code()
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.addresses,
+      code: issued.code,
+      label: 'Old Laptop',
+    })
+    // The store as it was before grants: no grants and no gate install time, so this upgrade
+    // records it now, after the session was approved.
+    writeFileSync(b.grants.path, '{"version":1,"grants":[],"migrated":[]}\n')
+    await b.started.poll()
+    const [carried] = b.grants.list()
+    expect(carried).toMatchObject({
+      migrated: true,
+      access: 'full',
+      peerCode: paired.sessionFingerprint,
+    })
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.call({ method: 'GET', path: '/v1/a' })).status).toBe(200)
+
+    // Revoked in the grant store (Settings): refused at once, and the key goes on the next round.
+    b.grants.revoke(carried!.id)
+    await expect(session.call({ method: 'GET', path: '/v1/b' })).rejects.toMatchObject({
+      status: 403,
+    })
+    await b.started.poll()
+    expect(readApprovedRelaySessions(b.dataDir)[0]?.revokedAt).toBeString()
+    expect(b.standIn.runs).toEqual(['GET /v1/a'])
+  })
+
+  test('both ways: each direction is approved on the machine it controls', async () => {
+    const asked: string[] = []
+    const linked: string[] = []
+    let bLinks: ReturnType<typeof createDirectMachines> | undefined
+    const b = await node(23, {
+      confirmReverse: async (offer) => {
+        asked.push(`${offer.label} ${offer.code}`)
+        return true
+      },
+      linkBack: async (offer) => {
+        const result = await bLinks!.pairBack(offer)
+        linked.push(result.name)
+      },
+    })
+    const a = await node(24)
+    const dir = mkdtempSync(join(tmpdir(), 'adea-links-app-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    bLinks = createDirectMachines({
+      path: join(dir, 'b-links.json'),
+      key: () => Buffer.alloc(32, 9),
+      label: () => 'Server B',
+      dialable: loopback,
+    })
+    // Machine A's app pairs to B and asks for both directions; its own serve issues the code.
+    const aApp = createDirectMachines({
+      path: join(dir, 'a-links.json'),
+      key: () => Buffer.alloc(32, 8),
+      label: () => 'Studio A',
+      dialable: loopback,
+      pair: (input) => pairDirectMachine({ ...input, addresses: input.addresses.map(lan) }),
+      reverseInvite: () => a.code({ access: 'full', direction: 'both' }),
+    })
+    const issued = await b.code()
+    const paired = await aApp.pair({
+      invite: asLan(issued),
+      name: 'b',
+      direction: 'both',
+    })
+    expect(aApp.links()).toMatchObject([
+      { id: paired.id, name: 'b', direction: 'both', reverse: 'offered' },
+    ])
+    // B's person approves the offer (here at once); B then pairs back with A's code.
+    for (let i = 0; i < 100 && linked.length === 0; i += 1) await Bun.sleep(20)
+    expect(asked).toEqual([`Studio A ${paired.sessionCode}`])
+    expect(linked).toEqual(['Studio-A'])
+    await a.started.poll()
+    await b.started.poll()
+    expect(a.grants.list()).toMatchObject([
+      { peerLabel: 'Server B', direction: 'both', access: 'full', via: 'direct' },
+    ])
+    expect(b.grants.list()).toMatchObject([
+      { peerLabel: 'Studio A', direction: 'both', access: 'full', via: 'direct' },
+    ])
+    // B now runs work on A through its own link.
+    const back = await bLinks.session(bLinks.list()[0]!.id)
+    expect((await back.call({ method: 'GET', path: '/v1/from-b' })).status).toBe(200)
+    expect(a.standIn.runs).toEqual(['GET /v1/from-b'])
+    // Nothing in the offer or the logs carries a code.
+    expect(b.log.join('\n')).not.toContain(issued.code)
+  })
+
+  test('an offer is refused unless it comes, fresh and signed, from a session B still lets in', async () => {
+    const b = await node(25, {
+      confirmReverse: async () => true,
+      linkBack: async () => undefined,
+    })
+    const issued = await b.code()
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.addresses,
+      code: issued.code,
+      label: 'Laptop',
+    })
+    const invite = {
+      code: generateDirectPairCode((n) => new Uint8Array(n).fill(3)),
+      addresses: ['127.0.0.1:9'],
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }
+    const body = await sealDirectReverseOffer({
+      record: paired.record,
+      keyring: paired.keyring,
+      invite,
+      label: 'Laptop',
+    })
+    const post = (value: unknown) =>
+      fetch(`http://${issued.addresses[0]}${DIRECT_REVERSE_OFFER_PATH}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(value),
+      }).then(async (response) => ({ status: response.status, body: await response.json() }))
+    // Tampered: the envelope's signature no longer covers it, or the body is not an offer.
+    const envelope = body.envelope as Record<string, unknown>
+    expect(
+      (await post({ ...body, envelope: { ...envelope, commandId: `cmd_${'0'.repeat(32)}` } }))
+        .status
+    ).toBe(400)
+    expect((await post({ ...body, label: 'Other' })).status).toBe(400)
+    // Sealed with the protocol's authenticated relay command: no hand-rolled offer crypto.
+    expect(body.v).toBe(2)
+    expect(envelope).toMatchObject({ payloadType: 'metadata_command', direction: 'command' })
+    expect(JSON.stringify(body)).not.toContain(invite.code)
+    // Stale.
+    const stale = await sealDirectReverseOffer({
+      record: paired.record,
+      keyring: paired.keyring,
+      invite,
+      label: 'Laptop',
+      now: () => new Date(Date.now() - 10 * 60_000),
+    })
+    expect((await post(stale)).body).toEqual({ code: 'DIRECT_REVERSE_OFFER_STALE' })
+    // A copy of an offer B already took is never asked about again.
+    const taken = await sealDirectReverseOffer({
+      record: paired.record,
+      keyring: paired.keyring,
+      invite,
+      label: 'Laptop',
+    })
+    expect((await post(taken)).status).toBe(202)
+    expect((await post(taken)).body).toEqual({ code: 'DIRECT_REVERSE_OFFER_STALE' })
+    // Revoked: B no longer lets that session in, so it offers nothing.
+    b.grants.revokePeer(b.grants.list()[0]!.peerId, b.pairing.controlPlaneWorkspaceId)
+    expect((await post(body)).body).toEqual({ code: 'CONTROL_GRANT_REVOKED' })
+  })
+
+  test('a two-way link with nothing listening here still pairs one way', async () => {
+    const b = await node(26)
+    const dir = mkdtempSync(join(tmpdir(), 'adea-links-app-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const app = createDirectMachines({
+      path: join(dir, 'links.json'),
+      key: () => Buffer.alloc(32, 8),
+      dialable: loopback,
+      pair: (input) => pairDirectMachine({ ...input, addresses: input.addresses.map(lan) }),
+      reverseInvite: async () => undefined,
+    })
+    const issued = await b.code()
+    await app.pair({ invite: asLan(issued), name: 'b', direction: 'both' })
+    expect(app.links()).toMatchObject([{ direction: 'both', reverse: 'not_listening' }])
+    // Only being controlled needs a listener here first: nothing is paired without one.
+    const again = await b.code()
+    await expect(
+      app.pair({ invite: asLan(again), name: 'c', direction: 'it-controls-this' })
+    ).rejects.toMatchObject({ code: 'refused' })
+    expect(app.links()).toHaveLength(1)
+  })
+
+  test('the window lists grants from the app and from serve, and revokes through serve', async () => {
+    const b = await node(27)
+    const issued = await b.code()
+    const paired = await pairDirectMachine({
+      dialable: loopback,
+      addresses: issued.addresses,
+      code: issued.code,
+      label: 'Laptop',
+    })
+    await b.started.poll()
+    const appDir = mkdtempSync(join(tmpdir(), 'adea-links-app-'))
+    cleanups.push(() => rmSync(appDir, { recursive: true, force: true }))
+    createControlGrantStore({ path: controlGrantsPath(appDir) }).grant({
+      peerId: 'device:other',
+      peerLabel: 'Account Mac',
+      workspaceId: 'ws',
+      access: 'full',
+      direction: 'it-controls-this',
+      via: 'account',
+    })
+    const scope = {
+      accountId: 'local',
+      workspaceId: 'local',
+      runtimeNodeId: 'n',
+    } as unknown as DevCommand['scope']
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    registerControlLinksRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) => {
+          providers.set(operation, handler as (command: DevCommand) => Promise<unknown>)
+        },
+      },
+      scope,
+      grants: controlGrantSources({ dataDir: appDir, serveDataDir: b.dataDir, serveWaitMs: 0 }),
+    })
+    const call = (operation: string, body: Record<string, unknown>) =>
+      providers.get(operation)!({ scope, body } as DevCommand) as Promise<any>
+    const listed = await call('dev.machine.grantList', {})
+    expect(listed.items.map((grant: MachineControlGrant) => grant.peerLabel).toSorted()).toEqual([
+      'Account Mac',
+      'Laptop',
+    ])
+    for (const grant of listed.items) decodeMachineControlGrant(grant)
+    const serveGrant = listed.items.find((grant: MachineControlGrant) => grant.via === 'direct')
+    await call('dev.machine.grantRevoke', { id: serveGrant.id })
+    // Serve applies it on its next round, to its keyring and its grant.
+    await b.started.poll()
+    expect(readApprovedRelaySessions(b.dataDir)[0]).toMatchObject({
+      fingerprint: paired.sessionFingerprint,
+      revokedAt: expect.any(String),
+    })
+    expect(b.grants.list()[0]?.revokedAt).toBeString()
+    const own = listed.items.find((grant: MachineControlGrant) => grant.via === 'account')
+    expect((await call('dev.machine.grantRevoke', { id: own.id })).revokedAt).toBeString()
+    expect((await call('dev.machine.linkList', {})).items).toEqual([])
+  })
+
+  test('it controls this: the machine links back and drops this session', async () => {
+    let bLinks: ReturnType<typeof createDirectMachines> | undefined
+    const linked: string[] = []
+    const b = await node(28, {
+      confirmReverse: async () => true,
+      linkBack: async (offer) => {
+        linked.push((await bLinks!.pairBack(offer)).name)
+      },
+    })
+    const a = await node(29)
+    const dir = mkdtempSync(join(tmpdir(), 'adea-links-app-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    bLinks = createDirectMachines({
+      path: join(dir, 'b-links.json'),
+      key: () => Buffer.alloc(32, 9),
+      label: () => 'Server B',
+      dialable: loopback,
+    })
+    const aApp = createDirectMachines({
+      path: join(dir, 'a-links.json'),
+      key: () => Buffer.alloc(32, 8),
+      label: () => 'Studio A',
+      dialable: loopback,
+      pair: (input) => pairDirectMachine({ ...input, addresses: input.addresses.map(lan) }),
+      reverseInvite: () => a.code({ access: 'full', direction: 'both' }),
+    })
+    const issued = await b.code()
+    const paired = await aApp.pair({
+      invite: asLan(issued),
+      name: 'b',
+      direction: 'it-controls-this',
+    })
+    expect(aApp.links()).toMatchObject([{ direction: 'it-controls-this', reverse: 'offered' }])
+    await expect(aApp.use(paired.id)).rejects.toMatchObject({ code: 'refused' })
+    for (let i = 0; i < 100 && linked.length === 0; i += 1) await Bun.sleep(20)
+    expect(linked).toEqual(['Studio-A'])
+    // B no longer lets A in: its grant is revoked, and the key goes on B's next round.
+    expect(b.grants.list()).toMatchObject([
+      { peerLabel: 'Studio A', revokedAt: expect.any(String) },
+    ])
+    await b.started.poll()
+    expect(readApprovedRelaySessions(b.dataDir)[0]?.revokedAt).toBeString()
+    expect(a.grants.list()).toMatchObject([{ peerLabel: 'Server B', access: 'full' }])
+  })
 })

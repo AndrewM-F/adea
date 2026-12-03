@@ -334,8 +334,8 @@ test('the relay keeps the newest keyring and hands it to a machine when it conne
       accept
     )
   expect((await publish(2)).status).toBe(409)
-  expect((await publish(1)).status).toBe(409)
-  // An older revision never replaces a newer one.
+  // An older revision never replaces a newer one: it is refused as a conflict (412).
+  expect((await publish(1)).status).toBe(412)
   expect(JSON.parse(stored.get('sender-keyring') as string).revision).toBe(2)
   const connected = await handleRelayObjectRequest(
     hub,
@@ -1172,4 +1172,41 @@ test('a signed device denial is scoped to one request and survives automatic enr
     (await hub.sessionApprovals(input.principalId)).filter((row) => row.denialSignature)
   ).toHaveLength(PI_RELAY_SESSION_APPROVAL_LIMIT)
   expect(await hub.allSessionApprovals()).toEqual([retried])
+})
+
+const keyringText = (revision: number, issuedAt = 'a') =>
+  JSON.stringify({ workspaceId, revision, issuedAt })
+const readerWrap = (ckv: number) => ({ recipientKeyId: 'spk_reader', ckv, wrap: { ckv } })
+
+test('the relay never stores a lower keyring or a second one at a revision it holds', async () => {
+  const stored = new Map<string, unknown>()
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => 0)
+  const keyring = keyringText
+  expect(await hub.publishKeyring(keyring(5), 5, 0)).toBeUndefined()
+  // A made-up conflict answer cannot be followed by a rollback: lower is refused, with or
+  // without the revision the worker verified against.
+  expect(await hub.publishKeyring(keyring(4), 4, 5)).toBe('conflict')
+  expect(await hub.publishKeyring(keyring(4), 4)).toBe('conflict')
+  // Two keyrings at one revision (equivocation) are refused; the same one is handed over again.
+  expect(await hub.publishKeyring(keyring(5, 'b'), 5, 5)).toBe('conflict')
+  expect(await hub.publishKeyring(keyring(5), 5, 5)).toBeUndefined()
+  expect(stored.get('sender-keyring')).toBe(keyring(5))
+  expect(await hub.publishKeyring(keyring(6), 6, 5)).toBeUndefined()
+  expect(stored.get('sender-keyring')).toBe(keyring(6))
+})
+
+test('under a version 2 keyring a new content key version is kept only when named', async () => {
+  const stored = new Map<string, unknown>()
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => 0)
+  const wrap = readerWrap
+  // A version 1 keyring (one signer): an older desktop may still start a version unnamed.
+  await hub.publishKeyring(JSON.stringify({ keyringVersion: 1, workspaceId, revision: 3 }), 3, 0)
+  expect(await hub.publishContentKeyWraps([wrap(1)])).toBe(true)
+  // Several managers: a new version only with `creates`, so two never share a number.
+  await hub.publishKeyring(JSON.stringify({ keyringVersion: 2, workspaceId, revision: 4 }), 4, 3)
+  expect(await hub.publishContentKeyWraps([wrap(2)])).toBe(false)
+  expect(await hub.publishContentKeyWraps([wrap(2)], 2)).toBe(true)
+  // Re-wrapping a kept version needs no name.
+  expect(await hub.publishContentKeyWraps([wrap(1)])).toBe(true)
+  expect(await hub.publishContentKeyWraps([wrap(3)], 2)).toBe(false)
 })
