@@ -247,6 +247,7 @@ export function startServe(options: ServeOptions): ServeHandle {
   // The Control Plane workspace of the host running now, for `adea run` to find its keyring.
   let hostWorkspaceId: (() => string | null) | undefined
   const startedAt = new Date(now()).toISOString()
+  const displayName = options.displayName ?? hostname()
   let lastLine = serveStatusLine('starting')
   let direct: DirectService | undefined
   // A refreshed session the secret store failed to keep. The cloud rotated the credential, so the
@@ -307,6 +308,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
         ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
+        displayName,
         startedAt,
         updatedAt: new Date(now()).toISOString(),
       }
@@ -325,7 +327,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     bundle: options.bundle,
     readSession: () => currentSession() ?? null,
     currentWorkspaceId: () => readCliConfig(options.dataDir).workspaceId,
-    displayName: options.displayName ?? hostname(),
+    displayName,
     // A headless machine is a VPS to the decision layer, whatever its operating system.
     machine: 'vps',
     // Read on each reconcile, so `adea sync use` or `adea sync off` takes effect without a restart.

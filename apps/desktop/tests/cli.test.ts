@@ -667,10 +667,13 @@ describe('adea serve', () => {
       store,
       bundle: undefined,
       softwareVersion: CLI_VERSION,
+      displayName: 'r266-vps',
       log: () => {},
     })
     try {
       expect(await handle.reconcile()).toBe('no_bundle')
+      // Recorded so a later `adea provider` pairs under the same name.
+      expect(readServeStatus(dataDir)?.displayName).toBe('r266-vps')
       saveCliSession(store, SESSION)
       writeCliConfig(dataDir, { workspaceId: WORKSPACE })
       // No verified Pi host bundle in a repo run: it says so and starts nothing.

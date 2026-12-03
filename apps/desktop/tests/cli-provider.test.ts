@@ -2,7 +2,7 @@
 // and nowhere else. The cloud is asked only who may manage the workspace's keys.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
@@ -65,6 +65,7 @@ function setup(
     pairStatus?: number
     pairCode?: string
     secret?: string | null
+    serveName?: string
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-cli-provider-'))
@@ -87,6 +88,7 @@ function setup(
       status: options.serveStatus ?? 'running',
       workspaceId: options.direct ? null : WORKSPACE,
       hostPort: 3210,
+      ...(options.serveName ? { displayName: options.serveName } : {}),
       ...(options.direct
         ? {
             hostWorkspaceId:
@@ -209,6 +211,18 @@ describe('adea provider', () => {
       if (!url.startsWith('http://127.0.0.1:3210')) expect(url.startsWith(CLOUD)).toBe(true)
     }
     expect(t.out.join('\n')).toContain('Added')
+  })
+
+  test('it pairs under the name serve runs with, so a key never renames the machine', async () => {
+    const named = setup({ serveName: 'r266-vps' })
+    expect(await named.run(['add'])).toBe(0)
+    const pair = named.cloudBodies.find((body) => body.includes('displayName'))
+    expect(JSON.parse(pair!).displayName).toBe('r266-vps')
+    // A status from an older serve, with no name recorded, keeps the host name as before.
+    const unnamed = setup()
+    expect(await unnamed.run(['add'])).toBe(0)
+    const fallback = unnamed.cloudBodies.find((body) => body.includes('displayName'))
+    expect(JSON.parse(fallback!).displayName).toBe(hostname())
   })
 
   test('list prints the machine’s keys and never a secret', async () => {

@@ -176,6 +176,11 @@ export type CliServeStatus = Readonly<{
   reason?: string
   /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
   listening?: readonly string[]
+  /**
+   * The machine name serve pairs under (`--name`, else the host name). Other commands that pair
+   * again, such as `adea provider`, reuse it so they never rename the machine.
+   */
+  displayName?: string
   startedAt: string
   updatedAt: string
 }>
@@ -210,6 +215,9 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     ...(Array.isArray(value.listening) &&
     value.listening.every((route: unknown) => typeof route === 'string')
       ? { listening: value.listening }
+      : {}),
+    ...(typeof value.displayName === 'string' && value.displayName.trim() !== ''
+      ? { displayName: value.displayName }
       : {}),
     startedAt: value.startedAt,
     updatedAt: value.updatedAt,
