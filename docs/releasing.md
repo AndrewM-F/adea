@@ -1,16 +1,16 @@
 # Releasing Adea
 
 Adea releases once a day, and only after the nightly test-suite fleet run passed it. That run is
-Adea's only test gate: merge request and merge train pipelines run static checks, the build and the
-security scans, and no test lane (`.gitlab-ci.yml`). Release Please maintains the lockstep source
+Adea's full test gate: merge request pipelines run static checks, the build and the
+security scans; the nightly fleet runs the full test suites (`.gitlab-ci.yml`). Release Please maintains the lockstep source
 package versions and the canonical root CHANGELOG.md:
 
 - On each push to main, the `release` job in `.gitlab-ci.yml` (script
   `circleci/release-please-gitlab.mjs` from adea-ai/misc/ci-templates at the pinned include ref)
   keeps Adea's release merge request up to date as a draft, so the ready queue never merges it.
 - test-suite's scheduled fleet run qualifies the head of main. Its `fleet-release` job marks the
-  draft release merge request ready and adds it to the merge train, only when Adea and its
-  dependencies passed on the commit still at the head of main.
+  draft release merge request ready for an ordinary merge only when Adea and its dependencies
+  passed on the commit still at the head of main.
 - Once it has merged, the next `release` job checks that the landed commit holds only Release
   Please's edits, that its pipeline passed and that the fleet qualified it, then creates the
   GitLab release and the `v<version>` tag. The `publish` job then publishes `@adea-ai/audio` and
