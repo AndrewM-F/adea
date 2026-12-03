@@ -100,6 +100,35 @@ test('each step relays the machine signed answers to Adea in order', async () =>
   await expect(turn.start(intentId, base)).rejects.toThrow('RELAY_LEAD_NOT_PREPARED')
 })
 
+test('a prepared turn is read on its machine, so Adea records it as live; offline, Adea’s record stands', async () => {
+  const server = adea()
+  let online = true
+  const lead = {
+    collectPrepare: async () => null,
+    lookup: async () => {
+      if (!online) throw Object.assign(new Error('offline'), { code: 'RELAY_DEVICE_OFFLINE' })
+      return { data: { receipt: null }, answer: answer('pi-durable.lead.lookup') }
+    },
+  }
+  const turn = createRelayLeadTurn({ request: server.request, workspaceId, lead: lead as never })
+  const prepared: ApiLeadTurnStatus = {
+    ...base,
+    availability: 'unavailable',
+    reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+  }
+  expect((await turn.status(intentId, prepared)).leadTurn).toEqual(base)
+  expect(server.recorded.map(({ path, answers }) => [path.split('/').pop(), answers])).toEqual([
+    ['status', [answer('pi-durable.lead.lookup')]],
+  ])
+  online = false
+  expect((await turn.status(intentId, prepared)).leadTurn).toEqual(prepared)
+  expect(server.recorded).toHaveLength(1)
+  // An unprepared turn is still Adea's record alone.
+  const blocked: ApiLeadTurnStatus = { ...base, state: 'blocked' }
+  expect((await turn.status(intentId, blocked)).leadTurn).toEqual(blocked)
+  expect(server.recorded).toHaveLength(1)
+})
+
 test('child jobs are read and cancelled on the machine, then recorded with what was asked', async () => {
   const bodies: { path: string; body: Record<string, unknown> }[] = []
   const asked: unknown[] = []

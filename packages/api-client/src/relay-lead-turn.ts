@@ -290,6 +290,21 @@ export function createRelayLeadTurn(options: {
         if (queued) return queued
       }
       if (!current.dispatchId) {
+        // Adea cannot read a machine, so its own record of a prepared turn never says the turn
+        // can start. The machine is asked, and its answer relayed: Adea then records the turn as
+        // live. An offline machine leaves Adea's record, which says its live status is unknown.
+        if (current.state === 'prepared') {
+          try {
+            return await record(
+              intentId,
+              'status',
+              await answered([() => options.lead.lookup(intentId)])
+            )
+          } catch (error) {
+            if (offline(error)) return { leadTurn: current }
+            throw error
+          }
+        }
         if (current.state !== 'dispatch_pending') return { leadTurn: current }
         return record(intentId, 'status', await answered([() => options.lead.lookup(intentId)]))
       }
