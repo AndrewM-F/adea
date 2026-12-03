@@ -66,6 +66,7 @@ test('builds each platform with the renderer installer qualification expects', (
   expect(shellConfig.build.linux).toEqual({
     bundleCEF: true,
     defaultRenderer: 'cef',
+    icon: 'resources/app-icons/white.png',
     chromiumFlags: {
       'disable-web-security': false,
       'remote-allow-origins': false,
@@ -88,6 +89,17 @@ test('builds each platform with the renderer installer qualification expects', (
   expect(release).toContain('macos-arm64) renderer=native')
   expect(release).toContain('linux-x64) renderer=cef')
   expect(release).toContain('windows-x64) renderer=cef')
+})
+
+test('gives the Setup installer a Linux icon to write into the desktop entry', () => {
+  // The .deb and AppImage lanes add `Icon=` and a hicolor SVG themselves (the framework's
+  // Linux format producer); the Setup installer only writes the entry Electrobun generates,
+  // and that entry carried no `Icon=` line until the build named a source here.
+  expect(shellConfig.build.linux.icon).toBe('resources/app-icons/white.png')
+  const png = readFileSync(resolve(root, 'apps/desktop/shell/resources/app-icons/white.png'))
+  expect(png.subarray(1, 4).toString()).toBe('PNG')
+  // Electrobun recommends a 256 x 256 or larger source; the IHDR carries both dimensions.
+  expect(Math.min(png.readUInt32BE(16), png.readUInt32BE(20))).toBeGreaterThanOrEqual(256)
 })
 
 test('runs the framework build hook that ships main-frame-only bridges (#1834)', () => {
