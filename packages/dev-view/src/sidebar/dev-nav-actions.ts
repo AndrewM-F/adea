@@ -305,8 +305,8 @@ function sessionResource(session: SessionRef) {
 }
 
 /**
- * Archive a session (`dev.session.archive`): it leaves the list and nothing else changes. The
- * archive shelf restores it.
+ * Archive a session (`dev.session.archive`): it leaves the list and the host ends its terminals and
+ * agents, so nothing keeps running out of reach. The archive shelf restores it with a new shell.
  */
 export function archiveSession(
   runtime: Execute,
