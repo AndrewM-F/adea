@@ -158,8 +158,11 @@ unit uses the same store.
   so no loopback-only trust can reach a non-loopback origin.
 - Browsers and phones reach the machine only through the relay. Pairing is the existing
   `local_device` runtime node registration (`pi-device/pairing.ts`); it is visible in Settings ›
-  Connections and revocable there. A revoked node stays revoked: pairing reports
-  `pairing_revoked` and the machine serves nothing.
+  Connections and revocable there. A revoked node stays revoked. Adea refuses commands to it at
+  once and closes its relay socket with code 4403. A refused or revoke-closed socket makes the
+  machine ask about its pairing right away (at most once a minute), not at the hourly check, and
+  `adea serve` and `adea status` then say it was revoked. Its Pi agent keeps running for this
+  machine only, and its data stays in place.
 - A relay session can send commands only after one of the workspace's manager devices approves its
   key (see "Manager devices" below). Every manager sees the request and the first answer wins.
   When this machine is a manager, the request is written to `cli/relay-approvals.json`

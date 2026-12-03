@@ -205,7 +205,8 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     status: value.status,
     ...(value.relayAdmission === 'local' ||
     value.relayAdmission === 'paired' ||
-    value.relayAdmission === 'update_required'
+    value.relayAdmission === 'update_required' ||
+    value.relayAdmission === 'revoked'
       ? { relayAdmission: value.relayAdmission }
       : {}),
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,

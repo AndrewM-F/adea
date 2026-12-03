@@ -70,6 +70,8 @@ const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
 
 /** Close code sent to a machine whose socket was replaced or whose authority expired. */
 export const RELAY_REPLACED_CLOSE_CODE = 4000
+/** Close code sent to a machine revoked from the workspace: it asks Adea about its pairing now. */
+export const RELAY_REVOKED_CLOSE_CODE = 4403
 
 /** A sealed command kept for an offline machine. Only routing fields are read from it. */
 type QueuedCommand = Readonly<{
@@ -643,10 +645,24 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     if (deviceId) void this.#seen(deviceId)
   }
 
-  #close(socket: Socket, reason: string): void {
+  /**
+   * Ends a revoked machine's relay at once instead of at its assertion's expiry, and tells it why,
+   * so it asks Adea about its pairing now. The worker already refuses commands to it.
+   */
+  disconnect(runtimeNodeRefId: string): number {
+    let closed = 0
+    for (const socket of this.state.getWebSockets())
+      if (deviceOf(socket) === runtimeNodeRefId) {
+        this.#close(socket, 'revoked', RELAY_REVOKED_CLOSE_CODE)
+        closed += 1
+      }
+    return closed
+  }
+
+  #close(socket: Socket, reason: string, code: number = RELAY_REPLACED_CLOSE_CODE): void {
     this.#drop(socket)
     try {
-      socket.close(RELAY_REPLACED_CLOSE_CODE, reason)
+      socket.close(code, reason)
     } catch {
       // Already closed.
     }
@@ -763,6 +779,11 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
           status: 429,
           headers: { 'retry-after': String(decision.retryAfterSeconds) },
         })
+  }
+  if (url.pathname === '/disconnect' && request.method === 'POST') {
+    const device = request.headers.get('x-pi-relay-device') ?? ''
+    if (!DEVICE_ID.test(device)) return new Response(null, { status: 400 })
+    return Response.json({ closed: hub.disconnect(device) })
   }
   if (url.pathname === '/presence' && request.method === 'GET')
     return Response.json({ machines: await hub.presence() })
@@ -984,6 +1005,19 @@ export async function publishRelayKeyring(
   const answer = parsePiDeviceRelayResponse(await response.text())
   if (!answer || answer.id !== frame.id) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
   return { status: answer.status, body: answer.body }
+}
+
+/** Closes a revoked machine's relay socket now; it is refused when it reconnects. */
+export async function disconnectRelayDevice(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  runtimeNodeRefId: string
+): Promise<void> {
+  const response = await relayObject(namespace, workspaceId, '/disconnect', {
+    method: 'POST',
+    headers: { 'x-pi-relay-device': runtimeNodeRefId },
+  })
+  if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
 }
 
 /** Calls the workspace's relay object directly; the worker has already authorized the caller. */

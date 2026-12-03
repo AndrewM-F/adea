@@ -34,6 +34,14 @@ import type { PiDevicePairing } from './pairing'
 /** Connect assertions live four minutes; the next socket opens a minute before expiry. */
 export const RELAY_ASSERTION_LIFETIME_MS = 240_000
 export const RELAY_ROTATE_BEFORE_MS = 60_000
+/**
+ * How often a machine that refused a frame because its host was not ready yet checks the host
+ * again. Once it is ready the machine reconnects, so Adea hands it the keyring and the commands
+ * kept for it again instead of holding them until the next assertion rotation.
+ */
+export const RELAY_HOST_READY_POLL_MS = 1_000
+/** Adea closes a revoked machine's socket with this code (apps/web pi-device-relay.ts). */
+export const RELAY_REVOKED_CLOSE_CODE = 4403
 export const RELAY_MAX_IN_FLIGHT = 32
 /** A handshake that has neither opened nor failed by then is abandoned and retried. */
 export const RELAY_CONNECT_TIMEOUT_MS = 15_000
@@ -43,7 +51,8 @@ const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
 export type RelaySocket = {
   send(text: string): void
   close(code?: number): void
-  addEventListener(type: 'open' | 'close', listener: () => void): void
+  addEventListener(type: 'open', listener: () => void): void
+  addEventListener(type: 'close', listener: (event?: { code?: number }) => void): void
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
 }
 
@@ -64,6 +73,11 @@ export type RelayClientOptions = Readonly<{
   clearTimer?: (timer: unknown) => void
   /** Connection state only, never a frame. */
   onState?: (state: 'connected' | 'disconnected') => void
+  /**
+   * Adea refused this machine's socket, or closed it because the machine was revoked: the caller
+   * asks Adea about its pairing now instead of at its next periodic check.
+   */
+  onRefused?: () => void
   /**
    * This machine's own check of a command envelope before the host sees it (account-control-gate.ts):
    * a refusal is answered as is, with its code, and never reaches the host.
@@ -134,6 +148,7 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
   let attempt = 0
   let inFlight = 0
   let stopped = false
+  let hostWait: unknown
   // Settles once every keyring frame received so far has been answered by the host.
   let keyringBarrier: Promise<unknown> = Promise.resolve()
 
@@ -189,6 +204,9 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       if (!frame) return
       if (inFlight >= RELAY_MAX_IN_FLIGHT || !options.hostReady()) {
         socket.send(JSON.stringify({ type: 'response', id: frame.id, status: 503, body: '' }))
+        // Adea keeps the commands for this machine while it refuses the keyring a new socket is
+        // handed first, and hands them over on a new socket only: reconnect once the host is up.
+        if (!options.hostReady()) waitForHost()
         return
       }
       inFlight += 1
@@ -223,18 +241,31 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
           inFlight -= 1
         })
     })
-    socket.addEventListener('close', () => {
+    socket.addEventListener('close', (event) => {
       clearTimer(handshake)
       if (abandoned) return
       if (socket === current) {
         current = undefined
         options.onState?.('disconnected')
+        if (event?.code === RELAY_REVOKED_CLOSE_CODE) options.onRefused?.()
         retry()
       } else if (!opened) {
         // Refused before it opened (an expired node, a revoked key, no network): back off.
+        options.onRefused?.()
         retry()
       }
     })
+  }
+
+  const waitForHost = () => {
+    if (hostWait !== undefined || stopped) return
+    const check = () => {
+      hostWait = undefined
+      if (stopped) return
+      if (options.hostReady()) connect()
+      else hostWait = setTimer(check, RELAY_HOST_READY_POLL_MS)
+    }
+    hostWait = setTimer(check, RELAY_HOST_READY_POLL_MS)
   }
 
   const retry = () => {
@@ -249,6 +280,7 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
     stop() {
       stopped = true
       if (timer !== undefined) clearTimer(timer)
+      if (hostWait !== undefined) clearTimer(hostWait)
       current?.close(1000)
       current = undefined
     },

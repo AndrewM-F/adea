@@ -22,6 +22,7 @@ import {
   handleRelayObjectRequest,
   PiDeviceRelayHub,
   RELAY_REPLACED_CLOSE_CODE,
+  RELAY_REVOKED_CLOSE_CODE,
   type RelayNamespace,
 } from '../src/server/pi-device-relay'
 import { handlePiDeviceRelayConnect } from '../src/server/pi-device-relay-connect'
@@ -154,6 +155,40 @@ test('each machine holds its own socket; a newer one from the same machine repla
     JSON.stringify({ type: 'response', id: 'f'.repeat(32), status: 200, body: '{}' })
   )
   expect(await next).toEqual({ status: 200, body: '{}' })
+})
+
+test('a revoked machine is disconnected at once and told why; other machines stay connected', async () => {
+  const hub = new PiDeviceRelayHub(state(), 1_000, () => 0)
+  const laptop = `rnr_${'3'.repeat(26)}`
+  const revoked = new FakeSocket()
+  const other = new FakeSocket()
+  hub.connect(revoked, runtimeNodeRefId, 60_000)
+  hub.connect(other, laptop, 60_000)
+  const pending = hub.forward(frame(), runtimeNodeRefId)
+  const response = await handleRelayObjectRequest(
+    hub,
+    new Request('https://relay.invalid/disconnect', {
+      method: 'POST',
+      headers: { 'x-pi-relay-device': runtimeNodeRefId },
+    }),
+    accept
+  )
+  expect(await response.json()).toEqual({ closed: 1 })
+  expect(revoked.closed).toEqual({ code: RELAY_REVOKED_CLOSE_CODE, reason: 'revoked' })
+  expect(await pending).toBeNull()
+  expect(other.closed).toBeUndefined()
+  expect(hub.connectedDevices()).toEqual([laptop])
+  // Nothing connected, or a malformed machine id, changes nothing.
+  expect(hub.disconnect(runtimeNodeRefId)).toBe(0)
+  const malformed = await handleRelayObjectRequest(
+    hub,
+    new Request('https://relay.invalid/disconnect', {
+      method: 'POST',
+      headers: { 'x-pi-relay-device': 'nope' },
+    }),
+    accept
+  )
+  expect(malformed.status).toBe(400)
 })
 
 test('the relay object accepts only verified connects, and carries no plaintext request', async () => {
