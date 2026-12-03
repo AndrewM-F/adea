@@ -165,9 +165,13 @@ export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): Harn
   })
 }
 
-const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+/**
+ * Codes that mean the Dev Runtime cannot serve connections here at all — the channel is down, not
+ * refusing a change. `unavailable` is deliberately absent: that is the code a manager or read model
+ * reports after it ran, and it carries its own sentence.
+ */
+const DISCONNECTED_CODES: ReadonlySet<string> = new Set([
   'capability_unavailable',
-  'unavailable',
   'workspace_unavailable',
   'runtime_node_unavailable',
   'channel_unauthenticated',
@@ -181,7 +185,7 @@ function errorCode(error: unknown): string {
     : 'unavailable'
 }
 
-/** The runtime's own sentence for a refusal, cleaned for display; never a secret. */
+/** The runtime's own sentence for a refusal or failure, cleaned for display; never a secret. */
 function errorMessage(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined
   const message = (error as { message?: unknown }).message
@@ -192,10 +196,10 @@ function errorMessage(error: unknown): string | undefined {
 
 /** True when the error means the Dev Runtime cannot serve connections here. */
 export function isConnectionsUnavailable(error: unknown): boolean {
-  return UNAVAILABLE_CODES.has(errorCode(error))
+  return DISCONNECTED_CODES.has(errorCode(error))
 }
 
-/** One sentence for a refused connection change; never echoes a secret. */
+/** One sentence for a refused or failed connection change; never echoes a secret. */
 export function connectionsNotice(action: string, error: unknown): string {
   switch (errorCode(error)) {
     case 'stale_version':
@@ -212,10 +216,15 @@ export function connectionsNotice(action: string, error: unknown): string {
       return `${action} was refused: an account with that name already exists.`
     case 'no_new_version':
       return errorMessage(error) ?? `${action} finished, but nothing newer was installed.`
-    default:
-      return isConnectionsUnavailable(error)
-        ? `${action} is unavailable: the desktop runtime is not connected.`
-        : `${action} failed. Try again.`
+    default: {
+      // A disconnected runtime has no sentence of its own to show; anything else that reported one
+      // is the runtime's answer, and repeating it is the difference between "try again" and a fix
+      // (`mise upgrade … exited with 1: npm provenance … did not verify`).
+      if (isConnectionsUnavailable(error))
+        return `${action} is unavailable: the desktop runtime is not connected.`
+      const message = errorMessage(error)
+      return message ? `${action} failed: ${message}` : `${action} failed. Try again.`
+    }
   }
 }
 

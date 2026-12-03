@@ -7,6 +7,7 @@ import { join } from 'node:path'
 
 import {
   createLatestVersionCache,
+  failureDetail,
   isNewerVersion,
   npmPackageOfPath,
   resolveHarnessUpdate,
@@ -281,6 +282,88 @@ describe('running an update', () => {
       rmSync(ok.dir, { recursive: true, force: true })
       rmSync(bad.dir, { recursive: true, force: true })
     }
+  })
+
+  test("a failed update carries the manager's own reason, not just the exit code", async () => {
+    // mise's shape: progress on stdout, then one long line naming the failure on stderr.
+    const failing = fakeProgram(
+      [
+        'echo "resolving 32 tools"',
+        "printf '\\033[31m✗\\033[0m npm:x@2.0.0 1.0s · failed: aube install failed: npm provenance for x@2.0.0 did not verify: bad protocol version\\n' >&2",
+        "printf 'ERROR Run with --verbose for more information\\n' >&2",
+        'exit 1',
+      ].join('\n')
+    )
+    try {
+      const error = await runHarnessUpdate({
+        plan: { manager: 'mise', command: 'mise upgrade --bump npm:x' },
+        argv: [failing.path],
+        pathDirs: [],
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason as { code: string; message: string }
+      )
+      expect(error?.code).toBe('unavailable')
+      expect(error?.message).toBe(
+        'mise upgrade --bump npm:x exited with 1: ✗ npm:x@2.0.0 1.0s · failed: aube install failed: npm provenance for x@2.0.0 did not verify: bad protocol version'
+      )
+    } finally {
+      rmSync(failing.dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a chatty manager keeps the line that names the failure', async () => {
+    // More progress than a pipe buffer holds: the reason must survive the drain, not the exit.
+    const chatty = fakeProgram(
+      [
+        'i=0',
+        'while [ $i -lt 3000 ]; do echo "still working $i" >&2; i=$((i+1)); done',
+        'echo "failed: the registry refused the tarball" >&2',
+        'exit 1',
+      ].join('\n')
+    )
+    try {
+      const error = await runHarnessUpdate({
+        plan: { manager: 'npm', command: 'npm install -g x@latest' },
+        argv: [chatty.path],
+        pathDirs: [],
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason as { code: string; message: string }
+      )
+      expect(error?.message).toBe(
+        'npm install -g x@latest exited with 1: failed: the registry refused the tarball'
+      )
+    } finally {
+      rmSync(chatty.dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("the manager's words for a failure", () => {
+  test('keeps the line that names the failure, without colour or control bytes', () => {
+    expect(
+      failureDetail(
+        [
+          'mise resolving 32 tools',
+          '\u001b[32m✓\u001b[0m npm:pi 2ms',
+          '\u001b[31m✗\u001b[0m npm:codex failed: registry refused the tarball',
+          'ERROR Version: 2026.11.14',
+        ].join('\n')
+      )
+    ).toBe('✗ npm:codex failed: registry refused the tarball')
+  })
+
+  test('falls back to the last thing printed, and stays absent without output', () => {
+    expect(failureDetail('downloading\ninstalling')).toBe('installing')
+    expect(failureDetail('')).toBeUndefined()
+    expect(failureDetail('   \n\t\n')).toBeUndefined()
+  })
+
+  test('is bounded, so a notice cannot become a log dump', () => {
+    const detail = failureDetail(`failed: ${'x'.repeat(500)}`, 20)
+    expect(detail).toHaveLength(20)
+    expect(detail?.endsWith('…')).toBe(true)
   })
 })
 

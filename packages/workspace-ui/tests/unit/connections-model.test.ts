@@ -158,7 +158,26 @@ describe('workspace connections view model', () => {
     expect(connectionsNotice('Saving', { code: 'stale_version' })).toContain('changed elsewhere')
     expect(isConnectionsUnavailable({ code: 'capability_unavailable' })).toBe(true)
     expect(isConnectionsUnavailable({ code: 'stale_version' })).toBe(false)
-    expect(isConnectionsUnavailable(new Error('boom'))).toBe(true)
+    // A failure nobody typed is not evidence of a disconnected runtime.
+    expect(isConnectionsUnavailable(new Error('boom'))).toBe(false)
+    // Only a channel that is down claims a disconnect; a provider that ran and failed keeps its own
+    // sentence, so the person is told what it said rather than that the runtime is gone.
+    expect(isConnectionsUnavailable({ code: 'unavailable' })).toBe(false)
+    expect(
+      connectionsNotice('Updating Codex', {
+        code: 'unavailable',
+        message:
+          'mise upgrade --global --bump --prune npm:@openai/codex exited with 1: npm provenance for @openai/codex@0.173.0 did not verify',
+      })
+    ).toBe(
+      'Updating Codex failed: mise upgrade --global --bump --prune npm:@openai/codex exited with 1: npm provenance for @openai/codex@0.173.0 did not verify'
+    )
+    expect(
+      connectionsNotice('Updating Codex', {
+        code: 'capability_unavailable',
+        message: 'the desktop runtime is not connected for this workspace',
+      })
+    ).toBe('Updating Codex is unavailable: the desktop runtime is not connected.')
     // An update that changed nothing is not a disconnect: its own sentence is shown instead.
     expect(
       connectionsNotice('Updating Pi', {

@@ -7,8 +7,8 @@
 // `/usr/lib`, and anything else is the vendor's own binary, which updates itself. The update is one
 // fixed-argv child (`bun add -g <package>@latest`, `npm install -g …`, `pnpm add -g …`,
 // `yarn global add …`, `brew upgrade …`, `mise upgrade …`, `volta install …`, `pacman -S …`,
-// `<harness> update`); nothing a caller sends reaches the command line, and only the exit code
-// crosses back.
+// `<harness> update`); nothing a caller sends reaches the command line, and only the exit code and
+// the manager's own last words about a failure cross back — never its whole output.
 //
 // An update leaves no second copy behind: mise replaces the version it installed (`--prune`), brew
 // cleans its old Cellar version, and the npm-family managers replace the package in place. Adea
@@ -22,6 +22,7 @@
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 
 import type { DevError, HarnessUpdatePlan } from '../../../../../../packages/types/src/dev-runtime'
 import { compareVersions, interpreterDirs, prependPath } from '../discovery/probe'
@@ -65,6 +66,13 @@ export type ResolvedHarnessUpdate = Readonly<{
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000
+// The manager's stderr is kept only to name why it failed: a bounded tail, cleaned before it can
+// reach a notice. A failing manager typically explains itself on one long line.
+const STDERR_KEEP_BYTES = 8_192
+const FAILURE_DETAIL_LIMIT = 180
+// A line that says the command failed, rather than the progress it printed on the way.
+const FAILURE_LINE =
+  /\b(?:error|failed|failure|fatal|cannot|can't|unable|denied|forbidden|refused|not found|no such)\b/i
 // Short enough that a release published while Adea runs shows up the next time Settings opens.
 const LATEST_TTL_MS = 15 * 60_000
 const LATEST_TIMEOUT_MS = 5_000
@@ -78,6 +86,40 @@ const HOMEBREW_BINS = ['/opt/homebrew/bin', '/usr/local/bin']
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
+}
+
+/**
+ * A manager's stderr read as text: terminal colour sequences removed, control bytes dropped, and
+ * every line's own spacing collapsed.
+ */
+function plainLines(stderr: string): string[] {
+  return stripVTControlCharacters(stderr)
+    .split('\n')
+    .map((line) =>
+      [...line]
+        .filter((char) => {
+          const code = char.codePointAt(0) ?? 0
+          // Printable ASCII and everything above Latin-1; no C0 or C1 bytes reach a notice.
+          return (code >= 32 && code <= 126) || code > 159
+        })
+        .join('')
+        .split(/\s+/)
+        .join(' ')
+        .trim()
+    )
+    .filter((line) => line.length > 0)
+}
+
+/**
+ * The manager's own sentence for a failed update: the first line that names a failure (else the
+ * last one it printed), collapsed and bounded. That is what makes "exited with 1" actionable
+ * instead of mute.
+ */
+export function failureDetail(stderr: string, limit = FAILURE_DETAIL_LIMIT): string | undefined {
+  const lines = plainLines(stderr)
+  const named = lines.find((line) => FAILURE_LINE.test(line)) ?? lines.at(-1)
+  if (!named) return undefined
+  return named.length > limit ? `${named.slice(0, limit - 1).trimEnd()}…` : named
 }
 
 function isFile(path: string): boolean {
@@ -359,7 +401,8 @@ export function runHarnessUpdate(
   if (!program) return Promise.reject(devError('invalid_state', 'the update has no command'))
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
-      stdio: 'ignore',
+      // stdout is noise; stderr is where a manager says why it could not finish.
+      stdio: ['ignore', 'ignore', 'pipe'],
       env: {
         ...env,
         // A GUI launch has no shell PATH: the program's own directory carries its runtime, and
@@ -378,18 +421,37 @@ export function runHarnessUpdate(
         HOMEBREW_NO_ENV_HINTS: '1',
       },
     })
+    // Bounded from the end: the reason a manager failed is the last thing it printed.
+    let stderr = ''
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      stderr = `${stderr}${chunk}`.slice(-STDERR_KEEP_BYTES)
+    })
+    const withDetail = (message: string): string => {
+      const detail = failureDetail(stderr)
+      return detail ? `${message}: ${detail}` : message
+    }
     const timer = setTimeout(() => {
       child.kill('SIGTERM')
-      reject(devError('timeout', `${update.plan.command} did not finish in time`, true))
+      reject(devError('timeout', withDetail(`${update.plan.command} did not finish in time`), true))
     }, options.timeoutMs ?? UPDATE_TIMEOUT_MS)
     child.once('error', () => {
       clearTimeout(timer)
       reject(devError('spawn_failed', `${update.plan.command} could not start`, true))
     })
-    child.once('exit', (code) => {
+    // `close`, not `exit`: the reason is in the last bytes a manager wrote, and `exit` can arrive
+    // while its pipe still has them queued.
+    child.once('close', (code) => {
       clearTimeout(timer)
       if (code === 0) resolve()
-      else reject(devError('unavailable', `${update.plan.command} exited with ${code}`, true))
+      else
+        reject(
+          devError(
+            'unavailable',
+            withDetail(`${update.plan.command} exited with ${code ?? 'a signal'}`),
+            true
+          )
+        )
     })
   })
 }

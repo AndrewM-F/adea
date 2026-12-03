@@ -980,6 +980,41 @@
   color: var(--primary);
 }
 
+/* The bar is the window's title bar: a frameless macOS window has nowhere else
+   to grab (desktop spec, "the client uses their row"). The shared bar marks its
+   slot containers `window-no-drag` while filling the row with them, so the slots
+   are the whole bar minus a few pixels between them, and dragging the toolbar
+   moves nothing. Here each slot's own background is the drag region again, one
+   region per direct child so a slot the shared bar adds later is draggable too.
+   The desktop preload handles a press on a drag region as a native window move
+   by walking up to the nearest region, so the containers are where it has to be
+   found. */
+.workspace-frame [data-slot='shell-top-bar'] > [data-slot^='shell-top-bar-'] {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+/* The controls inside the bar opt back out, as the same spec says: a press on
+   the workspace switcher, an action or the right-sidebar toggle must press.
+   Roles count as controls because a Kobalte trigger can render a styled
+   non-button element. */
+.workspace-frame
+  [data-slot='shell-top-bar']
+  :is(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    [role='button'],
+    [role='combobox'],
+    [role='menuitem'],
+    [contenteditable='true']
+  ) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* The leading half keeps one width on every view and in both sidebar states:
    the rail plus the stored sidebar width, less the bar's start inset. The
    divider, the title and the view's actions therefore stay put when the

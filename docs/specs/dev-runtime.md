@@ -6013,6 +6013,16 @@ failed decode is `corrupt_state`. Every change re-reads the authoritative
 state. A web-only host has no service and the pane renders a typed
 unavailable state instead of controls.
 
+**Notices.** A refused or failed change is a non-blocking notice that names the
+action and the runtime's own sentence for it; the code decides only the sentence
+the runtime did not supply. "The desktop runtime is not connected" is reserved
+for the codes that mean the channel is down (`capability_unavailable`,
+`workspace_unavailable`, `runtime_node_unavailable`, `channel_unauthenticated`),
+never for a provider that ran and refused or failed (`unavailable`,
+`spawn_failed`, `timeout`): telling someone their runtime is gone when a
+package manager just failed is a wrong diagnosis, so those keep what the
+runtime said. An untyped failure is not evidence of a disconnect either.
+
 ## Worktree lifecycle
 
 The shipped shell composes exactly one worktree service per verified scope
@@ -9748,7 +9758,11 @@ Stable codes include:
 - cleanup: `leased`, `ownership_unproven`, `plan_stale`, `cleanup_blocked`,
   `cleanup_partial`, `recovery_required`, `rollback_failed`;
 - harness updates: `no_new_version` (the requested update finished without
-  installing anything newer).
+  installing anything newer), and `unavailable` when the manager itself
+  failed — `message` then carries that manager's own last failure line
+  (`mise upgrade … exited with 1: npm provenance … did not verify`), bounded
+  and stripped of colour and control bytes, the same convention as a failed
+  install.
 
 Messages may change; code, retryability, and remediation shape are API. Unknown
 host failures map to `invalid_state`/`unsupported_version`, never success.
