@@ -319,6 +319,7 @@ export const devOperationMetadata = {
   'dev.resources.stopPlan': { capabilities: capabilities34, resource: resource14 },
   'dev.resources.usage': { capabilities: capabilities5, resource: null },
   'dev.resources.worktreeStorage': { capabilities: capabilities5, resource: null },
+  'dev.session.answerHarnessApproval': { capabilities: capabilities35, resource: resource10 },
   'dev.session.archive': { capabilities: capabilities35, resource: resource10 },
   'dev.session.attachmentOpen': { capabilities: capabilities36, resource: resource10 },
   'dev.session.attachmentRemove': { capabilities: capabilities35, resource: resource10 },

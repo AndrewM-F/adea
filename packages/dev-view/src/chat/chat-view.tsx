@@ -137,6 +137,7 @@ export type ChatViewProps = Readonly<{
         | 'checkpointRestore'
         | 'attachments'
         | 'launch'
+        | 'answerApproval'
       >
     >
   /**
@@ -298,6 +299,15 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
   )
   const [streamError, setStreamError] = createSignal<string | undefined>()
+  // A local harness's permission request is answered through the model when the host offers it
+  // and the host passes no handler of its own; the model refuses any other request.
+  const resolveApproval = (): ChatTranscriptProps['onResolveApproval'] => {
+    if (props.onResolveApproval) return props.onResolveApproval
+    const model = props.model
+    return model?.answerApproval
+      ? (event, decision) => model.answerApproval!(event, decision)
+      : undefined
+  }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
   // terminal, rather than "preparing" for as long as the CLI runs.
   const runsInTerminal = createMemo(
@@ -967,7 +977,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               running={responding()}
               detail={detail()}
               awaitingApproval={props.awaitingApproval}
-              onResolveApproval={props.onResolveApproval}
+              onResolveApproval={resolveApproval()}
               onResolveQuestion={props.onResolveQuestion}
               onRestoreCheckpoint={
                 restoreCheckpoint

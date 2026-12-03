@@ -55,10 +55,22 @@ export type HomeDevAttention = Readonly<{
   detail?: string
   /** What the session waits for, in a few words: "Approval", "Reply", "Sign-in". */
   need?: string
+  /** When it started waiting, when the host says so. */
+  since?: string
   runtimeSessionId: string
   projectId?: string
   /** The terminal the waiting program runs in, when it is a terminal program (OSC 7501). */
   terminalId?: string
+  /**
+   * A structured harness's permission request the host holds for the person: answerable in place
+   * with `answerHomeHarnessApproval`, which sends these host facts back unchanged.
+   */
+  approval?: Readonly<{
+    harnessRunId: string
+    generation: number
+    requestId: string
+    effectDigest: string
+  }>
 }>
 
 export type HomeDevPullRequests =
@@ -177,6 +189,9 @@ const TERMINAL_NEEDS: Readonly<Record<string, string>> = {
   auth: 'Sign-in',
 }
 
+/** The id prefix of a Needs you item that is one harness permission request. */
+const HARNESS_APPROVAL = 'harness-approval:'
+
 const RUN_NEEDS: Partial<Record<HarnessRun['state'], string>> = {
   awaiting_approval: 'Approval',
   awaiting_input: 'Reply',
@@ -205,8 +220,32 @@ export function homeAttentionItems(
   const items: HomeDevAttention[] = []
   const seen = new Set<string>()
   for (const run of latestRuns(runs)) {
-    if (!ATTENTION.has(run.state)) continue
+    // Each permission request the harness waits on is its own item, answerable here, whatever
+    // the run reports meanwhile.
+    const approvals = run.pendingApprovals ?? []
+    if (!ATTENTION.has(run.state) && approvals.length === 0) continue
     const context = sessionContext(run.runtimeSessionId, catalog)
+    if (approvals.length > 0) {
+      seen.add(run.runtimeSessionId)
+      for (const approval of approvals)
+        items.push({
+          id: `${HARNESS_APPROVAL}${run.id}:${approval.requestId}`,
+          who: run.agentProfile.displayName,
+          title: approval.prompt,
+          detail: [context.title || 'Session', context.place].filter(Boolean).join(' · '),
+          need: 'Approval',
+          since: approval.requestedAt,
+          runtimeSessionId: run.runtimeSessionId,
+          projectId: context.session?.projectId,
+          approval: {
+            harnessRunId: run.id,
+            generation: approval.generation,
+            requestId: approval.requestId,
+            effectDigest: approval.effectDigest,
+          },
+        })
+      continue
+    }
     if (run.state === 'awaiting_input' && context.session?.hasActivity === false) continue
     seen.add(run.runtimeSessionId)
     items.push({
@@ -327,6 +366,41 @@ export function homePullRequestRows(
       tone: checksTone(pr),
       ...(requested ? { review: true } : {}),
     }))
+}
+
+/**
+ * Answers a harness permission request from Needs you (`dev.session.answerHarnessApproval`). The
+ * host checks the session, generation, run, request and digest the item carries, and picks the
+ * harness's option itself. Rejects with the host's reason when it refuses.
+ */
+export async function answerHomeHarnessApproval(
+  runtime: DevRuntimeService,
+  item: HomeDevAttention,
+  decision: 'approved' | 'denied'
+): Promise<void> {
+  const scope = runtime.preferenceScope?.()
+  const approval = item.approval
+  if (!scope || !approval) throw new Error('This approval cannot be answered here.')
+  const reply = await runtime.execute(
+    buildDevCommand({
+      operation: 'dev.session.answerHarnessApproval',
+      scope,
+      body: {
+        runtimeSessionId: item.runtimeSessionId,
+        expectedGeneration: approval.generation,
+        harnessRunId: approval.harnessRunId,
+        approvalRequestId: approval.requestId,
+        effectDigest: approval.effectDigest,
+        decision,
+      },
+      resource: {
+        kind: 'runtime_session',
+        id: item.runtimeSessionId,
+        generation: approval.generation,
+      },
+    })
+  )
+  if (!reply.ok) throw new Error(reply.error.message)
 }
 
 async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<HarnessRun[]> {

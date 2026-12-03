@@ -1581,6 +1581,12 @@
       "body": "{ worktreeId?: string; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<WorktreeStorageRecord>"
     },
+    "dev.session.answerHarnessApproval": {
+      "capabilities": ["dev.session.manage"],
+      "resource": "runtime_session:required",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer; harnessRunId: string; approvalRequestId: string; effectDigest: string; decision: 'approved'|'denied' }",
+      "reply": "HarnessRun"
+    },
     "dev.session.archive": {
       "capabilities": ["dev.session.manage"],
       "resource": "runtime_session:required",

@@ -1888,3 +1888,86 @@ describe('registry cost', () => {
     expect(performance.now() - started).toBeLessThan(400)
   })
 })
+
+// A local harness's permission request (`dev.harness.approval-answer`) is answered through the
+// host op with the request's own ids and digest; the surface never names an option.
+describe('answering a harness approval', () => {
+  const digest = `sha256:${'a'.repeat(64)}`
+  const requested = (eligibility: Record<string, unknown>, overrides: Partial<RuntimeEvent> = {}) =>
+    event({
+      kind: 'approval.requested',
+      harnessRunId: 'run-1',
+      classification: 'workspace_private',
+      payload: {
+        schemaVersion: 1,
+        requestId: 'acp:conn:1:permission:n:7',
+        prompt: 'Run npm test',
+        eligibility,
+        ...(eligibility.eligible ? { effectDigest: digest } : {}),
+      },
+      ...overrides,
+    } as Partial<RuntimeEvent>)
+
+  test('sends the host its own request facts and the decision', async () => {
+    const current = session()
+    const commands: Array<{ operation: string; body: unknown; resource: unknown }> = []
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: [current], observedAt: '2026-09-22T10:00:00Z' })
+      commands.push({
+        operation: command.operation,
+        body: command.body,
+        resource: command.resource,
+      })
+      return ok(command.operation, {})
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    await model.attach(current.id)
+    await model.answerApproval(
+      requested({ eligible: true, command: 'dev.harness.approval-answer' }),
+      'denied'
+    )
+    expect(commands).toEqual([
+      {
+        operation: 'dev.session.answerHarnessApproval',
+        body: {
+          runtimeSessionId: current.id,
+          expectedGeneration: 1,
+          harnessRunId: 'run-1',
+          approvalRequestId: 'acp:conn:1:permission:n:7',
+          effectDigest: digest,
+          decision: 'denied',
+        },
+        resource: { kind: 'runtime_session', id: current.id, generation: 1 },
+      },
+    ])
+  })
+
+  test('refuses a request this host did not mark answerable here, or from another generation', async () => {
+    const current = session({ generation: 2 })
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: [current], observedAt: '2026-09-22T10:00:00Z' })
+      throw new Error(`unexpected ${command.operation}`)
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    await model.attach(current.id)
+    for (const candidate of [
+      requested({ eligible: false, reason: 'response_unavailable' }, { generation: 2 }),
+      requested({ eligible: true, command: 'pi-durable.lead.approval-answer' }, { generation: 2 }),
+    ])
+      await expect(model.answerApproval(candidate, 'approved')).rejects.toMatchObject({
+        code: 'capability_unavailable',
+      })
+    await expect(
+      model.answerApproval(
+        requested({ eligible: true, command: 'dev.harness.approval-answer' }),
+        'approved'
+      )
+    ).rejects.toMatchObject({ code: 'stale_generation' })
+  })
+})
