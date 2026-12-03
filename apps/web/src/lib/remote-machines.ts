@@ -13,7 +13,7 @@ import { remoteClient } from './remote-client'
  * Presence is display only. Choosing a machine to run a turn needs the keyring the session trusts
  * (see `@adea-ai/api-client/relay-machines`), which a later phase brings to the browser.
  */
-export type RemoteMachineState = 'online' | 'offline' | 'unpaired'
+export type RemoteMachineState = 'online' | 'offline' | 'unpaired' | 'revoked'
 
 export type RemoteMachine = Readonly<{
   id: string
@@ -39,7 +39,12 @@ type NodeInput = Readonly<{
 
 type WorkspaceInput = Readonly<{ id: string; name: string }>
 
-const STATE_ORDER: Record<RemoteMachineState, number> = { online: 0, offline: 1, unpaired: 2 }
+const STATE_ORDER: Record<RemoteMachineState, number> = {
+  online: 0,
+  offline: 1,
+  unpaired: 2,
+  revoked: 3,
+}
 
 /** Joins each workspace's nodes with the relay's presence. Online first, then by name. */
 export function remoteMachines(
@@ -59,7 +64,13 @@ export function remoteMachines(
         ? presence.find((entry) => entry.deviceId === node.controlPlaneRuntimeNodeRefId)
         : undefined
       const state: RemoteMachineState =
-        node.pairingState !== 'paired' ? 'unpaired' : relay?.online ? 'online' : 'offline'
+        node.pairingState === 'revoked'
+          ? 'revoked'
+          : node.pairingState !== 'paired'
+            ? 'unpaired'
+            : relay?.online
+              ? 'online'
+              : 'offline'
       machines.push({
         id: node.id,
         name: node.displayName,
@@ -89,6 +100,26 @@ export function seenAgo(value: string | null, now = Date.now()): string | null {
   if (seconds < 3600) return format.format(-Math.floor(seconds / 60), 'minute')
   if (seconds < 86_400) return format.format(-Math.floor(seconds / 3600), 'hour')
   return format.format(-Math.floor(seconds / 86_400), 'day')
+}
+
+/**
+ * Renames a machine in its workspace. Only the label changes: the machine keeps its keys and its
+ * pairing.
+ */
+export async function renameRemoteMachine(machine: RemoteMachine, name: string): Promise<void> {
+  await remoteClient().renameRuntimeNode(machine.workspaceId, machine.id, name)
+}
+
+/**
+ * Revokes a machine from its workspace. Adea refuses commands to it at once and closes its relay
+ * socket, so nothing reaches it through Octy any more. Its own files and Pi agent stay on it.
+ */
+export async function revokeRemoteMachine(machine: RemoteMachine): Promise<void> {
+  await remoteClient().revokeRuntimeNode(
+    machine.workspaceId,
+    machine.id,
+    'Revoked from Octy > Machines'
+  )
 }
 
 /** Thrown when the session ended while the page was open: the page offers sign-in again. */

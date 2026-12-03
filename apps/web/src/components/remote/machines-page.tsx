@@ -16,7 +16,11 @@ export function MachinesPage() {
       <MachinesState machines={machines} refetch={() => void refetch()}>
         {(list) => (
           <ItemGroup listLabel="Machines">
-            <For each={list()}>{(machine) => <MachineRow machine={machine} detail />}</For>
+            <For each={list()}>
+              {(machine) => (
+                <MachineRow machine={machine} detail onChanged={() => void refetch()} />
+              )}
+            </For>
           </ItemGroup>
         )}
       </MachinesState>

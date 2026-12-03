@@ -34,11 +34,28 @@ describe('remote machines', () => {
     expect(machines.map((machine) => [machine.name, machine.state])).toEqual([
       ['Studio', 'online'],
       ['Air', 'offline'],
-      ['Old', 'unpaired'],
+      ['Old', 'revoked'],
     ])
     expect(machines[1]!.lastSeenAt).toBe('2026-11-13T02:00:00.000Z')
     expect(machines[2]!.lastSeenAt).toBe('2026-11-13T01:00:00.000Z')
     expect(machines[0]!.workspaceName).toBe('Personal')
+  })
+
+  test('a revoked machine reads as revoked and a pending one as unpaired, whatever the relay says', () => {
+    const machines = remoteMachines([
+      {
+        workspace,
+        nodes: [
+          node({ id: 'rn_r', displayName: 'Gone', pairingState: 'revoked' }),
+          node({ id: 'rn_p', displayName: 'New', pairingState: 'pending' }),
+        ],
+        presence: [{ deviceId: 'rnr_01J0000000000000000000000A', online: true, lastSeenAt: null }],
+      },
+    ])
+    expect(machines.map((machine) => [machine.name, machine.state])).toEqual([
+      ['New', 'unpaired'],
+      ['Gone', 'revoked'],
+    ])
   })
 
   test('a machine with no relay id or no presence is offline, never online', () => {
