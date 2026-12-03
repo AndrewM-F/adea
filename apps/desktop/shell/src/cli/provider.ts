@@ -149,7 +149,14 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
   }
   const keys =
     state.kind === 'workspace'
-      ? await workspaceTarget(input, state.workspaceId, hostOrigin, hostReady, doFetch)
+      ? await workspaceTarget(
+          input,
+          state.workspaceId,
+          state.serve.displayName,
+          hostOrigin,
+          hostReady,
+          doFetch
+        )
       : await deviceLocalTarget(input, state.serve, hostOrigin, hostReady)
   if (typeof keys === 'number') return keys
 
@@ -256,6 +263,8 @@ type ProviderTarget = Readonly<{
 async function workspaceTarget(
   input: ProviderCommandInput,
   workspaceId: string,
+  /** The name serve pairs under, when its status recorded one. */
+  displayName: string | undefined,
   hostOrigin: string,
   hostReady: () => Promise<boolean>,
   doFetch: typeof fetch
@@ -280,7 +289,8 @@ async function workspaceTarget(
       session,
       workspaceId,
       identity,
-      displayName: hostname(),
+      // The name serve pairs under: pairing again with the host name would rename the machine.
+      displayName: displayName ?? hostname(),
       platform: `${process.platform}-${process.arch}`,
       softwareVersion: input.softwareVersion,
       fetchImpl: input.fetchImpl,
