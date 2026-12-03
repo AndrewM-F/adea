@@ -7,6 +7,10 @@
  * one it lacks is imported from its own colours, and a plain freedesktop session sets only the
  * mode. The web lane never receives a report, so the switch never shows there.
  */
+import {
+  APPEARANCE_STORAGE_KEY,
+  defaultAppearancePreferences,
+} from '@adea-ai/app-framework/appearance-preferences'
 import { themeById } from '@adea-ai/ui/lib/themes'
 import { createSignal } from 'solid-js'
 
@@ -215,16 +219,49 @@ function storage(): Storage | undefined {
   }
 }
 
-function readFollow(): boolean {
+/**
+ * Whether the stored appearance names a theme or mode the user picked: a mode other than System,
+ * or a light or dark theme other than the defaults. An unreadable document counts as a choice, so
+ * a preference the app cannot read is never followed over.
+ */
+export function hasChosenTheme(rawAppearance: string | null | undefined): boolean {
+  if (rawAppearance === null || rawAppearance === undefined) return false
   try {
-    return storage()?.getItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY) === '1'
+    const record = JSON.parse(rawAppearance) as Record<string, unknown> | null
+    if (typeof record !== 'object' || record === null) return true
+    const defaults = defaultAppearancePreferences
+    return (
+      (record.mode ?? defaults.mode) !== defaults.mode ||
+      (record.lightThemeId ?? defaults.lightThemeId) !== defaults.lightThemeId ||
+      (record.darkThemeId ?? defaults.darkThemeId) !== defaults.darkThemeId
+    )
   } catch {
-    return false
+    return true
+  }
+}
+
+/**
+ * The follow switch as stored: `1` on, `0` off. With nothing stored it starts on, the way a fresh
+ * install follows the OS light or dark mode, unless the user already picked a theme or mode. That
+ * first answer is written down, so following (which sets the mode) never reads as a choice later.
+ */
+export function readFollowSystemTheme(
+  store: Pick<Storage, 'getItem' | 'setItem'> | undefined
+): boolean {
+  try {
+    const stored = store?.getItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY)
+    if (stored === '1') return true
+    if (stored === '0') return false
+    const follow = !hasChosenTheme(store?.getItem(APPEARANCE_STORAGE_KEY))
+    store?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, follow ? '1' : '0')
+    return follow
+  } catch {
+    return true
   }
 }
 
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
-const [follow, setFollow] = createSignal(readFollow())
+const [follow, setFollow] = createSignal(readFollowSystemTheme(storage()))
 
 /** The desktop's theme, once the shell reported one Adea can follow. */
 export function systemTheme(): SystemThemeSnapshot | undefined {
@@ -244,8 +281,7 @@ export function followSystemTheme(): boolean {
 export function setFollowSystemTheme(next: boolean): void {
   setFollow(next)
   try {
-    if (next) storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, '1')
-    else storage()?.removeItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY)
+    storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, next ? '1' : '0')
   } catch {
     // The switch still holds for this session.
   }
