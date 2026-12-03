@@ -1,8 +1,10 @@
-// The main machine's waiting approvals (any request kind), read from and answered through the desktop shell
-// (apps/desktop/shell/src/pi-device/relay-approval-queue.ts). Only the desktop app has them.
+// The approvals waiting on this machine (any request kind), read from and answered through the desktop
+// shell (apps/desktop/shell/src/pi-device/relay-approval-queue.ts), and the changes a machine that
+// manages the workspace makes to who manages it. Only the desktop app has them.
 import type {
   RelayApprovalRequest,
   RelayApprovalService,
+  RelayManagerChoice,
   RelayPendingEnrollment,
   SelfRelaySessionService,
   SpendAlertNotice,
@@ -19,9 +21,17 @@ export const desktopRelayApprovals: RelayApprovalService = Object.freeze({
   answer: async (requestId: string, approve: boolean) => {
     await invoke('relay_approval_answer', { requestId, approved: approve })
   },
+  setDeviceManager: (workspaceId: string, deviceId: string, manage: boolean) =>
+    invoke<string>('relay_device_set_manager', { workspaceId, deviceId, manage }),
+  revokeDevice: (workspaceId: string, deviceId: string) =>
+    invoke<string>('relay_device_revoke', { workspaceId, deviceId }),
+  managerChoice: (workspaceId: string) =>
+    invoke<RelayManagerChoice | null>('relay_manager_choice', { workspaceId }),
+  chooseManagers: (workspaceId: string, deviceIds: readonly string[]) =>
+    invoke<string>('relay_choose_managers', { workspaceId, deviceIds }),
 })
 
-// The window's own relay session, approved by this main machine without a second screen
+// The window's own relay session, approved by this machine when it manages the workspace, without a second screen
 // (apps/desktop/shell/src/pi-device/self-relay-sessions.ts).
 export const desktopSelfRelaySession: SelfRelaySessionService = Object.freeze({
   register: (sessionFingerprint: string) =>

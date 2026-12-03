@@ -506,6 +506,21 @@ export class AgentHqApiClient {
     )
   }
 
+  /**
+   * Revokes one registered execution host: it is unpaired and can no longer reach the workspace.
+   * Its relay key is revoked separately, by a machine that manages the workspace's devices.
+   */
+  async revokeRuntimeNode(
+    workspaceId: string,
+    runtimeNodeId: string,
+    reason: string
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/revoke`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    )
+  }
+
   /** Normalized discovery for exactly one registered execution host (M11 #37). */
   async listRuntimeNodeConnections(
     workspaceId: string,

@@ -1,5 +1,5 @@
-// The add flow's suggestions: SSH config hosts by alias, tailnet machines by their short name with
-// a tailnet mark, and picking a tailnet machine adds it under that name. The DOM is registered
+// The Add machine sheet: the four ways in, the direction step, SSH hosts with Add and Add all,
+// tailnet machines by their short name, a pairing code, and a machine's nickname and kind. The DOM is registered
 // before Solid loads because its browser build decides what it is when it is imported.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -34,75 +34,28 @@ const HOSTS: SshConfigHost[] = [
   },
 ]
 
-test('tailnet machines are suggested by short name and added under it', async () => {
-  const started: MachineDraft[] = []
-  const container = document.createElement('div')
-  document.body.append(container)
-  const dispose = render(
-    () => (
-      <MachinesPane
-        machines={[]}
-        roots={[]}
-        busy={false}
-        add={{ step: 'idle' }}
-        configHosts={HOSTS}
-        gitStatus={() => undefined}
-        onStartAdd={(draft) => started.push(draft)}
-        onApproveHostKey={noop}
-        onInstall={noop}
-        onCancelAdd={noop}
-        onReconnect={noop}
-        onRemove={noop}
-        onAddRoot={noop}
-        onRemoveRoot={noop}
-        onCheckGit={noop}
-      />
-    ),
-    container
+/** Every button on the page: the sheet renders into document.body, outside the container. */
+const allButtons = () => [...document.body.querySelectorAll('button')]
+const clickButton = (text: string) => {
+  const button = allButtons().find((candidate) => candidate.textContent?.trim() === text)
+  if (!button) throw new Error(`no button "${text}"`)
+  button.click()
+}
+const radio = (label: string) =>
+  [...document.body.querySelectorAll<HTMLElement>('[role="radio"]')].find((item) =>
+    (item.closest('[data-slot="radio-group-item"]') ?? item.parentElement)?.textContent?.includes(
+      label
+    )
   )
-  const buttons = () => [...container.querySelectorAll('button')]
-  buttons()
-    .find((button) => button.textContent === 'Add machine')!
-    .click()
-  await settle()
-  const list = container.querySelector('[aria-label="Suggested hosts"]')!
-  expect(list).not.toBeNull()
-  const rows = [...list.querySelectorAll('li')]
-  // Each row reads its name, then where ssh will go.
-  expect(rows.map((row) => row.textContent)).toEqual([
-    'devboxdev@10.0.0.4',
-    'nasnas.tail1234.ts.net',
-  ])
-  expect(rows[1]!.querySelector('[aria-label="On your tailnet"]')).not.toBeNull()
-  expect(rows[0]!.querySelector('[aria-label="On your tailnet"]')).toBeNull()
-  rows[1]!.querySelector('button')!.click()
-  await settle()
-  expect(started).toEqual([{ name: 'nas', host: 'nas.tail1234.ts.net' }])
-  dispose()
-  container.remove()
-})
 
-test('a pairing line pairs instead of connecting, and directly paired machines list with a mark', async () => {
-  const paired: Array<[string, string]> = []
-  const checked: string[] = []
-  const used: Array<string | undefined> = []
+type PaneOverrides = Partial<Parameters<typeof MachinesPane>[0]>
+function renderPane(overrides: PaneOverrides = {}) {
   const container = document.createElement('div')
   document.body.append(container)
   const dispose = render(
     () => (
       <MachinesPane
         machines={[]}
-        direct={[
-          {
-            id: 'direct-1',
-            name: 'studio',
-            addresses: ['100.88.1.2:3290'],
-            machineCode: 'ABCD-EFGH',
-            sessionCode: 'IJKL-MNOP',
-            pairedAt: '2026-11-26T00:00:00Z',
-            state: 'reachable',
-          },
-        ]}
         roots={[]}
         busy={false}
         add={{ step: 'idle' }}
@@ -117,45 +70,254 @@ test('a pairing line pairs instead of connecting, and directly paired machines l
         onAddRoot={noop}
         onRemoveRoot={noop}
         onCheckGit={noop}
-        onPair={(invite, name) => paired.push([invite, name])}
-        onCheckDirect={(id) => checked.push(id)}
-        onRemoveDirect={noop}
-        onUseDirect={(id) => used.push(id)}
+        {...overrides}
       />
     ),
     container
   )
-  const buttons = () => [...container.querySelectorAll('button')]
+  return {
+    container,
+    done: () => {
+      dispose()
+      container.remove()
+    },
+  }
+}
+
+async function openMethod(title: string) {
+  clickButton('Add machine')
+  await settle()
+  const methods = document.body.querySelector('[aria-label="Ways to add a machine"]')!
+  expect(methods).not.toBeNull()
+  ;[...methods.querySelectorAll('button')]
+    .find((button) => button.textContent?.startsWith(title))!
+    .click()
+  await settle()
+}
+
+test('the sheet offers four ways in, and SSH and Tailscale only go one way', async () => {
+  const { done } = renderPane({ onPair: noop })
+  clickButton('Add machine')
+  await settle()
+  const methods = document.body.querySelector('[aria-label="Ways to add a machine"]')!
+  expect([...methods.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
+    'Your accountSign in on the other machine.',
+    'SSHA host your SSH config knows.',
+    'TailscaleA machine on your tailnet.',
+    'Pairing codeThe line adea pair prints.',
+  ])
+  ;[...methods.querySelectorAll('button')][1]!.click()
+  await settle()
+  expect(document.body.textContent).toContain('Two-way needs Adea on the host.')
+  expect(radio('This machine controls it')?.getAttribute('aria-disabled')).not.toBe('true')
+  expect(radio('It controls this machine')?.getAttribute('aria-disabled')).toBe('true')
+  expect(radio('Both ways')?.getAttribute('aria-disabled')).toBe('true')
+  done()
+})
+
+test('SSH lists the config hosts with Add, and Add all skips added and removed hosts', async () => {
+  const started: MachineDraft[] = []
+  const all: MachineDraft[][] = []
+  const hosts: SshConfigHost[] = [
+    ...HOSTS,
+    { alias: 'old', hostname: 'old.lan', port: 22, known: false, alreadyAdded: true },
+    {
+      alias: 'gone',
+      hostname: 'gone.lan',
+      port: 22,
+      known: false,
+      source: 'known-hosts',
+      previouslyRemoved: true,
+    },
+    { alias: 'GPU', hostname: 'gpu.lan', port: 2222, known: false, source: 'known-hosts' },
+  ]
+  const { done } = renderPane({
+    configHosts: hosts,
+    onStartAdd: (draft) => started.push(draft),
+    onAddAll: (drafts) => all.push([...drafts]),
+  })
+  await openMethod('SSH')
+  clickButton('Continue')
+  await settle()
+  const list = document.body.querySelector('[aria-label="SSH hosts"]')!
+  const rows = [...list.querySelectorAll('li')].map((row) => row.textContent)
+  // Tailnet machines are under Tailscale, not here.
+  expect(rows).toEqual([
+    'devboxdev@10.0.0.4Add',
+    'oldold.lanAdded',
+    'gonegone.lanRemovedAdd',
+    'GPUgpu.lan:2222Add',
+  ])
+  clickButton('Add all (2)')
+  await settle()
+  expect(all).toEqual([
+    [
+      { name: 'devbox', host: 'devbox', nickname: 'devbox', direction: 'this-controls-it' },
+      { name: 'gpu', host: 'GPU', nickname: 'GPU', direction: 'this-controls-it' },
+    ],
+  ])
+  // A removed host can still be added on its own.
+  ;[...document.body.querySelectorAll('button')]
+    .find((button) => button.getAttribute('aria-label') === 'Add gone')!
+    .click()
+  expect(started).toEqual([
+    { name: 'gone', host: 'gone', nickname: 'gone', direction: 'this-controls-it' },
+  ])
+  // Searching narrows the list, prefix matches first.
+  const search = document.body.querySelector<HTMLInputElement>('[aria-label="Search hosts"]')!
+  search.value = 'gp'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  expect(
+    [...document.body.querySelectorAll('[aria-label="SSH hosts"] li')].map((row) =>
+      row.textContent?.slice(0, 3)
+    )
+  ).toEqual(['GPU'])
+  done()
+})
+
+test('a typed host connects with its nickname and kind', async () => {
+  const started: MachineDraft[] = []
+  const { done } = renderPane({ onStartAdd: (draft) => started.push(draft) })
+  await openMethod('SSH')
+  clickButton('Continue')
+  await settle()
+  const form = document.body.querySelector<HTMLFormElement>('form[aria-label="Type a host"]')!
+  clickButton('More')
+  await settle()
+  form.querySelector<HTMLInputElement>('input[name="host"]')!.value = 'ops@build.lan:2200'
+  form.querySelector<HTMLInputElement>('input[name="nickname"]')!.value = 'Build'
+  form.querySelector<HTMLSelectElement>('select[name="kind"]')!.value = 'cloud'
+  form.requestSubmit()
+  await settle()
+  expect(started).toEqual([
+    {
+      name: 'build',
+      host: 'build.lan',
+      user: 'ops',
+      port: 2200,
+      nickname: 'Build',
+      kind: 'cloud',
+      direction: 'this-controls-it',
+    },
+  ])
+  done()
+})
+
+test('tailnet machines are listed by short name and added under it', async () => {
+  const started: MachineDraft[] = []
+  const { done } = renderPane({ onStartAdd: (draft) => started.push(draft) })
+  await openMethod('Tailscale')
+  clickButton('Continue')
+  await settle()
+  const rows = [...document.body.querySelectorAll('[aria-label="Tailnet machines"] li')]
+  expect(rows.map((row) => row.textContent)).toEqual(['nasnas.tail1234.ts.netAdd'])
+  rows[0]!.querySelector('button')!.click()
+  await settle()
+  expect(started).toEqual([
+    { name: 'nas', host: 'nas.tail1234.ts.net', nickname: 'nas', direction: 'this-controls-it' },
+  ])
+  done()
+})
+
+test('a pairing code pairs with the chosen direction, and paired machines list with a mark', async () => {
+  const paired: unknown[] = []
+  const checked: string[] = []
+  const used: Array<string | undefined> = []
+  const { container, done } = renderPane({
+    direct: [
+      {
+        id: 'direct-1',
+        name: 'studio',
+        addresses: ['100.88.1.2:3290'],
+        machineCode: 'ABCD-EFGH',
+        sessionCode: 'IJKL-MNOP',
+        pairedAt: '2026-11-26T00:00:00Z',
+        state: 'reachable',
+      },
+    ],
+    onPair: (...args) => paired.push(args),
+    onCheckDirect: (id) => checked.push(id),
+    onRemoveDirect: noop,
+    onUseDirect: (id) => used.push(id),
+  })
   const row = container.querySelector('[aria-label="Paired directly"] li')!
   expect(row.textContent).toContain('studio')
   expect(row.textContent).toContain('Reachable')
   expect(row.textContent).toContain('100.88.1.2:3290')
-  buttons()
-    .find((button) => button.textContent === 'Check')!
-    .click()
+  clickButton('Check')
   expect(checked).toEqual(['direct-1'])
-  buttons()
-    .find((button) => button.textContent === 'Run agents here')!
-    .click()
+  clickButton('Run agents here')
   expect(used).toEqual(['direct-1'])
 
-  buttons()
-    .find((button) => button.textContent === 'Add machine')!
-    .click()
+  await openMethod('Pairing code')
+  // Every direction is open to a paired machine.
+  expect(radio('Both ways')?.getAttribute('aria-disabled')).not.toBe('true')
+  radio('Both ways')!.click()
   await settle()
-  const field = container.querySelector<HTMLInputElement>('input[name="host"]')!
+  clickButton('Continue')
+  await settle()
+  const field = document.body.querySelector<HTMLInputElement>('input[name="invite"]')!
   field.value = 'adea-pair:ABCDE-FGHJK@100.70.3.4:3290'
   field.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
-  // A pairing line has no SSH suggestions, and the button says what it will do.
-  expect(container.querySelector('[aria-label="Suggested hosts"]')).toBeNull()
-  const submit = buttons().find((button) => button.type === 'submit')!
-  expect(submit.textContent).toBe('Pair')
-  submit.click()
+  clickButton('Pair')
   await settle()
-  expect(paired).toEqual([['adea-pair:ABCDE-FGHJK@100.70.3.4:3290', '100-70-3-4']])
-  dispose()
-  container.remove()
+  expect(paired).toEqual([
+    ['adea-pair:ABCDE-FGHJK@100.70.3.4:3290', '100-70-3-4', { direction: 'both', kind: 'server' }],
+  ])
+  done()
+})
+
+test('Your account explains where to approve and shows the paired list', async () => {
+  const paired = document.createElement('section')
+  paired.id = 'machines-paired'
+  let scrolled = false
+  paired.scrollIntoView = () => {
+    scrolled = true
+  }
+  document.body.append(paired)
+  const { done } = renderPane()
+  await openMethod('Your account')
+  expect(document.body.textContent).toContain(
+    'Sign in to Adea on the other machine with this account, then approve it there.'
+  )
+  clickButton('Show paired machines')
+  await settle()
+  expect(scrolled).toBe(true)
+  expect(document.body.querySelector('[aria-label="Ways to add a machine"]')).toBeNull()
+  paired.remove()
+  done()
+})
+
+test('a machine shows its nickname and kind, and Edit changes them', async () => {
+  const described: unknown[] = []
+  const { container, done } = renderPane({
+    machines: [
+      {
+        name: 'devbox',
+        hostname: 'devbox',
+        state: 'connected',
+        version: '1',
+        temporary: false,
+        nickname: 'Dev Box',
+        kind: 'laptop',
+      },
+    ],
+    onDescribe: (...args) => described.push(args),
+  })
+  const row = container.querySelector('li')!
+  expect(row.textContent).toContain('Dev Box')
+  expect(row.querySelector('[aria-label="Laptop"]')).not.toBeNull()
+  clickButton('Edit')
+  await settle()
+  const form = container.querySelector<HTMLFormElement>('form[aria-label="Edit Dev Box"]')!
+  form.querySelector<HTMLInputElement>('input[name="nickname"]')!.value = 'Box'
+  form.querySelector<HTMLSelectElement>('select[name="kind"]')!.value = 'desktop'
+  form.requestSubmit()
+  await settle()
+  expect(described).toEqual([[{ name: 'devbox' }, { nickname: 'Box', kind: 'desktop' }]])
+  done()
 })
 
 test('a question ssh asks is answered in a password field that is cleared once sent', async () => {

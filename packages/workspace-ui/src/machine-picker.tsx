@@ -24,9 +24,9 @@ type MachineOption = Readonly<{
   disabled: boolean
 }>
 
-/** "Desk (main) · online", "Laptop · last seen 5 min ago", "Old PC · removed". */
+/** "Desk · online", "Laptop · last seen 5 min ago", "Old PC · removed". */
 export function machineOptionLabel(machine: RelayMachine, now?: Date): string {
-  const name = machine.primary ? `${machine.name} (main)` : machine.name
+  const name = machine.name
   switch (machine.state) {
     case 'online':
       return `${name} · online`
@@ -50,15 +50,15 @@ export function machineNickname(machine: RelayMachine): string {
 
 /**
  * Chooses which of the person's machines runs Octy, as the composer's machine pill: a machine icon
- * and the chosen machine's one-word name, left of the model pill. The primary device is
- * preselected. Every enrolled machine is listed with whether it is online; one that was removed or
+ * and the chosen machine's one-word name, left of the model pill. The default (the machine
+ * last used, else this one) is preselected. Every enrolled machine is listed with whether it is online; one that was removed or
  * is not approved yet is shown but cannot be chosen. When the chosen machine is offline it says so,
  * and work never moves to another machine unless the person picks it here.
  */
 export function MachinePicker(props: {
   machines: readonly RelayMachine[]
   choice: RelayMachineChoice | null
-  /** The person picked a machine; the primary device is passed as null, the default. */
+  /** The person picked a machine; null goes back to the default. */
   onChoose: (deviceId: string | null) => void
   disabled?: boolean
   /** Whether the chosen machine's state shows under the picker; off where the composer shows it. */
@@ -80,8 +80,7 @@ export function MachinePicker(props: {
   const choose = (value: string) => {
     const option = options().find((candidate) => candidate.value === value)
     if (!option || option.disabled || option.value === selected()?.value) return
-    const machine = props.machines.find((candidate) => candidate.deviceId === option.value)
-    props.onChoose(machine?.primary ? null : option.value)
+    props.onChoose(option.value)
   }
   return (
     <>

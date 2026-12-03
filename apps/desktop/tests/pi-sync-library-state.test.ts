@@ -55,6 +55,7 @@ function keyringOf(
   members = [SELF, OTHER, PRIMARY]
 ): AuthorizedSenderKeyring {
   return {
+    keyringVersion: 1,
     workspaceId: WS,
     revision,
     primarySigningKeyId: PRIMARY,

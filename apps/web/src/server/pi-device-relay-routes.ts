@@ -21,6 +21,7 @@ import {
   PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
+import { keyringManagers } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Data, Effect } from 'effect'
 
 import { readBoundedRequestBytes } from './bounded-request-body'
@@ -47,8 +48,14 @@ import {
   relayedLeadCall,
   publicationRefusalFromAnswer,
 } from './lead-turn-relay'
-import { relayPrimaryDevice } from './pi-device-relay-primary'
 import {
+  relayApprovers,
+  relayKeyringAnchor,
+  verifiedRelayKeyring,
+  verifiedStoredRelayKeyring,
+} from './pi-device-relay-primary'
+import {
+  keyringRevision,
   publishRelayKeyring,
   relayEnvelope,
   relayObject,
@@ -365,7 +372,7 @@ export type RelayAccess = Readonly<{
   namespace: RelayNamespace
   /** The Control Plane workspace the relay object serves. */
   workspaceId: string
-  /** The signed-in member, as the principal the primary device approves keys for. */
+  /** The signed-in member, as the principal the manager devices approve keys for. */
   principalId: string
   /** The Adea workspace the access check authorized, which {@link membership} belongs to. */
   adeaWorkspaceId: string
@@ -462,7 +469,35 @@ const relayAccessRoute = (
     )
   )
 
-/** Whether the signed-in member manages the workspace, as its primary device's person does. */
+/**
+ * The stored keyring, verified against the workspace's anchor, with that anchor. The keyring is
+ * null before the first one is published, or when the stored one does not verify.
+ */
+async function storedRelayKeyring(
+  access: RelayAccess,
+  nodes: Parameters<typeof relayKeyringAnchor>[0]
+): Promise<{
+  keyring: Awaited<ReturnType<typeof verifiedRelayKeyring>>
+  anchor: ReturnType<typeof relayKeyringAnchor>
+}> {
+  const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
+  const fields = stored.status === 200 ? routingFields(await stored.text()) : null
+  const anchor = relayKeyringAnchor(nodes, fields)
+  return { keyring: await verifiedStoredRelayKeyring(fields, anchor, access.workspaceId), anchor }
+}
+
+/**
+ * The devices that can approve a request in this workspace now, by name: every manager of the
+ * verified keyring that is still paired. A machine or session waiting for approval shows them, so
+ * its person knows where to look ("Approve on any of: MacBook Pro, omarchy").
+ */
+async function workspaceApprovers(access: RelayAccess, workspaceId: string) {
+  const nodes = await listRuntimeNodesForUser(access.database, workspaceId)
+  const { keyring, anchor } = await storedRelayKeyring(access, nodes)
+  return relayApprovers(nodes, keyring, anchor)
+}
+
+/** Whether the signed-in member manages the workspace, as the keyring owner does. */
 async function managesWorkspace(access: RelayAccess, workspaceId: string): Promise<boolean> {
   return (
     await authorizeWorkspace(access.resolution.principal, 'workspace.update', workspaceId, {
@@ -476,9 +511,12 @@ async function managesWorkspace(access: RelayAccess, workspaceId: string): Promi
 }
 
 /**
- * Publishes the primary device's newest signed sender keyring to the workspace's machines. Only a
- * member who may run work in the workspace can publish; each machine accepts it only when it
- * verifies against the primary device key it pinned at pairing, so this route cannot add a sender.
+ * Publishes a manager device's newest signed sender keyring to the workspace's machines. Only a
+ * member who may run work in the workspace can publish, and only a keyring that verifies against
+ * the workspace's anchor and extends the stored one is kept: each machine checks the same again,
+ * so this route cannot add a sender. Two managers that publish at once are told apart by the
+ * stored revision they built on; the later one gets 409 `RELAY_KEYRING_CONFLICT`, reads the
+ * newest keyring and signs its change again on top of it.
  */
 export const handlePiDeviceRelayKeyringProgram = (
   request: Request,
@@ -491,9 +529,43 @@ export const handlePiDeviceRelayKeyringProgram = (
     const fields = keyring === null ? null : routingFields(keyring)
     if (keyring === null || !fields || fields.workspaceId !== access.workspaceId)
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-    const answer = yield* Effect.promise(() =>
-      publishRelayKeyring(access.namespace, access.workspaceId, keyring)
+    const storedText = yield* Effect.promise(() =>
+      relayObject(access.namespace, access.workspaceId, '/keyring').then((response) =>
+        response.status === 200 ? response.text() : null
+      )
     )
+    const stored = storedText === null ? null : routingFields(storedText)
+    const database = yield* (yield* RequestDatabase).client
+    const nodes = yield* Effect.promise(() => listRuntimeNodesForUser(database, params.workspaceId))
+    const anchor = relayKeyringAnchor(nodes, stored)
+    const trusted = yield* Effect.promise(() =>
+      verifiedStoredRelayKeyring(stored, anchor, access.workspaceId)
+    )
+    // A stored keyring that no longer verifies is never replaced unchecked: anything could follow
+    // it, a lower revision included. The candidate must extend the stored one (revision, digest
+    // link, revocations, manager chain), so this route never stores a rollback or a branch.
+    const candidate =
+      stored !== null && !trusted
+        ? null
+        : yield* Effect.promise(() =>
+            verifiedRelayKeyring(fields, anchor, access.workspaceId, trusted ?? undefined)
+          )
+    if (!candidate)
+      return workspaceJsonResponse({ code: 'RELAY_KEYRING_REFUSED' }, access.resolution, request, {
+        status: 409,
+      })
+    const answer = yield* Effect.promise(() =>
+      publishRelayKeyring(
+        access.namespace,
+        access.workspaceId,
+        keyring,
+        storedText === null ? 0 : keyringRevision(storedText)
+      )
+    )
+    if (answer === 'conflict')
+      return workspaceJsonResponse({ code: 'RELAY_KEYRING_CONFLICT' }, access.resolution, request, {
+        status: 409,
+      })
     // No machine is connected: the keyring is kept and handed to the machine when it connects.
     if (!answer)
       return workspaceJsonResponse({ delivered: false }, access.resolution, request, {
@@ -514,7 +586,7 @@ export function handlePiDeviceRelayKeyring(
 }
 
 /**
- * Returns the newest signed sender keyring, so a session can see when the primary device approved
+ * Returns the newest signed sender keyring, so a session can see when a manager device approved
  * its key. The keyring holds public keys only; a session trusts it only after verifying it.
  */
 export const handlePiDeviceRelayKeyringReadProgram = (
@@ -529,11 +601,20 @@ export const handlePiDeviceRelayKeyringReadProgram = (
       dependencies,
       'workspace.read'
     )
+    // `?approvers=1`: also the devices that can approve a request now, by name.
+    const approvers =
+      new URL(request.url).searchParams.get('approvers') === '1'
+        ? {
+            approvers: yield* Effect.promise(() =>
+              workspaceApprovers(access, params.workspaceId).catch(() => [])
+            ),
+          }
+        : {}
     const stored = yield* Effect.promise(() =>
       relayObject(access.namespace, access.workspaceId, '/keyring')
     )
     if (stored.status === 404)
-      return workspaceJsonResponse({ keyring: null }, access.resolution, request)
+      return workspaceJsonResponse({ keyring: null, ...approvers }, access.resolution, request)
     if (stored.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
     const keyring = routingFields(yield* Effect.promise(() => stored.text()))
     if (!keyring) return yield* Effect.fail(new RelayServiceUnavailable())
@@ -558,7 +639,7 @@ export const handlePiDeviceRelayKeyringReadProgram = (
         denial = approval
     }
     return workspaceJsonResponse(
-      { keyring, ...(denial ? { denial } : {}) },
+      { keyring, ...(denial ? { denial } : {}), ...approvers },
       access.resolution,
       request
     )
@@ -579,8 +660,8 @@ export function handlePiDeviceRelayKeyringRead(
 const MAX_CONTENT_KEY_WRAPS_BYTES = 256 * 1_024
 
 /**
- * Keeps the wraps of the workspace content key that the primary device published (PUT), and hands
- * one recipient its own wraps (GET). Each wrap is sealed to its recipient and signed by the primary
+ * Keeps the wraps of the workspace content key that a manager device published (PUT), and hands
+ * one recipient its own wraps (GET). Each wrap is sealed to its recipient and signed by a manager
  * device, which the recipient checks, so this route can neither read a key nor hand out its own.
  */
 export const handlePiDeviceRelayContentKeysProgram = (
@@ -616,14 +697,26 @@ export const handlePiDeviceRelayContentKeysProgram = (
     const wraps = yield* Effect.promise(() => request.text())
     if (wraps.length < 1 || wraps.length > MAX_CONTENT_KEY_WRAPS_BYTES)
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    // A manager starting a new content key version names it (`?creates=`); the relay keeps the
+    // first manager's and refuses the next with 409, which re-reads and wraps that one instead.
+    const creates = new URL(request.url).searchParams.get('creates')
+    if (creates !== null && !/^[1-9][0-9]{0,8}$/.test(creates))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     const kept = yield* Effect.promise(() =>
       relayObject(
         access.namespace,
         access.workspaceId,
-        `/content-keys?workspace=${encodeURIComponent(access.workspaceId)}`,
+        `/content-keys?workspace=${encodeURIComponent(access.workspaceId)}${creates === null ? '' : `&creates=${creates}`}`,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body: wraps }
       )
     )
+    if (kept.status === 412)
+      return workspaceJsonResponse(
+        { code: 'RELAY_CONTENT_KEY_VERSION_TAKEN' },
+        access.resolution,
+        request,
+        { status: 409 }
+      )
     if (kept.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
     if (kept.status !== 204) return yield* Effect.fail(new RelayServiceUnavailable())
     return new Response(null, { status: 204 })
@@ -644,11 +737,12 @@ export function handlePiDeviceRelayContentKeys(
 }
 
 /**
- * A session asks the primary device to approve its relay signing key (POST), and lists what its
- * member asked (GET). Adea names the principal from the sign-in, so a member asks only for their
- * own keys. A workspace manager's primary device lists every member's requests with
- * `?members=all`. Nothing here approves: the primary device signs a key into the keyring only
- * after its person compares the key's fingerprint on both screens.
+ * A session asks the workspace's manager devices to approve its relay signing key (POST), and
+ * lists what its member asked (GET). Adea names the principal from the sign-in, so a member asks
+ * only for their own keys. Every manager device of a member who manages the workspace lists every
+ * member's requests with `?members=all`, so the request shows on all of them; the first to answer
+ * wins. Nothing here approves: a manager signs a key into the keyring only after its person
+ * compares the key's fingerprint on both screens.
  */
 export const handlePiDeviceRelaySessionApprovalsProgram = (
   request: Request,
@@ -723,8 +817,8 @@ export function handlePiDeviceRelaySessionApprovals(
 }
 
 /**
- * Removes an approval request once the primary device answered it: the member's own, or, for a
- * workspace manager, any member's named with `?principal=`.
+ * Removes an approval request once a manager device answered it: the member's own, or, for a
+ * workspace manager, any member's named with `?principal=`. The other managers then no longer see it.
  */
 export const handlePiDeviceRelaySessionApprovalProgram = (
   request: Request,
@@ -771,14 +865,20 @@ export const handlePiDeviceRelaySessionApprovalProgram = (
       const nodes = yield* Effect.promise(() =>
         listRuntimeNodesForUser(database, params.workspaceId)
       )
-      const primary = relayPrimaryDevice(nodes)
+      // Any manager of the verified keyring may deny; before a keyring, the anchor machine.
+      const { keyring, anchor } = yield* Effect.promise(() => storedRelayKeyring(access, nodes))
+      const managerKeys = keyring
+        ? keyringManagers(keyring).map((manager) => manager.signingPublicKey)
+        : anchor
+          ? [anchor.primarySigningPublicKey]
+          : []
       if (
-        !primary ||
+        managerKeys.length === 0 ||
         !(yield* Effect.promise(() =>
           verifyPiRelayDeviceDenial(
             access.workspaceId,
             { ...approval, denialSignature: signature },
-            primary.primarySigningPublicKey
+            managerKeys
           )
         ))
       )
@@ -901,7 +1001,7 @@ function childrenPage(value: unknown) {
 
 /**
  * Records one lead-turn step the member's session drove on its machine. The session relays the
- * machine's signed answers; Adea attests each against the keyring the first paired machine signed,
+ * machine's signed answers; Adea attests each against the keyring its manager devices signed,
  * then runs the same lead runtime it always has with those answers as the Control Plane's. It
  * never opens a sealed payload, and a session cannot record a state its machine did not sign.
  */
@@ -930,7 +1030,7 @@ export const handleLeadTurnRelayProgram = (
       attestedLeadAnswers({
         answers: body.answers,
         keyring,
-        primary: relayPrimaryDevice(nodes),
+        primary: relayKeyringAnchor(nodes, keyring),
         deviceIds: new Set(
           nodes
             .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)

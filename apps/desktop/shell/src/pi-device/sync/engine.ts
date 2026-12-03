@@ -121,13 +121,13 @@ export type PiSyncEngineOptions = Readonly<{
    * Asks the primary device to add this device's key to the keyring, when Adea refuses this device
    * as an author it does not know. Answers the fingerprint the person matches on the primary device.
    */
-  requestApproval?: () => Promise<PiSyncApproval | 'primary' | 'refused'>
+  requestApproval?: () => Promise<PiSyncApproval | 'manager' | 'refused'>
   /** The writers for session history and artifacts, run after the folder each round. */
   publisher?: Pick<PiSyncPublisher, 'observe' | 'publish'>
-  /** The primary device only: rewraps live versions after a content key rotation, each round. */
+  /** Rewraps live versions after a content key rotation, each round; on the coordinator only. */
   rewrapper?: Pick<PiSyncRewrapper, 'observe' | 'rewrap'>
   /**
-   * The primary device only: writes a checkpoint of the log at the end of a round, when its gates
+   * Writes a checkpoint of the log at the end of a round on the coordinator, when its gates
    * allow (checkpoint.ts). Runs after `release`, before the round's final save.
    */
   checkpointer?: Readonly<{
@@ -918,14 +918,14 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     }
   }
 
-  /** Whether an approval of this device is pending on the primary device, asking for one if not. */
+  /** Whether an approval of this device is pending on the manager devices, asking for one if not. */
   async function askForApproval(): Promise<boolean> {
     if (!options.requestApproval) return false
     if (approval && Date.parse(approval.expiresAt) > now().getTime()) return true
     approval = undefined
     const asked = await options.requestApproval().catch(() => 'refused' as const)
     if (typeof asked === 'string') {
-      log(asked === 'primary' ? 'SYNC_PRIMARY_KEY_UNKNOWN' : 'SYNC_APPROVAL_REFUSED')
+      log(asked === 'manager' ? 'SYNC_MANAGER_KEY_UNKNOWN' : 'SYNC_APPROVAL_REFUSED')
       return false
     }
     approval = asked

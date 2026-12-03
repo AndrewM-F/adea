@@ -158,7 +158,7 @@ describe('device sync settings', () => {
       'waiting_for_approval',
       { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
       'Needs approval',
-      'Approve this device on your primary device to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
+      'Approve this device on another of your devices to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
     ],
     ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [

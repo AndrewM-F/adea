@@ -32,6 +32,7 @@ import {
   devCommandProofMessage,
   devOperationDefinitions,
   devOperationDecoders,
+  sanitizeMachineLabel,
   devOperations,
   devRuntimeTransportMethods,
   devStreamAttachProofMessage,
@@ -144,7 +145,11 @@ describe('Dev Runtime operation registry', () => {
     // Running turns on a directly paired machine adds dev.machine.directUse.
     // SSH password and passphrase prompts add dev.machine.askpassList and askpassAnswer.
     // The prepared worktree pool adds dev.worktree.prepare.
-    expect(devOperations).toHaveLength(298)
+    // The Add machine sheet adds dev.machine.describe: a machine's nickname and kind.
+    // Control links (adea#313) add dev.machine.grantList, grantRevoke and linkList.
+    // Project folders (adea#316) add dev.project.folderList, folderAdd and folderRemove.
+    // Dev across machines (adea#315) adds dev.peer.list, projects, sessions, worktrees and exec.
+    expect(devOperations).toHaveLength(310)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -837,9 +842,98 @@ describe('SshConfigHost tailnet machines', () => {
 
   test('an unknown source or an empty label is refused', () => {
     expect(() => decode(sshHostsReply({ ...nas, source: 'zerotier' }))).toThrow(
-      'expected tailscale'
+      'expected ssh-config, known-hosts or tailscale'
     )
     expect(() => decode(sshHostsReply({ ...nas, label: '' }))).toThrow()
+  })
+
+  test('a known_hosts host says where it came from, and whether it was added or removed', () => {
+    const known = {
+      alias: 'build.example.com',
+      hostname: 'build.example.com',
+      port: 2222,
+      known: true,
+      source: 'known-hosts',
+      alreadyAdded: false,
+      previouslyRemoved: true,
+    }
+    expect(decode(sshHostsReply(known))).toEqual(sshHostsReply(known))
+    expect(() => decode(sshHostsReply({ ...known, previouslyRemoved: 'yes' }))).toThrow(
+      'expected boolean'
+    )
+  })
+})
+
+function machineListReply(item: Record<string, unknown>) {
+  return { ...sshHostsReply(item), operation: 'dev.machine.list' }
+}
+
+describe('machine nickname, kind and direction', () => {
+  const machine = {
+    name: 'devbox',
+    hostname: 'devbox',
+    state: 'connected',
+    version: '1.0.0',
+    temporary: false,
+  }
+  const decode = devOperationDecoders['dev.machine.list'].reply
+
+  test('a machine carries an optional nickname, kind and direction', () => {
+    const described = {
+      ...machine,
+      nickname: 'Dev Box',
+      kind: 'server',
+      direction: 'this-controls-it',
+    }
+    expect(decode(machineListReply(described))).toEqual(machineListReply(described))
+    expect(decode(machineListReply(machine))).toEqual(machineListReply(machine))
+  })
+
+  test('an unknown kind or direction, or a nickname with hidden characters, is refused', () => {
+    expect(() => decode(machineListReply({ ...machine, kind: 'phone' }))).toThrow(
+      'expected a machine kind'
+    )
+    expect(() => decode(machineListReply({ ...machine, direction: 'sideways' }))).toThrow(
+      'expected a machine direction'
+    )
+    expect(() => decode(machineListReply({ ...machine, nickname: 'evil\u202Ebox' }))).toThrow(
+      'expected a sanitized label'
+    )
+  })
+
+  test('labels lose control and bidi characters and fold whitespace', () => {
+    expect(sanitizeMachineLabel('  my\u202E  box\n')).toBe('my box')
+    expect(sanitizeMachineLabel('\u200B\u0007')).toBeUndefined()
+    expect(sanitizeMachineLabel(7)).toBeUndefined()
+    expect(sanitizeMachineLabel('x'.repeat(80))).toHaveLength(64)
+  })
+
+  test('describe takes an SSH name or a direct id, a nickname and a kind', () => {
+    const request = devOperationDecoders['dev.machine.describe'].request
+    expect(request({ name: 'devbox', nickname: 'Dev Box', kind: 'laptop' })).toEqual({
+      name: 'devbox',
+      nickname: 'Dev Box',
+      kind: 'laptop',
+    })
+    expect(() => request({ name: 'devbox', kind: 'phone' })).toThrow()
+    expect(() => request({ name: 'devbox', direction: 'both' })).toThrow()
+  })
+
+  test('add and directPair carry the chosen direction', () => {
+    expect(
+      devOperationDecoders['dev.machine.add'].request({
+        name: 'devbox',
+        host: 'devbox',
+        direction: 'this-controls-it',
+      })
+    ).toMatchObject({ direction: 'this-controls-it' })
+    expect(() =>
+      devOperationDecoders['dev.machine.directPair'].request({
+        invite: 'adea-pair:x',
+        name: 'box',
+        direction: 'nope',
+      })
+    ).toThrow()
   })
 })
 

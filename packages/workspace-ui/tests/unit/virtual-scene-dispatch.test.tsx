@@ -30,7 +30,7 @@ const machine = (state: 'online' | 'offline') =>
     runtimeNodeId: 'node-1',
     deviceId: 'dev-1',
     name: 'Desk',
-    primary: true,
+    manager: true,
     state,
     lastSeenAt: null,
   }) as const
@@ -87,7 +87,7 @@ const submit = async () => {
 test('sends a lead turn through the composer call, in the lead conversation', async () => {
   publishMachineSelection('ws-dispatch', {
     machines: [machine('online')],
-    choice: { machine: machine('online'), reason: 'primary' },
+    choice: { machine: machine('online'), reason: 'last_used' },
   })
   flush()
   const calls: unknown[][] = []
@@ -143,7 +143,7 @@ test('no machine, or a chosen machine that cannot run turns, refuses to send', (
 test('a refused send keeps the draft and says why', async () => {
   publishMachineSelection('ws-refused', {
     machines: [machine('online')],
-    choice: { machine: machine('online'), reason: 'primary' },
+    choice: { machine: machine('online'), reason: 'last_used' },
   })
   flush()
   mount('ws-refused', async () => {
@@ -163,7 +163,7 @@ test('a refused send keeps the draft and says why', async () => {
 
 test('error copy', () => {
   expect(dispatchErrorMessage(new MachineNotConnectedError())).toBe(
-    'Connect your main machine to message Octy.'
+    'Connect one of your machines to message Octy.'
   )
   expect(dispatchErrorMessage(new Error('boom'))).toBe(
     'Your message could not be sent. It is kept here; try again.'

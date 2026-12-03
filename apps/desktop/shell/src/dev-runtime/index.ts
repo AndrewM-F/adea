@@ -17,8 +17,11 @@ import { dirname, join } from 'node:path'
 
 import {
   devOperationDefinitions,
+  parseFolderHostId,
+  parseGitRemoteConfig,
   type DevError,
   type DevOperation,
+  type RuntimeSession,
 } from '../../../../../packages/types/src/dev-runtime'
 import type { ComponentManifest } from '../supervision/component-manifest'
 import { createRecordStore } from '../supervision/records'
@@ -28,7 +31,7 @@ import {
   type Supervisor,
   type SupervisionAdapter,
 } from '../supervision/supervisor'
-import type { ChannelAuthority } from './channel/authority'
+import { INTERNAL_DISPATCH_MARKER, type ChannelAuthority } from './channel/authority'
 import type { ChannelGateway } from './channel/server'
 import type { DesktopIdentityAuthority } from './channel/identity'
 import { sameScope, type OwnerApprovalVerifier } from './authority'
@@ -64,13 +67,23 @@ import type { MemoryAgentTrace } from '../memory/provenance'
 import type { HarnessInstallRunner } from './harness/install'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
 import type { ShellDetectionDeps } from './terminal/shells'
+import { createMachineMeta } from '../herdr-core/machine-meta'
 import { createMachineRoots } from '../herdr-core/machine-roots'
 import { createSshAskpass } from '../herdr-core/askpass'
 import { createAskpassNotifier } from '../notifications/askpass-notifications'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { ADEA_CORE_SESSION } from '../herdr-core/transport'
+import { registerMachineMetaRuntime } from './machines/meta-register'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
+import { controlGrantSources, registerControlLinksRuntime } from './machines/control-register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
+import { registerPeerRuntime } from './machines/peer-register'
+import { createPeerDevRuntimeHost } from './peer/peer-host'
+import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
+import { directPairLabel } from '../pi-device/direct-machines'
+import { controlGrantsPath, createControlGrantStore } from '../pi-device/control-grants'
+import { projectFoldersContext, registerProjectFoldersRuntime } from './projects/folders-register'
+import { createProjectFolderStore, projectFoldersPath } from './projects/project-folders'
 import { createDeviceDirectMachines, type DirectMachines } from '../pi-device/direct-machines'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
@@ -124,7 +137,7 @@ import {
   type WorktreeService,
 } from './worktrees/service'
 import { WorktreeError } from './worktrees/errors'
-import { runGitChecked } from './worktrees/git-run'
+import { runGit, runGitChecked } from './worktrees/git-run'
 import { registerProjectScanRuntime } from './projects/register'
 import { createManagedCloneAuthority } from './projects/clone'
 import { autoAdoptBindings } from './repos/auto-adopt'
@@ -238,6 +251,16 @@ export type CreateDevRuntimeHostInput = {
   credentialStore?: import('./vault').VaultKeyStore
   /** The machines paired directly, shared with the local agent that runs turns on one of them. */
   directMachines?: DirectMachines
+  /**
+   * The data directory of `adea serve` on this machine, whose control grants Settings › Machines
+   * lists beside the app's own. Absent: only the app's own grants.
+   */
+  serveDataDir?: string
+  /**
+   * Whether machines that paired with `adea serve` here may run Dev work in this app (adea#315):
+   * serve hands their admitted requests over a loopback bridge. Default on with `serveDataDir`.
+   */
+  peerDevBridge?: boolean
   /** Owner-only runtime root (harness credential launch pipes live beneath it). */
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
@@ -611,6 +634,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               message: 'session creation requires a live, unarchived worktree',
             } satisfies DevError
           }
+          return { folderPath: worktree.canonicalRoot }
         },
         // Import resolves the authorized root fail-closed through the roots
         // authority: unknown, revoked, drifted, or replaced bookmarks refuse
@@ -762,6 +786,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // directories are approved roots; Core owns the connections. Core's ssh
   // command line is split on whitespace, so the known hosts file lives where
   // its path has none (the data directory on macOS does: "Application Support").
+  // Nicknames, kinds and directions for both kinds of machine, beside the approved roots.
+  const machineMeta = createMachineMeta({
+    storePath: join(input.dataDir, 'dev-runtime', 'ssh', 'machines.json'),
+  })
   const machineRoots =
     input.core && input.scope
       ? (() => {
@@ -802,6 +830,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       machines: machineRoots.machines,
       roots: machineRoots.roots,
+      meta: machineMeta,
       askpass: {
         // Settings, Machines reads this while it is open; a question then needs no notification.
         pending: () => {
@@ -823,7 +852,76 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       authority: input.authority,
       scope: input.scope,
       direct: directMachines,
+      meta: machineMeta,
     })
+  // Dev work on the machines this app controls directly (adea#315).
+  if (directMachines && input.scope)
+    registerPeerRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      direct: directMachines,
+      meta: machineMeta,
+    })
+  if (input.scope && (machineRoots || directMachines))
+    registerMachineMetaRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      meta: machineMeta,
+      ...(machineRoots
+        ? {
+            sshNames: async () =>
+              (await machineRoots.machines.list()).map((machine) => machine.name),
+          }
+        : {}),
+      ...(directMachines
+        ? { directIds: () => directMachines.list().map((machine) => machine.id) }
+        : {}),
+    })
+  // Who can control this machine, and the machines this app controls (adea#313).
+  if (input.scope)
+    registerControlLinksRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      grants: controlGrantSources({
+        dataDir: input.dataDir,
+        ...(input.serveDataDir ? { serveDataDir: input.serveDataDir } : {}),
+      }),
+      ...(directMachines ? { direct: directMachines } : {}),
+    })
+
+  // A project's folders on this computer and on SSH machines (adea#316).
+  const projectFolders =
+    input.scope && projectSession
+      ? registerProjectFoldersRuntime({
+          authority: input.authority,
+          scope: input.scope,
+          store: createProjectFolderStore({ path: projectFoldersPath(input.dataDir, input.scope) }),
+          projects: projectSession,
+          resolveRoot: (rootBookmarkId) => {
+            const bookmark = roots.validate({ scope: input.scope!, bookmarkId: rootBookmarkId })
+            return { canonicalRoot: bookmark.canonicalRoot }
+          },
+          ...(machineRoots ? { machineRoots: machineRoots.roots } : {}),
+          localRemotes: async (path) => {
+            const result = await runGit(['config', '--get-regexp', '^remote\\..*\\.url$'], {
+              cwd: path,
+              timeoutMs: 5_000,
+            })
+            return result.exitCode === 0 ? parseGitRemoteConfig(result.stdout) : []
+          },
+        })
+      : undefined
+  /** The project's folders as a harness started in it is told about them. */
+  const projectContext = (session: RuntimeSession): string | undefined => {
+    if (!projectFolders) return undefined
+    return projectFoldersContext(projectFolders.folders(session.projectId), (folder) => {
+      const host = parseFolderHostId(folder.hostId)
+      if (host?.kind === 'ssh') return machineMeta.describe({ ssh: host.id }).nickname ?? host.id
+      if (host?.kind === 'direct')
+        return machineMeta.describe({ direct: host.id }).nickname ?? host.id
+      return host && 'id' in host ? host.id : folder.hostId
+    })
+  }
 
   // #400 residue: the terminal runtime composes before the harness runtime so
   // the launch transaction can deliver initial prompts through its guarded
@@ -847,6 +945,46 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ...(input.shellDetection ? { shellDetection: input.shellDetection } : {}),
           ...(input.harnessInShell !== undefined ? { harnessInShell: input.harnessInShell } : {}),
         })
+      : undefined
+
+  // Dev work machines paired with this machine's `adea serve` ask of it (adea#315): serve opens
+  // and gates each request, then hands it here; it runs in this machine's own scope.
+  const peerBridge: PeerDevBridge | undefined =
+    input.serveDataDir && input.scope && input.peerDevBridge !== false
+      ? (() => {
+          const scope = input.scope!
+          const serveGrants = createControlGrantStore({
+            path: controlGrantsPath(input.serveDataDir!),
+          })
+          const host = createPeerDevRuntimeHost({
+            scope,
+            dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+            label: () => directPairLabel(),
+            ...(terminal
+              ? {
+                  openViewer: terminal.openPeerViewer,
+                  terminals: {
+                    peerMaySee: terminal.peerMaySee,
+                    isDevSession: terminal.isDevSession,
+                  },
+                }
+              : {}),
+            // Serve keeps the grants of machines paired with it; one revoked there loses its
+            // viewers here within a second (round-2 N8).
+            granted: (peerId) =>
+              serveGrants
+                .list()
+                .some((grant) => grant.peerId === peerId && grant.revokedAt === undefined),
+            audit: (line) => console.info(`[peer-dev] ${line}`),
+          })
+          try {
+            const bridge = startPeerDevBridge({ serveDataDir: input.serveDataDir!, host })
+            return { port: bridge.port, stop: () => (host.detach(), bridge.stop()) }
+          } catch (error) {
+            console.warn('[peer-dev] bridge did not start', error)
+            return undefined
+          }
+        })()
       : undefined
 
   // The shell event bus fans out to the host publisher AND the harness
@@ -899,6 +1037,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...((input.keepInventoryFresh ?? process.env.NODE_ENV !== 'test')
           ? { keepInventoryFresh: true }
           : {}),
+        projectContext,
         ...(input.memory
           ? {
               memoryPreamble: input.memory.preamble,
@@ -1459,6 +1598,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     dispose: () => {
       stopRevokingOnRebind()
       git?.statusWatchers.stopAll()
+      peerBridge?.stop()
       terminal?.dispose()
       machineRoots?.notifier?.dispose()
       machineRoots?.askpass.close()

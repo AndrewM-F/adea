@@ -31,11 +31,13 @@ import type { SshAskpass } from './askpass'
 import { CoreError } from './connection'
 import type { CoreHost } from './host'
 import {
+  discoverSshHosts,
   knownHostsLookup,
   listConfigAliases,
   parseKnownKeys,
   parseResolvedHost,
   personalKnownHostsFiles,
+  type DiscoveredSshHost,
   type ResolvedSshHost,
 } from './ssh-config'
 import { ADEA_CORE_SESSION } from './transport'
@@ -54,17 +56,18 @@ export type SshTarget = Readonly<{
   identityFile?: string
 }>
 
-/** A machine the person's `~/.ssh/config` or tailnet names, as ssh resolves it. */
+/** A machine the person's `~/.ssh/config`, known_hosts or tailnet names, as ssh resolves it. */
 type SshConfigHost = Readonly<{
-  /** What the person picks and ssh is given: the config alias, or the tailnet name. */
+  /** What the person picks and ssh is given: the config alias, the known_hosts name, or the tailnet name. */
   alias: string
   hostname: string
   port: number
   user?: string
   /** Whether Adea or the person's own known_hosts already trusts its host key. */
   known: boolean
-  /** Set for a tailnet machine: where it came from, and its short name to show. */
-  source?: 'tailscale'
+  /** Where it came from. */
+  source: 'ssh-config' | 'known-hosts' | 'tailscale'
+  /** A tailnet machine's short name to show. */
   label?: string
 }>
 
@@ -72,6 +75,11 @@ type SshConfigHost = Readonly<{
 export type SshTools = Readonly<{
   /** The config's `Host` aliases. */
   aliases(): readonly string[]
+  /**
+   * The config's aliases and then the known_hosts names they do not cover (ssh-config.ts). Without
+   * it only `aliases()` is suggested.
+   */
+  discover?(): readonly DiscoveredSshHost[]
   /** `ssh -G` output for a host with the person's overrides, or undefined when ssh cannot say. */
   resolve(
     target: Readonly<{ host: string; port?: number; user?: string }>
@@ -291,6 +299,7 @@ const TAILSCALE_STATUS_TIMEOUT_MS = 3_000
 function systemSshTools(home: string = homedir()): SshTools {
   return {
     aliases: () => listConfigAliases({ home }),
+    discover: () => discoverSshHosts({ home }),
     async resolve(target) {
       const result = await runTool([
         'ssh',
@@ -574,10 +583,15 @@ export function createMachines(input: {
   /** One suggested host as ssh resolves it, and whether its key is already trusted. */
   async function describeHost(
     alias: string,
-    tailnet?: TailnetPeer
+    source: SshConfigHost['source'],
+    options: { port?: number; tailnet?: TailnetPeer } = {}
   ): Promise<SshConfigHost | undefined> {
     if (!isPlainHost(alias)) return undefined
-    const host = await resolved({ host: alias })
+    const { tailnet } = options
+    const host = await resolved({
+      host: alias,
+      ...(options.port !== undefined ? { port: options.port } : {}),
+    })
     const lookup = knownHostsLookup(host)
     const known =
       isPlainHost(lookup.host) && (trustedFor(lookup) || (await personalOffers(lookup)).length > 0)
@@ -587,7 +601,8 @@ export function createMachines(input: {
       port: host.port,
       ...(host.user !== undefined ? { user: host.user } : {}),
       known,
-      ...(tailnet ? { source: 'tailscale' as const, label: tailnet.label } : {}),
+      source,
+      ...(tailnet ? { label: tailnet.label } : {}),
     }
   }
 
@@ -678,15 +693,50 @@ export function createMachines(input: {
     async configHosts() {
       const hosts: SshConfigHost[] = []
       // A handful at a time: each host is one `ssh -G` and one or two `ssh-keygen -F`.
-      const describeAll = async (items: readonly { alias: string; tailnet?: TailnetPeer }[]) => {
+      const describeAll = async (
+        items: readonly {
+          alias: string
+          source: SshConfigHost['source']
+          port?: number
+          tailnet?: TailnetPeer
+        }[]
+      ) => {
         for (let start = 0; start < items.length; start += 8) {
           const batch = await Promise.all(
-            items.slice(start, start + 8).map((item) => describeHost(item.alias, item.tailnet))
+            items.slice(start, start + 8).map((item) =>
+              describeHost(item.alias, item.source, {
+                ...(item.port !== undefined ? { port: item.port } : {}),
+                ...(item.tailnet ? { tailnet: item.tailnet } : {}),
+              })
+            )
           )
-          for (const host of batch) if (host) hosts.push(host)
+          for (const host of batch) {
+            if (!host) continue
+            // A known_hosts name ssh resolves to a config host's destination is that host already.
+            if (
+              host.source === 'known-hosts' &&
+              hosts.some((other) => other.hostname === host.hostname && other.port === host.port)
+            )
+              continue
+            hosts.push(host)
+          }
         }
       }
-      await describeAll(ssh.aliases().map((alias) => ({ alias })))
+      const discovered: readonly DiscoveredSshHost[] =
+        ssh.discover?.() ??
+        ssh.aliases().map((alias) => ({
+          alias,
+          hostname: alias,
+          port: null,
+          source: 'ssh-config' as const,
+        }))
+      await describeAll(
+        discovered.map((item) => ({
+          alias: item.alias,
+          source: item.source,
+          ...(item.port !== null ? { port: item.port } : {}),
+        }))
+      )
       // Tailnet machines the config already names (by alias or by what it resolves to) are listed
       // once, as the config has them.
       const peers = parseTailnetPeers((await ssh.tailnet?.()) ?? '')
@@ -694,7 +744,7 @@ export function createMachines(input: {
       await describeAll(
         peers
           .filter((peer) => !named.has(peer.host) && !named.has(peer.label))
-          .map((peer) => ({ alias: peer.host, tailnet: peer }))
+          .map((peer) => ({ alias: peer.host, source: 'tailscale' as const, tailnet: peer }))
       )
       return hosts
     },

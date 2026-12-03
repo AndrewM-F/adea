@@ -1,12 +1,16 @@
 // Starts this machine's synced folder for the paired workspace: the device's relay signing key
-// signs requests and entries, the keyring verified against the pinned primary device checks every
-// author, and the content keys are derived (primary device) or unwrapped (any other device).
+// signs requests and entries, the keyring verified from the pinned genesis device checks every
+// author, and the content keys are unwrapped from the wraps a manager device made for this one.
+// The keyring's first manager writes checkpoints and rewraps; any other device only reads them.
 import { hostname } from 'node:os'
 
-import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  keyringManagers,
+  relaySigningKeyPairFromSeed,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
 import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import { createDeviceSync } from '@adea-ai/api-client/device-sync'
+import { authorityKeyIds, createDeviceSync } from '@adea-ai/api-client/device-sync'
 import {
   authorsFromKeyring,
   createSyncedLibrary,
@@ -146,25 +150,33 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       authors: async () => authorsFromKeyring(await keyring()),
       selfKeyId: async () => signingKey.keyId,
     })
-    const primary = input.pairing.runtimeNodeRefId === input.pairing.relay.primaryDeviceId
+    // The device that writes checkpoints and rewraps: the first manager of the current keyring, so
+    // exactly one device does, and another takes over when it stops managing.
+    const coordinator = async () => {
+      const current = await keyring().catch(() => undefined)
+      return current !== undefined && keyringManagers(current)[0]?.signingKeyId === signingKey.keyId
+    }
     // The client of the engine's current round, which the checkpoint writer uses too.
     let roundClient: ReturnType<typeof syncClient> | undefined
-    const checkpointer = primary
-      ? createPiSyncCheckpointer({
-          statePath: piSyncCheckpointViewPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
-          controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
-          keyId: signingKey.keyId,
-          enabled: () => piSyncCheckpointsEnabled(input.environment),
-          readersCurrent: async () => {
-            const readerVersion = piSyncCheckpointReaderVersion(input.environment)
-            return (
-              readerVersion !== undefined &&
-              checkpointReadersCurrent(await keyring(), await runtimeNodes(input), readerVersion)
-            )
-          },
-          log,
-        })
-      : undefined
+    const checkpointer = createPiSyncCheckpointer({
+      statePath: piSyncCheckpointViewPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+      controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+      keyId: signingKey.keyId,
+      managerKeyIds: async () => authorityKeyIds(await keyring()),
+      enabled: () => piSyncCheckpointsEnabled(input.environment),
+      readersCurrent: async () => {
+        const readerVersion = piSyncCheckpointReaderVersion(input.environment)
+        return (
+          readerVersion !== undefined &&
+          checkpointReadersCurrent(await keyring(), await runtimeNodes(input), readerVersion)
+        )
+      },
+      log,
+    })
+    const rewrapper = createPiSyncRewrapper({
+      statePath: piSyncHeadsPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+      log,
+    })
     engine = createPiSyncEngine({
       ...input.engine,
       root: input.root,
@@ -205,26 +217,19 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
         artifactsRoot: input.artifactsRoot ?? defaultPiSyncArtifactsRoot(),
         log,
       }),
-      // The primary device makes every content key version, so it rewraps after each rotation.
-      ...(primary
-        ? {
-            rewrapper: createPiSyncRewrapper({
-              statePath: piSyncHeadsPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
-              log,
-            }),
-          }
-        : {}),
+      // Every device follows the heads; the coordinator rewraps them after each rotation.
+      rewrapper: {
+        observe: rewrapper.observe,
+        rewrap: async (sync) => ((await coordinator()) ? rewrapper.rewrap(sync) : false),
+      },
       // Off unless `ADEA_SYNC_CHECKPOINTS=on`, and then only while every device reads checkpoints.
-      ...(checkpointer
-        ? {
-            checkpointer: {
-              observe: checkpointer.observe,
-              write: async (sync) => {
-                if (roundClient && sync === roundClient) await checkpointer.write(roundClient)
-              },
-            },
-          }
-        : {}),
+      checkpointer: {
+        observe: checkpointer.observe,
+        write: async (sync) => {
+          if (roundClient && sync === roundClient && (await coordinator()))
+            await checkpointer.write(roundClient)
+        },
+      },
     })
     engine.start()
   })().catch((error: unknown) => log(codeOf(error)))

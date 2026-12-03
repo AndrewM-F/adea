@@ -1,5 +1,8 @@
 import type { ContentKey, ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
+  isKeyringAuthority,
+  isKeyringManager,
+  keyringAuthorities,
   sha256,
   type AuthorizedSenderKeyring,
   type RelaySigningKeyPair,
@@ -270,14 +273,22 @@ export type DeviceSyncOptions = Readonly<{
 }>
 
 /**
- * Only the keyring's primary rewraps (recovery design G4): another key's rewrap could seal a
- * different data key for someone else's object and make it unreadable. The protocol's fold drops
- * such a rewrap (`foldSyncItems(entries, { primarySigningKeyId })`); this client refuses it one
+ * Only a manager device of the keyring rewraps (recovery design G4): another key's rewrap could
+ * seal a different data key for someone else's object and make it unreadable. The protocol's fold
+ * drops such a rewrap (`foldSyncItems(entries, { managerKeyIds })`); this client refuses it one
  * step earlier, when it is opened, so the views that keep opened entries without folding them
- * (an index's compaction, the primary's rewrap view, the desktop library's kept state) never hold
- * one either.
+ * (an index's compaction, the coordinator's rewrap view, the desktop library's kept state) never
+ * hold one either. A rewrap or checkpoint a device wrote while it managed still counts after it
+ * stops managing, until it is revoked (`keyringAuthorities`).
  */
 const notPrimary = () => new DeviceSyncError('SYNC_AUTHOR_NOT_PRIMARY')
+
+/** The keys whose rewraps a fold under this keyring counts. */
+export function authorityKeyIds(keyring: AuthorizedSenderKeyring): readonly string[] {
+  return keyring.keyringVersion === 1
+    ? [keyring.primarySigningKeyId]
+    : keyringAuthorities(keyring).map((authority) => authority.signingKeyId)
+}
 
 const codeOf = (error: unknown) =>
   error instanceof DeviceSyncRequestError || error instanceof DeviceSyncError
@@ -471,8 +482,9 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     })
   }
 
-  // The primary of the keyring this client last opened entries with: folds take rewraps from it only.
-  let primarySigningKeyId: string | undefined
+  // The authorities of the keyring this client last opened entries with: folds take rewraps from
+  // them only.
+  let managerKeyIds: readonly string[] | undefined
 
   async function openOne(
     stored: unknown,
@@ -485,12 +497,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       contentKey,
     })
     hlc = observeSyncHlc(hlc, opened.hlc)
-    if (opened.kind === 'rewrap' && opened.authorKeyId !== keyring.primarySigningKeyId)
+    if (opened.kind === 'rewrap' && !isKeyringAuthority(keyring, opened.authorKeyId))
       throw notPrimary()
     // A checkpoint read in the tail is never folded as an item (design 2.5): it is checked like any
-    // checkpoint (only the primary writes one) and otherwise stepped past.
+    // checkpoint (only a manager writes one) and otherwise stepped past.
     if (opened.kind === 'checkpoint') {
-      if (opened.authorKeyId !== keyring.primarySigningKeyId) throw notPrimary()
+      if (!isKeyringAuthority(keyring, opened.authorKeyId)) throw notPrimary()
       return undefined
     }
     return opened
@@ -505,7 +517,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     const entries: OpenedSyncEntry[] = []
     const rejected: RejectedSyncEntry[] = []
     const read: StoredSyncEntry[] = []
-    primarySigningKeyId = keyring.primarySigningKeyId
+    managerKeyIds = authorityKeyIds(keyring)
     let cursor = from
     for (const entry of stored) {
       try {
@@ -655,7 +667,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     })
     if (entry.kind !== 'checkpoint') throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
     assertSyncCheckpoint({ keyring, entry, registered, floorSeq, cursor })
-    primarySigningKeyId = keyring.primarySigningKeyId
+    managerKeyIds = authorityKeyIds(keyring)
     return entry
   }
 
@@ -1350,12 +1362,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
     /**
      * Seals a checkpoint entry under the newest content key version, signed by this device, with a
-     * fresh clock reading. Only the keyring's primary writes one; any other key is refused before
+     * fresh clock reading. Only a manager of the keyring writes one; any other key is refused before
      * anything is sealed. Keep the result: `appendSealed` resends exactly these bytes on a retry.
      */
     async sealCheckpoint(fields: DeviceSyncCheckpointFields): Promise<SignedSyncEntry> {
       const [keyring, signer] = await Promise.all([options.keyring(), options.signingKey()])
-      if (signer.keyId !== keyring.primarySigningKeyId) throw notPrimary()
+      if (!isKeyringManager(keyring, signer.keyId)) throw notPrimary()
       return seal(
         {
           ...fields,
@@ -1404,10 +1416,10 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
     /**
      * Item states from opened entries: the winning version, conflicts and missing parents. A
-     * rewrap counts only from the primary of the keyring this client last opened entries with.
+     * rewrap counts only from the authorities of the keyring this client last opened entries with.
      */
     fold: (entries: Iterable<OpenedSyncEntry>): Map<string, SyncItemState> =>
-      foldSyncItems(entries, primarySigningKeyId === undefined ? {} : { primarySigningKeyId }),
+      foldSyncItems(entries, managerKeyIds === undefined ? {} : { managerKeyIds }),
 
     /** Downloads one object straight from the store and opens it with its sealed data key. */
     async getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array> {
@@ -1438,9 +1450,9 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       itemId: string,
       ref: Pick<DeviceSyncObjectRef, 'objectId' | 'dataKey'>
     ): Promise<Readonly<{ entryId: string; seq: number; hlc: SyncHlc; dataKey: ContentSeal }>> {
-      // Readers refuse any other key's rewrap, so only the primary writes one.
+      // Readers refuse any other key's rewrap, so only a manager writes one.
       const [keyring, signer] = await Promise.all([options.keyring(), options.signingKey()])
-      if (signer.keyId !== keyring.primarySigningKeyId) throw notPrimary()
+      if (!isKeyringManager(keyring, signer.keyId)) throw notPrimary()
       const sealedUnder = await contentKey(ref.dataKey.ckv)
       if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
       const key = await newestKey()

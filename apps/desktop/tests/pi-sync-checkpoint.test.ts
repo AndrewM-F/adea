@@ -1,4 +1,4 @@
-// Log compaction on the desktop (sync-compaction design 2.6, 2.7 and 3.5): the primary writes
+// Log compaction on the desktop (sync-compaction design 2.6, 2.7 and 3.5): the coordinating manager writes
 // checkpoints behind a flag and the rollout gate; a device whose cursor was pruned past adopts the
 // latest one, rebasing its folder (an unchanged item the snapshot no longer holds is removed, a
 // changed one is kept and sent again), its library and its rewrap view; every device acknowledges
@@ -124,6 +124,7 @@ async function world(
                 ADEA_SYNC_CHECKPOINTS: options.checkpoints === false ? undefined : 'on',
               }),
             readersCurrent: options.readersCurrent ?? (async () => true),
+            managerKeyIds: async () => [keys.a.keyId],
             now,
             log: (code) => logs.push(code),
           })
@@ -276,7 +277,7 @@ describe('the checkpoint rollout gate', () => {
   })
 })
 
-describe('the primary checkpoint writer', () => {
+describe('the coordinating manager checkpoint writer', () => {
   test('off by default: no checkpoint read, no entry, no view on disk', async () => {
     const w = await world({ checkpoints: false })
     w.a.write('a.txt', 'one')

@@ -122,7 +122,7 @@ const machine = (state: 'online' | 'offline') =>
     runtimeNodeId: 'n',
     deviceId: 'd',
     name: 'Desk',
-    primary: true,
+    manager: true,
     state,
     lastSeenAt: null,
   }) as const
@@ -277,7 +277,7 @@ describe('Virtual view and Agent view list the same conversations (#24, #27)', (
 describe('sceneRuntime', () => {
   test('reads the machine Agent view resolved to run Octy', () => {
     expect(sceneRuntime(undefined)).toBe('unknown')
-    expect(sceneRuntime({ machine: machine('online'), reason: 'primary' })).toBe('online')
+    expect(sceneRuntime({ machine: machine('online'), reason: 'last_used' })).toBe('online')
     expect(sceneRuntime({ machine: machine('offline'), reason: 'chosen' })).toBe('offline')
     expect(sceneRuntime({ machine: null, reason: 'no_machine' })).toBe('offline')
   })

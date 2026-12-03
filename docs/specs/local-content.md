@@ -251,9 +251,9 @@ for a fresh empty queue. The precise bounded queue, replay, Stop and delivery se
 in [Dev Runtime](./dev-runtime.md#authorized-queued-follow-ups-1393). This is
 transitional device-key storage, not the OS-keyring/SQLite local-content target.
 
-## Primary device relay state
+## Manager device relay state
 
-The primary shell checks for relay approvals after five seconds. Empty or failed
+Every manager device's shell checks for relay approvals after five seconds. Empty or failed
 rounds back off for at most thirty seconds before the next five-second timer tick
 (up to thirty-five seconds after completion, plus network time); handled requests
 restore five-second polling. An empty queue does not fetch workspace members. Pending approvals still
@@ -276,14 +276,17 @@ the latest verified keyring and the matching registered device.
 An unanswered machine request stays visible in the matching workspace through
 a count in Settings › Machines and a review button beside the composer’s machine
 selector.
-The main machine signs an explicit denial for the exact request, workspace,
-principal and device key. The relay keeps the decision briefly for the
+Any manager device signs an explicit denial for the exact request, workspace,
+principal and device key; Adea keeps it only when a current manager of the
+stored keyring signed it. The relay keeps the decision briefly for the
 requester. Automatic enrollment reuses that request while it is retained. A
 desktop that verified a denial waits for Retry before asking again. Request
 expiry, a failed verification and an unavailable relay carry no denial.
 
-The primary device keeps the workspace's signed sender keyring in
-`<workspace>.keyring.json`, a last-good copy in `<workspace>.keyring.json.bak`, and
+Every manager device keeps the workspace's signed sender keyring in
+`<workspace>.keyring.json`, a last-good copy in `<workspace>.keyring.json.bak`, the
+head of the newest keyring it accepted in `<workspace>.keyring.json.head.json`
+(see the CLI spec, "Manager devices"), and
 its content-key versions (no key, only version numbers, rotation time, the revoked
 key ids already excluded, and which versions each recipient received) in
 `<workspace>.keyring.json.content-keys.json`. Every one of these files, and the
@@ -293,17 +296,29 @@ a crash leaves either the old file or the new one.
 
 The last-good keyring copy is written before the keyring itself, so it is never
 older than the file. A keyring file that is damaged or missing falls back to a
-copy that still verifies against the primary key, and the file is restored from
-it; with both unusable the primary refuses every keyring round rather than sign a
-new first revision.
+copy that still verifies against the pinned genesis key, and the file is restored
+from it; with both unusable the genesis machine refuses every keyring round rather
+than sign a new first revision. A genesis machine that kept a head signs a first
+revision never again: with its keyring files lost it reads the newest one back
+from Adea, which must extend the head.
 
-Content-key versions are derived from the device seed, so restarting the counter
-would reproduce a version a revoked key already holds. The state file is fully
-validated on read. When it is missing or damaged and the keyring already lists a
-revoked key, the primary refuses to publish content-key wraps (and therefore to
-complete an approval or revocation round) instead of restarting at version 1.
-With no revoked key every holder of an earlier version is still approved, so it
-starts over. A refused primary stays refused until its state is restored.
+A new content-key version is a random key. A manager recovers each version from
+the wraps addressed to its own keyring key, so the versions a manager knows come
+from Adea's wraps, checked against the managers' signatures, not from its state
+file; a missing or damaged state file is rebuilt from them and never restarts the
+versions. A manager starting a version names it (`?creates=<n>`); Adea keeps the
+first manager's and answers the next with 409 `RELAY_CONTENT_KEY_VERSION_TAKEN`,
+and that manager reads the winner back and wraps it instead; under a version 2
+keyring Adea keeps a new version only when it is so named. Each version made under
+a version 2 keyring records the keyring revision it was made at
+(`createdInRevision`, carried by every wrap of it). A revocation starts a new
+version unless the newest one was made at the revocation's revision or later
+(`revokedInRevision`; another manager already rotated). Times are compared only for
+a version made before version 2 keyrings, against revocations from then, which the
+genesis machine alone signed; a backdated revocation time never stops a rotation.
+A version is also rotated after 30 days.
+The genesis machine re-derives the versions it made from its seed before managers,
+up to `derivedThrough`.
 
 Cloud API requests from pairing, the keyring, content keys and device sync go
 through `shell/src/cloud-fetch.ts`: each credentialed request has a 15-second
@@ -449,7 +464,11 @@ requires a new local grant. Restored lead turns are read-only. See the
 
 ## Encrypted synced-folder change detection
 
-The primary device may register encrypted sync checkpoints only when
+The coordinating manager device (the first manager the keyring lists) may
+register encrypted sync checkpoints and rewrap heads; the others leave it to it.
+A device folds the log under the authority of every current manager and every
+former manager whose entry is still live, so a checkpoint or wrap a since-demoted
+manager wrote keeps opening. It may register them only when
 `ADEA_SYNC_CHECKPOINTS=on` and `ADEA_SYNC_CHECKPOINT_READER_VERSION` names the
 first released version known to adopt them. Versions through 0.139.0 predate
 the reader. Every unrevoked device must report a valid version at or above the

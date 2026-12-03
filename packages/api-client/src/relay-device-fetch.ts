@@ -46,6 +46,8 @@ export type RelayDeviceOptions = Readonly<{
   deviceId: string
   /** Waits before a rate-limited call is sent again; a timer by default. */
   sleep?: (ms: number) => Promise<void>
+  /** How long each sealed command stays valid; the session's default when left out. */
+  lifetimeMs?: number
 }>
 
 /** The machine's answer, and what lets Adea attest it: its signed result and the opened plaintext. */
@@ -234,7 +236,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     return openAnswer(sealed.open, answered, answer.status)
   }
   return async (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
-    send(await sealRequest(options, request))
+    send(await sealRequest(options, request, options.lifetimeMs))
 }
 
 /** The longest a queued command waits for its machine; the relay refuses anything longer. */

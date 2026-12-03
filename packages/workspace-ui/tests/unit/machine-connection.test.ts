@@ -45,7 +45,7 @@ function connection(
   return {
     historyOpens,
     machines: [chosen],
-    choice: { machine: chosen, reason: 'primary' },
+    choice: { machine: chosen, reason: 'last_used' },
     synced,
   } as unknown as MachineConnection
 }
@@ -330,7 +330,7 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
   await settle()
   expect(Object.keys(registered).toSorted()).toEqual(['content', 'events', 'models', 'turns'])
   expect(machineSelection('ws-local')?.choice?.machine?.name).toBe('This computer')
-  expect(machineSelection('ws-local')?.choice?.reason).toBe('primary')
+  expect(machineSelection('ws-local')?.choice?.reason).toBe('this_machine')
   expect(invalidated).toEqual([
     ['workspaces', 'ws-local', 'channels'],
     ['workspaces', 'ws-local', 'model-connections'],

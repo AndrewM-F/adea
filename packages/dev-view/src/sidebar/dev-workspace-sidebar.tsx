@@ -40,7 +40,12 @@ import {
   type ViewAdapter,
 } from '@adea-ai/workspace-nav/adapters'
 import { DEFAULT_PROJECT_ICON_KEY } from '@adea-ai/workspace-nav/project-identity-fields'
-import { stabilizeNavTree, type NavLeaf, type NavProject } from '@adea-ai/workspace-nav/model'
+import {
+  stabilizeNavTree,
+  type NavHost,
+  type NavLeaf,
+  type NavProject,
+} from '@adea-ai/workspace-nav/model'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { RowActionPlaceholder, type RowActions } from '@adea-ai/workspace-nav/row-actions'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
@@ -69,12 +74,16 @@ import type { DevCleanupPlan } from './dev-nav-actions'
 import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
 import { withPendingProjects, type DevPendingStarts } from './pending-starts'
 import { startDevTiming } from './start-timing'
+import { localOsName, navHostOf, resolveHostDisplay } from '../machines/host-display'
+import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
+import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
 import {
   buildDevNavSource,
   fixtureRuns,
   isSessionLeafId,
   leafIdForSession,
   machineProjectId,
+  peerSessionLeafId,
   sessionFallsBackToCheckout,
   sessionForLeaf,
   visibleDiffWorktreeIds,
@@ -82,6 +91,9 @@ import {
   type DevNavCloudProject,
   type DevNavLocation,
   type DevNavLocationTarget,
+  type DevNavPeer,
+  type DevNavPeerTarget,
+  type DevNavProjectFolder,
   type DevNavRun,
   type DevNavWorkspaceInput,
   type DevNavWorktreeRecord,
@@ -89,6 +101,8 @@ import {
 import {
   listDevHarnessRuns,
   listDevLocations,
+  listDevPeers,
+  listDevProjectFolders,
   listDevWorktrees,
   readDevDiffSummaries,
 } from './dev-nav-runtime'
@@ -121,6 +135,9 @@ const ProjectPicker = lazy(() =>
 )
 const DevProjectSettingsDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog }))
+)
+const AddFolderDialog = lazy(() =>
+  import('./add-folder-dialog').then((module) => ({ default: module.AddFolderDialog }))
 )
 const GitButlerConsentCard = lazy(() =>
   import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
@@ -268,6 +285,9 @@ export type DevWorkspaceSidebarProps = Readonly<{
   /** The approved folder on a machine the person opened instead of a session; undefined clears it. */
   selectedLocationId?: string | undefined
   onSelectLocation?: (target: DevNavLocationTarget | undefined) => void
+  /** The session on a directly controlled machine the person opened (adea#315). */
+  selectedPeerLeafId?: string | undefined
+  onSelectPeer?: (target: DevNavPeerTarget | undefined) => void
   /** The register changed (import, unbind, new session): reload the projection. */
   onBindingsChanged: () => void | Promise<void>
   /** The selected leaf's project and checked-out branch, for the top bar. */
@@ -356,6 +376,7 @@ type DialogState =
       path?: string
     }>
   | Readonly<{ kind: 'new-project' }>
+  | Readonly<{ kind: 'add-folder'; projectId: string; name: string }>
 
 /** What a session action needs from a session row: its id, generation and current title. */
 type DevNavSessionRef = Readonly<{
@@ -424,6 +445,24 @@ function sameDiffCounts(
   return true
 }
 
+/** This computer's host mark: local rows carry it once another machine is listed. */
+const LOCAL_OS = localOsName(typeof navigator === 'undefined' ? undefined : navigator.platform)
+const LOCAL_HOST = navHostOf(
+  resolveHostDisplay({ hostId: LOCAL_FOLDER_HOST_ID, ...(LOCAL_OS ? { os: LOCAL_OS } : {}) })
+)
+
+/** A machine row's icon: the machine's kind in the row's muted tone, its off variant when unreachable. */
+function MachineRowIcon(props: { host: NavHost | undefined }) {
+  return (
+    <span
+      class={props.host?.off ? 'flex text-destructive' : 'flex text-sidebar-muted-foreground'}
+      data-slot="machine-row-icon"
+    >
+      <HostKindIcon kind={props.host?.kind} off={props.host?.off} />
+    </span>
+  )
+}
+
 export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // The Files section arrives as an unmemoized JSX getter; resolve it once so the
   // inline panel and the mobile sheet move one instance (the tree keeps its
@@ -441,6 +480,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
     equals: samePlainRows,
   })
+  const [projectFolders, setProjectFolders] = createSignal<readonly DevNavProjectFolder[]>([], {
+    equals: samePlainRows,
+  })
+  const [peers, setPeers] = createSignal<readonly DevNavPeer[]>([], { equals: samePlainRows })
   // A re-read with the same counts keeps the map, so the nav source is not rebuilt for it.
 
   const [diffs, setDiffs] = createSignal<ReadonlyMap<string, { added: number; removed: number }>>(
@@ -500,6 +543,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       diffs: diffs(),
       taskStates: props.host?.taskStates,
       locations: props.fixture ? [] : locations(),
+      projectFolders: props.fixture ? [] : projectFolders(),
+      peers: props.fixture ? [] : peers(),
+      localHost: LOCAL_HOST,
       ...(control
         ? {
             sourceControl: {
@@ -579,8 +625,23 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       if (selected) onSelectLocation?.(location)
     }
   )
+  // The entry holds the opened session on a machine; drop it when the machine stops listing it.
+  const selectedPeer = createMemo(() =>
+    props.selectedPeerLeafId ? source().peerTargets.get(props.selectedPeerLeafId) : undefined
+  )
+  createEffect(
+    () => ({
+      selected: Boolean(props.selectedPeerLeafId),
+      onSelectPeer: props.onSelectPeer,
+      peer: selectedPeer(),
+    }),
+    ({ selected, onSelectPeer, peer }) => {
+      if (selected) onSelectPeer?.(peer)
+    }
+  )
   const selectedLeafId = createMemo(
     () =>
+      selectedPeer()?.leafId ??
       selectedLocation()?.leafId ??
       pendingLeafId() ??
       leafIdForSession(source(), props.selectedSessionId) ??
@@ -598,8 +659,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const location = selectedLocation()
     if (location) {
       return {
-        projectId: machineProjectId(location.machine),
-        projectName: location.machine,
+        projectId: location.project?.id ?? machineProjectId(location.machine),
+        projectName: location.project?.name ?? location.machineTitle,
         branch: location.root.label,
       }
     }
@@ -654,15 +715,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!production() || !scope) return
     void readGitButler()
     const current = refreshRead.begin()
-    const [nextWorktrees, nextRuns, nextLocations] = await Promise.all([
+    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextPeers] = await Promise.all([
       listDevWorktrees(props.runtime, scope),
       listDevHarnessRuns(props.runtime, scope),
       listDevLocations(props.runtime, scope),
+      listDevProjectFolders(props.runtime, scope),
+      listDevPeers(props.runtime, scope),
     ])
     if (!current()) return
+    if (nextPeers) setPeers(nextPeers)
     if (nextWorktrees) setWorktrees(nextWorktrees)
     if (nextRuns) setRuns(nextRuns)
     if (nextLocations) setLocations(nextLocations)
+    if (nextFolders) setProjectFolders(nextFolders)
     setDiffTick((tick) => tick + 1)
   }
 
@@ -690,6 +755,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       setWorktrees([])
       setRuns([])
       setLocations([])
+      setProjectFolders([])
+      setPeers([])
       setDiffs(new Map())
       setGitButler(undefined)
       return
@@ -784,6 +851,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     ]
   }
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
+    // A project's folder on another machine: its path, and taking it out of the project.
+    if (source().locationTargets.get(leaf.id)?.project)
+      return [
+        { id: 'copy-path', label: 'Copy path' },
+        { id: 'remove-folder', label: 'Remove from project', separatorBefore: true },
+      ]
     // A session row (Worktrees OFF) runs in the project's checkout: it is renamed, pinned and
     // archived as a session, and the checkout's folder actions sit on its project row.
     if (isSessionLeafId(leaf.id))
@@ -829,6 +902,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * its own on the row; it and the checkout folder's actions now share this one list.
    */
   const projectRowMenu = (project: NavProject): readonly NavMenuItem[] => {
+    // A project on a directly controlled machine is that machine's to change.
+    if (source().peerProjects.has(project.id)) return []
     const entry = source().projects.get(project.id)
     const hasFolder = project.source !== 'remote_only' && Boolean(primaryCheckout(project.id))
     const sessionCount = liveSessionsOf(project.id).length
@@ -836,6 +911,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return [
       pinItem(project.pinned),
       { id: 'settings', label: 'Project settings' },
+      ...(production() && !project.machine
+        ? [{ id: 'add-folder' as const, label: 'Add folder' }]
+        : []),
       ...(hasFolder
         ? checkoutFolderMenu().map((item) =>
             item.id === 'open-in-finder' ? { ...item, label: 'Reveal in Finder' } : item
@@ -864,7 +942,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     ]
   }
   const leafNoun = (leaf: NavLeaf) =>
-    isSessionLeafId(leaf.id) ? 'Session' : baseAdapter.leafNoun(leaf)
+    isSessionLeafId(leaf.id)
+      ? 'Session'
+      : source().locationTargets.get(leaf.id)?.project
+        ? 'Folder'
+        : baseAdapter.leafNoun(leaf)
   const adapter: ViewAdapter = {
     ...baseAdapter,
     projectMenu,
@@ -964,6 +1046,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
+    const folder = source().locationTargets.get(leaf.id)
+    if (folder?.project) {
+      projectFolderAction(id, folder)
+      return
+    }
     const target = source().targets.get(leaf.id)
     const label = leafLabel(leaf, project)
     if (id === 'copy-link') {
@@ -998,6 +1085,68 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     worktreeAction(id, target?.worktree, label)
   }
 
+  /** The machines Add folder offers, each with its approved folders that no project has. */
+  const addFolderMachines = () => {
+    const attached = new Set(projectFolders().flatMap((folder) => folder.rootId ?? []))
+    const hosts = source().machineHosts
+    return locations().map((location) => ({
+      machine: location.machine,
+      title: hosts.get(machineProjectId(location.machine))?.title ?? location.machine,
+      connected: location.connection === 'connected',
+      roots: location.roots
+        .filter((root) => !attached.has(root.id))
+        .map((root) => ({ id: root.id, label: root.label, path: root.path })),
+    }))
+  }
+
+  /** Add folder: a failure message, or undefined once the folder is in the project. */
+  const addFolderTo = async (
+    project: Readonly<{ projectId: string; name: string }>,
+    folder: Readonly<
+      | { kind: 'local'; absolutePath: string }
+      | { kind: 'root'; rootId: string }
+      | { kind: 'machine-path'; machine: string; path: string }
+    >
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime isn’t ready yet.'
+    const actions = await loadActions()
+    const result = await actions.addProjectFolder(props.runtime, scope, {
+      projectId: project.projectId,
+      ...folder,
+    })
+    if (!result.ok) return result.message
+    // A folder on this computer is one more repository of the project's binding.
+    if (folder.kind === 'local') await props.onBindingsChanged()
+    await refresh()
+    props.announce(`Folder added to ${project.name}.`)
+    return undefined
+  }
+
+  /** A project's folder on another machine: copy its path, or take it out of the project. */
+  const projectFolderAction = (id: NavMenuItemId, folder: DevNavLocationTarget) => {
+    const owner = folder.project
+    if (!owner) return
+    if (id === 'copy-path') {
+      copyText(folder.root.path, 'Path')
+      return
+    }
+    if (id !== 'remove-folder') return
+    void runAction(async (actions, scope) => {
+      const result = await actions.removeProjectFolder(props.runtime, scope, {
+        projectId: owner.id,
+        folderId: owner.folderId,
+      })
+      if (!result.ok) {
+        fail(`${folder.root.label} could not be removed: ${result.message}`)
+        return
+      }
+      if (props.selectedLocationId === folder.leafId) props.onSelectLocation?.(undefined)
+      await refresh()
+      props.announce(`${folder.root.label} removed from ${owner.name}.`)
+    })
+  }
+
   /** Worktrees OFF: the project row's ⋯ menu acts on the project's checkout. */
   const projectCheckoutAction = (id: NavMenuItemId, project: NavProject) =>
     worktreeAction(id, primaryCheckout(project.id), project.name)
@@ -1008,6 +1157,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       updateMarks((current) => setDevNavMark(current, 'pinnedProjects', project.id, id === 'pin'))
       props.announce(`${project.name} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
     } else if (id === 'settings') openProjectSettings(project)
+    else if (id === 'add-folder')
+      setDialog({ kind: 'add-folder', projectId: project.id, name: project.name })
     else if (id === 'mark-all-read')
       updateMarks((current) =>
         clearDevNavUnread(
@@ -1162,9 +1313,46 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     void readGitButler()
   }
 
+  /** New session in a project on a directly controlled machine: it starts there (adea#315). */
+  const createPeerLeaf = (project: NavProject): boolean => {
+    const peer = source().peerProjects.get(project.id)
+    if (!peer) return false
+    if (peer.access !== 'full') {
+      fail(`${peer.machineTitle} lets this computer look, not start sessions.`)
+      return true
+    }
+    props.announce(`Starting a session on ${peer.machineTitle}…`)
+    whileStarting(project.id, async () => {
+      const { startPeerSession } = await import('../peers/peer-session-controller')
+      const started = await startPeerSession(props.runtime, peer.scope, peer.project.id)
+      if (!started.ok) {
+        fail(`A session could not start on ${peer.machineTitle}: ${started.message}`)
+        return
+      }
+      await refresh()
+      const target = source().peerTargets.get(peerSessionLeafId(peer.machineId, started.sessionId))
+      if (target) {
+        props.onSelectLocation?.(undefined)
+        props.onSelectPeer?.(target)
+      }
+    })
+    return true
+  }
+
   const createLeaf = (project: NavProject, afterReload = false) => {
+    if (createPeerLeaf(project)) return
     const next = newWorktreeFor(project)
     if (!next) {
+      // A project whose only folders are on other machines starts there: its first such folder
+      // opens, and its terminals and harnesses run on that machine through the folder's root.
+      const remoteFolder = [...source().locationTargets.values()].find(
+        (target) => target.project?.id === project.id
+      )
+      if (remoteFolder) {
+        setPendingLeafId(undefined)
+        props.onSelectLocation?.(remoteFolder)
+        return
+      }
       // Before the register is read (or just after a project was added, before the read that
       // lists its folder comes back) the project looks like one without code: read it, then decide.
       if (production() && !afterReload) {
@@ -1279,7 +1467,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const activeProjects = () =>
     source()
       .tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())
-      ?.projects?.filter((project) => !project.machine) ?? []
+      ?.projects?.filter((project) => !project.machine && !source().peerProjects.has(project.id)) ??
+    []
 
   /** The selected project when it has a repository, else the first one that does. */
   const defaultWorktreeProject = (): NavProject | undefined => {
@@ -1441,6 +1630,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const selectLeaf = (leaf: NavLeaf, project: NavProject, closeSheet: () => void) => {
     setBrowsedProjectId(undefined)
+    // A session on a directly controlled machine opens its terminals there.
+    const peer = source().peerTargets.get(leaf.id)
+    if (peer) {
+      setPendingLeafId(undefined)
+      props.onSelectLocation?.(undefined)
+      props.onSelectPeer?.(peer)
+      closeSheet()
+      return
+    }
+    props.onSelectPeer?.(undefined)
     // A folder on a machine opens its own terminals; it has no session and no worktree record.
     const location = source().locationTargets.get(leaf.id)
     if (location) {
@@ -1803,6 +2002,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /** Selecting a project opens its last (or first) session; with none it selects the project. */
   const selectProject = (project: NavProject, closeSheet: () => void) => {
+    // A project on a directly controlled machine opens its first session there, if it has one.
+    if (source().peerProjects.has(project.id)) {
+      const first = project.leaves[0]
+      if (first) selectLeaf(first, project, closeSheet)
+      return
+    }
     const leaves = sessionLeavesOf(project)
     const leaf =
       leaves.find((candidate) => candidate.id === lastLeafByProject.get(project.id)) ?? leaves[0]
@@ -1991,14 +2196,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     }
                     projectActions={
                       production() && !worktreesOff()
-                        ? (project, actions) => projectNewWorktree(project, actions)
+                        ? (project, actions) =>
+                            source().peerProjects.has(project.id)
+                              ? undefined
+                              : projectNewWorktree(project, actions)
                         : undefined
                     }
                     fileRows
                     projectLeading={(project, expanded) =>
-                      // A project is a folder, drawn as Files draws one; a chosen icon stays.
-                      !project.machine &&
-                      (!project.iconKey || project.iconKey === DEFAULT_PROJECT_ICON_KEY) ? (
+                      // A machine row is drawn as the kind of machine it is, as its folders' marks are.
+                      project.machine || source().peerProjects.has(project.id) ? (
+                        <MachineRowIcon host={source().machineHosts.get(project.id)} />
+                      ) : // A project is a folder, drawn as Files draws one; a chosen icon stays.
+                      !project.iconKey || project.iconKey === DEFAULT_PROJECT_ICON_KEY ? (
                         <FileTypeIcon
                           path=""
                           folder
@@ -2057,6 +2267,32 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             // Captures the dialog signal from the component scope.
             // oxlint-disable-next-line unicorn/consistent-function-scoping
             const close = () => setDialog(undefined)
+            if (state.kind === 'add-folder') {
+              const pick = props.pickFolder
+              return (
+                <AddFolderDialog
+                  projectName={state.name}
+                  machines={addFolderMachines()}
+                  {...(pick
+                    ? {
+                        addLocal: async () => {
+                          const picked = await pick().catch(() => null)
+                          if (!picked) return 'cancelled' as const
+                          return addFolderTo(state, { kind: 'local', absolutePath: picked })
+                        },
+                      }
+                    : {
+                        addLocalPath: (absolutePath: string) =>
+                          addFolderTo(state, { kind: 'local', absolutePath }),
+                      })}
+                  addRoot={(rootId) => addFolderTo(state, { kind: 'root', rootId })}
+                  addRemotePath={(machine, path) =>
+                    addFolderTo(state, { kind: 'machine-path', machine, path })
+                  }
+                  onClose={close}
+                />
+              )
+            }
             if (state.kind === 'new-worktree')
               return (
                 <DevNameDialog

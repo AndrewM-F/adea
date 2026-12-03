@@ -7,6 +7,9 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
+  devOperationMetadataFor_dev_machine_rootAdd,
+  devOperationMetadataFor_dev_project_folderAdd,
+  devOperationMetadataFor_dev_project_folderRemove,
   devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_list,
   devOperationMetadataFor_dev_project_unbind,
@@ -496,4 +499,65 @@ export async function releaseOrphanRoot(
     typeof holder.version === 'number' ? holder.version : 1
   )
   return released.ok ? { ok: true, value: undefined } : released
+}
+
+/**
+ * Adds a folder to a project (adea#316): a folder on this computer by the path the person chose
+ * (authorized first, as an import is), or a folder on a machine by its approved root, approving a
+ * typed path on that machine first.
+ */
+export async function addProjectFolder(
+  runtime: Execute,
+  scope: Scope,
+  input: Readonly<
+    | { projectId: string; kind: 'local'; absolutePath: string }
+    | { projectId: string; kind: 'root'; rootId: string }
+    | { projectId: string; kind: 'machine-path'; machine: string; path: string }
+  >
+): Promise<DevNavActionResult<unknown>> {
+  if (input.kind === 'local') {
+    const authorized = await authorizeRoot(runtime, scope, input.absolutePath)
+    if (!authorized.ok) return authorized
+    const id = (authorized.value as { id?: unknown } | undefined)?.id
+    if (typeof id !== 'string') return { ok: false, message: 'The folder was not authorized.' }
+    return run(runtime, devOperationMetadataFor_dev_project_folderAdd, {
+      scope,
+      body: { projectId: input.projectId, rootBookmarkId: id },
+      idempotencyKey: crypto.randomUUID(),
+    })
+  }
+  let rootId = input.kind === 'root' ? input.rootId : undefined
+  if (input.kind === 'machine-path') {
+    const added = await run<{ id?: unknown }>(
+      runtime,
+      devOperationMetadataFor_dev_machine_rootAdd,
+      {
+        scope,
+        body: { machine: input.machine, path: input.path },
+        idempotencyKey: crypto.randomUUID(),
+      }
+    )
+    if (!added.ok) return added
+    if (typeof added.value?.id !== 'string')
+      return { ok: false, message: 'The machine did not approve that folder.' }
+    rootId = added.value.id
+  }
+  return run(runtime, devOperationMetadataFor_dev_project_folderAdd, {
+    scope,
+    body: { projectId: input.projectId, machineRootId: rootId },
+    idempotencyKey: crypto.randomUUID(),
+  })
+}
+
+/** Takes a folder on another machine out of its project; the machine keeps it approved. */
+export function removeProjectFolder(
+  runtime: Execute,
+  scope: Scope,
+  input: Readonly<{ projectId: string; folderId: string }>
+): Promise<DevNavActionResult<unknown>> {
+  return run(runtime, devOperationMetadataFor_dev_project_folderRemove, {
+    scope,
+    body: { ...input },
+    idempotencyKey: crypto.randomUUID(),
+  })
 }

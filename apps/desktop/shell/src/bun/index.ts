@@ -57,6 +57,7 @@ import {
   devOperationDefinitions,
   type DevCommand,
 } from '../../../../../packages/types/src/dev-runtime'
+import { piRelayApproversLine } from '../../../../../packages/types/src/pi-device-relay'
 import { createPresentedRuntimeSession } from '../notifications/presented-runtime-session'
 import {
   createCloudIdentityVerifier,
@@ -144,6 +145,8 @@ import {
   requestDeveloperStart,
 } from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
+import { requestLocalServeInvite } from '../cli/direct'
+import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
@@ -726,7 +729,11 @@ const piHostControl = {
 const PI_HOST_BOOT_FALLBACK_MS = 15_000
 // Machines paired directly (`adea serve --listen`): one store, shared by Settings › Machines and
 // the local agent, which runs turns on the one the person chose.
-const directMachines = createDeviceDirectMachines(DATA_DIR, credentialStore)
+// A two-way link offers the other machine a code from this machine's own `adea serve --listen`,
+// when one runs here (adea#313).
+const directMachines = createDeviceDirectMachines(DATA_DIR, credentialStore, {
+  reverseInvite: () => requestLocalServeInvite(cliDataDir()),
+})
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
@@ -785,6 +792,19 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
     answer: relayApprovals.answer,
     pendingEnrollment: (workspaceId) => piDevice.pendingEnrollment(workspaceId),
     retryEnrollment: (workspaceId) => piDevice.retryEnrollment(workspaceId),
+    setDeviceManager: async (workspaceId, deviceId, manage) => {
+      const result = await piDevice.setDeviceManager(workspaceId, deviceId, manage)
+      return typeof result === 'string' ? result : 'done'
+    },
+    revokeDevice: async (workspaceId, deviceId) => {
+      const result = await piDevice.revokeDevice(workspaceId, deviceId)
+      return typeof result === 'string' ? result : 'done'
+    },
+    managerChoice: (workspaceId) => piDevice.managerChoice(workspaceId),
+    chooseManagers: async (workspaceId, deviceIds) => {
+      const result = await piDevice.chooseManagers(workspaceId, deviceIds)
+      return typeof result === 'string' ? result : 'done'
+    },
   },
   selfRelaySessions,
   piSpend: { alert: () => piDevice.spendAlert() },
@@ -1055,6 +1075,7 @@ function composeHost(scope = identity.currentScope()): {
         dataDir: DATA_DIR,
         credentialStore,
         directMachines,
+        serveDataDir: cliDataDir(),
         scope,
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),
@@ -1383,12 +1404,14 @@ const piDevice = createPiDeviceManager({
   onEnrollment: (enrollment) => {
     if (enrollment.state === 'waiting')
       shellLog(
-        "desktop shell: waiting for this workspace's main machine to approve this one; match the code shown there"
+        `desktop shell: waiting for approval of this machine; match the code there. ${piRelayApproversLine(enrollment.approvers)}`
       )
   },
-  // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
-  // the keyring this machine signs, so the person compares both fingerprints in the app.
-  // This app window's own session (self-relay-sessions.ts) is approved without asking.
+  // A member's browser or phone session asks for this workspace's keys. On a machine that manages
+  // the workspace, approving adds its key to the keyring this machine signs, so the person compares
+  // both fingerprints in the app; every manager shows the request and the first answer counts.
+  // This app window's own session (self-relay-sessions.ts) is approved without asking. A device or
+  // session the keyring lists that first sends this machine a command asks here too (`control`).
   confirmRelaySession: (prompt) =>
     selfRelaySessions.accepts(prompt) ? Promise.resolve(true) : relayApprovals.confirm(prompt),
   // The person answers those prompts in the app window, so idle rounds wait longer while it is in

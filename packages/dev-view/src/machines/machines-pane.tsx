@@ -1,27 +1,26 @@
 /*
  * Machines section of the Agents pane: the SSH machines this device can reach,
- * the folders a person approved on each, and the add flow. Adding is one host
- * field that suggests the person's `~/.ssh/config` hosts and tailnet machines; a host their
- * known_hosts already trusts connects at once, any other shows its key's
- * fingerprint before it is trusted. Pure rendering: all authority lives behind
- * the controller's typed operations.
+ * the folders a person approved on each, and the add flow. Add machine opens a
+ * sheet (add-machine-sheet.tsx) that offers the person's SSH hosts, tailnet
+ * machines and a pairing line; a host their known_hosts already trusts
+ * connects at once, any other shows its key's fingerprint before it is trusted.
+ * Each machine shows its nickname and kind, which the person can change. Pure
+ * rendering: all authority lives behind the controller's typed operations.
  */
 import type {
   AskpassPrompt,
   DirectMachine,
   HostKeyOffer,
   Machine,
+  MachineDescription,
+  MachineDirection,
+  MachineKind,
   MachineGitStatus,
   MachineRoot,
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
-import { Check, Link, Network, SquareTerminal } from '@lucide/solid'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@adea-ai/ui/components/ui/collapsible'
+import { Link } from '@lucide/solid'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -30,20 +29,13 @@ import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
-import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
-import { type JSX } from '@solidjs/web'
+import { For, Show, createSignal, createUniqueId } from 'solid-js'
 
-import { PathPicker } from '../path-picker/path-picker'
 import type { PathBrowse } from '../path-picker/path-browser'
 
-import {
-  isPairInvite,
-  machineNameFor,
-  pairNameFor,
-  parseMachineInput,
-  type AddStep,
-  type MachineDraft,
-} from './machines-controller'
+import { AddMachineSheet, KindField } from './add-machine-sheet'
+import { KindIcon } from './machine-kind'
+import { type AddStep, type MachineDraft, type MachineRef } from './machines-controller'
 
 const STATE_LABEL: Record<Machine['state'], string> = {
   connecting: 'Connecting',
@@ -79,12 +71,6 @@ function gitSummary(status: MachineGitStatus | string | undefined): string | und
   return changed === 0 ? `${branch}, clean` : `${branch}, ${changed} changed`
 }
 
-/** How a config host is shown beside its alias: where ssh will actually go. */
-function resolvedLabel(host: SshConfigHost): string {
-  const where = host.port === 22 ? host.hostname : `${host.hostname}:${host.port}`
-  return host.user ? `${host.user}@${where}` : where
-}
-
 /** Where Settings opens on Machines, which lists SSH and paired machines together. */
 const MACHINE_SETTINGS_HASH = '#settings/workspace-machines'
 
@@ -93,63 +79,61 @@ function openMachineSettings(): void {
 }
 
 const SETTINGS_HELP =
-  'Machines this Mac reaches over SSH, or paired directly with the line adea pair prints there. Hosts from your SSH config and your Tailscale network are suggested; Adea runs terminals and agents there in the folders you allow.'
+  'Machines this Mac reaches over SSH, or paired directly with the line adea pair prints there. Adea runs terminals and agents there in the folders you allow.'
 
-/** The name a suggestion is shown and added under: a tailnet machine's short name, else the alias. */
-function hostTitle(host: SshConfigHost): string {
-  return host.label ?? host.alias
-}
+/** Where the account-paired machines are listed, beside this section in Settings › Machines. */
+const PAIRED_SECTION_ID = 'machines-paired'
 
-/** The config hosts a person would pick from: those matching what they typed, not yet added. */
-const SUGGESTION_LIMIT = 6
-
-/** A labelled text field; the label is tied to the input by id. */
-function TextField(props: {
-  name: string
-  label: string
-  required?: boolean
-  placeholder?: string
-  maxLength?: number
-  pattern?: string
-  inputMode?: JSX.InputHTMLAttributes<HTMLInputElement>['inputmode']
-}) {
-  const id = createUniqueId()
-  return (
-    <span class="flex flex-col gap-1">
-      <Label for={id}>{props.label}</Label>
-      <Input
-        id={id}
-        name={props.name}
-        required={props.required}
-        placeholder={props.placeholder}
-        maxlength={props.maxLength}
-        pattern={props.pattern}
-        inputmode={props.inputMode}
-      />
-    </span>
-  )
+/** Shows the Paired list: scrolled to in Settings, opened from anywhere else. */
+function showPairedMachines(): void {
+  if (typeof document === 'undefined') return
+  const section = document.getElementById(PAIRED_SECTION_ID)
+  if (section) section.scrollIntoView({ block: 'start' })
+  else openMachineSettings()
 }
 
 /**
- * The SSH key on this device: the shared path field in file mode, so typing `/` or `~/` walks the
- * folders to the key. The form reads it by name like the other fields.
+ * The person's nickname and kind for one machine. The nickname field starts empty with the
+ * current one as its placeholder, so saving with it empty keeps it.
  */
-function KeyFileField(props: { browse?: PathBrowse }) {
+function DescribeForm(props: {
+  label: string
+  description: MachineDescription
+  busy: boolean
+  onSave: (patch: { nickname?: string; kind?: MachineKind }) => void
+  onCancel: () => void
+}) {
   const id = createUniqueId()
-  const [value, setValue] = createSignal('')
   return (
-    <span class="flex flex-col gap-1">
-      <Label for={id}>Key file</Label>
-      <PathPicker
-        id={id}
-        name="identityFile"
-        mode="file"
-        placeholder="/path/to/key"
-        value={value()}
-        onValueChange={setValue}
-        {...(props.browse ? { browse: props.browse } : {})}
-      />
-    </span>
+    <form
+      aria-label={`Edit ${props.label}`}
+      class="flex flex-wrap items-end gap-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const data = new FormData(event.currentTarget)
+        const nickname = String(data.get('nickname') ?? '').trim()
+        const kind = String(data.get('kind') ?? '') as MachineKind
+        props.onSave({ ...(nickname ? { nickname } : {}), ...(kind ? { kind } : {}) })
+      }}
+    >
+      <span class="flex flex-col gap-1">
+        <Label for={id}>Nickname</Label>
+        <Input
+          id={id}
+          name="nickname"
+          maxlength={64}
+          autocomplete="off"
+          placeholder={props.description.nickname ?? props.label}
+        />
+      </span>
+      <KindField name="kind" value={props.description.kind} />
+      <Button type="submit" size="sm" disabled={props.busy}>
+        Save
+      </Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => props.onCancel()}>
+        Cancel
+      </Button>
+    </form>
   )
 }
 
@@ -220,10 +204,14 @@ export function MachinesPane(props: {
   actionError?: string | undefined
   busy: boolean
   add: AddStep
-  /** The hosts the person's SSH config names; suggested while they type. */
+  /** The hosts the person's SSH config, known_hosts and tailnet name; offered in the sheet. */
   configHosts?: readonly SshConfigHost[]
-  /** Called when the add form opens, so the suggestions are read fresh. */
+  /** Called when the add sheet opens, so the hosts are read fresh. */
   onOpenAdd?: () => void
+  /** Adds several hosts in turn (Add all). */
+  onAddAll?: (drafts: readonly MachineDraft[]) => void
+  /** Sets a machine's nickname or kind. */
+  onDescribe?: (ref: MachineRef, patch: { nickname?: string; kind?: MachineKind }) => void
   gitStatus: (rootId: string) => MachineGitStatus | string | undefined
   onStartAdd: (draft: MachineDraft) => void
   onApproveHostKey: (draft: MachineDraft, offer: HostKeyOffer) => void
@@ -234,7 +222,11 @@ export function MachinesPane(props: {
   onAddRoot: (machine: string, path: string) => void
   onRemoveRoot: (rootId: string) => void
   onCheckGit: (rootId: string) => void
-  onPair?: (invite: string, name: string) => void
+  onPair?: (
+    invite: string,
+    name: string,
+    options?: { direction: MachineDirection; kind?: MachineKind }
+  ) => void
   onCheckDirect?: (id: string) => void
   onRemoveDirect?: (id: string) => void
   /** Runs agent turns on this paired machine; `undefined` runs them on this Mac again. */
@@ -247,41 +239,17 @@ export function MachinesPane(props: {
   browse?: PathBrowse
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
-  const [adding, setAdding] = createSignal(false)
-  const [typed, setTyped] = createSignal('')
+  const [sheetOpen, setSheetOpen] = createSignal(false)
   const [rootFor, setRootFor] = createSignal<string | undefined>()
+  const [editing, setEditing] = createSignal<string | undefined>()
   const rootsOf = (machine: string) => props.roots.filter((root) => root.machine === machine)
-  const showForm = () => adding() && props.add.step === 'idle'
   const taken = () => [
     ...props.machines.map((machine) => machine.name),
     ...(props.direct ?? []).map((machine) => machine.name),
   ]
-  const pairing = () => props.onPair !== undefined && isPairInvite(typed())
-  const suggestions = createMemo(() => {
-    if (pairing()) return []
-    const query = typed().trim().toLowerCase()
-    // A machine added from an alias is named after it.
-    const added = new Set(taken())
-    return (props.configHosts ?? [])
-      .filter(
-        (host) =>
-          !added.has(machineNameFor(hostTitle(host))) &&
-          (query === '' ||
-            host.alias.toLowerCase().includes(query) ||
-            hostTitle(host).toLowerCase().includes(query) ||
-            host.hostname.toLowerCase().includes(query))
-      )
-      .slice(0, SUGGESTION_LIMIT)
-  })
   const openAdd = () => {
-    setTyped('')
-    setAdding(true)
+    setSheetOpen(true)
     props.onOpenAdd?.()
-  }
-  const submit = (draft: MachineDraft | undefined) => {
-    if (!draft) return
-    setAdding(false)
-    props.onStartAdd(draft)
   }
 
   const addButton = () => (
@@ -290,20 +258,15 @@ export function MachinesPane(props: {
       variant="outline"
       size="sm"
       disabled={props.busy || props.add.step !== 'idle'}
-      onClick={() => (adding() ? setAdding(false) : openAdd())}
+      onClick={openAdd}
     >
       Add machine
     </Button>
   )
 
-  const body = () => (
+  /** The steps of an add under way and any question ssh asks: in the sheet while it is open. */
+  const progress = () => (
     <>
-      <Show when={props.readError}>
-        <p role="status" class="text-xs">
-          {props.readError}
-        </p>
-      </Show>
-
       <Show when={props.onAnswerPrompt}>
         <For each={props.prompts ?? []}>
           {(prompt) => (
@@ -313,133 +276,6 @@ export function MachinesPane(props: {
             />
           )}
         </For>
-      </Show>
-
-      <Show when={showForm()}>
-        <form
-          aria-label="Add machine"
-          class="dev-machines-add flex flex-col gap-2 text-xs"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const data = new FormData(event.currentTarget)
-            const text = (key: string) => String(data.get(key) ?? '')
-            if (props.onPair && isPairInvite(text('host'))) {
-              setAdding(false)
-              props.onPair(
-                text('host').trim(),
-                text('name').trim() || pairNameFor(text('host'), taken())
-              )
-              return
-            }
-            submit(
-              parseMachineInput(
-                {
-                  host: text('host'),
-                  name: text('name'),
-                  user: text('user'),
-                  port: text('port'),
-                  identityFile: text('identityFile'),
-                },
-                taken()
-              )
-            )
-          }}
-        >
-          <span class="flex items-center gap-2">
-            <span class="flex min-w-0 flex-1 flex-col">
-              <Input
-                name="host"
-                aria-label="Host"
-                required
-                autofocus
-                autocomplete="off"
-                spellcheck={false}
-                maxlength={1024}
-                placeholder={
-                  props.onPair ? 'devbox, user@host or adea-pair:…' : 'devbox or user@host'
-                }
-                value={typed()}
-                onInput={(event) => setTyped(event.currentTarget.value)}
-              />
-            </span>
-            <Button type="submit" size="sm" disabled={props.busy}>
-              {pairing() ? 'Pair' : 'Connect'}
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>
-              Cancel
-            </Button>
-          </span>
-          <Show when={suggestions().length > 0}>
-            <ul aria-label="Suggested hosts" class="dev-machines-suggestions">
-              <For each={suggestions()}>
-                {(host) => (
-                  <li>
-                    <ListRowControl
-                      as="button"
-                      dense
-                      leading={
-                        host.source === 'tailscale' ? (
-                          <Network aria-label="On your tailnet" />
-                        ) : (
-                          <SquareTerminal aria-hidden="true" />
-                        )
-                      }
-                      trailing={
-                        <Show when={host.known}>
-                          <Check aria-label="Already trusted" class="size-3.5 text-success" />
-                        </Show>
-                      }
-                      disabled={props.busy}
-                      onClick={() =>
-                        submit(
-                          parseMachineInput(
-                            {
-                              host: host.alias,
-                              ...(host.label ? { name: machineNameFor(host.label, taken()) } : {}),
-                            },
-                            taken()
-                          )
-                        )
-                      }
-                    >
-                      <span class="flex min-w-0 items-baseline gap-2">
-                        <span class="truncate">{hostTitle(host)}</span>
-                        <span class="truncate text-muted-foreground">{resolvedLabel(host)}</span>
-                      </span>
-                    </ListRowControl>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-          <Collapsible>
-            <CollapsibleTrigger
-              render={(part) => <Button {...part} variant="ghost" size="sm" class="self-start" />}
-            >
-              More
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <span class="grid grid-cols-2 gap-2 pt-1">
-                <TextField
-                  name="name"
-                  label="Name"
-                  maxLength={32}
-                  pattern="[a-z0-9][a-z0-9_-]*"
-                  placeholder={
-                    pairing()
-                      ? pairNameFor(typed(), taken())
-                      : (parseMachineInput({ host: typed() }, taken())?.name ?? '')
-                  }
-                />
-                <Show when={!pairing()}>
-                  <TextField name="user" label="User" maxLength={32} />
-                  <TextField name="port" label="Port" inputMode="numeric" placeholder="22" />
-                  <KeyFileField {...(props.browse ? { browse: props.browse } : {})} />
-                </Show>
-              </span>
-            </CollapsibleContent>
-          </Collapsible>
-        </form>
       </Show>
 
       <Show when={props.add.step === 'scanning'}>
@@ -514,6 +350,75 @@ export function MachinesPane(props: {
           </div>
         )}
       </Show>
+    </>
+  )
+
+  /** Edit beside a machine's other actions, and the form it opens in place of them. */
+  const editButton = (key: string, label: string) => (
+    <Show when={props.onDescribe}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={props.busy}
+        aria-label={`Edit ${label}`}
+        onClick={() => setEditing(editing() === key ? undefined : key)}
+      >
+        Edit
+      </Button>
+    </Show>
+  )
+  const describeForm = (
+    key: string,
+    label: string,
+    ref: MachineRef,
+    current: MachineDescription
+  ) => (
+    <Show when={editing() === key}>
+      <DescribeForm
+        label={label}
+        description={current}
+        busy={props.busy}
+        onSave={(patch) => {
+          props.onDescribe?.(ref, patch)
+          setEditing(undefined)
+        }}
+        onCancel={() => setEditing(undefined)}
+      />
+    </Show>
+  )
+
+  const body = () => (
+    <>
+      <Show when={props.readError}>
+        <p role="status" class="text-xs">
+          {props.readError}
+        </p>
+      </Show>
+
+      <Show when={!sheetOpen()}>{progress()}</Show>
+
+      <Show when={sheetOpen()}>
+        <AddMachineSheet
+          configHosts={props.configHosts ?? []}
+          taken={taken()}
+          busy={props.busy}
+          inProgress={props.add.step !== 'idle'}
+          progress={progress}
+          canPair={props.onPair !== undefined}
+          {...(props.browse ? { browse: props.browse } : {})}
+          onStartAdd={(draft) => props.onStartAdd(draft)}
+          onAddAll={(drafts) =>
+            props.onAddAll ? props.onAddAll(drafts) : drafts[0] && props.onStartAdd(drafts[0])
+          }
+          onPair={(invite, name, options) => props.onPair?.(invite, name, options)}
+          onShowPaired={() => {
+            setSheetOpen(false)
+            showPairedMachines()
+          }}
+          onClose={() => setSheetOpen(false)}
+        />
+      </Show>
 
       <Show when={props.machines.length === 0 && (props.direct ?? []).length === 0}>
         <p class="text-xs text-muted-foreground">No machines yet.</p>
@@ -525,6 +430,7 @@ export function MachinesPane(props: {
               <li>
                 <ListRowControl
                   as="div"
+                  leading={<KindIcon kind={machine.kind} />}
                   description={machine.why ?? machine.hostname}
                   trailing={
                     <span class="flex items-center gap-1">
@@ -542,6 +448,7 @@ export function MachinesPane(props: {
                           Reconnect
                         </Button>
                       </Show>
+                      {editButton(`ssh:${machine.name}`, machine.nickname ?? machine.name)}
                       <Button
                         type="button"
                         variant="outline"
@@ -555,13 +462,19 @@ export function MachinesPane(props: {
                   }
                 >
                   <span class="flex items-center gap-2">
-                    {machine.name}
+                    {machine.nickname ?? machine.name}
                     <StatusChip
                       label={STATE_LABEL[machine.state]}
                       tone={STATE_TONE[machine.state]}
                     />
                   </span>
                 </ListRowControl>
+                {describeForm(
+                  `ssh:${machine.name}`,
+                  machine.nickname ?? machine.name,
+                  { name: machine.name },
+                  machine
+                )}
                 <ul aria-label={`Approved folders on ${machine.name}`}>
                   <For each={rootsOf(machine.name)}>
                     {(root) => (
@@ -685,6 +598,7 @@ export function MachinesPane(props: {
                           Check
                         </Button>
                       </Show>
+                      {editButton(`direct:${machine.id}`, machine.nickname ?? machine.name)}
                       <Button
                         type="button"
                         variant="outline"
@@ -698,7 +612,7 @@ export function MachinesPane(props: {
                   }
                 >
                   <span class="flex items-center gap-2">
-                    {machine.name}
+                    {machine.nickname ?? machine.name}
                     <StatusChip
                       label={DIRECT_LABEL[machine.state]}
                       tone={DIRECT_TONE[machine.state]}
@@ -708,6 +622,12 @@ export function MachinesPane(props: {
                     </Show>
                   </span>
                 </ListRowControl>
+                {describeForm(
+                  `direct:${machine.id}`,
+                  machine.nickname ?? machine.name,
+                  { directId: machine.id },
+                  machine
+                )}
               </li>
             )}
           </For>

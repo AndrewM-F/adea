@@ -46,8 +46,11 @@ export type PrivateContentResolver = Readonly<{
 export type RelayApprovalRequest = Readonly<{
   workspaceId?: string
   requestId: string
-  /** `device` when another of the member's machines asks, `session` for a browser or phone. */
-  kind: 'device' | 'session'
+  /**
+   * `device` when another of the member's machines asks, `session` for a browser or phone, and
+   * `control` when an approved device or session first asks to control this machine.
+   */
+  kind: 'device' | 'session' | 'control'
   /** The member who asked, as Adea names them; the fingerprints are what prove the key. */
   memberName: string
   /** Whether the member is this machine's own person. */
@@ -68,9 +71,32 @@ export type RelayPendingEnrollment = Readonly<{
   expiresAt: string
   denied?: true
   deviceId?: string
+  /** The devices that can approve it now, by name; absent from an older desktop. */
+  approvers?: readonly Readonly<{ deviceId: string; name: string }>[]
 }>
 
-/** The desktop's pending machine enrollment and the main machine's approval queue. */
+/**
+ * Why a change to who manages the workspace's devices was not made, or `done`: `not_manager` (this
+ * machine does not manage them), `last_manager` (one must stay), `not_owner` (only the owner's own
+ * full-access machines manage), `outdated` (a machine must update before a second manager),
+ * `unknown_device`, `refused`, `not_running`.
+ */
+export type RelayDeviceChangeResult = string
+
+/**
+ * The one question the workspace's first machine asks: which of the person's other machines manage
+ * its devices beside it. `outdated` lists the machines that must update first.
+ */
+export type RelayManagerChoice = Readonly<{
+  candidates: readonly Readonly<{ deviceId: string; approvedAt: string }>[]
+  outdated: readonly Readonly<{
+    deviceId: string
+    displayName: string | null
+    softwareVersion: string | null
+  }>[]
+}>
+
+/** The desktop's pending machine enrollment, and the approvals waiting on this machine. */
 export type RelayApprovalService = Readonly<{
   /** The requests waiting for this machine's person, oldest first. */
   list(): Promise<readonly RelayApprovalRequest[]>
@@ -78,12 +104,28 @@ export type RelayApprovalService = Readonly<{
   answer(requestId: string, approve: boolean): Promise<void>
   pendingEnrollment?(workspaceId: string): Promise<RelayPendingEnrollment | null>
   retryEnrollment?(workspaceId: string): Promise<boolean>
+  /** On a machine that manages the workspace: makes another machine a manager, or stops one. */
+  setDeviceManager?(
+    workspaceId: string,
+    deviceId: string,
+    manage: boolean
+  ): Promise<RelayDeviceChangeResult>
+  /** On a machine that manages the workspace: revokes another machine's key. */
+  revokeDevice?(workspaceId: string, deviceId: string): Promise<RelayDeviceChangeResult>
+  /** On the workspace's first machine, once: the machines it offers as managers; null otherwise. */
+  managerChoice?(workspaceId: string): Promise<RelayManagerChoice | null>
+  /** The person's answer to `managerChoice` (an empty list keeps one manager). */
+  chooseManagers?(
+    workspaceId: string,
+    deviceIds: readonly string[]
+  ): Promise<RelayDeviceChangeResult>
 }>
 
 /**
- * Desktop-only: the app window's own relay session, approved by the main machine it runs on without
- * a second screen. The window registers its session's fingerprint; once the main machine approved
- * it, the answer carries the main machine's own fingerprint for the window to pin.
+ * Desktop-only: the app window's own relay session, approved by the machine it runs on when that
+ * machine manages the workspace, without a second screen. The window registers its session's
+ * fingerprint; once approved, the answer carries the workspace key's fingerprint for the window to
+ * pin (the field name predates managers).
  */
 export type SelfRelaySessionService = Readonly<{
   register(sessionFingerprint: string): Promise<Readonly<{ primaryFingerprint: string | null }>>

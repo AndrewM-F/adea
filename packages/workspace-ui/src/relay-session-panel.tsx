@@ -6,25 +6,27 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, onSettled, Show } from 'solid-js'
+import { piRelayApproversLine, type PiRelayApprover } from '@adea-ai/types/pi-device-relay'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
 
 const POLL_MS = 5_000
 const HELP =
-  'Octy runs on your machines. Your main machine approves each browser or phone once, so ADEA only ever carries encrypted messages.'
+  'Octy runs on your machines. Any device that manages this workspace approves each browser or phone once, so ADEA only ever carries encrypted messages.'
 
-/** This browser's relay approval: ask the main machine, compare codes, and see where it stands. */
+/** This browser's relay approval: ask your devices, compare codes, and see where it stands. */
 export function RelaySessionPanel(props: {
   client: AgentHqApiClient
   workspaceId: string
   /** The session to use; by default this browser's own, kept in IndexedDB. */
   session?: () => Promise<
-    Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
+    Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'> &
+      Partial<Pick<MachineRelaySession, 'approvers'>>
   >
   /**
-   * The desktop app, which approves its own session on the main machine it runs on: once that
-   * approval holds there is nothing to ask, so the section stays hidden. Until then (a fresh or
-   * revoked session, or a desktop that is not the main machine) it shows, so the person can still
-   * ask the main machine and compare codes.
+   * The desktop app, which approves its own session when the machine it runs on manages the
+   * workspace: once that approval holds there is nothing to ask, so the section stays hidden. Until
+   * then (a fresh or revoked session, or a desktop that does not manage) it shows, so the person
+   * can still ask their devices and compare codes.
    */
   hideWhenApproved?: boolean
   /** The section's heading; by default "This browser", or "This app" with `hideWhenApproved`. */
@@ -36,22 +38,27 @@ export function RelaySessionPanel(props: {
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [unreachable, setUnreachable] = createSignal(false)
+  const [approvers, setApprovers] = createSignal<readonly PiRelayApprover[]>([])
   let session:
-    | Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
+    | (Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'> &
+        Partial<Pick<MachineRelaySession, 'approvers'>>)
     | undefined
 
   async function refresh() {
     try {
       session ??= await (props.session?.() ?? machineRelaySession(props.client, props.workspaceId))
       setFingerprint((await session.identity()).fingerprint)
-      setState(await session.approval())
+      const current = await session.approval()
+      setState(current)
+      if (current.state === 'pending' || current.state === 'revoked')
+        setApprovers((await session.approvers?.().catch(() => [])) ?? [])
       setNotice(null)
       setUnreachable(false)
     } catch (error) {
       setUnreachable(!(error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'))
       setNotice(
         error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'
-          ? 'Your main machine changed, or someone is trying to impersonate it. This browser stopped trusting it. Ask for help before you continue.'
+          ? 'The workspace key changed, or someone is trying to impersonate your devices. This browser stopped trusting it. Ask for help before you continue.'
           : 'The relay is unavailable right now.'
       )
     }
@@ -123,7 +130,7 @@ export function RelaySessionPanel(props: {
           {(code) => (
             <SettingsRow
               label="This browser's code"
-              help="Your main machine shows the same code when it asks you to approve."
+              help="The device that approves shows the same code when it asks you."
             >
               <Badge variant="outline">
                 <span class="font-mono">{code()}</span>
@@ -136,7 +143,7 @@ export function RelaySessionPanel(props: {
             label="Approval"
             description={
               asked()
-                ? 'Approve on your main machine if the codes match. This page updates on its own.'
+                ? `${piRelayApproversLine(approvers())} Approve only if the codes match. This page updates on its own.`
                 : undefined
             }
           >
@@ -150,7 +157,7 @@ export function RelaySessionPanel(props: {
                 })
               }
             >
-              {asked() ? 'Ask again' : 'Ask my main machine'}
+              {asked() ? 'Ask again' : 'Ask my devices'}
             </Button>
           </SettingsRow>
         </Show>
@@ -162,8 +169,8 @@ export function RelaySessionPanel(props: {
         >
           {(current) => (
             <SettingsRow
-              label="Main machine's code"
-              help="Confirm only if this matches the code on your main machine."
+              label="Workspace code"
+              help="Confirm only if this matches the workspace code on the device that approved you."
             >
               <div class="flex flex-wrap items-center gap-2">
                 <Badge variant="outline">

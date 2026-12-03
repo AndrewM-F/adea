@@ -179,7 +179,7 @@ test('a read without the turn list says threads are unavailable instead of faili
   await shows('Threads could not be read right now.')
 })
 
-test('a dispatched lead turn reads its progress from the main machine by dispatch and message', async () => {
+test('a dispatched lead turn reads its progress from its machine by dispatch and message', async () => {
   const reads: unknown[] = []
   const client = {
     getChannelLeadTurns: async () => ({
@@ -214,7 +214,7 @@ test('a dispatched lead turn reads its progress from the main machine by dispatc
   expect(reads).toContain(0)
 })
 
-test('without an approved main machine a dispatched turn says its progress is unavailable', async () => {
+test('without an approved machine a dispatched turn says its progress is unavailable', async () => {
   const client = {
     getChannelLeadTurns: async () => ({
       leadTurns: [{ intentId: 'i1', state: 'completed', dispatchId: 'd1', messageId: 'm1' }],
@@ -305,7 +305,7 @@ async function mountQuestion(answerLeadQuestion: (...args: unknown[]) => Promise
   return { form, submit }
 }
 
-test("the lead's question is answered on the main machine for the current turn", async () => {
+test("the lead's question is answered on its machine for the current turn", async () => {
   const calls: unknown[] = []
   const { form, submit } = await mountQuestion(async (...args) => {
     calls.push(args)
@@ -349,7 +349,7 @@ for (const [label, error, words] of [
     new LeadQuestionAnswerError('PI_QUESTION_ANSWER_INVALID', 0),
     'Check your answer and try again.',
   ],
-  ['no machine', new MachineNotConnectedError(), 'Connect your main machine to answer.'],
+  ['no machine', new MachineNotConnectedError(), 'Connect one of your machines to answer.'],
   ['anything else', new Error('socket closed'), 'Your answer could not be sent. Try again.'],
 ] as const) {
   test(`a refused answer (${label}) says what happened in plain words`, async () => {
@@ -383,7 +383,7 @@ test('Threads holds no machine controls; the composer and Machines settings own 
     runtimeNodeId: 'n1',
     deviceId: `rnr_${'1'.repeat(26)}`,
     name: 'Desk',
-    primary: true,
+    manager: true,
     state: 'online',
     lastSeenAt: null,
   } as const
@@ -395,10 +395,10 @@ test('Threads holds no machine controls; the composer and Machines settings own 
         runtimeNodeId: 'n2',
         deviceId: `rnr_${'2'.repeat(26)}`,
         name: 'Laptop',
-        primary: false,
+        manager: false,
       },
     ],
-    choice: { machine: desk, reason: 'primary' } as never,
+    choice: { machine: desk, reason: 'last_used' } as never,
   })
   const root = document.createElement('div')
   document.body.append(root)

@@ -101,7 +101,7 @@ function Conversation(props: ConversationProps) {
                 <Callout variant="info" size="sm">
                   <CalloutTitle>Approve this browser to read and send</CalloutTitle>
                   <Link to="/approvals" class="text-primary font-medium">
-                    Ask your main machine
+                    Ask your devices
                   </Link>
                 </Callout>
               </Show>

@@ -110,7 +110,7 @@ test('an unsent draft stays in the composer across a reconnect and is never sent
 test('a message refused while offline waits through the reconnect and is retried only on send, with its key', async () => {
   const view = mount({
     retained: unsent,
-    failure: 'Not sent. Connect your main machine to send messages. Your draft is kept.',
+    failure: 'Not sent. Connect one of your machines to send messages. Your draft is kept.',
   })
   await wait(0)
 

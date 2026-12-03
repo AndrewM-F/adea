@@ -46,7 +46,7 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
   getWebSockets(): Socket[]
   acceptWebSocket(socket: Socket, tags?: string[]): void
   /**
-   * Holds public material (the newest sender keyring the primary device published, the sessions'
+   * Holds public material (the newest sender keyring a manager device published, the sessions'
    * approval requests, each machine's last-seen time) and opaque sealed frames: commands queued for
    * an offline machine, and that machine's sealed answers until their session collects them.
    */
@@ -168,41 +168,69 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 
   /**
-   * Keeps the newest keyring and hands it to every connected machine. Returns the primary device's
-   * answer, or another machine's when the primary is offline, or undefined when no machine is
-   * connected (each receives the keyring when it connects). Each machine verifies the primary
-   * device's signature; the relay never decides what a keyring says.
+   * Keeps the newest keyring and hands it to every connected machine. Returns the answer of the
+   * manager device that signed it, or another machine's when that one is offline, or undefined
+   * when no machine is connected (each receives the keyring when it connects). Each machine
+   * verifies the keyring along its manager chain; the relay never decides what a keyring says.
+   *
+   * `ifRevision` is the revision of the stored keyring the worker verified this one against: when
+   * another manager published in between, nothing is kept and the answer is `conflict`, so two
+   * managers never overwrite each other's revision.
    */
   async publishKeyring(
     keyring: string,
-    revision: number
-  ): Promise<{ status: number; body: string } | null | undefined> {
+    revision: number,
+    ifRevision?: number
+  ): Promise<{ status: number; body: string } | null | undefined | 'conflict'> {
     const stored = await this.state.storage?.get(KEYRING_KEY)
-    if (typeof stored !== 'string' || keyringRevision(stored) <= revision)
+    const storedRevision = typeof stored === 'string' ? keyringRevision(stored) : 0
+    // Only a newer revision replaces the stored one, and only when the worker verified it against
+    // exactly the stored one: never a lower revision, nor a second keyring at the same revision
+    // (which machines refuse as equivocation). The very keyring stored is handed over again.
+    if (stored !== keyring) {
+      if (revision <= storedRevision) return 'conflict'
+      if (ifRevision !== undefined && storedRevision !== ifRevision) return 'conflict'
       await this.state.storage?.put(KEYRING_KEY, keyring)
+    }
     const devices = this.connectedDevices()
     if (devices.length === 0) return undefined
-    // Every connected machine gets it; the primary device's answer is the publisher's, when it is on.
+    // Every connected machine gets it; the signer's answer is the publisher's, when it is on.
     const answers = await Promise.all(
       devices.map((deviceId) => this.forward({ type: 'keyring', id: frameId(), keyring }, deviceId))
     )
-    const primary = devices.indexOf(keyringPrimary(keyring) ?? '')
-    return answers[primary >= 0 ? primary : 0]
+    const signer = devices.indexOf(keyringSignerDevice(keyring) ?? '')
+    return answers[signer >= 0 ? signer : 0]
   }
 
-  /** The newest keyring the primary device published, or undefined before the first one. */
+  /** The newest keyring a manager device published, or undefined before the first one. */
   async storedKeyring(): Promise<string | undefined> {
     const keyring = await this.state.storage?.get(KEYRING_KEY)
     return typeof keyring === 'string' ? keyring : undefined
   }
 
   /**
-   * Keeps the wraps of the workspace content key the primary device published, the newest
-   * versions for each recipient. Each wrap is sealed to its recipient and signed by the primary
-   * device, which the recipient checks; the relay can neither open one nor make one.
+   * Keeps the wraps of the workspace content key the manager devices published, the newest
+   * versions for each recipient. Each wrap is sealed to its recipient and signed by a manager,
+   * which the recipient checks; the relay can neither open one nor make one.
    */
-  async publishContentKeyWraps(wraps: readonly PiRelayContentKeyWrap[]): Promise<void> {
+  async publishContentKeyWraps(
+    wraps: readonly PiRelayContentKeyWrap[],
+    creates?: number
+  ): Promise<boolean> {
     const stored = await this.#contentKeyWraps()
+    // A manager that starts a new version names it: only the first to start a version above every
+    // one kept may, so two managers never hand out two different keys under one version number.
+    // Once the keyring has several managers (version 2), a new version is taken only so named.
+    const newest = Math.max(
+      0,
+      ...Object.values(stored).flatMap((kept) => kept.map((entry) => Number(entry.ckv)))
+    )
+    if (creates !== undefined) {
+      if (creates <= newest || wraps.some((wrap) => wrap.ckv > creates)) return false
+    } else if (wraps.some((wrap) => wrap.ckv > newest)) {
+      const keyring = await this.storedKeyring()
+      if (keyring !== undefined && keyringVersion(keyring) === 2) return false
+    }
     for (const { recipientKeyId, ckv, wrap } of wraps) {
       const kept = (stored[recipientKeyId] ?? []).filter((entry) => entry.ckv !== ckv)
       stored[recipientKeyId] = [wrap, ...kept]
@@ -210,6 +238,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         .slice(0, PI_RELAY_CONTENT_KEY_VERSIONS)
     }
     await this.state.storage?.put(CONTENT_KEYS_KEY, stored)
+    return true
   }
 
   /** One recipient's wraps, newest version first. */
@@ -225,9 +254,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 
   /**
-   * Holds one session's request for the primary device to approve its signing key. Returns null
-   * when the workspace already has as many unexpired requests as the relay holds. Approving is the
-   * primary device's alone: it signs the key into the keyring after its person compares the key.
+   * Holds one session's request for a manager device to approve its signing key. Returns null
+   * when the workspace already has as many unexpired requests as the relay holds. Approving is a
+   * manager device's alone: it signs the key into the keyring after its person compares the key.
    */
   async requestSessionApproval(
     input: Omit<
@@ -272,7 +301,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return (await this.#approvals()).filter((approval) => approval.principalId === principalId)
   }
 
-  /** Every member's unanswered requests, oldest first, for the primary device. */
+  /** Every member's unanswered requests, oldest first, for the manager devices. */
   async allSessionApprovals(): Promise<PiRelaySessionApproval[]> {
     return (await this.#approvals()).filter((approval) => !approval.denialSignature)
   }
@@ -291,7 +320,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return true
   }
 
-  /** The workspace route has verified this decision with the primary device's key. */
+  /** The workspace route has verified this decision with a manager device's key. */
   async denySessionApproval(
     principalId: string,
     requestId: string,
@@ -756,7 +785,13 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     const revision = frame?.type === 'keyring' ? keyringRevision(frame.keyring) : 0
     if (!frame || frame.type !== 'keyring' || revision < 1)
       return new Response(null, { status: 400 })
-    return answered(frame.id, await hub.publishKeyring(frame.keyring, revision))
+    const expected = url.searchParams.get('ifRevision')
+    const ifRevision = expected === null ? undefined : Number(expected)
+    if (ifRevision !== undefined && !(Number.isSafeInteger(ifRevision) && ifRevision >= 0))
+      return new Response(null, { status: 400 })
+    const published = await hub.publishKeyring(frame.keyring, revision, ifRevision)
+    if (published === 'conflict') return new Response(null, { status: 412 })
+    return answered(frame.id, published)
   }
   if (url.pathname === '/keyring' && request.method === 'GET') {
     const keyring = await hub.storedKeyring()
@@ -770,8 +805,13 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       url.searchParams.get('workspace') ?? ''
     )
     if (!wraps) return new Response(null, { status: 400 })
-    await hub.publishContentKeyWraps(wraps)
-    return new Response(null, { status: 204 })
+    const asked = url.searchParams.get('creates')
+    const creates = asked === null ? undefined : Number(asked)
+    if (creates !== undefined && !(Number.isSafeInteger(creates) && creates >= 1))
+      return new Response(null, { status: 400 })
+    return new Response(null, {
+      status: (await hub.publishContentKeyWraps(wraps, creates)) ? 204 : 412,
+    })
   }
   if (url.pathname === '/content-keys' && request.method === 'GET') {
     const recipient = url.searchParams.get('recipient')
@@ -832,13 +872,30 @@ function frameId(): string {
   return crypto.randomUUID().replaceAll('-', '')
 }
 
-/** The primary device a keyring names, read for routing its answer only. */
-function keyringPrimary(text: string): string | undefined {
-  const primary = routingFields(text)?.primaryDeviceId
-  return typeof primary === 'string' ? primary : undefined
+/** The device whose key signed a keyring, read for routing its answer only. */
+function keyringSignerDevice(text: string): string | undefined {
+  const fields = routingFields(text)
+  if (typeof fields?.primaryDeviceId === 'string') return fields.primaryDeviceId
+  const signer = fields?.signerKeyId
+  const entries = Array.isArray(fields?.entries) ? (fields.entries as unknown[]) : []
+  for (const entry of entries) {
+    const { senderKeyId, deviceId } = (entry ?? {}) as { senderKeyId?: unknown; deviceId?: unknown }
+    if (senderKeyId === signer && typeof deviceId === 'string') return deviceId
+  }
+  return undefined
 }
 
 /** A keyring's revision, read for ordering only; 0 when the text is not a keyring. */
+/** The stored keyring's version (1 for one signer, 2 for managers); 0 when it has none. */
+function keyringVersion(text: string): number {
+  try {
+    const value = JSON.parse(text) as { keyringVersion?: unknown } | null
+    return typeof value?.keyringVersion === 'number' ? value.keyringVersion : 0
+  } catch {
+    return 0
+  }
+}
+
 export function keyringRevision(text: string): number {
   try {
     const value: unknown = JSON.parse(text)
@@ -904,20 +961,24 @@ export async function relayEnvelope(
 }
 
 /**
- * Keeps the primary device's newest signed keyring for the workspace and hands it to each connected
+ * Keeps a manager device's newest signed keyring for the workspace and hands it to each connected
  * machine. Undefined means no machine is connected now; each receives the keyring when it connects.
+ * `conflict` means another manager published on top of the revision `ifRevision` names.
  */
 export async function publishRelayKeyring(
   namespace: RelayNamespace,
   workspaceId: string,
-  keyring: string
-): Promise<{ status: number; body: string } | undefined> {
+  keyring: string,
+  ifRevision?: number
+): Promise<{ status: number; body: string } | undefined | 'conflict'> {
   const frame: PiDeviceRelayFrame = { type: 'keyring', id: frameId(), keyring }
-  const response = await relayObject(namespace, workspaceId, '/keyring', {
+  const query = ifRevision === undefined ? '' : `?ifRevision=${ifRevision}`
+  const response = await relayObject(namespace, workspaceId, `/keyring${query}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(frame),
   })
+  if (response.status === 412) return 'conflict'
   if (response.status === 409) return undefined
   if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
   const answer = parsePiDeviceRelayResponse(await response.text())

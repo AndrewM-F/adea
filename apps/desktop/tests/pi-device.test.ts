@@ -1,7 +1,7 @@
 // The machine's Pi device plumbing: the keychain seed and the keys derived from it, pairing as a
 // local_device runtime node, the node-signed relay assertion, and the relay client that forwards
 // Adea's lead calls to the loopback Pi host.
-import { hostContentKeyWrapsPath, isNonPrimary } from '../shell/src/pi-device/host-content-keys'
+import { hostContentKeyWrapsPath } from '../shell/src/pi-device/host-content-keys'
 import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
@@ -282,6 +282,24 @@ describe('Pi device pairing', () => {
     expect(sent).not.toContain(identity.relaySecrets.encryptionPrivateKey)
   })
 
+  test('keeps the keyring head Adea hands a machine at pairing, to trust the chain from', async () => {
+    const keyringHead = {
+      keyringVersion: 2,
+      revision: 9,
+      digest: `sha256:${'a'.repeat(64)}`,
+      chain: { index: 3, digest: `sha256:${'b'.repeat(64)}` },
+      revoked: [{ senderKeyId: `spk_${'c'.repeat(32)}`, revokedAt: '2026-10-30T12:00:00.000Z' }],
+    }
+    const cloud = pairingCloud({
+      piHost: {
+        controlPlaneWorkspaceId: CP_WORKSPACE,
+        assertionIssuer: ISSUER,
+        relay: { ...relayPrimary, keyringHead },
+      },
+    })
+    expect((await cloud.pair()).relay).toEqual({ ...relayPrimary, keyringHead })
+  })
+
   test('refuses a revoked node, an unsigning deployment, and any malformed answer', async () => {
     const code = async (cloud: ReturnType<typeof pairingCloud>) =>
       cloud.pair().then(
@@ -319,6 +337,7 @@ describe('Pi device pairing', () => {
       { ...relayPrimary, principalId: 'svc_agent-hq' },
       { ...relayPrimary, primaryDeviceId: 'rnr_bad' },
       { ...relayPrimary, primarySigningPublicKey: 'short' },
+      { ...relayPrimary, keyringHead: { revision: 'newest' } },
     ])
       expect(
         await code(
@@ -376,7 +395,8 @@ class FakeSocket implements RelaySocket {
 
 function relayHarness(
   hostFetch: typeof fetch,
-  host: { ready: boolean; rechecks: number } = { ready: true, rechecks: 0 }
+  host: { ready: boolean; rechecks: number } = { ready: true, rechecks: 0 },
+  gate?: Parameters<typeof startPiDeviceRelay>[0]['gate']
 ) {
   let clock = Date.parse('2026-10-30T12:00:00.000Z')
   const sockets: FakeSocket[] = []
@@ -390,6 +410,7 @@ function relayHarness(
     recheckHost: () => {
       host.rechecks += 1
     },
+    ...(gate ? { gate } : {}),
     now: () => clock,
     fetchImpl: hostFetch,
     open: (url, headers) => {
@@ -432,6 +453,63 @@ describe('Pi device relay client', () => {
     expect(valid).toBe(true)
     expect(claims.audience).toBe('adea-pi-relay')
     expect(claims.workspaceIds).toEqual([CP_WORKSPACE])
+    relay.stop()
+  })
+
+  test("this machine's grants refuse a command before the host sees it; a keyring frame is never gated", async () => {
+    const seen: string[] = []
+    const host = (async (input: URL) => {
+      seen.push(String(input))
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const counts = { ready: true, rechecks: 0 }
+    const answers: Array<Readonly<{ status: 403 | 503; code: string }> | undefined | 'throw'> = [
+      { status: 403, code: 'CONTROL_GRANT_REVOKED' },
+      'throw',
+      undefined,
+    ]
+    const gated: string[] = []
+    const { sockets, relay } = relayHarness(host, counts, async (envelope) => {
+      gated.push(envelope)
+      const answer = answers.shift()
+      if (answer === 'throw') throw new Error('store unreadable')
+      return answer
+    })
+    const socket = sockets[0]!
+    socket.emit('open')
+    for (const id of ['envelope-000000000001', 'envelope-000000000002', 'envelope-000000000003']) {
+      socket.emit('message', { data: frame({ id }) })
+      await settle()
+    }
+    socket.emit('message', {
+      data: frame({
+        type: 'keyring',
+        id: 'keyring-000000000004',
+        keyring: '{}',
+        envelope: undefined,
+      }),
+    })
+    await settle()
+    expect(socket.sent.slice(0, 3).map((text) => JSON.parse(text))).toEqual([
+      {
+        type: 'response',
+        id: 'envelope-000000000001',
+        status: 403,
+        body: '{"code":"CONTROL_GRANT_REVOKED"}',
+      },
+      {
+        type: 'response',
+        id: 'envelope-000000000002',
+        status: 503,
+        body: '{"code":"CONTROL_GRANTS_UNAVAILABLE"}',
+      },
+      { type: 'response', id: 'envelope-000000000003', status: 200, body: '{}' },
+    ])
+    // Only the envelope the gate let through reached the host, then the keyring, ungated.
+    expect(gated).toEqual(['{"opaque":"sealed"}', '{"opaque":"sealed"}', '{"opaque":"sealed"}'])
+    expect(seen).toHaveLength(2)
+    // A refusal of this machine's own store is not a host failure.
+    expect(counts.rechecks).toBe(0)
     relay.stop()
   })
 
@@ -1523,15 +1601,14 @@ describe('Pi device manager', () => {
       piHostEnvironment({ ...base, contentKeyWrapsFile: '/data/pi-sync/wrk.wraps.json' })
         .PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE
     ).toBe('/data/pi-sync/wrk.wraps.json')
-    // It is the file the synced folder keeps the same wraps in, and only another machine has one.
-    const other = { ...pairing, relay: { ...pairing.relay, primaryDeviceId: 'dev_main' } }
-    expect(isNonPrimary(other)).toBe(true)
+    // The head of the keyring the desktop accepted, which the host's keyring must extend.
+    expect(piHostEnvironment(base).PI_HOST_RELAY_KEYRING_HEAD_FILE).toBeUndefined()
     expect(
-      isNonPrimary({
-        ...pairing,
-        relay: { ...pairing.relay, primaryDeviceId: pairing.runtimeNodeRefId },
-      })
-    ).toBe(false)
+      piHostEnvironment({ ...base, keyringHeadFile: '/data/wrk.keyring.json.head.json' })
+        .PI_HOST_RELAY_KEYRING_HEAD_FILE
+    ).toBe('/data/wrk.keyring.json.head.json')
+    // It is the file the synced folder keeps the same wraps in, on every machine.
+    const other = { ...pairing, relay: { ...pairing.relay, primaryDeviceId: 'dev_main' } }
     expect(hostContentKeyWrapsPath('/data', other)).toBe(
       piSyncWrapsPath('/data', other.controlPlaneWorkspaceId)
     )
@@ -1596,7 +1673,7 @@ describe('Pi device manager', () => {
     expect(stopped).toEqual(['relay', 'host', 'host', 'relay', 'host'])
   })
 
-  test('a machine the primary has not signed in asks for approval once and says the code', async () => {
+  test('a machine no manager has approved asks for approval once, says the code and names its approvers', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
     presentedRelay = { ...relayPrimary, primaryDeviceId: 'rnr_01JABCDEF0123456789ABCDEFJ' }
@@ -1609,8 +1686,12 @@ describe('Pi device manager', () => {
       start: {
         host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => undefined }),
-        keyring: async () => 'not_primary',
+        keyring: async () => 'not_manager',
         enrolled: async () => enrolled,
+        approvers: async () => [
+          { deviceId: 'rnr_01JABCDEF0123456789ABCDEFJ', name: 'MacBook Pro' },
+          { deviceId: 'rnr_01JABCDEF0123456789ABCDEFK', name: 'omarchy' },
+        ],
         requestEnrollment: async (input) => {
           asked.push(input.label)
           return {
@@ -1625,12 +1706,18 @@ describe('Pi device manager', () => {
       expect(await instance.reconcile()).toBe('running')
       await settle()
       expect(asked).toEqual(['Test Mac'])
+      // The machine names every device that can approve it, not one main machine.
+      const approvers = [
+        { deviceId: 'rnr_01JABCDEF0123456789ABCDEFJ', name: 'MacBook Pro' },
+        { deviceId: 'rnr_01JABCDEF0123456789ABCDEFK', name: 'omarchy' },
+      ]
       expect(events).toEqual([
-        { state: 'waiting', code: 'ABCD-EFGH', expiresAt: expect.any(String) },
+        { state: 'waiting', code: 'ABCD-EFGH', expiresAt: expect.any(String), approvers },
       ])
       expect(instance.pendingEnrollment(WORKSPACE)).toEqual({
         code: 'ABCD-EFGH',
         expiresAt: expect.any(String),
+        approvers,
       })
       expect(instance.pendingEnrollment('another-workspace')).toBeUndefined()
       await instance.stop()
@@ -1653,8 +1740,9 @@ describe('Pi device manager', () => {
       start: {
         host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => undefined }),
-        keyring: async () => 'not_primary',
+        keyring: async () => 'not_manager',
         enrolled: async () => (pauseEnrollment ? blocked.promise : 'not_enrolled'),
+        approvers: async () => [],
         requestEnrollment: async (input) => {
           attempts.push(input.retryRequestId)
           const expiresAt = new Date(Date.now() + 600_000).toISOString()
@@ -1688,6 +1776,7 @@ describe('Pi device manager', () => {
       expect(instance.pendingEnrollment(WORKSPACE)).toEqual({
         code: 'QRST-UVWX',
         expiresAt: expect.any(String),
+        approvers: [],
       })
     } finally {
       await instance.stop()
@@ -1707,10 +1796,10 @@ describe('Pi device manager', () => {
         host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => undefined }),
         keyring: async () => 'published',
-        enrolled: async () => 'primary',
+        enrolled: async () => 'manager',
         requestEnrollment: async () => {
           asks += 1
-          return 'primary'
+          return 'manager'
         },
       },
     })

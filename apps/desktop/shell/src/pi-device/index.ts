@@ -14,6 +14,18 @@
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
+import {
+  piRelayKeyFingerprint,
+  type PiRelayApprover,
+} from '../../../../../packages/types/src/pi-device-relay'
+
+import {
+  relaySigningKeyPairFromSeed,
+  type AuthorizedSenderKey,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import { createAccountControlGate } from './account-control-gate'
+import { controlGrantsPath, createControlGrantStore } from './control-grants'
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
 import type {
@@ -32,7 +44,7 @@ import {
   type PiHostMachine,
   type PiHostState,
 } from './host'
-import { hostContentKeyWrapsPath, isNonPrimary, keepHostContentKeyWraps } from './host-content-keys'
+import { hostContentKeyWrapsPath, keepHostContentKeyWraps } from './host-content-keys'
 import { reapStalePiHost } from './stale-host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
@@ -42,10 +54,24 @@ import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
 import {
   answerRelaySessionApprovals,
-  approvedOwnSessionPrimary,
-  publishPrimaryRelayKeyring,
+  approvedOwnSessionManager,
+  chooseRelayManagers,
+  publishManagedRelayKeyring,
+  relayDeviceName,
+  relayManagerChoice,
+  relayApprovers,
   relayDeviceEnrolled,
+  relayKeyringMembers,
   requestRelayDeviceApproval,
+  revokeRelaySessionKey,
+  setRelayDeviceManager,
+  storedRelayKeyring,
+  verifiedRelayKeyring,
+  keyringHeadPath,
+  type KeyringInput,
+  type RelayManagerCandidate,
+  type RelayOutdatedDevice,
+  type RelayManagerChangeRefusal,
   type RelayApprovalDecision,
   type RelayDeviceApprovalRequest,
   revokeDepartedMembers,
@@ -123,11 +149,11 @@ export type PiDeviceStatus =
   | 'relay_primary_changed'
   | `pairing_${PiDevicePairingError['code']}`
 
-/** How often the primary device looks for sessions waiting on its approval. */
+/** How often a manager device looks for sessions waiting on its approval. */
 export const RELAY_APPROVAL_POLL_MS = 5_000
-/** How often a machine not yet on the keyring checks, and asks the primary device to add it. */
+/** How often a machine not yet on the keyring checks, and asks the manager devices to add it. */
 export const RELAY_ENROLLMENT_POLL_MS = 10_000
-/** How often the primary device checks for members who left, to revoke their keys. */
+/** How often a manager device checks for members who left, to revoke their keys. */
 export const RELAY_MEMBERSHIP_POLL_MS = 60_000
 /**
  * How often a running machine asks Adea again whether it may still pair. A machine that was
@@ -144,6 +170,8 @@ const STOPPED_HOST_STATES: ReadonlySet<PiHostState> = new Set(['exited', 'not_re
 export type PiDevicePendingEnrollment = Readonly<{
   code: string
   expiresAt: string
+  /** The devices that can approve it now, by the names the person gave them. */
+  approvers: readonly PiRelayApprover[]
   denied?: true
   deviceId?: string
 }>
@@ -185,7 +213,7 @@ export function createPiDeviceManager(
     onStatus?: (status: PiDeviceStatus, reason?: string) => void
     /**
      * Asks this machine's person whether to let a browser or phone session send commands, after
-     * comparing both fingerprints. Without it the primary device approves nothing.
+     * comparing both fingerprints. Without it this machine approves nothing.
      */
     confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision>
     /**
@@ -203,25 +231,32 @@ export function createPiDeviceManager(
     /** The Dev runtime's harness sessions, which the synced folder adds to session history. */
     harnessSessions?: () => HarnessSessionAccess | undefined
     /**
-     * A machine that is not the workspace's primary device asks the primary to add its key to the
-     * keyring. While it waits this names the code the person matches on the primary device
-     * (`waiting`); it says `enrolled` once the primary signed the key in.
+     * A machine that is not on the keyring yet asks the manager devices to add its key. While it
+     * waits this names the code the person matches on any of them, and those devices by name
+     * (`waiting`); it says `enrolled` once a manager signed the key in.
      */
     onEnrollment?: (
       enrollment:
-        | Readonly<{ state: 'waiting'; code: string; expiresAt: string }>
+        | Readonly<{
+            state: 'waiting'
+            code: string
+            expiresAt: string
+            approvers: readonly PiRelayApprover[]
+          }>
         | Readonly<{ state: 'enrolled' }>
     ) => void
     fetchImpl?: typeof fetch
     start?: Readonly<{
       host?: typeof startPiHost
       relay?: typeof startPiDeviceRelay
-      keyring?: typeof publishPrimaryRelayKeyring
+      keyring?: typeof publishManagedRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
-      ownSession?: typeof approvedOwnSessionPrimary
+      ownSession?: typeof approvedOwnSessionManager
       departures?: typeof revokeDepartedMembers
       enrolled?: typeof relayDeviceEnrolled
       requestEnrollment?: typeof requestRelayDeviceApproval
+      approvers?: typeof relayApprovers
+      setManager?: typeof setRelayDeviceManager
       sync?: typeof startPiDeviceSync
     }>
   }>
@@ -245,15 +280,44 @@ export function createPiDeviceManager(
   /** The active hosted workspace’s unconfirmed device enrollment request. */
   pendingEnrollment(workspaceId: string): PiDevicePendingEnrollment | undefined
   retryEnrollment(workspaceId: string): Promise<boolean>
+  /**
+   * On a machine that manages the workspace: makes another of the owner's machines a manager, or
+   * stops one managing (this one included; never the last). A string says why it was not done.
+   */
+  setDeviceManager(
+    workspaceId: string,
+    deviceId: string,
+    manage: boolean
+  ): Promise<Readonly<{ changed: boolean }> | RelayManagerChangeRefusal | 'not_running'>
+  /** On a machine that manages the workspace: revokes another machine's key in the keyring. */
+  revokeDevice(
+    workspaceId: string,
+    deviceId: string
+  ): Promise<Readonly<{ revoked: number }> | 'not_manager' | 'refused' | 'not_running'>
+  /**
+   * On the genesis device, once: which of the owner's machines may manage beside it
+   * (relay-keyring.ts relayManagerChoice). Null when there is nothing to ask.
+   */
+  managerChoice(workspaceId: string): Promise<Readonly<{
+    candidates: readonly RelayManagerCandidate[]
+    outdated: readonly RelayOutdatedDevice[]
+  }> | null>
+  /** The person's answer to `managerChoice`. A string says why it was not done. */
+  chooseManagers(
+    workspaceId: string,
+    deviceIds: readonly string[]
+  ): Promise<
+    Readonly<{ changed: boolean }> | 'not_manager' | 'refused' | 'outdated' | 'not_running'
+  >
   /** The latest time the running host reported its spend reaching the alert line, if it has. */
   spendAlert(): PiHostSpendAlert | undefined
   /**
-   * On the primary device, this machine's fingerprint when its keyring already approved the
-   * person's own session with that fingerprint (relay-keyring.ts approvedOwnSessionPrimary); null
+   * On a manager device, the workspace key's fingerprint when its keyring already approved the
+   * person's own session with that fingerprint (relay-keyring.ts approvedOwnSessionManager); null
    * otherwise, or while no relay runs.
    */
   approvedOwnSession(sessionFingerprint: string): Promise<string | null>
-  /** The person came back to the app window: the primary device looks for waiting sessions now. */
+  /** The person came back to the app window: a manager device looks for waiting sessions now. */
   wakeRelayApprovals(): void
   stop(): Promise<boolean>
 } {
@@ -263,12 +327,14 @@ export function createPiDeviceManager(
   const now = options.now ?? Date.now
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
-  const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
+  const publishKeyring = options.start?.keyring ?? publishManagedRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
-  const ownSession = options.start?.ownSession ?? approvedOwnSessionPrimary
+  const ownSession = options.start?.ownSession ?? approvedOwnSessionManager
   const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
   const isEnrolled = options.start?.enrolled ?? relayDeviceEnrolled
   const requestEnrollment = options.start?.requestEnrollment ?? requestRelayDeviceApproval
+  const listApprovers = options.start?.approvers ?? relayApprovers
+  const setManager = options.start?.setManager ?? setRelayDeviceManager
   const startSync = options.start?.sync ?? loadPiDeviceSync
   const syncTarget = () =>
     typeof options.deviceSync === 'function' ? options.deviceSync() : options.deviceSync
@@ -505,6 +571,12 @@ export function createPiDeviceManager(
     if (!(await stopRunning())) return 'host_not_ready'
     if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     let hostState: PiHostState = 'running'
+    const keyringStatePath = join(
+      options.dataDir,
+      'components',
+      'pi-relay',
+      `${pairing.controlPlaneWorkspaceId}.keyring.json`
+    )
     const host = startHost({
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
@@ -512,10 +584,9 @@ export function createPiDeviceManager(
       pidFile: join(options.dataDir, 'pi-host.pid'),
       pairing,
       identity,
-      // Not the workspace's primary: its host opens the wraps the primary made for it.
-      ...(isNonPrimary(pairing)
-        ? { contentKeyWrapsFile: hostContentKeyWrapsPath(options.dataDir, pairing) }
-        : {}),
+      // Every host opens the wraps a manager made for this machine: any manager may start a version.
+      contentKeyWrapsFile: hostContentKeyWrapsPath(options.dataDir, pairing),
+      keyringHeadFile: keyringHeadPath(keyringStatePath),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
@@ -530,6 +601,9 @@ export function createPiDeviceManager(
         emitChange(hostStatus(running))
       },
     })
+    const ownKeys = relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed).then(
+      (signing) => new Set([signing.keyId])
+    )
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
@@ -537,6 +611,21 @@ export function createPiDeviceManager(
       hostOrigin: `http://127.0.0.1:${port}`,
       hostReady: () => host.ready(),
       recheckHost: () => host.recheck(),
+      // This machine's own say over who may command it, on top of the keyring the host verifies.
+      gate: createAccountControlGate({
+        store: createControlGrantStore({ path: controlGrantsPath(options.dataDir) }),
+        workspaceId: pairing.controlPlaneWorkspaceId,
+        deviceId: pairing.runtimeNodeRefId,
+        keyring: () => storedRelayKeyring(keyringStatePath, pairing),
+        own: () => ownKeys,
+        // A key the keyring lists asks this machine's person before it first controls it.
+        ...(options.confirmRelaySession
+          ? {
+              ask: async (entry: AuthorizedSenderKey) =>
+                options.confirmRelaySession!(await controlPrompt(keyringInput, entry)),
+            }
+          : {}),
+      }),
     })
     const liveSession: LiveSession = { ...session }
     const keyringInput = {
@@ -546,27 +635,24 @@ export function createPiDeviceManager(
       workspaceId,
       pairing,
       identity,
-      statePath: join(
-        options.dataDir,
-        'components',
-        'pi-relay',
-        `${pairing.controlPlaneWorkspaceId}.keyring.json`
-      ),
+      statePath: keyringStatePath,
       fetchImpl: options.fetchImpl,
     }
-    // Any other machine keeps the content key wraps the primary made for it where its host reads
+    // Every machine keeps the content key wraps the managers made for it where its host reads
     // them, now and every membership round, so a rotation reaches the host without a restart.
+    // The keyring is read first, so wraps from a manager added since are accepted.
     const keepWraps = () =>
-      void keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }).catch(
-        () => undefined
-      )
-    const wrapsKeeper = isNonPrimary(pairing)
-      ? setInterval(keepWraps, RELAY_MEMBERSHIP_POLL_MS)
-      : undefined
-    if (wrapsKeeper) keepWraps()
-    // The primary device keeps the workspace's sender keyring published; a failure is retried on
-    // the next reconcile and never stops this machine's own host.
-    void publishKeyring(keyringInput).catch(() => 'refused')
+      void verifiedRelayKeyring(keyringInput)
+        .catch(() => undefined)
+        .then(() => keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }))
+        .catch(() => undefined)
+    const wrapsKeeper = setInterval(keepWraps, RELAY_MEMBERSHIP_POLL_MS)
+    // A manager device keeps the workspace's sender keyring published, and wraps the content key,
+    // before this machine's host reads its own wraps; a failure is retried on the next reconcile
+    // and never stops this machine's own host. Any other machine does nothing there.
+    void publishKeyring(keyringInput)
+      .catch(() => 'refused')
+      .finally(keepWraps)
     // It also answers members' sessions asking for the workspace's keys, one prompt at a time.
     const confirm = options.confirmRelaySession
     let answering = false
@@ -585,30 +671,31 @@ export function createPiDeviceManager(
         }
       },
     })
-    const approvals =
-      confirm && pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
-        ? setInterval(() => {
-            void approvalPoll.tick()
-          }, RELAY_APPROVAL_POLL_MS)
-        : undefined
+    // Every machine asks; one that does not manage the keyring hears `not_manager` and waits.
+    const approvals = confirm
+      ? setInterval(() => {
+          void approvalPoll.tick()
+        }, RELAY_APPROVAL_POLL_MS)
+      : undefined
     const wake = approvals ? () => void approvalPoll.wake() : undefined
     wakeApprovals = wake
-    // It also revokes the keys of members who left, which rotates the content key.
-    const departures =
-      pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
-        ? setInterval(() => {
-            if (revoking || answering) return
-            revoking = true
-            void revokeDepartures(keyringInput)
-              .catch(() => 'refused')
-              .finally(() => {
-                revoking = false
-              })
-          }, RELAY_MEMBERSHIP_POLL_MS)
-        : undefined
-    // Any other machine asks the primary device to add its key, until the primary signs it in.
+    // A manager also revokes the keys of members who left, which rotates the content key. Two
+    // managers that do so at once sign one revision each; Adea keeps the first, and the other
+    // signs again on top of it.
+    const departures = setInterval(() => {
+      if (revoking || answering) return
+      revoking = true
+      void revokeDepartures(keyringInput)
+        .catch(() => 'refused')
+        .finally(() => {
+          revoking = false
+        })
+    }, RELAY_MEMBERSHIP_POLL_MS)
+    // A machine not on the keyring asks the manager devices to add its key, until one signs it in.
     let enrolling = false
-    let pending: RelayDeviceApprovalRequest | undefined
+    let pending:
+      | (RelayDeviceApprovalRequest & { approvers?: readonly PiRelayApprover[] })
+      | undefined
     let stopped = false
     const enrollTick = async (retry = false): Promise<boolean> => {
       if (stopped || enrolling || (retry && !pending?.denied)) return false
@@ -616,7 +703,7 @@ export function createPiDeviceManager(
       try {
         const state = await isEnrolled(keyringInput, retry ? undefined : pending?.requestId)
         if (stopped || !targetIsCurrent(target, capturedGeneration)) return false
-        if (state === 'primary' || state === 'enrolled') {
+        if (state === 'manager' || state === 'enrolled') {
           clearInterval(enrollment)
           pending = undefined
           if (state === 'enrolled') options.onEnrollment?.({ state: 'enrolled' })
@@ -643,10 +730,14 @@ export function createPiDeviceManager(
           return false
         pending = asked
         if (asked.denied) return false
+        const approvers = await listApprovers(keyringInput).catch(() => [])
+        if (stopped || !targetIsCurrent(target, capturedGeneration)) return false
+        pending = { ...asked, approvers }
         options.onEnrollment?.({
           state: 'waiting',
           code: asked.fingerprint,
           expiresAt: asked.expiresAt,
+          approvers,
         })
         return true
       } catch {
@@ -678,6 +769,7 @@ export function createPiDeviceManager(
           ? {
               code: pending.fingerprint,
               expiresAt: pending.expiresAt,
+              approvers: pending.approvers ?? [],
               ...(pending.denied ? { denied: true, deviceId: pairing.runtimeNodeRefId } : {}),
             }
           : undefined,
@@ -691,8 +783,8 @@ export function createPiDeviceManager(
           approvalPoll.stop()
           if (wakeApprovals === wake) wakeApprovals = undefined
           if (approvals) clearInterval(approvals)
-          if (departures) clearInterval(departures)
-          if (wrapsKeeper) clearInterval(wrapsKeeper)
+          clearInterval(departures)
+          clearInterval(wrapsKeeper)
           try {
             this.sync?.handle.stop()
           } catch {
@@ -879,6 +971,33 @@ export function createPiDeviceManager(
         return undefined
       return running.pendingEnrollment?.()
     },
+    async setDeviceManager(workspaceId, deviceId, manage) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return 'not_running'
+      return setManager({ ...input, deviceId, manage }).catch(() => 'refused' as const)
+    },
+    async managerChoice(workspaceId) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return null
+      return relayManagerChoice(input).catch(() => null)
+    },
+    async chooseManagers(workspaceId, deviceIds) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return 'not_running'
+      return chooseRelayManagers({ ...input, deviceIds }).catch(() => 'refused' as const)
+    },
+    async revokeDevice(workspaceId, deviceId) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return 'not_running'
+      const members = await relayKeyringMembers(input).catch(() => null)
+      const member = members?.find(
+        (entry) => entry.kind === 'device' && entry.deviceId === deviceId
+      )
+      if (!member) return 'refused'
+      return revokeRelaySessionKey({ ...input, senderKeyId: member.senderKeyId }).catch(
+        () => 'refused' as const
+      )
+    },
     retryEnrollment(workspaceId) {
       if (
         running?.local.workspaceId !== workspaceId ||
@@ -948,4 +1067,31 @@ export function resolvePiHostBundle(
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
     }
   return undefined
+}
+
+/**
+ * The question this machine's person answers before a key the keyring lists first controls it: the
+ * device by the name it was given (or a browser or phone session), whose it is, and its access.
+ */
+async function controlPrompt(
+  input: KeyringInput,
+  entry: AuthorizedSenderKey
+): Promise<RelaySessionApprovalPrompt> {
+  const isSelf = entry.principalId === input.pairing.relay.principalId
+  const name =
+    entry.kind === 'device' && entry.deviceId !== undefined
+      ? await relayDeviceName(input, entry.deviceId).catch(() => undefined)
+      : undefined
+  return {
+    workspaceId: input.workspaceId,
+    requestId: `control:${entry.senderKeyId}`,
+    kind: 'control',
+    memberName: isSelf ? 'You' : 'A workspace member',
+    isSelf,
+    access: entry.scope === 'content' ? 'content' : 'commands',
+    label: name ?? (entry.kind === 'device' ? 'Another machine' : 'A browser or phone session'),
+    sessionFingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
+    deviceFingerprint: await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey),
+    requestedAt: (input.now?.() ?? new Date()).toISOString(),
+  }
 }

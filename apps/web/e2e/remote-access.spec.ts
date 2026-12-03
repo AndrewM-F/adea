@@ -161,7 +161,7 @@ test.describe('the worker gate', () => {
 })
 
 test.describe('approvals', () => {
-  test('a browser the main machine has not approved is offered the request, by workspace', async ({
+  test('a browser no device has approved yet is offered the request, by workspace', async ({
     page,
   }) => {
     await mockWorkspace(page)
@@ -189,7 +189,7 @@ test.describe('approvals', () => {
     await expect(page.getByRole('heading', { name: 'Approvals', level: 1 })).toBeVisible()
     await expect(page.getByText('Personal', { exact: true })).toBeVisible()
     await expect(page.getByRole('status').filter({ hasText: 'Not approved' })).toBeVisible()
-    await page.getByRole('button', { name: 'Ask my main machine' }).click()
+    await page.getByRole('button', { name: 'Ask my devices' }).click()
     await expect(page.getByRole('button', { name: 'Ask again' })).toBeVisible()
     expect(asked).toHaveLength(1)
     // Nothing waits to be decided from a browser that cannot open the machine's requests.
@@ -536,7 +536,7 @@ test.describe('chat', () => {
     await expect(page.getByRole('heading', { name: 'Octy' })).toBeVisible()
     // A browser the main machine has not approved is sent to ask, rather than shown sealed text.
     await expect(page.getByText('Approve this browser to read and send')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Ask your main machine' })).toHaveAttribute(
+    await expect(page.getByRole('link', { name: 'Ask your devices' })).toHaveAttribute(
       'href',
       '/approvals'
     )

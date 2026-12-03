@@ -25,7 +25,7 @@ export type PiSyncPhase =
   | 'failed'
   | 'stopped'
 
-/** An approval of this device that waits on the primary device. */
+/** An approval of this device that waits on a manager device. */
 export type PiSyncApproval = Readonly<{
   /** Shown on both devices, so the person approves the device they mean. */
   fingerprint: string

@@ -161,6 +161,9 @@
         "./harness-catalog": "client",
         "./model-providers": "client",
         "./dev-runtime": "client",
+        "./machine-host": "client",
+        "./project-folders": "client",
+        "./peer-dev": "client",
         "./dev-runtime-terminal": "client",
         "./dev-runtime-stream": "client",
         "./dev-runtime-video": "client",
@@ -213,7 +216,8 @@
         "./workspace-nav": "client",
         "./nav-icons": "client",
         "./nav-row-menu": "client",
-        "./row-actions": "client"
+        "./row-actions": "client",
+        "./host-mark": "client"
       }
     },
     "packages/workspace-ui": {

@@ -66,7 +66,7 @@ const machines: RelayMachine[] = [
     runtimeNodeId: 'n1',
     deviceId: 'rnr_mac',
     name: 'MacBook Pro',
-    primary: true,
+    manager: true,
     state: 'offline',
     lastSeenAt: null,
   },
@@ -232,7 +232,7 @@ describe('Synced section', () => {
         return `device-${index}`
       },
       name: `Device ${index}`,
-      primary: false,
+      manager: false,
       state: 'online' as const,
       lastSeenAt: null,
     }))
@@ -336,15 +336,17 @@ describe('Synced section', () => {
 
   test('waiting for a key pauses newer items and keeps the older ones', async () => {
     mount(fakeLibrary(async () => snapshot({ waitingForKey: true })).library, [])
-    await waitFor(() => text().includes('Waiting for a key from the main machine'), 'the note')
-    expect(text()).toContain('Paused until your main machine shares the newest key.')
+    await waitFor(() => text().includes('Waiting for the newest key'), 'the note')
+    expect(text()).toContain(
+      'Paused until a device that manages this workspace shares the newest key.'
+    )
     expect(text()).toContain('plan.md')
   })
 
   test('a browser that is not approved has nothing to read and says how to get access', () => {
     mount(undefined)
     expect(text()).toContain('Browser not approved yet')
-    expect(text()).toContain('Approve this browser on your main machine')
+    expect(text()).toContain('Approve this browser on another of your devices')
     expect(button('Refresh')).toBeUndefined()
   })
 

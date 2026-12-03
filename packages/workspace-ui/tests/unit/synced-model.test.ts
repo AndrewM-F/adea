@@ -25,12 +25,12 @@ const machine = (
   deviceId: string,
   name: string,
   state: RelayMachine['state'],
-  primary = false
+  manager = false
 ): RelayMachine => ({
   runtimeNodeId: `node-${deviceId}`,
   deviceId,
   name,
-  primary,
+  manager,
   state,
   lastSeenAt: null,
 })
@@ -92,15 +92,15 @@ test('indexed author labels keep first-match and unknown-device behavior', () =>
   expect(resolve(item('d', 'files', 'k-mini'))).toBe('Another device')
 })
 
-test('the Devices card lists the main machine first, drops revoked ones and ends with this browser', () => {
+test('the Devices card lists machines in order with their role, drops revoked ones and ends with this browser', () => {
   const rows = syncedDeviceRows(snapshot, machines)
-  expect(rows.map((row) => [row.name, row.presence, row.main])).toEqual([
-    ['MacBook Pro', 'online', true],
+  expect(rows.map((row) => [row.name, row.presence, row.manager])).toEqual([
     ['Mac mini', 'offline', false],
+    ['MacBook Pro', 'online', true],
     ['This browser', 'reading', false],
   ])
-  expect(rows[0]?.lastWriteAt).toBe('2026-11-01T09:10:00.000Z')
-  expect(rows[1]?.lastWriteAt).toBe('2026-10-31T09:00:00.000Z')
+  expect(rows[1]?.lastWriteAt).toBe('2026-11-01T09:10:00.000Z')
+  expect(rows[0]?.lastWriteAt).toBe('2026-10-31T09:00:00.000Z')
 })
 
 test('device rows resolve the latest author write with one author pass', () => {
@@ -127,8 +127,9 @@ test('device rows resolve the latest author write with one author pass', () => {
     machine(`device-${index}`, `Device ${index}`, 'online', index === 1)
   )
   const rows = syncedDeviceRows({ ...snapshot, authors, lastWrite }, devices)
-  expect(rows[0]?.id).toBe('device-1')
-  expect(rows[0]?.lastWriteAt).toBe(lastWrite['author-65'])
+  expect(rows[1]?.id).toBe('device-1')
+  expect(rows[1]?.manager).toBe(true)
+  expect(rows[1]?.lastWriteAt).toBe(lastWrite['author-65'])
   expect(rows.find((row) => row.id === 'device-0')?.lastWriteAt).toBe(lastWrite['author-64'])
   expect(rows.at(-1)?.id).toBe('this-browser')
   expect(reads).toBeLessThanOrEqual(128)
@@ -167,7 +168,7 @@ test('the notice says items still open when every machine is off, and when a key
   expect(syncedNotice(snapshot, machines)).toBeNull()
   expect(syncedNotice(snapshot, [])).toBeNull()
   expect(syncedNotice({ waitingForKey: true }, machines)).toEqual(
-    expect.objectContaining({ tone: 'warning', title: 'Waiting for a key from the main machine' })
+    expect.objectContaining({ tone: 'warning', title: 'Waiting for the newest key' })
   )
 })
 

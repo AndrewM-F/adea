@@ -158,6 +158,10 @@ export function WorkspaceSettingsSectionBody(props: {
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
             pendingEnrollment={props.services?.relayApprovals?.pendingEnrollment}
             retryEnrollment={props.services?.relayApprovals?.retryEnrollment}
+            setDeviceManager={props.services?.relayApprovals?.setDeviceManager}
+            revokeDevice={props.services?.relayApprovals?.revokeDevice}
+            managerChoice={props.services?.relayApprovals?.managerChoice}
+            chooseManagers={props.services?.relayApprovals?.chooseManagers}
             selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
             workspaceId={props.workspace.id}
           />

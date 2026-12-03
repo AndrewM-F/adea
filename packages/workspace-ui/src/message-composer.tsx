@@ -45,7 +45,7 @@ export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean }>
  */
 export function composerFailureMessage(error: unknown): string {
   return (error as { code?: unknown } | undefined)?.code === 'MACHINE_NOT_CONNECTED'
-    ? 'Not sent. Connect your main machine to send messages. Your draft is kept.'
+    ? 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
     : 'Not sent. Your draft is kept.'
 }
 

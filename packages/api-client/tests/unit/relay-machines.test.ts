@@ -29,46 +29,72 @@ const nodes = [
     pairingState: 'paired',
   },
 ]
+const deskKey = `dpk_${'d'.repeat(32)}`
+// A version 1 keyring: the desk is its genesis and, so far, its only manager.
 const keyring = {
+  keyringVersion: 1,
   primaryDeviceId: desk,
+  primarySigningKeyId: deskKey,
   entries: [
-    { kind: 'device', deviceId: desk },
+    { kind: 'device', deviceId: desk, senderKeyId: deskKey },
     { kind: 'device', deviceId: laptop },
     { kind: 'device', deviceId: vps, revokedAt: '2026-10-31T11:00:00.000Z' },
     { kind: 'device', deviceId: old },
     { kind: 'session' },
   ],
-}
+} as never
 const presence = [
   { deviceId: desk, online: false, lastSeenAt: '2026-10-31T09:00:00.000Z' },
   { deviceId: laptop, online: true, lastSeenAt: '2026-10-31T11:59:00.000Z' },
 ]
 const machines = relayMachines({ nodes, keyring, presence, now })
 
-test('machines list the primary first, with presence, and mark revoked machines', () => {
+test('machines list by name, with their role and presence, and mark revoked machines', () => {
   expect(
-    machines.map(({ name, primary, state, lastSeenAt }) => ({ name, primary, state, lastSeenAt }))
+    machines.map(({ name, manager, state, lastSeenAt }) => ({ name, manager, state, lastSeenAt }))
   ).toEqual([
-    { name: 'Desk', primary: true, state: 'offline', lastSeenAt: '2026-10-31T09:00:00.000Z' },
-    { name: 'Laptop', primary: false, state: 'online', lastSeenAt: '2026-10-31T11:59:00.000Z' },
-    { name: 'Old', primary: false, state: 'revoked', lastSeenAt: null },
-    { name: 'VPS', primary: false, state: 'revoked', lastSeenAt: null },
+    { name: 'Desk', manager: true, state: 'offline', lastSeenAt: '2026-10-31T09:00:00.000Z' },
+    { name: 'Laptop', manager: false, state: 'online', lastSeenAt: '2026-10-31T11:59:00.000Z' },
+    { name: 'Old', manager: false, state: 'revoked', lastSeenAt: null },
+    { name: 'VPS', manager: false, state: 'revoked', lastSeenAt: null },
   ])
-  // A paired machine the primary device has not approved yet cannot run turns.
+  // A paired machine no manager has approved yet cannot run turns.
   const unapproved = relayMachines({
     nodes,
-    keyring: { primaryDeviceId: desk, entries: [{ kind: 'device', deviceId: desk }] },
+    keyring: {
+      keyringVersion: 1,
+      primaryDeviceId: desk,
+      primarySigningKeyId: deskKey,
+      entries: [{ kind: 'device', deviceId: desk, senderKeyId: deskKey }],
+    } as never,
     presence,
     now,
   })
   expect(unapproved.find((machine) => machine.deviceId === laptop)?.state).toBe('not_approved')
 })
 
-test('the primary device runs turns by default, even while it is offline', () => {
-  const choice = chooseRelayMachine(machines, null)
-  expect(choice.reason).toBe('primary')
+test('with no choice, the machine used last runs turns, even while it is offline', () => {
+  const choice = chooseRelayMachine(machines, null, { lastUsedDeviceId: desk })
+  expect(choice.reason).toBe('last_used')
   expect(choice.machine?.deviceId).toBe(desk)
   expect(choice.machine?.state).toBe('offline')
+})
+
+test('with nothing used yet, this machine runs turns, else the one that is online', () => {
+  expect(chooseRelayMachine(machines, null, { thisDeviceId: desk })).toMatchObject({
+    reason: 'this_machine',
+    machine: { deviceId: desk },
+  })
+  // No manager is preferred: the online laptop is the one that can run a turn now.
+  expect(chooseRelayMachine(machines, null)).toMatchObject({
+    reason: 'available',
+    machine: { deviceId: laptop },
+  })
+  // A last-used machine that was revoked since is passed over, never chosen.
+  expect(chooseRelayMachine(machines, null, { lastUsedDeviceId: vps })).toMatchObject({
+    reason: 'available',
+    machine: { deviceId: laptop },
+  })
 })
 
 test('an explicit second machine is used, and an offline choice is never replaced', () => {
@@ -82,7 +108,7 @@ test('an explicit second machine is used, and an offline choice is never replace
     presence: [{ deviceId: laptop, online: false, lastSeenAt: null }],
     now,
   })
-  // The laptop is offline and the desk is the primary: the choice stays the laptop.
+  // The laptop is offline: the choice stays the laptop, and no other machine stands in.
   expect(chooseRelayMachine(offline, laptop)).toMatchObject({
     reason: 'chosen',
     machine: { deviceId: laptop, state: 'offline' },

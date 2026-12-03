@@ -1,4 +1,4 @@
-type ApprovalResult = Readonly<{ approved: number; declined: number }> | 'not_primary' | 'refused'
+type ApprovalResult = Readonly<{ approved: number; declined: number }> | 'not_manager' | 'refused'
 
 /** The round after one that found sessions to answer. */
 export const RELAY_APPROVAL_ACTIVE_MS = 5_000

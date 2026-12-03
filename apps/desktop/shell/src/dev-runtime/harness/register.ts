@@ -210,6 +210,12 @@ export type HarnessRuntimeInput = {
    */
   memoryPreamble?: (workspaceId: string) => MemoryPreamble | undefined
   /**
+   * adea#316: the session's project as the harness should know it (the project's folders on this
+   * computer and on other machines), or undefined when there is nothing to say. It joins the first
+   * delivery after the memory preamble, and only when something is delivered anyway.
+   */
+  projectContext?: (session: RuntimeSession) => string | undefined
+  /**
    * ADR 0012 agent proposals: stores `text` as a pending, agent-sourced
    * entry of the named workspace. Absent, `dev.memory.propose` refuses
    * typed `capability_unavailable`.
@@ -1916,11 +1922,20 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ? params.initialPrompt
         : undefined
     if (memoryText !== undefined || prompt !== undefined) {
+      let projectText: string | undefined
+      try {
+        projectText = input.projectContext?.(nextSession)
+      } catch {
+        // The project's folders are context, never a reason to fail the launch.
+        projectText = undefined
+      }
       await deliverInitialPrompt({
         session: nextSession,
         run,
         ...(deliveryConnection ? { connection: deliveryConnection } : {}),
-        prompt: [memoryText, prompt].filter((part) => part !== undefined).join('\n\n'),
+        prompt: [memoryText, projectText, prompt]
+          .filter((part) => part !== undefined && part.length > 0)
+          .join('\n\n'),
         ...(prompt !== undefined ? { userPrompt: prompt } : {}),
         ...(memoryText !== undefined && memory.preamble
           ? { memory: { entries: memory.preamble.includedEntries, bytes: memory.preamble.bytes } }

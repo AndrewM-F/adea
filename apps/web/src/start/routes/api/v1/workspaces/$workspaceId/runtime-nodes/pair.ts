@@ -18,7 +18,13 @@ import {
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../server/effect/workspace-route'
-import { relayPrimaryDevice } from '../../../../../../../server/pi-device-relay-primary'
+import { keyringHead } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  relayKeyringAnchor,
+  verifiedStoredRelayKeyring,
+} from '../../../../../../../server/pi-device-relay-primary'
+import { relayObject } from '../../../../../../../server/pi-device-relay'
+import { workerBindings } from '../../../../../../../server/worker-bindings'
 import {
   handleDesktopWorkspacePreflight,
   withDesktopWorkspaceCors,
@@ -34,6 +40,18 @@ import {
   readJsonBody,
   runtimeNodeRefusalResponse,
 } from '../../../../../../../server/runtime-node-route'
+
+/** The stored sender keyring, parsed, or null when there is none or no relay binding. */
+async function storedRelayKeyringText(controlPlaneWorkspaceId: string): Promise<unknown> {
+  const namespace = workerBindings()?.PI_DEVICE_RELAY
+  if (!namespace) return null
+  try {
+    const stored = await relayObject(namespace, controlPlaneWorkspaceId, '/keyring')
+    return stored.status === 200 ? ((await stored.json()) as unknown) : null
+  } catch {
+    return null
+  }
+}
 
 function post(request: Request, workspaceId: string) {
   return runWriteRequest(
@@ -97,16 +115,30 @@ function post(request: Request, workspaceId: string) {
             workspaceId,
           })
           // What the node's own Pi host needs to serve this workspace: the Control Plane workspace it
-          // answers for, and for the end-to-end relay the principal it acts for and the primary device
-          // whose key signs the sender keyring. All are public identifiers.
+          // answers for, and for the end-to-end relay the principal it acts for and the keyring's
+          // anchor (genesis) device, whose key every machine pins and every manager chains to. It
+          // stays the same once a keyring exists, whichever device manages it now. All are public
+          // identifiers. Once a keyring exists, also its head (version, revision, digest, last
+          // manager certificate, revocations): a machine that has accepted no keyring yet trusts the
+          // chain from there rather than from the genesis key alone, so a manager removed before it
+          // paired, the genesis device included, cannot hand it a branch.
           const scope = await controlPlaneScopeIds(database, { workspaceId })
-          const primary = relayPrimaryDevice(await listRuntimeNodesForUser(database, workspaceId))
+          const stored = scope?.workspaceId ? await storedRelayKeyringText(scope.workspaceId) : null
+          const primary = relayKeyringAnchor(
+            await listRuntimeNodesForUser(database, workspaceId),
+            stored
+          )
+          const keyring =
+            primary && scope?.workspaceId
+              ? await verifiedStoredRelayKeyring(stored, primary, scope.workspaceId)
+              : null
           const piHost = {
             controlPlaneWorkspaceId: scope?.workspaceId ?? null,
             assertionIssuer: runtimeNodeServiceIssuer(node.controlPlaneRuntimeNodeRefId),
             relay: primary && {
               principalId: `user:${resolution.principal.userId}`,
               ...primary,
+              ...(keyring ? { keyringHead: await keyringHead(keyring) } : {}),
             },
           }
           return workspaceJsonResponse({ node, piHost }, resolution, request, {

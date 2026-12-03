@@ -1,5 +1,5 @@
-// The primary device's checkpoint writer (sync-compaction design 2.7, rollout step 4). A checkpoint
-// is a primary-signed log entry naming a sealed snapshot of every live head in every namespace
+// The coordinator's checkpoint writer (sync-compaction design 2.7, rollout step 4): the keyring's
+// first manager writes them (index.ts). A checkpoint is a manager-signed log entry naming a sealed snapshot of every live head in every namespace
 // through `throughSeq`; once Adea registers it, a device whose cursor the Control Plane prunes past
 // adopts it instead of reading the whole log (device-sync.ts `pull`). Pruning itself stays a
 // Control Plane concern: this only writes and registers checkpoints.
@@ -68,7 +68,7 @@ export function piSyncCheckpointReaderVersion(
     : undefined
 }
 
-/** The fixed item id of a workspace's checkpoint chain, the same on every primary. */
+/** The fixed item id of a workspace's checkpoint chain, the same on every manager. */
 export async function piSyncCheckpointItemId(controlPlaneWorkspaceId: string): Promise<string> {
   const digest = await sha256(
     new TextEncoder().encode(`adea-sync-checkpoints:${controlPlaneWorkspaceId}`)
@@ -184,8 +184,10 @@ export function createPiSyncCheckpointer(
   options: Readonly<{
     statePath: string
     controlPlaneWorkspaceId: string
-    /** This device's key: the primary's, or the writer never runs. */
+    /** This device's key, a manager's: the engine runs the writer on the coordinator only. */
     keyId: string
+    /** The keys whose rewraps count in a snapshot (`authorityKeyIds` of the current keyring). */
+    managerKeyIds: () => Promise<readonly string[]>
     /** Whether writing is turned on (`piSyncCheckpointsEnabled`); off by default. */
     enabled: () => boolean
     /** The rollout gate (`checkpointReadersCurrent` over Adea's machine list). */
@@ -369,7 +371,7 @@ export function createPiSyncCheckpointer(
     const entryId = newSyncEntryId()
     const prev = latest ? { entryId: latest.entryId, throughSeq: latest.throughSeq } : null
     const items = await syncSnapshotItems(state.entries, {
-      primarySigningKeyId: options.keyId,
+      managerKeyIds: await options.managerKeyIds(),
       tombstonesSinceMs: at - PI_SYNC_TOMBSTONE_MS,
       reseal: (objectId, dataKey) => sync.resealDataKey(objectId, dataKey),
     })

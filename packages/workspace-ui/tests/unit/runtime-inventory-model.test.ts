@@ -112,7 +112,7 @@ test('machine approval matches the registered device and preserves a revocation'
     runtimeNodeId: 'node-a',
     deviceId: 'device-a',
     name: 'Desk',
-    primary: true,
+    manager: true,
     state: 'online',
     lastSeenAt: null,
   } as const

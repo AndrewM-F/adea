@@ -49,6 +49,8 @@ export type DirectKeyringSession = Readonly<{
   senderKeyId: string
   fingerprint: string
   approvedAt: string
+  /** `full` runs work; `view` only reads history (the entry's content scope). */
+  access: 'full' | 'view'
   revokedAt?: string
 }>
 
@@ -153,13 +155,16 @@ function revisionFloor(statePath: string): number {
 }
 
 /**
- * Lists one paired session's keys in a new revision, with command access, as this machine's own
- * person (the code they handed out is their approval). A key already listed is not listed twice;
- * a revoked key is refused.
+ * Lists one paired session's keys in a new revision, as this machine's own person (the code they
+ * handed out is their approval). `full` access (the default, and what every entry before access
+ * existed has) runs work; `view` lists the key with the content scope, so the host refuses its
+ * commands and it only reads history. A key already listed is not listed twice; a revoked key is
+ * refused.
  */
 export async function approveDirectSession(
   input: DirectKeyringInput,
-  session: Readonly<{ signingPublicKey: string; encryptionPublicKey: string }>
+  session: Readonly<{ signingPublicKey: string; encryptionPublicKey: string }>,
+  access: 'full' | 'view' = 'full'
 ): Promise<AuthorizedSenderKeyring> {
   const current = await readDirectKeyring(input)
   const senderKeyId = await relaySigningKeyId('session', session.signingPublicKey)
@@ -185,6 +190,7 @@ export async function approveDirectSession(
           encryptionKeyId: await relayEncryptionKeyId(session.encryptionPublicKey),
           encryptionPublicKey: session.encryptionPublicKey,
           approvedAt: issuedAt,
+          ...(access === 'view' ? { scope: 'content' as const } : {}),
         },
       ],
     },
@@ -193,6 +199,10 @@ export async function approveDirectSession(
 }
 
 /** The keys of this machine itself (its device key and local approver), never revoked here. */
+export async function directOwnKeyIds(input: DirectKeyringInput): Promise<Set<string>> {
+  return ownKeyIds(input)
+}
+
 async function ownKeyIds(input: DirectKeyringInput): Promise<Set<string>> {
   const { base } = await signed(input)
   return new Set(base.entries.map((entry) => entry.senderKeyId))
@@ -211,6 +221,7 @@ export async function directKeyringSessions(
       senderKeyId: entry.senderKeyId,
       fingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
       approvedAt: entry.approvedAt,
+      access: entry.scope === 'content' ? 'view' : 'full',
       ...(entry.revokedAt === undefined ? {} : { revokedAt: entry.revokedAt }),
     })
   }

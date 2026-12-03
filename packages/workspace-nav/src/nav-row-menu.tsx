@@ -14,6 +14,7 @@ import {
   Dot,
   Ellipsis,
   FolderInput,
+  FolderMinus,
   FolderOpen,
   FolderPlus,
   GitBranch,
@@ -76,6 +77,8 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   fork: GitFork,
   'archive-sessions': Archive,
   remove: Trash2,
+  'add-folder': FolderPlus,
+  'remove-folder': FolderMinus,
 }
 
 /** A row's ⋯ menu, rendered from the adapter's menu data. */

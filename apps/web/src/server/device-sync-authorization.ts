@@ -1,5 +1,8 @@
 import {
+  isKeyringManager,
   relaySigningKeyId,
+  AuthorizedSenderKeyringSchema,
+  keyringHead,
   verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKey,
   type AuthorizedSenderKeyring,
@@ -25,7 +28,7 @@ import { runtimeEnvironment } from './effect/runtime-config'
 
 /**
  * Encrypted device sync (adea-ai/adea#1864). A device or session signs each request with its
- * relay signing key; the worker checks that signature against the workspace keyring the primary
+ * relay signing key; the worker checks that signature against the workspace keyring a manager
  * device signed before it forwards anything to the Control API. Every body is routing metadata or
  * ciphertext: object ids, padded sizes and sealed log entries, never a name, a path or plaintext.
  *
@@ -172,8 +175,12 @@ export async function authorizeSyncRequest(input: {
     return { status: 409, code: 'SYNC_KEYRING_UNAVAILABLE' }
   let keyring: AuthorizedSenderKeyring
   try {
+    // Adea's stored keyring, verified against the one before when it was published, is checked
+    // from its own head, so a compacted manager chain still verifies.
+    const parsed = AuthorizedSenderKeyringSchema.parse(input.keyring)
     keyring = await verifyAuthorizedSenderKeyring({
-      keyring: input.keyring,
+      keyring: parsed,
+      head: await keyringHead(parsed),
       workspaceId: input.workspaceId,
       pinned: {
         primaryDeviceId: input.primary.primaryDeviceId,
@@ -217,9 +224,9 @@ export async function authorizeSyncRequest(input: {
   if (operation === ControlApiOperations.uploadDeviceSyncObject.operation)
     return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
   if (operation === ControlApiOperations.registerDeviceSyncCheckpoint.operation) {
-    // Only the pinned primary writes checkpoints; the Control Plane cannot check that itself, since
-    // it does not hold the keyring. The keyring was verified against the pinned primary above.
-    if (author.senderKeyId !== keyring.primarySigningKeyId)
+    // Only a manager device writes checkpoints; the Control Plane cannot check that itself, since
+    // it does not hold the keyring. The keyring was verified along its chain from the anchor above.
+    if (!isKeyringManager(keyring, author.senderKeyId))
       return { status: 403, code: 'SYNC_AUTHOR_NOT_PRIMARY' }
     return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
   }

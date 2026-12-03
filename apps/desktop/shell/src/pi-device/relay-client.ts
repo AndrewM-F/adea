@@ -1,9 +1,11 @@
 // The machine's end of the Pi device relay: one outbound WebSocket to Adea. Nothing listens on the
 // network.
 //
-// Each frame carries a sealed envelope from one of the user's approved sessions, or the primary
-// device's signed sender keyring. The client hands each to the loopback Pi host unchanged and
+// Each frame carries a sealed envelope from one of the user's approved sessions, or the sender
+// keyring a manager device signed. The client hands each to the loopback Pi host unchanged and
 // returns its answer: it never decrypts an envelope or judges a keyring. The Pi host verifies both.
+// Before a command reaches the host, this machine's grant store may refuse it (`gate`): it reads
+// only the envelope's public header.
 //
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
@@ -62,6 +64,11 @@ export type RelayClientOptions = Readonly<{
   clearTimer?: (timer: unknown) => void
   /** Connection state only, never a frame. */
   onState?: (state: 'connected' | 'disconnected') => void
+  /**
+   * This machine's own check of a command envelope before the host sees it (account-control-gate.ts):
+   * a refusal is answered as is, with its code, and never reaches the host.
+   */
+  gate?: (envelope: string) => Promise<Readonly<{ status: number; code: string }> | undefined>
 }>
 
 function defaultOpen(url: string, headers: Record<string, string>): RelaySocket {
@@ -185,13 +192,29 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
         return
       }
       inFlight += 1
-      const answering = keyringBarrier.then(() =>
-        answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
-      )
+      const answering = keyringBarrier.then(async () => {
+        if (frame.type !== 'keyring' && options.gate) {
+          const refused = await options.gate(frame.envelope).catch(() => ({
+            status: 503,
+            code: 'CONTROL_GRANTS_UNAVAILABLE',
+          }))
+          if (refused)
+            return {
+              type: 'response' as const,
+              id: frame.id,
+              status: refused.status,
+              body: JSON.stringify({ code: refused.code }),
+              gated: true as const,
+            }
+        }
+        return answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
+      })
       if (frame.type === 'keyring') keyringBarrier = answering.catch(() => undefined)
       void answering
-        .then((response) => {
-          if (response.status >= 500) options.recheckHost?.()
+        .then((answer) => {
+          const { gated, ...response } = { gated: false, ...answer }
+          // A refusal of this machine's own grant store says nothing of the host.
+          if (response.status >= 500 && !gated) options.recheckHost?.()
           // A frame answered after its socket closed is dropped: Adea has already failed it.
           if (socket === current) socket.send(JSON.stringify(response))
         })

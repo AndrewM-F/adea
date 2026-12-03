@@ -46,7 +46,7 @@ import {
 import { createDeviceSync, DeviceSyncRequestError } from '@adea-ai/api-client/device-sync'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
-import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'
+import { derivedContentKey } from '../shell/src/pi-device/relay-content-keys'
 import {
   keptSyncContentKeys,
   piSyncWrapsPath,
@@ -468,12 +468,12 @@ describe('desktop synced folder', () => {
     }
   })
 
-  test('a device Adea does not know asks the primary device once and shows the fingerprint', async () => {
+  test('a device Adea does not know asks its manager devices once and shows the fingerprint', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'pi-sync-approval-'))
     const clock = { ms: Date.parse('2026-10-31T00:00:00.000Z') }
     const asked: string[] = []
     let known = false
-    let answer: { fingerprint: string; expiresAt: string } | 'primary' | 'refused' = {
+    let answer: { fingerprint: string; expiresAt: string } | 'manager' | 'refused' = {
       fingerprint: 'ab12-cd34',
       expiresAt: '2026-10-31T00:10:00.000Z',
     }
@@ -1135,7 +1135,7 @@ describe('desktop synced folder', () => {
 })
 
 describe('sync keys and codes', () => {
-  test('a primary device derives its versions; another device opens only the pinned primary wraps', async () => {
+  test('the genesis device derives its versions from before managers; another device opens only wraps a manager signed', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'pi-sync-keys-'))
     const primaryIdentity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
     const deviceIdentity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
@@ -1211,12 +1211,14 @@ describe('sync keys and codes', () => {
       recipientKeyId: primary.keyId,
       keyringStatePath,
       headers: () => ({}),
+      // It reads its wraps like every device; none were made for the versions it derived alone.
+      fetchImpl: (async () => Response.json({ wraps: [] })) as unknown as typeof fetch,
     })()
     expect(own.map((key) => key.ckv)).toEqual([3, 2, 1])
 
     const wrap = (ckv: number, signer = primary) =>
       wrapContentKey({
-        contentKey: primaryContentKey(primaryIdentity, CP_WORKSPACE, ckv),
+        contentKey: derivedContentKey(primaryIdentity, CP_WORKSPACE, ckv),
         keyring: { ...keyring, primarySigningKeyId: signer.keyId },
         recipientKeyId: device.keyId,
         primary: signer,
@@ -1255,7 +1257,7 @@ describe('sync keys and codes', () => {
     const keptText = readFileSync(keptFile, 'utf8')
     expect((JSON.parse(keptText) as { wraps: unknown[] }).wraps).toEqual([wraps[0], wraps[1]])
     for (const ckv of [1, 2]) {
-      const { raw } = primaryContentKey(primaryIdentity, CP_WORKSPACE, ckv)
+      const { raw } = derivedContentKey(primaryIdentity, CP_WORKSPACE, ckv)
       expect(keptText).not.toContain(Buffer.from(raw).toString('base64url'))
       expect(keptText).not.toContain(Buffer.from(raw).toString('base64'))
       expect(keptText).not.toContain(Buffer.from(raw).toString('hex'))
@@ -1267,15 +1269,17 @@ describe('sync keys and codes', () => {
     )
     const kept = await keptSyncContentKeys(otherInput)!()
     expect(kept.map((key) => key.ckv)).toEqual([2, 1])
-    // The primary derives its keys and keeps none.
-    expect(
-      keptSyncContentKeys({
-        ...otherInput,
-        pairing: pairing('rnr_PRIMARY'),
-        identity: primaryIdentity,
-        recipientKeyId: primary.keyId,
-      })
-    ).toBeUndefined()
+    // The genesis device keeps wraps too (another manager may make the next version), and still
+    // derives the versions from before managers that no wrap holds.
+    const genesisKept = keptSyncContentKeys({
+      ...otherInput,
+      pairing: pairing('rnr_PRIMARY'),
+      identity: primaryIdentity,
+      recipientKeyId: primary.keyId,
+      keyringStatePath,
+      wrapsPath: piSyncWrapsPath(join(directory, 'genesis-data'), CP_WORKSPACE),
+    })
+    expect((await genesisKept!()).map((key) => key.ckv)).toEqual([3, 2, 1])
   })
 
   test('log codes never carry a message', () => {

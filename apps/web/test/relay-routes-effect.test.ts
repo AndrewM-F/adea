@@ -12,6 +12,7 @@ import {
 import {
   generateRelaySigningKeyPair,
   encodeBase64Url,
+  signAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Effect } from 'effect'
 import { familyProblems } from './contracts/route-families-encoded'
@@ -422,6 +423,12 @@ const relayPath = `/api/v1/workspaces/${WORKSPACE_ID}/relay`
 const names = () => calls.map((call) => call.name)
 const callsNamed = (name: string) => calls.filter((call) => call.name === name)
 
+/** The relay object calls of an approval, apart from the stored keyring read to learn its managers. */
+const approvalCalls = () =>
+  callsNamed('relayObject')
+    .filter(({ args }) => args[1] !== '/keyring')
+    .map(({ args }) => args[2])
+
 beforeEach(() => {
   calls.length = 0
   failures.clear()
@@ -681,6 +688,18 @@ describe('relay keyring', () => {
     objectReply = () => text(404, '')
     const none = await keyringRoute.GET!({ request: send('GET', path), params })
     expect(await snapshot(none)).toMatchObject({ body: { keyring: null }, status: 200 })
+    // A device waiting for approval asks who can approve it: before a keyring, the first machine.
+    const approvers = await keyringRoute.GET!({
+      request: send('GET', `${path}?approvers=1`),
+      params,
+    })
+    expect(await snapshot(approvers)).toMatchObject({
+      body: {
+        keyring: null,
+        approvers: [{ deviceId: NODE.controlPlaneRuntimeNodeRefId, name: 'Desk' }],
+      },
+      status: 200,
+    })
     objectReply = () => text(200, '[1,2]')
     const unreadable = await keyringRoute.GET!({ request: send('GET', path), params })
     expect(await snapshot(unreadable)).toMatchObject({ body: unavailable, status: 503 })
@@ -690,7 +709,45 @@ describe('relay keyring', () => {
   })
 
   test('publishes the keyring: 202 when no machine is connected, the machine answer otherwise', async () => {
-    const keyring = { revision: 4, workspaceId: CP_WORKSPACE }
+    // A keyring the workspace's first paired machine signed, as every machine verifies it.
+    const genesis = await generateRelaySigningKeyPair('device')
+    failures.set('primarySigningPublicKey', genesis.publicKey)
+    objectReply = (target) => (target === '/keyring' ? text(404, '') : Response.json({}))
+    const signed = (revision: number, signer = genesis) =>
+      signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 1,
+          workspaceId: CP_WORKSPACE,
+          revision,
+          issuedAt: '2031-01-01T00:00:00.000Z',
+          primaryDeviceId: NODE.controlPlaneRuntimeNodeRefId,
+          primarySigningKeyId: signer.keyId,
+          entries: [
+            {
+              senderKeyId: signer.keyId,
+              kind: 'device',
+              principalId: 'user:user-1',
+              deviceId: NODE.controlPlaneRuntimeNodeRefId,
+              signingPublicKey: signer.publicKey,
+              approvedAt: '2031-01-01T00:00:00.000Z',
+            },
+          ],
+        },
+        signer
+      )
+    // A keyring no manager signed is never kept or handed on.
+    const forged = await keyringRoute.PUT!({
+      request: send('PUT', path, {
+        body: await signed(4, await generateRelaySigningKeyPair('device')),
+      }),
+      params,
+    })
+    expect(await snapshot(forged)).toMatchObject({
+      body: { code: 'RELAY_KEYRING_REFUSED' },
+      status: 409,
+    })
+    expect(names()).not.toContain('publishRelayKeyring')
+    const keyring = await signed(4)
     const offline = await keyringRoute.PUT!({
       request: send('PUT', path, { body: keyring }),
       params,
@@ -706,6 +763,31 @@ describe('relay keyring', () => {
       params,
     })
     expect(await snapshot(answered)).toMatchObject({ body: { accepted: true }, status: 201 })
+    // Once revision 5 is stored, an older revision is a rollback and is refused.
+    const newer = JSON.stringify(await signed(5))
+    objectReply = (target) => (target === '/keyring' ? text(200, newer) : Response.json({}))
+    const rollback = await keyringRoute.PUT!({
+      request: send('PUT', path, { body: keyring }),
+      params,
+    })
+    expect(await snapshot(rollback)).toMatchObject({
+      body: { code: 'RELAY_KEYRING_REFUSED' },
+      status: 409,
+    })
+    expect(callsNamed('publishRelayKeyring')).toHaveLength(2)
+    // A stored keyring that no longer verifies is never replaced unchecked: a lower revision, or
+    // anything else, would follow it.
+    const damaged = JSON.stringify({ ...JSON.parse(newer), signature: 'A'.repeat(86) })
+    objectReply = (target) => (target === '/keyring' ? text(200, damaged) : Response.json({}))
+    const overDamaged = await keyringRoute.PUT!({
+      request: send('PUT', path, { body: await signed(6) }),
+      params,
+    })
+    expect(await snapshot(overDamaged)).toMatchObject({
+      body: { code: 'RELAY_KEYRING_REFUSED' },
+      status: 409,
+    })
+    expect(callsNamed('publishRelayKeyring')).toHaveLength(2)
   })
 
   test('answers 400 for an empty, unreadable or foreign keyring, writing nothing', async () => {
@@ -920,7 +1002,7 @@ describe('relay session approvals', () => {
     expect(await snapshot(badPrincipal)).toMatchObject({ body: invalid, status: 400 })
   })
 
-  test('keeps only a denial signed by the workspace primary for the exact device request', async () => {
+  test('keeps only a denial a manager device signed for the exact device request', async () => {
     const primary = await generateRelaySigningKeyPair('device')
     failures.set('primarySigningPublicKey', primary.publicKey)
     const approval = {
@@ -952,12 +1034,25 @@ describe('relay session approvals', () => {
         params: { requestId: REQUEST_ID, workspaceId: WORKSPACE_ID },
       })
     expect((await submit(await sign('different-workspace'))).status).toBe(400)
-    expect(callsNamed('relayObject').map(({ args }) => args[2])).toEqual(['GET'])
+    expect(approvalCalls()).toEqual(['GET'])
+    // A denial signed by a key that does not manage the keyring is refused too.
+    const stranger = await generateRelaySigningKeyPair('device')
+    const forged = encodeBase64Url(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          'Ed25519',
+          stranger.privateKey,
+          piRelayDeviceDenialSigningInput(CP_WORKSPACE, approval)
+        )
+      )
+    )
+    expect((await submit(forged)).status).toBe(400)
+    expect(approvalCalls()).toEqual(['GET', 'GET'])
     expect(await snapshot(await submit(await sign(CP_WORKSPACE)))).toMatchObject({
       body: { denied: true },
       status: 200,
     })
-    expect(callsNamed('relayObject').map(({ args }) => args[2])).toEqual(['GET', 'GET', 'PUT'])
+    expect(approvalCalls()).toEqual(['GET', 'GET', 'GET', 'PUT'])
   })
 
   test("closes another member's request only for a manager, 404 for a member", async () => {

@@ -103,10 +103,10 @@ row(
   async (harness) => {
     const web = await harness.approveClient('Laptop browser')
     const phone = await harness.approveClient('Phone')
-    // With no choice made, the primary device runs the turn.
+    // With no choice made and none used before, the first online machine runs the turn.
     const first = await web.choose(null)
     expect(first).toMatchObject({
-      reason: 'primary',
+      reason: 'available',
       machine: { name: 'Desktop', state: 'online' },
     })
     const onDesktop = await web.call(harness.desktop)(turn('plan the release'))
@@ -479,7 +479,7 @@ row(
     })
     expect(late).toMatchObject({ kind: 'answered', status: 400 })
     expect(JSON.parse((late as { body: string }).body).code).toMatch(/EXPIRED/)
-    // A key the server slipped into the keyring: the machines keep the primary-signed one.
+    // A key the server slipped into the keyring: the machines keep the one a manager signed.
     const mallory = await generateRelaySigningKeyPair('session')
     const forged = (await harness.storedKeyring()) as Record<string, unknown> & {
       revision: number
@@ -531,7 +531,10 @@ row(
     ).toMatchObject({ kind: 'answered', status: 401 })
     // The browser no longer trusts what the server now serves, instead of trusting Mallory.
     expect((await failure(web.keyring())).code).toBe('RELAY_PRIMARY_CHANGED')
-    // The primary device's next genuine keyring is taken again, and the browser trusts it again.
+    // The manager device's next genuine keyring is taken again, and the browser trusts it again.
+    // The relay never stores a second keyring at a revision it holds, so it is signed past the
+    // forged one.
+    harness.revision += 1
     await harness.publishKeyring()
     expect(harness.vps.endpoint.keyringRevision()).toBe(harness.revision)
     expect((await web.keyring()).revision).toBe(harness.revision)

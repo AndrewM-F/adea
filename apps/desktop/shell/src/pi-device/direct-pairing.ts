@@ -59,10 +59,25 @@ export type DirectPairResponder = Readonly<{
   primarySigningPublicKey: string
 }>
 
+/**
+ * What this machine's person chose when they asked for the code: the access the paired session
+ * gets here, and whether this machine also controls it (`both`, the reverse half of a two-way
+ * link this machine asked for).
+ */
+export type DirectPairGrant = Readonly<{
+  access: 'full' | 'view'
+  direction: 'it-controls-this' | 'both'
+}>
+
+export const DIRECT_PAIR_DEFAULT_GRANT: DirectPairGrant = Object.freeze({
+  access: 'full',
+  direction: 'it-controls-this',
+})
+
 export type DirectPairingOptions = Readonly<{
   responder: () => DirectPairResponder | undefined
-  /** Lists the paired session's keys and answers the signed keyring revision. */
-  approve: (hello: DirectPairHello) => Promise<AuthorizedSenderKeyring>
+  /** Lists the paired session's keys with the code's grant and answers the signed keyring revision. */
+  approve: (hello: DirectPairHello, grant: DirectPairGrant) => Promise<AuthorizedSenderKeyring>
   random?: (length: number) => Uint8Array
   now?: () => number
   /** One line per outcome; never the code, a share or a tag. */
@@ -96,6 +111,7 @@ export function createDirectPairing(options: DirectPairingOptions) {
         attempts: number
         byNetwork: Map<string, number>
         generation: number
+        grant: DirectPairGrant
       }
     | undefined
   let generation = 0
@@ -132,8 +148,13 @@ export function createDirectPairing(options: DirectPairingOptions) {
   }
 
   return {
-    /** A new code, replacing any live one and its runs. Only the caller shows it. */
-    issueCode(): Readonly<{ code: string; expiresAt: number }> {
+    /**
+     * A new code, replacing any live one and its runs. Only the caller shows it. The session it
+     * pairs gets `grant` (full access, the peer controls this machine, unless the person chose otherwise).
+     */
+    issueCode(
+      grant: DirectPairGrant = DIRECT_PAIR_DEFAULT_GRANT
+    ): Readonly<{ code: string; expiresAt: number }> {
       const shown = generateDirectPairCode(random)
       generation += 1
       runs.clear()
@@ -143,6 +164,7 @@ export function createDirectPairing(options: DirectPairingOptions) {
         attempts: 0,
         byNetwork: new Map(),
         generation,
+        grant: { access: grant.access, direction: grant.direction },
       }
       return { code: shown, expiresAt: code.expiresAt }
     },
@@ -254,11 +276,16 @@ export function createDirectPairing(options: DirectPairingOptions) {
         return refuse(403, 'DIRECT_PAIR_WRONG_CODE')
       }
       // Burned before the keyring is signed: one code pairs one session.
+      const grant = current.grant
       code = undefined
       runs.clear()
       try {
-        const keyring = await options.approve(run.hello)
-        log(`paired "${run.hello.label}" directly; it can now run work on this machine`)
+        const keyring = await options.approve(run.hello, grant)
+        log(
+          grant.access === 'full'
+            ? `paired "${run.hello.label}" directly; it can now run work on this machine`
+            : `paired "${run.hello.label}" directly; it can read history on this machine but not run work`
+        )
         return { status: 200, body: { keyring } }
       } catch (error) {
         log(`could not list the paired session: ${(error as Error)?.message}`)

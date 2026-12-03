@@ -368,6 +368,12 @@ export function piHostEnvironment(
      * without that feature ignores it.
      */
     contentKeyWrapsFile?: string
+    /**
+     * The head of the newest sender keyring this machine's desktop accepted (relay-keyring.ts
+     * `keyringHeadPath`): the host takes no keyring that does not extend it, and follows a
+     * compacted manager chain from it. A host without that feature ignores it.
+     */
+    keyringHeadFile?: string
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -398,6 +404,7 @@ export function piHostEnvironment(
     ...(input.contentKeyWrapsFile
       ? { PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE: input.contentKeyWrapsFile }
       : {}),
+    ...(input.keyringHeadFile ? { PI_HOST_RELAY_KEYRING_HEAD_FILE: input.keyringHeadFile } : {}),
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
@@ -731,6 +738,8 @@ export function startPiHost(
     machine?: PiHostMachine
     /** On a machine that is not the primary: the content key wraps file its host opens. */
     contentKeyWrapsFile?: string
+    /** The head of the newest sender keyring the desktop accepted, which the host extends. */
+    keyringHeadFile?: string
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     /** The executable that runs the bundle; the shell's own Bun by default. */

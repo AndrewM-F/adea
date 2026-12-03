@@ -16,7 +16,8 @@ export type SyncedPresence = 'online' | 'offline' | 'reading'
 export type SyncedDeviceRow = Readonly<{
   id: string
   name: string
-  main: boolean
+  /** Whether it manages the workspace's devices. */
+  manager: boolean
   presence: SyncedPresence
   /** ISO time this author last wrote to the log, when it has. */
   lastWriteAt?: string
@@ -116,20 +117,18 @@ export function syncedDeviceRows(
       if (latest === undefined || Date.parse(at) > Date.parse(latest)) lastWrites.set(deviceId, at)
     }
   }
-  const rows: SyncedDeviceRow[] = visibleMachines
-    .map((machine) => {
-      const lastWriteAt = lastWrites.get(machine.deviceId)
-      const presence: SyncedPresence = machine.state === 'online' ? 'online' : 'offline'
-      return {
-        id: machine.deviceId,
-        name: machine.name,
-        main: machine.primary,
-        presence,
-        ...(lastWriteAt === undefined ? {} : { lastWriteAt }),
-      }
-    })
-    .toSorted((left, right) => Number(right.main) - Number(left.main))
-  rows.push({ id: 'this-browser', name: 'This browser', main: false, presence: 'reading' })
+  const rows: SyncedDeviceRow[] = visibleMachines.map((machine) => {
+    const lastWriteAt = lastWrites.get(machine.deviceId)
+    const presence: SyncedPresence = machine.state === 'online' ? 'online' : 'offline'
+    return {
+      id: machine.deviceId,
+      name: machine.name,
+      manager: machine.manager,
+      presence,
+      ...(lastWriteAt === undefined ? {} : { lastWriteAt }),
+    }
+  })
+  rows.push({ id: 'this-browser', name: 'This browser', manager: false, presence: 'reading' })
   return rows
 }
 
@@ -150,8 +149,8 @@ export function syncedNotice(
   if (snapshot.waitingForKey)
     return {
       tone: 'warning',
-      title: 'Waiting for a key from the main machine',
-      body: 'Paused until your main machine shares the newest key.',
+      title: 'Waiting for the newest key',
+      body: 'Paused until a device that manages this workspace shares the newest key.',
     }
   const live = machines.filter(({ state }) => state !== 'revoked')
   if (live.length > 0 && live.every(({ state }) => state === 'offline'))
@@ -285,7 +284,7 @@ export function syncedFailureCopy(
         return {
           tone: 'warning',
           title: 'Not approved yet',
-          body: 'Approve this device on your main machine.',
+          body: 'Approve this device on another of your devices.',
         }
       if (failure.why === 'signin')
         return {
@@ -296,7 +295,7 @@ export function syncedFailureCopy(
       return {
         tone: 'warning',
         title: 'Access removed',
-        body: 'Access removed. Approve this device again on your main machine.',
+        body: 'Access removed. Approve this device again on another of your devices.',
       }
     case 'error':
       return {

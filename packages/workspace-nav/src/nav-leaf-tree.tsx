@@ -16,6 +16,7 @@ import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
+import { FolderHostMark } from './host-mark'
 import {
   groupTree,
   reuseGrouping,
@@ -315,6 +316,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         </Show>
         <PinMark pinned={leaf.pinned} />
         <LeafUnread leaf={leaf} />
+        {/* Which machine the folder is on; it stays while the row's actions show. */}
+        <Show when={leaf.host}>
+          {(host) => <FolderHostMark host={host()} tooltip={props.tooltips !== false} />}
+        </Show>
         {/* A leaf with nothing to offer gets no empty menu trigger. */}
         <Show when={menuItems().length > 0}>
           <span class="workspace-nav-row-actions">

@@ -66,7 +66,7 @@ export function leadApprovalErrorMessage(error: unknown): string {
     case 'MACHINE_NOT_CONNECTED':
       return 'Connect to the machine running this turn to decide.'
     case 'RELAY_APPROVAL_FORBIDDEN':
-      return "The machine didn't accept this browser's decision. Only the workspace owner, from a browser or phone the main machine approved, can decide."
+      return "The machine didn't accept this browser's decision. Only the workspace owner, from a browser or phone their devices approved, can decide."
     case 'RELAY_APPROVAL_UNVERIFIABLE':
     case 'PI_APPROVAL_NOT_AUTHORITATIVE':
       return "The machine couldn't verify this decision, so nothing was approved. Try again."

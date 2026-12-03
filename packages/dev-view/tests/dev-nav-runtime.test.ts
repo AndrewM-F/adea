@@ -7,6 +7,7 @@ import {
 } from '@adea-ai/types/dev-runtime'
 
 import {
+  addProjectFolder,
   archiveWorktree,
   commitWorktreeCleanup,
   createSessionOn,
@@ -19,6 +20,7 @@ import {
 import {
   listDevHarnessRuns,
   listDevLocations,
+  listDevProjectFolders,
   listDevWorktrees,
   readDevDiffSummaries,
 } from '../src/sidebar/dev-nav-runtime'
@@ -150,6 +152,7 @@ describe('Dev sidebar runtime reads', () => {
       {
         machine: 'lab',
         connection: 'connected',
+        hostname: 'lab',
         roots: [
           {
             id: 'r1',
@@ -164,6 +167,30 @@ describe('Dev sidebar runtime reads', () => {
         ],
       },
     ])
+  })
+
+  test('a location carries the machine as the person described it; an unknown kind is dropped', async () => {
+    const service = runtime((command) =>
+      command.operation === 'dev.machine.list'
+        ? {
+            items: [
+              {
+                name: 'lab',
+                hostname: 'lab-01',
+                state: 'connected',
+                nickname: 'Studio box',
+                kind: 'desktop',
+              },
+              { name: 'odd', hostname: 'odd', state: 'connected', kind: 'phone' },
+            ],
+          }
+        : { items: [] }
+    )
+    expect(await listDevLocations(service, scope)).toMatchObject([
+      { machine: 'lab', nickname: 'Studio box', kind: 'desktop', hostname: 'lab-01' },
+      { machine: 'odd' },
+    ])
+    expect((await listDevLocations(service, scope))![1]).not.toHaveProperty('kind')
   })
 
   test('machines that cannot be read are undefined; terminals that fail only drop the status', async () => {
@@ -517,6 +544,64 @@ describe('closing a session', () => {
     expect(service.commands.map(({ operation }) => operation)).toEqual([
       'dev.session.get',
       'dev.session.archive',
+    ])
+  })
+})
+
+describe('project folders (adea#316)', () => {
+  const projectId = '00000000-0000-4000-8000-000000000020'
+
+  test('folders are read in one call; malformed rows are dropped', async () => {
+    const service = runtime(() => ({
+      items: [
+        { id: 'f1', projectId, hostId: 'local', path: '/work/app', repoId: 'r', addedAt: 'x' },
+        { id: 'f2', projectId, hostId: 'ssh:omarchy', path: '/home/app', rootId: 'root-1' },
+        { id: 'f3', projectId, hostId: 'nowhere', path: '/x' },
+      ],
+      observedAt: '2026-12-02T12:00:00.000Z',
+    }))
+    expect(await listDevProjectFolders(service, scope)).toEqual([
+      { id: 'f1', projectId, hostId: 'local', path: '/work/app', repoId: 'r' },
+      { id: 'f2', projectId, hostId: 'ssh:omarchy', path: '/home/app', rootId: 'root-1' },
+    ])
+    expect(service.commands.map((command) => command.operation)).toEqual(['dev.project.folderList'])
+    expect(
+      await listDevProjectFolders(
+        runtime(() => new Error('no')),
+        scope
+      )
+    ).toBeUndefined()
+  })
+
+  test('a path on a machine is approved there first, then added by its root', async () => {
+    const service = runtime((command) =>
+      command.operation === 'dev.machine.rootAdd' ? { id: 'root-9' } : { id: 'f9' }
+    )
+    const result = await addProjectFolder(service, scope, {
+      projectId,
+      kind: 'machine-path',
+      machine: 'omarchy',
+      path: '/home/me/app',
+    })
+    expect(result.ok).toBe(true)
+    expect(service.commands.map((command) => [command.operation, command.body])).toEqual([
+      ['dev.machine.rootAdd', { machine: 'omarchy', path: '/home/me/app' }],
+      ['dev.project.folderAdd', { projectId, machineRootId: 'root-9' }],
+    ])
+    for (const command of service.commands)
+      expect(() =>
+        devOperationDecoders[command.operation as 'dev.project.folderAdd'].request(command.body)
+      ).not.toThrow()
+  })
+
+  test('a folder on this computer is authorized, then added by its bookmark', async () => {
+    const service = runtime((command) =>
+      command.operation === 'dev.project.authorizeRoot' ? { id: 'bm-1' } : { id: 'f1' }
+    )
+    await addProjectFolder(service, scope, { projectId, kind: 'local', absolutePath: '/work/b' })
+    expect(service.commands.map((command) => [command.operation, command.body])).toEqual([
+      ['dev.project.authorizeRoot', { absolutePath: '/work/b' }],
+      ['dev.project.folderAdd', { projectId, rootBookmarkId: 'bm-1' }],
     ])
   })
 })

@@ -44,7 +44,7 @@ test('Machines shows only the active workspace’s unexpired approval code', asy
   )
   try {
     await until(() => text().includes('AAAA-BBBB'), 'pending approval code', 3_000)
-    expect(text()).toContain('Waiting for your main machine')
+    expect(text()).toContain('Waiting for approval')
 
     selectWorkspace('workspace-b')
     await until(
@@ -93,7 +93,11 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
   )
   try {
     const text = () => root.textContent ?? ''
-    await until(() => text().includes('Denied on your main machine'), 'explicit denial', 3_000)
+    await until(
+      () => text().includes('Denied on another of your devices'),
+      'explicit denial',
+      3_000
+    )
     expect(text()).not.toContain('AAAA-BBBB')
     const retry = [...root.querySelectorAll('button')].find(
       (button) => button.textContent?.trim() === 'Retry'
@@ -102,7 +106,88 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
     retry?.click()
     await until(() => text().includes('CCCC-DDDD'), 'fresh pending code', 3_000)
     expect(retries).toEqual(['workspace-denied'])
-    expect(text()).not.toContain('Denied on your main machine')
+    expect(text()).not.toContain('Denied on another of your devices')
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+test('the first machine asks once who manages devices, every machine checked, one Confirm', async () => {
+  const client = {
+    listRuntimeNodes: async () => ({
+      nodes: [
+        {
+          id: 'node-laptop',
+          controlPlaneRuntimeNodeRefId: 'rnr_laptop',
+          displayName: 'Laptop',
+          platform: 'darwin',
+          softwareVersion: '0.146.0',
+          pairingState: 'paired',
+          lastSeenAt: null,
+        },
+        {
+          id: 'node-old',
+          controlPlaneRuntimeNodeRefId: 'rnr_old',
+          displayName: 'Old box',
+          platform: 'linux',
+          softwareVersion: '0.144.1',
+          pairingState: 'paired',
+          lastSeenAt: null,
+        },
+      ],
+    }),
+  } as unknown as AgentHqApiClient
+  let outdated = [{ deviceId: 'rnr_old', displayName: 'Old box', softwareVersion: '0.144.1' }]
+  const chosen: string[][] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  const text = () => root.textContent ?? ''
+  const confirm = () =>
+    [...root.querySelectorAll('button')].find((button) => button.textContent === 'Confirm')
+  const mountPane = () =>
+    render(
+      () => (
+        <AgentHqQueryProvider>
+          <RuntimeNodesPane
+            client={client}
+            workspaceId="workspace-genesis"
+            managerChoice={async () => ({
+              candidates: [
+                { deviceId: 'rnr_laptop', approvedAt: '2026-12-02T10:00:00.000Z' },
+                { deviceId: 'rnr_old', approvedAt: '2026-12-02T10:00:00.000Z' },
+              ],
+              outdated,
+            })}
+            chooseManagers={async (_workspaceId, deviceIds) => {
+              chosen.push([...deviceIds])
+              return 'done'
+            }}
+          />
+        </AgentHqQueryProvider>
+      ),
+      root
+    )
+  let dispose = mountPane()
+  try {
+    await until(() => text().includes('Who manages devices'), 'manager choice', 3_000)
+    await until(() => text().includes('Laptop'), 'machine names', 3_000)
+    // A machine on an older version is named, and the choice waits for it.
+    expect(text()).toContain('Update ADEA on these machines first: Old box (v0.144.1).')
+    expect(confirm()!.disabled).toBe(true)
+    dispose()
+    outdated = []
+    dispose = mountPane()
+    await until(() => text().includes('Who manages devices'), 'manager choice again', 3_000)
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    expect(boxes.map((box) => box.checked)).toEqual([true, true])
+    boxes[1]!.click()
+    await until(() => !boxes[1]!.checked, 'unchecked', 3_000)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    confirm()!.click()
+    await until(() => chosen.length === 1, 'choice sent', 3_000)
+    expect(chosen).toEqual([['rnr_laptop']])
+    await until(() => !text().includes('Who manages devices'), 'card closes', 3_000)
   } finally {
     dispose()
     root.remove()

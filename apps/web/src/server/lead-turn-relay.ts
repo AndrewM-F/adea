@@ -3,6 +3,8 @@ import {
   attestAuthenticatedRelayResult,
   decodeBase64Url,
   relaySigningKeyId,
+  AuthorizedSenderKeyringSchema,
+  keyringHead,
   verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
@@ -169,7 +171,7 @@ export class LeadPublicationRefusal extends Error {
 /**
  * Checks the answers a session relays from its machine, and returns each by the Control Plane
  * operation it answers, and the child it is about when it names one, with the one machine that
- * signed them all. The keyring must verify against the primary device Adea paired first; each
+ * signed them all. The keyring must verify along its manager chain from the workspace's anchor; each
  * answer must be signed by the same paired machine of the workspace in that keyring, recent, and
  * match the plaintext the session presents. A session therefore cannot forge a state, a binding or an answer;
  * Adea never holds a key that opens a sealed payload. Undefined when anything fails.
@@ -203,8 +205,12 @@ export async function attestedLeadAnswers(input: {
     return undefined
   let keyring: AuthorizedSenderKeyring
   try {
+    // Adea's stored keyring, verified against the one before when it was published, is checked
+    // from its own head, so a compacted manager chain still verifies.
+    const parsed = AuthorizedSenderKeyringSchema.parse(input.keyring)
     keyring = await verifyAuthorizedSenderKeyring({
-      keyring: input.keyring,
+      keyring: parsed,
+      head: await keyringHead(parsed),
       workspaceId: input.workspaceId,
       pinned: {
         primaryDeviceId: input.primary.primaryDeviceId,

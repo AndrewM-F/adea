@@ -104,6 +104,49 @@ import {
   decodeTerminalRecordAt,
   decodeDeviceGesture,
 } from './dev-runtime-terminal'
+export {
+  deviceFolderHostId,
+  directFolderHostId,
+  FOLDER_HOST_ID_MAX,
+  folderHostForViewer,
+  isFolderHostId,
+  LOCAL_FOLDER_HOST_ID,
+  MACHINE_KINDS,
+  MACHINE_NICKNAME_MAX,
+  parseFolderHostId,
+  sanitizeMachineLabel,
+  sshFolderHostId,
+  type FolderHostId,
+  type FolderHostKind,
+  type MachineKind,
+  type ParsedFolderHostId,
+} from './machine-host'
+export {
+  canonicalGitRemoteKey,
+  isLocalProjectFolder,
+  parseGitRemoteConfig,
+  PROJECT_FOLDER_LABEL_MAX,
+  PROJECT_FOLDERS_MAX,
+  projectFolderAlsoOn,
+  projectFolderKey,
+  projectFolderTarget,
+  repositoryIdentityOf,
+  resolveProjectFolder,
+  type ProjectFolder,
+  type ProjectFolderRef,
+  type ProjectFolderResolution,
+  type ProjectFolderTarget,
+} from './project-folders'
+import { PROJECT_FOLDER_LABEL_MAX, type ProjectFolder } from './project-folders'
+import { parsePeerResource, PEER_DEV_MAX_BODY_BYTES, peerJsonBytes } from './peer-dev'
+import {
+  isFolderHostId,
+  MACHINE_KINDS,
+  MACHINE_NICKNAME_MAX,
+  sanitizeMachineLabel,
+  type FolderHostId,
+  type MachineKind,
+} from './machine-host'
 import { decodeDevStreamGrant } from './dev-runtime-stream'
 import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-report'
 export * from './dev-runtime-usage-report'
@@ -997,6 +1040,13 @@ export type LocalRuntimeSession = Readonly<{
    * while `false` is deleted, not archived: there is nothing in it to keep.
    */
   hasActivity?: boolean
+  /**
+   * The machine the session's folder is on, recorded when it was created; read relative to the
+   * runtime in `scope` (`folderHostForViewer`). Sessions created before hosts were recorded have none.
+   */
+  hostId?: FolderHostId
+  /** The folder the session works in on that machine (its worktree's root), when it was created. */
+  folderPath?: string
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
@@ -1677,6 +1727,23 @@ export type ShellProfile = Readonly<{
   integration?: boolean
 }>
 
+/**
+ * Which way control goes between this machine and another, as the person chose when adding it:
+ * this machine runs things there, the other machine runs things here, or both. An SSH machine can
+ * only be controlled from here; the other two need Adea on that machine.
+ */
+export const MACHINE_DIRECTIONS = ['this-controls-it', 'it-controls-this', 'both'] as const
+export type MachineDirection = (typeof MACHINE_DIRECTIONS)[number]
+
+/** How a machine is described in Adea, beside what its connection reports. */
+export type MachineDescription = Readonly<{
+  /** The person's name for it; for an SSH machine it starts as the SSH Host alias. */
+  nickname?: string
+  kind?: MachineKind
+  /** Which way control goes, as chosen when it was added. */
+  direction?: MachineDirection
+}>
+
 /** An SSH machine this runtime node can run terminals, programs and file edits on. */
 export type Machine = Readonly<{
   name: string
@@ -1689,7 +1756,8 @@ export type Machine = Readonly<{
   temporary: boolean
   /** Since when it has not been connected (ms since the epoch). */
   sinceMs?: number
-}>
+}> &
+  MachineDescription
 
 /** A directory on a machine that a person approved; remote paths are reached only under one. */
 export type MachineRoot = Readonly<{
@@ -1700,6 +1768,8 @@ export type MachineRoot = Readonly<{
   addedAt: string
   /** The session terminals under this root belong to; derived from the root, so removing the root ends it. */
   runtimeSessionId: string
+  /** The machine the root is on (`ssh:<machine>`), derived like the session; older hosts leave it out. */
+  hostId?: FolderHostId
 }>
 
 /** The harness executables Adea looks for on a machine, each named by its program. */
@@ -1755,7 +1825,10 @@ export type HostKeyOffer = Readonly<{
   fingerprint: string
 }>
 
-/** A machine the person's `~/.ssh/config` names, as ssh resolves it; nothing is connected to. */
+/**
+ * A machine the person's `~/.ssh/config`, known_hosts or tailnet names, as ssh resolves it;
+ * nothing is connected to.
+ */
 export type SshConfigHost = Readonly<{
   alias: string
   hostname: string
@@ -1763,10 +1836,14 @@ export type SshConfigHost = Readonly<{
   user?: string
   /** Whether Adea or the person's own known_hosts already trusts its host key. */
   known: boolean
-  /** Set for a machine on the person's tailnet rather than in their SSH config. */
-  source?: 'tailscale'
+  /** Where it was found; older hosts leave it out for the SSH config. */
+  source?: 'ssh-config' | 'known-hosts' | 'tailscale'
   /** The tailnet machine's short name, shown instead of its full MagicDNS name. */
   label?: string
+  /** A machine added from this host is already listed. */
+  alreadyAdded?: boolean
+  /** A machine added from this host was removed: still listed, but Add all skips it. */
+  previouslyRemoved?: boolean
 }>
 
 /** A question ssh asked while dialing a machine; the person answers it and it is gone. */
@@ -1801,7 +1878,58 @@ export type DirectMachine = Readonly<{
   checkedAt?: string
   /** This app runs its agent turns on this machine instead of its own Pi host. */
   runsAgents?: boolean
+}> &
+  MachineDescription
+
+/**
+ * One peer this machine lets control it (adea#313): the grant this machine holds and enforces.
+ * `full` runs work here; `view` only reads history. `both` when this machine also controls the
+ * peer through a link of its own.
+ */
+export type MachineControlGrant = Readonly<{
+  id: string
+  peerLabel: string
+  /** The peer key's code, as the peer showed it when it paired. */
+  peerCode?: string
+  access: 'full' | 'view'
+  direction: 'it-controls-this' | 'both'
+  via: 'direct' | 'account' | 'ssh'
+  grantedAt: string
+  /** The grant came from the first run with grants, not from an approval on this machine. */
+  migrated?: true
+  revokedAt?: string
 }>
+
+/** One machine this app controls, and which way the link goes. */
+export type MachineControlLink = Readonly<{
+  id: string
+  name: string
+  via: 'direct' | 'account' | 'ssh'
+  direction: MachineDirection
+  state: DirectMachineState
+  /** Where the reverse half of a two-way link stands. */
+  reverse?: 'offered' | 'not_listening' | 'refused'
+}>
+
+/**
+ * A machine this one controls through a direct pairing, as the Dev view lists it (adea#315): its
+ * state here, what its grant there allows, and the Dev scope its records carry. `grant` is
+ * `revoked` once the machine refused this one's key or grant; `unknown` until it answered.
+ */
+export type PeerMachine = Readonly<{
+  machineId: string
+  name: string
+  via: 'direct'
+  state: DirectMachineState
+  grant: 'live' | 'revoked' | 'unknown'
+  access?: 'full' | 'view'
+  /** The machine's own Dev scope, from its signed answer; absent until it answered. */
+  scope?: Scope
+  /** What the machine calls itself. */
+  label?: string
+  checkedAt?: string
+}> &
+  MachineDescription
 
 export type DevRuntimePage<T> = Readonly<{
   items: readonly T[]
@@ -2802,6 +2930,38 @@ function decodeResourcePreferenceFields(value: unknown, path: string, stored: bo
     integerValue(item.version, `${path}.version`, 0, 2_147_483_647)
     timestamp(item.updatedAt, `${path}.updatedAt`)
   }
+}
+
+const MACHINE_DESCRIPTION_KEYS = ['nickname', 'kind', 'direction'] as const
+
+/** A machine's nickname, kind and direction, each optional, each checked when present. */
+function machineDescription(item: Record<string, unknown>, path: string): void {
+  if (item.nickname !== undefined) {
+    stringValue(item.nickname, `${path}.nickname`, 1, MACHINE_NICKNAME_MAX)
+    if (sanitizeMachineLabel(item.nickname) !== item.nickname)
+      fail(`${path}.nickname`, 'expected a sanitized label')
+  }
+  if (
+    item.kind !== undefined &&
+    !(MACHINE_KINDS as readonly string[]).includes(item.kind as string)
+  )
+    fail(`${path}.kind`, 'expected a machine kind')
+  if (
+    item.direction !== undefined &&
+    !(MACHINE_DIRECTIONS as readonly string[]).includes(item.direction as string)
+  )
+    fail(`${path}.direction`, 'expected a machine direction')
+}
+
+function folderHostIdValue(value: unknown, path: string): FolderHostId {
+  if (!isFolderHostId(value)) fail(path, 'expected a folder host id')
+  return value
+}
+
+function folderPathValue(value: unknown, path: string): string {
+  const text = stringValue(value, path, 1, 4096)
+  if (/[\p{Cc}]/u.test(text)) fail(path, 'expected a path without control characters')
+  return text
 }
 
 function namedType(name: string, value: unknown, path: string): unknown {
@@ -4795,7 +4955,13 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'Machine') {
     const item = record(value, path)
-    exactKeys(item, ['name', 'hostname', 'state', 'version', 'temporary'], ['why', 'sinceMs'], path)
+    exactKeys(
+      item,
+      ['name', 'hostname', 'state', 'version', 'temporary'],
+      ['why', 'sinceMs', ...MACHINE_DESCRIPTION_KEYS],
+      path
+    )
+    machineDescription(item, path)
     stringValue(item.name, `${path}.name`, 1, 32)
     stringValue(item.hostname, `${path}.hostname`, 1, 253)
     if (!['connecting', 'connected', 'needs_login', 'unreachable'].includes(item.state as string))
@@ -4816,7 +4982,12 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'MachineRoot') {
     const item = record(value, path)
-    exactKeys(item, ['id', 'machine', 'path', 'label', 'addedAt', 'runtimeSessionId'], [], path)
+    exactKeys(
+      item,
+      ['id', 'machine', 'path', 'label', 'addedAt', 'runtimeSessionId'],
+      ['hostId'],
+      path
+    )
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.machine, `${path}.machine`, 1, 32)
     stringValue(item.path, `${path}.path`, 1, 4096)
@@ -4824,6 +4995,32 @@ function namedType(name: string, value: unknown, path: string): unknown {
     timestamp(item.addedAt, `${path}.addedAt`)
     if (!uuidPattern.test(stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`)))
       fail(`${path}.runtimeSessionId`, 'expected lowercase UUID')
+    if (item.hostId !== undefined) folderHostIdValue(item.hostId, `${path}.hostId`)
+    return value
+  }
+  if (name === 'ProjectFolder') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['id', 'projectId', 'hostId', 'path', 'addedAt'],
+      ['label', 'repoIdentity', 'repoId', 'rootId'],
+      path
+    )
+    stringValue(item.id, `${path}.id`, 1, 64)
+    if (!uuidPattern.test(stringValue(item.projectId, `${path}.projectId`)))
+      fail(`${path}.projectId`, 'expected lowercase UUID')
+    folderHostIdValue(item.hostId, `${path}.hostId`)
+    stringValue(item.path, `${path}.path`, 1, 4096)
+    timestamp(item.addedAt, `${path}.addedAt`)
+    if (item.label !== undefined)
+      stringValue(item.label, `${path}.label`, 1, PROJECT_FOLDER_LABEL_MAX)
+    if (item.repoIdentity !== undefined)
+      stringValue(item.repoIdentity, `${path}.repoIdentity`, 1, 2048)
+    if (item.repoId !== undefined) stringValue(item.repoId, `${path}.repoId`, 1, 64)
+    if (item.rootId !== undefined) stringValue(item.rootId, `${path}.rootId`, 1, 64)
+    // A folder on this computer is a repository binding; one on a machine is an approved root.
+    if (item.hostId === 'local' ? item.rootId !== undefined : item.repoId !== undefined)
+      fail(path, 'expected a repository on this computer or a root on a machine')
     return value
   }
   if (name === 'MachineFileEntry') {
@@ -4869,17 +5066,34 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (typeof item.truncated !== 'boolean') fail(`${path}.truncated`, 'expected boolean')
     return value
   }
+  if (name === 'MachineDescription') {
+    const item = record(value, path)
+    exactKeys(item, [], MACHINE_DESCRIPTION_KEYS, path)
+    machineDescription(item, path)
+    return value
+  }
   if (name === 'SshConfigHost') {
     const item = record(value, path)
-    exactKeys(item, ['alias', 'hostname', 'port', 'known'], ['user', 'source', 'label'], path)
+    exactKeys(
+      item,
+      ['alias', 'hostname', 'port', 'known'],
+      ['user', 'source', 'label', 'alreadyAdded', 'previouslyRemoved'],
+      path
+    )
     stringValue(item.alias, `${path}.alias`, 1, 253)
     stringValue(item.hostname, `${path}.hostname`, 1, 253)
     integerValue(item.port, `${path}.port`, 1)
     if (item.user !== undefined) stringValue(item.user, `${path}.user`, 1, 256)
     if (typeof item.known !== 'boolean') fail(`${path}.known`, 'expected boolean')
-    if (item.source !== undefined && item.source !== 'tailscale')
-      fail(`${path}.source`, 'expected tailscale')
+    if (
+      item.source !== undefined &&
+      !['ssh-config', 'known-hosts', 'tailscale'].includes(item.source as string)
+    )
+      fail(`${path}.source`, 'expected ssh-config, known-hosts or tailscale')
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 253)
+    for (const key of ['alreadyAdded', 'previouslyRemoved'] as const)
+      if (item[key] !== undefined && typeof item[key] !== 'boolean')
+        fail(`${path}.${key}`, 'expected boolean')
     return value
   }
   if (name === 'AskpassPrompt') {
@@ -4898,9 +5112,10 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'name', 'addresses', 'machineCode', 'sessionCode', 'pairedAt', 'state'],
-      ['checkedAt', 'runsAgents'],
+      ['checkedAt', 'runsAgents', ...MACHINE_DESCRIPTION_KEYS],
       path
     )
+    machineDescription(item, path)
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.name, `${path}.name`, 1, 32)
     if (!Array.isArray(item.addresses) || item.addresses.length < 1 || item.addresses.length > 8)
@@ -4916,6 +5131,80 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.checkedAt !== undefined) stringValue(item.checkedAt, `${path}.checkedAt`, 1, 64)
     if (item.runsAgents !== undefined && item.runsAgents !== true)
       fail(`${path}.runsAgents`, 'expected true when present')
+    return value
+  }
+  if (name === 'MachineControlGrant') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['id', 'peerLabel', 'access', 'direction', 'via', 'grantedAt'],
+      ['peerCode', 'migrated', 'revokedAt'],
+      path
+    )
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.peerLabel, `${path}.peerLabel`, 1, 128)
+    if (item.peerCode !== undefined) stringValue(item.peerCode, `${path}.peerCode`, 1, 128)
+    if (!['full', 'view'].includes(item.access as string))
+      fail(`${path}.access`, 'expected full or view')
+    if (!['it-controls-this', 'both'].includes(item.direction as string))
+      fail(`${path}.direction`, 'expected it-controls-this or both')
+    if (!['direct', 'account', 'ssh'].includes(item.via as string))
+      fail(`${path}.via`, 'expected direct, account or ssh')
+    stringValue(item.grantedAt, `${path}.grantedAt`, 1, 64)
+    if (item.migrated !== undefined && item.migrated !== true)
+      fail(`${path}.migrated`, 'expected true when present')
+    if (item.revokedAt !== undefined) stringValue(item.revokedAt, `${path}.revokedAt`, 1, 64)
+    return value
+  }
+  if (name === 'PeerOperationBody') {
+    const item = record(value, path)
+    if (peerJsonBytes(item) > PEER_DEV_MAX_BODY_BYTES) fail(path, 'body exceeds 64 KiB')
+    return value
+  }
+  if (name === 'PeerResourceBinding') {
+    if (!parsePeerResource(value)) fail(path, 'expected { kind, id, generation }')
+    return value
+  }
+  if (name === 'PeerMachine') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['machineId', 'name', 'via', 'state', 'grant'],
+      ['access', 'scope', 'label', 'checkedAt', 'nickname', 'kind', 'direction'],
+      path
+    )
+    stringValue(item.machineId, `${path}.machineId`, 1, 64)
+    stringValue(item.name, `${path}.name`, 1, 64)
+    literal(item.via, ['direct'], `${path}.via`)
+    literal(item.state, ['paired', 'reachable', 'unreachable', 'revoked'], `${path}.state`)
+    literal(item.grant, ['live', 'revoked', 'unknown'], `${path}.grant`)
+    if (item.access !== undefined) literal(item.access, ['full', 'view'], `${path}.access`)
+    if (item.scope !== undefined) decodeScope(item.scope, `${path}.scope`)
+    if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 128)
+    if (item.checkedAt !== undefined) timestamp(item.checkedAt, `${path}.checkedAt`)
+    if (item.nickname !== undefined)
+      stringValue(item.nickname, `${path}.nickname`, 1, MACHINE_NICKNAME_MAX)
+    if (item.kind !== undefined) literal(item.kind, MACHINE_KINDS, `${path}.kind`)
+    if (item.direction !== undefined)
+      literal(item.direction, ['this-controls-it', 'it-controls-this', 'both'], `${path}.direction`)
+    return value
+  }
+  if (name === 'MachineControlLink') {
+    const item = record(value, path)
+    exactKeys(item, ['id', 'name', 'via', 'direction', 'state'], ['reverse'], path)
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.name, `${path}.name`, 1, 64)
+    if (!['direct', 'account', 'ssh'].includes(item.via as string))
+      fail(`${path}.via`, 'expected direct, account or ssh')
+    if (!['this-controls-it', 'it-controls-this', 'both'].includes(item.direction as string))
+      fail(`${path}.direction`, 'expected a machine direction')
+    if (!['paired', 'reachable', 'unreachable', 'revoked'].includes(item.state as string))
+      fail(`${path}.state`, 'expected a direct machine state')
+    if (
+      item.reverse !== undefined &&
+      !['offered', 'not_listening', 'refused'].includes(item.reverse as string)
+    )
+      fail(`${path}.reverse`, 'expected offered, not_listening or refused')
     return value
   }
   if (name === 'HostKeyOffer') {
@@ -5164,6 +5453,31 @@ export function decodeAskpassPrompt(value: unknown): AskpassPrompt {
 export function decodeDirectMachine(value: unknown): DirectMachine {
   namedType('DirectMachine', value, 'directMachine')
   return value as DirectMachine
+}
+
+export function decodeMachineDescription(value: unknown): MachineDescription {
+  namedType('MachineDescription', value, 'machineDescription')
+  return value as MachineDescription
+}
+
+export function decodeProjectFolder(value: unknown): ProjectFolder {
+  namedType('ProjectFolder', value, 'projectFolder')
+  return value as ProjectFolder
+}
+
+export function decodeMachineControlGrant(value: unknown): MachineControlGrant {
+  namedType('MachineControlGrant', value, 'machineControlGrant')
+  return value as MachineControlGrant
+}
+
+export function decodePeerMachine(value: unknown): PeerMachine {
+  namedType('PeerMachine', value, 'peerMachine')
+  return value as PeerMachine
+}
+
+export function decodeMachineControlLink(value: unknown): MachineControlLink {
+  namedType('MachineControlLink', value, 'machineControlLink')
+  return value as MachineControlLink
 }
 
 export function decodeSshConfigHost(value: unknown): SshConfigHost {
@@ -5439,6 +5753,8 @@ export function decodeRuntimeSession(
       'archivedAt',
       'hasActivity',
       'kind',
+      'hostId',
+      'folderPath',
     ],
     path
   )
@@ -5477,6 +5793,9 @@ export function decodeRuntimeSession(
   if (item.archivedAt !== undefined) timestamp(item.archivedAt, `${path}.archivedAt`)
   if (item.hasActivity !== undefined && typeof item.hasActivity !== 'boolean')
     fail(`${path}.hasActivity`, 'expected boolean')
+  // Where the session's folder is; sessions created before hosts were recorded have neither.
+  if (item.hostId !== undefined) folderHostIdValue(item.hostId, `${path}.hostId`)
+  if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
   return value as RuntimeSession
 }
 
@@ -5726,6 +6045,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.scanHostKeys': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.machine.trustHostKey': (value) => decodeHostKeyOffer(value),
   'dev.machine.sshHosts': (value) => decodeDevRuntimePage(decodeSshConfigHost, value),
+  'dev.machine.describe': (value) => decodeMachineDescription(value),
   'dev.machine.askpassList': (value) => decodeDevRuntimePage(decodeAskpassPrompt, value),
   'dev.machine.askpassAnswer': (value) => decodeAskpassPrompt(value),
   'dev.machine.directList': (value) => decodeDevRuntimePage(decodeDirectMachine, value),
@@ -5733,6 +6053,13 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.directCheck': (value) => decodeDirectMachine(value),
   'dev.machine.directRemove': (value) => decodeDirectMachine(value),
   'dev.machine.directUse': (value) => decodeDevRuntimePage(decodeDirectMachine, value),
+  'dev.project.folderList': (value) => decodeDevRuntimePage(decodeProjectFolder, value),
+  'dev.project.folderAdd': (value) => decodeProjectFolder(value),
+  'dev.project.folderRemove': (value) => decodeProjectFolder(value),
+  'dev.machine.grantList': (value) => decodeDevRuntimePage(decodeMachineControlGrant, value),
+  'dev.machine.grantRevoke': (value) => decodeMachineControlGrant(value),
+  'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
+  'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),
   'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),

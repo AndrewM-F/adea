@@ -160,8 +160,9 @@ unit uses the same store.
   `local_device` runtime node registration (`pi-device/pairing.ts`); it is visible in Settings ›
   Connections and revocable there. A revoked node stays revoked: pairing reports
   `pairing_revoked` and the machine serves nothing.
-- A relay session can send commands only after the workspace's primary device approves its key.
-  When this machine is the primary device, the request is written to `cli/relay-approvals.json`
+- A relay session can send commands only after one of the workspace's manager devices approves its
+  key (see "Manager devices" below). Every manager sees the request and the first answer wins.
+  When this machine is a manager, the request is written to `cli/relay-approvals.json`
   and announced on stderr with both codes. `adea sessions approve <code>` approves it only while it
   is waiting, by recording the decision for that request in `cli/relay-decisions.json` (each file
   has one writer, so neither side can drop the other's change); no answer within two minutes
@@ -169,7 +170,7 @@ unit uses the same store.
   An explicit `adea sessions deny <code>` for a machine signs a denial receipt
   that the requesting desktop can verify and retry. A headless requester can ask
   again after the receipt expires.
-- On the primary device, `adea sessions` also lists the approved keys, by the code the operator
+- On a manager device, `adea sessions` also lists the approved keys, by the code the operator
   compared, which a running serve copies from the signed keyring into `cli/relay-sessions.json`.
   `adea sessions revoke <code>` records the code in `cli/relay-revocations.json` (written only by
   the CLI) and waits. Serve's next approval round, within five seconds, revokes it with
@@ -178,6 +179,77 @@ unit uses the same store.
   content. Revocations and approvals run one at a time, so revisions never race. A refused
   publication stays requested and is retried. Without a running serve nothing can sign the
   revision; the command says so and exits 1.
+
+## Manager devices
+
+A workspace's sender keyring is anchored at its genesis machine: the first paired machine, which
+signs the first revision and whose key every machine pins at pairing (`pairing.relay.primaryDeviceId`
+and `primarySigningPublicKey` keep their names and values). From keyring version 2 any **manager**
+device may sign: each revision carries a hash-linked chain of manager certificates, each signed by
+a manager of the revision before it, so every machine verifies a revision from the pinned genesis
+key, never from Adea's word. Each version 2 revision also names the digest of the revision before
+it (`previousKeyringDigest`), and a key revoked in it says so (`revokedInRevision`).
+
+Each machine keeps the **head** of the newest keyring it accepted (`<keyring>.head.json`: version,
+revision, digest, last manager certificate and every revocation), written after the keyring and
+kept when the keyring file is lost. A keyring is taken only when it extends that head:
+
+- its revision is not lower, nor more than 1,000 (`MAX_KEYRING_REVISION_STEP`) ahead;
+- at the same revision it is the same keyring, and one revision on it names the head's digest, so
+  Adea cannot show two machines two keyrings at one revision;
+- after a version 2 keyring, never a version 1 one;
+- every key the head lists as revoked stays revoked, as it was;
+- its manager chain still carries the head's last certificate, and any newer certificate took
+  effect after the head's revision, so a manager removed since, the genesis machine included,
+  cannot sign a branch. Removing the genesis machine from the managers, or revoking it, takes its
+  signing power away on every machine that saw that change.
+
+The chain keeps the newest 64 certificates (`MAX_KEYRING_MANAGER_CERTIFICATES`) under absolute
+indexes; older ones are dropped. A machine that holds a head follows the compacted chain from it;
+one that falls more than 64 manager changes behind must pair again.
+
+A machine that has accepted no keyring yet takes the head Adea returns when it pairs
+(`piHost.relay.keyringHead`), and its Pi host extends the head its desktop accepted
+(`PI_HOST_RELAY_KEYRING_HEAD_FILE`). **Remaining trust on first use:** a brand-new machine trusts
+Adea for that head, as for the genesis key itself; a lying Adea could hand it a branch the genesis
+key signed after the genesis was removed. Machines that accepted a keyring are never fooled, and
+revoking the genesis machine in Settings › Machines warns about this. If the genesis machine is lost
+or stolen, set the workspace up again from another machine.
+
+- Approving a machine never makes it a manager. The genesis machine asks its person once, in
+  Settings › Machines, which of their other live, full-access machines manage beside it (all checked,
+  one Confirm; `relay_manager_choice`, `relay_choose_managers`); otherwise only an explicit "Make
+  manager" does.
+- The first second manager makes the keyring version 2, which releases before
+  `KEYRING_V2_MINIMUM_SOFTWARE_VERSION` cannot read. It waits, answering `outdated` and listing the
+  machines to update, until every live machine Adea lists runs that release or newer.
+- Any manager can approve or deny a machine or session, revoke a key, and make another device a
+  manager or stop it managing (Settings › Machines, or the desktop commands
+  `relay_device_set_manager` and `relay_device_revoke`). The last manager cannot be removed, and a
+  manager cannot revoke itself.
+- A manager keeps a revision it signed only once Adea took it. When Adea answers 409, it reads the
+  newest keyring, which must extend the one it holds and be newer, and signs its change again on
+  top; a 409 that comes with an older keyring, or a branch, is refused and nothing is kept.
+- Adea keeps a published keyring only when the stored one verifies and the new one extends it
+  (revision, digest link, revocations, manager chain), never a lower revision nor a second keyring
+  at a stored revision; two managers publishing at once are told apart by the stored revision they
+  built on, and the later one re-reads and signs its change again.
+- A machine waiting for approval shows its code and the paired managers by name ("Approve on any
+  of: MacBook Pro, omarchy"), from `GET relay/keyring?approvers=1`.
+- The genesis machine need not stay a manager, or paired: the pin never moves.
+
+Each machine also keeps its own control grants for the keys the keyring approves
+(`pi-device/account-control-gate.ts`, the same store as direct pairing, `via: account`), kept by
+the signing key (`key:<senderKeyId>`). The first command a listed key with no grant here sends asks
+this machine's person ("<device> wants to control this machine", with its access); until they
+answer, its commands are refused with 403 `CONTROL_GRANT_PENDING`. Approved, the key gets the access
+the keyring gives it; denied, a revoked grant records the answer. Only a command whose signature
+verifies against the keyring asks, so Adea cannot raise a prompt in another key's name. After that
+the grant here decides, so a grant revoked or narrowed to view on this machine stays so whatever
+the keyring says. Keys the keyring approved before this machine first ran a gate (`installedAt` in
+the grant store) are carried in once, without asking; a key approved later is asked about. A prompt
+left unanswered is not raised again for that key for ten minutes, and a key denied here is never
+asked about again.
 
 ## Direct pairing
 
@@ -208,8 +280,9 @@ machines").
   only); `GET /v1/relay/content-keys/<session key id>`, that session's workspace content key wraps
   (`pi-device/direct-content-keys.ts`: sealed to the session and signed by the machine's primary key,
   an empty list for a key the keyring does not list as approved, and a new version after each
-  revocation that the revoked key never receives); and `POST /v1/relay/envelopes`, forwarded
-  unchanged to the loopback Pi host, with the relay client's size and time limits. Anything else is 404, a request carrying an `Origin` header (a
+  revocation that the revoked key never receives); `POST /v1/relay/envelopes`, forwarded
+  unchanged to the loopback Pi host, with the relay client's size and time limits; and
+  `POST /v1/direct/dev`, Dev work a paired app asks of this machine (adea#315, below). Anything else is 404, a request carrying an `Origin` header (a
   web page) is 403, and a `Host` other than an advertised address is 421, so DNS rebinding cannot
   reach the routes. Pairing bodies are capped at 4 KiB and envelopes at the relay limit; every body
   must finish within 10 seconds with no gap over 2 seconds. An envelope body must also keep up
@@ -217,7 +290,8 @@ machines").
   are capped at 2 MiB per network (a /24, or a /64 for IPv6) and 32 MiB in all, and a body over
   those budgets is refused with 503 and `retry-after: 1`. 32 envelopes are forwarded at once, and
   an envelope takes a forward slot only once its body is read. Each address may send 20 pairing
-  and 600 relay requests a minute and hold 4 requests open. The keyring read is
+  and 600 relay requests a minute and hold 4 requests open; Dev requests are counted apart: 900 a
+  minute and 8 open per address, 16 answered at once in all, envelopes up to 256 KiB. The keyring read is
   public: it shows the workspace and principal ids, and how many sessions are paired and when.
 - Code: `adea pair` asks the running serve for one through `cli/direct-pair-request.json`; serve
   answers in `cli/direct-pair-code.json` (owner-only), which `adea pair` removes as it prints it.
@@ -247,10 +321,58 @@ machines").
   forwarded and serve logs it. The revision floor lives in the same data directory, so restoring
   an older backup of that directory brings back the keys it held, revoked ones included. After a
   restore, run `adea sessions` and revoke again any session that should stay gone.
+- Dev work (adea#315, `pi-device/direct-dev.ts`, `packages/types/src/peer-dev.ts`): a paired app
+  sends a `device_request` envelope, sealed and signed as relay sessions do, naming
+  `POST /v1/dev/peer` and one listed operation, valid two minutes. Serve opens it with the
+  protocol's own helpers (signature, keyring, target, replay). Replay reservations are kept in
+  `components/machines/dev-replay.json` (owner-only) until they expire, so a restart forgets none,
+  and at most 20,000 are held (beyond that 503 `RELAY_DEVICE_BUSY`). An envelope issued before
+  this serve started is 409 `RELAY_ENVELOPE_REPLAYED`, and one valid for longer than two minutes
+  is 400 `PEER_DEV_LIFETIME`. Serve then checks the sender's control grant for every request:
+  none is 403 `CONTROL_GRANT_REQUIRED`, a revoked one `CONTROL_GRANT_REVOKED` (from the very next
+  request, before the keyring revision drops the key), and a `view` grant (or a content-scope key)
+  is 403 `CONTROL_GRANT_VIEW_ONLY` for every `operate` operation. Listed operations: `peer.hello`
+  (the machine's Dev scope and label), project, worktree, session and terminal lists and reads, and
+  `peer.terminal.read` for `view`; starting, renaming, launching or resuming sessions, creating,
+  resizing or signalling terminals and `peer.terminal.write` need `full`. Anything else, an unknown
+  key, or a body over 64 KiB is 400 `PEER_DEV_INVALID`. One paired key holds at most six requests
+  open at once, from however many addresses (429 `RATE_LIMITED`). Admitted requests go to the Adea
+  app on the same machine over a loopback bridge (`pi-device/peer-dev-bridge.ts`): the app listens
+  on 127.0.0.1 on an OS-chosen port and writes the port, its pid and a fresh 32-byte key to
+  `components/machines/dev-bridge.json` (owner-only), which it removes when it quits. The key
+  never crosses the socket. Per request serve checks the pid is alive, sends a fresh nonce to
+  `/v1/peer-dev/challenge`, and goes on only if the listener answers its own nonce with
+  HMAC-SHA256(key, "app", both nonces); the request carries HMAC(key, "serve", app nonce, body),
+  each app nonce is taken once within ten seconds, and serve seals only an answer whose
+  HMAC(key, "answer", both nonces, status, body) verifies. So a process that took the port after
+  the app died learns nothing and cannot answer. While the app is closed (no file, or its pid is
+  gone, or the proof fails) serve answers 503 `PEER_DEV_HOST_OFFLINE`; a bad answer MAC is 502. The app checks
+  the tier again and runs the request in its own Dev scope (docs/specs/dev-runtime.md, "Dev work
+  on machines this app controls"). The answer is sealed to the sender and signed by this machine's
+  device key. Serve logs each request that changes something with the grant's label and status,
+  never a body.
 - `adea sessions` lists the paired sessions, and `adea sessions revoke <code>` revokes one within a
   second: the entry stays in a new signed revision marked `revokedAt`, and the host refuses the
   key's next envelope. Work the host already accepted runs to its end. A revoked key is never
   listed again.
+- Control grants (adea#313, docs/specs/dev-runtime.md, "Control grants"): approving a pairing also
+  records a grant in `components/machines/control-grants.json`. `adea pair --view` issues a code
+  whose session only reads history: its key is listed with the content scope, and the listener
+  refuses its envelopes with 403 `CONTROL_GRANT_VIEW_ONLY` before they reach the host. An envelope
+  whose sender has no grant, or a revoked one, is refused the same way (`CONTROL_GRANT_REQUIRED`,
+  `CONTROL_GRANT_REVOKED`). The first round with grants carries every session already listed in as
+  a grant with the access it had. Revoking a grant revokes the key in the next keyring revision.
+- Both ways: `POST /v1/pair/reverse-offer` takes a paired session's offer to be controlled from
+  here (`pi-device/direct-reverse-offer.ts`): signed by that session's key, which must be live in
+  the keyring and hold a live grant, sent as one authenticated relay command (`metadata_command`,
+  the protocol's HPKE seal and signature, valid five minutes) to this machine's device key, with a
+  pairing code for the offering machine's own listener inside. An offer already opened is never
+  asked about again (the same replay file as Dev work). It is capped like a pairing body and counts against the pairing rate. Serve answers
+  202 and asks its operator: the offer waits in `adea sessions` under the offering session's code
+  until `adea sessions approve|deny <code>`, two minutes at most. Approving pairs this machine to
+  the offering one with that code and keeps the link sealed in `pi-device/direct-machines.json`;
+  the offering machine's listener records its own grant for this machine. Four offers may wait at
+  once, one per session.
 - The desktop app dials only the addresses in the invite: IP literals in their usual spelling, never
   loopback, link-local or host names.
 - The transport is plain HTTP. Every envelope is sealed and signed end to end, as through the
@@ -339,25 +461,31 @@ Tests: `tests/cli-model.test.ts`, `tests/cli-provider.test.ts`.
 
 `adea run "<prompt>"` checks that this machine's own Pi host can run a lead turn, for setting up a
 headless machine (adea-ai/adea#258). It needs `adea serve` running. It reads the sender keyring the
-host holds, verifies it against the main machine this one pinned when it paired, and signs as this
+host holds, verifies it along the manager chain from the genesis machine this one pinned when it
+paired, and signs as this
 machine's own device key, which that keyring lists. The prompt goes straight to the host on
 loopback; Adea is not involved, and the turn is not recorded in the workspace. It prints the reply
 and exits 0, or exits 1 with the code the host or the check stopped with.
 `--model msel_<id>:<revision>` asks for a model selection already made.
 
 How the prompt is sealed depends on the host. When it opens the workspace content keys from this
-machine's wraps (`GET /v1/device` reports `features.contentKeyWraps`) and this machine is not the
-workspace's primary, the prompt is sealed under the workspace content key, from the same wraps, as
-a browser's would be. Otherwise it is a local check, sealed with this machine's own content-key
+machine's wraps (`GET /v1/device` reports `features.contentKeyWraps`) and the workspace is not
+this machine's own device-local one, the prompt is sealed under the workspace content key, from the
+same wraps, as a browser's would be. Otherwise it is a local check, sealed with this machine's own content-key
 root: it proves the host takes, runs and answers a turn, not that it can open workspace content.
 
-## Content keys on a machine that is not the primary
+## Content keys on every machine
 
-Only the workspace's primary holds the content-key root. Any other machine running a Pi host
-(`adea serve` on a VPS, or a second desktop) keeps the wraps the primary made for it in
-`components/pi-sync/<workspace>.wraps.json`. It fetches them when the host starts and every
-membership round, and keeps only the ones the pinned primary signed for this machine's key. It
-names that file to its host as `PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE`. A host with the
+No machine holds the workspace's content keys alone. A manager device makes each new version as a
+random key, wraps it to every live key in the keyring (itself included) and publishes the wraps
+through Adea; any manager reads its versions back from the wraps addressed to its own key. Every
+machine running a Pi host (`adea serve` on a VPS, or a desktop, the genesis machine included) keeps
+the wraps made for it in `components/pi-sync/<workspace>.wraps.json`. It fetches them when the host
+starts and every membership round, and keeps only the ones a manager of the keyring it verified
+signed for this machine's key (or a former manager whose entry is still live). The genesis machine
+also writes in the versions it derived from its own content-key root before managers existed
+(`derivedThrough` in its content-key state), so its host opens history from then too. It names
+that file to its host as `PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE`. A host with the
 `contentKeyWraps` feature opens them and uses only those keys (adea-ai/adea#266), and picks up a
 rotation from the file without a restart. An older host ignores the variable.
 
@@ -392,8 +520,8 @@ host's session history and artifacts only as ciphertext and reads what the works
 machines synced. The folder is stored as an absolute path in `cli/config.json` (owner-only), is
 created owner-only when missing, and cannot hold or sit inside the data directory. A running serve
 picks a change up on its next 30-second reconcile. `adea sync off` stops syncing and leaves the
-folder's files in place. A new machine's first sync asks the workspace's main machine to approve
-it, as for a second desktop. `adea status` shows the folder, or `none`.
+folder's files in place. A new machine's first sync asks the workspace's manager devices to
+approve it, as for a second desktop. `adea status` shows the folder, or `none`.
 
 ## Artifact
 

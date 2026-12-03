@@ -81,6 +81,13 @@
       "development": "./src/row-actions.tsx",
       "import": "./dist/row-actions.js",
       "default": "./dist/row-actions.js"
+    },
+    "./host-mark": {
+      "types": "./dist/host-mark.d.ts",
+      "solid": "./src/host-mark.tsx",
+      "development": "./src/host-mark.tsx",
+      "import": "./dist/host-mark.js",
+      "default": "./dist/host-mark.js"
     }
   },
   "scripts": {

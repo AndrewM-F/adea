@@ -14,11 +14,22 @@ import { join } from 'node:path'
 import type {
   DirectMachine,
   DirectMachineState,
+  MachineControlLink,
+  MachineDirection,
 } from '../../../../../packages/types/src/dev-runtime'
-import { parseDirectPairInvite } from '../../../../../packages/types/src/direct-pair'
+import {
+  parseDirectPairInvite,
+  type DirectPairInvite,
+} from '../../../../../packages/types/src/direct-pair'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
 import { deriveDirectMachinesKey, loadPiDeviceSeed } from './identity'
+import { sealDirectReverseOffer, sendDirectReverseOffer } from './direct-reverse-offer'
+import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
+import {
+  PEER_DEV_REQUEST_PATH,
+  type PeerDevRequest,
+} from '../../../../../packages/types/src/peer-dev'
 import {
   DirectPairError,
   DirectPairSessionRevokedError,
@@ -35,6 +46,19 @@ export type DirectChoice =
   | Readonly<{ kind: 'local' }>
   | Readonly<{ kind: 'direct'; id: string }>
   | Readonly<{ kind: 'unavailable' }>
+
+/** How a machine answered a Dev request (adea#315), or why it did not. */
+export type PeerDevAnswer =
+  | Readonly<{ kind: 'answered'; status: number; body: unknown }>
+  | Readonly<{
+      kind: 'refused'
+      /** `revoked`: its grant or key for this app is gone; `view`: it lets this app read only. */
+      reason: 'revoked' | 'no_grant' | 'view' | 'unreachable' | 'host_offline' | 'busy' | 'invalid'
+      code: string
+    }>
+
+/** Dev requests one app keeps open to one machine at once (the listener allows eight per address). */
+const PEER_DEV_CONCURRENCY = 6
 
 export type DirectMachineErrorCode =
   | 'invite_invalid'
@@ -67,8 +91,25 @@ type Stored = Readonly<{
   checkedAt?: string
   /** This app runs its agent turns on this machine instead of its own Pi host. */
   runsAgents?: boolean
+  /**
+   * `both` when the person asked for the machine to control this one too; `it-controls-this` when
+   * they asked only for that (this app then never runs work there, and the machine drops this
+   * session once it links back).
+   */
+  direction?: DirectPairDirection
+  /**
+   * Where the reverse half of a two-way link stands: offered to the machine (its person decides
+   * there), not possible because nothing listens here, or refused by the machine.
+   */
+  reverse?: 'offered' | 'not_listening' | 'refused'
   record: DirectMachineRecord
 }>
+
+/** Which way a pairing links: this app controls the machine, or both control each other. */
+export type DirectPairDirection = MachineDirection
+
+/** A reverse pairing code this machine's own listener issued, for a two-way link. */
+export type DirectReverseInvite = DirectPairInvite & Readonly<{ expiresAt: string }>
 
 const FILE_VERSION = 1
 const GCM_IV_BYTES = 12
@@ -189,11 +230,37 @@ export function createDirectMachines(options: {
   pair?: typeof pairDirectMachine
   openSession?: typeof openDirectMachineSession
   fetchImpl?: typeof fetch
+  /**
+   * A one-time code for this machine's own listener, offered to the other machine for a two-way
+   * link; undefined while nothing listens here.
+   */
+  reverseInvite?: () => Promise<DirectReverseInvite | undefined>
+  /** Which addresses pairing may dial; a test's loopback, otherwise the invite rules. */
+  dialable?: (address: string) => boolean
 }) {
   const now = options.now ?? (() => new Date())
   const pair = options.pair ?? pairDirectMachine
   const openSession = options.openSession ?? openDirectMachineSession
   let queue: Promise<unknown> = Promise.resolve()
+  // One open session per machine for Dev requests, dropped when its record changes.
+  const devSessions = new Map<
+    string,
+    { record: DirectMachineRecord; session: ReturnType<typeof openSession> }
+  >()
+  const devSlots = new Map<string, { open: number; waiting: Array<() => void> }>()
+  const slot = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
+    let state = devSlots.get(id)
+    if (!state) devSlots.set(id, (state = { open: 0, waiting: [] }))
+    while (state.open >= PEER_DEV_CONCURRENCY)
+      await new Promise<void>((resolve) => state!.waiting.push(resolve))
+    state.open += 1
+    try {
+      return await run()
+    } finally {
+      state.open -= 1
+      state.waiting.shift()?.()
+    }
+  }
 
   /** Runs one change at a time, so two pairings cannot both write from the same snapshot. */
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
@@ -225,13 +292,89 @@ export function createDirectMachines(options: {
     cache = [...machines]
   }
 
+  /** Offers the machine just paired a code for this machine's listener; never fails the pairing. */
+  const reverseInviteOrNone = async (): Promise<DirectReverseInvite | undefined> => {
+    try {
+      return await options.reverseInvite?.()
+    } catch {
+      return undefined
+    }
+  }
+  const offerReverse = async (
+    result: Awaited<ReturnType<typeof pairDirectMachine>>,
+    invite: DirectReverseInvite | undefined,
+    reverseOnly: boolean
+  ): Promise<NonNullable<Stored['reverse']>> => {
+    if (!invite) return 'not_listening'
+    try {
+      const body = await sealDirectReverseOffer({
+        record: result.record,
+        keyring: result.keyring,
+        invite,
+        label: (options.label ?? directPairLabel)(),
+        reverseOnly,
+        now,
+      })
+      const status = await sendDirectReverseOffer({
+        addresses: result.record.addresses,
+        body,
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      })
+      return status === 202 ? 'offered' : 'refused'
+    } catch {
+      return 'refused'
+    }
+  }
+
   return {
     list(): DirectMachine[] {
       return read().map(summary)
     },
 
-    /** Pairs from the invite `adea pair` printed, under the name the person chose. */
-    pair(input: Readonly<{ invite: string; name: string }>): Promise<DirectMachine> {
+    /** This app's links to the machines it controls, with which way each goes. */
+    links(): MachineControlLink[] {
+      return read().map((stored) => ({
+        id: stored.id,
+        name: stored.name,
+        via: 'direct' as const,
+        direction: stored.direction ?? ('this-controls-it' as const),
+        state: stored.state,
+        ...(stored.reverse ? { reverse: stored.reverse } : {}),
+      }))
+    },
+
+    /**
+     * The reverse half of a two-way link, on the machine that accepted the offer: pairs to the
+     * machine that offered with the code it sealed, under a name made from its label.
+     */
+    async pairBack(input: Readonly<{ invite: DirectPairInvite; label: string }>) {
+      const taken = new Set(read().map((machine) => machine.name.toLowerCase()))
+      const base =
+        input.label
+          .replace(/[^A-Za-z0-9._-]+/g, '-')
+          .replace(/^[^A-Za-z0-9]+/, '')
+          .slice(0, 28) || 'machine'
+      let name = base
+      for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base}-${n}`
+      return this.pair({
+        invite: { code: input.invite.code, addresses: [...input.invite.addresses] },
+        name,
+      })
+    },
+
+    /**
+     * Pairs from the invite `adea pair` printed, under the name the person chose. With `both`, it
+     * then offers the machine a code for this machine's own listener, so the machine's person can
+     * link back (direct-reverse-offer.ts). `it-controls-this` alone is not a pairing this side can
+     * make: the other machine pairs to this one with a code from here.
+     */
+    pair(
+      input: Readonly<{
+        invite: string | DirectPairInvite
+        name: string
+        direction?: DirectPairDirection
+      }>
+    ): Promise<DirectMachine> {
       return serial(async () => {
         const name = input.name.trim()
         if (!NAME.test(name))
@@ -239,7 +382,10 @@ export function createDirectMachines(options: {
             'name_invalid',
             'a name is 1 to 32 letters, digits, dots, dashes or underscores'
           )
-        const invite = parseDirectPairInvite(input.invite)
+        // An invite already parsed is one this shell opened from a signed, sealed offer; its
+        // addresses are checked again by the pairing itself.
+        const invite =
+          typeof input.invite === 'string' ? parseDirectPairInvite(input.invite) : input.invite
         if (!invite)
           throw new DirectMachineError(
             'invite_invalid',
@@ -247,6 +393,15 @@ export function createDirectMachines(options: {
           )
         if (read().some((machine) => machine.name.toLowerCase() === name.toLowerCase()))
           throw new DirectMachineError('name_taken', `a paired machine is already named ${name}`)
+        // Only being controlled needs this machine's listener first: without it the pairing would
+        // give this app control of that machine, the opposite of what was asked.
+        const reverseOnly = input.direction === 'it-controls-this'
+        const ownInvite = reverseOnly ? await reverseInviteOrNone() : undefined
+        if (reverseOnly && !ownInvite)
+          throw new DirectMachineError(
+            'refused',
+            'run adea serve --listen on this machine first, so that machine can control it'
+          )
         let result
         try {
           result = await pair({
@@ -254,10 +409,15 @@ export function createDirectMachines(options: {
             code: invite.code,
             label: (options.label ?? directPairLabel)(),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.dialable ? { dialable: options.dialable } : {}),
           })
         } catch (error) {
           throw pairFailure(error)
         }
+        const reverse =
+          input.direction === 'both' || reverseOnly
+            ? await offerReverse(result, ownInvite ?? (await reverseInviteOrNone()), reverseOnly)
+            : undefined
         const machines = read()
         const at = now().toISOString()
         const stored: Stored = {
@@ -268,6 +428,8 @@ export function createDirectMachines(options: {
           sessionCode: result.sessionFingerprint,
           state: 'reachable',
           checkedAt: at,
+          ...(input.direction === 'both' || reverseOnly ? { direction: input.direction } : {}),
+          ...(reverse ? { reverse } : {}),
           record: result.record,
         }
         // Pairing the same machine again replaces the old session here; the old one stays listed
@@ -351,6 +513,11 @@ export function createDirectMachines(options: {
           const target = find(machines, id)
           if (target.state === 'revoked')
             throw new DirectMachineError('refused', 'that machine revoked this session')
+          if (target.direction === 'it-controls-this')
+            throw new DirectMachineError(
+              'refused',
+              'that machine controls this one, not the other way'
+            )
         }
         const next = machines.map((machine): Stored => {
           const { runsAgents: _runsAgents, ...rest } = machine
@@ -379,6 +546,86 @@ export function createDirectMachines(options: {
       })
     },
 
+    /**
+     * One Dev request to a machine this app controls (adea#315), sealed to it and answered sealed.
+     * Refused here without sending anything when the machine revoked this session, or when the
+     * person linked it only the other way. A machine that refuses this app's key or grant is
+     * marked revoked, so the next request is refused here.
+     */
+    async peerDev(id: string, request: PeerDevRequest): Promise<PeerDevAnswer> {
+      const current = find(read(), id)
+      if (current.state === 'revoked')
+        return { kind: 'refused', reason: 'revoked', code: 'DIRECT_SESSION_REVOKED' }
+      if (current.direction === 'it-controls-this')
+        return { kind: 'refused', reason: 'no_grant', code: 'DIRECT_ONE_WAY' }
+      let cachedSession = devSessions.get(id)
+      if (cachedSession?.record !== current.record) {
+        cachedSession = { record: current.record, session: this.session(id) }
+        devSessions.set(id, cachedSession)
+        cachedSession.session.catch(() => devSessions.delete(id))
+      }
+      const markRevoked = () =>
+        serial(async () => {
+          const machines = read()
+          const latest = machines.find((machine) => machine.id === id)
+          if (!latest || latest.state === 'revoked') return
+          write(replace(machines, { ...latest, state: 'revoked', checkedAt: now().toISOString() }))
+          devSessions.delete(id)
+        }).catch(() => undefined)
+      return slot(id, async () => {
+        try {
+          const session = await cachedSession!.session
+          const answer = await session.dev({
+            method: 'POST',
+            path: PEER_DEV_REQUEST_PATH,
+            body: request,
+          })
+          return { kind: 'answered' as const, status: answer.status, body: answer.body }
+        } catch (error) {
+          if (error instanceof DirectPairSessionRevokedError) {
+            await markRevoked()
+            return {
+              kind: 'refused' as const,
+              reason: 'revoked' as const,
+              code: 'DIRECT_SESSION_REVOKED',
+            }
+          }
+          if (error instanceof RelayDeviceError) {
+            const code = /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'RELAY_UNAVAILABLE'
+            if (code === 'CONTROL_GRANT_REVOKED' || code === 'RELAY_SENDER_REVOKED') {
+              if (code === 'RELAY_SENDER_REVOKED') await markRevoked()
+              return { kind: 'refused' as const, reason: 'revoked' as const, code }
+            }
+            if (code === 'CONTROL_GRANT_REQUIRED')
+              return { kind: 'refused' as const, reason: 'no_grant' as const, code }
+            if (code === 'CONTROL_GRANT_VIEW_ONLY')
+              return { kind: 'refused' as const, reason: 'view' as const, code }
+            if (code === 'PEER_DEV_HOST_OFFLINE' || code === 'RELAY_DEVICE_OFFLINE')
+              return { kind: 'refused' as const, reason: 'host_offline' as const, code }
+            if (code === 'RATE_LIMITED' || code === 'RELAY_DEVICE_BUSY')
+              return { kind: 'refused' as const, reason: 'busy' as const, code }
+            if (error.status === 0 || error.status >= 500 || code === 'RELAY_UNAVAILABLE')
+              return { kind: 'refused' as const, reason: 'unreachable' as const, code }
+            return { kind: 'refused' as const, reason: 'invalid' as const, code }
+          }
+          if (error instanceof DirectPairError)
+            return {
+              kind: 'refused' as const,
+              reason:
+                error.code === 'DIRECT_PAIR_KEYRING_INVALID'
+                  ? ('invalid' as const)
+                  : ('unreachable' as const),
+              code: error.code,
+            }
+          return {
+            kind: 'refused' as const,
+            reason: 'unreachable' as const,
+            code: 'RELAY_UNAVAILABLE',
+          }
+        }
+      })
+    },
+
     /** Forgets the machine and its session keys. */
     remove(id: string): Promise<DirectMachine> {
       return serial(async () => {
@@ -392,9 +639,14 @@ export function createDirectMachines(options: {
 }
 
 /** This app's paired machines: sealed under the device seed in the OS credential store. */
-export function createDeviceDirectMachines(dataDir: string, credentialStore: VaultKeyStore) {
+export function createDeviceDirectMachines(
+  dataDir: string,
+  credentialStore: VaultKeyStore,
+  options: Pick<Parameters<typeof createDirectMachines>[0], 'reverseInvite'> = {}
+) {
   return createDirectMachines({
     path: join(dataDir, 'pi-device', 'direct-machines.json'),
     key: () => deriveDirectMachinesKey(loadPiDeviceSeed(credentialStore)),
+    ...options,
   })
 }

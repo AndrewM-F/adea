@@ -4,30 +4,36 @@ import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/d
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@adea-ai/ui/components/ui/collapsible'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import {
   connectionFreshness,
   conservativeNodeProof,
+  deviceChangeNotice,
   nodeProofState,
   runtimeInspectionState,
   runtimeNodeApproval,
+  runtimeNodeRole,
   runtimeInventoryLoadNotice,
   runtimeStateLabel,
   type NodeProof,
 } from './runtime-inventory-model'
 import { HarnessMark, harnessDisplayName } from './harness-mark'
-import { machineSelection } from './machine-selection'
+import { lastSeenCopy, machineSelection } from './machine-selection'
+import { piRelayApproversLine } from '@adea-ai/types/pi-device-relay'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { RelaySessionPanel } from './relay-session-panel'
 import type {
   NativeSessionInventoryDiagnosticService,
   RelayApprovalService,
+  RelayManagerChoice,
   RelayPendingEnrollment,
 } from './platform'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
@@ -39,6 +45,8 @@ const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
 const HELP = 'Machines paired with this workspace: desktops and servers running adea serve.'
+/** The Add machine sheet's "Your account" way in scrolls here (dev-view machines-pane.tsx). */
+const PAIRED_SECTION_ID = 'machines-paired'
 const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
 
 export default function RuntimeNodesPane(props: {
@@ -46,9 +54,15 @@ export default function RuntimeNodesPane(props: {
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   pendingEnrollment?: RelayApprovalService['pendingEnrollment']
   retryEnrollment?: RelayApprovalService['retryEnrollment']
+  /** Desktop-only, on a machine that manages the workspace's devices. */
+  setDeviceManager?: RelayApprovalService['setDeviceManager']
+  revokeDevice?: RelayApprovalService['revokeDevice']
+  managerChoice?: RelayApprovalService['managerChoice']
+  chooseManagers?: RelayApprovalService['chooseManagers']
   /**
-   * The desktop app approves its own relay session on the main machine it runs on (the platform's
-   * selfRelaySession), so the approval section stays hidden once that approval holds.
+   * The desktop app approves its own relay session when the machine it runs on manages the
+   * workspace (the platform's selfRelaySession), so the approval section stays hidden once that
+   * approval holds.
    */
   selfApprovesRelaySession?: boolean
   workspaceId: string
@@ -70,7 +84,7 @@ export default function RuntimeNodesPane(props: {
         when={scope()}
         keyed
         fallback={
-          <SettingsSection title="Paired" help={HELP}>
+          <SettingsSection id={PAIRED_SECTION_ID} title="Paired" help={HELP}>
             <EmptyDescription role="status">
               Machines are unavailable in this view.
             </EmptyDescription>
@@ -82,6 +96,10 @@ export default function RuntimeNodesPane(props: {
             client={current.client}
             pendingEnrollment={props.pendingEnrollment}
             retryEnrollment={props.retryEnrollment}
+            setDeviceManager={props.setDeviceManager}
+            revokeDevice={props.revokeDevice}
+            managerChoice={props.managerChoice}
+            chooseManagers={props.chooseManagers}
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
             workspaceId={current.workspaceId}
           />
@@ -91,14 +109,162 @@ export default function RuntimeNodesPane(props: {
   )
 }
 
+/** Shown before revoking the workspace's first machine, whose key every machine pins. */
+export const GENESIS_REVOKE_WARNING =
+  'This is the first machine of this workspace, and every machine trusts its key. Machines that ' +
+  'already have the device list stop trusting it once it is revoked, but a machine paired later ' +
+  'trusts it until it gets the list. If this machine was lost or stolen, set the workspace up ' +
+  'again from another machine.'
+
+/**
+ * The first machine's one question: which of the person's other machines manage devices beside it.
+ * Every machine is checked; one Confirm answers. Machines on an older version must update first.
+ */
+function ManagerChoiceSection(props: {
+  choice: RelayManagerChoice
+  names: ReadonlyMap<string, string>
+  choose: (deviceIds: readonly string[]) => Promise<string>
+}) {
+  const [chosen, setChosen] = createSignal<ReadonlySet<string>>(
+    new Set(props.choice.candidates.map((candidate) => candidate.deviceId))
+  )
+  const [saving, setSaving] = createSignal(false)
+  const [notice, setNotice] = createSignal<string | null>(null)
+  const name = (deviceId: string) => props.names.get(deviceId) ?? 'Another machine'
+  const blocked = () => props.choice.outdated.length > 0 && chosen().size > 0
+  async function confirm() {
+    if (saving() || blocked()) return
+    setSaving(true)
+    setNotice(null)
+    try {
+      setNotice(deviceChangeNotice(await props.choose([...chosen()])))
+    } catch {
+      setNotice('That did not work. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <SettingsSection
+      title="Who manages devices"
+      help="Managers approve and remove machines and sessions. Choose which of your machines can do this besides this one."
+    >
+      <For each={props.choice.candidates}>
+        {(candidate) => (
+          <Checkbox
+            class="items-center"
+            checked={chosen().has(candidate.deviceId)}
+            disabled={saving()}
+            onChange={() => {
+              const next = new Set(chosen())
+              if (!next.delete(candidate.deviceId)) next.add(candidate.deviceId)
+              setChosen(next)
+            }}
+            label={name(candidate.deviceId)}
+          />
+        )}
+      </For>
+      <Show when={props.choice.outdated.length > 0}>
+        <EmptyDescription role="alert">
+          Update ADEA on these machines first:{' '}
+          {props.choice.outdated
+            .map(
+              (device) =>
+                `${device.displayName ?? name(device.deviceId)}${device.softwareVersion ? ` (v${device.softwareVersion})` : ''}`
+            )
+            .join(', ')}
+          .
+        </EmptyDescription>
+      </Show>
+      <div class="flex gap-2">
+        <Button size="sm" disabled={saving() || blocked()} onClick={() => void confirm()}>
+          Confirm
+        </Button>
+      </div>
+      <Show when={notice()}>
+        {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
+      </Show>
+    </SettingsSection>
+  )
+}
+
 function RuntimeNodesContent(props: {
   client: AgentHqApiClient
   pendingEnrollment?: RelayApprovalService['pendingEnrollment']
   retryEnrollment?: RelayApprovalService['retryEnrollment']
+  setDeviceManager?: RelayApprovalService['setDeviceManager']
+  revokeDevice?: RelayApprovalService['revokeDevice']
+  managerChoice?: RelayApprovalService['managerChoice']
+  chooseManagers?: RelayApprovalService['chooseManagers']
   selfApprovesRelaySession: boolean
   workspaceId: string
 }) {
   const nodes = useRuntimeNodesQuery(props.client, () => props.workspaceId)
+  // Asked once on the workspace's first machine: which of the person's machines manage beside it.
+  const [managerChoice, setManagerChoice] = createSignal<RelayManagerChoice | null>(null)
+  onSettled(() => {
+    const read = props.managerChoice
+    if (!read) return
+    let mounted = true
+    void read(props.workspaceId)
+      .then((choice) => {
+        if (mounted) setManagerChoice(choice)
+      })
+      .catch(() => undefined)
+    return () => {
+      mounted = false
+    }
+  })
+  // One change to a machine at a time: rename, role or revoke, with what it answered.
+  const [renaming, setRenaming] = createSignal<string>()
+  const [draftName, setDraftName] = createSignal('')
+  const [confirmingRevoke, setConfirmingRevoke] = createSignal<string>()
+  const [changing, setChanging] = createSignal<string>()
+  const busy = () => changing() !== undefined
+  const [changeNotice, setChangeNotice] = createSignal<{ nodeId: string; text: string } | null>(
+    null
+  )
+  async function change(nodeId: string, work: () => Promise<string>) {
+    if (changing()) return
+    setChanging(nodeId)
+    setChangeNotice(null)
+    try {
+      const text = deviceChangeNotice(await work())
+      if (text) setChangeNotice({ nodeId, text })
+      void nodes.refetch()
+    } catch {
+      setChangeNotice({ nodeId, text: 'That did not work. Try again.' })
+    } finally {
+      setChanging(undefined)
+    }
+  }
+  async function rename(node: ApiRuntimeNode) {
+    const name = draftName().trim()
+    setRenaming(undefined)
+    if (!name || name === node.displayName) return
+    await change(node.id, async () => {
+      await props.client.renameRuntimeNode(props.workspaceId, node.id, name)
+      return 'done'
+    })
+  }
+  async function revoke(node: ApiRuntimeNode) {
+    setConfirmingRevoke(undefined)
+    await change(node.id, async () => {
+      // A machine that manages devices revokes its key too, which also rotates the content key.
+      const deviceId = node.controlPlaneRuntimeNodeRefId
+      const keyring =
+        deviceId && props.revokeDevice
+          ? await props.revokeDevice(props.workspaceId, deviceId)
+          : 'done'
+      if (keyring !== 'done' && keyring !== 'not_manager') return keyring
+      await props.client.revokeRuntimeNode(
+        props.workspaceId,
+        node.id,
+        'Revoked from Settings > Machines'
+      )
+      return 'done'
+    })
+  }
   const [selectedId, setSelectedId] = createSignal<string>()
   const [now, setNow] = createSignal(Date.now())
   const [observation, setObservation] = createSignal<{
@@ -207,6 +373,7 @@ function RuntimeNodesContent(props: {
   return (
     <>
       <SettingsSection
+        id={PAIRED_SECTION_ID}
         title="Paired"
         help={HELP}
         action={
@@ -246,16 +413,34 @@ function RuntimeNodesContent(props: {
                       enrollment()?.denied === true &&
                         enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
                     )
+                  const machine = () => relayMachinesByNode().get(node.id)
+                  const role = () => runtimeNodeRole(machine())
+                  const seen = () =>
+                    machine()?.state === 'online'
+                      ? 'online'
+                      : lastSeenCopy(
+                          machine()?.lastSeenAt ?? node.lastSeenAt ?? null,
+                          new Date(now())
+                        )
+                  const live = () => node.pairingState !== 'revoked'
                   return (
                     <SettingsRow
                       label={node.displayName}
+                      description={`${node.platform} · v${node.softwareVersion} · ${seen()}`}
                       class="flex-wrap"
                       data-runtime-inventory-machine-row
                     >
                       <div class="flex flex-wrap items-center gap-2">
-                        <span class="text-xs text-muted-foreground">
-                          {node.platform} · {node.softwareVersion}
-                        </span>
+                        <Show when={role()}>
+                          {(current) => (
+                            <Badge
+                              variant={current().manager ? 'secondary' : 'outline'}
+                              data-machine-role={current().manager ? 'manager' : 'member'}
+                            >
+                              {current().label}
+                            </Badge>
+                          )}
+                        </Show>
                         <Badge variant={approval().variant}>{approval().label}</Badge>
                         <Badge variant="secondary">{nodeProofState(node, now())}</Badge>
                         <Button
@@ -267,7 +452,119 @@ function RuntimeNodesContent(props: {
                         >
                           View runtimes
                         </Button>
+                        <Show when={live()}>
+                          <Show
+                            when={renaming() === node.id}
+                            fallback={
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy()}
+                                aria-label={`Rename ${node.displayName}`}
+                                onClick={() => {
+                                  setDraftName(node.displayName)
+                                  setRenaming(node.id)
+                                }}
+                              >
+                                Rename
+                              </Button>
+                            }
+                          >
+                            <form
+                              class="flex items-center gap-1"
+                              onSubmit={(event) => {
+                                event.preventDefault()
+                                void rename(node)
+                              }}
+                            >
+                              <Input
+                                class="h-8 w-40"
+                                aria-label={`New name for ${node.displayName}`}
+                                maxlength={120}
+                                value={draftName()}
+                                onInput={(event) => {
+                                  setDraftName(event.currentTarget.value)
+                                }}
+                              />
+                              <Button size="sm" type="submit">
+                                Save
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                type="button"
+                                onClick={() => setRenaming(undefined)}
+                              >
+                                Cancel
+                              </Button>
+                            </form>
+                          </Show>
+                          <Show
+                            when={
+                              props.setDeviceManager && role() && node.controlPlaneRuntimeNodeRefId
+                            }
+                          >
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy()}
+                              onClick={() =>
+                                void change(node.id, () =>
+                                  props.setDeviceManager!(
+                                    props.workspaceId,
+                                    node.controlPlaneRuntimeNodeRefId!,
+                                    !role()!.manager
+                                  )
+                                )
+                              }
+                            >
+                              {role()?.manager ? 'Stop managing' : 'Make manager'}
+                            </Button>
+                          </Show>
+                          <Show
+                            when={confirmingRevoke() === node.id}
+                            fallback={
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy()}
+                                aria-label={`Revoke ${node.displayName}`}
+                                onClick={() => setConfirmingRevoke(node.id)}
+                              >
+                                Revoke
+                              </Button>
+                            }
+                          >
+                            <Show when={machine()?.genesis}>
+                              <EmptyDescription role="alert" class="basis-full">
+                                {GENESIS_REVOKE_WARNING}
+                              </EmptyDescription>
+                            </Show>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={busy()}
+                              onClick={() => void revoke(node)}
+                            >
+                              Revoke {node.displayName}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setConfirmingRevoke(undefined)}
+                            >
+                              Cancel
+                            </Button>
+                          </Show>
+                        </Show>
                       </div>
+                      <Show when={changeNotice()?.nodeId === node.id ? changeNotice() : null}>
+                        {(notice) => (
+                          <EmptyDescription role="alert" class="basis-full">
+                            {notice().text}
+                          </EmptyDescription>
+                        )}
+                      </Show>
                     </SettingsRow>
                   )
                 }}
@@ -276,21 +573,45 @@ function RuntimeNodesContent(props: {
           )}
         </Show>
       </SettingsSection>
+      <Show when={props.chooseManagers && managerChoice()}>
+        {(choice) => (
+          <ManagerChoiceSection
+            choice={choice()}
+            names={
+              new Map(
+                (inventory()?.nodes ?? []).flatMap((node) =>
+                  node.controlPlaneRuntimeNodeRefId
+                    ? [[node.controlPlaneRuntimeNodeRefId, node.displayName] as const]
+                    : []
+                )
+              )
+            }
+            choose={async (deviceIds) => {
+              const result = await props.chooseManagers!(props.workspaceId, deviceIds)
+              if (result === 'done') {
+                setManagerChoice(null)
+                void nodes.refetch()
+              }
+              return result
+            }}
+          />
+        )}
+      </Show>
       <Show when={enrollment()}>
         {(pending) => (
           <SettingsSection title="This machine">
             <SettingsRow
               label={
                 pending().denied
-                  ? 'Denied on your main machine'
+                  ? 'Denied on another of your devices'
                   : enrollmentExpired()
                     ? 'Code expired, asking again'
-                    : 'Waiting for your main machine'
+                    : 'Waiting for approval'
               }
               description={
                 pending().denied || enrollmentExpired()
                   ? undefined
-                  : 'Match this code on your main machine to approve this device.'
+                  : `Match this code there. ${piRelayApproversLine(pending().approvers ?? [])}`
               }
             >
               <Show when={pending().denied && props.retryEnrollment}>

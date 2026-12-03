@@ -10,17 +10,26 @@ import {
   type AuthorizedSenderKeyring,
   type RelayEncryptionKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import { unwrapContentKey, type ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
+  contentKeyWrapSigners,
+  unwrapContentKey,
+  type ContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+import {
+  parsePiRelayApprovers,
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
+  type PiRelayApprover,
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
 
 /** This browser's relay signing key. The private half is a non-extractable WebCrypto key. */
 export type RelaySessionKey = Readonly<{ keyId: string; publicKey: string; privateKey: CryptoKey }>
 
-/** The primary device this session trusts, pinned after its person compared fingerprints. */
+/**
+ * The workspace key this session trusts, pinned after its person compared fingerprints: the
+ * genesis device's. The field names predate managers and are kept, as stored records carry them.
+ */
 export type RelayPinnedPrimary = Readonly<{
   workspaceId: string
   primaryDeviceId: string
@@ -89,24 +98,38 @@ export class RelaySessionError extends Error {
   }
 }
 
-/** The primary device's own entry in a keyring it claims to have signed. */
+/**
+ * The genesis device's own entry in a keyring that claims it: the device every machine of the
+ * workspace pins (a version 1 keyring's primary). A session pins the same device, whichever
+ * manager device approved it.
+ */
 function primaryEntry(keyring: unknown) {
-  const value = keyring as Partial<AuthorizedSenderKeyring> | null
+  const value = keyring as
+    | (Partial<AuthorizedSenderKeyring> & {
+        primaryDeviceId?: string
+        primarySigningKeyId?: string
+        genesisDeviceId?: string
+        genesisSigningKeyId?: string
+      })
+    | null
+  const deviceId = value?.keyringVersion === 2 ? value.genesisDeviceId : value?.primaryDeviceId
+  const keyId = value?.keyringVersion === 2 ? value.genesisSigningKeyId : value?.primarySigningKeyId
   const entry = value?.entries?.find(
     (candidate) =>
-      candidate.senderKeyId === value.primarySigningKeyId &&
+      candidate.senderKeyId === keyId &&
       candidate.kind === 'device' &&
-      candidate.deviceId === value.primaryDeviceId
+      candidate.deviceId === deviceId
   )
   return entry && typeof value?.workspaceId === 'string' ? { keyring: value, entry } : undefined
 }
 
 /**
  * One signed-in session's end of the device relay. The session signs every command with its own
- * key, which the workspace's primary device approved; Adea only carries the sealed envelope. Its
- * person compares two fingerprints once: this session's key on the primary device, and the primary
- * device's key here. After that, the session trusts only keyrings that primary device signed, and
- * seals each command to the target machine's key with a fresh return key for the answer.
+ * key, which one of the workspace's manager devices approved; Adea only carries the sealed
+ * envelope. Its person compares two fingerprints once: this session's key on that device, and the
+ * workspace key here (its genesis device's). After that, the session trusts only keyrings whose
+ * manager chain starts at that key, and seals each command to the target machine's key with a
+ * fresh return key for the answer.
  */
 export function createRelaySession(options: {
   request: <T>(path: string, init: RequestInit) => Promise<T>
@@ -206,12 +229,23 @@ export function createRelaySession(options: {
       }
     },
 
-    /** Whether this session already trusts a primary device, without making a key or a request. */
+    /**
+     * The devices that can approve this session now, by the names the person gave them; empty when
+     * Adea cannot say. Any one of them approves; the first answer counts.
+     */
+    async approvers(): Promise<PiRelayApprover[]> {
+      const answer = await options
+        .request<unknown>(`${base}/keyring?approvers=1`, { method: 'GET' })
+        .catch(() => null)
+      return parsePiRelayApprovers(answer)
+    },
+
+    /** Whether this session already trusts the workspace key, without making a key or a request. */
     async pinned(): Promise<boolean> {
       return (await options.store.load())?.primary !== undefined
     },
 
-    /** Asks the primary device to approve this session's key. */
+    /** Asks the workspace's manager devices to approve this session's key. */
     async requestApproval(label: string): Promise<PiRelaySessionApproval> {
       const { key, encryption } = await record()
       const signature = new Uint8Array(
@@ -272,8 +306,9 @@ export function createRelaySession(options: {
     },
 
     /**
-     * Pins the primary device that signed this keyring. Call it only after the person confirmed
-     * that the fingerprint shown here matches the one the primary device shows.
+     * Pins the workspace key (its genesis device's) of this keyring. Call it only after the person
+     * confirmed that the fingerprint shown here matches the workspace code the approving device
+     * shows.
      */
     async trustPrimary(keyring: AuthorizedSenderKeyring): Promise<void> {
       const current = await record()
@@ -305,12 +340,18 @@ export function createRelaySession(options: {
     },
 
     /**
-     * The workspace content key versions the pinned primary device wrapped to this session, newest
-     * first. A wrap the primary did not sign, or one for another session, is skipped.
+     * The workspace content key versions a manager device wrapped to this session, newest first.
+     * A wrap no manager of the verified keyring signed (before one is read, the pinned genesis
+     * device), or one for another session, is skipped.
      */
     async contentKeys(): Promise<readonly ContentKey[]> {
       const current = await record()
       if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
+      const pinned = current.primary
+      const keyring = await storedKeyring()
+        .then((stored) => (stored ? trusted(current, stored) : undefined))
+        .catch(() => undefined)
+      const signers = keyring ? contentKeyWrapSigners(keyring, pinned) : [pinned]
       const { wraps } = await options.request<{ wraps: readonly unknown[] }>(
         `${base}/content-keys/${encodeURIComponent(current.key.keyId)}`,
         { method: 'GET' }
@@ -321,14 +362,14 @@ export function createRelaySession(options: {
           keys.push(
             await unwrapContentKey({
               wrap,
-              pinned: current.primary,
+              signers,
               workspaceId: current.primary.workspaceId,
               recipientKeyId: current.key.keyId,
               encryptionPrivateKey: current.encryption.privateKey,
             })
           )
         } catch {
-          // Not the pinned primary's word for this session; never a key to seal or open with.
+          // Not a manager's word for this session; never a key to seal or open with.
         }
       }
       return keys.toSorted((a, b) => b.ckv - a.ckv)

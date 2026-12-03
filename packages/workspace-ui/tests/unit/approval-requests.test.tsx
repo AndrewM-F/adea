@@ -117,6 +117,32 @@ test("a relay request reads as another of the person's machines, their own sessi
   })
 })
 
+test('a device or session the keyring lists asks before it first controls this machine', () => {
+  const base = {
+    workspaceId: 'workspace-1',
+    requestId: 'control:spk_1',
+    kind: 'control' as const,
+    memberName: 'Dana',
+    isSelf: false,
+    access: 'commands' as const,
+    label: 'Studio Mac',
+    sessionFingerprint: 'CTRL-0001',
+    deviceFingerprint: 'MAIN-0001',
+    requestedAt: '2026-12-02T10:00:00.000Z',
+  }
+  expect(relayApprovalRequest({ ...base, isSelf: true })).toMatchObject({
+    kind: 'control',
+    name: 'Studio Mac',
+  })
+  const row = relayApprovalRequest(base)
+  expect(row).toMatchObject({ kind: 'control', name: "Dana's Studio Mac", code: 'CTRL-0001' })
+  mount({ requests: [row], onApprove: async () => undefined, onDeny: async () => undefined })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain("Dana's Studio Mac wants to control this machine.")
+  expect(text).toContain('Full access: it can run work on this machine.')
+  expect(text).toContain('CTRL-0001')
+})
+
 test("another of the person's machines asks to join the keyring", () => {
   mount({
     requests: [{ id: 'm1', kind: 'machine', name: 'Studio Mac', code: 'MACH-0001' }],
@@ -128,13 +154,13 @@ test("another of the person's machines asks to join the keyring", () => {
   )
 })
 
-test('a browser waiting on the main machine says history opens once it approves, and leads to Settings', async () => {
+test('a browser waiting on approval says history opens once one of the owner’s devices approves, and leads to Settings', async () => {
   let reviewed = 0
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <ApprovalPending state="pending" onReview={() => (reviewed += 1)} />, root)
   expect(document.querySelector('[aria-label="History access"]')?.textContent).toContain(
-    "History opens here once the owner's main machine approves this browser."
+    "History opens here once one of the owner's devices approves this browser."
   )
   document.querySelector<HTMLButtonElement>('button')?.click()
   expect(reviewed).toBe(1)

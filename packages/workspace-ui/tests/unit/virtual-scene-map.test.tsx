@@ -193,7 +193,7 @@ test('renders Agent view data as a map and opens what it shows in Agent view', a
 })
 
 test('connects this browser to the workspace machine without Agent view having been opened', async () => {
-  // The connection starts by reading this browser's pinned main machine from its relay store.
+  // The connection starts by reading this browser's pinned workspace key from its relay store.
   const opened: string[] = []
   const previous = globalThis.indexedDB
   Object.defineProperty(globalThis, 'indexedDB', {

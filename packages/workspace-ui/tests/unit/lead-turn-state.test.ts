@@ -893,7 +893,7 @@ test('a step from another machine reads as the machine-mismatch state, naming th
         deviceId: desk,
         runtimeNodeId: 'n-desk',
         name: 'Desk',
-        primary: true,
+        manager: true,
         state: 'online',
         lastSeenAt: null,
       },
@@ -1043,13 +1043,13 @@ test("this computer's agent host not answering a prepare reads as that at once, 
     runtimeNodeId: 'local',
     deviceId: 'local',
     name: 'This computer',
-    primary: true,
+    manager: true,
     state: 'online',
     lastSeenAt: null,
   } as const
   publishMachineSelection('workspace', {
     machines: [local],
-    choice: { machine: local, reason: 'primary' },
+    choice: { machine: local, reason: 'last_used' },
   })
   const blocked: ApiLeadTurnStatus = {
     ...admitted(),
@@ -1083,7 +1083,7 @@ test("this computer's agent host not answering a prepare reads as that at once, 
 test('the same refusal on another machine keeps the general failure, never names this computer', async () => {
   publishMachineSelection('workspace', {
     machines: [],
-    choice: { machine: { deviceId: 'rnr_desk', name: 'Desk' }, reason: 'primary' } as never,
+    choice: { machine: { deviceId: 'rnr_desk', name: 'Desk' }, reason: 'last_used' } as never,
   })
   const h = fixture({
     ...admitted(),

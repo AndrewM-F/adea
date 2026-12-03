@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'bun:test'
+
+import {
+  PEER_DEV_MAX_BODY_BYTES,
+  parsePeerDevRequest,
+  parsePeerHello,
+  parsePeerTerminalChunk,
+  peerAccessAllows,
+  peerDevTier,
+} from '../src/peer-dev'
+
+describe('peer Dev requests', () => {
+  test('a view grant reads; only a full grant starts or continues work', () => {
+    expect(peerAccessAllows('view', peerDevTier('dev.session.list')!)).toBe(true)
+    expect(peerAccessAllows('view', peerDevTier('peer.terminal.read')!)).toBe(true)
+    for (const operation of [
+      'dev.session.create',
+      'dev.terminal.create',
+      'dev.session.launchHarness',
+      'peer.terminal.write',
+      'dev.terminal.resize',
+    ]) {
+      expect(peerDevTier(operation)).toBe('operate')
+      expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
+      expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)
+    }
+  })
+
+  test('operations that act on the asking machine, or are not listed, are never proxied', () => {
+    for (const operation of [
+      'dev.files.openExternal',
+      'dev.project.archive',
+      'dev.machine.directPair',
+      'dev.peer.exec',
+      'toString',
+      '__proto__',
+    ])
+      expect(peerDevTier(operation)).toBeUndefined()
+    expect(
+      parsePeerDevRequest({ v: 1, operation: 'dev.files.openExternal', body: {} })
+    ).toBeUndefined()
+  })
+
+  test('a request is parsed strictly and its body is capped', () => {
+    expect(parsePeerDevRequest({ v: 1, operation: 'dev.session.list', body: {} })).toEqual({
+      v: 1,
+      operation: 'dev.session.list',
+      body: {},
+    })
+    expect(
+      parsePeerDevRequest({ v: 1, operation: 'dev.session.list', body: {}, extra: 1 })
+    ).toBeUndefined()
+    expect(parsePeerDevRequest({ v: 2, operation: 'dev.session.list', body: {} })).toBeUndefined()
+    expect(parsePeerDevRequest({ v: 1, operation: 'dev.session.list', body: [] })).toBeUndefined()
+    expect(
+      parsePeerDevRequest({
+        v: 1,
+        operation: 'dev.session.list',
+        body: { pad: 'x'.repeat(PEER_DEV_MAX_BODY_BYTES) },
+      })
+    ).toBeUndefined()
+    expect(
+      parsePeerDevRequest({
+        v: 1,
+        operation: 'dev.terminal.resize',
+        body: {},
+        resource: { kind: 'terminal', id: 't', generation: -1 },
+      })
+    ).toBeUndefined()
+    expect(
+      parsePeerDevRequest({
+        v: 1,
+        operation: 'dev.terminal.resize',
+        body: {},
+        resource: { kind: 'terminal', id: 't', generation: 2 },
+      })?.resource
+    ).toEqual({ kind: 'terminal', id: 't', generation: 2 })
+  })
+
+  test('hello and terminal answers are read strictly', () => {
+    const scope = {
+      accountId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
+      runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+    }
+    expect(parsePeerHello({ scope, label: 'studio', access: 'view' })).toEqual({
+      scope,
+      label: 'studio',
+      access: 'view',
+    })
+    expect(parsePeerHello({ scope, label: 'studio', access: 'admin' })).toBeUndefined()
+    expect(
+      parsePeerHello({ scope: { ...scope, runtimeNodeId: 'x' }, label: 's', access: 'full' })
+    ).toBeUndefined()
+    expect(parsePeerTerminalChunk({ sequence: '4', nextSequence: '6', data: 'aGk=' })).toEqual({
+      sequence: '4',
+      nextSequence: '6',
+      data: 'aGk=',
+    })
+    expect(parsePeerTerminalChunk({ sequence: '6', nextSequence: '4', data: '' })).toBeUndefined()
+    expect(
+      parsePeerTerminalChunk({ sequence: '0', nextSequence: '0', data: '', closed: 'gone' })
+    ).toBeUndefined()
+  })
+})

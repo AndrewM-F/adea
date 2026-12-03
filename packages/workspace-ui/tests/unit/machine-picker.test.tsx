@@ -16,6 +16,8 @@ const {
 const {
   chooseMachine,
   chosenMachine,
+  lastUsedMachine,
+  rememberMachineUsed,
   lastSeenCopy,
   machineChoiceCopy,
   publishMachineSelection,
@@ -36,7 +38,7 @@ const desk: RelayMachine = {
   runtimeNodeId: 'n1',
   deviceId: `rnr_${'1'.repeat(26)}`,
   name: 'Desk',
-  primary: true,
+  manager: true,
   state: 'online',
   lastSeenAt: '2026-10-31T11:00:00.000Z',
 }
@@ -44,7 +46,7 @@ const laptop: RelayMachine = {
   runtimeNodeId: 'n2',
   deviceId: `rnr_${'2'.repeat(26)}`,
   name: 'Laptop',
-  primary: false,
+  manager: false,
   state: 'offline',
   lastSeenAt: '2026-10-31T11:55:00.000Z',
 }
@@ -55,8 +57,8 @@ const old: RelayMachine = {
   state: 'revoked',
 }
 
-test('each machine reads with its main flag and online, offline or removed state', () => {
-  expect(machineOptionLabel(desk, now)).toBe('Desk (main) · online')
+test('each machine reads with its name and online, offline or removed state', () => {
+  expect(machineOptionLabel(desk, now)).toBe('Desk · online')
   expect(machineOptionLabel(laptop, now)).toBe('Laptop · offline, last seen 5 min ago')
   expect(machineOptionLabel(old, now)).toBe('Old PC · removed')
   expect(lastSeenCopy(null, now)).toBe('not seen yet')
@@ -68,7 +70,7 @@ test('an offline chosen machine says so and offers another; nothing moves on its
   expect(machineChoiceCopy({ machine: laptop, reason: 'chosen' })).toBe(
     'Octy on Laptop is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.'
   )
-  expect(machineChoiceCopy({ machine: desk, reason: 'primary' })).toBeNull()
+  expect(machineChoiceCopy({ machine: desk, reason: 'last_used' })).toBeNull()
   expect(
     machineChoiceCopy({ machine: null, reason: 'chosen_unavailable', chosenDeviceId: old.deviceId })
   ).toContain('can’t run Octy')
@@ -131,7 +133,7 @@ test('the conversation pill follows the workspace machine list without relying o
 test('choosing another machine from the conversation records that workspace choice', async () => {
   publishMachineSelection('conversation-choice', {
     machines: [desk, laptop, old],
-    choice: { machine: desk, reason: 'primary' },
+    choice: { machine: desk, reason: 'last_used' },
   })
   const root = document.createElement('div')
   document.body.append(root)
@@ -157,7 +159,7 @@ test('a local-only workspace reads Local on the pill', async () => {
   }
   publishMachineSelection('local-conversation', {
     machines: [local],
-    choice: { machine: local, reason: 'primary' },
+    choice: { machine: local, reason: 'last_used' },
   })
   const root = document.createElement('div')
   document.body.append(root)
@@ -166,13 +168,22 @@ test('a local-only workspace reads Local on the pill', async () => {
   expect(root.querySelector('[aria-label="Machine that runs Octy: Local"]')).not.toBeNull()
 })
 
-test('a choice is kept per workspace, and the primary is the default', () => {
+test('a choice is kept per workspace, and no choice means the default', () => {
   expect(chosenMachine('ws-a')).toBeNull()
   chooseMachine('ws-a', laptop.deviceId)
   expect(chosenMachine('ws-a')).toBe(laptop.deviceId)
   expect(chosenMachine('ws-b')).toBeNull()
   chooseMachine('ws-a', null)
   expect(chosenMachine('ws-a')).toBeNull()
+})
+
+test('the machine Octy last ran on is remembered per workspace, never this computer', () => {
+  expect(lastUsedMachine('ws-last')).toBeNull()
+  rememberMachineUsed('ws-last', laptop.deviceId)
+  expect(lastUsedMachine('ws-last')).toBe(laptop.deviceId)
+  expect(lastUsedMachine('ws-other')).toBeNull()
+  rememberMachineUsed('ws-last', 'local')
+  expect(lastUsedMachine('ws-last')).toBe(laptop.deviceId)
 })
 
 test('a turn names the machine that ran it', () => {
@@ -186,16 +197,16 @@ test("this computer offline says its agent host isn't responding, never to start
     runtimeNodeId: 'local',
     deviceId: 'local',
     name: 'This computer',
-    primary: true,
+    manager: true,
     state: 'offline',
     lastSeenAt: '2026-10-31T11:58:00.000Z',
   }
-  expect(machineOptionLabel(local, now)).toBe('This computer (main) · offline, last seen 2 min ago')
-  expect(machineChoiceCopy({ machine: local, reason: 'primary' })).toBe(
+  expect(machineOptionLabel(local, now)).toBe('This computer · offline, last seen 2 min ago')
+  expect(machineChoiceCopy({ machine: local, reason: 'last_used' })).toBe(
     'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
   )
   expect(
-    machineChoiceCopy({ machine: { ...local, state: 'online' }, reason: 'primary' })
+    machineChoiceCopy({ machine: { ...local, state: 'online' }, reason: 'last_used' })
   ).toBeNull()
 })
 
