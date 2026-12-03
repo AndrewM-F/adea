@@ -82,7 +82,9 @@ export function NotificationsControl(props: {
             data-notifications-count=""
             class="pointer-events-none absolute end-0 top-0 flex translate-x-1/3 -translate-y-1/3 items-center justify-center rtl:-translate-x-1/3"
           >
-            <Badge variant="notification" size="sm">
+            {/* The count wears the accent, not the destructive fill: needing you is a prompt,
+                not a failure. */}
+            <Badge variant="default" size="sm">
               {label()}
             </Badge>
           </span>
