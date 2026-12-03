@@ -6,9 +6,14 @@
 // - The executable and argv come from the host-resolved installation, never from a renderer.
 // - A prompt's completion (the `session/prompt` response and its stop reason) is handed on as a
 //   `prompt_response` update, so the producer can settle the reply the harness streamed.
-// - The harness may ask for permission to run a tool. This host has no approval surface on this
-//   path, so the request is answered with a reject option when one is offered and cancelled
-//   otherwise: a tool never runs because nobody was asked.
+// - The harness may ask for permission to run a tool (`session/request_permission`). While the
+//   host observes the connection and the harness offers a one-time allow, the request is held
+//   open and handed on as a `permission_request` update; the host answers it through
+//   `answerPermission` with a decision, never an option id, and the driver picks the harness's
+//   own one-time option for it (`allow_once`, or `reject_once`, or cancelled when the harness
+//   offers no one-time reject). A lasting option (`allow_always`, `reject_always`) is never chosen
+//   for the person. Unobserved, or without a one-time allow, the request is rejected at once: a
+//   tool never runs because nobody was asked. Closing the connection cancels what is still held.
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
 import { dirname } from 'node:path'
@@ -22,6 +27,8 @@ import {
   awaitHarnessExit,
   watchHarnessEnd,
   type AcpLaneDriver,
+  type AcpPermissionAnswer,
+  type AcpPermissionDecision,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
@@ -89,12 +96,36 @@ function configOptionId(created: Json, category: string): string | undefined {
   return found?.['id'] as string | undefined
 }
 
+/** A held `session/request_permission`: its JSON-RPC id and the options the harness offered. */
+type HeldPermission = Readonly<{ id: JsonRpcId; options: readonly Json[] }>
+
+type AcpPermissionOutcome = Extract<AcpPermissionAnswer, { ok: true }>['outcome']
+
+/**
+ * The opaque id a held request is known by on the host: the JSON-RPC id with its type, so the
+ * number 1 and the string "1" stay distinct. Undefined for an id too long to carry.
+ */
+export function acpPermissionRequestId(id: JsonRpcId): string | undefined {
+  const text = `permission:${typeof id === 'number' ? 'n' : 's'}:${id}`
+  return text.length <= 200 && /^[\x21-\x7e]+$/.test(text) ? text : undefined
+}
+
+/** The one-time option of `kind` the harness offered, if any. */
+function onceOption(options: readonly Json[], kind: 'allow_once' | 'reject_once') {
+  const found = options.find(
+    (option) => option['kind'] === kind && typeof option['optionId'] === 'string'
+  )
+  return found?.['optionId'] as string | undefined
+}
+
 type Connection = {
   process: ReturnType<typeof Bun.spawn>
   sessionId: string
   nextId: number
   pending: Map<JsonRpcId, (message: Json) => void>
   subscribers: Set<(update: unknown) => void>
+  /** Permission requests held open for the host's answer, by `acpPermissionRequestId`. */
+  permissions: Map<string, HeldPermission>
   closed: boolean
   /** The host asked for this close (or a failed start): the end is not reported as unexpected. */
   closing: boolean
@@ -143,11 +174,59 @@ export function createStdioAcpDriver(
     for (const subscriber of connection.subscribers) subscriber(update)
   }
 
+  /** Writes the answer to a held request and forgets it; the outcome says what was chosen. */
+  function settlePermission(
+    connection: Connection,
+    requestId: string,
+    decision: AcpPermissionDecision | 'cancel'
+  ): AcpPermissionOutcome | undefined {
+    const held = connection.permissions.get(requestId)
+    if (!held) return undefined
+    connection.permissions.delete(requestId)
+    const optionId =
+      decision === 'cancel'
+        ? undefined
+        : onceOption(held.options, decision === 'allow' ? 'allow_once' : 'reject_once')
+    // An allow is only ever held when the harness offered a one-time allow; a reject without a
+    // one-time reject is cancelled rather than turned into a lasting rule.
+    const outcome: AcpPermissionOutcome =
+      optionId === undefined ? 'cancelled' : decision === 'allow' ? 'allow_once' : 'reject_once'
+    if (!connection.closed)
+      write(connection, {
+        id: held.id,
+        result: {
+          outcome:
+            optionId === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId },
+        },
+      })
+    return outcome
+  }
+
   function answerAgentRequest(connection: Connection, message: Json): void {
     const id = message['id'] as JsonRpcId
     if (message['method'] === 'session/request_permission') {
       const params = (message['params'] ?? {}) as Json
       const offered = Array.isArray(params['options']) ? (params['options'] as Json[]) : []
+      const requestId = acpPermissionRequestId(id)
+      // Held for the person only while the host observes this connection and the harness
+      // offers a one-time allow to answer with.
+      if (
+        requestId !== undefined &&
+        !connection.closed &&
+        connection.subscribers.size > 0 &&
+        onceOption(offered, 'allow_once') !== undefined
+      ) {
+        // A repeated request id while one is held is the same request; it is not asked twice.
+        if (connection.permissions.has(requestId)) return
+        connection.permissions.set(requestId, { id, options: offered })
+        const toolCall = params['toolCall']
+        emit(connection, {
+          sessionUpdate: 'permission_request',
+          requestId,
+          toolCall: toolCall !== null && typeof toolCall === 'object' ? toolCall : {},
+        })
+        return
+      }
       const reject = offered.find(
         (option) => option['kind'] === 'reject_once' || option['kind'] === 'reject_always'
       )
@@ -214,6 +293,8 @@ export function createStdioAcpDriver(
     for (const [id, resolve] of connection.pending)
       resolve({ id, error: { code: -32000, message: 'the harness process ended' } })
     connection.pending.clear()
+    // The process is gone: nothing held can be answered any more.
+    connection.permissions.clear()
   }
 
   return {
@@ -267,6 +348,7 @@ export function createStdioAcpDriver(
         nextId: 1,
         pending: new Map(),
         subscribers: new Set(),
+        permissions: new Map(),
         closed: false,
         closing: false,
       }
@@ -363,6 +445,9 @@ export function createStdioAcpDriver(
       if (!connection) return
       connection.closing = true
       connection.subscribers.clear()
+      // ACP: a client that stops a session answers its open permission requests as cancelled.
+      for (const requestId of connection.permissions.keys())
+        settlePermission(connection, requestId, 'cancel')
       try {
         connection.process.kill()
       } catch {
@@ -404,6 +489,12 @@ export function createStdioAcpDriver(
         bytes: new TextEncoder().encode(input.prompt).byteLength,
         processIdentity: `pid:${connection.process.pid}`,
       }
+    },
+    answerPermission(input) {
+      const connection = connections.get(input.connectionId)
+      if (!connection || connection.closed) return { ok: false }
+      const outcome = settlePermission(connection, input.requestId, input.decision)
+      return outcome === undefined ? { ok: false } : { ok: true, outcome }
     },
     subscribeUpdates(input) {
       const connection = connections.get(input.connectionId)

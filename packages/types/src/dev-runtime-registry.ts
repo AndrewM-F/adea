@@ -1800,6 +1800,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.session.answerHarnessApproval': {
+    body: "{ runtimeSessionId: string; expectedGeneration: integer; harnessRunId: string; approvalRequestId: string; effectDigest: string; decision: 'approved'|'denied' }",
+    capabilities: ['dev.session.manage'],
+    reply: 'HarnessRun',
+    resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
+    stream: null,
+  },
   'dev.session.archive': {
     body: '{ runtimeSessionId: string; expectedGeneration: integer; reason?: string(0..512) }',
     capabilities: ['dev.session.manage'],

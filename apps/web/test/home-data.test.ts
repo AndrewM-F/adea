@@ -113,6 +113,54 @@ describe('Needs you', () => {
     })
     expect(homeApprovalOpen('relay:r1', dev)).toEqual({ kind: 'threads' })
   })
+
+  test('a harness permission request is answered in place with Approve or Deny', () => {
+    const asking = {
+      id: 'harness-approval:run-1:req-1',
+      who: 'Claude Code',
+      title: 'Run npm test',
+      detail: 'Usage store refactor · adea',
+      need: 'Approval',
+      since: '2026-11-13T11:58:00Z',
+      runtimeSessionId: 's1',
+      projectId: 'p1',
+      approval: {
+        harnessRunId: 'run-1',
+        generation: 2,
+        requestId: 'req-1',
+        effectDigest: `sha256:${'c'.repeat(64)}`,
+      },
+    }
+    const harnessDev: HomeDevSnapshot = { targets: new Map(), attention: [asking] }
+    expect(homeData({ dev: harnessDev }).approvals).toEqual([
+      {
+        id: asking.id,
+        who: 'Claude Code',
+        title: 'Run npm test',
+        detail: 'Usage store refactor · adea',
+        need: 'Approval',
+        since: '2026-11-13T11:58:00Z',
+        choices: [
+          { id: 'approve', label: 'Approve', primary: true },
+          { id: 'deny', label: 'Deny' },
+        ],
+      },
+    ])
+    expect(homeAnswer(asking.id, 'approve', [], harnessDev)).toEqual({
+      kind: 'harness',
+      item: asking,
+      decision: 'approved',
+    })
+    expect(homeAnswer(asking.id, 'deny', [], harnessDev)).toMatchObject({ decision: 'denied' })
+    // Gone from the snapshot (answered or expired), or another choice: nothing to send.
+    expect(homeAnswer(asking.id, 'approve', [], dev)).toBeUndefined()
+    expect(homeAnswer(asking.id, 'always', [], harnessDev)).toBeUndefined()
+    expect(homeApprovalOpen(asking.id, harnessDev)).toEqual({
+      kind: 'session',
+      runtimeSessionId: 's1',
+      projectId: 'p1',
+    })
+  })
 })
 
 describe('rows', () => {

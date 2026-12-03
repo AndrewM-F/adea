@@ -1,7 +1,8 @@
-// The ACP lane has no approval surface, so every effect a harness routes through the client is
-// refused before it runs, and that stays true when the harness's own configuration changes
-// mid-session (a new MCP server, a newly allowed shell command, a network fetch). The host also
-// provisions no MCP servers and advertises no terminal or file capability of its own.
+// Every effect a harness routes through the client runs only when the host allows it: a held
+// permission request the host answers with a refusal never runs, and that stays true when the
+// harness's own configuration changes mid-session (a new MCP server, a newly allowed shell
+// command, a network fetch). The host also provisions no MCP servers and advertises no terminal
+// or file capability of its own.
 //
 // Effects a native harness runs internally without asking the client (its own hooks, MCP servers
 // it loads from its own config) are not visible on this path and are not covered here.
@@ -149,7 +150,15 @@ describe('ACP lane tool consent', () => {
           processIdentity: '',
           harnessRunId,
           onUpdate: (update) => {
-            if ((update as { sessionUpdate?: string }).sessionUpdate === 'prompt_response') {
+            const kind = (update as { sessionUpdate?: string }).sessionUpdate
+            // The host refuses every request here; the driver picks the harness's own option.
+            if (kind === 'permission_request')
+              driver.answerPermission!({
+                connectionId: 'consent-1',
+                requestId: (update as { requestId: string }).requestId,
+                decision: 'reject',
+              })
+            if (kind === 'prompt_response') {
               subscription.close()
               resolve()
             }

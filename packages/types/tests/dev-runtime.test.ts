@@ -149,7 +149,8 @@ describe('Dev Runtime operation registry', () => {
     // Control links (adea#313) add dev.machine.grantList, grantRevoke and linkList.
     // Project folders (adea#316) add dev.project.folderList, folderAdd and folderRemove.
     // Dev across machines (adea#315) adds dev.peer.list, projects, sessions, worktrees and exec.
-    expect(devOperations).toHaveLength(310)
+    // Harness permission requests add dev.session.answerHarnessApproval.
+    expect(devOperations).toHaveLength(311)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

@@ -6,6 +6,7 @@ import type {
   Worktree,
 } from '@adea-ai/types/dev-runtime'
 import {
+  answerHomeHarnessApproval,
   homeAttentionItems,
   homeProjectNames,
   homePullRequestRows,
@@ -124,6 +125,96 @@ describe('running and recent sessions', () => {
         projectId: 'p1',
       }),
     ])
+  })
+
+  test('each permission request a structured harness waits on is its own answerable item', () => {
+    const asking = {
+      ...run('s1', 'awaiting_approval'),
+      pendingApprovals: [
+        {
+          requestId: 'acp:c:1:permission:n:4',
+          requestEventId: 'event-4',
+          generation: 2,
+          prompt: 'Run npm test',
+          effectDigest: `sha256:${'c'.repeat(64)}`,
+          requestedAt: '2026-11-13T11:58:00Z',
+        },
+      ],
+    } as HarnessRun
+    expect(homeAttentionItems([asking], catalog)).toEqual([
+      {
+        id: 'harness-approval:run-s1-awaiting_approval:acp:c:1:permission:n:4',
+        who: 'Claude Code',
+        title: 'Run npm test',
+        detail: 'Usage store refactor · adea · feat/usage-store',
+        need: 'Approval',
+        since: '2026-11-13T11:58:00Z',
+        runtimeSessionId: 's1',
+        projectId: 'p1',
+        approval: {
+          harnessRunId: 'run-s1-awaiting_approval',
+          generation: 2,
+          requestId: 'acp:c:1:permission:n:4',
+          effectDigest: `sha256:${'c'.repeat(64)}`,
+        },
+      },
+    ])
+    // Still listed while the harness streams meanwhile and the run reads working.
+    expect(homeAttentionItems([{ ...asking, state: 'working' }], catalog)).toHaveLength(1)
+    // Answered or expired, it is gone: the session is then an ordinary waiting one, if at all.
+    expect(
+      homeAttentionItems([{ ...asking, state: 'working', pendingApprovals: undefined }], catalog)
+    ).toEqual([])
+  })
+
+  test('a Needs you answer goes to the host as the request it names', async () => {
+    const commands: Array<{ operation: string; body: unknown; resource: unknown }> = []
+    const scope = {
+      accountId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
+      runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+    }
+    const runtime = {
+      preferenceScope: () => scope,
+      execute: async (command: { operation: string; body: unknown; resource?: unknown }) => {
+        commands.push({
+          operation: command.operation,
+          body: command.body,
+          resource: command.resource,
+        })
+        return { ok: true, value: {} }
+      },
+    } as unknown as Parameters<typeof answerHomeHarnessApproval>[0]
+    const item = {
+      id: 'harness-approval:run-1:req-1',
+      who: 'Claude Code',
+      title: 'Run npm test',
+      runtimeSessionId: 's1',
+      approval: {
+        harnessRunId: 'run-1',
+        generation: 2,
+        requestId: 'req-1',
+        effectDigest: `sha256:${'c'.repeat(64)}`,
+      },
+    }
+    await answerHomeHarnessApproval(runtime, item, 'approved')
+    expect(commands).toEqual([
+      {
+        operation: 'dev.session.answerHarnessApproval',
+        body: {
+          runtimeSessionId: 's1',
+          expectedGeneration: 2,
+          harnessRunId: 'run-1',
+          approvalRequestId: 'req-1',
+          effectDigest: `sha256:${'c'.repeat(64)}`,
+          decision: 'approved',
+        },
+        resource: { kind: 'runtime_session', id: 's1', generation: 2 },
+      },
+    ])
+    await expect(
+      answerHomeHarnessApproval(runtime, { ...item, approval: undefined }, 'denied')
+    ).rejects.toThrow('This approval cannot be answered here.')
   })
 })
 

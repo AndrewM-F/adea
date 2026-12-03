@@ -99,3 +99,49 @@ test('nothing waiting reads All clear', async () => {
   await settle()
   expect(document.body.textContent ?? '').toContain('All clear')
 })
+
+test('a harness permission request answers in place, and leaves once the host drops it', async () => {
+  const { createSignal } = await import('solid-js')
+  const harness = {
+    id: 'harness-approval:run-1:req-1',
+    who: 'Claude Code',
+    title: 'Run npm test',
+    detail: 'Usage store refactor · adea · main',
+    need: 'Approval',
+    since: '2026-12-02T11:58:00Z',
+    choices: [
+      { id: 'approve', label: 'Approve', primary: true },
+      { id: 'deny', label: 'Deny' },
+    ],
+  }
+  const second = { ...harness, id: 'harness-approval:run-1:req-2', title: 'Edit src/app.ts' }
+  const [items, setItems] = createSignal([harness, second])
+  const answers: string[] = []
+  dispose = render(
+    () => (
+      <NotificationsSheet
+        open
+        onOpenChange={() => undefined}
+        now={NOW}
+        items={items()}
+        onAnswer={(id, choice) => answers.push(`${id}=${choice}`)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Claude Code · Usage store refactor · adea · main')
+  expect(text).toContain('2m')
+  expect(button('Approve: Run npm test')).toBeDefined()
+  expect(button('Open Run npm test')).toBeDefined()
+  button('Deny: Run npm test')!.click()
+  await settle()
+  expect(answers).toEqual(['harness-approval:run-1:req-1=deny'])
+  expect(button('Deny: Run npm test')).toBeUndefined()
+  // The other request expired on the host: the next read no longer lists it.
+  setItems([])
+  await settle()
+  expect(button('Approve: Edit src/app.ts')).toBeUndefined()
+  expect(document.body.textContent ?? '').toContain('All clear')
+})

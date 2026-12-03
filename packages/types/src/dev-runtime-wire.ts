@@ -64,6 +64,7 @@ export type { FollowUpQueueEventPayload } from './dev-runtime-follow-up-event'
 export { encodeCbor, decodeCbor } from './dev-runtime-cbor'
 export {
   decodeRuntimeInteractionPayload,
+  HARNESS_APPROVAL_ANSWER_COMMAND,
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
 export type { RuntimeQuestionAnswer } from './dev-runtime-interactions'

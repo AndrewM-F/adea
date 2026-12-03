@@ -23,12 +23,23 @@ export type RuntimeResponseEligibility =
   | Readonly<{ eligible: false; reason: 'response_unavailable' }>
   | Readonly<{ eligible: true; command: RuntimeResponseCommand }>
 /** Response commands a host can name. A Pi lead turn's questions are answered over the relay,
- * and the workspace owner decides its governed effects there, verified by the machine. */
+ * and the workspace owner decides its governed effects there, verified by the machine. A local
+ * harness's permission request (ACP `session/request_permission`) is answered on this machine
+ * through `dev.session.answerHarnessApproval`, which the desktop host validates and maps onto
+ * the harness's own options. */
 const runtimeResponseCommands = [
   'pi-durable.lead.question-answer',
   'pi-durable.lead.approval-answer',
+  'dev.harness.approval-answer',
 ] as const
 type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
+/** The response command a local harness approval names. */
+export const HARNESS_APPROVAL_ANSWER_COMMAND = 'dev.harness.approval-answer' as const
+/** The response commands an approval may name; a question names only the lead's. */
+const approvalResponseCommands: readonly RuntimeResponseCommand[] = [
+  'pi-durable.lead.approval-answer',
+  HARNESS_APPROVAL_ANSWER_COMMAND,
+]
 export type RuntimeQuestionOption = Readonly<{ id: string; label: string; description?: string }>
 export type RuntimeQuestion = Readonly<{ id: string; prompt: string; required: boolean }> &
   (
@@ -246,7 +257,7 @@ export function decodeRuntimeInteractionPayload(
       // Each request kind has its own response command.
       literal(
         eligibility.command,
-        [question ? 'pi-durable.lead.question-answer' : 'pi-durable.lead.approval-answer'],
+        question ? ['pi-durable.lead.question-answer'] : approvalResponseCommands,
         'interaction.eligibility.command'
       )
       if (answerableApproval && !/^sha256:[a-f0-9]{64}$/.test(String(item.effectDigest)))

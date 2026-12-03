@@ -6,7 +6,7 @@
  */
 import type { TaskSummary } from '@adea-ai/types'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
+import type { HomeDevAttention, HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
 
 export type { HomeDevSnapshot }
 
@@ -22,6 +22,16 @@ export async function readHomeDev(
 ): Promise<HomeDevSnapshot> {
   homeSources ??= import('@adea-ai/dev-view/home-sources')
   return (await homeSources).readHomeDevSources(runtime, options)
+}
+
+/** Answers a harness permission request from Needs you, through the same lazy Dev package. */
+export async function answerHomeDevApproval(
+  runtime: DevRuntimeService,
+  item: HomeDevAttention,
+  decision: 'approved' | 'denied'
+): Promise<void> {
+  homeSources ??= import('@adea-ai/dev-view/home-sources')
+  return (await homeSources).answerHomeHarnessApproval(runtime, item, decision)
 }
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
@@ -41,6 +51,7 @@ export type HomeAnswer =
   | Readonly<{ kind: 'relay'; requestId: string; approve: boolean }>
   | Readonly<{ kind: 'lead'; approval: HomeLeadApproval; decision: 'approve' | 'deny' }>
   | Readonly<{ kind: 'memory'; proposalId: string; decision: 'approved' | 'rejected' }>
+  | Readonly<{ kind: 'harness'; item: HomeDevAttention; decision: 'approved' | 'denied' }>
 
 export type HomeOpen =
   | Readonly<{ kind: 'session'; runtimeSessionId: string; projectId?: string }>
@@ -56,6 +67,13 @@ const RELAY = 'relay:'
 const MACHINE = 'machine:'
 const MEMORY = 'memory:'
 const SESSION = 'session:'
+/** A harness permission request (the Dev package's Needs you items name it the same way). */
+const HARNESS_APPROVAL = 'harness-approval:'
+
+const APPROVE_DENY = [
+  { id: 'approve', label: 'Approve', primary: true },
+  { id: 'deny', label: 'Deny' },
+] as const
 
 /** Machine requests open their code comparison; sessions and members can answer here. */
 export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): HomeApproval[] {
@@ -71,13 +89,7 @@ export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): H
         : request.access === 'content'
           ? 'Wants to read content'
           : 'Wants to run commands',
-    choices:
-      request.kind === 'device'
-        ? []
-        : [
-            { id: 'approve', label: 'Approve', primary: true },
-            { id: 'deny', label: 'Deny' },
-          ],
+    choices: request.kind === 'device' ? [] : [...APPROVE_DENY],
   }))
 }
 
@@ -216,13 +228,15 @@ export function homeData(sources: {
   const cap = spendCapUsage(sources.spend)
   const usage = [...limitUsage(sources.limits, sources.now), ...(cap ? [cap] : [])]
   const dev = sources.dev
+  // A harness permission request is answered in place; other sessions open where they wait.
   const attention: HomeApproval[] = (dev?.attention ?? []).map((item) => ({
     id: item.id,
     who: item.who,
     title: item.title,
     detail: item.detail,
     ...(item.need ? { need: item.need } : {}),
-    choices: [],
+    ...(item.since ? { since: item.since } : {}),
+    choices: item.approval ? [...APPROVE_DENY] : [],
   }))
   return {
     approvals: [
@@ -267,8 +281,15 @@ export function stampNeedsYou(
 export function homeAnswer(
   approvalId: string,
   choiceId: string,
-  lead: readonly HomeLeadApproval[] = []
+  lead: readonly HomeLeadApproval[] = [],
+  dev?: HomeDevSnapshot
 ): HomeAnswer | undefined {
+  if (approvalId.startsWith(HARNESS_APPROVAL)) {
+    const item = dev?.attention?.find((candidate) => candidate.id === approvalId)
+    return item?.approval && (choiceId === 'approve' || choiceId === 'deny')
+      ? { kind: 'harness', item, decision: choiceId === 'approve' ? 'approved' : 'denied' }
+      : undefined
+  }
   if (isLeadApprovalId(approvalId)) {
     const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
     return approval && (choiceId === 'approve' || choiceId === 'deny')
@@ -295,6 +316,16 @@ export function homeApprovalOpen(
   if (isLeadApprovalId(approvalId)) {
     const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
     return approval ? { kind: 'channel', channelId: approval.channelId } : undefined
+  }
+  if (approvalId.startsWith(HARNESS_APPROVAL)) {
+    const item = dev?.attention?.find((candidate) => candidate.id === approvalId)
+    return item
+      ? {
+          kind: 'session',
+          runtimeSessionId: item.runtimeSessionId,
+          ...(item.projectId ? { projectId: item.projectId } : {}),
+        }
+      : undefined
   }
   if (approvalId.startsWith(SESSION)) {
     const runtimeSessionId = approvalId.slice(SESSION.length)

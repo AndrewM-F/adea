@@ -69,6 +69,7 @@ import {
   type ResolvedHarnessInstallation,
 } from './acp-lane'
 import { createAcpEventProducer, providerQualifiedModel } from './acp-event-producer'
+import { createHarnessApprovals } from './acp-approvals'
 import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
 import type { HarnessAccountResolution } from '../connections/register'
@@ -475,6 +476,41 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     structuredDelivery: input.acpDriver?.deliverPrompt !== undefined,
     ...(input.readAttachments ? { readAttachments: input.readAttachments } : {}),
   })
+  /**
+   * A structured run's harness asking permission for a tool: held for the person's Approve or
+   * Deny (`dev.session.answerHarnessApproval`), refused when it cannot be recorded, and expired
+   * when the run ends, the session moves on, or nobody answers in time (acp-approvals.ts).
+   */
+  const approvals = createHarnessApprovals({
+    events,
+    lane,
+    resolveSession: input.resolveSession,
+    runState: (harnessRunId) => runs.get(harnessRunId)?.state,
+    onChanged: ({ harnessRunId, runtimeSessionId }) =>
+      syncApprovalState(harnessRunId, runtimeSessionId),
+    now,
+  })
+
+  /** The run waits on the person while a request is held, and works again once none is. */
+  function syncApprovalState(harnessRunId: string, runtimeSessionId: string): void {
+    const session = input.resolveSession(runtimeSessionId)
+    let run = runs.get(harnessRunId)
+    if (!session || !run || RUN_TERMINAL_STATES.includes(run.state)) return
+    const waiting = approvals.pendingFor(harnessRunId).length > 0
+    try {
+      if (waiting && run.state !== 'awaiting_approval') {
+        // A run waiting for its next message works again before it can wait on an approval.
+        if (run.state === 'awaiting_input')
+          run = applyRunTransition(session, run, 'working', 'host')
+        applyRunTransition(session, run, 'awaiting_approval', 'host')
+      } else if (!waiting && run.state === 'awaiting_approval') {
+        applyRunTransition(session, run, 'working', 'host')
+      }
+    } catch {
+      // The run moved on (stopped, ended); that state stands.
+    }
+  }
+
   /** The person's own Pi when one is installed here and nothing blocks it. */
   function userPiInstallationId(projectId?: string): string | undefined {
     try {
@@ -840,6 +876,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   function applySession(session: RuntimeSession, patch: Partial<RuntimeSession>): RuntimeSession {
+    // Requests asked in this generation cannot be answered in the next one.
+    approvals.expireSession(session.id)
     const next: RuntimeSession = {
       ...session,
       ...patch,
@@ -979,6 +1017,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   ): HarnessRun {
     // Refuse quarantined history before mutating its run projection.
     events.latestSequence(session.id, session.generation)
+    // A run that ends answers nothing more: its held requests are refused first.
+    if (RUN_TERMINAL_STATES.includes(to)) approvals.expireRun(run.id)
     const observedAt = iso()
     const next = runs.observe({
       runId: run.id,
@@ -1041,6 +1081,20 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     let recorded = !params.hold
     // A finished prompt leaves the run waiting for the next message, not still working.
     const observeUpdate = (update: unknown): void => {
+      if (
+        typeof update === 'object' &&
+        update !== null &&
+        (update as { sessionUpdate?: unknown }).sessionUpdate === 'permission_request'
+      ) {
+        approvals.open({
+          session: input.resolveSession(params.session.id) ?? params.session,
+          harnessRunId: params.run.id,
+          connection: params.connection,
+          update,
+          ...(worktreeRoot ? { worktreeRoot } : {}),
+        })
+        return
+      }
       producer.observe(update)
       const kind =
         typeof update === 'object' && update !== null
@@ -1053,7 +1107,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         if (
           current &&
           !RUN_TERMINAL_STATES.includes(current.state) &&
-          current.state !== 'working'
+          current.state !== 'working' &&
+          // Still waiting on the person: a reply streamed meanwhile does not end the wait.
+          approvals.pendingFor(current.id).length === 0
         ) {
           try {
             applyRunTransition(
@@ -1072,6 +1128,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         update !== null &&
         (update as { sessionUpdate?: unknown }).sessionUpdate === 'prompt_response'
       ) {
+        // The turn ended (finished or cancelled): what it still asked can no longer matter.
+        approvals.expireRun(params.run.id)
         const current = runs.get(params.run.id)
         if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
         try {
@@ -1579,6 +1637,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         !RUN_ACTIVE_STATES.includes(run.state)
       )
         continue
+      // The harness is gone: what it asked can no longer be answered.
+      approvals.expireRun(run.id)
       try {
         runs.observe({
           runId: run.id,
@@ -2357,7 +2417,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
       const cursor = typeof body.cursor === 'string' ? (body.cursor as string) : undefined
       const seeked = cursor ? itemsAll.filter((run) => (run.startedAt ?? '') < cursor) : itemsAll
-      const items = seeked.slice(0, limit)
+      // Held permission requests ride along as a host projection; they are never stored.
+      const items = seeked.slice(0, limit).map((run) => {
+        const pendingApprovals = approvals.pendingFor(run.id)
+        return pendingApprovals.length > 0 ? { ...run, pendingApprovals } : run
+      })
       return {
         items,
         observedAt: iso(),
@@ -2566,6 +2630,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           sourceEventId: `host:run-resume-disconnect:${prior.id}`,
         })
       if (disconnectPrior) {
+        approvals.expireRun(prior.id)
         runs.observe({
           runId: prior.id,
           to: 'disconnected',
@@ -2614,6 +2679,29 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         generation: nextSession.generation,
       })
       return run
+    },
+    'dev.session.answerHarnessApproval': (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.session.answerHarnessApproval'].request(command.body)
+      const session = resolveSessionOrThrow(body.runtimeSessionId as string)
+      requireSessionResource(command, session)
+      requireGeneration(command, session)
+      const run = runs.get(body.harnessRunId as string)
+      if (!run) throw devError('not_found', 'harness run not found')
+      if (run.runtimeSessionId !== session.id)
+        throw devError('identity_mismatch', 'harness run belongs to another runtime session')
+      approvals.answer({
+        runtimeSessionId: session.id,
+        expectedGeneration: body.expectedGeneration as number,
+        harnessRunId: run.id,
+        requestId: body.approvalRequestId as string,
+        effectDigest: body.effectDigest as string,
+        decision: body.decision as 'approved' | 'denied',
+        // The person signed in to this workspace answered it, on this machine.
+        actorId: command.scope.accountId,
+      })
+      publish('run.approval', { harnessRunId: run.id, runtimeSessionId: session.id })
+      return runs.get(run.id) ?? run
     },
     'dev.session.cancelHarness': async (command) => {
       requireScope(command)

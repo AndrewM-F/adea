@@ -2122,8 +2122,10 @@ the corresponding response controls disabled with a visible reason until the
 host supplies an authorized, generation-bound response operation through the
 `DevRuntimeService` integration. A missing callback is not an invitation to
 send a best-effort event, type into a PTY, or report success. The current
-runtime operation registry has session lifecycle and event-read commands but no
-approval/question response command; adding one requires an M11 contract that
+runtime operation registry has one approval response command, for a local
+structured harness's permission request (`dev.harness.approval-answer`, see
+"Harness permission requests" below); any other response command requires an
+M11 contract that
 binds account/workspace/runtime-node/session/generation, event identity, input
 owner, capability, single-use/idempotency, and canonical resolved/expired
 events. Until that contract exists, Chat's disabled state is the truthful
@@ -2588,7 +2590,7 @@ type DevOperation =
   | `dev.connections.${'get' | 'setGitHosting' | 'setHarnessAccount'}`
   | `dev.worktree.${'list' | 'create' | 'retryBootstrap' | 'lease' | 'releaseLease' | 'mergePlan' | 'mergeCommit' | 'archive' | 'unarchive' | 'cleanupPlan' | 'cleanupCommit' | 'cleanupResume' | 'cleanupJobs'}`
   | `dev.terminal.${'create' | 'attach' | 'detach' | 'input' | 'resize' | 'signal' | 'terminate' | 'search' | 'list' | 'shellProfiles'}`
-  | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
+  | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'answerHarnessApproval' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
   | `dev.harness.${'install' | 'installStatus' | 'acpConnect' | 'acpConnections' | 'acpClose' | 'preferences' | 'preferenceUpdate' | 'preferenceReset' | 'runStatus' | 'runs'}`
   | `dev.harness.accountProfiles.${'list' | 'create' | 'delete'}`
   | `dev.files.${'list' | 'stat' | 'read' | 'write' | 'create' | 'rename' | 'delete' | 'copy' | 'search' | 'openExternal' | 'readStream' | 'writeStream' | 'renameOverwritePlan' | 'renameOverwriteCommit' | 'deleteTreePlan' | 'deleteTreeCommit' | 'copyTreePlan' | 'copyTreeCommit'}`
@@ -3072,7 +3074,7 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.connections`            | `get`, `setGitHosting`, `setHarnessAccount`                                                                                                                                                                                                                                                                            |
 | `dev.worktree`               | `list`, `create`, `retryBootstrap`, `lease`, `releaseLease`, `mergePlan`, `mergeCommit`, `archive`, `unarchive`, `rename`, `diffSummary`, `cleanupPlan`, `cleanupCommit`, `cleanupResume`, `cleanupJobs`                                                                                                               |
 | `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`                                                                                                                                                                                                              |
-| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `events`, `transferInput`, `archive`, `unarchive`                                                                                                               |
+| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`                                                                                      |
 | `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                           |
 | `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                                          |
 | `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                              |
@@ -3714,9 +3716,10 @@ unadmitted versioned record during storage. It remains opaque and grants no
 response eligibility. Caller aliases and session-resolver callbacks cannot
 rewrite previously validated questions, choices or outcomes.
 
-Eligibility is deliberately fail-closed while the M11 response command is
-absent: the only admitted fact is
-`{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
+Eligibility is deliberately fail-closed: outside the closed list of response
+commands (the Pi lead's relay answers, and `dev.harness.approval-answer` for a
+local harness's permission request, see "Harness permission requests"), the
+only admitted fact is `{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
 authority fields, missing reasons, or a claimed callback cannot create
 permission. Positive eligibility and dispatch require the separately owned
 M11 authorization contract described above: authenticated scope and capability,
@@ -3725,6 +3728,38 @@ and single-use/idempotency enforcement revalidated at the side effect. An
 observed resolution from an owning native/ACP/hook adapter does not imply that
 Chat was authorized to submit that response. No PTY response or parallel
 approval authority is introduced by this producer contract.
+
+#### Harness permission requests
+
+A structured harness on the ACP lane asks the client before it runs a tool
+(`session/request_permission`). The host is the authority over that request:
+
+- The stdio driver holds the JSON-RPC request open while the host observes the
+  connection and the harness offers a one-time allow; otherwise it answers at
+  once with the one-time reject (cancelled when none is offered). It hands the
+  held request on as a `permission_request` update.
+- The host (`acp-approvals.ts`) records one `approval.requested` event (source
+  `host`, `workspace_private`) whose prompt says the tool call in plain words
+  (`Run npm test`, `Edit src/app.ts`), whose eligibility names
+  `dev.harness.approval-answer`, and whose `effectDigest` is the SHA-256 of the
+  canonical session, generation, run, request id and the harness's own tool
+  call. `dev.harness.runs` projects the held requests on their run as
+  `pendingApprovals` (never stored), and the run waits in `awaiting_approval`.
+- `dev.session.answerHarnessApproval` (`dev.session.manage`, runtime_session
+  resource) takes the session, generation, run, `approvalRequestId`,
+  `effectDigest` and `decision: 'approved' | 'denied'`. It is refused unless the
+  request is still held, in that session at that generation, its run is the
+  session's active run and has not ended, and the digest matches. The host then
+  tells the driver the decision; the driver, never a renderer, picks the
+  harness's `allow_once` or `reject_once` option (cancelled when no one-time
+  reject is offered; a lasting `allow_always` or `reject_always` is never
+  chosen). `approval.resolved` records the decision, `actorId` (the signed-in
+  account) and `decidedAt`. A second answer is `already_completed`.
+- Fail closed: a held request is refused to the harness and recorded
+  `approval.expired` when its run ends or is stopped, its session moves to
+  another generation or is archived, the connection closes (the driver answers
+  cancelled), or nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS` (ten
+  minutes). A request the event log cannot admit is refused at once.
 
 `packages/types/tests/dev-runtime-interactions.test.ts` pins the schema and
 wire boundary; `apps/desktop/tests/dev-runtime-interactions.test.ts` pins host
@@ -4139,9 +4174,10 @@ retained requests return `resync_required`. Kind/ID/source mismatches are
 distinct outcome is `already_completed`. Exact source-event replay stays
 idempotent, including across restart. Refusals persist and publish nothing.
 
-Eligibility is deliberately fail-closed while the M11 response command is
-absent: the only admitted fact is
-`{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
+Eligibility is deliberately fail-closed: outside the closed list of response
+commands (the Pi lead's relay answers, and `dev.harness.approval-answer` for a
+local harness's permission request, see "Harness permission requests"), the
+only admitted fact is `{ eligible: false, reason: 'response_unavailable' }`. `eligible: true`, caller
 authority fields, missing reasons, or a claimed callback cannot create
 permission. Positive eligibility and dispatch require the separately owned
 M11 authorization contract described above: authenticated scope and capability,

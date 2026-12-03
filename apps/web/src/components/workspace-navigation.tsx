@@ -214,6 +214,7 @@ import {
   homeData,
   homeRowOpen,
   readHomeDev,
+  answerHomeDevApproval,
   type HomeDevSnapshot,
   type HomeOpen,
   stampNeedsYou,
@@ -2052,8 +2053,21 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     }
   }
   const answerHome = (approvalId: string, choiceId: string) => {
-    const answer = homeAnswer(approvalId, choiceId, homeLead())
-    if (answer?.kind === 'lead') {
+    const answer = homeAnswer(approvalId, choiceId, homeLead(), homeDev())
+    if (answer?.kind === 'harness') {
+      // Gone from the list at once; a refusal (it expired, the run ended) leaves it gone, and a
+      // request still waiting comes back on the next read.
+      const { item, decision } = answer
+      setHomeDev((previous) =>
+        previous
+          ? {
+              ...previous,
+              attention: previous.attention?.filter((entry) => entry.id !== item.id),
+            }
+          : previous
+      )
+      void answerHomeDevApproval(utilityRuntime, item, decision).catch(() => undefined)
+    } else if (answer?.kind === 'lead') {
       const workspaceId = props.activeWorkspace?.id
       if (!workspaceId) return
       const { approval, decision } = answer

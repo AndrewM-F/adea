@@ -252,7 +252,26 @@ export type AcpLaneDriver = Readonly<{
     harnessRunId: string
     onUpdate: (update: unknown) => void
   }): Readonly<{ close(): void }>
+  /**
+   * Answers a permission request the driver is holding open (handed on as a `permission_request`
+   * update). The host passes a decision, never an option id: the driver picks the harness's own
+   * one-time option. `ok: false` when nothing by that id is held (already answered, or the
+   * process ended). Optional; a driver without it holds nothing.
+   */
+  answerPermission?(input: {
+    connectionId: string
+    requestId: string
+    decision: AcpPermissionDecision
+  }): AcpPermissionAnswer
 }>
+
+/** What a held permission request is answered with. The host decides; the driver maps. */
+export type AcpPermissionDecision = 'allow' | 'reject'
+
+/** The driver's answer: the ACP outcome it wrote, or that nothing by that id was held. */
+export type AcpPermissionAnswer =
+  | Readonly<{ ok: true; outcome: 'allow_once' | 'reject_once' | 'cancelled' }>
+  | Readonly<{ ok: false }>
 
 type StoredAcpConnection = Readonly<{
   id: string
@@ -348,6 +367,18 @@ export type AcpLane = Readonly<{
     harnessRunId: string
     onUpdate: (update: unknown) => void
   }): Readonly<{ ok: true; close(): void }> | Readonly<{ ok: false; code: DevErrorCode }>
+  /**
+   * Answers a permission request the connection's driver holds, generation-fenced like every lane
+   * mutation. Refused with a code when the connection is not this session's live one at that
+   * generation, the driver has no permission seam, or nothing by that id is held.
+   */
+  answerPermission(input: {
+    acpConnectionId: string
+    expectedGeneration: number
+    runtimeSessionId: string
+    requestId: string
+    decision: AcpPermissionDecision
+  }): AcpPermissionAnswer | Readonly<{ ok: false; code: DevErrorCode }>
 }>
 
 function projectConnection(record: StoredAcpConnection): AcpConnection {
@@ -822,6 +853,45 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     }
   }
 
+  function answerPermission(answerInput: {
+    acpConnectionId: string
+    expectedGeneration: number
+    runtimeSessionId: string
+    requestId: string
+    decision: AcpPermissionDecision
+  }): AcpPermissionAnswer | Readonly<{ ok: false; code: DevErrorCode }> {
+    const record = load().find((entry) => entry.id === answerInput.acpConnectionId)
+    if (!record) return { ok: false, code: 'not_found' }
+    if (record.runtimeSessionId !== answerInput.runtimeSessionId)
+      return { ok: false, code: 'identity_mismatch' }
+    if (record.state !== 'ready') return { ok: false, code: 'invalid_state' }
+    if (record.generation !== answerInput.expectedGeneration)
+      return { ok: false, code: 'stale_generation' }
+    if (!input.driver.answerPermission) return { ok: false, code: 'capability_unavailable' }
+    let answer: AcpPermissionAnswer
+    try {
+      answer = input.driver.answerPermission({
+        connectionId: record.id,
+        requestId: answerInput.requestId,
+        decision: answerInput.decision,
+      })
+    } catch {
+      return { ok: false, code: 'unavailable' }
+    }
+    if (!answer.ok) return { ok: false, code: 'already_completed' }
+    try {
+      input.audit?.append({
+        action: 'harness.acp.permission_answered',
+        subjectId: record.id,
+        outcome: answer.outcome === 'allow_once' ? 'granted' : 'denied',
+        detail: { requestId: answerInput.requestId, outcome: answer.outcome },
+      })
+    } catch {
+      // The answer is already written; an audit that cannot append does not undo it.
+    }
+    return answer
+  }
+
   return Object.freeze({
     list,
     readyFor,
@@ -830,5 +900,6 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     retireStale,
     deliverPrompt,
     subscribeUpdates,
+    answerPermission,
   })
 }

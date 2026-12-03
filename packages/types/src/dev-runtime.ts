@@ -255,6 +255,7 @@ export type {
 } from './dev-runtime-wire'
 export {
   decodeRuntimeInteractionPayload,
+  HARNESS_APPROVAL_ANSWER_COMMAND,
   runtimeInteractionKinds,
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
@@ -1544,6 +1545,25 @@ export type HarnessRun = Readonly<{
    * never entry text.
    */
   diagnostics?: readonly HarnessRunDiagnostic[]
+  /**
+   * The harness's permission requests this host is holding open for the person, newest last.
+   * Projected by `dev.harness.runs` from the host's live approval authority, never stored: each
+   * names the `approval.requested` event it mirrors and the digest an answer must carry
+   * (`dev.session.answerHarnessApproval`).
+   */
+  pendingApprovals?: readonly HarnessPendingApproval[]
+}>
+
+/** One permission request a structured run's harness is waiting on (see `HarnessRun`). */
+export type HarnessPendingApproval = Readonly<{
+  requestId: string
+  requestEventId: string
+  /** The session generation the request belongs to. */
+  generation: number
+  /** What the harness asks to do, in plain words ("Run npm test"). */
+  prompt: string
+  effectDigest: string
+  requestedAt: string
 }>
 
 export type HarnessRunDiagnostic = Readonly<{
@@ -4776,9 +4796,31 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'terminalId',
         'terminalGeneration',
         'diagnostics',
+        'pendingApprovals',
       ],
       path
     )
+    if (item.pendingApprovals !== undefined) {
+      if (!Array.isArray(item.pendingApprovals) || item.pendingApprovals.length > 8)
+        fail(`${path}.pendingApprovals`, 'expected at most 8 pending approvals')
+      item.pendingApprovals.forEach((entry: unknown, index: number) => {
+        const approvalPath = `${path}.pendingApprovals[${index}]`
+        const approval = record(entry, approvalPath)
+        exactKeys(
+          approval,
+          ['requestId', 'requestEventId', 'generation', 'prompt', 'effectDigest', 'requestedAt'],
+          [],
+          approvalPath
+        )
+        stringValue(approval.requestId, `${approvalPath}.requestId`, 1, 256)
+        stringValue(approval.requestEventId, `${approvalPath}.requestEventId`, 1, 256)
+        integerValue(approval.generation, `${approvalPath}.generation`, 1)
+        stringValue(approval.prompt, `${approvalPath}.prompt`, 1, 4096)
+        if (!/^sha256:[a-f0-9]{64}$/.test(String(approval.effectDigest)))
+          fail(`${approvalPath}.effectDigest`, 'expected sha256 digest')
+        timestamp(approval.requestedAt, `${approvalPath}.requestedAt`)
+      })
+    }
     if (item.diagnostics !== undefined) {
       if (!Array.isArray(item.diagnostics) || item.diagnostics.length > 8)
         fail(`${path}.diagnostics`, 'expected at most 8 diagnostics')
@@ -6262,6 +6304,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.harness.runs': (value) =>
     decodeDevRuntimePage((item, path) => namedType('HarnessRun', item, path), value, 'reply.value'),
   'dev.session.cancelHarness': (value) => decodeHarnessRun(value),
+  'dev.session.answerHarnessApproval': (value) => decodeHarnessRun(value),
   'dev.session.launchHarness': (value) => decodeHarnessRun(value),
   'dev.session.resumeHarness': (value) => decodeHarnessRun(value),
   'dev.session.restoreCheckpoint': (value) => decodeCheckpointRestoreOutcome(value),
