@@ -5,7 +5,9 @@ import { flush } from 'solid-js'
 import {
   catalogueThemeForSystem,
   followSystemTheme,
+  hasChosenTheme,
   parseSystemThemeSnapshot,
+  readFollowSystemTheme,
   reportSystemTheme,
   setFollowSystemTheme,
   systemTheme,
@@ -128,6 +130,15 @@ describe('an Omarchy palette the catalogue lacks', () => {
   })
 })
 
+function memoryStore(entries: Record<string, string> = {}) {
+  const items = new Map(Object.entries(entries))
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  }
+}
+
 describe('the follow switch', () => {
   test('persists on this device', () => {
     const items = new Map<string, string>()
@@ -144,7 +155,57 @@ describe('the follow switch', () => {
     expect(followSystemTheme()).toBe(true)
     expect(localStorage.getItem('adea.appearance.follow-system.v1')).toBe('1')
     setFollowSystemTheme(false)
-    expect(localStorage.getItem('adea.appearance.follow-system.v1')).toBeNull()
+    flush()
+    expect(followSystemTheme()).toBe(false)
+    expect(localStorage.getItem('adea.appearance.follow-system.v1')).toBe('0')
     Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+
+  test('starts on for a fresh install and writes that down', () => {
+    const store = memoryStore()
+    expect(readFollowSystemTheme(store)).toBe(true)
+    expect(store.items.get('adea.appearance.follow-system.v1')).toBe('1')
+  })
+
+  test('starts on when the appearance is still the default', () => {
+    const appearance = JSON.stringify({
+      version: 2,
+      mode: 'system',
+      lightThemeId: 'adea-light',
+      darkThemeId: 'adea-dark',
+      accent: 'blue',
+    })
+    expect(readFollowSystemTheme(memoryStore({ appearance }))).toBe(true)
+  })
+
+  test.each([
+    ['a mode', { version: 2, mode: 'dark', lightThemeId: 'adea-light', darkThemeId: 'adea-dark' }],
+    ['a dark theme', { version: 2, mode: 'system', darkThemeId: 'catppuccin-mocha' }],
+    ['a light theme', { version: 2, mode: 'system', lightThemeId: 'catppuccin-latte' }],
+  ])('stays off for a user who picked %s', (_, record) => {
+    const store = memoryStore({ appearance: JSON.stringify(record) })
+    expect(readFollowSystemTheme(store)).toBe(false)
+    expect(store.items.get('adea.appearance.follow-system.v1')).toBe('0')
+  })
+
+  test('stays off over an appearance it cannot read', () => {
+    expect(readFollowSystemTheme(memoryStore({ appearance: '{not json' }))).toBe(false)
+  })
+
+  test('keeps a stored answer over the appearance', () => {
+    const picked = JSON.stringify({ version: 2, mode: 'dark' })
+    expect(
+      readFollowSystemTheme(
+        memoryStore({ appearance: picked, 'adea.appearance.follow-system.v1': '1' })
+      )
+    ).toBe(true)
+    expect(readFollowSystemTheme(memoryStore({ 'adea.appearance.follow-system.v1': '0' }))).toBe(
+      false
+    )
+  })
+
+  test('works without storage', () => {
+    expect(readFollowSystemTheme(undefined)).toBe(true)
+    expect(hasChosenTheme(null)).toBe(false)
   })
 })
