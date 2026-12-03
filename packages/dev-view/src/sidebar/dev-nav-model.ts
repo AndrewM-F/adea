@@ -205,17 +205,32 @@ export type DevNavPeerProject = Readonly<{
 }>
 
 /** A machine this computer controls through a direct pairing, as its own runtime reported it. */
-export type DevNavPeer = Readonly<{
-  machineId: string
-  name: string
-  nickname?: string
-  kind?: MachineKind
-  state: DirectMachineState
-  access: 'full' | 'view'
-  /** The machine's own Dev scope: every command for its records carries it. */
-  scope: Scope
-  projects: readonly DevNavPeerProject[]
-}>
+export type DevNavPeer =
+  | Readonly<{
+      machineId: string
+      name: string
+      nickname?: string
+      kind?: MachineKind
+      state: DirectMachineState
+      access: 'full' | 'view'
+      /** The machine's own Dev scope: every command for its records carries it. */
+      scope: Scope
+      projects: readonly DevNavPeerProject[]
+      waiting?: undefined
+    }>
+  | Readonly<{
+      /**
+       * One of the person's account machines that asked its person whether this computer may
+       * control it (adea#315): listed with no projects until they answer.
+       */
+      waiting: 'approval'
+      machineId: string
+      name: string
+      nickname?: string
+      kind?: MachineKind
+      state: DirectMachineState
+      projects: readonly []
+    }>
 
 /** What selecting a session on such a machine opens. */
 export type DevNavPeerTarget = Readonly<{
@@ -494,33 +509,45 @@ function bindingLeaves(
   // A remote-only project is a managed bare clone: worktrees only, never a
   // checkout row, whatever the list reports.
   const remoteOnly = binding.source === 'remote_only'
-  records.forEach((record, index) => {
-    if (record.archived) return
-    if (remoteOnly && record.kind === 'primary') return
-    covered.add(record.id)
-    const sessions = sessionsOn(record.id)
-    const checkout = record.kind === 'primary'
-    // The checkout is labelled with what it actually has checked out.
-    const rawBranchRef = checkout
-      ? (record.headRef ?? record.branchRef)
-      : (record.branchRef ?? record.headRef)
-    const branchRef = rawBranchRef === undefined ? undefined : displayBranch(rawBranchRef)
-    const diff = input.diffs?.get(record.id)
-    targets.set(record.id, { leafId: record.id, projectId, worktree: record, sessions })
-    leaves.push({
-      id: record.id,
-      kind: checkout ? 'checkout' : 'worktree',
-      projectId,
-      worktreeId: record.id,
-      ...(record.taskId ? { taskId: record.taskId } : {}),
-      ...(record.title ? { title: record.title } : {}),
-      ...(branchRef ? { branchRef } : {}),
-      ...leafStatus(input.runs, sessions, record.taskId, input.taskStates),
-      ...(diff ? { diff: { added: diff.added, removed: diff.removed } } : {}),
-      lastActivityAt: orderTimestamp(index),
-      ...hosts.local(projectId, record.repoId),
+  // The main folder's checkout leads the project's other folders: the tree lists checkouts most
+  // recent first, so it takes the latest order stamp.
+  const mainRepo = binding.repoIds?.[0]
+  const rank = (record: DevNavWorktreeRecord) =>
+    record.kind === 'primary' && record.repoId === mainRepo ? 1 : 0
+  records
+    .toSorted((left, right) => rank(left) - rank(right))
+    .forEach((record, index) => {
+      if (record.archived) return
+      if (remoteOnly && record.kind === 'primary') return
+      covered.add(record.id)
+      const sessions = sessionsOn(record.id)
+      const checkout = record.kind === 'primary'
+      // The checkout is labelled with what it actually has checked out.
+      const rawBranchRef = checkout
+        ? (record.headRef ?? record.branchRef)
+        : (record.branchRef ?? record.headRef)
+      const branchRef = rawBranchRef === undefined ? undefined : displayBranch(rawBranchRef)
+      const diff = input.diffs?.get(record.id)
+      // With more than one folder here, two checkouts on one branch read alike: each names its folder.
+      const folderTitle =
+        checkout && !record.title && (binding.repoIds?.length ?? 0) > 1 && record.canonicalRoot
+          ? record.canonicalRoot.split(/[\\/]/).filter(Boolean).at(-1)
+          : undefined
+      targets.set(record.id, { leafId: record.id, projectId, worktree: record, sessions })
+      leaves.push({
+        id: record.id,
+        kind: checkout ? 'checkout' : 'worktree',
+        projectId,
+        worktreeId: record.id,
+        ...(record.taskId ? { taskId: record.taskId } : {}),
+        ...(record.title ? { title: record.title } : folderTitle ? { title: folderTitle } : {}),
+        ...(branchRef ? { branchRef } : {}),
+        ...leafStatus(input.runs, sessions, record.taskId, input.taskStates),
+        ...(diff ? { diff: { added: diff.added, removed: diff.removed } } : {}),
+        lastActivityAt: orderTimestamp(index),
+        ...hosts.local(projectId, record.repoId),
+      })
     })
-  })
 
   // A live session on a worktree the list did not report (a refused or
   // failed read, or a record not yet listed) keeps a leaf of its own.
@@ -810,13 +837,14 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     })
     const host = navHostOf(display)
     const base = 2_000_000 + order * 1_000
-    if (peer.projects.length === 0) {
+    if (peer.waiting || peer.projects.length === 0) {
       const id = peerProjectId(peer.machineId)
       machineHosts.set(id, host)
       return [
         {
           id,
-          name: display.title,
+          // Its person is asked on that machine; nothing here can answer for them.
+          name: peer.waiting ? `${display.title} · Approve on ${display.title}` : display.title,
           iconKey: 'server',
           source: 'none',
           sortOrder: base,

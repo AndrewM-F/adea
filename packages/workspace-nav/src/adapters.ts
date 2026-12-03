@@ -1,4 +1,4 @@
-import type { NavLeaf, NavProject } from './model'
+import type { NavHost, NavLeaf, NavProject } from './model'
 
 /**
  * How the Dev sidebar words the project hierarchy: branch names and the
@@ -38,8 +38,24 @@ export type NavMenuItemId =
   | 'remove'
   /** Dev: add a folder on this computer or on another machine to a project. */
   | 'add-folder'
-  /** Dev: take a folder on another machine out of its project (the machine keeps it approved). */
+  /** Dev: take a folder out of its project (the folder stays where it is). */
   | 'remove-folder'
+  /** Dev: start a session in one of the project's folders, picked from the item's choices. */
+  | 'new-session-in'
+
+/**
+ * One entry of an item's submenu: selecting it selects the item with the entry's `value`. A
+ * folder entry carries its machine's mark and name.
+ */
+export type NavMenuChoice = Readonly<{
+  value: string
+  label: string
+  /** A muted note after the label, e.g. the machine the folder is on. */
+  detail?: string
+  host?: NavHost
+  /** The current choice, drawn with a check. */
+  checked?: boolean
+}>
 
 export type NavMenuItem = Readonly<{
   id: NavMenuItemId
@@ -50,6 +66,8 @@ export type NavMenuItem = Readonly<{
   disabled?: boolean
   /** A short muted note at the item's trailing edge, e.g. "Soon" on a disabled item. */
   hint?: string
+  /** A submenu: the item opens these and selecting one names its value. */
+  choices?: readonly NavMenuChoice[]
 }>
 
 export type NavLabel = Readonly<{ text: string; mono: boolean }>

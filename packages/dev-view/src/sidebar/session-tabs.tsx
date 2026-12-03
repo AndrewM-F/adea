@@ -3,6 +3,8 @@
 // and New session at the end. Each session keeps
 // its own split panes. A tab is renamed like any tab: double-click it, or Rename in its menu. A
 // session with a CLI agent running in one of its terminals shows that agent's mark on its tab.
+// In a project with more than one folder, New session is a split button: the + starts at once in
+// the folder used last, and the chevron beside it opens "Start in", every folder of the project.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   ContextMenu,
@@ -10,10 +12,20 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
+import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
+import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Pencil, Plus, X } from '@lucide/solid'
+import { Check, ChevronDown, Pencil, Plus, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -49,6 +61,10 @@ export type DevSessionTabsProps = Readonly<{
   onRename?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
   onNew?: () => void
+  /** The project's folders, the one New session starts in checked; two or more show the picker. */
+  startFolders?: readonly NavMenuChoice[]
+  /** Starts a session in the folder picked (by its value) and remembers it. */
+  onNewIn?: (folderId: string) => void
 }>
 
 /** The placeholder tab's value: no session is open, the center shows its picker. */
@@ -154,19 +170,86 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
       </Tabs>
       <Show when={props.onNew}>
         {(onNew) => (
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            tooltip="New session"
-            aria-label={props.projectName ? `New session in ${props.projectName}` : 'New session'}
-            data-dev-session-tab-new=""
-            onClick={() => onNew()()}
-          >
-            <Plus aria-hidden="true" />
-          </ActionButton>
+          <span class="inline-flex shrink-0 items-center" data-dev-session-tab-new-group="">
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              tooltip="New session"
+              aria-label={props.projectName ? `New session in ${props.projectName}` : 'New session'}
+              data-dev-session-tab-new=""
+              onClick={() => onNew()()}
+            >
+              <Plus aria-hidden="true" />
+            </ActionButton>
+            <Show
+              when={
+                props.onNewIn && (props.startFolders?.length ?? 0) > 1
+                  ? { pick: props.onNewIn, folders: props.startFolders! }
+                  : undefined
+              }
+            >
+              {(picker) => <StartInMenu folders={picker().folders} onPick={picker().pick} />}
+            </Show>
+          </span>
         )}
       </Show>
     </div>
+  )
+}
+
+/** The chevron beside New session: "Start in", each folder with its machine's mark and name. */
+function StartInMenu(props: {
+  folders: readonly NavMenuChoice[]
+  onPick: (folderId: string) => void
+}): JSX.Element {
+  return (
+    <DropdownMenu placement="bottom-end" gutter={4}>
+      <DropdownMenuTrigger
+        as={ActionButton}
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        class="w-4"
+        tooltip="Start in"
+        aria-label="Choose where New session starts"
+        data-dev-session-tab-start-in=""
+      >
+        <ChevronDown aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent hideArrow>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Start in</DropdownMenuLabel>
+          <For each={props.folders}>
+            {(folder) => (
+              <DropdownMenuItem
+                data-dev-session-start-folder={folder.value}
+                data-checked={folder.checked ? '' : undefined}
+                onSelect={() => props.onPick(folder.value)}
+              >
+                <Show when={folder.host}>
+                  {(host) => (
+                    <span
+                      class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
+                      title={host().label}
+                    >
+                      <HostKindIcon kind={host().kind} off={host().off} />
+                    </span>
+                  )}
+                </Show>
+                <span class="truncate">{folder.label}</span>
+                <Show when={folder.detail}>
+                  <span class="ps-2 text-muted-foreground">{folder.detail}</span>
+                </Show>
+                <Show when={folder.checked}>
+                  <Check class="ms-auto size-4" aria-hidden="true" />
+                  <span class="sr-only">(last used)</span>
+                </Show>
+              </DropdownMenuItem>
+            )}
+          </For>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

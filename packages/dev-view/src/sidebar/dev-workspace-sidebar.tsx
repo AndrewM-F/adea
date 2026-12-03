@@ -35,6 +35,7 @@ import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { GitBranchPlus } from '@lucide/solid'
 import {
   createViewAdapter,
+  type NavMenuChoice,
   type NavMenuItem,
   type NavMenuItemId,
   type ViewAdapter,
@@ -111,6 +112,14 @@ import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popo
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab } from './session-tabs'
+import {
+  chosenStartFolder,
+  folderName,
+  projectStartFolders,
+  readNewSessionFolder,
+  writeNewSessionFolder,
+  type DevStartFolder,
+} from './start-folders'
 import { runningSessionAgent } from '../terminal/running-agents'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
@@ -368,6 +377,19 @@ type DialogState =
       label: string
     }>
   | Readonly<{ kind: 'archive-sessions'; projectId: string; name: string }>
+  | Readonly<{
+      kind: 'remove-folder'
+      projectId: string
+      projectName: string
+      folderId: string
+      folderName: string
+      /** The machine the folder stays on: "This computer" or the machine's name. */
+      where: string
+      /** The folder's row. */
+      leafId: string
+      /** A folder on this computer, one of the project's repository bindings. */
+      local: boolean
+    }>
   | Readonly<{ kind: 'project-settings'; projectId: string; name: string }>
   | Readonly<{
       kind: 'add-repository'
@@ -821,7 +843,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const project = source()
         .tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
         .find((candidate) => candidate.id === projectId)
-      if (project) createLeaf(project)
+      if (project) newSession(project)
     })
   )
 
@@ -891,7 +913,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           : [item]
       )
     // The checkout is the repository itself and always leads its project, so it is not pinned.
-    if (leaf.kind === 'checkout') return items
+    // A project's other folder on this computer can be taken out of it, as a machine's can.
+    if (leaf.kind === 'checkout')
+      return extraLocalFolder(leaf)
+        ? [...items, { id: 'remove-folder', label: 'Remove from project', separatorBefore: true }]
+        : items
     // Rename leads, as on a session row; the device marks follow it.
     return items.flatMap((item, index) =>
       index === 0 ? [item, pinItem(leaf.pinned), unreadItem(leaf)] : [item]
@@ -908,11 +934,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const hasFolder = project.source !== 'remote_only' && Boolean(primaryCheckout(project.id))
     const sessionCount = liveSessionsOf(project.id).length
     const unreadCount = project.leaves.filter((leaf) => leaf.unread?.marked).length
+    const startIn = production() ? startFolderChoices(project) : []
+    const removable = production() ? removableFolderChoices(project) : []
     return [
+      ...(startIn.length > 1
+        ? [{ id: 'new-session-in' as const, label: 'New session in', choices: startIn }]
+        : []),
       pinItem(project.pinned),
       { id: 'settings', label: 'Project settings' },
       ...(production() && !project.machine
         ? [{ id: 'add-folder' as const, label: 'Add folder' }]
+        : []),
+      // Every layout reaches it here, whether or not the folder has a row of its own.
+      ...(removable.length > 0
+        ? [{ id: 'remove-folder' as const, label: 'Remove folder', choices: removable }]
         : []),
       ...(hasFolder
         ? checkoutFolderMenu().map((item) =>
@@ -1051,6 +1086,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       projectFolderAction(id, folder)
       return
     }
+    if (id === 'remove-folder') {
+      const local = extraLocalFolder(leaf)
+      if (local)
+        setDialog({
+          kind: 'remove-folder',
+          projectId: project.id,
+          projectName: project.name,
+          folderId: local.id,
+          folderName: folderName(local),
+          where: LOCAL_HOST.title,
+          leafId: leaf.id,
+          local: true,
+        })
+      return
+    }
     const target = source().targets.get(leaf.id)
     const label = leafLabel(leaf, project)
     if (id === 'copy-link') {
@@ -1132,19 +1182,62 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     if (id !== 'remove-folder') return
-    void runAction(async (actions, scope) => {
+    const listed = projectFolders().find((entry) => entry.id === owner.folderId)
+    setDialog({
+      kind: 'remove-folder',
+      projectId: owner.id,
+      projectName: owner.name,
+      folderId: owner.folderId,
+      folderName: listed ? folderName(listed) : folder.root.label,
+      where: folder.machineTitle,
+      leafId: folder.leafId,
+      local: false,
+    })
+  }
+
+  /**
+   * A project's folder on this computer other than its main one: the checkout row of a repository
+   * that is not the project's first. Its folder, when the folder list has it.
+   */
+  const extraLocalFolder = (leaf: NavLeaf): DevNavProjectFolder | undefined => {
+    if (!production() || leaf.kind !== 'checkout') return undefined
+    const target = source().targets.get(leaf.id)
+    const record = target?.worktree
+    if (!target || record?.kind !== 'primary' || !record.repoId) return undefined
+    const main = source().projects.get(target.projectId)?.binding?.repoIds?.[0]
+    if (!main || record.repoId === main) return undefined
+    return projectFolders().find(
+      (folder) =>
+        folder.projectId === target.projectId &&
+        folder.hostId === 'local' &&
+        folder.repoId === record.repoId
+    )
+  }
+
+  /**
+   * Remove from project, once confirmed. The folder stays where it is; a refusal (the project's
+   * main folder, a session or worktree still in it) is said as the runtime words it.
+   */
+  const removeFolder = async (
+    state: Extract<DialogState, { kind: 'remove-folder' }>
+  ): Promise<undefined> => {
+    await runAction(async (actions, scope) => {
       const result = await actions.removeProjectFolder(props.runtime, scope, {
-        projectId: owner.id,
-        folderId: owner.folderId,
+        projectId: state.projectId,
+        folderId: state.folderId,
       })
       if (!result.ok) {
-        fail(`${folder.root.label} could not be removed: ${result.message}`)
+        fail(`${state.folderName} could not be removed: ${result.message}`)
         return
       }
-      if (props.selectedLocationId === folder.leafId) props.onSelectLocation?.(undefined)
+      if (!state.local && props.selectedLocationId === state.leafId)
+        props.onSelectLocation?.(undefined)
+      // A folder on this computer was one of the project's repositories.
+      if (state.local) await props.onBindingsChanged()
       await refresh()
-      props.announce(`${folder.root.label} removed from ${owner.name}.`)
+      props.announce(`${state.folderName} removed from ${state.projectName}.`)
     })
+    return undefined
   }
 
   /** Worktrees OFF: the project row's ⋯ menu acts on the project's checkout. */
@@ -1152,7 +1245,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     worktreeAction(id, primaryCheckout(project.id), project.name)
 
   /** The project row's ⋯ and right-click menu. */
-  const projectRowAction = (id: NavMenuItemId, project: NavProject) => {
+  const projectRowAction = (id: NavMenuItemId, project: NavProject, choice?: string) => {
+    if (id === 'new-session-in') {
+      if (choice) newSession(project, choice)
+      return
+    }
+    if (id === 'remove-folder') {
+      if (choice) confirmRemoveFolder(project, choice)
+      return
+    }
     if (id === 'pin' || id === 'unpin') {
       updateMarks((current) => setDevNavMark(current, 'pinnedProjects', project.id, id === 'pin'))
       props.announce(`${project.name} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
@@ -1247,22 +1348,121 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       })
   }
 
-  const primaryCheckout = (projectId: string) =>
-    [...source().targets.values()].find(
-      (target) => target.projectId === projectId && target.worktree?.kind === 'primary'
-    )?.worktree
+  /**
+   * The project's main checkout (its first repository's, when the project has more than one
+   * folder here), or with `repoId` that repository's own checkout. A checkout the list has not
+   * reported yet is undefined.
+   */
+  const primaryCheckout = (projectId: string, repoId?: string) => {
+    if (repoId !== undefined)
+      return worktrees().find(
+        (record) =>
+          record.projectId === projectId &&
+          record.kind === 'primary' &&
+          record.repoId === repoId &&
+          !record.archived
+      )
+    const primaries = [...source().targets.values()].flatMap((target) =>
+      target.projectId === projectId && target.worktree?.kind === 'primary' ? [target.worktree] : []
+    )
+    const main = source().projects.get(projectId)?.binding?.repoIds?.[0]
+    return primaries.find((record) => record.repoId === main) ?? primaries[0]
+  }
+
+  // ─── Where New session starts (adea#316) ──────────────────────────────────
+  /** Bumped as a folder is picked, so the check in the pickers follows it. */
+  const [folderPicks, setFolderPicks] = createSignal(0)
+  const startFoldersOf = (project: NavProject): readonly DevStartFolder[] => {
+    if (project.machine || source().peerProjects.has(project.id)) return []
+    const binding = source().projects.get(project.id)?.binding
+    return projectStartFolders({
+      projectId: project.id,
+      repoIds: binding?.repoIds ?? [],
+      folders: projectFolders(),
+      locationTargets: source().locationTargets,
+      localHost: LOCAL_HOST,
+      rootHost: (rootId) => project.leaves.find((leaf) => leaf.id === rootId)?.host,
+    })
+  }
+  /** The project's folders as a "Start in" list, the one New session uses checked. */
+  const startFolderChoices = (project: NavProject): readonly NavMenuChoice[] => {
+    folderPicks()
+    const folders = startFoldersOf(project)
+    if (folders.length < 2) return []
+    const current = chosenStartFolder(folders, readNewSessionFolder(project.id))
+    return folders.map((folder) => ({
+      value: folder.id,
+      label: folder.name,
+      detail: folder.where,
+      host: folder.host,
+      checked: folder.id === current?.id,
+    }))
+  }
+
+  /** The project's folders other than its main one, for the project row's "Remove folder". */
+  const removableFolderChoices = (project: NavProject): readonly NavMenuChoice[] =>
+    startFoldersOf(project)
+      .filter((folder) => !folder.main)
+      .map((folder) => ({
+        value: folder.id,
+        label: folder.name,
+        detail: folder.where,
+        host: folder.host,
+      }))
+
+  /** Asks before taking one of the project's folders (by its folder id) out of it. */
+  const confirmRemoveFolder = (project: NavProject, folderId: string) => {
+    const folder = startFoldersOf(project).find((entry) => entry.id === folderId)
+    if (!folder || folder.main) return
+    setDialog({
+      kind: 'remove-folder',
+      projectId: project.id,
+      projectName: project.name,
+      folderId: folder.id,
+      folderName: folder.name,
+      where: folder.where,
+      leafId: folder.location?.leafId ?? folder.id,
+      local: folder.location === undefined,
+    })
+  }
+
+  /**
+   * New session: starts at once in the folder last used for the project (its main folder until
+   * another is picked). Picking a folder (`folderId`) starts there and remembers it.
+   */
+  const newSession = (project: NavProject, folderId?: string) => {
+    const folders = startFoldersOf(project)
+    if (folderId !== undefined && folders.some((folder) => folder.id === folderId)) {
+      writeNewSessionFolder(project.id, folderId)
+      setFolderPicks((count) => count + 1)
+    }
+    const folder = chosenStartFolder(folders, folderId ?? readNewSessionFolder(project.id))
+    if (!folder || folder.main) {
+      createLeaf(project)
+      return
+    }
+    if (folder.location) {
+      setPendingLeafId(undefined)
+      props.onSelectLocation?.(folder.location)
+      return
+    }
+    createLeaf(project, false, folder.repoId)
+  }
 
   /** What a new worktree in `project` branches from, or why it cannot be made. */
   const newWorktreeFor = (
-    project: NavProject
+    project: NavProject,
+    inRepoId?: string
   ): Extract<DialogState, { kind: 'new-worktree' }> | Readonly<{ error: string }> | undefined => {
     const binding = source().projects.get(project.id)?.binding
     if (!binding || binding.source === 'none') return undefined
-    const checkout = primaryCheckout(project.id)
-    const repoId = checkout?.repoId ?? binding.repoIds?.[0] ?? binding.repository
-    // New worktrees branch from the project's default base, else the
-    // checkout's current branch.
-    const baseRef = binding.branch || checkout?.headRef || checkout?.branchRef || 'HEAD'
+    const checkout = primaryCheckout(project.id, inRepoId)
+    const repoId = inRepoId ?? checkout?.repoId ?? binding.repoIds?.[0] ?? binding.repository
+    // New worktrees branch from the project's default base, else the checkout's current branch.
+    // The default base is the main folder's: another folder's worktree branches from its own.
+    const projectBase = inRepoId === undefined || inRepoId === binding.repoIds?.[0]
+    const baseRef =
+      (projectBase ? binding.branch : '') || checkout?.headRef || checkout?.branchRef || 'HEAD'
     if (!repoId) return { error: `${project.name} has no registered repository to branch from.` }
     const baseRefs = [
       ...new Set(
@@ -1339,9 +1539,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return true
   }
 
-  const createLeaf = (project: NavProject, afterReload = false) => {
+  const createLeaf = (project: NavProject, afterReload = false, repoId?: string) => {
     if (createPeerLeaf(project)) return
-    const next = newWorktreeFor(project)
+    const next = newWorktreeFor(project, repoId)
     if (!next) {
       // A project whose only folders are on other machines starts there: its first such folder
       // opens, and its terminals and harnesses run on that machine through the folder's root.
@@ -1359,7 +1559,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         whileStarting(project.id, async () => {
           await readBindingsAndWorktrees()
           const current = activeProjects().find((candidate) => candidate.id === project.id)
-          createLeaf(current ?? project, true)
+          createLeaf(current ?? project, true, repoId)
         })
         return
       }
@@ -1384,7 +1584,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     // A remote-only project has no checkout to share; it keeps its worktrees.
     if (worktreesOff() && source().projects.get(project.id)?.binding?.source !== 'remote_only') {
-      whileStarting(project.id, () => startSessionInCheckout(project))
+      whileStarting(project.id, () => startSessionInCheckout(project, repoId))
       return
     }
     // Worktrees ON: New session starts at once on a fresh worktree with a suggested branch name,
@@ -1410,9 +1610,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // New session never asks for a folder. A worktree that needs one (no authorized folder above
     // the repository) or that the project cannot have (a plain folder) is skipped: the session
     // starts in the project's own checkout, as it does with worktrees off.
-    if (sessionFallsBackToCheckout(problem.code) && primaryCheckout(state.project.id)) {
+    if (
+      sessionFallsBackToCheckout(problem.code) &&
+      primaryCheckout(state.project.id, state.repoId)
+    ) {
       setWorktreeNeedsRoot(false)
-      await startSessionInCheckout(state.project)
+      await startSessionInCheckout(state.project, state.repoId)
       return
     }
     fail(`A session could not start in ${state.project.name}: ${problem.message}`)
@@ -1423,25 +1626,28 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * a just-added folder's checkout once it has proven the repository, which can land a moment
    * after the project itself.
    */
-  const awaitPrimaryCheckout = async (projectId: string) => {
-    let checkout = primaryCheckout(projectId)
+  const awaitPrimaryCheckout = async (projectId: string, repoId?: string) => {
+    let checkout = primaryCheckout(projectId, repoId)
     for (let attempt = 0; !checkout && attempt < CHECKOUT_READS; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CHECKOUT_RETRY_MS))
       await refresh()
-      checkout = primaryCheckout(projectId)
+      checkout = primaryCheckout(projectId, repoId)
     }
     return checkout
   }
 
-  /** Worktrees OFF: "New session" starts a session in the main checkout; the runtime branches it. */
-  const startSessionInCheckout = async (project: NavProject): Promise<void> => {
+  /**
+   * Worktrees OFF: "New session" starts a session in the main checkout (or in `repoId`'s, a
+   * folder picked for it); the runtime branches it.
+   */
+  const startSessionInCheckout = async (project: NavProject, repoId?: string): Promise<void> => {
     const mark = startDevTiming('new session (checkout)')
     const scope = props.scope
     if (!scope) {
       fail('Dev Runtime isn’t ready yet.')
       return
     }
-    const checkout = await awaitPrimaryCheckout(project.id)
+    const checkout = await awaitPrimaryCheckout(project.id, repoId)
     if (!checkout) {
       fail(
         `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
@@ -2187,7 +2393,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     createDisabled={!production()}
                     createDisabledReason="Start the runtime to add projects."
                     onProjectMenuAction={projectRowAction}
-                    onCreateLeaf={createLeaf}
+                    onCreateLeaf={(project) => newSession(project)}
                     onLeafMenuAction={leafAction}
                     projectsLeading={
                       production() && !worktreesOff() && activeProjects().length > 0
@@ -2244,7 +2450,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               onClose={closeTab}
               {...(production() ? { onRename: renameTab } : {})}
               {...(production() && selectedNavProject()
-                ? { onNew: () => createLeaf(selectedNavProject()!) }
+                ? {
+                    onNew: () => newSession(selectedNavProject()!),
+                    startFolders: startFolderChoices(selectedNavProject()!),
+                    onNewIn: (folderId: string) => newSession(selectedNavProject()!, folderId),
+                  }
                 : {})}
             />
           </Portal>
@@ -2377,6 +2587,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   onConfirm={() =>
                     archiveSessions(liveSessionsOf(state.projectId), `${state.name}'s sessions`)
                   }
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'remove-folder')
+              return (
+                <DevConfirmDialog
+                  title={`Remove ${state.folderName} from ${state.projectName}?`}
+                  description={`The folder stays on ${state.local ? 'this computer' : state.where}. Sessions in it must be archived first.`}
+                  confirmLabel="Remove"
+                  destructive
+                  onConfirm={() => removeFolder(state)}
                   onClose={close}
                 />
               )

@@ -106,6 +106,16 @@ export function createDirectDevHandler(
     replay?: RelayReplayStore
     /** When serve started: an envelope issued before it is refused, whatever the store holds. */
     startedAt?: Date
+    /**
+     * The peer id the sender's grant is kept under: `controlPeerId` for a direct pairing; the
+     * account relay keeps grants by key (account-control-gate.ts `accountControlPeerId`).
+     */
+    peerId?: (sender: Parameters<typeof controlPeerId>[0]) => string
+    /**
+     * The `payloadSchemaVersion` a request must carry; any when left out. The account relay hands
+     * only PEER_DEV_RELAY_SCHEMA_VERSION envelopes here and checks it again once opened.
+     */
+    payloadSchemaVersion?: number
     now?: () => Date
   }>
 ): DirectDevHandler {
@@ -162,7 +172,12 @@ export function createDirectDevHandler(
     // A Dev request lives two minutes at most, so a recorded one is useful for no longer.
     if (!(Date.parse(opened.header.expiresAt) - issuedAt <= PEER_DEV_COMMAND_LIFETIME_MS))
       return refused(400, 'PEER_DEV_LIFETIME')
-    if (opened.header.payloadType !== 'device_request') return refused(400, 'PEER_DEV_INVALID')
+    if (
+      opened.header.payloadType !== 'device_request' ||
+      (input.payloadSchemaVersion !== undefined &&
+        opened.header.payloadSchemaVersion !== input.payloadSchemaVersion)
+    )
+      return refused(400, 'PEER_DEV_INVALID')
 
     let request: PeerDevRequest | undefined
     try {
@@ -179,7 +194,7 @@ export function createDirectDevHandler(
     if (!request) return refused(400, 'PEER_DEV_INVALID')
 
     // This machine's own keys hold no grant, so they are refused like any key without one.
-    const peerId = controlPeerId(opened.sender)
+    const peerId = (input.peerId ?? controlPeerId)(opened.sender)
     let caller: PeerDevCaller
     try {
       const grant = input.grants.find(peerId, input.workspaceId)

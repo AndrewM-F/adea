@@ -24,8 +24,10 @@ import {
   type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import { createAccountControlGate } from './account-control-gate'
+import { accountControlPeerId, createAccountControlGate } from './account-control-gate'
 import { controlGrantsPath, createControlGrantStore } from './control-grants'
+import { createDirectDevHandler, type PeerDevHost } from './direct-dev'
+import { PEER_DEV_RELAY_SCHEMA_VERSION } from '../../../../../packages/types/src/peer-dev'
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
 import type {
@@ -235,6 +237,12 @@ export function createPiDeviceManager(
     deviceSync?: Readonly<{ root: string }> | (() => Readonly<{ root: string }> | undefined)
     /** The Dev runtime's harness sessions, which the synced folder adds to session history. */
     harnessSessions?: () => HarnessSessionAccess | undefined
+    /**
+     * This app's Dev Runtime, for Dev work another of the person's machines asks of it through the
+     * relay (adea#315). Read on each request; while it is undefined such requests are refused as
+     * `PEER_DEV_HOST_OFFLINE`, and without the option they reach the host, which refuses them.
+     */
+    peerDevHost?: () => PeerDevHost | undefined
     /**
      * A machine that is not on the keyring yet asks the manager devices to add its key. While it
      * waits this names the code the person matches on any of them, and those devices by name
@@ -622,6 +630,31 @@ export function createPiDeviceManager(
     const ownKeys = relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed).then(
       (signing) => new Set([signing.keyId])
     )
+    // One store for the gate and for Dev requests, so a grant answered at the prompt counts for both.
+    const controlGrants = createControlGrantStore({ path: controlGrantsPath(options.dataDir) })
+    const peerDevHost = options.peerDevHost
+    const peerDev = peerDevHost
+      ? createDirectDevHandler({
+          keyring: async () => {
+            const keyring = await storedRelayKeyring(keyringStatePath, pairing)
+            if (!keyring) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+            return keyring
+          },
+          workspaceId: pairing.controlPlaneWorkspaceId,
+          deviceId: pairing.runtimeNodeRefId,
+          principalId: pairing.relay.principalId,
+          relaySecrets: identity.relaySecrets,
+          grants: controlGrants,
+          peerId: accountControlPeerId,
+          payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+          host: (request, caller) => {
+            const runtime = peerDevHost()
+            if (!runtime)
+              return Promise.resolve({ status: 503, body: { code: 'PEER_DEV_HOST_OFFLINE' } })
+            return runtime(request, caller)
+          },
+        })
+      : undefined
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
@@ -637,8 +670,9 @@ export function createPiDeviceManager(
         void reconcile().catch(() => undefined)
       },
       // This machine's own say over who may command it, on top of the keyring the host verifies.
+      ...(peerDev ? { peerDev } : {}),
       gate: createAccountControlGate({
-        store: createControlGrantStore({ path: controlGrantsPath(options.dataDir) }),
+        store: controlGrants,
         workspaceId: pairing.controlPlaneWorkspaceId,
         deviceId: pairing.runtimeNodeRefId,
         keyring: () => storedRelayKeyring(keyringStatePath, pairing),

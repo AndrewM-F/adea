@@ -8,6 +8,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -43,7 +46,8 @@ export type NavLeafTreeProps = {
   onSelectLeaf: (leaf: NavLeaf, project: NavProject) => void
   onCreateLeaf?: (project: NavProject) => void
   /** An item of the project row's ⋯ (and right-click) menu, from `adapter.projectRowMenu`. */
-  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject) => void
+  /** `choice` is the submenu entry picked, for an item with choices ("New session in"). */
+  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject, choice?: string) => void
   onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
   /** Hover or focus on a leaf: the host may prefetch what selecting it shows. */
   onLeafIntent?: (leaf: NavLeaf) => void
@@ -128,14 +132,14 @@ export function NavLeafTree(props: NavLeafTreeProps) {
    */
   type RowContextMenu = Readonly<{
     items: readonly NavMenuItem[]
-    select: (id: NavMenuItemId) => void
+    select: (id: NavMenuItemId, choice?: string) => void
   }>
   let pendingContextMenu: RowContextMenu | undefined
   const [contextMenu, setContextMenu] = createSignal<RowContextMenu>()
   const rowContextMenu = (
     event: MouseEvent,
     items: readonly NavMenuItem[],
-    select: (id: NavMenuItemId) => void,
+    select: (id: NavMenuItemId, choice?: string) => void,
     openRowMenu: () => void
   ) => {
     if (items.length === 0) return
@@ -419,6 +423,19 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             </span>
           )}
         </Show>
+        {/* A checkout row names its folder when the project has more than one. */}
+        <Show when={isCheckoutRow() && leaf.title}>
+          {(folder) => (
+            <Text
+              variant="caption"
+              tone="muted"
+              class="ms-1.5"
+              data-slot="workspace-nav-leaf-folder"
+            >
+              {folder()}
+            </Text>
+          )}
+        </Show>
         <Show when={showProject}>
           <Text variant="caption" tone="muted" class="ms-1.5">
             {props.adapter.projectLabel(project).text}
@@ -464,10 +481,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             <For each={projectGroups()}>
               {(group) => {
                 const expanded = () => isProjectExpanded(group.project.id)
-                const checkout = () =>
+                // A project with more than one folder has a checkout row for each.
+                const checkouts = () =>
                   props.adapter.showCheckoutRow
-                    ? group.leaves.find((leaf) => leaf.kind === 'checkout')
-                    : undefined
+                    ? group.leaves.filter((leaf) => leaf.kind === 'checkout')
+                    : []
                 const others = () =>
                   props.adapter.showCheckoutRow
                     ? group.leaves.filter((leaf) => leaf.kind !== 'checkout')
@@ -528,7 +546,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                           open={menuOpen()}
                           onOpenChange={setMenuOpen}
                           rowActions={actions}
-                          onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
+                          onSelect={(id, choice) =>
+                            props.onProjectMenuAction?.(id, group.project, choice)
+                          }
                         />
                       </Show>
                       {/* Keyed: the host's actions are built once per function it passes. */}
@@ -581,7 +601,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         rowContextMenu(
                           event,
                           menuItems(),
-                          (id) => props.onProjectMenuAction?.(id, group.project),
+                          (id, choice) => props.onProjectMenuAction?.(id, group.project, choice),
                           () => {
                             actions.mount()
                             setMenuOpen(true)
@@ -605,10 +625,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                     </TreeRow>
                     <Show when={expanded()}>
                       {/* Keyed like the other rows' <For>: a new leaf object builds a new row. */}
-                      <Show when={checkout()} keyed>
+                      <For each={checkouts()}>
                         {(leaf) => leafRow(leaf, group.project, 'project')}
-                      </Show>
-                      <Show when={checkout() && others().length > 0}>
+                      </For>
+                      <Show when={checkouts().length > 0 && others().length > 0}>
                         <div aria-hidden="true" class="workspace-nav-divider">
                           <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
                             {group.project.leafDividerLabel ?? 'Worktrees'}
@@ -674,6 +694,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
               onSelect={menu().select}
               Item={ContextMenuItem}
               Separator={ContextMenuSeparator}
+              Sub={ContextMenuSub}
+              SubTrigger={ContextMenuSubTrigger}
+              SubContent={ContextMenuSubContent}
             />
           )}
         </Show>

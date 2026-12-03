@@ -6,6 +6,8 @@
 // on a machine is one of that machine's approved roots: adding one only records that the project
 // has it, and every later read or terminal there still goes through the root. Removing a folder on
 // a machine forgets the association; the root stays approved and shows under its machine again.
+// Removing a folder on this computer drops its repository binding (never the project's first, nor
+// one a session or worktree still uses); its root bookmark stays authorized.
 import type {
   DevCommand,
   DevError,
@@ -53,7 +55,24 @@ export function registerProjectFoldersRuntime(input: {
   projects: Readonly<{
     listProjects(): readonly Project[]
     addLocalRepo(add: { projectId: string; rootBookmarkId: string; canonicalRoot: string }): Project
+    removeLocalRepo(remove: {
+      projectId: string
+      repoId: string
+      beforeRemove?: (
+        remaining: ReadonlyArray<Readonly<{ projectId: string; repoIds: readonly string[] }>>
+      ) => void
+    }): Project
   }>
+  /**
+   * Before a folder on this computer leaves its project: throws `invalid_state` while a worktree of
+   * that repository is still in use, then releases the repository's records (its files and root
+   * bookmark stay). Absent, the folder leaves the binding only.
+   */
+  releaseLocalRepo?: (release: {
+    projectId: string
+    repoId: string
+    remaining: ReadonlyArray<Readonly<{ projectId: string; repoIds: readonly string[] }>>
+  }) => void
   /** The roots authority's fail-closed bookmark check; absent, no folder on this computer is added. */
   resolveRoot?: (rootBookmarkId: string) => { canonicalRoot: string }
   /** The approved roots on SSH machines; absent, no folder on a machine is added or pruned. */
@@ -215,11 +234,22 @@ export function registerProjectFoldersRuntime(input: {
       const projectId = requireProjectId(body.projectId)
       const folder = reconciled(projectId).find((entry) => entry.id === body.folderId)
       if (!folder) throw devError('not_found', 'the project has no such folder')
-      if (folder.hostId === 'local')
-        throw devError(
-          'invalid_state',
-          'a folder on this computer is removed with its project for now'
-        )
+      if (folder.hostId === 'local') {
+        const repoId = folder.repoId
+        if (!repoId) throw devError('corrupt_state', 'the folder names no repository')
+        const release = input.releaseLocalRepo
+        // The binding goes; the next reconcile drops the folder's entry with it. The root
+        // bookmark stays authorized: the folder is still on disk and can be added again.
+        input.projects.removeLocalRepo({
+          projectId,
+          repoId,
+          ...(release
+            ? { beforeRemove: (remaining) => release({ projectId, repoId, remaining }) }
+            : {}),
+        })
+        reconciled(projectId)
+        return folder
+      }
       return guarded(() => input.store.remove(folder.id)) ?? folder
     },
   }
