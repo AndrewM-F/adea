@@ -9,6 +9,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { handleAuthRequest } from '@adea-ai/auth/server'
 
 import { applicationAccountDeletion } from '../../../../server/account-deletion'
+import { durablePasswordHasher } from '../../../../server/password-hasher'
+import { workerBindings } from '../../../../server/worker-bindings'
 import { AuthDeliveryService, authDeliveryLayer } from '../../../../server/effect/auth-delivery'
 
 type RouteMethod = 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT'
@@ -25,6 +27,7 @@ function proxy(method: RouteMethod) {
           const { environment } = yield* RuntimeConfig
           const requestDatabase = yield* RequestDatabase
           const client = yield* requestDatabase.client
+          const passwordHasher = durablePasswordHasher(workerBindings()?.PASSWORD_HASHER)
           return yield* Effect.promise(() =>
             handleAuthRequest(
               method,
@@ -35,6 +38,7 @@ function proxy(method: RouteMethod) {
                 accountDeletion: applicationAccountDeletion(() => client),
                 delivery,
                 databaseConnectionString,
+                ...(passwordHasher ? { passwordHasher } : {}),
               }
             )
           )

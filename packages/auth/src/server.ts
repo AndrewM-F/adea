@@ -9,7 +9,7 @@ import {
   type AuthRequestContextFactory,
   type BetterAuthInstance,
 } from './better-auth-server'
-import type { AccountDeletionHook } from './better-auth-options'
+import type { AccountDeletionHook, PasswordHasher } from './better-auth-options'
 import { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } from './config'
 import { AUTH_ERROR_CODES } from './errors'
 import {
@@ -49,6 +49,8 @@ export type AuthServiceConsumer = Readonly<{
    * keeps account deletion switched off.
    */
   accountDeletion?: AccountDeletionHook
+  /** Where password hashing runs. Omitted, in process (`createBetterAuthOptions`). */
+  passwordHasher?: PasswordHasher
 }>
 
 /**
@@ -62,7 +64,8 @@ export function createBetterAuthService(
   environment: AuthEnvironment = process.env,
   delivery: AuthDelivery = createUnconfiguredDelivery(),
   databaseConnectionString?: string,
-  accountDeletion?: AccountDeletionHook
+  accountDeletion?: AccountDeletionHook,
+  passwordHasher?: PasswordHasher
 ): BetterAuthService {
   const settings = readBetterAuthConfig(environment)
   // Validate canonical configuration even when the hosting adapter supplies a
@@ -74,6 +77,7 @@ export function createBetterAuthService(
       config: settings,
       database: database.database,
       delivery,
+      ...(passwordHasher ? { passwordHasher } : {}),
     }),
     close: database.close,
     config: settings,
@@ -94,7 +98,9 @@ export function createAuthServerAdapter(
   const service = createBetterAuthService(
     environment,
     consumer.delivery,
-    consumer.databaseConnectionString
+    consumer.databaseConnectionString,
+    undefined,
+    consumer.passwordHasher
   )
   consumer.registerCleanup?.(service.close)
   return createBetterAuthContextAdapter(service.auth, context)
@@ -112,7 +118,8 @@ export async function handleAuthRequest(
     environment,
     tracked.delivery,
     consumer.databaseConnectionString,
-    consumer.accountDeletion
+    consumer.accountDeletion,
+    consumer.passwordHasher
   )
   try {
     const response = await handleBetterAuthRequest(service.auth, method, request, service.config)
@@ -210,4 +217,10 @@ export {
   type AuthMessageTransport,
   type ServerAuthDeliveryOptions,
 } from './delivery-server'
-export type { AccountDeletionHook, AccountDeletionRefusalNotice } from './better-auth-options'
+/** Better Auth's own scrypt pair, for a `PasswordHasher` that runs it elsewhere. */
+export { hashPassword, verifyPassword } from 'better-auth/crypto'
+export type {
+  AccountDeletionHook,
+  AccountDeletionRefusalNotice,
+  PasswordHasher,
+} from './better-auth-options'

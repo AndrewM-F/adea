@@ -173,12 +173,16 @@ export function productionEnv() {
     // The Pi device relay (src/server/pi-device-relay.ts), production only: it routes lead calls
     // to the user's own machine and stores nothing. Mirrored in wrangler.jsonc.
     PI_DEVICE_RELAY: bindings.durableObject({ worker: 'octy-web', exportName: 'PiDeviceRelay' }),
+    // Better Auth's scrypt (src/server/password-hasher.ts), production only: on Workers Free a
+    // password hash exceeds the request's 10 ms CPU limit. Stores nothing. Mirrored in wrangler.jsonc.
+    PASSWORD_HASHER: bindings.durableObject({ worker: 'octy-web', exportName: 'PasswordHasher' }),
   }
 }
 
 /** The Durable Object classes the production Worker defines (`src/start/worker.ts`). */
 export const productionExports = {
   PiDeviceRelay: exports.durableObject({ storage: 'sqlite' }),
+  PasswordHasher: exports.durableObject({ storage: 'sqlite' }),
 }
 
 export default defineConfig(({ isPreview, mode }) => {

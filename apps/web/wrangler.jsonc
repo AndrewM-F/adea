@@ -66,9 +66,15 @@
   // machine that serves its Pi turns (src/server/pi-device-relay.ts). It routes frames only and
   // stores nothing beyond the socket's node and expiry. Mirrored in cloudflare.config.ts.
   "durable_objects": {
-    "bindings": [{ "name": "PI_DEVICE_RELAY", "class_name": "PiDeviceRelay" }],
+    "bindings": [
+      { "name": "PI_DEVICE_RELAY", "class_name": "PiDeviceRelay" },
+      { "name": "PASSWORD_HASHER", "class_name": "PasswordHasher" },
+    ],
   },
-  "exports": { "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" } },
+  "exports": {
+    "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" },
+    "PasswordHasher": { "type": "durable-object", "storage": "sqlite" },
+  },
   // Console diagnostics only (error codes, statuses, request ids). Cloudflare would otherwise keep
   // an invocation log per request with the visitor's country, headers and full URL, and a trace
   // of every subrequest. Both stay off, query strings are redacted from what remains, and nothing
