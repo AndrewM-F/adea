@@ -30,26 +30,27 @@ digest. The CLI never edits or forks it.
 
 ## Command surface
 
-| Command                                    | Does                                                                            |
-| ------------------------------------------ | ------------------------------------------------------------------------------- |
-| `adea login`                               | Sign in by pasting the return link (see below).                                 |
-| `adea logout`                              | Ends the session with the cloud and forgets it locally.                         |
-| `adea workspace list`                      | Lists the workspaces the account belongs to (`GET /api/workspaces`).            |
-| `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.     |
-| `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                           |
-| `adea serve --listen[=lan\|all]`           | Also accepts direct pairing with no account (see "Direct pairing").             |
-| `adea pair`                                | Shows a one-time code a running `adea serve --listen` issued.                   |
-| `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.   |
-| `adea run "<prompt>" [--model <sel>]`      | Local check: runs one turn on this machine's Pi agent (see "Local turn check"). |
-| `adea sync use <dir>\|off`                 | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").     |
-| `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.               |
-| `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                  |
-| `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).                |
-| `adea provider list\|add\|rotate\|revoke`  | Manages this machine's Pi provider keys, read without echo (see below).         |
-| `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                            |
-| `adea service uninstall`                   | Stops the service and removes its unit.                                         |
-| `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                  |
-| `adea --version`                           | The release version (the desktop package version).                              |
+| Command                                          | Does                                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `adea login`                                     | Sign in by pasting the return link (see below).                                 |
+| `adea logout`                                    | Ends the session with the cloud and forgets it locally.                         |
+| `adea workspace list`                            | Lists the workspaces the account belongs to (`GET /api/workspaces`).            |
+| `adea workspace use <id>`                        | Chooses the workspace this machine serves, only if the listing includes it.     |
+| `adea serve [--port <n>] [--name <label>]`       | Runs this machine's Pi agent until SIGINT or SIGTERM.                           |
+| `adea serve --listen[=lan\|all]`                 | Also accepts direct pairing with no account (see "Direct pairing").             |
+| `adea pair`                                      | Shows a one-time code a running `adea serve --listen` issued.                   |
+| `adea status [--json]`                           | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.   |
+| `adea run "<prompt>" [--model <sel>]`            | Local check: runs one turn on this machine's Pi agent (see "Local turn check"). |
+| `adea model list` / `adea model use <model>`     | Shows the models Octy can run on here, and picks one (see "Models").            |
+| `adea sync use <dir>\|off`                       | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").     |
+| `adea sessions`                                  | Lists relay sessions waiting for approval, and the approved ones.               |
+| `adea sessions approve\|deny <code>`             | Answers one waiting session by its exact code.                                  |
+| `adea sessions revoke <code>`                    | Revokes one approved session or machine key at once (see below).                |
+| `adea provider list\|add\|rotate\|setup\|revoke` | Manages this machine's Pi provider keys, read without echo (see below).         |
+| `adea service install [--port] [--name]`         | Keeps `adea serve` running as this user (see below).                            |
+| `adea service uninstall`                         | Stops the service and removes its unit.                                         |
+| `adea update [--check] [--channel <c>]`          | Installs the newest signed release on its channel (see below).                  |
+| `adea --version`                                 | The release version (the desktop package version).                              |
 
 `--secret-store keychain|file` (or `ADEA_SECRET_STORE`) applies to every command. State lives in
 `ADEA_DATA_DIR`, otherwise `~/.local/share/adea-cli` (or `$XDG_DATA_HOME/adea-cli`) on Linux,
@@ -312,6 +313,27 @@ stops and disables the unit, tolerating one that is already stopped, then remove
 The CLI and the desktop app on the same Mac share the `com.adea.desktop.pi-device` keychain
 service, so they are the same runtime node. Do not run both at once; if you must, give the CLI
 another `--port`.
+
+## Models
+
+A provider key is only a credential. The Pi host runs Octy on a model connection registered from
+it, and on the workspace's default models. After `adea provider add` or `rotate` saves a key, the
+CLI sets up its models the way the desktop app's Settings › Providers does
+(`packages/workspace-ui/src/provider-model-setup.ts`). It registers the key's connection, moves any
+saved defaults off connections the new one replaces, gives a workspace with no lead model the
+provider's starting model, and then revokes replaced connections that nothing uses. When that
+cannot finish, the key stays saved and the command exits 1, naming `adea provider setup <id>`,
+which runs the same setup again. Without it a headless machine had no way to make its key usable,
+and every turn stopped with `PI_LEAD_MODEL_NOT_READY` (`MODEL_UNAVAILABLE`).
+
+`adea model list` prints the ready models of the host's active connections as `provider/model`,
+and marks the one Octy runs on. `adea model use <model>` makes it Octy's lead model: the other
+roles keep their saved models, and a role with none follows the lead. A model that more than one
+provider offers is named as `provider/model`.
+
+These calls are the same sealed relay calls a browser makes, signed as this machine's own device
+key in the session `adea run` opens, so they need `adea serve` running.
+Tests: `tests/cli-model.test.ts`, `tests/cli-provider.test.ts`.
 
 ## Local turn check
 

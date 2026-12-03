@@ -15,8 +15,13 @@
 //   the user that owns the data directory and the secret store is its owner, as the desktop app's
 //   own window is (`localOwner`), so no cloud is asked. The key lands in that host's vault, the one
 //   turns run on this machine use, including the turns a directly paired desktop runs here.
+//
+// A saved key is only a credential: `add` and `rotate` then set up its models on the host
+// (model.ts), as the desktop app's Settings does, and `setup` runs that again for a saved key.
 import { randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
+
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -49,6 +54,8 @@ export type ProviderCommandInput = Readonly<{
   readSecret: (question: string) => Promise<string | null>
   fetchImpl?: typeof fetch
   now?: () => number
+  /** This machine's host model calls (model.ts); tests pass their own. */
+  modelConnections?: () => Promise<AgentHqModelConnectionsClient>
 }>
 
 const CREDENTIAL_ID = /^crd_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -57,6 +64,7 @@ const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
 const PROVIDER_USAGE = `adea provider list
   adea provider add [provider]       reads the key without echo, or from piped standard input
   adea provider rotate <id>          replaces a key's secret the same way
+  adea provider setup <id>           sets up a saved key's models again
   adea provider revoke <id>`
 
 type KeyRow = Readonly<Record<string, string | number>>
@@ -100,12 +108,18 @@ const idempotencyKey = () => `adea-cli-${randomBytes(12).toString('hex')}`
 /** Runs one `adea provider` command; returns the process exit code. */
 export async function runProviderCommand(input: ProviderCommandInput): Promise<number> {
   const [action, ...rest] = input.args
-  if (action !== 'list' && action !== 'add' && action !== 'rotate' && action !== 'revoke') {
+  if (
+    action !== 'list' &&
+    action !== 'add' &&
+    action !== 'rotate' &&
+    action !== 'setup' &&
+    action !== 'revoke'
+  ) {
     input.err(`usage: ${PROVIDER_USAGE}`)
     return 2
   }
   const target = rest[0]
-  if (action === 'revoke' || action === 'rotate') {
+  if (action === 'revoke' || action === 'rotate' || action === 'setup') {
     if (!target || !CREDENTIAL_ID.test(target)) {
       input.err(`adea provider ${action} <id> needs a key id from adea provider list`)
       return 2
@@ -183,6 +197,36 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     )
     return 1
   }
+  /** Sets up a saved key's models on the host; false when that did not finish. */
+  const setUpModels = async (row: KeyRow): Promise<boolean> => {
+    const { openHostModelConnections, setUpKeyModels } = await import('./model')
+    const key = {
+      credentialId: String(row.credentialId ?? row.id),
+      provider: String(row.provider),
+      revision: Number(row.revision),
+    }
+    let client: AgentHqModelConnectionsClient
+    try {
+      client = await (
+        input.modelConnections ??
+        (() =>
+          openHostModelConnections({
+            dataDir: input.dataDir,
+            store: input.store,
+            fetchImpl: input.fetchImpl,
+          }))
+      )()
+    } catch {
+      input.err(
+        `The key is saved, but its models could not be set up now: run adea provider setup ${key.credentialId} to try again.`
+      )
+      return false
+    }
+    const result = await setUpKeyModels(client, key)
+    for (const line of result.lines)
+      (result.ok ? input.out : input.err)(line.replace('<id>', key.credentialId))
+    return result.ok
+  }
   const show = (row: KeyRow) =>
     input.out(
       `${row.credentialId ?? row.id}  ${row.provider}  ${row.status}  revision ${row.revision}`
@@ -197,6 +241,18 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     if (rows.length === 0)
       input.out('No provider keys on this machine. Add one with adea provider add.')
     return 0
+  }
+
+  if (action === 'setup') {
+    const listed = await call('')
+    if (!listed.ok) return refusal(listed)
+    const rows = ((await listed.json()) as { connections?: KeyRow[] }).connections ?? []
+    const current = rows.find((row) => (row.credentialId ?? row.id) === target)
+    if (!current || current.status !== 'active' || typeof current.revision !== 'number') {
+      input.err('no active key on this machine has that id (adea provider list)')
+      return 1
+    }
+    return (await setUpModels(current)) ? 0 : 1
   }
 
   if (action === 'revoke') {
@@ -235,7 +291,11 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     })
     if (!response.ok) return refusal(response)
     input.out('Rotated.')
-    return 0
+    const rotated = ((await response.json().catch(() => null)) as { connection?: KeyRow } | null)
+      ?.connection
+    // A new revision needs its own model connection; the old one's defaults move to it.
+    const next = rotated ?? { ...current, revision: current.revision + 1 }
+    return (await setUpModels(next)) ? 0 : 1
   }
   const response = await call('', {
     method: 'POST',
@@ -249,7 +309,8 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
   const created = (await response.json()) as { connection?: KeyRow }
   if (created.connection) show(created.connection)
   input.out('Added. The key is in this machine’s vault only.')
-  return 0
+  if (!created.connection) return 0
+  return (await setUpModels(created.connection)) ? 0 : 1
 }
 
 type ProviderTarget = Readonly<{

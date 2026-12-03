@@ -86,6 +86,8 @@ export type RunDeviceSession = Readonly<{
   contentMode: RunContentMode
   content: RunContent
   lead: ReturnType<typeof createRelayLeadClient>
+  /** A sealed control call to the host, signed as this machine. */
+  call: ReturnType<typeof createRelayDeviceCall>
 }>
 
 export type RunContentMode = 'workspace' | 'local'
@@ -301,6 +303,7 @@ export async function openRunDeviceSession(
     deviceId,
     contentMode,
     content,
+    call,
     lead: createRelayLeadClient({
       call,
       workspaceId: keyring.workspaceId,
