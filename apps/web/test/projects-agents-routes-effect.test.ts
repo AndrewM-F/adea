@@ -15,7 +15,7 @@ const AGENT_ID = 'agt_pin_1'
 const PRINCIPAL = { kind: 'user' as const, userId: 'user-1' }
 const DEVICE_PIN = {
   profileId: 'prf_01K8Z0CTYEAD0000000000000A',
-  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000B',
+  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000C',
 }
 const FOREIGN_PIN = {
   profileId: 'prf_01K8Z0CTYEAD0000000000000Z',

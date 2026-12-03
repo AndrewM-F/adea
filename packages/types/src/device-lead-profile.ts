@@ -8,8 +8,9 @@
  */
 export const DEVICE_LEAD_PROFILE_PIN = /* @__PURE__ */ Object.freeze({
   profileId: 'prf_01K8Z0CTYEAD0000000000000A',
-  // Version 2 holds one full-context request of a 1M or 2M context model; version 1 did not.
-  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000B',
+  // Version 3 sends the lead its role instructions and teaches it rich output (tables, charts,
+  // alerts). Version 2 held one full-context request of a 1M or 2M context model; version 1 did not.
+  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000C',
 } as const)
 
 /**
@@ -17,7 +18,10 @@ export const DEVICE_LEAD_PROFILE_PIN = /* @__PURE__ */ Object.freeze({
  * the current profile for them, so they stay the device lead; new turns use the current pin.
  */
 export const DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS: readonly string[] =
-  /* @__PURE__ */ Object.freeze(['pfv_01K8Z0CTYEAD0000000000000A'])
+  /* @__PURE__ */ Object.freeze([
+    'pfv_01K8Z0CTYEAD0000000000000A',
+    'pfv_01K8Z0CTYEAD0000000000000B',
+  ])
 
 /**
  * True only for the built-in pin, current or an earlier version of it; never for a prefix, case

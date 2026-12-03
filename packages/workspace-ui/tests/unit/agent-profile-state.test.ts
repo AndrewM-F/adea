@@ -24,7 +24,7 @@ test('the Agents card names a profile instead of printing catalog ids (#249)', (
   expect(
     agentProfileLabel({
       id: 'prf_01K8Z0CTYEAD0000000000000A',
-      version: 'pfv_01K8Z0CTYEAD0000000000000B',
+      version: 'pfv_01K8Z0CTYEAD0000000000000C',
       state: 'available',
     })
   ).toBe('Octy · default')
