@@ -1523,7 +1523,7 @@ test('New conversation talks to the existing lead Agent and the first message cr
       createdChannels.push(request.postDataJSON() as Record<string, unknown>)
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'New conversation' }).click()
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
   const main = page.locator('#workspace-main')
   await expect(main.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
   await expect(main.getByRole('button', { name: 'Talking to: Workspace lead' })).toBeVisible()
@@ -1570,7 +1570,7 @@ test('New conversation can start in a project chosen from the project pill', asy
       createdChannels.push(request.postDataJSON() as Record<string, unknown>)
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'New conversation' }).click()
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
   const main = page.locator('#workspace-main')
   const pill = main.getByRole('button', { name: /^Project: / })
   // No project by default; the workspace's active projects are offered.
@@ -1638,7 +1638,7 @@ test('connects a conversation started from New conversation to its canonical vie
   await captureMessageSubmissions(page)
   await page.goto('/')
 
-  await page.getByRole('button', { name: 'New conversation' }).click()
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
   const main = page.locator('#workspace-main')
   // Without a lead the first active Agent is offered; the person can pick another.
   await main.getByRole('button', { name: /^Talking to: / }).click()
@@ -1694,7 +1694,7 @@ test('Synced opens from the sidebar, says an unapproved browser has nothing to r
 test('a New conversation draft does not carry into another workspace', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/')
-  await page.getByRole('button', { name: 'New conversation' }).click()
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
   const composer = page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
   await composer.fill('Draft for Work')
   await expect(composer).toHaveValue('Draft for Work')
@@ -1706,7 +1706,7 @@ test('a New conversation draft does not carry into another workspace', async ({ 
   ).toHaveCount(0)
   await switchWorkspace(page, 'Work')
   await expect(page).toHaveURL(/scene=work/)
-  await page.getByRole('button', { name: 'New conversation' }).click()
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click()
   await expect(
     page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
   ).toHaveValue('')
