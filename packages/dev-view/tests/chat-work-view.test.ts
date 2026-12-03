@@ -1,6 +1,9 @@
 // What one turn shows at each output detail.
 import { describe, expect, test } from 'bun:test'
 
+import { changeSummaryTotals } from '@adea-ai/ui/components/composites/change-summary'
+import { summarizeWork } from '@adea-ai/ui/components/composites/work-summary'
+
 import type { ChatResult } from '../src/chat/model/results'
 import {
   planTurnWork,
@@ -82,11 +85,13 @@ const shape = (nodes: readonly WorkNode[]): unknown[] =>
       case 'step':
         return `step:${node.key}${node.open ? ':open' : ''}${node.alert ? ':alert' : ''}`
       case 'group':
-        return `group:${node.summary.text}`
+        return `group:${summarizeWork(node.work).phrase}`
       case 'fold':
-        return { fold: node.summary.text, nodes: shape(node.nodes) }
-      case 'changes':
-        return `changes:${node.changes.text}`
+        return { fold: summarizeWork(node.work).phrase, nodes: shape(node.nodes) }
+      case 'changes': {
+        const totals = changeSummaryTotals(node.files)
+        return `changes:${totals.files} +${totals.additions} -${totals.deletions}`
+      }
     }
   })
 
@@ -98,7 +103,7 @@ describe('planTurnWork', () => {
         // What every detail shows stands outside the fold, so the steps around it are one run.
         nodes: ['t1', 'group:Explored 1 file, 1 search, ran 1 command, edited 1 file'],
       },
-      'changes:Changed 1 file +1 -1',
+      'changes:1 +1 -1',
       'step:r1',
       'a1',
       'step:c5:alert',
@@ -114,7 +119,7 @@ describe('planTurnWork', () => {
       'group:Ran 1 command, edited 1 file',
       'a1',
       'step:c5:open',
-      'changes:Changed 1 file +1 -1',
+      'changes:1 +1 -1',
       't2',
     ])
   })

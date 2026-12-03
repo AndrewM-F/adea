@@ -20,16 +20,16 @@
 // the producer already reported the turn's changed files.
 import type { OutputDetail } from '../chat-preferences'
 import type { ChatTurnEntry } from './turns'
+import type { WorkEntry as SummaryEntry } from '@adea-ai/ui/components/composites/work-summary'
 import {
   classifyToolCall,
   summarizeChanges,
-  summarizeWork,
+  summaryEntries,
   workTitle,
-  type ChangeSummary,
+  type ChangedFile,
   type ToolCallFacts,
   type WorkStep,
   type WorkStepStatus,
-  type WorkSummary,
   type WorkTitle,
 } from './work-log'
 
@@ -41,26 +41,31 @@ export type WorkNode<E extends WorkEntry = WorkEntry> =
   | Readonly<{ type: 'entry'; key: string; entry: E }>
   /** A step or a result on its own line. `open`: it opens by itself. `alert`: a failed call as an alert. */
   | Readonly<{ type: 'step'; key: string; entry: E; open: boolean; alert?: boolean }>
-  /** A run of steps as one summary line that opens to them. */
+  /**
+   * A run of steps as one summary line (the shared `WorkSummary`, worded from `work`) that opens
+   * to them. `active`: the run is the turn's live one.
+   */
   | Readonly<{
       type: 'group'
       key: string
       entries: readonly E[]
-      summary: WorkSummary
+      work: readonly SummaryEntry[]
       active: boolean
-      latest?: WorkTitle
     }>
-  /** The turn's work as one "Worked for" line that opens to `nodes`. */
+  /**
+   * The turn's work as one "Worked for" line (the shared `TurnFold`) that opens to `nodes`. `work`
+   * words what it holds; `latest` is the step a live turn is on.
+   */
   | Readonly<{
       type: 'fold'
       key: string
       active: boolean
-      summary: WorkSummary
+      work: readonly SummaryEntry[]
       latest?: WorkTitle
       nodes: readonly WorkNode<E>[]
     }>
-  /** What the turn's edits changed. */
-  | Readonly<{ type: 'changes'; key: string; changes: ChangeSummary }>
+  /** What the turn's edits changed (the shared `ChangeSummary`). */
+  | Readonly<{ type: 'changes'; key: string; files: readonly ChangedFile[] }>
 
 const COLUMN = new Set(['activity', 'call', 'result', 'reasoning', 'method'])
 
@@ -214,14 +219,12 @@ function standardNodes<E extends WorkEntry>(entries: readonly E[], live: boolean
     if (countedSteps(steps) >= 2) {
       const active =
         live && last && steps.some((step) => step.status === 'running' || step.status === 'pending')
-      const latest = active ? latestStep(steps) : undefined
       nodes.push({
         type: 'group',
         key: run[0]!.key,
         entries: run,
-        summary: summarizeWork(steps, { active }),
+        work: summaryEntries(steps),
         active,
-        ...(latest ? { latest } : {}),
       })
     } else for (const entry of run) nodes.push({ type: 'step', key: entry.key, entry, open: false })
     run = []
@@ -291,7 +294,9 @@ export function planTurnWork<E extends WorkEntry>(
   const changes = reported ? undefined : summarizeChanges(stepsOf(entries, live))
   const answerAt = finalTextStart(entries)
   const changeNode = (): WorkNode<E>[] =>
-    changes ? [{ type: 'changes', key: `${entries[0]?.key ?? 'turn'}:changes`, changes }] : []
+    changes
+      ? [{ type: 'changes', key: `${entries[0]?.key ?? 'turn'}:changes`, files: changes }]
+      : []
 
   if (detail === 'standard') {
     const nodes = standardNodes(entries.slice(0, answerAt), live)
@@ -342,7 +347,7 @@ export function planTurnWork<E extends WorkEntry>(
     type: 'fold',
     key: `${folded[0]!.key}:fold`,
     active: live,
-    summary: summarizeWork(steps, { active: live }),
+    work: summaryEntries(steps),
     ...(latest ? { latest } : {}),
     nodes: standardNodes(folded, live),
   }

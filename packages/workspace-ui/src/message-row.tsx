@@ -12,7 +12,6 @@ import {
   MessageContent,
   MessageFooter,
   MessageHeader,
-  MessageText,
 } from '@adea-ai/ui/components/ui/message'
 import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from '@lucide/solid'
 import {
@@ -178,7 +177,10 @@ function PrivateMessageBody(props: {
         </div>
       }
     >
-      <BodyText text={props.message.bodyText ?? resolvedBody() ?? ''} format={props.format} />
+      <SharedMessageBody
+        text={props.message.bodyText ?? resolvedBody() ?? ''}
+        format={props.format}
+      />
     </Show>
   )
 }
@@ -200,15 +202,6 @@ function ArtifactAttachments(props: {
   )
 }
 
-/** Markdown through `MessageText`; plain text through the shared reader, fences as CodeBlocks. */
-function BodyText(props: { text: string; format: 'plain' | 'markdown' }) {
-  return (
-    <Show when={props.format === 'markdown'} fallback={<SharedMessageBody text={props.text} />}>
-      <MessageText text={props.text} />
-    </Show>
-  )
-}
-
 /**
  * The body as written. An agent's reply reads as Markdown, so its
  * tables, alerts, task lists and chart, stats and diff fences draw as such; a person's own message
@@ -216,7 +209,8 @@ function BodyText(props: { text: string; format: 'plain' | 'markdown' }) {
  * other body (a private content reference, a sealed body) is `PrivateMessageBody`'s.
  */
 function RowBody(props: { message: OpenedMessage; privateContent?: PrivateContentResolver }) {
-  const format = () => (props.message.sender.kind === 'user' ? 'plain' : 'markdown')
+  // Read once: who wrote a message does not change, and the shared body picks its renderer once.
+  const format = untrack(() => (props.message.sender.kind === 'user' ? 'plain' : 'markdown'))
   return (
     <Show
       when={props.message.bodyText}
@@ -224,11 +218,11 @@ function RowBody(props: { message: OpenedMessage; privateContent?: PrivateConten
         <PrivateMessageBody
           message={props.message}
           privateContent={props.privateContent}
-          format={format()}
+          format={format}
         />
       }
     >
-      {(text) => <BodyText text={text()} format={format()} />}
+      {(text) => <SharedMessageBody text={text()} format={format} />}
     </Show>
   )
 }

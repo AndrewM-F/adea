@@ -1,3 +1,18 @@
+import {
+  Bot,
+  Brain,
+  CircleHelp,
+  Eye,
+  FolderOpen,
+  Globe,
+  Image,
+  ListTodo,
+  Plug,
+  Search,
+  SquarePen,
+  SquareTerminal,
+  Wrench,
+} from '@lucide/solid'
 import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
@@ -5,6 +20,8 @@ import { CodeBlock, InlineCode } from '@adea-ai/ui/components/ui/code-block'
 import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
+import { SearchResults } from '@adea-ai/ui/components/composites/search-results'
+import { Snippet } from '@adea-ai/ui/components/composites/snippet'
 import { Sources } from '@adea-ai/ui/components/composites/sources'
 import { StackTrace } from '@adea-ai/ui/components/composites/stack-trace'
 import { Subagent } from '@adea-ai/ui/components/composites/subagent'
@@ -18,13 +35,20 @@ import { Tool, type ToolStatus } from '@adea-ai/ui/components/composites/tool'
 
 import {
   callExitCode,
+  callOutputSearchResults,
   callOutputSources,
   callOutputText,
   firstLine,
   looksLikeStack,
 } from './model/call-output'
 import type { ChatTurnCall } from './model/turns'
-import { workTitle, type ToolCallFacts, type WorkStep, type WorkTitle } from './model/work-log'
+import {
+  workTitle,
+  type ToolCallFacts,
+  type ToolKind,
+  type WorkStep,
+  type WorkTitle,
+} from './model/work-log'
 import { workStep } from './model/work-view'
 import type { ChatCall, ChatCallData } from './presentation'
 
@@ -75,6 +99,34 @@ function dataNote(label: string, data: ChatCallData | undefined): string | undef
 
 const inlineText = (data: ChatCallData | undefined): string | undefined =>
   data?.type === 'inline' ? data.text : undefined
+
+const KIND_ICONS: Readonly<Record<ToolKind, () => JSX.Element>> = {
+  command: () => <SquareTerminal />,
+  read: () => <Eye />,
+  search: () => <Search />,
+  list: () => <FolderOpen />,
+  edit: () => <SquarePen />,
+  'web-search': () => <Globe />,
+  'web-fetch': () => <Globe />,
+  plan: () => <ListTodo />,
+  subagent: () => <Bot />,
+  mcp: () => <Plug />,
+  image: () => <Image />,
+  question: () => <CircleHelp />,
+  think: () => <Brain />,
+  tool: () => <Wrench />,
+}
+
+/**
+ * The glyph a call's line starts with, by what it did; a command that only reads, searches or
+ * lists is drawn as that. A running, failed, waiting or cancelled line shows its status instead.
+ */
+export function kindIcon(facts: ToolCallFacts): JSX.Element {
+  return KIND_ICONS[facts.kind === 'command' ? (facts.intent ?? 'command') : facts.kind]()
+}
+
+/** A search call, by kind or by a command that only searches. */
+const isSearch = (facts: ToolCallFacts) => facts.kind === 'search' || facts.intent === 'search'
 
 function CallNotes(props: { call: ChatCall }): JSX.Element {
   const notes = () =>
@@ -140,7 +192,7 @@ function CallLines(props: {
 }
 
 /** A call's title: the verb, its subject (in code when it is a command, a pattern or a path) and what follows. */
-export function WorkTitleText(props: { title: WorkTitle }): JSX.Element {
+function WorkTitleText(props: { title: WorkTitle }): JSX.Element {
   return (
     <>
       {props.title.verb}
@@ -245,10 +297,33 @@ function CallBody(props: { call: ChatCall; step: WorkStep; live: boolean }): JSX
   const sources = createMemo(() =>
     facts().kind === 'web-search' ? callOutputSources(output()) : []
   )
+  const matches = createMemo(() =>
+    isSearch(facts()) && props.step.status === 'completed'
+      ? callOutputSearchResults(output())
+      : undefined
+  )
+  // A command still waiting to run, or left unfinished, with nothing printed: the command line to
+  // copy, not an empty terminal.
+  const quietCommand = () =>
+    facts().kind === 'command' &&
+    (props.step.status === 'pending' || props.step.status === 'stopped') &&
+    !callOutputText(output())?.trim() &&
+    facts().command !== undefined &&
+    !facts().command!.includes('\n')
+      ? facts().command
+      : undefined
   return (
     <Switch fallback={<CallData call={props.call} />}>
       <Match when={props.step.status === 'failed' && facts().kind !== 'command'}>
         <CallFailure call={props.call} title={workTitle(facts(), 'failed').text} />
+      </Match>
+      <Match when={matches()}>
+        {(results) => (
+          <SearchResults results={results()} pattern={facts().query} maxHeight="16rem" />
+        )}
+      </Match>
+      <Match when={quietCommand()}>
+        {(command) => <Snippet code={command()} prefix="$" label="Command" />}
       </Match>
       <Match when={facts().kind === 'command' && facts().command}>
         {(command) => (
@@ -344,6 +419,7 @@ export function CallLine(props: {
       <Match when={generic()}>
         <Tool
           {...common()}
+          icon={kindIcon(step().facts)}
           name={title().text}
           status={status()}
           defaultOpen={openForApproval() || props.open === true}
@@ -359,6 +435,7 @@ export function CallLine(props: {
         <TraceLine
           {...common()}
           title={<WorkTitleText title={title()} />}
+          icon={kindIcon(step().facts)}
           status={status() as TraceStatus | undefined}
           meta={callMeta(call(), props.live())}
           defaultOpen={props.open === true}

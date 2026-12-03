@@ -1,15 +1,16 @@
-// The words a conversation gives an agent's calls: their kinds, titles, group sentences and folds.
+// The words a conversation gives an agent's calls: their kinds, titles, and what a group's summary
+// and a turn's change summary are drawn from.
 import { describe, expect, test } from 'bun:test'
+import { summarizeWork } from '@adea-ai/ui/components/composites/work-summary'
 
 import {
   classifyToolCall,
   commandIntent,
-  formatWorkDuration,
   parseCallInput,
   patchStats,
   summarizeChanges,
-  summarizeWork,
-  turnFoldTitle,
+  summaryEntries,
+  titleWords,
   workTitle,
   type WorkStep,
 } from '../src/chat/model/work-log'
@@ -180,8 +181,8 @@ describe('workTitle', () => {
   })
 })
 
-describe('summarizeWork', () => {
-  test('one sentence in the order the kinds first appear, with exploration counted by file', () => {
+describe('summaryEntries', () => {
+  test('the shared summary words a run the way the model classified it', () => {
     const steps = [
       done('Read', { file_path: 'a.ts' }),
       done('Read', { file_path: 'b.ts' }),
@@ -191,20 +192,39 @@ describe('summarizeWork', () => {
       done('Bash', { command: 'cat c.ts' }),
       done('Bash', { command: 'bun run lint' }),
       done('Edit', { file_path: 'a.ts', old_string: 'a', new_string: 'b' }),
+      { facts: classify('think'), status: 'completed' } satisfies WorkStep,
     ]
-    expect(summarizeWork(steps).text).toBe(
+    const entries = summaryEntries(steps)
+    // A thought is not a call; a command that only reads is a read of its file.
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      'read',
+      'read',
+      'read',
+      'search',
+      'command',
+      'read',
+      'command',
+      'edit',
+    ])
+    expect(entries[5]).toMatchObject({ kind: 'read', path: 'c.ts', status: 'success' })
+    expect(entries[7]).toMatchObject({ path: 'a.ts', additions: 1, deletions: 1 })
+    expect(summarizeWork(entries).phrase).toBe(
       'Explored 3 files, 1 search, ran 2 commands, edited 1 file'
-    )
-    expect(summarizeWork(steps, { active: true }).text).toBe(
-      'Exploring 3 files, 1 search, running 2 commands, editing 1 file'
     )
   })
 
-  test('counts failures, and has words for a run of thoughts or nothing at all', () => {
-    const failed: WorkStep = { facts: classify('Bash', { command: 'x' }), status: 'failed' }
-    expect(summarizeWork([failed]).failed).toBe(1)
-    expect(summarizeWork([{ facts: classify('think'), status: 'completed' }]).text).toBe('Thought')
-    expect(summarizeWork([]).text).toBe('Worked')
+  test('statuses map to the trace, a live step carries its own title, a stopped one claims none', () => {
+    const [running, failed, stopped] = summaryEntries([
+      { facts: classify('Bash', { command: 'bun test' }), status: 'running' },
+      { facts: classify('Bash', { command: 'x' }), status: 'failed' },
+      { facts: classify('Bash', { command: 'y' }), status: 'stopped' },
+    ])
+    expect(running).toMatchObject({ status: 'running', title: 'Running bun test' })
+    expect(failed?.status).toBe('error')
+    expect(stopped?.status).toBeUndefined()
+    expect(titleWords(workTitle(classify('Bash', { command: 'ls' }), 'completed'))).toBe(
+      'Listed files'
+    )
   })
 })
 
@@ -216,8 +236,10 @@ describe('summarizeChanges', () => {
       done('Write', { file_path: 'b.ts', content: 'x\ny\n' }),
       done('Bash', { command: 'bun test' }),
     ])
-    expect(summary?.text).toBe('Changed 2 files +5 -2')
-    expect(summary?.files.map((file) => file.path)).toEqual(['a.ts', 'b.ts'])
+    expect(summary?.map((file) => [file.path, file.additions, file.deletions])).toEqual([
+      ['a.ts', 3, 2],
+      ['b.ts', 2, 0],
+    ])
     expect(summarizeChanges([done('Bash', { command: 'ls' })])).toBeUndefined()
   })
 
@@ -226,15 +248,5 @@ describe('summarizeChanges', () => {
       additions: 2,
       deletions: 1,
     })
-  })
-})
-
-describe('turn folds', () => {
-  test('say how long the turn worked', () => {
-    expect(turnFoldTitle({ active: false, durationMs: 134_000 })).toBe('Worked for 2m 14s')
-    expect(turnFoldTitle({ active: true, durationMs: 12_400 })).toBe('Working for 12s')
-    expect(turnFoldTitle({ active: false })).toBe('Worked')
-    expect(formatWorkDuration(300)).toBe('<1s')
-    expect(formatWorkDuration(3_723_000)).toBe('1h 2m 3s')
   })
 })

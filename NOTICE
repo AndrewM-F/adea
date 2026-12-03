@@ -369,8 +369,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The conversation transcript model in `packages/dev-view/src/chat/model/work-log.ts`
-and `work-view.ts` (tool-call kinds, titles, group summaries, turn folds and output
-detail) contains portions substantially translated and modified from bb
+and `work-view.ts` (tool-call kinds, titles, the grouping and folding of a turn's
+work and output detail; the summary sentences and fold labels themselves are
+drawn by @adea-ai/ui's WorkSummary and TurnFold) contains portions substantially translated and modified from bb
 (https://github.com/get-bb/bb), `packages/thread-view`, at revision `f5af70c`:
 Copyright (c) 2026 Michael Yong
 Licensed under the MIT License.

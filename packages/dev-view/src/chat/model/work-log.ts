@@ -1,8 +1,9 @@
 // What an agent's tool calls were, in words: the kind of each call (a command, a read, an edit, a
 // web search, ...), the title its line carries ("Ran `bun test`", "Read src/a.ts +2 more", "Edited
-// a.ts +12 -3"), the one sentence a run of calls folds into ("Explored 4 files, ran 2 commands")
-// and the line a whole turn folds into ("Worked for 2m 14s"). Framework-free, so the Agent view
-// and the Dev chat draw the same words from the same calls.
+// a.ts +12 -3"), the entries a run of calls is summed up from (the shared `WorkSummary` words
+// them: "Explored 4 files, ran 2 commands") and the files a turn changed (the shared
+// `ChangeSummary`). Framework-free, so the Agent view and the Dev chat draw the same words from
+// the same calls.
 //
 // The kind is read from the call's name and the shape of its input, never from its output: a
 // harness names its tools in its own way (`Bash`, `shell`, `exec_command`, an ACP title such as
@@ -10,12 +11,17 @@
 // A call this module cannot place is a plain `tool`, titled with its own name.
 //
 // Ported from bb (https://github.com/get-bb/bb) `packages/thread-view`: `timeline-row-title.ts`
-// (per-kind titles), `timeline-view.ts` (summary counts and phrases), `format-helpers.ts`
-// (plural, durations) and `file-change-summary.ts` (diff stats); Copyright (c) 2026 Michael Yong,
+// (per-kind titles) and `file-change-summary.ts` (diff stats); Copyright (c) 2026 Michael Yong,
 // MIT License. And from T3 Code (https://github.com/pingdotgg/t3code)
-// `packages/client-runtime/src/work-log/presentation.ts` (group actions, failure-aware summaries)
-// and `packages/shared/src/toolActivity.ts` (the classifier and its input keys); Copyright (c) 2026
+// `packages/client-runtime/src/work-log/presentation.ts` (group actions) and
+// `packages/shared/src/toolActivity.ts` (the classifier and its input keys); Copyright (c) 2026
 // T3 Tools Inc., MIT License. Their types are replaced with Adea's call shape; see NOTICE.
+
+import type { TraceStatus } from '@adea-ai/ui/components/ui/trace'
+import type {
+  WorkEntry as SummaryEntry,
+  WorkKind,
+} from '@adea-ai/ui/components/composites/work-summary'
 
 /** What a call did, as far as its name and input say. */
 export type ToolKind =
@@ -919,225 +925,105 @@ export function workTitle(facts: ToolCallFacts, status: WorkStepStatus): WorkTit
   }
 }
 
-// ---- Group summaries (bb `timeline-view.ts`) ----
+// ---- Group summaries ----
 
 export type WorkStep = Readonly<{
   facts: ToolCallFacts
   status: WorkStepStatus
 }>
 
-export function plural(count: number, singular: string, pluralName?: string): string {
-  return `${count.toLocaleString('en-US')} ${count === 1 ? singular : (pluralName ?? `${singular}s`)}`
+/** A title as plain words, without the code marks around its subject: for a line that is text only. */
+export function titleWords(words: WorkTitle): string {
+  return [words.verb, words.subject, words.suffix]
+    .filter((part) => part !== undefined && part.length > 0)
+    .join(' ')
 }
 
-const lowerFirst = (value: string) =>
-  value.length === 0 ? value : value.charAt(0).toLowerCase() + value.slice(1)
+const SUMMARY_STATUS: Readonly<Record<WorkStepStatus, TraceStatus | undefined>> = {
+  pending: 'pending',
+  running: 'running',
+  completed: 'success',
+  failed: 'error',
+  cancelled: 'cancelled',
+  // Started and never finished: no status is claimed.
+  stopped: undefined,
+}
 
-type Category =
-  | 'exploration'
-  | 'commands'
-  | 'edits'
-  | 'web'
-  | 'subagents'
-  | 'tools'
-  | 'plan'
-  | 'images'
+const EDIT_KIND: Readonly<Record<FileChangeAction, WorkKind>> = {
+  created: 'create',
+  wrote: 'edit',
+  edited: 'edit',
+  deleted: 'delete',
+  renamed: 'rename',
+}
 
-function category(facts: ToolCallFacts): Category | undefined {
+function summaryKind(facts: ToolCallFacts): WorkKind | undefined {
   switch (facts.kind) {
     case 'command':
-      return facts.intent !== undefined ? 'exploration' : 'commands'
+      return facts.intent ?? 'command'
     case 'read':
     case 'search':
     case 'list':
-      return 'exploration'
-    case 'edit':
-      return 'edits'
     case 'web-search':
     case 'web-fetch':
-      return 'web'
-    case 'subagent':
-      return 'subagents'
     case 'plan':
-      return 'plan'
+    case 'subagent':
+      return facts.kind
+    case 'edit':
+      return EDIT_KIND[facts.change?.action ?? 'edited']
     case 'image':
-      return 'images'
+      return 'image-view'
     case 'mcp':
     case 'tool':
     case 'question':
-      return 'tools'
+      return 'tool'
     case 'think':
       return undefined
   }
 }
 
-export type WorkSummary = Readonly<{
-  /** The sentence: "Explored 4 files, ran 2 commands". */
-  text: string
-  /** Steps that failed. */
-  failed: number
-  /** Steps counted. */
-  steps: number
-}>
-
 /**
- * One sentence for a run of calls, in the order their kinds first appear: "Explored 4 files, 2
- * searches, ran 2 commands, edited 3 files" (bb `buildTimelineWorkSummaryLabel`). `active` gives
- * the present tense for a run still going. Reads, searches and listings are one "explored" phrase;
- * a file read twice is one file.
+ * A run of steps as the entries the shared `WorkSummary` words ("Explored 4 files, ran 2
+ * commands"): each step's kind, status, file and line counts, and, while it runs, its own title.
+ * A read of several files is one entry per file, so they are counted as files; a thought is not a
+ * call and is left out.
  */
-export function summarizeWork(
-  steps: readonly WorkStep[],
-  options: { active?: boolean } = {}
-): WorkSummary {
-  const live = options.active === true
-  const order: Category[] = []
-  const files = new Set<string>()
-  let reads = 0
-  let searches = 0
-  let lists = 0
-  let commands = 0
-  const edited = new Map<FileChangeAction, Set<string>>()
-  let webSearches = 0
-  let webFetches = 0
-  let subagents = 0
-  let tools = 0
-  let plans = 0
-  let images = 0
-  const exploration: ('files' | 'searches' | 'lists')[] = []
-  const note = (kind: 'files' | 'searches' | 'lists') => {
-    if (!exploration.includes(kind)) exploration.push(kind)
-  }
-  let counted = 0
-  for (const { facts } of steps) {
-    const kind = category(facts)
-    if (kind === undefined) continue
-    counted += 1
-    if (!order.includes(kind)) order.push(kind)
-    switch (kind) {
-      case 'exploration': {
-        const intent = facts.kind === 'command' ? facts.intent : facts.kind
-        if (intent === 'read') {
-          note('files')
-          if (facts.paths.length === 0) reads += 1
-          for (const path of facts.paths) files.add(path)
-        } else if (intent === 'search') {
-          note('searches')
-          searches += 1
-        } else {
-          note('lists')
-          lists += 1
-        }
-        break
-      }
-      case 'commands':
-        commands += 1
-        break
-      case 'edits': {
-        const action = facts.change?.action ?? 'edited'
-        const set = edited.get(action) ?? new Set<string>()
-        set.add(facts.paths[0] ?? `#${set.size}`)
-        edited.set(action, set)
-        break
-      }
-      case 'web':
-        if (facts.kind === 'web-search') webSearches += 1
-        else webFetches += 1
-        break
-      case 'subagents':
-        subagents += 1
-        break
-      case 'tools':
-        tools += 1
-        break
-      case 'plan':
-        plans += 1
-        break
-      case 'images':
-        images += 1
-        break
+export function summaryEntries(steps: readonly WorkStep[]): readonly SummaryEntry[] {
+  return steps.flatMap(({ facts, status }): SummaryEntry[] => {
+    const kind = summaryKind(facts)
+    if (kind === undefined) return []
+    const live = status === 'running' || status === 'pending'
+    const base: SummaryEntry = {
+      kind,
+      ...(SUMMARY_STATUS[status] !== undefined ? { status: SUMMARY_STATUS[status] } : {}),
+      ...(facts.change?.additions !== undefined ? { additions: facts.change.additions } : {}),
+      ...(facts.change?.deletions !== undefined ? { deletions: facts.change.deletions } : {}),
+      ...(live ? { title: titleWords(workTitle(facts, status)) } : {}),
     }
-  }
-  const verb = (past: string, present: string) => (live ? present : past)
-  const phrase = (kind: Category): string | undefined => {
-    switch (kind) {
-      case 'exploration': {
-        const parts = exploration.map((part) =>
-          part === 'files'
-            ? plural(files.size + reads, 'file')
-            : part === 'searches'
-              ? plural(searches, 'search', 'searches')
-              : plural(lists, 'listing')
-        )
-        return `${verb('Explored', 'Exploring')} ${parts.join(', ')}`
-      }
-      case 'commands':
-        return `${verb('Ran', 'Running')} ${plural(commands, 'command')}`
-      case 'edits': {
-        const actions = [...edited.entries()]
-        const total = actions.reduce((sum, [, set]) => sum + set.size, 0)
-        if (actions.length === 1) {
-          const [past, present] = VERBS[actions[0]![0]]
-          return `${verb(past, present)} ${plural(total, 'file')}`
-        }
-        return `${verb('Changed', 'Changing')} ${plural(total, 'file')}`
-      }
-      case 'web': {
-        const parts = [
-          webSearches > 0 ? plural(webSearches, 'search query', 'search queries') : undefined,
-          webFetches > 0 ? plural(webFetches, 'web page') : undefined,
-        ].filter(Boolean)
-        return `${verb('Researched', 'Researching')} ${parts.join(', ')}`
-      }
-      case 'subagents':
-        return `${verb('Ran', 'Running')} ${plural(subagents, 'subagent')}`
-      case 'tools':
-        return `${verb('Used', 'Using')} ${plural(tools, 'tool')}`
-      case 'plan':
-        return plans === 1
-          ? verb('Updated the plan', 'Updating the plan')
-          : `${verb('Updated', 'Updating')} the plan ${plans} times`
-      case 'images':
-        return `${verb('Viewed', 'Viewing')} ${plural(images, 'image')}`
-    }
-  }
-  const phrases = order.map(phrase).filter((value): value is string => value !== undefined)
-  const failed = steps.filter((step) => step.status === 'failed').length
-  if (phrases.length === 0) {
-    const thoughts = steps.filter((step) => step.facts.kind === 'think').length
-    return {
-      text: thoughts > 0 ? verb('Thought', 'Thinking') : verb('Worked', 'Working'),
-      failed,
-      steps: counted,
-    }
-  }
-  return {
-    text: phrases.map((value, index) => (index === 0 ? value : lowerFirst(value))).join(', '),
-    failed,
-    steps: counted,
-  }
+    if (kind === 'read' && facts.paths.length > 1)
+      return facts.paths.map((path, index) => ({
+        ...(index === 0 ? base : { kind, ...(base.status ? { status: base.status } : {}) }),
+        path,
+      }))
+    return [facts.paths[0] !== undefined ? { ...base, path: facts.paths[0] } : base]
+  })
 }
 
 // ---- Change summary ----
 
-export type ChangeSummary = Readonly<{
-  files: readonly Readonly<{
-    path: string
-    action: FileChangeAction
-    additions?: number
-    deletions?: number
-    patch?: string
-  }>[]
-  additions: number
-  deletions: number
-  text: string
+export type ChangedFile = Readonly<{
+  path: string
+  action: FileChangeAction
+  additions?: number
+  deletions?: number
+  patch?: string
 }>
 
 /**
- * What the edits of a turn changed, one row per file with its line counts summed: "Changed 3
- * files +40 -12". Nothing when no step edited a file.
+ * What the edits of a turn changed, one row per file with its line counts summed, for the shared
+ * `ChangeSummary` ("Changed 3 files +40 -12"). Nothing when no step edited a file.
  */
-export function summarizeChanges(steps: readonly WorkStep[]): ChangeSummary | undefined {
+export function summarizeChanges(steps: readonly WorkStep[]): readonly ChangedFile[] | undefined {
   const byPath = new Map<
     string,
     {
@@ -1170,46 +1056,8 @@ export function summarizeChanges(steps: readonly WorkStep[]): ChangeSummary | un
     }
   }
   if (byPath.size === 0) return undefined
-  const files = [...byPath.values()].map(({ patches, ...file }) => ({
+  return [...byPath.values()].map(({ patches, ...file }) => ({
     ...file,
     ...(patches.length > 0 ? { patch: patches.join('\n') } : {}),
   }))
-  const additions = files.reduce((sum, file) => sum + (file.additions ?? 0), 0)
-  const deletions = files.reduce((sum, file) => sum + (file.deletions ?? 0), 0)
-  const stats = statPart(additions, deletions)
-  return {
-    files,
-    additions,
-    deletions,
-    text: `Changed ${plural(files.length, 'file')}${stats ? ` ${stats}` : ''}`,
-  }
-}
-
-// ---- Durations and turn folds (bb `format-helpers.ts`, `mapTurnTitle`) ----
-
-/** `450` → `<1s`, `14_000` → `14s`, `134_000` → `2m 14s`, `3_723_000` → `1h 2m 3s`. */
-export function formatWorkDuration(durationMs: number): string {
-  if (!Number.isFinite(durationMs) || durationMs < 1_000) return '<1s'
-  const total = Math.round(durationMs / 1_000)
-  const hours = Math.floor(total / 3_600)
-  const minutes = Math.floor((total % 3_600) / 60)
-  const seconds = total % 60
-  return [
-    hours > 0 ? `${hours}h` : '',
-    minutes > 0 ? `${minutes}m` : '',
-    seconds > 0 ? `${seconds}s` : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
-
-/**
- * The line a turn's work folds into: "Working for 12s" while it runs, "Worked for 2m 14s" once it
- * ended, and just "Working" / "Worked" when no time was observed.
- */
-export function turnFoldTitle(input: { active: boolean; durationMs?: number }): string {
-  const verb = input.active ? 'Working' : 'Worked'
-  return input.durationMs === undefined || input.durationMs < 0
-    ? verb
-    : `${verb} for ${formatWorkDuration(input.durationMs)}`
 }
