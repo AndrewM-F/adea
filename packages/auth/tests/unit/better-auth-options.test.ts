@@ -45,10 +45,13 @@ describe('shared Better Auth options', () => {
     })
   })
 
-  test('serve session reads from a five-minute signed cookie cache', () => {
+  test('never serve a session read from a signed cookie cache', () => {
     const { options } = optionsFor()
 
-    expect(options.session?.cookieCache).toEqual({ enabled: true, maxAge: 300 })
+    // A cached session outlives the durable row that sign-out and revocation delete, and Better
+    // Auth re-issues the session-data cookie on every read, so a workspace response would carry the
+    // session token (adea#321). Every session read is durable.
+    expect(options.session?.cookieCache).toBeUndefined()
   })
 
   test('keep email/password on with the fixed password policy and revoke sessions on reset', () => {

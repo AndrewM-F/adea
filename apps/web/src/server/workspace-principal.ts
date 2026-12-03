@@ -196,7 +196,11 @@ async function resolvePrincipal(
         databaseConnectionString: dependencies.authConnectionString(),
       })
       confirmFresh = () => account.refreshSession()
-      authentication = await account.getSession()
+      // Every branch below authorizes workspace access, so the session comes from the durable row,
+      // never from the session-data cookie cache: signing out ends the session's authority at once,
+      // and a replayed cookie is refused (adea#321). The desktop-authorize route reads it the same
+      // way before it issues a desktop session.
+      authentication = await account.refreshSession()
     } catch {
       // Account persistence is optional. A missing provider configuration must not block guests.
     }
