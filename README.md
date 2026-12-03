@@ -158,10 +158,8 @@ PLAYWRIGHT_HEADLESS=1 bun run test:e2e
 ```
 
 CI runs on GitLab (`.gitlab-ci.yml`, built on the shared `adea-ai/misc/ci-templates`).
-Merge request pipelines run the static, build and security checks. The tests (unit,
-integration, E2E, the three database proofs on a disposable PostgreSQL 18 service, Sim and
-the Cloudflare preview guard) run on the merge train against the merged result. Drafts run
-nothing. Package unit tests fan out through Vite+ (`vp run`). CircleCI runs release-please and
+Merge request pipelines run static, build and security checks. Full test suites run in nightly
+qualification. Draft merge requests run only a manual guard. Package unit tests fan out through Vite+ (`vp run`). CircleCI runs release-please and
 publishes packages from `main`.
 
 `bun run test:unit` includes an 80% line-and-function coverage gate for the
