@@ -78,6 +78,7 @@ import {
   cliDeviceSync,
   createOperatorApproval,
   keepRelaySessions,
+  revokedServeLine,
   serveStatusLine,
   startServe,
 } from '../shell/src/cli/serve'
@@ -1097,6 +1098,15 @@ describe('adea serve', () => {
 
   test('says what the operator can do for each status', () => {
     expect(serveStatusLine('pairing_revoked')).toContain('revoked')
+    // Once revoked, a restart of the local Pi agent is said as that, never as a damaged store.
+    for (const status of ['starting', 'host_starting', 'host_not_ready'])
+      expect(revokedServeLine(status, serveStatusLine(status, 'workspace_unavailable'))).toBe(
+        `${serveStatusLine('pairing_revoked')} Its Pi agent is restarting for this machine only, and its data is kept.`
+      )
+    expect(revokedServeLine('running', '')).toContain('still runs for this machine only')
+    expect(revokedServeLine('host_not_ready', 'held', 'PI_HOST_PORT_IN_USE')).toBe(
+      `${serveStatusLine('pairing_revoked')} held`
+    )
     expect(serveStatusLine('pairing_update_required')).toContain('update')
     expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
     expect(serveStatusLine('idle')).toContain('adea login')

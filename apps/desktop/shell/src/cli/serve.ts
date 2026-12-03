@@ -310,7 +310,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       relayAdmission === 'update_required'
         ? `${serveStatusLine('pairing_update_required')} ${status === 'running' ? 'The Pi agent is still running locally.' : hostLine}`
         : relayAdmission === 'revoked'
-          ? `${serveStatusLine('pairing_revoked')} ${status === 'running' ? 'Its Pi agent still runs for this machine only, and its data is kept.' : hostLine}`
+          ? revokedServeLine(status, hostLine, reason)
           : hostLine
     const changed = line !== lastLine
     lastLine = line
@@ -483,6 +483,23 @@ const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  * serves only this machine, with or without a selected hosted workspace.
  */
 export type ServeReach = 'relay' | 'this_machine' | 'workspace_unavailable'
+
+/**
+ * What serve says once Adea revoked this machine. The Pi agent goes on for this machine only, so
+ * the moment it restarts as a local host is said as that, not as a slow first start or a damaged
+ * store; a host that names why it cannot start still says so.
+ */
+export function revokedServeLine(status: string, hostLine: string, reason?: string): string {
+  const detail =
+    status === 'running'
+      ? 'Its Pi agent still runs for this machine only, and its data is kept.'
+      : status === 'starting' ||
+          status === 'host_starting' ||
+          (status === 'host_not_ready' && !reason)
+        ? 'Its Pi agent is restarting for this machine only, and its data is kept.'
+        : hostLine
+  return `${serveStatusLine('pairing_revoked')} ${detail}`
+}
 
 /** One line per status change, saying what the operator can do about it. */
 export function serveStatusLine(
