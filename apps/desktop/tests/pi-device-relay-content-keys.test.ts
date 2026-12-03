@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  importContentKey,
   openContent,
   sealContent,
   unwrapContentKey,
@@ -20,6 +21,7 @@ import {
   signAuthorizedSenderKeyring,
   type AuthorizedSenderKey,
   type AuthorizedSenderKeyring,
+  type KeyringManagerCertificate,
   type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
@@ -605,6 +607,113 @@ describe('content keys with more than one manager', () => {
       expect(
         target.published.flatMap((entry) => entry.wraps).map((wrap) => wrap.ckv)
       ).not.toContain(9)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('content keys from a demoted, unrevoked former manager', () => {
+  test("its wrap from after it stopped is never wrapped on, and a current manager's is preferred", async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'content-keys-former-'))
+    try {
+      const parts = await world()
+      const { primary, laptop, browser, browserKey, session, pinned } = parts
+      const v1 = await parts.keyring(3, [parts.laptopEntry])
+      const manager = (key: RelaySigningKeyPair, deviceId: string) => ({
+        deviceId,
+        signingKeyId: key.keyId,
+        signingPublicKey: key.publicKey,
+      })
+      const c0 = await certifyKeyringManagers({
+        keyring: v1,
+        revision: 4,
+        managers: [manager(primary, NODE_REF), manager(laptop, LAPTOP_REF)],
+        signer: primary,
+      })
+      const entries = [parts.primaryEntry, parts.laptopEntry, session(browser, browserKey)]
+      const managedKeyring = async (
+        revision: number,
+        signer: RelaySigningKeyPair,
+        chain: KeyringManagerCertificate[]
+      ) =>
+        signAuthorizedSenderKeyring(
+          {
+            keyringVersion: 2,
+            workspaceId: CP_WORKSPACE,
+            revision,
+            issuedAt: '2026-10-31T00:00:00.000Z',
+            genesisDeviceId: NODE_REF,
+            genesisSigningKeyId: primary.keyId,
+            signerKeyId: signer.keyId,
+            previousKeyringDigest: await keyringDigest(v1),
+            managerChain: chain,
+            entries,
+          },
+          signer
+        )
+      const r5 = await managedKeyring(5, primary, [c0])
+      // Revision 6: the laptop takes the genesis device off the managers, without revoking it.
+      const c1 = await certifyKeyringManagers({
+        keyring: r5,
+        revision: 6,
+        managers: [manager(laptop, LAPTOP_REF)],
+        signer: laptop,
+      })
+      const r7 = await managedKeyring(7, laptop, [c0, c1])
+      const target = cloud()
+      const wrapTo = (
+        signer: RelaySigningKeyPair,
+        ckv: number,
+        fill: number,
+        revision: number,
+        at: number
+      ) =>
+        wrapContentKey({
+          contentKey: { ckv, raw: new Uint8Array(32).fill(fill) },
+          // What the signer can sign at that revision: its own wraps claim any revision it likes.
+          keyring: { ...(signer === primary ? r5 : r7), revision } as AuthorizedSenderKeyring,
+          recipientKeyId: laptop.keyId,
+          signer,
+          now: new Date(at),
+        })
+      target.kept.push(
+        // Version 1 from while the genesis device managed, and the laptop's own wrap of it.
+        await wrapTo(primary, 1, 1, 5, start),
+        await wrapTo(laptop, 1, 2, 7, minutes(1)),
+        // Version 9 the genesis device made after it stopped managing.
+        await wrapTo(primary, 9, 9, 7, start)
+      )
+      const result = await publishContentKeyWraps({
+        cloudOrigin: 'https://octy.ink',
+        workspaceId: 'workspace',
+        headers: {},
+        identity: laptopIdentity,
+        keyring: r7,
+        signer: laptop,
+        pinned,
+        statePath: join(directory, 'laptop.json'),
+        now: () => new Date(minutes(2)),
+        fetchImpl: target.fetchImpl,
+      })
+      expect(result).toBe('published')
+      const published = target.published.flatMap((entry) => entry.wraps)
+      expect(published.map((wrap) => wrap.ckv)).not.toContain(9)
+      const toBrowser = published.find(
+        (wrap) => wrap.ckv === 1 && wrap.recipientKeyId === browser.keyId
+      )!
+      const opened = await unwrapContentKey({
+        wrap: toBrowser,
+        signers: [{ keyId: laptop.keyId, publicKey: laptop.publicKey }],
+        workspaceId: CP_WORKSPACE,
+        recipientKeyId: browser.keyId,
+        encryptionPrivateKey: browserKey.privateKey,
+      })
+      // The version handed on is the current manager's, though the former one's wrap is older.
+      const binding = { workspaceId: CP_WORKSPACE, messageId: 'message-1', field: 'answer' }
+      const sealed = await sealContent(opened, binding, 'x')
+      const laptopOwn = await importContentKey(1, new Uint8Array(32).fill(2))
+      expect(await openContent(laptopOwn, binding, sealed)).toBe('x')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

@@ -37,7 +37,7 @@
         "@adea-ai/app-framework": "0.68.1",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.19.0",
+        "@adea-ai/runtime-gateway-protocol": "1.19.2",
         "@adea-ai/types": "workspace:*",
         "@adea-ai/voice": "0.7.16",
         "skills": "1.9.0",
@@ -73,7 +73,7 @@
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.19.0",
+        "@adea-ai/runtime-gateway-protocol": "1.19.2",
         "@adea-ai/sdk": "4.3.3",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -111,7 +111,7 @@
       "name": "@adea-ai/api-client",
       "version": "0.145.1",
       "dependencies": {
-        "@adea-ai/runtime-gateway-protocol": "1.19.0",
+        "@adea-ai/runtime-gateway-protocol": "1.19.2",
         "@adea-ai/types": "workspace:*",
       },
       "devDependencies": {
@@ -360,7 +360,7 @@
 
     "@adea-ai/mobile": ["@adea-ai/mobile@workspace:apps/mobile"],
 
-    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.19.0", "", { "dependencies": { "@adea-ai/contracts": "^5.2.2", "@hpke/core": "1.10.1", "zod": "4.6.7" } }, "sha512-yY74DctmSZg9WnFgsf8LnG64VtDvCpbH3L5fh4/Loru+q45hl01/RREis1V42yGbH1mQAU/t8A8nyjge1g4xZw=="],
+    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.19.2", "", { "dependencies": { "@adea-ai/contracts": "^5.2.2", "@hpke/core": "1.10.1", "zod": "4.6.7" } }, "sha512-uAKuGrvS1Ud3PUm9dO7v5TzsugicDQz473z+YMB4NB+xGEHl5zhbn+GKPXfESW80xfDdgFmaiFxwcYygTmccPA=="],
 
     "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@3.2.2", "", { "dependencies": { "@adea-ai/contracts": "^5.2.1", "zod": "4.6.7" } }, "sha512-1ppXgOP+7SkEBDnayG/uqfg1AA2YNJx1Jph1ilfneSbmbavzmtnn+T/P5JrfRV8Xk9WhoeJOzJPnblot6l0vZw=="],
 

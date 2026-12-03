@@ -1,8 +1,13 @@
-import type { ContentKey, ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
-  isKeyringAuthority,
+  importContentKey,
+  unwrapContentKeyBytes,
+  type ContentKey,
+  type ContentSeal,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+import {
   isKeyringManager,
   keyringAuthorities,
+  keyringAuthorityUntil,
   sha256,
   type AuthorizedSenderKeyring,
   type RelaySigningKeyPair,
@@ -47,6 +52,7 @@ import {
   type SignedSyncEntry,
   type StoredSyncEntry,
   type SyncCheckpointEntry,
+  type SyncContentKeyRevision,
   type SyncEntry,
   type SyncHlc,
   type SyncItemState,
@@ -255,13 +261,17 @@ export type DeviceSyncOptions = Readonly<{
   signingKey: () => RelaySigningKeyPair | Promise<RelaySigningKeyPair>
   /** The workspace keyring, already verified against the pinned primary device. */
   keyring: () => AuthorizedSenderKeyring | Promise<AuthorizedSenderKeyring>
-  /** The content key versions wrapped to this device or session, newest first. */
-  contentKeys: () => Promise<readonly ContentKey[]>
+  /**
+   * The content key versions wrapped to this device or session, newest first, each with the
+   * revision by which it existed where its wrap tells (`unwrapSyncContentKeys`): a former
+   * manager's rewrap or checkpoint counts only under versions placed before it stopped managing.
+   */
+  contentKeys: () => Promise<readonly SyncContentKey[]>
   /**
    * Versions this device kept locally from earlier reads of its wraps. Used only to open (its own
    * queue, its index, the log) when `contentKeys` cannot be read; never to seal a write.
    */
-  keptContentKeys?: () => Promise<readonly ContentKey[]>
+  keptContentKeys?: () => Promise<readonly SyncContentKey[]>
   now?: () => Date
   /** The last clock reading this device persisted, so writes order after everything it saw. */
   hlc?: SyncHlc
@@ -273,21 +283,122 @@ export type DeviceSyncOptions = Readonly<{
 }>
 
 /**
- * Only a manager device of the keyring rewraps (recovery design G4): another key's rewrap could
- * seal a different data key for someone else's object and make it unreadable. The protocol's fold
- * drops such a rewrap (`foldSyncItems(entries, { managerKeyIds })`); this client refuses it one
- * step earlier, when it is opened, so the views that keep opened entries without folding them
- * (an index's compaction, the coordinator's rewrap view, the desktop library's kept state) never
- * hold one either. A rewrap or checkpoint a device wrote while it managed still counts after it
- * stops managing, until it is revoked (`keyringAuthorities`).
+ * Only a manager device of the keyring rewraps or checkpoints (recovery design G4): another key's
+ * rewrap could seal a different data key for someone else's object and make it unreadable. The
+ * protocol's fold drops such a rewrap (`foldSyncItems(entries, { keyring, contentKeyRevision })`);
+ * this client refuses it one step earlier, when it is opened, so the views that keep opened entries
+ * without folding them (an index's compaction, the coordinator's rewrap view, the desktop library's
+ * kept state) never hold one either. A device taken off the managers but not revoked keeps the
+ * rewraps and checkpoints it wrote while it managed, but only those under content key versions this
+ * reader knows existed before it stopped (`syncManagerActCounts`); a revoked one's stop counting.
  */
 const notPrimary = () => new DeviceSyncError('SYNC_AUTHOR_NOT_PRIMARY')
 
-/** The keys whose rewraps a fold under this keyring counts. */
+/**
+ * The keys whose rewraps a fold under this keyring may count: its current managers and the former
+ * ones still live (`keyringAuthorities`), or a version 1 keyring's primary. A former manager's
+ * acts count only within its terms (`syncManagerActCounts`); this list is for keying state that
+ * depends on who the authorities are, not for deciding whether one act counts.
+ */
 export function authorityKeyIds(keyring: AuthorizedSenderKeyring): readonly string[] {
   return keyring.keyringVersion === 1
     ? [keyring.primarySigningKeyId]
     : keyringAuthorities(keyring).map((authority) => authority.signingKeyId)
+}
+
+/**
+ * Whether a manager act in the sync log (a rewrap, or a checkpoint) that `authorKeyId` signed and
+ * that seals data keys under the content key versions `ckvs` counts for this verified keyring: the
+ * protocol's rule in `foldSyncItems` and `assertSyncCheckpoint`. A current manager's always counts
+ * (for a version 1 keyring, its primary's). Sync entries carry no keyring revision, so a former
+ * manager's (taken off the managers, not revoked) counts only when every version in `ckvs` existed
+ * before it stopped managing, by `contentKeyRevision`; without it, or for a version the reader
+ * cannot place, it does not. Any other key's never counts.
+ */
+export function syncManagerActCounts(
+  keyring: AuthorizedSenderKeyring,
+  authorKeyId: string,
+  ckvs: readonly number[],
+  contentKeyRevision?: SyncContentKeyRevision
+): boolean {
+  if (keyring.keyringVersion === 1) return keyring.primarySigningKeyId === authorKeyId
+  const authority = keyringAuthorities(keyring).find((item) => item.signingKeyId === authorKeyId)
+  if (authority === undefined) return false
+  const until = keyringAuthorityUntil(authority)
+  if (until === undefined) return true
+  if (contentKeyRevision === undefined) return false
+  return ckvs.every((ckv) => {
+    const existed = contentKeyRevision(ckv)
+    return existed !== undefined && existed < until
+  })
+}
+
+/**
+ * What a fold, a checkpoint check or a snapshot needs to tell which manager acts count: the
+ * verified keyring and, for each content key version, the keyring revision by which the reader
+ * knows it existed (`SyncContentKey.existedAtRevision`).
+ */
+export type SyncAuthorities = Readonly<{
+  keyring: AuthorizedSenderKeyring
+  contentKeyRevision: SyncContentKeyRevision
+}>
+
+/**
+ * A content key version with the keyring revision by which its reader knows it existed: the
+ * `createdInRevision` of the wrap that gave it, else that wrap's `keyringRevision`. Absent for a
+ * version no wrap placed (a genesis device's derived versions), which a former manager's sync act
+ * can then not use.
+ */
+export type SyncContentKey = ContentKey & Readonly<{ existedAtRevision?: number }>
+
+/**
+ * Opens the content key wraps addressed to this reader, one version each, newest first, each with
+ * the revision by which it existed (`SyncContentKey`). Where several wraps give one version, a
+ * current manager's is taken over a former manager's (a signer with `terms`, from
+ * `contentKeyWrapSigners`), since the revision a wrap names is its signer's own claim; among equals
+ * the earliest revision. A wrap that does not open (not a manager's word for this reader, or a
+ * former manager's from outside its terms) is skipped; `verified` lists the ones that opened.
+ */
+export async function unwrapSyncContentKeys(
+  wraps: readonly unknown[],
+  input: Omit<Parameters<typeof unwrapContentKeyBytes>[0], 'wrap'>
+): Promise<{ keys: SyncContentKey[]; verified: unknown[] }> {
+  const best = new Map<number, { raw: Uint8Array; current: boolean; revision: number }>()
+  const verified: unknown[] = []
+  try {
+    for (const wrap of wraps) {
+      let opened: Awaited<ReturnType<typeof unwrapContentKeyBytes>>
+      try {
+        opened = await unwrapContentKeyBytes({ ...input, wrap })
+      } catch {
+        // Not a manager's word for this reader; never a key to seal or open with.
+        continue
+      }
+      verified.push(wrap)
+      const signer = input.signers?.find((candidate) => candidate.keyId === opened.signerKeyId)
+      const candidate = {
+        raw: opened.raw,
+        current: signer?.terms === undefined,
+        revision: opened.createdInRevision ?? opened.keyringRevision,
+      }
+      const known = best.get(opened.ckv)
+      if (
+        known &&
+        (known.current !== candidate.current ? known.current : known.revision <= candidate.revision)
+      ) {
+        candidate.raw.fill(0)
+        continue
+      }
+      known?.raw.fill(0)
+      best.set(opened.ckv, candidate)
+    }
+    const keys: SyncContentKey[] = []
+    for (const [ckv, { raw, revision }] of best)
+      keys.push({ ...(await importContentKey(ckv, raw)), existedAtRevision: revision })
+    return { keys: keys.toSorted((left, right) => right.ckv - left.ckv), verified }
+  } finally {
+    for (const { raw } of best.values()) raw.fill(0)
+  }
 }
 
 const codeOf = (error: unknown) =>
@@ -317,6 +428,15 @@ export function syncDeliveryOutcome(error: unknown): Readonly<{ refused: boolean
   return { refused: REFUSED_CODES.has(code), code }
 }
 
+/** The revision each version existed at, for the versions a wrap placed. */
+function revisionsOf(list: readonly SyncContentKey[]): Map<number, number> {
+  return new Map(
+    list.flatMap((key) =>
+      key.existedAtRevision === undefined ? [] : [[key.ckv, key.existedAtRevision] as const]
+    )
+  )
+}
+
 /**
  * This device's or session's end of encrypted device sync (adea-ai/adea#1865). Objects are sealed
  * under a fresh data key before they leave the device and go straight to the object store; the
@@ -337,11 +457,18 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   let keys: Promise<readonly ContentKey[]> | undefined
   // The newest version the last successful read of the wraps gave this device, if any read did.
   let readNewest: number | undefined
+  // The revision by which each version existed, from the last read of the wraps and of the kept
+  // ones: what a former manager's rewrap or checkpoint is bounded by (`syncManagerActCounts`).
+  let readRevisions = new Map<number, number>()
+  let keptRevisions = new Map<number, number>()
+  const contentKeyRevision: SyncContentKeyRevision = (ckv) =>
+    readRevisions.get(ckv) ?? keptRevisions.get(ckv)
   const load = (refresh = false) => {
     if (!keys || refresh)
       keys = options.contentKeys().then(
         (list) => {
           readNewest = list.reduce((newest, key) => Math.max(newest, key.ckv), 0)
+          readRevisions = revisionsOf(list)
           return list
         },
         (error: unknown) => {
@@ -351,8 +478,17 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       )
     return keys
   }
-  const keptKeys = async () =>
-    options.keptContentKeys ? await options.keptContentKeys().catch(() => []) : []
+  const keptKeys = async () => {
+    if (!options.keptContentKeys) return []
+    const list = await options.keptContentKeys().catch(() => [])
+    keptRevisions = revisionsOf(list)
+    return list
+  }
+  /** The keyring and version revisions a manager act is checked against, keys read if none were. */
+  async function authorities(keyring: AuthorizedSenderKeyring): Promise<SyncAuthorities> {
+    if (!keys) await load().catch(() => undefined)
+    return { keyring, contentKeyRevision }
+  }
   /** Opens only: a key to read with, from the wraps or from the ones this device kept. */
   async function contentKey(ckv?: number): Promise<ContentKey | undefined> {
     const find = (list: readonly ContentKey[]) =>
@@ -482,9 +618,9 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     })
   }
 
-  // The authorities of the keyring this client last opened entries with: folds take rewraps from
-  // them only.
-  let managerKeyIds: readonly string[] | undefined
+  // The keyring this client last opened entries with: folds take rewraps from its authorities
+  // only, a former manager's under versions placed before it stopped managing.
+  let foldKeyring: AuthorizedSenderKeyring | undefined
 
   async function openOne(
     stored: unknown,
@@ -497,12 +633,17 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       contentKey,
     })
     hlc = observeSyncHlc(hlc, opened.hlc)
-    if (opened.kind === 'rewrap' && !isKeyringAuthority(keyring, opened.authorKeyId))
+    if (
+      opened.kind === 'rewrap' &&
+      !syncManagerActCounts(keyring, opened.authorKeyId, [opened.dataKey.ckv], contentKeyRevision)
+    )
       throw notPrimary()
     // A checkpoint read in the tail is never folded as an item (design 2.5): it is checked like any
     // checkpoint (only a manager writes one) and otherwise stepped past.
     if (opened.kind === 'checkpoint') {
-      if (!isKeyringAuthority(keyring, opened.authorKeyId)) throw notPrimary()
+      const ckvs = opened.snapshot.parts.map((part) => part.dataKey.ckv)
+      if (!syncManagerActCounts(keyring, opened.authorKeyId, ckvs, contentKeyRevision))
+        throw notPrimary()
       return undefined
     }
     return opened
@@ -517,7 +658,9 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     const entries: OpenedSyncEntry[] = []
     const rejected: RejectedSyncEntry[] = []
     const read: StoredSyncEntry[] = []
-    managerKeyIds = authorityKeyIds(keyring)
+    // Opening an entry reads the keys, and with them the revisions a former manager's acts are
+    // bounded by (`contentKeyRevision`).
+    foldKeyring = keyring
     let cursor = from
     for (const entry of stored) {
       try {
@@ -666,8 +809,8 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       contentKey,
     })
     if (entry.kind !== 'checkpoint') throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
-    assertSyncCheckpoint({ keyring, entry, registered, floorSeq, cursor })
-    managerKeyIds = authorityKeyIds(keyring)
+    assertSyncCheckpoint({ keyring, contentKeyRevision, entry, registered, floorSeq, cursor })
+    foldKeyring = keyring
     return entry
   }
 
@@ -1416,10 +1559,22 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
     /**
      * Item states from opened entries: the winning version, conflicts and missing parents. A
-     * rewrap counts only from the authorities of the keyring this client last opened entries with.
+     * rewrap counts only from the authorities of the keyring this client last opened entries with,
+     * a former manager's only under a version placed before it stopped managing.
      */
     fold: (entries: Iterable<OpenedSyncEntry>): Map<string, SyncItemState> =>
-      foldSyncItems(entries, managerKeyIds === undefined ? {} : { managerKeyIds }),
+      foldSyncItems(
+        entries,
+        foldKeyring === undefined ? {} : { keyring: foldKeyring, contentKeyRevision }
+      ),
+
+    /**
+     * The current verified keyring with the revisions of the versions this device holds: what
+     * decides whose rewraps a snapshot keeps (`syncSnapshotItems`), as in `fold`.
+     */
+    async syncAuthorities(): Promise<SyncAuthorities> {
+      return authorities(await options.keyring())
+    },
 
     /** Downloads one object straight from the store and opens it with its sealed data key. */
     async getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array> {
