@@ -742,6 +742,8 @@ export type PiHostHandle = Readonly<{
    * `PI_HOST_STORE_INSPECTION_UNAVAILABLE: unsupported_platform`); undefined otherwise.
    */
   notReadyReason?(): string | undefined
+  /** Numeric result of the most recent observed child exit, without process output. */
+  lastExitCode?(): number | undefined
 }>
 
 export function startPiHost(
@@ -833,6 +835,7 @@ export function startPiHost(
   let probing: number | undefined
   // The code naming why no host was launched this round; cleared once one is.
   let notReadyReason: string | undefined
+  let lastExitCode: number | undefined
   const readyUrl = `http://127.0.0.1:${input.port}/ready`
 
   const report = (state: PiHostState) => {
@@ -1145,9 +1148,10 @@ export function startPiHost(
       }, PI_HOST_READY_TIMEOUT_MS)
     }
     void current.exited.then(
-      () => {
+      (code) => {
         clearPiHostOwner(input.dataDir, instanceId)
         if (child !== current) return
+        lastExitCode = code
         clearOwnershipTimer()
         child = undefined
         generation += 1
@@ -1275,6 +1279,7 @@ export function startPiHost(
     },
     ready: () => ready && !stopped,
     notReadyReason: () => (stopped ? undefined : notReadyReason),
+    lastExitCode: () => lastExitCode,
     recheck() {
       if (stopped || !child) return
       ready = false
