@@ -15,6 +15,7 @@ import {
   derivePiDeviceIdentity,
 } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { fakeHostModels } from './support/fake-host-models'
 
 const WORKSPACE = '0b4f3f5e-2f1a-4c39-8d2e-7a6b5c4d3e2f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -66,8 +67,10 @@ function setup(
     pairCode?: string
     secret?: string | null
     serveName?: string
+    models?: ReturnType<typeof fakeHostModels>
   } = {}
 ) {
+  const models = options.models ?? fakeHostModels()
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-cli-provider-'))
   directories.push(dataDir)
   const backing = createInMemoryVaultKeyStore()
@@ -179,6 +182,7 @@ function setup(
         return options.secret === undefined ? SECRET : options.secret
       },
       fetchImpl,
+      modelConnections: async () => models.client,
     })
   const everything = () => JSON.stringify({ out, err, prompts, urls, cloudBodies })
   return {
@@ -192,6 +196,7 @@ function setup(
     cloudBodies,
     everything,
     store,
+    models,
     seedReads: () => seedReads,
   }
 }
@@ -211,6 +216,34 @@ describe('adea provider', () => {
       if (!url.startsWith('http://127.0.0.1:3210')) expect(url.startsWith(CLOUD)).toBe(true)
     }
     expect(t.out.join('\n')).toContain('Added')
+  })
+
+  test('add sets up the key’s models, and the first one Octy runs on', async () => {
+    const t = setup()
+    expect(await t.run(['add'])).toBe(0)
+    // Registered from the key it saved, then the workspace's lead gets the recommended model.
+    expect(t.models.connections).toHaveLength(1)
+    expect(t.models.defaults()?.lead?.providerModel).toBe('gpt-5.5')
+    expect(t.out.join('\n')).toContain('Octy runs on openai/gpt-5.5')
+    expect(t.everything()).not.toContain(SECRET)
+  })
+
+  test('a key whose models cannot be set up says how to finish, and exits 1', async () => {
+    const t = setup({ models: fakeHostModels({ refuse: true }) })
+    expect(await t.run(['add'])).toBe(1)
+    expect(t.out.join('\n')).toContain('Added')
+    expect(t.err.join('\n')).toContain(`adea provider setup ${HELD}`)
+  })
+
+  test('setup sets up a saved key’s models again, and only for an active key', async () => {
+    const t = setup()
+    expect(await t.run(['setup', HELD])).toBe(0)
+    expect(t.models.connections).toHaveLength(1)
+    // Running it again reuses the same registration rather than adding a duplicate.
+    expect(await t.run(['setup', HELD])).toBe(0)
+    expect(t.models.connections).toHaveLength(1)
+    expect(await t.run(['setup', 'crd_01JABCDEF0123456789ABCDEFZ'])).toBe(1)
+    expect(t.prompts).toEqual([])
   })
 
   test('it pairs under the name serve runs with, so a key never renames the machine', async () => {

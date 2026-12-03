@@ -75,7 +75,9 @@ Usage:
   adea sessions revoke <code> take back an approved session or machine at once
   adea provider list          show the provider keys on this machine
   adea provider add [provider]  put a provider key on this machine's Pi agent (read without echo)
-  adea provider rotate <id> | revoke <id>
+  adea provider rotate <id> | setup <id> | revoke <id>
+  adea model list             show the models this machine's Pi agent can run Octy on
+  adea model use <model>      run Octy on <model> (provider/model when two providers share it)
   adea service install [--port <n>] [--name <label>]
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
@@ -754,6 +756,20 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           err: io.err,
           readSecret: io.readSecret,
           fetchImpl: io.fetchImpl,
+        })
+      }
+      case 'model': {
+        const { openHostModelConnections, runModelCommand } = await import('./model')
+        return await runModelCommand({
+          args: rest,
+          out: io.out,
+          err: io.err,
+          client: () =>
+            openHostModelConnections({
+              dataDir,
+              store: openStore(),
+              ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+            }),
         })
       }
       case 'service': {
