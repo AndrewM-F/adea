@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
-import { startPiHost } from '../shell/src/pi-device/host'
+import { type PiHostState, startPiHost } from '../shell/src/pi-device/host'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 import {
@@ -30,6 +30,26 @@ const childThread =
 
 const API_KEY = 'sk-live-test-key'
 const PORT = 3293
+const READINESS_REASON = new Set([
+  'PI_HOST_DATA_DIRECTORY_NOT_PRIVATE',
+  'PI_HOST_OWNER_RECORD_MALFORMED',
+  'PI_HOST_PORT_IN_USE',
+  'PI_HOST_STORE_HELD',
+  'PI_HOST_STORE_INSPECTION_UNAVAILABLE',
+])
+
+function readinessSummary(states: readonly PiHostState[], reason: string | undefined): string {
+  const code = reason?.split(':', 1)[0] ?? ''
+  const reasonLabel = READINESS_REASON.has(code) ? code : reason ? 'unrecognized' : 'none'
+  return `states=${states.join(' → ') || 'none'}; reason=${reasonLabel}`
+}
+
+test('Pi host readiness summary does not include raw diagnostic detail', () => {
+  expect(
+    readinessSummary(['running', 'store_held'], 'PI_HOST_STORE_HELD: fixture-private-marker')
+  ).toBe('states=running → store_held; reason=PI_HOST_STORE_HELD')
+  expect(readinessSummary([], 'fixture-private-marker')).toBe('states=none; reason=unrecognized')
+})
 
 live('a durable lead turn on the real Pi host, with no account', () => {
   let dir = ''
@@ -56,6 +76,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     const seed = randomBytes(32)
     const identity = derivePiDeviceIdentity(seed)
     const pairing = deriveLocalPiDevicePairing(seed, identity)
+    const states: PiHostState[] = []
     const host = startPiHost({
       bundle: {
         path: join(dir, 'wrapper.js'),
@@ -66,12 +87,19 @@ live('a durable lead turn on the real Pi host, with no account', () => {
       port: PORT,
       pairing,
       identity,
-      onState: () => {},
+      onState: (state) => {
+        if (states.at(-1) === state) return
+        if (states.length === 8) states.shift()
+        states.push(state)
+      },
     })
     stop = () => host.stop()
     for (let tries = 0; tries < 80 && !host.ready(); tries += 1)
       await new Promise((resolve) => setTimeout(resolve, 500))
-    expect(host.ready()).toBe(true)
+    if (!host.ready())
+      throw new Error(
+        `Pi host did not become ready: ${readinessSummary(states, host.notReadyReason?.())}`
+      )
     workspace = randomUUID()
     const running = {
       workspaceId: workspace,
