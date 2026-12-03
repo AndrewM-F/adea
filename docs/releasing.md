@@ -41,6 +41,12 @@ script, so the lane logic is in one place.
   emulated Docker runner. `desktop-qualify-linux` then runs the real installer from the feed on a
   disposable container (`release-step qualify`) and keeps the receipts as job artifacts. The
   framework qualifies only on hosted runners or GitLab tag pipelines, which a GitLab tag job is.
+- `desktop-qualify-linux-formats` qualifies the exact `.deb` and AppImage the tag published
+  (`scripts/desktop-qualify-linux-formats.sh`): size and SHA-256 against `release.json`, the
+  package's own version, then a launch from each with a fresh profile until the Adea window and
+  the local renderer come up. The `.deb` is installed with `dpkg` when the job runs as root and
+  unpacked otherwise; the AppImage is extracted, since CI has no FUSE. The Daily gate requires
+  both receipts (`qualified-linux-x64-deb.json`, `qualified-linux-x64-appimage.json`).
 - `desktop-daily-linux-catch-up` publishes the Linux app and CLI for the release before the tag
   when that release's own workflow ended without them (v0.137.0, v0.137.1 and v0.138.1 were
   cancelled mid-lane, adea#17). It builds that release's own commit with its own

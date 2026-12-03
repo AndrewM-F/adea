@@ -31,6 +31,8 @@ function release(drop: string[] = []) {
 function evidence(files: Record<string, unknown> = {}) {
   const all: Record<string, unknown> = {
     'qualified-linux-x64.json': { tag, passed: true },
+    'qualified-linux-x64-deb.json': { tag, passed: true },
+    'qualified-linux-x64-appimage.json': { tag, passed: true },
     'signing-macos-arm64.json': { signed: false },
     'signing-linux-x64.json': { signed: false },
     ...files,
@@ -61,8 +63,13 @@ describe('Daily gate (adea#290)', () => {
       expect(names).toContain(check)
       expect(reason.length).toBeGreaterThan(10)
     }
-    // macOS and the Linux portable build are never pending: they ship today.
-    for (const shipped of ['installer-macos-arm64', 'installer-linux-x64'])
+    // macOS and all three Linux formats are never pending: they ship today.
+    for (const shipped of [
+      'installer-macos-arm64',
+      'installer-linux-x64',
+      'deb-linux-x64',
+      'appimage-linux-x64',
+    ])
       expect(Object.keys(PENDING)).not.toContain(shipped)
     expect(Object.keys(SIGNING_PENDING).toSorted()).toEqual(['macos-arm64', 'windows-x64'])
   })
@@ -115,16 +122,21 @@ describe('Daily gate (adea#290)', () => {
     ).toThrow('does not describe v1.2.3')
   })
 
-  test('the release page lists every published installer, both Linux formats once they ship', () => {
-    const withLinuxFormats = {
-      ...release(),
-      assets: [
-        ...release().assets,
-        asset(`Adea-${tag}-linux-x64.deb`),
-        asset(`Adea-${tag}-linux-x64.AppImage`),
-      ],
+  test('the .deb and AppImage each need their own qualification receipt for the tag', () => {
+    for (const [file, check] of [
+      ['qualified-linux-x64-deb.json', 'qualify-deb-linux-x64'],
+      ['qualified-linux-x64-appimage.json', 'qualify-appimage-linux-x64'],
+    ]) {
+      for (const receipt of [undefined, { tag: 'v1.2.2', passed: true }, { tag, passed: false }]) {
+        const gate = dailyGate(releaseConfig, tag, release(), evidence({ [file]: receipt }))
+        expect(gate.advance).toBeFalse()
+        expect(gate.missing).toContainEqual({ check, file })
+      }
     }
-    const gate = dailyGate(releaseConfig, tag, withLinuxFormats, evidence())
+  })
+
+  test('the release page lists every published installer, both Linux formats included', () => {
+    const gate = dailyGate(releaseConfig, tag, release(), evidence())
     const page = downloadsMarkdown(gate, 'https://adea.dev/releases/adea/')
     expect(page).toContain('## Downloads')
     expect(page).toContain(
@@ -162,15 +174,15 @@ describe('Daily gate (adea#290)', () => {
     expect(byPlatform['windows-x64'].raw).toBe('missing')
     expect(byPlatform['windows-x64'].trusted).toBe('unsigned')
     expect(byPlatform['linux-x64']).toMatchObject({
-      raw: 'partial',
+      raw: 'published',
       trusted: 'not-applicable',
       qualified: true,
     })
-    expect(
-      byPlatform['linux-x64'].formats.filter((f: { raw: string }) => f.raw === 'pending')
-    ).toEqual([
-      { check: 'deb-linux-x64', raw: 'pending' },
-      { check: 'appimage-linux-x64', raw: 'pending' },
+    expect(byPlatform['linux-x64'].formats.map((f: { check: string }) => f.check)).toEqual([
+      'installer-linux-x64',
+      'command-cli-linux-x64',
+      'deb-linux-x64',
+      'appimage-linux-x64',
     ])
     for (const platform of Object.keys(NOT_BUILT))
       expect(byPlatform[platform]).toMatchObject({ raw: 'not-built', reason: NOT_BUILT[platform] })
