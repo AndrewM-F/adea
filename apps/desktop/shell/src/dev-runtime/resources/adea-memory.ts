@@ -5,7 +5,9 @@
 // it (machine-inventory.ts builds it). Each process is put in one component by the outermost
 // process below the shell that names one: a dev server's children are the dev server's, an agent's
 // tool processes are the agent's. The one exception is an agent started inside a terminal: it is
-// counted as an agent, not as a terminal program. Whatever names nothing is a helper of the app.
+// counted as an agent, not as a terminal program. Herdr Core's own processes hold every terminal's
+// program below them: those programs are terminals (or agents), and Core is only its own processes.
+// Whatever names nothing is a helper of the app.
 import { basename } from 'node:path'
 
 import type {
@@ -109,10 +111,17 @@ export function classifyAdeaTree(input: AdeaTreeInput): Map<number, AdeaMemoryCo
     let component: AdeaMemoryComponentName | undefined
     for (const member of chain.toReversed()) {
       const named = ownOf(member)
+      // Herdr Core runs every terminal's program below its own processes (connect, serve, hold):
+      // whatever runs there is the terminal's (or an agent's), never Core's.
+      if (component === 'terminal_core' && named !== 'terminal_core') {
+        component = named === 'agents' ? 'agents' : 'terminals'
+        if (component === 'agents') break
+        continue
+      }
       if (!named) continue
       if (!component) component = named
       else if (component === 'terminals' && named === 'agents') component = 'agents'
-      if (component !== 'terminals') break
+      if (component !== 'terminals' && component !== 'terminal_core') break
     }
     if (!component && input.inTerminal.has(pid)) component = 'terminals'
     out.set(pid, component ?? 'helpers')

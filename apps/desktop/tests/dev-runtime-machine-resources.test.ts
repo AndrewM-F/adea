@@ -696,6 +696,42 @@ describe("Adea's memory", () => {
     })
   })
 
+  test("what runs in Herdr Core's terminals is the terminals', never Core's", () => {
+    // Core started by this app: connect -> serve -> hold -> each terminal's program.
+    const core = `${APP}/Resources/app/herdr-core/herdr-core`
+    const procs = [
+      { pid: 100, ppid: 99, executableIdentity: `${APP}/MacOS/bun` },
+      { pid: 130, ppid: 100, executableIdentity: core, args: 'herdr-core connect' },
+      { pid: 131, ppid: 130, executableIdentity: core, args: 'herdr-core serve' },
+      { pid: 132, ppid: 131, executableIdentity: core, args: 'herdr-core hold --socket x' },
+      { pid: 140, ppid: 132, executableIdentity: '/bin/zsh' },
+      { pid: 141, ppid: 140, executableIdentity: '/opt/homebrew/bin/node', args: 'node serve' },
+      { pid: 150, ppid: 132, executableIdentity: '/opt/homebrew/bin/node', args: 'node codex' },
+      { pid: 151, ppid: 150, executableIdentity: '/opt/homebrew/bin/rg' },
+      { pid: 160, ppid: 132, executableIdentity: '/bin/sleep' },
+    ]
+    const classified = classifyAdeaTree({
+      selfPid: 100,
+      tree: new Set(procs.map((proc) => proc.pid)),
+      byPid: new Map(procs.map((proc) => [proc.pid, proc])),
+      owned: new Set(),
+      inTerminal: new Set([141]),
+      shells: new Set(['zsh']),
+      isAgent: (proc) => proc.args?.includes('codex') === true,
+    })
+    expect(Object.fromEntries(classified)).toEqual({
+      100: 'app',
+      130: 'terminal_core',
+      131: 'terminal_core',
+      132: 'terminal_core',
+      140: 'terminals',
+      141: 'terminals',
+      150: 'agents',
+      151: 'agents',
+      160: 'terminals',
+    })
+  })
+
   test('reads ri_phys_footprint from a rusage_info buffer and never binds off macOS', () => {
     const buffer = new Uint8Array(96)
     new DataView(buffer.buffer).setBigUint64(72, 123_456_789n, true)
