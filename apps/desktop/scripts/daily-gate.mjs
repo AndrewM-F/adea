@@ -17,7 +17,9 @@
 // evidence-dir holds what the lane's jobs wrote: signing-<platform>.json from each daily job and
 // qualified-<platform>.json from installer qualification. A required platform without its
 // qualification receipt fails the gate, as does a platform whose signing is required but whose
-// signing record says it was not signed.
+// signing record says it was not signed. The checks in QUALIFIED_CHECKS (the Linux .deb and
+// AppImage) also need their own receipt for the tag, written by desktop-qualify-linux-formats
+// after it installs or unpacks the exact published package and launches the app from it.
 //
 // gate.json also reports every platform of the full release matrix separately as raw (which of
 // its files the tag published) and trusted (whether its installer carries an OS code signature),
@@ -34,12 +36,18 @@ import { join } from 'node:path'
 /** Checks this pipeline does not build yet. Remove an entry only with its build and proof. */
 export const PENDING = {
   'installer-windows-x64':
-    'the Windows x64 build is unsigned (no Authenticode yet) and has no Windows 10/11 install proof',
+    'the Windows x64 installer has no Windows 10/11 install qualification in the release lane yet',
   'command-cli-windows-x64': 'ships with the Windows release job',
-  'deb-linux-x64':
-    'built as a candidate by desktop-daily-linux-formats; not yet on the feed or installed on Ubuntu',
-  'appimage-linux-x64':
-    'built as a candidate by desktop-daily-linux-formats; not yet on the feed or launched on Omarchy',
+}
+
+/**
+ * Checks whose own installer qualification the gate requires, beyond their files: the evidence
+ * file desktop-qualify-linux-formats writes after installing (or unpacking) and launching the
+ * exact published package (scripts/desktop-qualify-linux-formats.sh).
+ */
+export const QUALIFIED_CHECKS = {
+  'deb-linux-x64': 'qualified-linux-x64-deb.json',
+  'appimage-linux-x64': 'qualified-linux-x64-appimage.json',
 }
 
 /** Platforms whose installer signing is not required yet, with the missing credential. */
@@ -156,6 +164,12 @@ export function dailyGate(config, tag, release, evidenceFiles) {
       continue
     }
     required.push(check.name)
+    const receipt = QUALIFIED_CHECKS[check.name]
+    if (receipt) {
+      const qualified = evidenceFiles[receipt]
+      if (qualified?.tag !== tag || qualified?.passed !== true)
+        missing.push({ check: `qualify-${check.name}`, file: receipt })
+    }
     const files = [
       ...check.assets,
       ...(check.format === 'command' ? [] : descriptors(check.platform)),

@@ -1120,6 +1120,46 @@ desktop-qualify-linux:
       - desktop-lane/
       - qualification/
 
+# Qualifies the exact .deb and AppImage the tag published (scripts/desktop-qualify-linux-formats.sh):
+# size and SHA-256 against release.json, the package's own version, then a launch from each with a
+# fresh profile until the Adea window and renderer come up. The image runs as an unprivileged user,
+# so the .deb is unpacked rather than installed; the receipts record the mode. The Daily gate needs
+# both receipts (apps/desktop/scripts/daily-gate.mjs QUALIFIED_CHECKS).
+desktop-qualify-linux-formats:
+  extends: [.adea-linux, .desktop-release-lane]
+  image:
+    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci-desktop:2026.11.5-7
+    docker:
+      platform: $ADEA_RUNNER_PLATFORM
+  tags: [linux-x64, size-medium-plus]
+  timeout: 30m
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+  needs:
+    - job: desktop-daily-linux-formats
+      artifacts: false
+      optional: true
+  rules:
+    - !reference [.desktop-not-fleet, rules]
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DESKTOP_RELEASE_DRY_RUN == "1"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: always
+    - when: never
+  script:
+    - !reference [.desktop-release-lane-dirs, script]
+    - |
+      set -euo pipefail
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
+      xvfb-run -a dbus-run-session -- bash scripts/desktop-qualify-linux-formats.sh \
+        "$CI_COMMIT_TAG" "$CI_PROJECT_DIR/desktop-lane/evidence"
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths:
+      - desktop-lane/
+
 # The macOS arm64 daily on the self-hosted Mac shell runner. macOS uses the system webview; the
 # installer is Developer ID signed and notarized when the release credentials are configured, and
 # stays ad-hoc signed (recorded as unsigned by the gate) when they are not.
@@ -1214,6 +1254,9 @@ desktop-daily-advance:
       artifacts: true
       optional: true
     - job: desktop-qualify-linux
+      artifacts: true
+      optional: true
+    - job: desktop-qualify-linux-formats
       artifacts: true
       optional: true
     - job: desktop-daily-windows

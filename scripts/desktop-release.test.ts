@@ -167,6 +167,7 @@ describe('GitLab desktop release', () => {
       'desktop-daily-linux-formats',
       'desktop-daily-linux-catch-up',
       'desktop-qualify-linux',
+      'desktop-qualify-linux-formats',
       'desktop-daily-advance',
       'desktop-stable',
     ]
@@ -194,8 +195,10 @@ describe('GitLab desktop release', () => {
         'desktop-daily-linux',
         'desktop-daily-linux-formats',
         'desktop-qualify-linux',
+        'desktop-qualify-linux-formats',
       ])
     )
+    expect(needs('desktop-qualify-linux-formats')).toContain('desktop-daily-linux-formats')
     expect(needs('desktop-stable')).toContain('desktop-daily-advance')
     for (const job of ['desktop-daily-linux', 'desktop-daily-advance', 'desktop-stable']) {
       expect(
