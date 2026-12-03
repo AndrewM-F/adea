@@ -1,6 +1,6 @@
 import type { ApiRuntimeNodeConnectionsResponse } from '@adea-ai/api-client'
 import type { AgentHqDatabase } from '@adea-ai/db'
-import { Context, Layer } from 'effect'
+import { Context } from 'effect'
 
 import { type AdminCorrelation, adminCorrelation } from '../control-plane-client'
 import {
@@ -49,7 +49,7 @@ export class ControlPlaneScope extends Context.Service<ControlPlaneScope, Contro
 ) {}
 
 /** The production client: the existing Control Plane helpers, unchanged. */
-export const controlPlaneClientLayer: Layer.Layer<ControlPlaneClient> = Layer.succeed(
-  ControlPlaneClient,
-  { adminCorrelation, listNodeRuntimeConnections }
-)
+export const productionControlPlaneClient: ControlPlaneClient['Service'] = {
+  adminCorrelation,
+  listNodeRuntimeConnections,
+}
