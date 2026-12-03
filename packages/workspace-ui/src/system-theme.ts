@@ -285,7 +285,7 @@ export function followAfterSelectionChange(
   ) {
     return undefined
   }
-  return current.appearance === 'system'
+  return current.appearance === 'system' && ours.appearance !== 'system'
 }
 
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
