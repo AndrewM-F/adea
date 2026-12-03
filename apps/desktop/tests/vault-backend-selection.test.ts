@@ -54,7 +54,7 @@ for (const platform of ['darwin', 'linux'])
     })
   })
 
-// Linux keeps the vault key only in the Secret Service: no legacy slot to seed, no file, and no
+// Linux and Windows keep the vault key only in the OS keyring (Secret Service, Credential Manager): no legacy slot to seed, no file, and no
 // replacement key when the keyring cannot answer.
 function onPlatform(platform: string, body: string): Record<string, unknown> {
   const boot = new URL('../shell/src/bun/boot-credential-store.ts', import.meta.url).href
@@ -77,11 +77,12 @@ function onPlatform(platform: string, body: string): Record<string, unknown> {
   return JSON.parse(result.stdout) as Record<string, unknown>
 }
 
-test('on Linux a fresh install keeps one generated key in the keyring and finds it again', () => {
-  expect(
-    onPlatform(
-      'linux',
-      `
+for (const platform of ['linux', 'win32'])
+  test(`on ${platform} a fresh install keeps one generated key in the keyring and finds it again`, () => {
+    expect(
+      onPlatform(
+        platform,
+        `
     const first = await resolveBootCredentialStore({ secrets: keyring(), runtimeVersion: '1.4.4' });
     const second = await resolveBootCredentialStore({ secrets: keyring(), runtimeVersion: '1.4.4' });
     out.degraded = [first.degraded, second.degraded];
@@ -91,21 +92,22 @@ test('on Linux a fresh install keeps one generated key in the keyring and finds 
     out.sameKey = first.store.get('com.adea.desktop.dev-runtime', 'master-key-v1').equals(second.store.get('com.adea.desktop.dev-runtime', 'master-key-v1'));
     out.sets = sets;
   `
-    )
-  ).toEqual({
-    degraded: [false, false],
-    lengths: [32, 32],
-    seed: [32, 32],
-    sameKey: true,
-    sets: 2,
+      )
+    ).toEqual({
+      degraded: [false, false],
+      lengths: [32, 32],
+      seed: [32, 32],
+      sameKey: true,
+      sets: 2,
+    })
   })
-})
 
-test('on Linux a keyring that cannot answer fails closed and never generates a key', () => {
-  expect(
-    onPlatform(
-      'linux',
-      `
+for (const platform of ['linux', 'win32'])
+  test(`on ${platform} a keyring that cannot answer fails closed and never generates a key`, () => {
+    expect(
+      onPlatform(
+        platform,
+        `
     for (const fail of ['get', 'set']) {
       const resolved = await resolveBootCredentialStore({ secrets: keyring(fail), runtimeVersion: '1.4.4' });
       out[fail] = [resolved.degraded, resolved.reason, read(resolved)];
@@ -116,20 +118,21 @@ test('on Linux a keyring that cannot answer fails closed and never generates a k
     out.none = [none.degraded, read(none)];
     out.sets = sets;
   `
-    )
-  ).toEqual({
-    get: [true, 'the OS credential store is unavailable', 'auth_required'],
-    set: [true, 'the OS credential store is unavailable', 'auth_required'],
-    none: [true, 'auth_required'],
-    sets: 0,
+      )
+    ).toEqual({
+      get: [true, 'the OS credential store is unavailable', 'auth_required'],
+      set: [true, 'the OS credential store is unavailable', 'auth_required'],
+      none: [true, 'auth_required'],
+      sets: 0,
+    })
   })
-})
 
 test('a platform with no vault store of its own still degrades instead of using a file', () => {
   expect(
     onPlatform(
-      'win32',
+      'freebsd',
       `
+    Bun.secrets = undefined;
     const resolved = await resolveBootCredentialStore({ runtimeVersion: '1.4.4' });
     out.state = [resolved.degraded, read(resolved)];
   `
