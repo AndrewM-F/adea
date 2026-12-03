@@ -1126,6 +1126,10 @@ describe('adea serve', () => {
     const named = serveStatusLine('host_not_ready', 'relay', 'PI_HOST_X: why')
     expect(named).toContain('(PI_HOST_X: why)')
     expect(named).not.toContain('damaged')
+    // A taken port says how to get past it, not that the store may be damaged.
+    const port = serveStatusLine('host_not_ready', 'relay', 'PI_HOST_PORT_IN_USE')
+    expect(port).toContain('adea serve --port <n>')
+    expect(port).not.toContain('damaged')
   })
 })
 

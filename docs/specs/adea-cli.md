@@ -427,7 +427,10 @@ serve that taskkill ended cannot say so itself, so uninstall and reinstall appen
 that code (`host_not_ready (<code>)`) instead of the generic "store may be damaged" guess. A store
 another process holds reads `PI_HOST_STORE_HELD: in use by pid <n>`; a host that refuses to run
 names its own code, such as `PI_HOST_DATA_DIRECTORY_NOT_PRIVATE` (only the code is kept, never the
-message, which can name local paths). The reason clears once the host is ready.
+message, which can name local paths). A host that dies at startup because its port is taken (a
+`service.fatal` caused by `EADDRINUSE`, for example a second `adea serve` on the same machine under
+another user) reads `PI_HOST_PORT_IN_USE`, and serve's line says to stop the other one or pick a
+free `--port`. The reason clears once the host is ready.
 On Linux a user unit runs while the user is logged in;
 `loginctl enable-linger <user>` keeps it running at boot, and the install says so. `uninstall`
 stops and disables the unit, tolerating one that is already stopped, then removes the file.

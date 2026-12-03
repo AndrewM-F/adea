@@ -507,6 +507,8 @@ export function serveStatusLine(
       // The host named what keeps it from starting: that, not a guess at a damaged store. A held
       // store is found by the shell before any host starts, so the Pi host log has nothing on it;
       // every other reason is a line in that log (the host's own, or the shell's inspection).
+      if (reason === 'PI_HOST_PORT_IN_USE')
+        return 'not serving yet: this machine’s Pi host cannot start (PI_HOST_PORT_IN_USE): another process, often another adea serve on this machine, holds its port. Stop that one, or run adea serve --port <n> with a free port. Requests are refused until it is ready'
       if (reason)
         return `not serving yet: this machine’s Pi host cannot start (${reason}); serve retries it each round${reason.startsWith('PI_HOST_STORE_HELD') ? '' : ', and the Pi host log beside its store has the detail'}. Requests are refused until it is ready`
       // Also a first start slower than the 30 s ready timeout (an emulated or small VPS); the host
