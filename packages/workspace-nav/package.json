@@ -101,9 +101,9 @@
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/types": "workspace:*",
     "@adea-ai/ui": "0.164.6",
-    "@lucide/solid": "1.79.0",
-    "@solidjs/web": "2.0.3",
-    "solid-js": "2.0.3"
+    "@lucide/solid": "1.81.0",
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",

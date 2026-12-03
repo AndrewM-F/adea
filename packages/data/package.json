@@ -54,9 +54,9 @@
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@solidjs/web": "2.0.3",
+    "@solidjs/web": "2.0.4",
     "@tanstack/solid-query": "6.0.0-rc.6",
-    "solid-js": "2.0.3"
+    "solid-js": "2.0.4"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
