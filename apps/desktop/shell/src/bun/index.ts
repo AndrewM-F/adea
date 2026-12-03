@@ -485,6 +485,9 @@ const instanceActivation = instanceSocket
     })
   : undefined
 if (launchOpenUrl) linuxOpenUrls.emit(launchOpenUrl)
+if (process.platform === 'linux' && !instanceSocket) {
+  shellLog('desktop shell: no instance socket for this data directory; sign-in cannot return here')
+}
 // Linux: make this app the desktop's handler for its sign-in callback scheme, so a browser that
 // finishes sign-in opens the app instead of an empty "Open With…" dialog.
 if (instanceSocket) {

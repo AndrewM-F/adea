@@ -13,6 +13,7 @@
 // new shell asks it to show its window first; when it answers, the new shell exits at once and
 // starts nothing. A shell that is quitting has already closed its socket, so an update's relaunch
 // never mistakes it for a running app and keeps waiting for the port as before.
+import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -28,14 +29,25 @@ const MAX_REQUEST_LENGTH = OPEN_URL_PREFIX.length + 2048 + 1
 const MAX_SOCKET_PATH_BYTES = 107
 const DEFAULT_TIMEOUT_MS = 1500
 
-/** The socket a running shell answers on, or undefined where this guard does not apply. */
+/**
+ * The socket a running shell answers on, or undefined where this guard does not apply. A data
+ * directory too deep for a Unix socket uses the per-user runtime directory instead, named by a
+ * hash of the data directory, so every install still gets one (the sign-in callback needs it).
+ */
 export function instanceSocketPath(
   dataDir: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  runtimeDir: string | undefined = process.env.XDG_RUNTIME_DIR
 ): string | undefined {
   if (platform !== 'linux') return undefined
   const path = join(dataDir, INSTANCE_SOCKET_FILE)
-  return Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES ? path : undefined
+  if (Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES) return path
+  if (!runtimeDir) return undefined
+  const short = join(
+    runtimeDir,
+    `adea-${createHash('sha256').update(dataDir).digest('hex').slice(0, 16)}.sock`
+  )
+  return Buffer.byteLength(short) <= MAX_SOCKET_PATH_BYTES ? short : undefined
 }
 
 /**

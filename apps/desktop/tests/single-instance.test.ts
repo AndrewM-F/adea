@@ -44,7 +44,15 @@ describe('instanceSocketPath', () => {
   })
 
   test('refuses a path a Unix socket cannot have', () => {
-    expect(instanceSocketPath(`/home/${'a'.repeat(120)}`, 'linux')).toBeUndefined()
+    expect(instanceSocketPath(`/home/${'a'.repeat(120)}`, 'linux', undefined)).toBeUndefined()
+  })
+
+  test('a data directory too deep for a socket uses the runtime directory, one per data directory', () => {
+    const deep = `/home/${'a'.repeat(120)}`
+    const path = instanceSocketPath(deep, 'linux', '/run/user/1000')
+    expect(path).toMatch(/^\/run\/user\/1000\/adea-[0-9a-f]{16}\.sock$/)
+    expect(instanceSocketPath(deep, 'linux', '/run/user/1000')).toBe(path)
+    expect(instanceSocketPath(`${deep}b`, 'linux', '/run/user/1000')).not.toBe(path)
   })
 })
 
