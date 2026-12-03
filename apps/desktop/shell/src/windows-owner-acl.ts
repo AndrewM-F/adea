@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 
 const WINDOWS_SYSTEM_SID = 'S-1-5-18'
 const WINDOWS_ADMINISTRATORS_SID = 'S-1-5-32-544'
@@ -135,8 +135,17 @@ type AclCommandRun = Readonly<{
 }>
 export type AclCommandRunner = (command: string, args: readonly string[]) => AclCommandRun
 
+/**
+ * The absolute path of a Windows system tool (whoami, icacls) under %SystemRoot%\System32. A bare
+ * name resolves through PATH, and under Git Bash or MSYS that finds the GNU `whoami` first, which
+ * has no `/user` and made `adea serve` stop with "cannot tell which Windows user this is".
+ */
+export function windowsSystemTool(name: string, systemRoot = process.env.SystemRoot): string {
+  return win32.join(systemRoot || 'C:\\Windows', 'System32', `${name}.exe`)
+}
+
 function runAclCommand(command: string, args: readonly string[]): AclCommandRun {
-  const result = spawnSync(command, args, {
+  const result = spawnSync(windowsSystemTool(command), args, {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 15_000,
