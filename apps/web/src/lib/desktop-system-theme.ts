@@ -1,6 +1,6 @@
-// The desktop's theme (Appearance › Follow system theme) over the shell bridge: one snapshot at
-// start, then every `system-theme-changed` the shell publishes. A shell that predates the command
-// answers with an error, which reads as no system theme.
+// The desktop's theme over the shell bridge, followed while no mode or theme is picked: one
+// snapshot at start, then every `system-theme-changed` the shell publishes. A shell that predates
+// the command answers with an error, which reads as no system theme.
 import { reportSystemTheme } from '@adea-ai/workspace-ui/system-theme'
 import { invoke, listen } from './desktop-bridge'
 

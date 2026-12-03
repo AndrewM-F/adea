@@ -1,11 +1,13 @@
 /**
- * Appearance › Follow system theme, the renderer's half. The desktop shell reports the desktop's
+ * Following the desktop's theme, the renderer's half. The desktop shell reports the desktop's
  * theme on Linux (`system_theme_snapshot`, `system-theme-changed`): the active Omarchy theme with
- * its palette, or only dark or light from the GNOME colour-scheme key. This module keeps that
- * report and the device-local "follow" switch, and decides what following means: an Omarchy theme
- * the catalogue has is selected by id (Omarchy's Catppuccin is the catalogue's Catppuccin Mocha),
- * one it lacks is imported from its own colours, and a plain freedesktop session sets only the
- * mode. The web lane never receives a report, so the switch never shows there.
+ * its palette, or only dark or light from the GNOME colour-scheme key. There is no switch for it:
+ * while the user has not picked a mode or a theme, Adea follows what the desktop reports, and where
+ * the desktop reports nothing (macOS, Windows, the web lane) the System mode follows the OS light
+ * or dark. This module keeps the report and the device-local "following" state, and decides what
+ * following means: an Omarchy theme the catalogue has is selected by id (Omarchy's Catppuccin is
+ * the catalogue's Catppuccin Mocha), one it lacks is imported from its own colours, and a plain
+ * freedesktop session sets only the mode.
  */
 import {
   APPEARANCE_STORAGE_KEY,
@@ -241,9 +243,9 @@ export function hasChosenTheme(rawAppearance: string | null | undefined): boolea
 }
 
 /**
- * The follow switch as stored: `1` on, `0` off. With nothing stored it starts on, the way a fresh
- * install follows the OS light or dark mode, unless the user already picked a theme or mode. That
- * first answer is written down, so following (which sets the mode) never reads as a choice later.
+ * Whether Adea follows the desktop's theme, as stored: `1` yes, `0` no. With nothing stored it
+ * follows, unless the user already picked a theme or mode. That first answer is written down, so
+ * following (which sets the mode) never reads as a choice later.
  */
 export function readFollowSystemTheme(
   store: Pick<Storage, 'getItem' | 'setItem'> | undefined
@@ -258,6 +260,32 @@ export function readFollowSystemTheme(
   } catch {
     return true
   }
+}
+
+/** The part of the appearance selection that following sets and a user's pick changes. */
+export type FollowedSelection = Readonly<{
+  appearance: string
+  lightThemeId: string
+  darkThemeId: string
+}>
+
+/**
+ * Whether to follow after the selection changed, given the selection following last left. The
+ * same selection is no choice (undefined). Any other is the user's: picking System follows the
+ * desktop again, picking a mode or a theme stops following.
+ */
+export function followAfterSelectionChange(
+  current: FollowedSelection,
+  ours: FollowedSelection
+): boolean | undefined {
+  if (
+    current.appearance === ours.appearance &&
+    current.lightThemeId === ours.lightThemeId &&
+    current.darkThemeId === ours.darkThemeId
+  ) {
+    return undefined
+  }
+  return current.appearance === 'system'
 }
 
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
@@ -283,12 +311,6 @@ export function setFollowSystemTheme(next: boolean): void {
   try {
     storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, next ? '1' : '0')
   } catch {
-    // The switch still holds for this session.
+    // Following still holds for this session.
   }
-}
-
-/** What the Follow row says it follows: `Omarchy: Catppuccin`, or the desktop's dark or light. */
-export function systemThemeLabel(theme: SystemThemeSnapshot): string {
-  if (theme.source === 'omarchy' && theme.name) return `Omarchy: ${titleCase(theme.name)}`
-  return theme.appearance === 'light' ? 'System: Light' : 'System: Dark'
 }

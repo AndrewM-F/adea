@@ -4,6 +4,7 @@ import { flush } from 'solid-js'
 
 import {
   catalogueThemeForSystem,
+  followAfterSelectionChange,
   followSystemTheme,
   hasChosenTheme,
   parseSystemThemeSnapshot,
@@ -12,7 +13,6 @@ import {
   setFollowSystemTheme,
   systemTheme,
   systemThemeDocument,
-  systemThemeLabel,
 } from '../../src/system-theme'
 
 const ANSI = Array.from(
@@ -91,20 +91,6 @@ describe('the shell report', () => {
     reportSystemTheme({ source: 'none', name: null, appearance: null, palette: null })
     flush()
     expect(systemTheme()).toBeUndefined()
-  })
-
-  test('labels what is followed', () => {
-    expect(
-      systemThemeLabel({
-        source: 'omarchy',
-        name: 'tokyo-night',
-        appearance: 'dark',
-        palette: null,
-      })
-    ).toBe('Omarchy: Tokyo Night')
-    expect(
-      systemThemeLabel({ source: 'freedesktop', name: null, appearance: 'light', palette: null })
-    ).toBe('System: Light')
   })
 })
 
@@ -207,5 +193,13 @@ describe('the follow switch', () => {
   test('works without storage', () => {
     expect(readFollowSystemTheme(undefined)).toBe(true)
     expect(hasChosenTheme(null)).toBe(false)
+  })
+
+  test('a pick of a mode or a theme stops following, System resumes it', () => {
+    const ours = { appearance: 'dark', lightThemeId: 'adea-light', darkThemeId: 'catppuccin-mocha' }
+    expect(followAfterSelectionChange({ ...ours }, ours)).toBeUndefined()
+    expect(followAfterSelectionChange({ ...ours, appearance: 'light' }, ours)).toBe(false)
+    expect(followAfterSelectionChange({ ...ours, darkThemeId: 'nord' }, ours)).toBe(false)
+    expect(followAfterSelectionChange({ ...ours, appearance: 'system' }, ours)).toBe(true)
   })
 })
