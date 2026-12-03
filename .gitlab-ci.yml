@@ -1,7 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: 601569e3161d81b9604c490458643f4038647330
+    ref: 372033d1ebc714c3835a923a59a35f48557208ea
     file:
       - templates/base.yml
       - templates/security.yml
@@ -18,6 +18,13 @@ draft-guard:
 update-from-main:
   rules:
     - when: never
+
+# The shared release job starts the tag pipeline that desktop-release runs, which it did
+# unconditionally when this repository last moved the pin. The template now makes that dispatch
+# opt-in, and a Releases API tag emits no push event, so without this the Daily would build nothing.
+release:
+  variables:
+    ADEA_RELEASE_TAG_PIPELINE: '1'
 
 # Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
 # starts from a clean checkout (GIT_CLEAN_FLAGS -ffdx), so without this every `vp run` in every job
