@@ -67,10 +67,19 @@ export const DESKTOP_AUTH_ACCOUNTS = {
  * The synchronous credential-store port. `get` returns `undefined` only when
  * the item is authoritatively absent; every other failure throws (fail closed).
  */
+export class CredentialStorePendingError extends Error {
+  constructor() {
+    super('credential store operation pending')
+  }
+}
+
 export interface DesktopAuthKeychainPort {
   get(account: string): string | undefined
   set(account: string, value: string): void
   delete(account: string): void
+  flushed?(): Promise<void>
+  afterDurable?(account: string, expected: string | undefined, retire: () => void): void
+  assertAvailable?(): void
 }
 
 /** Deterministic in-memory port for tests: same contract, no durability. */
@@ -183,11 +192,10 @@ function unavailableSecretsPort(problem: KeyringProblem): SecretsKeychainPort {
  * reached through Bun.secrets, under the same service and account names as the macOS Keychain.
  *
  * Bun.secrets is asynchronous and the port is synchronous, so the three entries are read once
- * here, at boot, and kept in memory. This store is the only writer, so memory stays the truth for
- * this process: a write or delete lands in memory at once and reaches the keyring in order behind
- * it. A keyring that cannot be read at boot fails closed: every call throws, and Sign in reports the
- * store as unavailable rather than starting an attempt it cannot keep. A later write the keyring
- * refuses is reported through `onWriteFailure`; the value still holds for this run.
+ * here, at boot, and kept in memory. Writes and deletes reach the keyring in order; reads fail
+ * closed while they are pending, and memory reflects only confirmed operations. A keyring failure
+ * is reported and makes this port unavailable until it is reinitialized, rather than exposing
+ * an unconfirmed credential as durable.
  */
 export async function createSecretsKeychainPort(options: {
   secrets: BunSecretsApi | undefined
@@ -212,33 +220,74 @@ export async function createSecretsKeychainPort(options: {
   }
 
   let pending: Promise<void> = Promise.resolve()
+  let failure: Error | undefined
+  let pendingCount = 0
+  const assertAvailable = (): void => {
+    if (failure) throw failure
+  }
   const persist = (write: () => Promise<unknown>): void => {
-    pending = pending.then(write).then(
-      () => undefined,
-      (error: unknown) => options.onWriteFailure?.(classifyKeyringFailure(error))
-    )
+    assertAvailable()
+    pendingCount++
+    pending = pending.then(async () => {
+      try {
+        if (failure) return
+        try {
+          await write()
+        } catch (error) {
+          failure = storeFailure(
+            new KeychainAccessError('unavailable_executable', 'keyring operation failed')
+          )
+          options.onWriteFailure?.(classifyKeyringFailure(error))
+        }
+      } finally {
+        pendingCount--
+      }
+    })
   }
 
   return {
     problem: null,
-    flushed: () => pending,
+    flushed: async () => {
+      await pending
+      assertAvailable()
+    },
+    assertAvailable,
+    afterDurable(account, expected, retire) {
+      persist(async () => {
+        const actual = await secrets.get({ service, name: account })
+        if ((actual ?? undefined) !== expected)
+          throw new Error('credential store read-back mismatch')
+        retire()
+      })
+    },
     get(account) {
+      assertAvailable()
+      if (pendingCount) throw new CredentialStorePendingError()
       if (!accounts.includes(account)) throw new Error('credential store account is not declared')
       return values.get(account)
     },
     set(account, value) {
+      assertAvailable()
       if (!accounts.includes(account)) throw new Error('credential store account is not declared')
       if (value.length === 0) throw new Error('credential store refuses an empty value')
-      values.set(account, value)
-      persist(() => secrets.set({ service, name: account, value }))
+      persist(async () => {
+        await secrets.set({ service, name: account, value })
+        if ((await secrets.get({ service, name: account })) !== value)
+          throw new Error('credential store read-back mismatch')
+        values.set(account, value)
+      })
     },
     delete(account) {
-      values.delete(account)
+      assertAvailable()
+      if (!accounts.includes(account)) throw new Error('credential store account is not declared')
       // Bun.secrets without delete (an older runtime) cannot remove; overwrite is refused for an
       // empty value, so the stale item is left and reported.
       persist(async () => {
         if (!secrets.delete) throw new Error('keyring delete is unavailable')
         await secrets.delete({ service, name: account })
+        if ((await secrets.get({ service, name: account })) !== null)
+          throw new Error('credential store read-back mismatch')
+        values.delete(account)
       })
     },
   }
@@ -312,6 +361,7 @@ const TEMPORARY_WORKSPACE_CODEC: EntryCodec<string> = {
 }
 
 export type DesktopAuthStore = Readonly<{
+  flushed?(): Promise<void>
   clearAuthorizationAttempt(): void
   clearTemporaryWorkspaceCredential(): void
   clearUserSession(): void
@@ -341,7 +391,7 @@ export function createDesktopAuthStore(options: {
 }): DesktopAuthStore {
   const stateDir = join(options.dataDir, 'desktop-state')
   const { port } = options
-  const cacheMs = options.cacheMs ?? DESKTOP_AUTH_READ_CACHE_MS
+  const cacheMs = port.afterDurable ? 0 : (options.cacheMs ?? DESKTOP_AUTH_READ_CACHE_MS)
   const now = options.now ?? Date.now
 
   function legacyPath(entry: Entry<unknown>): string {
@@ -368,6 +418,16 @@ export function createDesktopAuthStore(options: {
    * unreadable or invalid legacy value is treated as absent and left intact;
    * a store failure propagates (fail closed).
    */
+  function retireAfterWrite(account: string, expected: string | undefined, path: string): void {
+    const retire = () => rmSync(path, { force: true })
+    if (port.afterDurable) port.afterDurable(account, expected, retire)
+    else {
+      if (expected !== undefined && port.get(account) !== expected)
+        throw new Error('credential store read-back mismatch')
+      retire()
+    }
+  }
+
   function migrate<T>(entry: Entry<T>): T | null {
     const path = legacyPath(entry as Entry<unknown>)
     if (!existsSync(path)) return null
@@ -381,10 +441,8 @@ export function createDesktopAuthStore(options: {
     if (decoded === null) return null
     const serialized = entry.codec.encode(decoded)
     port.set(entry.account, serialized)
-    if (port.get(entry.account) !== serialized) {
-      throw new Error('credential store read-back mismatch')
-    }
-    rmSync(path, { force: true })
+    retireAfterWrite(entry.account, serialized, path)
+    if (port.afterDurable) throw new CredentialStorePendingError()
     return decoded
   }
 
@@ -392,6 +450,7 @@ export function createDesktopAuthStore(options: {
     // The raw stored value from the last read or write, and when; a failed read is never kept.
     let cached: Readonly<{ stored: string | undefined; at: number }> | undefined
     const read = (): string | undefined => {
+      port.assertAvailable?.()
       const at = now()
       if (cached && at - cached.at < cacheMs) return cached.stored
       cached = undefined
@@ -404,7 +463,7 @@ export function createDesktopAuthStore(options: {
         cached = undefined
         port.delete(entry.account)
         // Clear the legacy file too, so an unmigrated value cannot resurrect.
-        rmSync(legacyPath(entry as Entry<unknown>), { force: true })
+        retireAfterWrite(entry.account, undefined, legacyPath(entry as Entry<unknown>))
       },
       load(): T | null {
         const stored = read()
@@ -419,7 +478,7 @@ export function createDesktopAuthStore(options: {
         cached = undefined
         port.set(entry.account, serialized)
         // A migrated/legacy value must not resurrect after a fresh save.
-        rmSync(legacyPath(entry as Entry<unknown>), { force: true })
+        retireAfterWrite(entry.account, serialized, legacyPath(entry as Entry<unknown>))
       },
     }
   }
@@ -441,6 +500,7 @@ export function createDesktopAuthStore(options: {
   })
 
   return Object.freeze({
+    ...(port.flushed ? { flushed: () => port.flushed!() } : {}),
     clearAuthorizationAttempt: () => authorizationAttempt.clear(),
     clearTemporaryWorkspaceCredential: () => temporaryWorkspace.clear(),
     clearUserSession: () => userSession.clear(),
@@ -451,6 +511,22 @@ export function createDesktopAuthStore(options: {
     saveTemporaryWorkspaceCredential: (value) => temporaryWorkspace.save(value),
     saveUserSession: (value) => userSession.save(value),
   })
+}
+
+/** Finish pending legacy-session migration before starting synchronous identity consumers. */
+export async function prepareDesktopAuthStore(store: DesktopAuthStore): Promise<void> {
+  if (!store.flushed) return
+  try {
+    store.loadUserSession()
+  } catch (error) {
+    if (error instanceof CredentialStorePendingError) {
+      try {
+        await store.flushed()
+      } catch {
+        /* The port remains fail-closed. */
+      }
+    }
+  }
 }
 
 /**

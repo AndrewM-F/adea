@@ -67,6 +67,7 @@ import {
 import {
   createDesktopAuthStore,
   createDesktopSessionLoader,
+  prepareDesktopAuthStore,
   createPlatformKeychainPort,
 } from '../desktop-auth-store'
 import {
@@ -648,6 +649,8 @@ const authStore = createDesktopAuthStore({
   dataDir: DATA_DIR,
   port: authKeychain,
 })
+// Complete legacy migration before identity and Pi startup.
+await prepareDesktopAuthStore(authStore)
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
@@ -854,6 +857,7 @@ const usageLimits = createUsageLimitsHost({
     get: (provider) => usageLimitKeys.get(provider),
     set: (provider, value) => usageLimitKeys.set(provider, value),
     delete: (provider) => usageLimitKeys.delete(provider),
+    flushed: () => usageLimitKeys.flushed?.() ?? Promise.resolve(),
   },
 })
 const shellVoice = createShellVoice({

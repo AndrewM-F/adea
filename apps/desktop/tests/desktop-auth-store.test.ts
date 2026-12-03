@@ -403,14 +403,14 @@ describe('desktop auth store on Linux and Windows: the keyring through Bun.secre
       const store = createDesktopAuthStore({ dataDir, port })
       store.saveAuthorizationAttempt(ATTEMPT)
       store.saveUserSession(SESSION)
-      expect(store.loadAuthorizationAttempt()).toEqual(ATTEMPT)
+      expect(() => store.loadAuthorizationAttempt()).toThrow(/operation pending/)
     })
     await port.flushed()
     expect(items.get(key(DESKTOP_AUTH_ACCOUNTS.userSession))).toBe(JSON.stringify(SESSION))
     expect(items.get(key(DESKTOP_AUTH_ACCOUNTS.authorizationAttempt))).toBe(JSON.stringify(ATTEMPT))
 
     port.delete(DESKTOP_AUTH_ACCOUNTS.userSession)
-    expect(port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBeUndefined()
+    expect(() => port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toThrow(/operation pending/)
     await port.flushed()
     expect(items.has(key(DESKTOP_AUTH_ACCOUNTS.userSession))).toBe(false)
 
@@ -443,7 +443,7 @@ describe('desktop auth store on Linux and Windows: the keyring through Bun.secre
     )
   })
 
-  test('a refused write is reported, and the value holds for this run', async () => {
+  test('a refused write is reported and cannot be read as durable', async () => {
     const { api } = fakeSecrets(
       {},
       { set: new Error('Cannot create an item in a locked collection') }
@@ -454,9 +454,11 @@ describe('desktop auth store on Linux and Windows: the keyring through Bun.secre
       onWriteFailure: (problem) => problems.push(problem),
     })
     port.set(DESKTOP_AUTH_ACCOUNTS.userSession, 'value')
-    await port.flushed()
+    await expect(port.flushed()).rejects.toThrow(/credential store unavailable/)
     expect(problems).toEqual(['keyring_locked'])
-    expect(port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBe('value')
+    expect(() => port.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toThrow(
+      /credential store unavailable/
+    )
   })
 
   test('only the declared accounts are read, under the given service', async () => {
