@@ -284,7 +284,7 @@ describe('running an update', () => {
     }
   })
 
-  test("a failed update carries the manager's own reason, not just the exit code", async () => {
+  test('a failed update reports the known cause without passing through stderr', async () => {
     // mise's shape: progress on stdout, then one long line naming the failure on stderr.
     const failing = fakeProgram(
       [
@@ -305,14 +305,14 @@ describe('running an update', () => {
       )
       expect(error?.code).toBe('unavailable')
       expect(error?.message).toBe(
-        'mise upgrade --bump npm:x exited with 1: ✗ npm:x@2.0.0 1.0s · failed: aube install failed: npm provenance for x@2.0.0 did not verify: bad protocol version'
+        'mise upgrade --bump npm:x exited with 1: The package provenance check could not connect securely.'
       )
     } finally {
       rmSync(failing.dir, { recursive: true, force: true })
     }
   })
 
-  test('a chatty manager keeps the line that names the failure', async () => {
+  test('a chatty manager still reports a recognized failure from the bounded tail', async () => {
     // More progress than a pipe buffer holds: the reason must survive the drain, not the exit.
     const chatty = fakeProgram(
       [
@@ -332,7 +332,7 @@ describe('running an update', () => {
         (reason: unknown) => reason as { code: string; message: string }
       )
       expect(error?.message).toBe(
-        'npm install -g x@latest exited with 1: failed: the registry refused the tarball'
+        'npm install -g x@latest exited with 1: The package source did not provide the requested package.'
       )
     } finally {
       rmSync(chatty.dir, { recursive: true, force: true })
@@ -340,30 +340,23 @@ describe('running an update', () => {
   })
 })
 
-describe("the manager's words for a failure", () => {
-  test('keeps the line that names the failure, without colour or control bytes', () => {
-    expect(
-      failureDetail(
-        [
-          'mise resolving 32 tools',
-          '\u001b[32m✓\u001b[0m npm:pi 2ms',
-          '\u001b[31m✗\u001b[0m npm:codex failed: registry refused the tarball',
-          'ERROR Version: 2026.11.14',
-        ].join('\n')
-      )
-    ).toBe('✗ npm:codex failed: registry refused the tarball')
+describe('safe package-update failure details', () => {
+  test('maps colored output to fixed messages without copying the diagnostic', () => {
+    expect(failureDetail('\u001b[31mERROR\u001b[0m E401 fixture-private-marker')).toBe(
+      'The package source did not authorize the update.'
+    )
+    expect(failureDetail('EACCES fixture-private-marker')).toBe(
+      'The package manager did not have permission to update the installation.'
+    )
+    expect(failureDetail('ETIMEDOUT fixture-private-marker')).toBe(
+      'The package manager could not reach the package source.'
+    )
   })
 
-  test('falls back to the last thing printed, and stays absent without output', () => {
-    expect(failureDetail('downloading\ninstalling')).toBe('installing')
+  test('does not quote unrecognized output', () => {
+    expect(failureDetail('ERROR fixture-private-marker')).toBeUndefined()
+    expect(failureDetail('downloading\ninstalling')).toBeUndefined()
     expect(failureDetail('')).toBeUndefined()
-    expect(failureDetail('   \n\t\n')).toBeUndefined()
-  })
-
-  test('is bounded, so a notice cannot become a log dump', () => {
-    const detail = failureDetail(`failed: ${'x'.repeat(500)}`, 20)
-    expect(detail).toHaveLength(20)
-    expect(detail?.endsWith('…')).toBe(true)
   })
 })
 
