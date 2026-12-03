@@ -80,7 +80,7 @@ test("a lead turn's events render through Dev's chat model", () => {
   // No prompt event precedes a lead turn's own events, so they are the lead turn.
   expect(turns.map((item) => item.id)).toEqual(['lead'])
   const entries = turns[0]!.entries
-  expect(entries.map((entry) => entry.type)).toEqual(['text', 'call', 'activity'])
+  expect(entries.map((entry) => entry.type)).toEqual(['text', 'call'])
 
   // The deltas are one message, ended by the result's summary.
   expect(entries[0]).toMatchObject({
@@ -103,8 +103,8 @@ test("a lead turn's events render through Dev's chat model", () => {
   for (const id of ['evt-3', 'evt-4', 'evt-5', 'evt-6', 'evt-7', 'evt-8', 'evt-9'])
     expect(entryByEventId.get(id)).toBe('evt-3')
 
-  // The usage observation is a line of its own, and its missing figures stay missing.
-  expect(entries[2]).toMatchObject({ type: 'activity', id: 'evt-10' })
+  // The usage observation is not drawn (it feeds Context), and its missing figures stay missing.
+  expect(entryByEventId.has('evt-10')).toBe(false)
   expect(latestUsageFigures(turn, 1)).toEqual({
     model: { providerId: 'anthropic', modelId: 'claude-opus' },
     breakdown: { input: 1200 },

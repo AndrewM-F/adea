@@ -257,6 +257,11 @@
   display: none;
 }
 
+/* The pane's top bar keeps its title and actions clear of the card's top edge. */
+.dev-center [data-slot='split-layout'] > section[data-pane-id] > header {
+  padding-block: 0.25rem 0.125rem;
+}
+
 .dev-center-pane-label {
   display: flex;
   align-items: center;
@@ -267,6 +272,12 @@
   width: 1rem;
   height: 1rem;
   flex: none;
+}
+
+/* The shell a terminal pane runs, dimmed after its title. */
+.dev-center-pane-detail {
+  flex: none;
+  color: var(--muted-foreground);
 }
 
 .dev-terminal-muted,
@@ -353,8 +364,9 @@
   height: 0.1875rem;
 }
 
-/* The Dev sidebar stacks Projects over Files / Source control in a vertical Resizable group (the
-   split is kept per device); each section scrolls on its own. Without the Files
+/* The Dev sidebar stacks Projects over Files / Source control in a vertical Resizable group:
+   Projects fits its rows up to half, Files takes the rest (a moved divider is kept per device);
+   each section scrolls on its own. Without the Files
    section Projects fills the sidebar. */
 /* The split fills the sidebar's content slot edge to edge: each half pads and scrolls on its own.
    The mobile sheet renders the same slot outside .dev-sidebar, so the rule keys on the split. */
@@ -378,10 +390,19 @@
   flex-direction: column;
 }
 
-/* The bottom padding is the gap between the last project and the Files divider. */
+/* The bottom padding is the gap between the last project and the Files divider; the split reads
+   it when it fits Projects to its rows. */
 .dev-sidebar-split__section[data-sidebar-section='projects'] {
   overflow-y: auto;
   padding: 0.5rem 0.5rem 1rem;
+}
+
+/* The projects at their own height, never the panel's, so the split can measure what they need. */
+.dev-sidebar-split__content {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  flex-direction: column;
 }
 
 /* A project row's folder is the Files tree's folder icon, at the same size. */
@@ -783,7 +804,7 @@
   align-items: center;
   min-height: 2rem;
   gap: 0.5rem;
-  padding-inline: 0.5rem;
+  padding: 0.25rem 0.5rem 0.125rem;
   background: var(--surface);
 }
 

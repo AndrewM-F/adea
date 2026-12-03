@@ -1,22 +1,47 @@
 // The CLI agent each terminal is running right now, by terminal id, so surfaces outside the pane
-// (a tab, a session row) can show the same mark as the terminal's own toolbar.
+// (a session tab, a session row) can show the same mark as the terminal's own toolbar.
 import { createCurrentSignal } from '../current-signal'
 
 import type { CliAgent } from './agents'
 
-const [agents, setAgents] = createCurrentSignal<ReadonlyMap<string, CliAgent>>(new Map())
+type RunningAgent = Readonly<{ agent: CliAgent; runtimeSessionId?: string }>
+
+const [agents, setAgents] = createCurrentSignal<ReadonlyMap<string, RunningAgent>>(new Map())
 
 /** The agent the terminal's toolbar shows, or undefined while it runs a plain shell. */
 export function runningTerminalAgent(terminalId: string | undefined): CliAgent | undefined {
-  return terminalId === undefined ? undefined : agents().get(terminalId)
+  return terminalId === undefined ? undefined : agents().get(terminalId)?.agent
 }
 
-/** Called by the terminal pane whenever its toolbar's agent changes, and with undefined on close. */
-export function reportTerminalAgent(terminalId: string, agent: CliAgent | undefined): void {
+/**
+ * The agent running in any terminal of these sessions (a session tab's), the first one found.
+ * A terminal's last report stands while its pane is off screen (another session is shown), since
+ * the terminal and its agent keep running there.
+ */
+export function runningSessionAgent(runtimeSessionIds: readonly string[]): CliAgent | undefined {
+  if (runtimeSessionIds.length === 0) return undefined
+  for (const entry of agents().values())
+    if (entry.runtimeSessionId !== undefined && runtimeSessionIds.includes(entry.runtimeSessionId))
+      return entry.agent
+  return undefined
+}
+
+/**
+ * Called by the terminal pane whenever its toolbar's agent changes, and with undefined once the
+ * agent quits or the terminal ends.
+ */
+export function reportTerminalAgent(
+  terminalId: string,
+  agent: CliAgent | undefined,
+  runtimeSessionId?: string
+): void {
   const current = agents()
-  if (current.get(terminalId)?.id === agent?.id) return
+  const known = current.get(terminalId)
+  if (known?.agent.id === agent?.id && known?.runtimeSessionId === runtimeSessionId) return
+  if (!known && !agent) return
   const next = new Map(current)
-  if (agent) next.set(terminalId, agent)
+  if (agent)
+    next.set(terminalId, { agent, ...(runtimeSessionId !== undefined ? { runtimeSessionId } : {}) })
   else next.delete(terminalId)
   setAgents(next)
 }

@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   defaultRailPreferences,
+  markNewRailApp,
+  RAIL_NEW_APPS_STORAGE_KEY,
+  readNewRailApps,
+  writeNewRailApps,
   normalizeRailPreferences,
   railItemsForViews,
   railMoveAnnouncement,
@@ -191,5 +195,39 @@ describe('rail preferences', () => {
     }
     expect(readRailPreferences(blocked)).toEqual(defaultRailPreferences)
     expect(() => writeRailPreferences(blocked, defaultRailPreferences)).not.toThrow()
+  })
+})
+
+const memory = () => {
+  const values = new Map<string, string>()
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+  }
+}
+
+describe('new rail apps', () => {
+  test('an added app is marked new until it is opened, and the marks persist', () => {
+    const storage = memory()
+    let ids = markNewRailApp(readNewRailApps(storage), 'kanban', true)
+    ids = markNewRailApp(ids, 'usage', true)
+    expect(markNewRailApp(ids, 'usage', true)).toBe(ids)
+    writeNewRailApps(storage, ids)
+    expect(readNewRailApps(storage)).toEqual(['kanban', 'usage'])
+    ids = markNewRailApp(ids, 'kanban', false)
+    writeNewRailApps(storage, ids)
+    expect(readNewRailApps(storage)).toEqual(['usage'])
+    writeNewRailApps(storage, markNewRailApp(ids, 'usage', false))
+    expect(readNewRailApps(storage)).toEqual([])
+  })
+
+  test('unreadable marks read as none', () => {
+    const storage = memory()
+    storage.setItem(RAIL_NEW_APPS_STORAGE_KEY, '{nope')
+    expect(readNewRailApps(storage)).toEqual([])
+    storage.setItem(RAIL_NEW_APPS_STORAGE_KEY, JSON.stringify(['dev', 3, 'dev']))
+    expect(readNewRailApps(storage)).toEqual(['dev'])
+    expect(readNewRailApps(undefined)).toEqual([])
   })
 })

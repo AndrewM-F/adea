@@ -6,7 +6,7 @@
 // the processes and their screens; the authority over who may see or type
 // stays here.
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 
 import type {
   DevCommand,
@@ -33,23 +33,36 @@ import {
 } from './core-terminals'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
 import { prepareCredentialLaunch } from './launch-credential'
+import {
+  createHarnessShellWatcher,
+  harnessCommandLine,
+  type HarnessShellWatcher,
+} from './harness-in-shell'
 import { TERMINAL_LIMITS } from './limits'
 import {
   createShellEventFilter,
   createShellIntegration,
   encodeShellState,
+  initialShellState,
   integratedShell,
   isShellStateEvent,
   rememberShellState,
   type PromptMode,
   type ShellIntegration,
+  type VerifiedShellEvent,
 } from './shell-integration'
 import { completePath } from './path-completion'
+import { readGitBranch } from './git-head'
 import { detectShells, nodeShellDetectionDeps, type ShellDetectionDeps } from './shells'
 
 export type RegisterTerminalRuntimeInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
+  /**
+   * Told when a session's terminal receives submitted input: a person's line (a chunk with Enter
+   * in it) or a delivered prompt. Typing that is never submitted does not count.
+   */
+  onSessionInput?: (runtimeSessionId: string) => void
   authority: ChannelAuthority
   gateway: ChannelGateway
   /** The app's Herdr Core host: the only terminal execution backend. */
@@ -93,6 +106,15 @@ export type RegisterTerminalRuntimeInput = {
    * shell without it (blocks and exit codes then stay unavailable, as for any other shell).
    */
   shellIntegration?: ShellIntegration | null
+  /**
+   * Whether a harness launched into a terminal runs inside the login shell (typed at its first
+   * prompt, so quitting it leaves that shell) rather than as the terminal's program. Defaults to
+   * true; a host with no wrapped login shell, and a workspace-credential launch, run it as the
+   * program regardless.
+   */
+  harnessInShell?: boolean
+  /** Test seam for the harness-in-shell watcher's ready timeout. */
+  harnessShellReadyTimeoutMs?: number
   /** Test seam for the normative 15s read-stream heartbeat scheduler. */
   scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
 }
@@ -120,10 +142,14 @@ export type TerminalRuntimeRegistration = {
   dispose(): void
   /**
    * #400 residue: harness-in-terminal spawn. Runs a HOST-RESOLVED harness
-   * executable (never renderer-supplied argv) as the program of a new terminal
-   * bound to the runtime session, registers it like any terminal, and binds the
-   * caller to the terminal id/generation. Its exit is OBSERVED through Core
-   * (`onTerminalExited`), never assumed.
+   * executable (never renderer-supplied argv) in a new terminal bound to the
+   * runtime session, registers it like any terminal, and binds the caller to
+   * the terminal id/generation. With a wrapped login shell the terminal's
+   * program is that shell and the harness is typed at its first prompt, so
+   * quitting the harness leaves the shell (harness-in-shell.ts); otherwise the
+   * harness is the program. Either way its exit is OBSERVED (Core's exit, or
+   * the wrapper's verified end of the harness command) through
+   * `onTerminalExited`, never assumed.
    */
   spawnHarnessTerminal(request: {
     runtimeSessionId: string
@@ -227,6 +253,11 @@ function folderExists(path: string): boolean {
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
 const FIRST_PAINT_SEQUENCE = '0'
 
+/** Whether a chunk a person typed submits a line: it carries Enter (CR) or a newline. */
+function submitsLine(bytes: Uint8Array): boolean {
+  return bytes.includes(0x0d) || bytes.includes(0x0a)
+}
+
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
 ): TerminalRuntimeRegistration {
@@ -243,6 +274,13 @@ export function registerTerminalRuntime(
   const terminalCwds = new Map<string, string>()
   /** Each terminal's last verified shell state events (S, P, G, N), replayed to a new viewer. */
   const terminalShellState = new Map<string, Map<string, string>>()
+  /** Keeps a terminal's verified state events (and the command running now) for later viewers. */
+  function rememberTerminalShellEvent(terminalId: string, event: VerifiedShellEvent): void {
+    if (!isShellStateEvent(event.kind)) return
+    const latest = terminalShellState.get(terminalId) ?? new Map<string, string>()
+    rememberShellState(latest, event)
+    terminalShellState.set(terminalId, latest)
+  }
   let shellIntegration: ShellIntegration | null | undefined = input.shellIntegration
   /** Installed on first use; a failed install leaves shells running without the wrapper. */
   function integration(): ShellIntegration | null {
@@ -348,12 +386,11 @@ export function registerTerminalRuntime(
   const exitObservers = new Set<
     (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   >()
-  backend.onExit((notice) => {
-    for (const state of readSessions.values()) {
-      if (state.terminalId === notice.terminalId)
-        stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
-    }
-    closeWriteSessions(notice.terminalId, 'terminal exited')
+  function notifyExit(notice: {
+    terminalId: string
+    generation: number
+    exitCode: number | null
+  }): void {
     for (const observer of exitObservers) {
       try {
         observer(notice)
@@ -361,6 +398,28 @@ export function registerTerminalRuntime(
         /* an observer's failure never breaks the terminal runtime */
       }
     }
+  }
+  /**
+   * The harnesses running inside a terminal's shell, by terminal id: a host viewer that types the
+   * harness at the first prompt and observes its exit (harness-in-shell.ts).
+   */
+  const harnessWatchers = new Map<string, { watcher: HarnessShellWatcher; detach: () => void }>()
+  function stopHarnessWatcher(terminalId: string): void {
+    const watching = harnessWatchers.get(terminalId)
+    if (!watching) return
+    harnessWatchers.delete(terminalId)
+    watching.watcher.dispose()
+    watching.detach()
+  }
+  backend.onExit((notice) => {
+    for (const state of readSessions.values()) {
+      if (state.terminalId === notice.terminalId)
+        stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
+    }
+    closeWriteSessions(notice.terminalId, 'terminal exited')
+    // A shell that ended with its harness still in it ends the harness with it.
+    stopHarnessWatcher(notice.terminalId)
+    notifyExit(notice)
   })
 
   const statusObservers = new Set<(notice: TerminalStatusNotice) => void>()
@@ -608,6 +667,13 @@ export function registerTerminalRuntime(
           keep: true,
         })
         inputAuthorityFor(terminalId)
+        // The wrapped shell reports its state at its first prompt, usually before a pane attaches
+        // to read it: seed what is known now, so the first pane shows folder, branch and blocks.
+        if (launch && shell && !terminalShellState.has(terminalId))
+          terminalShellState.set(
+            terminalId,
+            initialShellState({ shell: shell.kind, promptMode, cwd, branch: readGitBranch(cwd) })
+          )
         return recordFor(backend.get(terminalId) ?? created)
       } catch (error) {
         throw coreFailure(error)
@@ -834,11 +900,7 @@ export function registerTerminalRuntime(
       (event) => {
         if (event.kind === 'P' && event.payload.startsWith('/'))
           terminalCwds.set(terminalId, event.payload)
-        if (isShellStateEvent(event.kind)) {
-          const latest = terminalShellState.get(terminalId) ?? new Map<string, string>()
-          rememberShellState(latest, event)
-          terminalShellState.set(terminalId, latest)
-        }
+        rememberTerminalShellEvent(terminalId, event)
       },
       // The terminal starts in its worktree's root, so the Files tree can follow `cd`.
       entry.core.cwd
@@ -975,6 +1037,8 @@ export function registerTerminalRuntime(
       return
     }
     writeState.fence = admitted.fence
+    /** Whether this writer already reported submitted input; one report per stream is enough. */
+    let submitted = false
     session.onFrame = (frame) => {
       if (frame.type !== 'input') {
         session.close('incompatible', 'write streams accept only input frames')
@@ -1001,6 +1065,10 @@ export function registerTerminalRuntime(
         session.close('stale_generation', 'checkpoint restore is pending physical reconciliation')
         writeSessions.delete(grant.grantId)
         return
+      }
+      if (!submitted && submitsLine(frame.bytes)) {
+        submitted = true
+        input.onSessionInput?.(entry.runtimeSessionId)
       }
       backend.write(terminalId, frame.bytes).catch((error: unknown) => {
         try {
@@ -1175,6 +1243,11 @@ export function registerTerminalRuntime(
       return { ok: false, code: missing.code, message: missing.message }
     }
     const terminalId = randomUUID()
+    // The person's own login shell, wrapped, with the harness typed at its first prompt: quitting
+    // the harness leaves that shell. A workspace credential reaches only a program Adea starts
+    // itself (launch-credential.ts), so that launch keeps the harness as the program.
+    const inShell = request.launchCredential ? null : harnessShellLaunch(terminalId)
+    if (inShell) return spawnHarnessInShell(terminalId, cwd, request, inShell)
     const credential = request.launchCredential
       ? await prepareCredentialLaunch({
           runtimeRoot: input.runtimeRoot,
@@ -1208,6 +1281,104 @@ export function registerTerminalRuntime(
     } catch (error) {
       credential?.discard()
       // A terminal created before the credential failed to arrive must not linger.
+      await backend.kill(terminalId).catch(() => undefined)
+      const failure = coreFailure(error)
+      return { ok: false, code: failure.code, message: failure.message }
+    }
+  }
+
+  /** The wrapped login shell a harness runs inside, or null to run the harness as the program. */
+  function harnessShellLaunch(
+    terminalId: string
+  ): { argv: string[]; env: Record<string, string>; shellProfileId: string } | null {
+    if (input.harnessInShell === false) return null
+    const wrapper = integration()
+    if (!wrapper) return null
+    const shell = detectShells(shellDetection).find((candidate) => candidate.login)
+    if (!shell || !integratedShell(shell.kind)) return null
+    const launch = wrapper.launch({
+      terminalId,
+      shellPath: shell.path,
+      kind: shell.kind,
+      promptMode: 'adea',
+      env: process.env,
+    })
+    return launch ? { ...launch, shellProfileId: shell.id } : null
+  }
+
+  async function spawnHarnessInShell(
+    terminalId: string,
+    cwd: string,
+    request: Parameters<TerminalRuntimeRegistration['spawnHarnessTerminal']>[0],
+    shell: { argv: string[]; env: Record<string, string>; shellProfileId: string }
+  ): Promise<
+    | { ok: true; terminalId: string; terminalGeneration: number }
+    | { ok: false; code: DevError['code']; message: string }
+  > {
+    const key = integration()!.keyFor(terminalId)
+    // Typed at a prompt, a missing executable would only print "not found": refuse it here, typed,
+    // as a program Core cannot start is refused.
+    try {
+      accessSync(request.shell, constants.X_OK)
+    } catch {
+      return { ok: false, code: 'spawn_failed', message: 'the harness executable is not available' }
+    }
+    try {
+      const created = await backend.create({
+        terminalId,
+        binding: {
+          runtimeSessionId: request.runtimeSessionId,
+          worktreeId: request.worktreeId,
+          processRecordId: randomUUID(),
+          shellProfileId: shell.shellProfileId,
+        },
+        cwd,
+        argv: shell.argv,
+        env: shell.env,
+        cols: request.cols ?? 80,
+        rows: request.rows ?? 24,
+        // A shell, like any New terminal: replaced if Core loses it, never re-running the harness.
+        keep: true,
+      })
+      inputAuthorityFor(terminalId)
+      const generation = created.generation
+      const watcher = createHarnessShellWatcher({
+        key,
+        command: harnessCommandLine({
+          executable: request.shell,
+          ...(request.args ? { args: request.args } : {}),
+          ...(request.env ? { env: request.env } : {}),
+        }),
+        write: (text) =>
+          void backend.write(terminalId, new TextEncoder().encode(text)).catch(() => undefined),
+        // The harness quit and the shell is back at its prompt: the run ends with the status the
+        // wrapper verified, as a program's exit would end it. The terminal lives on.
+        onEnded: (exitCode) => {
+          stopHarnessWatcher(terminalId)
+          notifyExit({ terminalId, generation, exitCode })
+        },
+        // The host's viewer sees the harness start and finish even with no pane attached; a pane
+        // attaching mid-run is told it runs (encodeShellState) instead of showing its prompt input.
+        onEvent: (event) => rememberTerminalShellEvent(terminalId, event),
+        ...(input.harnessShellReadyTimeoutMs !== undefined
+          ? { readyTimeoutMs: input.harnessShellReadyTimeoutMs }
+          : {}),
+      })
+      let detach: () => void = () => undefined
+      harnessWatchers.set(terminalId, { watcher, detach: () => detach() })
+      // A viewer of the host's own, so the prompt and the exit are seen with no pane open.
+      void backend
+        .attach(terminalId, {
+          onData: (bytes) => watcher.onData(bytes),
+          onClose: () => undefined,
+        })
+        .then((viewer) => {
+          if (harnessWatchers.get(terminalId)?.watcher === watcher) detach = () => viewer.detach()
+          else viewer.detach()
+        })
+        .catch(() => undefined)
+      return { ok: true, terminalId, terminalGeneration: generation }
+    } catch (error) {
       await backend.kill(terminalId).catch(() => undefined)
       const failure = coreFailure(error)
       return { ok: false, code: failure.code, message: failure.message }
@@ -1284,6 +1455,7 @@ export function registerTerminalRuntime(
         inputAuthorities.delete(terminalId)
         terminalCwds.delete(terminalId)
         terminalShellState.delete(terminalId)
+        stopHarnessWatcher(terminalId)
         await backend.end(terminalId).catch(() => undefined)
       })
     )
@@ -1315,6 +1487,7 @@ export function registerTerminalRuntime(
         writeSessions.delete(grantId)
         if (state.fence) inputAuthorities.get(state.terminalId)?.releaseFence(state.fence)
       }
+      for (const terminalId of harnessWatchers.keys()) stopHarnessWatcher(terminalId)
       backend.dispose()
     },
   }

@@ -10,6 +10,7 @@
  * limit) come first, each marked with why, so Review shows exactly what the
  * banner counted.
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { DevError, MutationPlan, Worktree } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, Lock, Square, TriangleAlert } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
@@ -321,7 +322,7 @@ export function CleanupReview(props: {
             (c) => c.kind === 'worktree' && worktreeState(c.id)?.state === 'checking'
           )}
         >
-          <p class="dev-resources__note">Checking archived worktrees…</p>
+          <LoadingIndicator label="Checking archived worktrees" />
         </Show>
 
         <Show when={foreign().length > 0}>

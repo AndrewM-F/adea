@@ -1,5 +1,6 @@
 import type { WorkspaceEventStreamStatus } from '@adea-ai/data'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createEffect, createSignal, Show } from 'solid-js'
 
@@ -24,10 +25,8 @@ export function conversationConnection(
   return undefined
 }
 
-const COPY: Record<NonNullable<ConversationConnection>, string> = {
-  reconnecting: 'Reconnecting…',
-  'refresh-failed': 'Couldn’t refresh. Showing earlier history.',
-}
+/** A reconnect shows a spinner named for it, not loading text; a failed refresh says what failed. */
+const REFRESH_FAILED_COPY = 'Couldn’t refresh. Showing earlier history.'
 
 /** A drop shorter than this (a server drain, a tab coming back) reconnects without a notice. */
 const CONVERSATION_CONNECTION_GRACE_MS = 3_000
@@ -69,7 +68,11 @@ export function ConversationConnectionNotice(
     <Show when={shown()}>
       {(state) => (
         <Alert role="status" data-conversation-connection={state()}>
-          <AlertDescription>{COPY[state()]}</AlertDescription>
+          <AlertDescription>
+            <Show when={state() === 'reconnecting'} fallback={REFRESH_FAILED_COPY}>
+              <Spinner size="sm" label="Reconnecting" />
+            </Show>
+          </AlertDescription>
           <AlertAction>
             <Button size="xs" variant="outline" onClick={() => props.onRetry()}>
               Retry now

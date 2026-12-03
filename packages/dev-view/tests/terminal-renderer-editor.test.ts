@@ -16,7 +16,7 @@ import {
   editorToggleMode,
   pasteNeedsConfirmation,
 } from '../src/terminal/editor'
-import { createRendererPolicy } from '../src/terminal/renderer-policy'
+import { createRendererPolicy, surfaceShown } from '../src/terminal/renderer-policy'
 
 describe('renderer policy', () => {
   test('draws DOM until lazy WebGL loads and falls back to DOM on init failure', () => {
@@ -180,5 +180,26 @@ describe('bottom editor', () => {
     expect(raw.pendingPaste).toBeUndefined()
     const compose = editorToggleMode(raw)
     expect(compose.mode).toBe('compose')
+  })
+})
+
+// Mac check of !885: switching views redrew Claude's output reflowed with a stray rule. The hidden
+// view's terminal was fitted while it measured as nothing, which resized the PTY to a sliver.
+const box = (width: number, height: number, visible?: boolean) => ({
+  isConnected: true,
+  clientWidth: width,
+  clientHeight: height,
+  ...(visible === undefined ? {} : { checkVisibility: () => visible }),
+})
+describe('a hidden surface is never fitted', () => {
+  test('only a laid-out, visible surface is measured', () => {
+    expect(surfaceShown(box(800, 400))).toBe(true)
+    expect(surfaceShown(box(800, 400, true))).toBe(true)
+    // Kept mounted behind another view: visibility or content-visibility hidden.
+    expect(surfaceShown(box(800, 400, false))).toBe(false)
+    // No box (display: none, a collapsed pane) or gone from the document.
+    expect(surfaceShown(box(0, 400))).toBe(false)
+    expect(surfaceShown(box(800, 0))).toBe(false)
+    expect(surfaceShown({ ...box(800, 400), isConnected: false })).toBe(false)
   })
 })

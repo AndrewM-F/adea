@@ -206,9 +206,11 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     )
     await resendStarted
 
-    await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+    const sendAgain = page.getByRole('button', { name: 'Send again', exact: true })
+    await expect(sendAgain).toBeDisabled()
+    await expect(sendAgain.locator('[data-slot="spinner"]')).toBeVisible()
     await expect(
-      page.getByRole('status').filter({ hasText: 'Requesting a verification link…' })
+      page.getByRole('status', { name: 'Requesting a verification link', exact: true })
     ).toBeVisible()
     expect(mocks.resendBodies).toHaveLength(1)
     expect(mocks.resendBodies[0]).toEqual({

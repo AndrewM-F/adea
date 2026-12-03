@@ -209,6 +209,13 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Offline only', ['on device', 'network', 'private speech'], { flash: false }],
     ['Microphone', ['microphone access', 'check microphone', 'permission'], { flash: false }],
   ],
+  prompts: [
+    [
+      'Templates',
+      ['prompt templates', 'saved prompts', 'suggestions', 'snippets', 'quick prompts'],
+      { title: 'Prompt templates' },
+    ],
+  ],
   // Terminal and Code open the Appearance panel on their tab: nothing to flash in the dialog.
   terminal: [
     ['Terminal theme', ['terminal colors', 'terminal palette', 'ansi'], { flash: false }],

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -13,7 +14,7 @@ type AuthView = 'form' | 'check-email'
 
 const LOAD_FAILURE_MESSAGE = 'Couldn’t load sign-in. Check your connection.'
 const CHECK_EMAIL_MESSAGE = 'Check your inbox for a verification link.'
-const RESEND_PENDING_MESSAGE = 'Requesting a verification link…'
+const RESEND_PENDING_LABEL = 'Requesting a verification link'
 const RESEND_GENERIC_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
 const RESEND_DELIVERY_FAILED_MESSAGE =
@@ -311,13 +312,10 @@ export function SignInForm(props: {
               </div>
 
               <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
-                {pending()
-                  ? mode() === 'sign-up'
-                    ? 'Creating account…'
-                    : 'Signing in…'
-                  : mode() === 'sign-up'
-                    ? 'Create account and continue'
-                    : 'Sign in and continue'}
+                <Show when={pending()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                {mode() === 'sign-up' ? 'Create account and continue' : 'Sign in and continue'}
               </Button>
             </form>
           </>
@@ -343,7 +341,9 @@ export function SignInForm(props: {
               aria-live="polite"
               aria-atomic="true"
             >
-              {resendPending() ? RESEND_PENDING_MESSAGE : resendStatus()}
+              <Show when={resendPending()} fallback={resendStatus()}>
+                <Spinner size="sm" label={RESEND_PENDING_LABEL} />
+              </Show>
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -352,7 +352,10 @@ export function SignInForm(props: {
               disabled={!interactiveReady() || resendPending()}
               onClick={resendVerificationEmail}
             >
-              {resendPending() ? 'Sending…' : 'Send again'}
+              <Show when={resendPending()}>
+                <Spinner size="sm" label={false} />
+              </Show>
+              Send again
             </Button>
             <Button
               type="button"

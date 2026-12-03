@@ -14,6 +14,7 @@ import {
 } from '@adea-ai/dev-view/gitbutler'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -251,13 +252,16 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               </div>
               <SwitchCase
                 fallback={
-                  <Caption>
-                    {!props.gitbutler
-                      ? 'Available in the ADEA desktop app.'
-                      : loadFailed()
-                        ? "GitButler status isn't available right now."
-                        : 'Checking GitButler…'}
-                  </Caption>
+                  <Show
+                    when={!props.gitbutler || loadFailed()}
+                    fallback={<Spinner size="sm" label="Checking GitButler" />}
+                  >
+                    <Caption>
+                      {!props.gitbutler
+                        ? 'Available in the ADEA desktop app.'
+                        : "GitButler status isn't available right now."}
+                    </Caption>
+                  </Show>
                 }
               >
                 <Match when={installed()}>

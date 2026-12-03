@@ -1,0 +1,158 @@
+/*
+ * The top bar's notifications: the same items as Home's Needs you widget (one source, the host's
+ * `homeData`), in the side sheet Appearance and Runtime resources use, with more of each item's
+ * context and its actions in place. An approval the app can answer (a lead turn, a session or
+ * member asking for access, a memory to keep) has its choices here, so it is answered without
+ * opening the conversation; everything else opens where it waits.
+ */
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  ItemDescription,
+  ItemGroup,
+  ItemGroupEntry,
+  ItemTitle,
+} from '@adea-ai/ui/components/ui/item'
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@adea-ai/ui/components/ui/sheet'
+import { CircleCheck } from '@lucide/solid'
+import { createSignal, For, Show } from 'solid-js'
+import type { HomeApproval } from './home-view'
+
+/** How long ago, in one short unit: `now`, `4m`, `3h`, `2d`. Undefined when not known. */
+export function notificationAge(since: string | undefined, now: number): string | undefined {
+  if (!since) return undefined
+  const at = Date.parse(since)
+  if (!Number.isFinite(at)) return undefined
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
+export type NotificationsSheetProps = {
+  open: boolean
+  onOpenChange(open: boolean): void
+  /** The Needs you items, newest first; Home's widget shows the same list. */
+  items: readonly HomeApproval[]
+  /** The clock the ages are read against. */
+  now?: number
+  /** Answers an item in place with one of its choices (Approve, Deny, Save, Reject). */
+  onAnswer?(itemId: string, choiceId: string): void
+  /** Opens where the item waits (its session, conversation, or Settings page). */
+  onOpenItem?(itemId: string): void
+  /** Where focus goes when the sheet closes; see `SheetContent`'s `restoreFocusRef`. */
+  restoreFocusTo?: HTMLElement | undefined
+}
+
+export function NotificationsSheet(props: NotificationsSheetProps) {
+  // Answered items leave the list at once; the next read drops them for good.
+  const [answered, setAnswered] = createSignal<ReadonlySet<string>>(new Set())
+  const pending = () => props.items.filter((item) => !answered().has(item.id))
+  const answer = (item: HomeApproval, choiceId: string) => {
+    setAnswered((all) => new Set([...all, item.id]))
+    props.onAnswer?.(item.id, choiceId)
+  }
+  return (
+    <Sheet open={props.open} onOpenChange={props.onOpenChange}>
+      <SheetContent
+        side="end"
+        closeLabel="Close notifications"
+        restoreFocusRef={() => props.restoreFocusTo}
+      >
+        <SheetHeader>
+          <SheetTitle>Notifications</SheetTitle>
+          <SheetDescription>
+            {pending().length === 0
+              ? 'Nothing needs you'
+              : `${pending().length} ${pending().length === 1 ? 'needs' : 'need'} you`}
+          </SheetDescription>
+        </SheetHeader>
+        <SheetBody>
+          <Show
+            when={pending().length}
+            fallback={
+              <p
+                class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground [&_svg]:size-4"
+                data-notifications-empty=""
+              >
+                <CircleCheck class="text-success" aria-hidden="true" />
+                All clear
+              </p>
+            }
+          >
+            <ItemGroup listLabel="Notifications">
+              <For each={pending()}>
+                {(item) => (
+                  <ItemGroupEntry
+                    variant="outline"
+                    data-notification={item.id}
+                    media={
+                      <span
+                        aria-hidden="true"
+                        class="flex size-7 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary"
+                      >
+                        {item.who.slice(0, 1).toUpperCase()}
+                      </span>
+                    }
+                  >
+                    <div class="flex min-w-0 items-center gap-2">
+                      <ItemTitle class="min-w-0 flex-1">{item.title}</ItemTitle>
+                      <Show when={notificationAge(item.since, props.now ?? Date.now())}>
+                        {(age) => (
+                          <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                            {age()}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                    <ItemDescription>
+                      {[item.who, item.detail].filter(Boolean).join(' · ')}
+                    </ItemDescription>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <Show when={item.need}>
+                        {(need) => (
+                          <Badge variant="warning" size="sm">
+                            {need()}
+                          </Badge>
+                        )}
+                      </Show>
+                      <span class="flex-1" />
+                      <For each={item.choices}>
+                        {(choice) => (
+                          <Button
+                            size="xs"
+                            variant={choice.primary ? 'default' : 'outline'}
+                            aria-label={`${choice.label}: ${item.title}`}
+                            onClick={() => answer(item, choice.id)}
+                          >
+                            {choice.label}
+                          </Button>
+                        )}
+                      </For>
+                      <Button
+                        size="xs"
+                        variant={item.choices.length ? 'ghost' : 'outline'}
+                        aria-label={`Open ${item.title}`}
+                        onClick={() => props.onOpenItem?.(item.id)}
+                      >
+                        Open
+                      </Button>
+                    </div>
+                  </ItemGroupEntry>
+                )}
+              </For>
+            </ItemGroup>
+          </Show>
+        </SheetBody>
+      </SheetContent>
+    </Sheet>
+  )
+}

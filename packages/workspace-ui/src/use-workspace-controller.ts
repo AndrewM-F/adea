@@ -238,6 +238,10 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     get channels() {
       return channelData() ?? []
     },
+    /** Whether the conversation list has loaded for this workspace. */
+    get channelsLoaded() {
+      return channelData() !== undefined
+    },
     client: client(),
     createAgent: (input: Parameters<typeof createAgent.mutateAsync>[0]) =>
       createAgent.mutateAsync(input).then(() => undefined),

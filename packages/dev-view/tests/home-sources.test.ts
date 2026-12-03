@@ -73,6 +73,47 @@ describe('running and recent sessions', () => {
     ])
   })
 
+  test('an untouched session waiting for its first message is not Needs you', () => {
+    const fresh = {
+      ...catalog,
+      sessions: [{ ...catalog.sessions[0]!, hasActivity: false }] as unknown as RuntimeSession[],
+    }
+    expect(homeAttentionItems([run('s1', 'awaiting_input')], fresh)).toEqual([])
+    expect(homeAttentionItems([run('s1', 'awaiting_approval')], fresh)).toHaveLength(1)
+  })
+
+  test('a terminal program blocked on the person (OSC 7501) is Needs you for its session', () => {
+    const terminals = [
+      {
+        id: 't1',
+        runtimeSessionId: 's2',
+        state: 'running',
+        agentStatus: { state: 'blocked', kind: 'permission' },
+      },
+      // Exited, or not blocked: nothing.
+      { id: 't2', runtimeSessionId: 's1', state: 'exited', agentStatus: { state: 'blocked' } },
+      { id: 't3', runtimeSessionId: 's1', state: 'running', agentStatus: { state: 'working' } },
+    ]
+    expect(homeAttentionItems([], catalog, terminals)).toEqual([
+      {
+        id: 'session:s2',
+        who: 'Terminal',
+        title: 'Sidebar overflow fix',
+        detail: 'Waiting for approval · adea · fix/sidebar',
+        need: 'Approval',
+        runtimeSessionId: 's2',
+        projectId: 'p1',
+        terminalId: 't1',
+      },
+    ])
+    // A run that already says the session waits is the one item for it.
+    expect(
+      homeAttentionItems([run('s2', 'awaiting_approval')], catalog, terminals).map(
+        (item) => item.who
+      )
+    ).toEqual(['Claude Code'])
+  })
+
   test('sessions waiting on the user become Needs you items that open the session', () => {
     expect(homeAttentionItems([run('s1', 'awaiting_approval')], catalog)).toEqual([
       expect.objectContaining({

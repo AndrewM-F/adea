@@ -38,7 +38,7 @@ const conversation = {
   retention: { maxEvents: 1_000, complete: true },
 }
 
-function mount(customization: Record<string, unknown>) {
+function mount(customization: Record<string, unknown>, mode: 'auto' | 'customize' = 'customize') {
   const host = document.createElement('div')
   document.body.append(host)
   disposers.push(
@@ -47,7 +47,7 @@ function mount(customization: Record<string, unknown>) {
         <ChatComposer
           conversation={conversation as never}
           createPasteBlockId={() => 'block'}
-          mode="customize"
+          mode={mode}
           decisionRequest={(() => ({})) as never}
           decisionConsumer={
             { client: { resolve: async () => ({}) }, onResolved: async () => {} } as never
@@ -59,8 +59,8 @@ function mount(customization: Record<string, unknown>) {
     )
   )
   flush()
-  const pins = host.querySelector('[aria-label="Customize launch pins"]')
-  if (!pins) throw new Error('no Customize pins')
+  const pins = host.querySelector('[aria-label="Launch pins"]')
+  if (!pins) throw new Error('no launch pins')
   return pins
 }
 
@@ -116,4 +116,51 @@ test('the plain model trigger leads with a model icon once a model is pinned', (
   expect(model.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
   expect(model.querySelector('svg')).not.toBeNull()
   expect(trigger(pins, /^Harness: /).getAttribute('title')).toBe('Harness: Pi')
+})
+
+test('Auto shows the pins too, each at its default, as Customize would launch without a pick', () => {
+  const pins = mount(
+    {
+      harnessOptions: [{ id: 'pi', label: 'Pi' }],
+      modelOptions: [{ id: 'model-1', label: 'Fixture model one', provider: 'Fixture' }],
+      effortOptions: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+      ],
+      // A level alone is no pick: the launch stays Auto.
+      effortId: 'high',
+      onHarnessChange: () => {},
+      onModelChange: () => {},
+      onEffortChange: () => {},
+    },
+    'auto'
+  )
+  expect(trigger(pins, /^Harness: /).getAttribute('title')).toBe('Harness: Control Plane default')
+  expect(trigger(pins, /^Reasoning: /).getAttribute('title')).toBe('Reasoning: Medium')
+})
+
+// Mac check of !885: Dev chat draws Agent view's pills and nothing else, so there is no Mode pill to
+// turn Customize on: a pick the host already holds (the last one on this device) is the launch's.
+test('a pick the host holds shows and launches as Customize, with no Agent or Mode pill', () => {
+  const pins = mount(
+    {
+      harnessOptions: [{ id: 'pi', label: 'Pi' }],
+      modelOptions: [{ id: 'model-1', label: 'Fixture model one', provider: 'Fixture' }],
+      harnessId: 'pi',
+      modelId: 'model-1',
+      onHarnessChange: () => {},
+      onModelChange: () => {},
+    },
+    'auto'
+  )
+  expect(trigger(pins, /^Harness: /).getAttribute('title')).toBe('Harness: Pi')
+  expect(trigger(pins, /^Model: /).getAttribute('title')).toBe('Model: Fixture model one')
+  const labels = [...document.querySelectorAll('[aria-label]')].map((element) =>
+    element.getAttribute('aria-label')
+  )
+  expect(labels.some((label) => label?.startsWith('Mode:') || label?.startsWith('Agent:'))).toBe(
+    false
+  )
+  expect(document.querySelector('textarea')?.getAttribute('placeholder')).toBe('Type something...')
 })

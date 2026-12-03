@@ -562,7 +562,9 @@ async function served<T extends { id: string; bodyText?: string }>(
 
 /** The placeholder the workspace shows until its bootstrap names who is signed in. */
 const openingWorkspace = (page: Page) =>
-  page.getByRole('main').filter({ hasText: 'Opening workspace…' })
+  page
+    .getByRole('main')
+    .filter({ has: page.getByRole('status', { name: 'Opening workspace', exact: true }) })
 
 async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
@@ -982,7 +984,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   await openProjectConversation(page, 'Product')
 
   const composer = page.getByRole('textbox', { name: 'Message' }).first()
-  const composerForm = page.locator('form[data-slot="message-composer"]').first()
+  const composerForm = page.locator('form[data-slot="composer-input-box"]').first()
   const describedBy = await composer.getAttribute('aria-describedby')
   expect(describedBy).toBeTruthy()
   await expect(page.locator(`#${describedBy}`)).toContainText(
@@ -1009,7 +1011,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
     return {
       type: button.type,
       formAssociated: Boolean(button.form),
-      insideComposerForm: button.closest('form[data-slot="message-composer"]') !== null,
+      insideComposerForm: button.closest('form[data-slot="composer-input-box"]') !== null,
     }
   })
   expect(mentionButtonSemantics).toEqual({
@@ -1027,7 +1029,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   const readMentionRowPaint = () =>
     page.evaluate(() => {
       const row = document.querySelector<HTMLButtonElement>(
-        'form[data-slot="message-composer"] [data-slot="composer-menu"] button'
+        'form[data-slot="composer-input-box"] [data-slot="composer-menu"] button'
       )
       const frame = row?.closest('.conventional-workspace')
       if (!row || !frame) return null
@@ -1051,7 +1053,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   // (lint-held), and speech recognition cannot run in this lane, so the
   // contract pinned here is the region itself.
   const composerStatus = page
-    .locator('form[data-slot="message-composer"] > [role="status"]')
+    .locator('form[data-slot="composer-input-box"] > [data-slot="composer-status"]')
     .first()
   await expect(composerStatus).toBeAttached()
   await expect(composerStatus).toHaveText(/Sending message|^$/)
@@ -1242,7 +1244,7 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   await page.getByRole('button', { name: 'Thread', exact: true }).first().click()
   await expect(pane).toHaveAttribute('data-conversation-thread-open')
   await expect(page.locator('#composer-thread-message-root')).toBeVisible()
-  await expect(pane.locator('form[data-slot="message-composer"]').first()).toBeHidden()
+  await expect(pane.locator('form[data-slot="composer-input-box"]').first()).toBeHidden()
   await page.getByRole('button', { name: 'Cancel reply' }).click()
   await expect(pane).not.toHaveAttribute('data-conversation-thread-open')
   await expect(projectComposer).toBeVisible()
@@ -2009,7 +2011,7 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
   // must not also carry the conversation transcript's 40px outer gutters.
   const threadComposerGutters = await page.evaluate(() => {
     const composer = document.querySelector<HTMLElement>(
-      '[data-conventional-thread] form[data-slot="message-composer"]'
+      '[data-conventional-thread] form[data-slot="composer-input-box"]'
     )
     if (!composer) return null
     const style = getComputedStyle(composer)
@@ -4172,7 +4174,7 @@ test.describe('touch workspace sidebar actions', () => {
     await sidebar.getByRole('button', { name: 'Research Agent', exact: true }).click()
     // The switch is pending on the held chunk: the view shows its loading
     // state, the sheet is closed and focus is back on the toggle.
-    await expect(page.getByText('Opening workspace…')).toBeVisible()
+    await expect(page.getByRole('status', { name: 'Opening workspace', exact: true })).toBeVisible()
     await expect(sidebar).not.toBeVisible()
     await expect(navigationToggle).toBeFocused()
     const beforeChunk = await detachments()
@@ -4440,11 +4442,12 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
   })
 
   await expect(workspaceSelector).toHaveAccessibleName(workspaceSwitcherName(currentWorkspace.name))
-  await expect(notifications).toBeDisabled()
+  // The bell opens the notifications sheet (Needs you), so it is a live control.
+  await expect(notifications).toBeEnabled()
   for (const [name, control, interactive] of [
     ['workspace selector', workspaceSelector, true],
     ['context toggle', contextToggle, true],
-    ['Notifications', notifications, false],
+    ['Notifications', notifications, true],
     ['Threads toggle', utilityToggle, true],
   ] as const) {
     await expect(control, `${name} renders at 390px`).toBeVisible()
@@ -4710,7 +4713,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
       }
     }
     await expectWorkspaceSwitcherChrome(controls[3]!)
-    await expect(toolbar.getByRole('button', { name: 'Notifications', exact: true })).toBeDisabled()
+    await expect(toolbar.getByRole('button', { name: 'Notifications', exact: true })).toBeEnabled()
     await expect
       .poll(
         () =>
@@ -4833,7 +4836,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
       }
     }
     await expectWorkspaceSwitcherChrome(leading[3]!)
-    await expect(trailing[2]!).toBeDisabled()
+    await expect(trailing[2]!).toBeEnabled()
     await expect
       .poll(() =>
         toolbar.evaluate((element) => {

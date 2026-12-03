@@ -56,6 +56,12 @@ export type ProjectSessionRuntime = Readonly<{
    * it grants no authority — every gated operation re-checks its own
    * scope/resource/generation bindings after resolving the record. */
   getSession(runtimeSessionId: string): LocalRuntimeSession | undefined
+  /**
+   * Records that a session has had activity (a submitted line, a delivered prompt or an agent
+   * turn). Durable and one-way; it changes neither the generation nor the version, so nothing
+   * bound to either goes stale. Unknown and remote sessions are ignored.
+   */
+  markSessionActive(runtimeSessionId: string): void
   getRemoteSession(runtimeSessionId: string): RemoteRuntimeSession | undefined
   attachRemoteSession(
     input: {
@@ -745,6 +751,23 @@ export function registerProjectSessionRuntime(input: {
     return input.piSessions
   }
 
+  /**
+   * Archive and rename are navigation metadata: they never touch a terminal, a harness or input
+   * ownership. A launch or an input transfer bumps the session generation on the host without the
+   * person's list hearing of it at once, so a close bound to the generation the list last read was
+   * refused ("is owned by generation 2") and the session could not be closed. Any generation this
+   * session has had names it, so one at or below the current generation is accepted; a generation
+   * the session never reached is still refused.
+   */
+  function requireNavigationGeneration(session: LocalRuntimeSession, expected: number): void {
+    if (Number.isSafeInteger(expected) && expected >= 1 && expected <= session.generation) return
+    throw new DevAuthorityError(
+      'stale_generation',
+      `runtime session ${session.id} is owned by generation ${session.generation}`,
+      session.version
+    )
+  }
+
   function publishSession(session: AnyRuntimeSession, kind: string): void {
     input.publish?.('dev.session.updated', {
       kind,
@@ -1313,6 +1336,8 @@ export function registerProjectSessionRuntime(input: {
         worktreeId: body.worktreeId,
         lifecycle: 'preparing',
         archived: false,
+        // Nothing has happened in it yet; the first submitted line or agent turn sets it.
+        hasActivity: false,
         projection: 'structured',
         generation: 1,
         version: 1,
@@ -1418,12 +1443,7 @@ export function registerProjectSessionRuntime(input: {
         reason?: string
       }
       const session = findSession(body.runtimeSessionId)
-      if (session.generation !== body.expectedGeneration)
-        throw new DevAuthorityError(
-          'stale_generation',
-          `runtime session ${session.id} is owned by generation ${session.generation}`,
-          session.version
-        )
+      requireNavigationGeneration(session, body.expectedGeneration)
       if (session.archived)
         throw new DevAuthorityError(
           'invalid_state',
@@ -1445,12 +1465,7 @@ export function registerProjectSessionRuntime(input: {
       requireScope(command, input.scope)
       const body = devOperationDecoders['dev.session.rename'].request(command.body)
       const session = findSession(body.runtimeSessionId as string)
-      if (session.generation !== (body.expectedGeneration as number))
-        throw new DevAuthorityError(
-          'stale_generation',
-          `runtime session ${session.id} is owned by generation ${session.generation}`,
-          session.version
-        )
+      requireNavigationGeneration(session, body.expectedGeneration as number)
       // The name is navigation metadata, like the archive flag: it never touches the terminal,
       // the harness or the worktree, so an archived session can be renamed too.
       const displayName = (body.displayName as string).replace(/\s+/g, ' ').trim()
@@ -1672,9 +1687,16 @@ export function registerProjectSessionRuntime(input: {
         )
       if (checkpointRestoreId !== undefined && commits.length >= 1000)
         throw new DevAuthorityError('limit_exceeded', 'checkpoint session commit capacity reached')
+      // Activity is one-way: a sibling authority writing back a copy it read before the session
+      // had any never clears it.
+      const stored = record.sessions.find((entry) => entry.id === session.id)
+      const kept =
+        stored?.kind !== 'control_plane_remote' && stored?.hasActivity && !session.hasActivity
+          ? { ...session, hasActivity: true }
+          : session
       const next = {
         ...record,
-        sessions: upsert(record.sessions, session),
+        sessions: upsert(record.sessions, kept),
         ...(checkpointRestoreId !== undefined
           ? {
               checkpointRestoreCommits: [
@@ -1700,6 +1722,18 @@ export function registerProjectSessionRuntime(input: {
     getSession(runtimeSessionId) {
       const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
       return session?.kind === 'control_plane_remote' ? undefined : session
+    },
+    markSessionActive(runtimeSessionId) {
+      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      if (!session || session.kind === 'control_plane_remote' || session.hasActivity) return
+      const next = {
+        ...record,
+        sessions: record.sessions.map((entry) =>
+          entry.id === runtimeSessionId ? { ...session, hasActivity: true } : entry
+        ),
+      }
+      save(next)
+      record = next
     },
     getRemoteSession(runtimeSessionId) {
       const session = record.sessions.find((entry) => entry.id === runtimeSessionId)

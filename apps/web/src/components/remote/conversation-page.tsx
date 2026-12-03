@@ -130,11 +130,6 @@ function Conversation(props: ConversationProps) {
                       .mutateAsync({ action: 'read', channelId: current().id, lastReadSequence })
                       .then(() => undefined)
                   }
-                  onMarkUnread={() =>
-                    markChannel
-                      .mutateAsync({ action: 'unread', channelId: current().id })
-                      .then(() => undefined)
-                  }
                   onMarkThreadRead={(rootId, lastReadSequence) =>
                     markThread
                       .mutateAsync({

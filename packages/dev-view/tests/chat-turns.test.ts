@@ -50,7 +50,7 @@ describe('buildChatTurns', () => {
 
   test('events before any prompt form a lead turn without a user message', () => {
     const { turns: built } = turns([
-      event('session.ready', {}, 's1'),
+      event('session.failed', {}, 's1'),
       event('turn.user_input', { text: 'hi' }, 'u1'),
     ])
     expect(built[0]).toMatchObject({ id: 'lead' })
@@ -105,15 +105,32 @@ describe('buildChatTurns', () => {
     expect(built[0]?.entries.every((entry) => entry.type === 'activity')).toBe(true)
   })
 
-  test('unknown kinds, terminal and usage events stay visible, in position', () => {
+  test('session and run lifecycle bookkeeping is never drawn, and makes no lead turn', () => {
+    const { turns: built } = turns([
+      event('session.starting', {}, 's1'),
+      event('run.created', {}, 'r1'),
+      event('run.ready', {}, 'r2'),
+      event('turn.user_input', { text: 'q' }, 'u1'),
+      event('turn.assistant_delta', { text: 'Hel' }, 'd1'),
+      event('usage.observed', { tokens: 3 }, 'x1'),
+      event('turn.assistant_delta', { text: 'lo' }, 'd2'),
+      event('run.completed', {}, 'r3'),
+      event('session.completed', {}, 's2'),
+      event('run.failed', {}, 'r4'),
+    ])
+    expect(built.map((turn) => turn.id)).toEqual(['u1'])
+    expect(built[0]?.entries.map((entry) => entry.id)).toEqual(['d1', 'r4'])
+    expect(built[0]?.entries[0]).toMatchObject({ type: 'text', text: 'Hello' })
+  })
+
+  test('unknown kinds and terminal events stay visible, in position', () => {
     const { turns: built } = turns([
       event('turn.user_input', { text: 'q' }, 'u1'),
       event('file.observed', { path: '/Users/me/secret.txt' }, 'f1'),
-      event('usage.observed', { tokens: 3 }, 'x1'),
       event('terminal.cwd_changed', {}, 'c1'),
       event('wat.is.this' as RuntimeEvent['kind'], { a: 1 }, 'z1'),
     ])
-    expect(built[0]?.entries.map((entry) => entry.id)).toEqual(['f1', 'x1', 'c1', 'z1'])
+    expect(built[0]?.entries.map((entry) => entry.id)).toEqual(['f1', 'c1', 'z1'])
     const shown = built[0]?.entries.map((entry) =>
       entry.type === 'activity' ? { label: entry.item.label, text: entry.item.text } : entry
     )

@@ -14,7 +14,7 @@ async function chooseHarness(page: import('@playwright/test').Page, name: string
     .getByRole('button', { name: /^Model:/ })
     .click()
   await page.getByRole('tab', { name, exact: true }).click()
-  await page.getByRole('option', { name: /Harness default/ }).click()
+  await page.getByRole('option', { name: /^Default/ }).click()
   await expect(page.getByRole('tab', { name, exact: true })).toHaveCount(0)
 }
 
@@ -39,7 +39,6 @@ test('a Dev session shown as chat offers Resolve & launch without reading anythi
 }) => {
   await mount(page)
 
-  await expect(composerPill(page, 'Mode')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Resolve & launch' })).toBeVisible()
   const report = await page.evaluate(() => window.desktopRuntimeChatHarness.report())
   expect(report.calls).not.toContain('dev.harness.inventory')
@@ -96,7 +95,6 @@ test('Customize starts from the harness and model picked last, and nothing is ke
         )
       )
       .toBe(true)
-    await chooseComposerPill(page, 'Mode', 'Customize')
     return page.getByRole('group', { name: 'Model', exact: true })
   }
 
@@ -144,9 +142,7 @@ test('Customize starts from the harness and model picked last, and nothing is ke
   await page.reload()
   await mount(page)
   const forgotten = await readMachine()
-  await expect(
-    forgotten.getByRole('button', { name: /^Model: Control Plane default/ })
-  ).toBeVisible()
+  await expect(forgotten.getByRole('button', { name: /^Model: Default/ })).toBeVisible()
 })
 
 test('Customize offers a reasoning level only to a harness that takes one, sends it with the launch, and remembers it per harness', async ({
@@ -160,7 +156,6 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
     await page.getByRole('textbox', { name: 'Message runtime' }).fill('Look at the failing build.')
     await page.getByRole('button', { name: 'Resolve & launch' }).click()
     await expect.poll(async () => (await launched()).length).toBeGreaterThan(0)
-    await chooseComposerPill(page, 'Mode', 'Customize')
   }
 
   await mount(page)
@@ -168,8 +163,9 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
   const reasoning = composerPill(page, 'Reasoning')
   // Claude Code is the first harness on this machine and takes five levels.
   await expect(reasoning).toBeVisible()
+  // Every option is a real level, Claude Code's own default pre-selected.
+  await expectComposerPill(page, 'Reasoning', 'High')
   expect(await composerPillOptions(page, 'Reasoning')).toEqual([
-    'Harness default',
     'Low',
     'Medium',
     'High',
@@ -203,8 +199,8 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
   await mount(page)
   await customize()
   await expectComposerPill(page, 'Reasoning', 'Extra high')
-  // Choosing the harness default clears it, and nothing stale is sent or kept.
-  await chooseComposerPill(page, 'Reasoning', 'Harness default')
+  // Choosing another level replaces it, and nothing stale is kept.
+  await chooseComposerPill(page, 'Reasoning', 'Low')
   await expect.poll(remembered).not.toContain('xhigh')
 })
 
@@ -217,7 +213,6 @@ test('Customize offers a Codex model only the reasoning levels it advertises, an
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Look at the failing build.')
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
   await expect.poll(async () => (await launched()).length).toBeGreaterThan(0)
-  await chooseComposerPill(page, 'Mode', 'Customize')
   await chooseHarness(page, 'Codex')
 
   const model = page.getByRole('group', { name: 'Model', exact: true })
@@ -226,27 +221,17 @@ test('Customize offers a Codex model only the reasoning levels it advertises, an
     await page.getByRole('listbox').getByRole('option', { name }).click()
   }
   // The harness picks the model, so only the three every Codex model takes.
-  expect(await composerPillOptions(page, 'Reasoning')).toEqual([
-    'Harness default',
-    'Low',
-    'Medium',
-    'High',
-  ])
+  expect(await composerPillOptions(page, 'Reasoning')).toEqual(['Low', 'Medium', 'High'])
+  await expectComposerPill(page, 'Reasoning', 'Medium')
 
   await pick(/GPT Big/)
-  expect(await composerPillOptions(page, 'Reasoning')).toEqual([
-    'Harness default',
-    'Low',
-    'High',
-    'Max',
-    'Ultra',
-  ])
+  expect(await composerPillOptions(page, 'Reasoning')).toEqual(['Low', 'High', 'Max', 'Ultra'])
   await chooseComposerPill(page, 'Reasoning', 'Ultra')
 
   // A model without that level offers neither it nor the old choice.
   await pick(/GPT Small/)
-  expect(await composerPillOptions(page, 'Reasoning')).toEqual(['Harness default', 'Low', 'High'])
-  await expectComposerPill(page, 'Reasoning', 'Harness default')
+  expect(await composerPillOptions(page, 'Reasoning')).toEqual(['Low', 'High'])
+  await expectComposerPill(page, 'Reasoning', 'Low')
 
   await pick(/GPT Big/)
   await expectComposerPill(page, 'Reasoning', 'Ultra')
@@ -291,7 +276,9 @@ test('a late attach cannot replace a newer selected session', async ({ page }) =
     window.desktopRuntimeChatHarness.delayNextAttach()
     window.desktopRuntimeChatHarness.selectSecond()
   })
-  await expect(page.getByText('Opening conversation…')).toBeVisible()
+  await expect(
+    page.getByRole('status', { name: 'Opening conversation', exact: true })
+  ).toBeVisible()
   await page.evaluate(() => window.desktopRuntimeChatHarness.selectFirst())
   await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
   await page.evaluate(() => window.desktopRuntimeChatHarness.resolveAttach())

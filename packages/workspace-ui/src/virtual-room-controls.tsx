@@ -7,6 +7,7 @@ import {
   useArchiveChannelMutation,
   useChannelListQuery,
   useMarkAllReadMutation,
+  useMarkChannelReadMutation,
   usePrefetchChannelMessages,
   useReadStateQuery,
   useUpdateChannelMutation,
@@ -59,6 +60,7 @@ export function VirtualRoomControls(props: {
   const updateChannelMutation = useUpdateChannelMutation(client(), mutationWorkspaceId)
   const archiveChannelMutation = useArchiveChannelMutation(client(), mutationWorkspaceId)
   const markAllReadMutation = useMarkAllReadMutation(client(), mutationWorkspaceId)
+  const markChannelMutation = useMarkChannelReadMutation(client(), mutationWorkspaceId)
   const prefetchChannelMessages = usePrefetchChannelMessages(client(), workspaceId)
   const audienceEpoch = useWorkspaceState(
     (state) => state.conversationAudienceEpochs[workspaceId() ?? ''] ?? 0
@@ -231,6 +233,11 @@ export function VirtualRoomControls(props: {
           routeToAgent('conversation')
         }}
         onMarkAllRead={() => markAllReadMutation.mutateAsync().then(() => undefined)}
+        onMarkChannelUnread={(channel) =>
+          markChannelMutation
+            .mutateAsync({ action: 'unread', channelId: channel.id })
+            .then(() => undefined)
+        }
         onOpenAgents={() => routeToAgent('agents')}
         onRenameChannel={renameChannel}
         onSelectChannel={selectChannel}

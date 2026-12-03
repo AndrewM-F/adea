@@ -8,11 +8,12 @@ import { isDesktopRuntime, startRendererStorageCarryOver } from '../../lib/deskt
 import { startExternalLinkHandoff } from '../../lib/desktop-external-links'
 import { ENTRY_ACCESS_HEADER } from '../http-policy.mjs'
 import { workspaceMount } from '../workspace-mount-lazy'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 function Loading() {
   return (
     <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <p>Opening workspace…</p>
+      <LoadingIndicator label="Opening workspace" />
     </main>
   )
 }

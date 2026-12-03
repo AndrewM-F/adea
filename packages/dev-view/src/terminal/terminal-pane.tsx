@@ -47,7 +47,7 @@ import {
 import { isDevChordInTerminal } from '../keyboard'
 import { isImeComposing, routePaneKey } from './pane-keys'
 import { attachLazyWebgl, createLazySearch } from './lazy-addons'
-import { createRendererPolicy } from './renderer-policy'
+import { createRendererPolicy, surfaceShown } from './renderer-policy'
 import {
   createSearchState,
   searchClose,
@@ -76,7 +76,7 @@ import {
 import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
-import { agentExitInput, cliAgentNamed, detectCliAgent, type CliAgent } from './agents'
+import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
 import {
   blockMarkdown,
@@ -108,6 +108,7 @@ import {
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Toggle } from '@adea-ai/ui/components/ui/toggle'
 import { ArrowDown, ArrowUp, X } from '@lucide/solid'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -167,7 +168,16 @@ export type TerminalPaneProps = {
    * cannot create terminals; the launch menu then has no such row.
    */
   onNewTerminal?: () => void
-  /** Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). */
+  /**
+   * Starts a new terminal that runs `command` as it opens: where the launch menu starts an agent
+   * while this terminal is busy (an agent or a command runs in it). Absent where the surface
+   * cannot create terminals.
+   */
+  onNewAgentTerminal?: (command: string) => void
+  /**
+   * Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). Not
+   * told on unmount: the terminal keeps running.
+   */
   onAgent?: (agent: CliAgent | undefined) => void
   /** What runs at the prompt now (the agent's name, else the command), undefined when idle. */
   onRunningCommand?: (running: string | undefined) => void
@@ -180,13 +190,22 @@ export type TerminalPaneProps = {
   ended?: boolean
   /** Reports the user's confirmed shell choice; never called automatically. */
   onShellProfileSelected?: (profileId: string) => void
-  /** Per-worktree seed for the bottom editor's command history. */
-  commandHistory?: readonly string[]
   /**
-   * A CLI agent the host started as this terminal's program (no shell): the agent toolbar shows
-   * for it the whole time. Agents started from a shell are found from the command line instead.
+   * The project's command history, newest first, for the command input's suggestions. When given
+   * it is followed as it changes (other terminals of the project add to it); `onCommand` reports
+   * each command this terminal runs so the owner can add it.
    */
-  agentProgram?: string
+  commandHistory?: readonly string[]
+  /** Told each command this terminal runs, from the shell's report or the command input. */
+  onCommand?: (command: string) => void
+  /** Told the shell's name (zsh, bash, fish) when the shell wrapper reports it. */
+  onShell?: (shell: string | undefined) => void
+  /**
+   * A CLI agent the host started as this terminal's program (no shell), such as the default
+   * harness a new session opens with: the agent toolbar shows it the whole time. Agents started
+   * from a shell are found from the command line instead.
+   */
+  agentProgram?: CliAgent
   /** What the terminal's program last reported about itself (OSC 7501). */
   agentStatus?: { state: string; kind?: string }
   /** Voice input and a file picker for the agent toolbar, when the host has them. */
@@ -218,6 +237,20 @@ export type TerminalPaneProps = {
   onClose?: () => void
 }
 
+/** Keys that would edit the shell's own (hidden) line in ADEA view; the command input takes them. */
+const GRID_EDITING_KEYS: ReadonlySet<string> = new Set([
+  'Enter',
+  'Backspace',
+  'Delete',
+  'Tab',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+])
+
 /** One encoder for every input path: typing runs per keystroke. */
 const ENCODER = new TextEncoder()
 /** What a person types to leave an agent. */
@@ -227,13 +260,18 @@ const view = () => toolbarPreferences().view
 const appearance = () => toolbarPreferences().appearance
 /** How long a surface size must hold before the PTY is told about it. */
 const PTY_RESIZE_SETTLE_MS = 100
+/** How often a fit held while the view is hidden checks whether it shows again. */
+const HIDDEN_FIT_POLL_MS = 200
 
-/** The connection state as the pane says it, when it says it at all (only while not open). */
+/**
+ * The connection state while not open, as a spinner's accessible name: the pane draws no loading
+ * text, only the spinner.
+ */
 const CONNECTION_LABELS: Readonly<Record<string, string>> = {
-  idle: 'Connecting…',
-  connecting: 'Connecting…',
-  reconnecting: 'Reconnecting…',
-  closed: 'Disconnected. Reconnecting…',
+  idle: 'Connecting',
+  connecting: 'Connecting',
+  reconnecting: 'Reconnecting',
+  closed: 'Disconnected, reconnecting',
 }
 
 export function TerminalPane(props: TerminalPaneProps) {
@@ -289,9 +327,16 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
   const [altScreen, setAltScreen] = createSignal(false)
-  const [history, setHistory] = createSignal<readonly string[]>(
+  const [localHistory, setLocalHistory] = createSignal<readonly string[]>(
     untrack(() => props.commandHistory ?? [])
   )
+  /** Newest first: the project's history when the owner keeps one, else this terminal's own. */
+  const history = () => props.commandHistory ?? localHistory()
+  function rememberRun(command: string): void {
+    if (command.trim() === '') return
+    setLocalHistory((current) => rememberCommand(current, command))
+    props.onCommand?.(command.trim())
+  }
   const [inputDraft, setInputDraft] = createSignal('')
   const [inputHistoryIndex, setInputHistoryIndex] = createSignal<number | null>(null)
   let commandInputElement: HTMLTextAreaElement | undefined
@@ -324,14 +369,28 @@ export function TerminalPane(props: TerminalPaneProps) {
       ? `Running ${command}. Keys go to the program.`
       : 'Running. Keys go to the program.'
   }
-  const atPrompt = () => gridBlocks() && !altScreen() && currentBlock()?.state === 'prompt'
-  /** ADEA view at an idle prompt: typing belongs to the command input, not the grid. */
-  const promptTakesInput = () => atPrompt() && showCommandInput() && !inputBusy()
-  const runningAgent = createMemo(() => {
-    if (props.agentProgram) return cliAgentNamed(props.agentProgram)
-    const block = currentBlock()
-    return block?.state === 'running' && block.command ? detectCliAgent(block.command) : undefined
-  })
+  /**
+   * ADEA view with the shell wrapper live and nothing running: typing belongs to the command input,
+   * never the grid. The grid's blank prompt line is the shell's own (PS1) line editor, which only
+   * Shell view uses. A pane that attached to a shell already at its prompt has seen no prompt mark
+   * yet (the screen is repainted, the mark is not), so "no block yet" counts as idle too. While a
+   * program runs (a block in its running state, a full-screen program, or a CLI agent, including
+   * the host's harness running inside the wrapper shell) the input is hidden or busy, so the grid
+   * keeps the keys and passes them to the program.
+   */
+  const promptTakesInput = () => gridBlocks() && showCommandInput() && !inputBusy()
+  /**
+   * The host's harness quit back to the shell it ran in (a newer host types it at the shell's
+   * first prompt): from then on the shell's own reports name what runs, not `agentProgram`.
+   */
+  const [programQuit, setProgramQuit] = createSignal(false)
+  const runningAgent = createMemo(() =>
+    runningCliAgent({
+      block: currentBlock(),
+      shellReports: gridBlocks(),
+      ...(props.agentProgram && !programQuit() ? { program: props.agentProgram } : {}),
+    })
+  )
   /**
    * The agent this pane was last asked to start (the launch menu, the command input, or a command
    * typed at the terminal). The shell's own report is the authority when it has one; this names
@@ -345,8 +404,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     (state) => {
       const previous = previousBlockState
       previousBlockState = state
-      // Back at the prompt: whatever ran has exited.
-      if (state === 'prompt' && previous === 'running') setHintedAgent(undefined)
+      // Back at the prompt: whatever ran has exited, the host's harness included.
+      if (state === 'prompt' && previous === 'running') {
+        setHintedAgent(undefined)
+        if (untrack(() => props.agentProgram)) setProgramQuit(true)
+      }
     }
   )
   const toolbarAgent = createMemo(
@@ -360,7 +422,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       notify?.(agent)
     }
   )
-  onCleanup(() => props.onAgent?.(undefined))
+  // No report on unmount: the terminal (and its agent) keeps running while its pane is off screen.
+  // The owner clears the agent when the terminal ends.
   createEffect(
     () => ({
       notify: props.onRunningCommand,
@@ -479,7 +542,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         { kind: 'preexec', command: event.command, at: new Date().toISOString(), sequence },
         sequence
       )
-      setHistory((current) => rememberCommand(current, event.command))
+      rememberRun(event.command)
     } else if (event.kind === 'D') {
       recordObservation(
         { kind: 'precmd', exitCode: event.exitCode, at: new Date().toISOString(), sequence },
@@ -525,7 +588,13 @@ export function TerminalPane(props: TerminalPaneProps) {
       transport.write(ENCODER.encode(held))
     }
     if (view() !== 'adea' || !paneFocused) return
-    if (kind === 'A') queueMicrotask(() => commandInputElement?.focus())
+    // A prompt hands typing to the command input only when the input takes it: the host's harness
+    // runs inside the wrapper shell, so the shell's first prompt comes before the harness starts,
+    // and the grid must keep the keys for it.
+    if (kind === 'A')
+      queueMicrotask(() => {
+        if (promptTakesInput()) commandInputElement?.focus()
+      })
     if (kind === 'C' && inputFocused) terminal.focus()
   }
 
@@ -633,7 +702,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
     // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
     const payload = draft.includes('\n') ? `\x1b[200~${draft}\x1b[201~\r` : `${draft}\r`
-    if (gridBlocks() && currentBlock()?.state !== 'prompt') {
+    if (!gridBlocks()) rememberRun(draft)
+    if (gridBlocks() && currentBlock()?.state === 'done') {
       heldCommand = payload
       setInputDraft('')
       setInputHistoryIndex(null)
@@ -672,15 +742,19 @@ export function TerminalPane(props: TerminalPaneProps) {
     setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
   }
 
-  /** Quits the agent running at the shell prompt, so the pane is back at its shell. */
+  /**
+   * Quits the agent running at the shell prompt, so the pane is back at its shell. The steps stop
+   * once it has quit: a spare Ctrl+C must not reach the shell it went back to.
+   */
   function endAgent(agent: CliAgent): void {
-    const input = agentExitInput(agent.id)
-    if (!input.endsWith('\r')) {
-      transport.write(ENCODER.encode(input))
-      return
+    const plan = agentExitPlan(agent.id)
+    const send = (index: number) => {
+      if (terminalDisposed || index >= plan.steps.length) return
+      if (index > 0 && untrack(toolbarAgent)?.id !== agent.id) return
+      transport.write(ENCODER.encode(plan.steps[index]!))
+      if (index + 1 < plan.steps.length) setTimeout(() => send(index + 1), plan.gapMs)
     }
-    transport.write(ENCODER.encode(input.slice(0, -1)))
-    setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
+    send(0)
   }
 
   /** Types text into whatever reads the terminal (the agent's input) as one paste, no Enter. */
@@ -714,6 +788,12 @@ export function TerminalPane(props: TerminalPaneProps) {
       setInputHistoryIndex(null)
       terminal.focus()
     }
+  }
+
+  /** The shell the wrapper reported (zsh, bash, fish), when it has. */
+  const gridShellName = () => {
+    blockVersion()
+    return blockTracker.shell()?.shell || undefined
   }
 
   /** The shell's name for the toolbar when no wrapper reported it. */
@@ -806,16 +886,16 @@ export function TerminalPane(props: TerminalPaneProps) {
       selectBlock(undefined)
       return true
     }
-    if (
-      atPrompt() &&
-      event.key.length === 1 &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      commandInputElement
-    ) {
+    if (!promptTakesInput() || !commandInputElement) return false
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault()
       setInputDraft((draft) => draft + event.key)
+      commandInputElement.focus()
+      return true
+    }
+    // Editing keys never reach the shell's hidden line editor: they go to the command input.
+    if (GRID_EDITING_KEYS.has(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault()
       commandInputElement.focus()
       return true
     }
@@ -826,6 +906,14 @@ export function TerminalPane(props: TerminalPaneProps) {
     // The terminal's own textarea bubbles keydowns here; its path is owned by
     // the custom key handler below, so only editor/chooser targets route here.
     if (event.target === terminal.textarea) return
+    // A dialog the toolbar opened (the install picker, the prompt) is portaled out of the pane,
+    // but its keys still bubble here through the component tree: they are the dialog's own.
+    if (
+      event.target instanceof Node &&
+      event.currentTarget instanceof Node &&
+      !event.currentTarget.contains(event.target)
+    )
+      return
     runPaneKeyAction(routePaneKey(event, editor().mode), event)
   }
 
@@ -947,8 +1035,28 @@ export function TerminalPane(props: TerminalPaneProps) {
       if (surface()) fitAndReportResize(undefined, { settle: true })
     })
   }
+  /** A fit asked for while the surface was hidden; it runs once the surface shows again. */
+  let hiddenFitTimer: ReturnType<typeof setTimeout> | undefined
+  function fitWhenShown(): void {
+    if (hiddenFitTimer !== undefined || terminalDisposed) return
+    hiddenFitTimer = setTimeout(() => {
+      hiddenFitTimer = undefined
+      const element = surface()
+      if (terminalDisposed || !element) return
+      if (surfaceShown(element)) fitAndReportResize(undefined, { settle: true })
+      else fitWhenShown()
+    }, HIDDEN_FIT_POLL_MS)
+  }
   function fitAndReportResize(updateFont?: () => void, options: { settle?: boolean } = {}): void {
     if (terminalDisposed) return
+    const element = surface()
+    // A hidden view measures as nothing: fitting would shrink the grid and the PTY to a sliver and
+    // make the program redraw reflowed. The size stays as it was and the fit waits for the view.
+    if (element && !surfaceShown(element)) {
+      updateFont?.()
+      fitWhenShown()
+      return
+    }
     const cols = terminal.cols
     const rows = terminal.rows
     withTerminalSelectionPreserved(terminal, () => {
@@ -1026,7 +1134,11 @@ export function TerminalPane(props: TerminalPaneProps) {
         }
       })
     )
-    terminal.focus()
+    // ADEA view opens on its command input; Shell view (and a program that draws its own input)
+    // on the grid.
+    if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
+      commandInputElement.focus()
+    else terminal.focus()
     // The resize observer must actually observe the surface: without this the
     // fit/refit ladder never runs and props.resize can never fire (found by
     // the dev-view-terminal-pane Playwright lane, #538).
@@ -1150,8 +1262,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     transport.start(props.fromSequence)
     // Input queues until the stream opens, so the command reaches the shell once it reads.
     const initialCommand = props.initialCommand
-    if (initialCommand && transport.write(ENCODER.encode(`${initialCommand}\r`)))
+    if (initialCommand && transport.write(ENCODER.encode(`${initialCommand}\r`))) {
+      // An agent picked for a new terminal shows its mark at once, as a launch from the menu does.
+      setHintedAgent(detectCliAgent(initialCommand))
       props.onInitialCommandSent?.()
+    }
     const unsubscribe = props.subscribeToObservations?.((observation) =>
       recordObservation(observation, transport.snapshot().nextOutputSeq)
     )
@@ -1195,6 +1310,36 @@ export function TerminalPane(props: TerminalPaneProps) {
       if (framesVisible !== undefined) blockTracker.setFramesVisible(framesVisible)
     }
   )
+  // The wrapper's report arrives after the grid took focus (a pane opening, or attaching again to
+  // a shell at its prompt): the command input takes it over, unless a drag left text selected.
+  createEffect(
+    () => opened() && promptTakesInput(),
+    (takes) => {
+      if (!takes || terminal.hasSelection()) return
+      const document = surface()?.ownerDocument
+      if (document?.activeElement === terminal.textarea) commandInputElement?.focus()
+    }
+  )
+  // The other way: the host names a harness running here after the pane opened on its input (a
+  // pane attaching again mid-run learns it from the host's run): the grid takes the keys.
+  createEffect(
+    () => opened() && runningAgent() !== undefined,
+    (agentRuns) => {
+      if (!agentRuns || !commandInputElement) return
+      const active = surface()?.ownerDocument.activeElement
+      // The input may already be gone, taking the focus to the body with it.
+      const inputHadFocus =
+        active === commandInputElement ||
+        (active === surface()?.ownerDocument.body && !commandInputElement.isConnected)
+      if (inputHadFocus) terminal.focus()
+    }
+  )
+  createEffect(
+    () => ({ notify: props.onShell, shell: gridShellName() }),
+    ({ notify, shell }) => {
+      notify?.(shell)
+    }
+  )
 
   const observer = new ResizeObserver(() => {
     if (surface()) scheduleFit()
@@ -1203,6 +1348,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminalDisposed = true
     if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
     if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
+    if (hiddenFitTimer !== undefined) clearTimeout(hiddenFitTimer)
     observer.disconnect()
     transport.dispose()
     terminal.dispose()
@@ -1269,7 +1415,9 @@ export function TerminalPane(props: TerminalPaneProps) {
         ? { runningCommand: currentBlock()!.command! }
         : {})}
       onOpenLink={(url) => void openWithConsent(url)}
-      {...(gridBlocks() && currentBlock()?.state === 'running' ? { onEndAgent: endAgent } : {})}
+      {...((gridBlocks() && currentBlock()?.state === 'running') || props.agentProgram
+        ? { onEndAgent: endAgent }
+        : {})}
       onCompose={sendToAgent}
       onInterrupt={interruptTerminal}
       onInsert={insertFromToolbar}
@@ -1277,6 +1425,13 @@ export function TerminalPane(props: TerminalPaneProps) {
       launch={{
         ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
         ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
+        // Busy here (an agent or a command runs): a pick starts in a new terminal instead.
+        ...(props.onNewAgentTerminal
+          ? {
+              onLaunchHarnessInNewTerminal: (harness: LaunchableHarness) =>
+                props.onNewAgentTerminal?.(harness.command),
+            }
+          : {}),
         ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),
         ...(props.installHarness ? { installHarness: props.installHarness } : {}),
       }}
@@ -1329,9 +1484,15 @@ export function TerminalPane(props: TerminalPaneProps) {
           data-state={ended() ? 'ended' : connection()}
           data-error={ended() ? undefined : connectionError()?.code}
         >
-          {ended()
-            ? 'This terminal has ended.'
-            : (connectionError()?.message ?? CONNECTION_LABELS[connection()] ?? '')}
+          {ended() ? (
+            'This terminal has ended.'
+          ) : connectionError() ? (
+            connectionError()!.message
+          ) : CONNECTION_LABELS[connection()] ? (
+            <Spinner size="sm" label={CONNECTION_LABELS[connection()]!} />
+          ) : (
+            ''
+          )}
         </span>
         <Show when={stickyBlock()}>
           {(block) => (
@@ -1416,7 +1577,9 @@ export function TerminalPane(props: TerminalPaneProps) {
               <X aria-hidden="true" />
             </ActionButton>
             <span class="dev-terminal-search-count" aria-live="polite">
-              {searchPresent().count}
+              <Show when={searchPresent().searching} fallback={searchPresent().count}>
+                <Spinner size="sm" label="Searching" />
+              </Show>
             </span>
             <Toggle
               size="sm"

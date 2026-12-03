@@ -18,6 +18,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
+import { channelReadsUnread } from './conversation-read-state'
 import { createMachineConnection } from './machine-connection'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
@@ -29,6 +30,7 @@ import { setTaskReviewRequired, taskReviewRequired } from './task-review-prefere
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
+import { agentChatChannel, conversationStranded } from './agent-view-surface'
 import type { NewConversationStart } from './new-conversation'
 import { newConversationRequests, takeNewConversationRequest } from './new-conversation-intent'
 import {
@@ -40,6 +42,7 @@ import { createPendingOpenings, openingRetryDraft } from './pending-openings'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { useViewActive, ViewActiveProvider } from './view-active'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
+import { searchResultOpensAgentView } from './search-result-view'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
@@ -72,9 +75,9 @@ function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
 const SyncedSurface = lazy(() =>
   import('./synced-surface').then((module) => ({ default: module.SyncedSurface }))
 )
-const ModalDialog = lazy(() =>
-  import('@adea-ai/ui/components/ui/modal-dialog').then((module) => ({
-    default: module.ModalDialog,
+const ConversationDetailsDialog = lazy(() =>
+  import('./conversation-details').then((module) => ({
+    default: module.ConversationDetailsDialog,
   }))
 )
 const WorkspaceSearchDialog = lazy(() =>
@@ -107,6 +110,17 @@ export function ConventionalWorkspaceShell(props: {
    * deep links to a Task go there; without it the board opens in place.
    */
   onOpenTaskBoard?: () => void
+  /**
+   * Opens a Project in the Dev view, when the host has one; a search result for a Project goes
+   * there. Returns false when it cannot (no Dev view), and the Project's conversation opens.
+   */
+  onOpenProject?: (projectId: string) => boolean
+  /**
+   * Opens a Settings section somewhere other than the Settings dialog, when the host keeps it
+   * elsewhere (Appearance, Terminal and Code live in the Appearance panel). Returns false for a
+   * section the dialog shows.
+   */
+  onOpenSettingsSection?: (section: string) => boolean
   /** Called after a deep link applies — the host removes its params. */
   onConsumeDeepLink?: () => void
   /**
@@ -164,6 +178,9 @@ export function ConventionalWorkspaceShell(props: {
   })
   // New conversation shows an empty chat in place of the selected one until its first message is sent.
   const [newConversation, setNewConversation] = createSignal(false)
+  // The Agent a new conversation starts addressed to (an Agent card's Open chat); none means the
+  // composer's own default.
+  const [newConversationAgentId, setNewConversationAgentId] = createSignal<string>()
   // Opening messages live here, not in the conversation view, until the server acknowledges them.
   const openings = createPendingOpenings()
   const [online, setOnline] = createSignal(true)
@@ -257,7 +274,8 @@ export function ConventionalWorkspaceShell(props: {
       workspaceStore.getState().setMobileSidebarOpen(false)
   }
 
-  const openNewConversation = () => {
+  const openNewConversation = (agentId?: string) => {
+    setNewConversationAgentId(agentId)
     setSelectedArtifactId(null)
     setSearchTargetMessageId(null)
     setSurface('conversation')
@@ -269,6 +287,28 @@ export function ConventionalWorkspaceShell(props: {
   createEffect(newConversationRequests, () => {
     if (takeNewConversationRequest()) openNewConversation()
   })
+  // Agent view's conversation page shows only an open conversation: with none selected (or the
+  // selected one gone), it shows the Agents page.
+  const stranded = () =>
+    conversationStranded({
+      surface: chatSurface(),
+      newConversation: newConversation(),
+      selectedChannelId: selectedChannelId(),
+      channelsLoaded: controller.channelsLoaded,
+      channels: controller.channels,
+    })
+  createEffect(stranded, (isStranded) => {
+    if (isStranded) setSurface('agents')
+  })
+  /** An Agent card's Open chat: its ongoing conversation, or a new one addressed to it. */
+  const openAgentChat = async (agentId: string) => {
+    const ongoing = agentChatChannel(controller.channels, agentId)
+    if (ongoing) {
+      selectChannel(ongoing.id)
+      return
+    }
+    openNewConversation(agentId)
+  }
   // An empty chat and a handed-over first message belong to the workspace they were started in.
   createEffect(
     () => controller.workspaceId,
@@ -307,8 +347,9 @@ export function ConventionalWorkspaceShell(props: {
   }
 
   createEffect(
-    // Settings is the host's shared dialog; the shell owns only search.
-    () => active() && globalPanel() === 'search',
+    // Settings is the host's shared dialog; the shell owns only search. The host asks for it from
+    // any view, and the palette opens over that view even while this shell is kept hidden.
+    () => globalPanel() === 'search',
     (requested) => {
       if (!requested) return
       setDialog('search')
@@ -476,12 +517,16 @@ export function ConventionalWorkspaceShell(props: {
   )
 
   const selectSearchResult = (result: SearchResult) => {
+    // The palette opened over another view: a result that lives in Agent view brings it forward.
+    // Settings, a Dev project and Mark all read stay where the person is.
+    if (!active() && searchResultOpensAgentView(result)) props.onViewChange?.('agent')
     if (result.kind === 'settings') {
       const setting = settingForResultId(result.id)
       if (!setting) {
         workspaceStore.getState().setGlobalPanel('settings')
         return
       }
+      if (props.onOpenSettingsSection?.(setting.section)) return
       // The section opens through its link, the way every other entry point reaches it; the row
       // is marked once the section has loaded.
       workspaceStore.getState().setGlobalPanel('settings')
@@ -499,6 +544,8 @@ export function ConventionalWorkspaceShell(props: {
     }
     if (result.kind === 'channel') return selectChannel(result.id)
     if (result.kind === 'project') {
+      if (props.onOpenProject?.(result.id)) return
+      if (!active()) props.onViewChange?.('agent')
       const item = controller.navigation().projects.find(({ project }) => project.id === result.id)
       if (item?.selectionChannelId) selectChannel(item.selectionChannelId, item.project.id)
       return
@@ -579,7 +626,7 @@ export function ConventionalWorkspaceShell(props: {
                 navigation={controller.navigation()}
                 onArchiveChannel={controller.channelActions.archive}
                 newConversationActive={newConversation() && chatSurface() === 'conversation'}
-                onCreateConversation={openNewConversation}
+                onCreateConversation={() => openNewConversation()}
                 onRenameChannel={controller.channelActions.rename}
                 onOpenAgents={() => {
                   setSelectedArtifactId(null)
@@ -590,6 +637,12 @@ export function ConventionalWorkspaceShell(props: {
                   setSurface('synced')
                 }}
                 onMarkAllRead={() => controller.readStateActions.markAllRead()}
+                onMarkChannelUnread={(channel) =>
+                  controller.readStateActions.markChannel({
+                    action: 'unread',
+                    channelId: channel.id,
+                  })
+                }
                 onChannelIntent={prefetchChannelMessages}
                 onSelectChannel={(channelId) => selectChannel(channelId)}
                 onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
@@ -618,10 +671,10 @@ export function ConventionalWorkspaceShell(props: {
                 />
               </Loading>
               <Show
-                when={chatSurface() === 'conversation'}
+                when={chatSurface() === 'conversation' && !stranded()}
                 fallback={
                   <Show
-                    when={chatSurface() === 'agents'}
+                    when={chatSurface() === 'agents' || stranded()}
                     fallback={
                       <Show when={chatSurface() === 'synced'} fallback={taskBoard()}>
                         <Loading fallback={<WorkspaceSkeleton label="Opening Synced" />}>
@@ -638,10 +691,7 @@ export function ConventionalWorkspaceShell(props: {
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}
                       onCreate={controller.createAgent}
-                      onMessage={async (agentId) => {
-                        await controller.openAgentConversation(agentId)
-                        setSurface('conversation')
-                      }}
+                      onMessage={openAgentChat}
                       onNewConversation={async (agentId, topic) => {
                         await controller.startAgentTopic(agentId, topic)
                         setSurface('conversation')
@@ -697,6 +747,7 @@ export function ConventionalWorkspaceShell(props: {
                         artifacts={controller.artifacts}
                         client={controller.client}
                         draft={drafts()[NEW_CONVERSATION_DRAFT] ?? ''}
+                        initialAgentId={newConversationAgentId()}
                         onDraftChange={(value) =>
                           workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
                         }
@@ -757,12 +808,11 @@ export function ConventionalWorkspaceShell(props: {
                         threadRootMessageId: rootId,
                       })
                     }
-                    onMarkUnread={() =>
-                      controller.readStateActions.markChannel({
-                        action: 'unread',
-                        channelId: controller.selectedChannel!.id,
-                      })
-                    }
+                    unread={channelReadsUnread(
+                      controller.readState.find(
+                        (state) => state.channelId === controller.selectedChannel?.id
+                      )
+                    )}
                     onOpenTask={(taskId) => {
                       workspaceStore.getState().setSelectedTaskId(taskId)
                       setSurface('tasks')
@@ -886,34 +936,16 @@ export function ConventionalWorkspaceShell(props: {
               workspaceId={controller.workspaceId!}
             />
           </Show>
-          <Show when={dialog() === 'details'}>
-            <ModalDialog
-              modal={false}
-              class="max-h-full overflow-y-auto"
-              open
-              onClose={() => setDialog(null)}
-              title="Conversation details"
-              description="This conversation's identity and scope."
-            >
-              <div class="grid gap-3">
-                <p class="border-border flex justify-between gap-4 border-b pb-3">
-                  <span class="text-muted-foreground">Kind</span>
-                  <strong>{controller.selectedChannel?.kind.replace('_', ' ')}</strong>
-                </p>
-                <p class="border-border flex justify-between gap-4 border-b pb-3">
-                  <span class="text-muted-foreground">Visibility</span>
-                  <strong>{controller.selectedChannel?.visibility}</strong>
-                </p>
-                <p class="border-border flex justify-between gap-4 border-b pb-3">
-                  <span class="text-muted-foreground">Participants</span>
-                  <strong>{controller.selectedChannel?.participants.length ?? 0}</strong>
-                </p>
-                <p class="border-border flex justify-between gap-4 border-b pb-3">
-                  <span class="text-muted-foreground">Task link</span>
-                  <strong>{controller.selectedChannel?.taskId ? 'Linked' : 'None'}</strong>
-                </p>
-              </div>
-            </ModalDialog>
+          <Show when={dialog() === 'details' ? controller.selectedChannel : undefined}>
+            {(channel) => (
+              <ConversationDetailsDialog
+                agents={controller.agents}
+                channel={channel()}
+                onClose={() => setDialog(null)}
+                projects={controller.projects}
+                workspaceId={controller.workspaceId!}
+              />
+            )}
           </Show>
         </Loading>
         <div class="visually-hidden" aria-live="polite">

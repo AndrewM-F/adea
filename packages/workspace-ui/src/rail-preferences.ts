@@ -235,3 +235,42 @@ export function setRailItemHidden(
     hidden: Object.freeze([...next]),
   }
 }
+
+// ── New apps ───────────────────────────────────────────────────────────────────────────────────
+// An app added from the App Library is marked new: its rail icon carries a dot until it is first
+// opened. The marks are a device preference, kept beside the rail record.
+
+export const RAIL_NEW_APPS_STORAGE_KEY = 'adea:rail-new-apps:v1'
+
+/** The app ids marked new on this device, in the order they were added. */
+export function readNewRailApps(storage: PreferenceStorageSource): readonly string[] {
+  try {
+    const selected = typeof storage === 'function' ? storage() : storage
+    const raw = selected?.getItem(RAIL_NEW_APPS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.filter((id): id is string => typeof id === 'string'))]
+  } catch {
+    return []
+  }
+}
+
+export function writeNewRailApps(storage: PreferenceStorageSource, ids: readonly string[]): void {
+  try {
+    const selected = typeof storage === 'function' ? storage() : storage
+    selected?.setItem(RAIL_NEW_APPS_STORAGE_KEY, JSON.stringify(ids))
+  } catch {
+    // Best-effort: the marks still apply for this session.
+  }
+}
+
+/** Marks `id` new (`isNew`) or clears its mark; returns the same list when nothing changes. */
+export function markNewRailApp(
+  ids: readonly string[],
+  id: string,
+  isNew: boolean
+): readonly string[] {
+  if (ids.includes(id) === isNew) return ids
+  return isNew ? [...ids, id] : ids.filter((candidate) => candidate !== id)
+}

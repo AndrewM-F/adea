@@ -77,6 +77,30 @@ describe('notification permission wording', () => {
     expect(notificationStatusText(undefined)).toBeUndefined()
   })
 
+  // Mac check of !885: "Not asked yet" beside "macOS has not allowed ADEA yet" after a test.
+  test('after a test the status follows its answer until a read catches up', () => {
+    const notAsked: NotificationPermissionStatus = {
+      state: 'not_determined',
+      canOpenSettings: true,
+    }
+    expect(notificationStatusText(notAsked, { sent: false, reason: 'not_allowed' })).toBe(
+      'Not allowed'
+    )
+    expect(notificationStatusText(notAsked, { sent: false, reason: 'denied' })).toBe('Not allowed')
+    expect(notificationStatusText(notAsked, { sent: true })).toBe('Allowed')
+    expect(notificationStatusText(notAsked, { sent: false, reason: 'unavailable' })).toBe(
+      'Not asked yet'
+    )
+    expect(notificationStatusText(notAsked, 'failed')).toBe('Not asked yet')
+    // A grant read after a refused test is newer than it.
+    expect(
+      notificationStatusText(
+        { state: 'granted', canOpenSettings: true },
+        { sent: false, reason: 'not_allowed' }
+      )
+    ).toBe('Allowed')
+  })
+
   test('Send test says what happened', () => {
     const results: [NotificationTestResult | 'failed', string][] = [
       [{ sent: true }, 'Sent.'],

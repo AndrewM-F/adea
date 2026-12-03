@@ -25,7 +25,7 @@ export type PermissionPresentation = Readonly<{
   hint: string
 }>
 
-export type PermissionActionKind = 'request' | 'open-settings' | 'relaunch'
+export type PermissionActionKind = 'request' | 'open-settings' | 'relaunch' | 'send-test'
 
 export type PermissionAction = Readonly<{
   kind: PermissionActionKind
@@ -139,7 +139,13 @@ export function presentPermission(
       return {
         tone: 'attention',
         label: 'Not requested',
-        hint: report.note === 'no_input_device' ? 'No microphone is connected.' : 'Not asked yet.',
+        hint:
+          report.note === 'no_input_device'
+            ? 'No microphone is connected.'
+            : // macOS asks the first time ADEA posts a notification: Send test is that request.
+              report.id === 'notifications'
+              ? 'Send a test to have macOS ask.'
+              : 'Not asked yet.',
       }
     case 'unavailable':
       return {
@@ -168,7 +174,14 @@ export function actionsFor(
 ): readonly PermissionAction[] {
   // Request and Open System Settings both act on macOS; elsewhere (or with no shell
   // connected) they would do nothing, so the row offers no action.
-  if (hostPlatform !== 'macos' || report.state === 'granted') return []
+  if (hostPlatform !== 'macos') return []
+  // Notifications are proved by posting one: Send test checks a grant, and is the request macOS
+  // answers with its prompt when none was made yet.
+  if (report.id === 'notifications' && report.note !== 'restricted') {
+    if (report.state === 'granted' || report.state === 'not_determined') return [sendTestAction()]
+    return [openSettingsAction(), sendTestAction()]
+  }
+  if (report.state === 'granted') return []
   if (report.note === 'restricted') return []
   if (report.note === 'relaunch_required') return [relaunchAction()]
   if (report.state === 'not_determined' && PROBE_SUPPORTED_PERMISSIONS.includes(report.id)) {
@@ -179,6 +192,53 @@ export function actionsFor(
     return [openSettingsAction(), relaunchAction()]
   return [openSettingsAction()]
 }
+
+function sendTestAction(): PermissionAction {
+  return { kind: 'send-test', label: 'Send test' }
+}
+
+/** What Send test did, as the notifications row says it. */
+export function notificationTestOutcome(
+  result: NotificationTestOutcome | 'failed'
+): Readonly<{ ok: boolean; text: string }> {
+  if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
+    return { ok: false, text: 'Could not send the test.' }
+  if (result.sent) return { ok: true, text: 'Test sent. Check that it appeared.' }
+  return result.reason === 'not_allowed'
+    ? { ok: false, text: 'Not shown: macOS has not allowed ADEA yet.' }
+    : { ok: false, text: 'Not sent: notifications are off for ADEA.' }
+}
+
+/**
+ * The notifications row once Send test answered: the badge and the line under it say the same.
+ * The test is the freshest answer macOS gave, and a probe right after it can still read the state
+ * from before (Not requested beside "macOS has not allowed ADEA yet"), so the badge follows the
+ * test until the probe catches up. `askedSettings` says Open System Settings belongs on the row:
+ * macOS was asked and did not allow it, and the pane is the one place left to.
+ */
+export function notificationRowAfterTest(
+  report: MacPermissionReport,
+  result: NotificationTestOutcome | 'failed' | undefined,
+  hostPlatform: MacPermissionsSnapshot['hostPlatform'] = 'macos'
+): PermissionPresentation & Readonly<{ askedSettings: boolean }> {
+  const base = presentPermission(report, hostPlatform)
+  if (result === undefined) return { ...base, askedSettings: false }
+  const text = notificationTestOutcome(result).text
+  if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
+    return { ...base, hint: text, askedSettings: false }
+  if (result.sent) return { tone: 'ready', label: 'Granted', hint: text, askedSettings: false }
+  // A grant read after the test is newer than the test's refusal: the probe stands.
+  if (report.state === 'granted') return { ...base, askedSettings: false }
+  if (report.state === 'denied') return { ...base, hint: text, askedSettings: false }
+  return result.reason === 'denied'
+    ? { tone: 'blocked', label: 'Denied', hint: text, askedSettings: true }
+    : { tone: 'attention', label: 'Not allowed', hint: text, askedSettings: true }
+}
+
+/** Send test's answer from the shell (`notifications_send_test`). */
+export type NotificationTestOutcome =
+  | Readonly<{ sent: true }>
+  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
 
 function relaunchAction(): PermissionAction {
   return { kind: 'relaunch', label: 'Relaunch' }

@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, Info, Lock } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Show, omit } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -26,7 +27,8 @@ export function ModelPaneNotice(
   props: {
     tone: ModelPaneNoticeTone
     text: string
-    action?: { label: string; onClick: () => void }
+    /** `busy`: the action is running; the button keeps its label and shows a spinner. */
+    action?: { label: string; onClick: () => void; busy?: boolean }
   } & Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children'>
 ) {
   const local = props
@@ -48,8 +50,12 @@ export function ModelPaneNotice(
             variant="secondary"
             size="xs"
             class="shrink-0"
+            disabled={action().busy}
             onClick={() => action().onClick()}
           >
+            <Show when={action().busy}>
+              <Spinner size="sm" label={false} />
+            </Show>
             {action().label}
           </Button>
         )}

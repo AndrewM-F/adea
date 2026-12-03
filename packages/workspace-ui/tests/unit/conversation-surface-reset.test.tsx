@@ -72,7 +72,6 @@ test('a refetched copy of the open channel does not reset the transcript; a swit
           onMarkRead={settled}
           onMarkThreadRead={settled}
           onMarkThreadUnread={settled}
-          onMarkUnread={settled}
           onThreadDraftChange={noop}
           onThreadChange={noop}
           searchTargetMessageId={null}
@@ -100,4 +99,49 @@ test('a refetched copy of the open channel does not reset the transcript; a swit
 
   setOpen(channel('c2', 1))
   await until(() => observersCreated > afterMount, 'the reset for the other channel')
+})
+
+const markReadButton = () =>
+  document.querySelector<HTMLButtonElement>('button[aria-label="Mark conversation read"]')
+
+test('Mark read is disabled, Already read, while the conversation is read', async () => {
+  const client = { listMessages: async () => ({ messages: [] }) } as never
+  const [unread, setUnread] = createSignal<boolean | undefined>(false)
+  const queryClient = new QueryClient()
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <ConversationSurface
+          agents={[]}
+          artifacts={[]}
+          channel={channel('c1', 1)}
+          client={client}
+          draft=""
+          onDraftChange={noop}
+          onOpenDetails={noop}
+          onOpenSearch={noop}
+          onOpenTask={noop}
+          onMarkRead={settled}
+          onMarkThreadRead={settled}
+          onMarkThreadUnread={settled}
+          onThreadDraftChange={noop}
+          onThreadChange={noop}
+          searchTargetMessageId={null}
+          tasks={[]}
+          threadDraft=""
+          threadRootMessageId={null}
+          unread={unread()}
+          workspaceId="w"
+        />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  await until(() => markReadButton() !== null, 'the Mark read button')
+  expect(markReadButton()?.dataset.conversationReadState).toBe('read')
+  expect(markReadButton()?.getAttribute('aria-disabled')).toBe('true')
+  setUnread(true)
+  await promisesSettled()
+  expect(markReadButton()?.dataset.conversationReadState).toBe('unread')
+  expect(document.querySelector('button[aria-label="Mark conversation unread"]')).toBeNull()
 })

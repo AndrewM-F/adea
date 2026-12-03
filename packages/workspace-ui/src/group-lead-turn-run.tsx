@@ -1,4 +1,5 @@
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
@@ -65,14 +66,7 @@ export function GroupLeadTurnRun(props: {
         when={!read().error && receipt()}
         keyed
         fallback={
-          <Show
-            when={read().error}
-            fallback={
-              <Text variant="caption" tone="muted" role="status">
-                Loading this turn…
-              </Text>
-            }
-          >
+          <Show when={read().error} fallback={<LoadingIndicator label="Loading this turn" />}>
             <span class="flex flex-wrap items-center gap-2">
               <Text variant="caption" tone="muted" role="status">
                 This turn’s status could not be read. Nothing was started or moved.
@@ -85,13 +79,7 @@ export function GroupLeadTurnRun(props: {
         }
       >
         {(turn) => (
-          <Loading
-            fallback={
-              <Text variant="caption" tone="muted" role="status">
-                Loading this turn…
-              </Text>
-            }
-          >
+          <Loading fallback={<LoadingIndicator label="Loading this turn" />}>
             <LeadTurnControls
               client={props.client}
               workspaceId={props.workspaceId}

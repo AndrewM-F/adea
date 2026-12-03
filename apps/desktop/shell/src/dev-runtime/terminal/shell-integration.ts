@@ -638,6 +638,14 @@ export function encodeShellState(
   for (const [key, value] of latest)
     if (key.startsWith('X:'))
       parts.push(encodeVerifiedEvent({ kind: 'X', payload: `${key.slice(2)}=${value}` }))
+  // A command still running (a harness typed at the first prompt, a dev server): its prompt and
+  // start, so the pane knows a program has the keys and keeps its command input out of the way.
+  const running = latest.get(RUNNING_COMMAND_KEY)
+  if (running !== undefined)
+    parts.push(
+      encodeVerifiedEvent({ kind: 'A', payload: '' }),
+      encodeVerifiedEvent({ kind: 'C', payload: running })
+    )
   const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
   let offset = 0
   for (const part of parts) {
@@ -647,13 +655,54 @@ export function encodeShellState(
   return out
 }
 
-/** Whether a verified event is one `encodeShellState` keeps. */
-export function isShellStateEvent(kind: string): boolean {
-  return kind === 'X' || (STATE_EVENT_KINDS as readonly string[]).includes(kind)
+/**
+ * What a new terminal's shell will report at its first prompt, known before it starts: its shell
+ * and prompt mode (S), its folder (P) and the branch checked out there (G). The shell reports them
+ * as it starts, which is often before a pane has attached to read them; Core repaints only the
+ * screen on attach, so a pane attaching later read no folder, branch or shell until the first
+ * command ran. The host keeps this seed until the shell's own reports replace it.
+ */
+export function initialShellState(input: {
+  shell: string
+  promptMode: PromptMode
+  cwd: string
+  branch?: string | undefined
+}): Map<string, string> {
+  const state = new Map<string, string>([
+    ['S', `${input.shell};${input.promptMode}`],
+    ['P', input.cwd],
+  ])
+  if (input.branch) state.set('G', input.branch)
+  return state
 }
 
-/** Records a state event in the map `encodeShellState` reads: prompt context per field. */
+/** Where the state map keeps the command running now, from its start (C) to its end (D or A). */
+const RUNNING_COMMAND_KEY = 'C'
+
+/** Whether a verified event is one `encodeShellState` keeps (a command's start and end too). */
+export function isShellStateEvent(kind: string): boolean {
+  return (
+    kind === 'X' ||
+    kind === 'A' ||
+    kind === 'C' ||
+    kind === 'D' ||
+    (STATE_EVENT_KINDS as readonly string[]).includes(kind)
+  )
+}
+
+/**
+ * Records a state event in the map `encodeShellState` reads: prompt context per field, and the
+ * command running now (set when it starts, cleared when it finishes or the next prompt shows).
+ */
 export function rememberShellState(latest: Map<string, string>, event: VerifiedShellEvent): void {
+  if (event.kind === 'C') {
+    latest.set(RUNNING_COMMAND_KEY, event.payload)
+    return
+  }
+  if (event.kind === 'A' || event.kind === 'D') {
+    latest.delete(RUNNING_COMMAND_KEY)
+    return
+  }
   if (event.kind !== 'X') {
     latest.set(event.kind, event.payload)
     return

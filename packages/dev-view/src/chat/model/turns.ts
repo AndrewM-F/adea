@@ -87,6 +87,7 @@ import {
   type ChatTerminalResult,
 } from './results'
 import { followRedaction, parseTerminalOutput } from './terminal-style'
+import { isHiddenChatEventKind, runEndsToldBySession } from './lifecycle'
 
 /** Longest assistant block the canvas renders; longer text is cut and says so. */
 export const CHAT_ASSISTANT_TEXT_LIMIT = 32_768
@@ -845,7 +846,10 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
     return open
   }
 
+  const toldBySession = runEndsToldBySession(items)
   for (const item of items) {
+    // Lifecycle bookkeeping (a run starting, ready, completed) is not something the person reads.
+    if (isHiddenChatEventKind(item.kind) || toldBySession.has(item.id)) continue
     if (item.kind === 'turn.user_input') {
       flushDelta()
       open = { id: item.id, user: item, entries: [] }

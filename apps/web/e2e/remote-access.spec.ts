@@ -482,11 +482,12 @@ test.describe('chat', () => {
 
     const conversation = `/chat/${workspace.id}/chn-octy`
     await open(page, conversation)
-    const picker = page.getByRole('combobox', { name: 'Machine that runs Octy' })
-    await expect(picker).toContainText('Main machine (main) · online')
+    // The composer's machine pill: a machine icon and the machine's first name, left of the model.
+    const picker = page.getByRole('button', { name: /^Machine that runs Octy: / })
+    await expect(picker).toHaveAccessibleName('Machine that runs Octy: Main')
     await picker.click()
-    await page.getByRole('option', { name: 'Remote VPS · online' }).click()
-    await expect(picker).toContainText('Remote VPS · online')
+    await page.getByRole('menuitemradio', { name: /^Remote VPS · online/ }).click()
+    await expect(picker).toHaveAccessibleName('Machine that runs Octy: Remote')
 
     const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
     await composer.fill('Plan the fixture release from the VPS.')
@@ -503,7 +504,7 @@ test.describe('chat', () => {
     expect(sentIntents[0]?.messageRef).toBe(message?.id)
 
     await open(page, conversation)
-    await expect(picker).toContainText('Remote VPS · online')
+    await expect(picker).toHaveAccessibleName('Machine that runs Octy: Remote')
   })
 
   test('lists conversations newest first and opens one full screen with a way back', async ({

@@ -1,4 +1,5 @@
 import type { TaskSummary } from '@adea-ai/types'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createEffect, createSignal, Show } from 'solid-js'
 
 import type { PrivateContentResolver } from './platform'
@@ -71,11 +72,12 @@ export function TaskObjective(props: {
             <Show
               when={failed()}
               fallback={
-                <>
-                  {props.privateContent
-                    ? 'Opening private objective…'
-                    : 'Private objective unavailable on this device'}
-                </>
+                <Show
+                  when={props.privateContent}
+                  fallback={<>Private objective unavailable on this device</>}
+                >
+                  <Spinner size="sm" label="Opening private objective" />
+                </Show>
               }
             >
               <>Private objective unavailable on this authorized device</>

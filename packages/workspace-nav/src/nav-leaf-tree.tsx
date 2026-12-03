@@ -1,6 +1,8 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Tree, TreeRow, type TreeItemDescriptor } from '@adea-ai/ui/components/composites/tree'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/components/ui/hover-card'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -18,6 +20,7 @@ import {
   groupTree,
   reuseGrouping,
   navTimeAgo,
+  leafStatusLabel,
   projectCollapsedSummary,
   type LeafStatus,
   type NavGroupMode,
@@ -286,14 +289,27 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const leading = createMemo(
       () =>
         props.leafLeading?.(leaf, project) ??
-        (isCheckoutRow() ? <House aria-hidden="true" /> : <LeafStatusIcon status={leaf.status} />)
+        (isCheckoutRow() ? (
+          <House aria-hidden="true" />
+        ) : (
+          <LeafStatusIcon
+            status={leaf.status}
+            detail={leaf.statusDetail}
+            tooltip={props.tooltips !== false}
+          />
+        ))
     )
     const trailing = (
       <>
         <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf} />}>
           <Show when={leaf.status === 'running' || leaf.status === 'needs_you'}>
             <span class="flex items-center">
-              <LeafStatusIcon status={leaf.status} class="size-3.5" />
+              <LeafStatusIcon
+                status={leaf.status}
+                class="size-3.5"
+                detail={leaf.statusDetail}
+                tooltip={props.tooltips !== false}
+              />
             </span>
           </Show>
         </Show>
@@ -453,6 +469,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                     : group.leaves
                 const createLabel = () => props.adapter.createLeafLabel(group.project)
                 const summary = () => projectCollapsedSummary(group.project)
+                const needing = () => group.leaves.filter((leaf) => leaf.status === 'needs_you')
                 const projectLabel = () => props.adapter.projectLabel(group.project)
                 const tooltips = () => props.tooltips !== false
                 // The project's own buttons mount on first use of the row (see row-actions).
@@ -473,14 +490,26 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 const trailing = (
                   <>
                     <Show when={!expanded() && summary()}>
-                      <span class="workspace-nav-row-meta flex items-center gap-1">
-                        <Show when={summary()?.endsWith('needs you')}>
-                          <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
-                        </Show>
-                        <Text variant="caption" tone="muted">
-                          {summary()}
-                        </Text>
-                      </span>
+                      <Show
+                        when={needing().length > 0 && tooltips()}
+                        fallback={
+                          <span class="workspace-nav-row-meta flex items-center gap-1">
+                            <Show when={needing().length > 0}>
+                              <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
+                            </Show>
+                            <Text variant="caption" tone="muted">
+                              {summary()}
+                            </Text>
+                          </span>
+                        }
+                      >
+                        <NeedsYouCard
+                          summary={summary() ?? ''}
+                          leaves={needing()}
+                          label={(leaf) => props.adapter.leafLabel(leaf, group.project).text}
+                          onOpen={(leaf) => props.onSelectLeaf(leaf, group.project)}
+                        />
+                      </Show>
                     </Show>
                     <PinMark pinned={group.project.pinned} />
                     <span class="workspace-nav-row-actions">
@@ -735,5 +764,55 @@ function LeafChanges(props: { leaf: NavLeaf }) {
         </Text>
       )}
     </Show>
+  )
+}
+
+/**
+ * A collapsed project's "N needs you", with what each of those leaves waits for on hover and a way
+ * to open it: hovering the count used to say nothing about what needed the person or where.
+ */
+function NeedsYouCard(props: {
+  summary: string
+  leaves: readonly NavLeaf[]
+  label: (leaf: NavLeaf) => string
+  onOpen: (leaf: NavLeaf) => void
+}) {
+  return (
+    <HoverCard openDelay={200} placement="right-start">
+      <HoverCardTrigger as="span" tabindex={-1} data-slot="workspace-nav-needs-you">
+        <span class="workspace-nav-row-meta flex items-center gap-1">
+          <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
+          <Text variant="caption" tone="muted">
+            {props.summary}
+          </Text>
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent class="w-64">
+        <div class="flex flex-col gap-1">
+          <For each={props.leaves}>
+            {(leaf) => (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                class="h-auto w-full items-start justify-start text-start"
+                data-slot="workspace-nav-needs-you-item"
+                onClick={() => props.onOpen(leaf)}
+              >
+                <CircleAlert aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 text-warning" />
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate">
+                    <Text variant="label">{props.label(leaf)}</Text>
+                  </span>
+                  <Text variant="caption" tone="muted">
+                    {leaf.statusDetail ?? leafStatusLabel[leaf.status]}
+                  </Text>
+                </span>
+              </Button>
+            )}
+          </For>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   )
 }

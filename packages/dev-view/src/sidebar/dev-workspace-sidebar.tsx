@@ -97,6 +97,7 @@ import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popo
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab } from './session-tabs'
+import { runningSessionAgent } from '../terminal/running-agents'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
   applyDevNavMarks,
@@ -125,6 +126,7 @@ const GitButlerConsentCard = lazy(() =>
   import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
 )
 const loadActions = () => import('./dev-nav-actions')
+const loadSelectedTerminal = () => import('../terminal/selected-terminal')
 /** How long a project's worktree preparation ask stands before selecting it asks again. */
 const PREPARE_AGAIN_MS = 60_000
 // The GitButler client decodes with the runtime type module; it loads on the first status read so
@@ -360,6 +362,8 @@ type DevNavSessionRef = Readonly<{
   id: string
   generation?: number
   title: string
+  worktreeId?: string
+  hasActivity?: boolean
 }>
 
 /** The marks every row can carry on this device: a pin, and a manual unread mark on a leaf. */
@@ -931,6 +935,34 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return undefined
   }
 
+  /**
+   * Closes one session (its tab's close button, or Archive on its row): archived when it had
+   * activity, deleted when it had none. The session leaves the tabs and the list at once; a refusal
+   * brings it back with the reason.
+   */
+  const closeOneSession = async (
+    session: DevNavSessionRef,
+    label: string
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime isn’t ready yet.'
+    setClosingSessionIds((ids) => new Set(ids).add(session.id))
+    try {
+      const actions = await loadActions()
+      const result = await actions.closeSession(props.runtime, scope, session)
+      await props.onBindingsChanged()
+      if (!result.ok) return `${label} could not be archived: ${result.message}`
+      props.announce(result.value === 'deleted' ? `${label} closed.` : `${label} archived.`)
+      return undefined
+    } finally {
+      setClosingSessionIds((ids) => {
+        const next = new Set(ids)
+        next.delete(session.id)
+        return next
+      })
+    }
+  }
+
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
     const target = source().targets.get(leaf.id)
     const label = leafLabel(leaf, project)
@@ -955,8 +987,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       else if (id === 'rename') setDialog({ kind: 'rename-session', session, label })
       else if (id === 'archive') {
         // Archiving only takes the session off the list, and the archive shelf restores it, so
-        // it needs no confirmation.
-        void archiveSessions([session], label).then((error) => {
+        // it needs no confirmation. A session with no activity is deleted instead (closeSession).
+        void closeOneSession(session, label).then((error) => {
           if (error) fail(error)
           else updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
         })
@@ -1723,9 +1755,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const selectedNavProject = createMemo(() =>
     allProjects().find((project) => project.id === props.selectedProjectId && !project.machine)
   )
-  /** A project's leaves that hold a session: its tabs. */
+  /** Sessions being closed: their tabs go at once, before the runtime answers. */
+  const [closingSessionIds, setClosingSessionIds] = createSignal<ReadonlySet<string>>(new Set())
+  /** A project's leaves that hold a session (and are not being closed): its tabs. */
   const sessionLeavesOf = (project: NavProject) =>
-    project.leaves.filter((leaf) => (source().targets.get(leaf.id)?.sessions.length ?? 0) > 0)
+    project.leaves.filter((leaf) => {
+      const sessions = source().targets.get(leaf.id)?.sessions ?? []
+      return (
+        sessions.length > 0 && !sessions.every((session) => closingSessionIds().has(session.id))
+      )
+    })
   // Each project reopens on the session it last showed.
   const lastLeafByProject = new Map<string, string>()
   createEffect(
@@ -1780,12 +1819,46 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
     if (!project) return []
-    return sessionLeavesOf(project).map((leaf) => ({
-      id: leaf.id,
-      label: leafLabel(leaf, project),
-      status: leaf.status,
-    }))
+    return sessionLeavesOf(project).map((leaf) => {
+      const agent = runningSessionAgent(
+        source()
+          .targets.get(leaf.id)
+          ?.sessions.map((session) => session.id) ?? []
+      )
+      return {
+        id: leaf.id,
+        label: leafLabel(leaf, project),
+        status: leaf.status,
+        ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
+        ...(agent ? { agent } : {}),
+      }
+    })
   })
+  /**
+   * A hover or focus on a session's row or tab: its terminal is resolved now, so selecting it shows
+   * the terminal at once instead of after the pane's own lookup.
+   */
+  const prefetchLeaf = (leafId: string) => {
+    const scope = props.scope
+    if (!production() || !scope) return
+    const target = source().targets.get(leafId)
+    if (!target) return
+    const sessionId = sessionForLeaf(target, props.selectedSessionId)
+    if (!sessionId || sessionId === props.selectedSessionId) return
+    const session = target.sessions.find((candidate) => candidate.id === sessionId)
+    const terminalId = session?.terminalId
+    const worktreeId = session?.worktreeId
+    if (!terminalId || !worktreeId) return
+    void loadSelectedTerminal()
+      .then((module) =>
+        module.prefetchSessionTerminal({
+          runtime: props.runtime,
+          scope,
+          selection: { runtimeSessionId: sessionId, worktreeId, terminalId },
+        })
+      )
+      .catch(() => undefined)
+  }
   const selectTab = (leafId: string) => {
     const project = selectedNavProject()
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
@@ -1799,7 +1872,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const closeTab = (leafId: string) => {
     const project = selectedNavProject()
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
-    if (project && leaf) leafAction('archive', leaf, project)
+    if (!project || !leaf) return
+    // Closing the tab on show moves to its neighbour now, not after the runtime answers.
+    if (selectedLeafId() === leafId) {
+      const tabs = sessionTabs()
+      const index = tabs.findIndex((tab) => tab.id === leafId)
+      const neighbour = tabs[index + 1] ?? tabs[index - 1]
+      if (neighbour) selectTab(neighbour.id)
+    }
+    leafAction('archive', leaf, project)
   }
   onSettled(() =>
     props.registerSessionTabs?.({
@@ -1889,6 +1970,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     }
                     selectedLeafId={selectedLeafId()}
                     onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
+                    onLeafIntent={(leaf) => prefetchLeaf(leaf.id)}
                     projectsOnly={horizontal()}
                     selectedProjectId={props.selectedProjectId || null}
                     onSelectProject={(project) => selectProject(project, closeSheet)}
@@ -1948,6 +2030,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               tabs={selectedNavProject() ? sessionTabs() : []}
               activeId={selectedLeafId() ?? undefined}
               onSelect={selectTab}
+              onIntent={prefetchLeaf}
               onClose={closeTab}
               {...(production() ? { onRename: renameTab } : {})}
               {...(production() && selectedNavProject()

@@ -10,6 +10,8 @@ import type {
   MacPermissionSettingsOpenResult,
 } from '@adea-ai/types/desktop-permissions'
 
+import type { NotificationTestOutcome } from '@adea-ai/dev-view/permissions'
+
 import { invoke } from './desktop-bridge'
 
 export const desktopMacPermissionsService = Object.freeze({
@@ -28,5 +30,9 @@ export const desktopMacPermissionsService = Object.freeze({
   },
   relaunch(): Promise<unknown> {
     return invoke('desktop_permissions_relaunch', {})
+  },
+  /** The same Send test as Settings › Notifications (`notifications_send_test`). */
+  sendTestNotification(): Promise<NotificationTestOutcome> {
+    return invoke<NotificationTestOutcome>('notifications_send_test')
   },
 })

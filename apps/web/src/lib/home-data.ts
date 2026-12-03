@@ -16,9 +16,12 @@ let homeSources: Promise<typeof import('@adea-ai/dev-view/home-sources')> | unde
  * first read: the workspace navigation keeps Dev View behind its dynamic
  * boundary and never imports it statically.
  */
-export async function readHomeDev(runtime: DevRuntimeService): Promise<HomeDevSnapshot> {
+export async function readHomeDev(
+  runtime: DevRuntimeService,
+  options: { attentionOnly?: boolean } = {}
+): Promise<HomeDevSnapshot> {
   homeSources ??= import('@adea-ai/dev-view/home-sources')
-  return (await homeSources).readHomeDevSources(runtime)
+  return (await homeSources).readHomeDevSources(runtime, options)
 }
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
@@ -60,6 +63,8 @@ export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): H
     id: `${request.kind === 'device' ? MACHINE : RELAY}${request.requestId}`,
     who: request.isSelf ? 'You' : request.memberName,
     title: request.label,
+    need: 'Approval',
+    since: request.requestedAt,
     detail:
       request.kind === 'device'
         ? 'Compare the code in Machines settings'
@@ -85,6 +90,7 @@ export function memoryProposalItems(views: readonly CortanaProposalView[]): Home
       who: 'Cortana',
       title: view.record.proposal.title,
       detail: 'Memory to review',
+      need: 'Review',
       choices: [
         { id: 'approved', label: 'Save', primary: true },
         { id: 'rejected', label: 'Reject' },
@@ -215,6 +221,7 @@ export function homeData(sources: {
     who: item.who,
     title: item.title,
     detail: item.detail,
+    ...(item.need ? { need: item.need } : {}),
     choices: [],
   }))
   return {
@@ -231,6 +238,29 @@ export function homeData(sources: {
     usage: usage.length > 0 ? usage : undefined,
     tasks: sources.tasks ? openTaskRows(sources.tasks) : undefined,
   }
+}
+
+/**
+ * Stamps each Needs you item with when it started waiting: its own time when the source has one
+ * (a relay request), otherwise when this window first saw it, kept in `firstSeen` across reads.
+ * Items that are gone are forgotten, so one that comes back later counts from then.
+ */
+export function stampNeedsYou(
+  items: readonly HomeApproval[],
+  firstSeen: Map<string, string>,
+  now = Date.now()
+): HomeApproval[] {
+  const live = new Set(items.map((item) => item.id))
+  for (const id of firstSeen.keys()) if (!live.has(id)) firstSeen.delete(id)
+  return items.map((item) => {
+    if (item.since) return item
+    let since = firstSeen.get(item.id)
+    if (!since) {
+      since = new Date(now).toISOString()
+      firstSeen.set(item.id, since)
+    }
+    return { ...item, since }
+  })
 }
 
 /** What an inline answer on Needs you does, or undefined for items that only open. */

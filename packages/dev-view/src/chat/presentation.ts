@@ -1047,7 +1047,8 @@ function roleFor(kind: RuntimeEvent['kind']): ChatTranscriptItem['role'] {
   if (kind.startsWith('approval.')) return 'approval'
   if (kind.startsWith('question.')) return 'question'
   if (kind === 'subagent.observed') return 'subagent'
-  if (kind.startsWith('session.') || kind.startsWith('capability.')) return 'status'
+  if (kind.startsWith('session.') || kind.startsWith('run.') || kind.startsWith('capability.'))
+    return 'status'
   return 'other'
 }
 

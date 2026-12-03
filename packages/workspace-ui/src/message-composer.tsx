@@ -18,8 +18,8 @@ import {
   ComposerAttachmentButton,
   ComposerMenu,
   ComposerMenuItem,
-  MessageComposer as SharedMessageComposer,
 } from '@adea-ai/ui/components/conversation'
+import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
@@ -358,148 +358,142 @@ export function MessageComposer(props: {
   onCleanup(subscribeShortcuts(() => setFocusComposerKeys(shortcutText('agent.focus-composer'))))
 
   return (
-    <section
-      // The composer's width, not the window's, decides when its control pills fold to their icons.
-      class="@container/composer"
-      aria-label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
-    >
-      <Show when={sending() ? undefined : (submissionError() ?? props.retainedFailure)}>
-        {(message) => <p role="status">{message()}</p>}
-      </Show>
-      <SharedMessageComposer
-        inputRef={(element) => {
-          textarea = element
-        }}
-        inputId={`composer-${props.channelId}`}
-        inputDescription={[
-          composerSendHint(sendKey(), platformModifierKey()),
-          ...(focusComposerKeys() ? [`${focusComposerKeys()} focus`] : []),
-        ].join(' · ')}
-        value={fieldValue()}
-        onValueChange={props.onDraftChange}
-        onSubmit={submit}
-        placeholder={
-          props.disabled ? 'Messaging is unavailable' : (props.placeholder ?? 'Type something...')
-        }
-        disabled={props.disabled || sending()}
-        replyTo={props.replyTo}
-        status={dictationStatus}
-        menu={
-          <>
-            <Show when={attachmentIds().length}>
-              <div class="border-border border-b p-1.5">
-                <AttachmentList aria-label="Selected attachments">
-                  <For each={attachmentIds()}>
-                    {(artifactId) => (
-                      <li class="min-w-0">
-                        <Attachment
-                          {...artifactAttachment(
-                            props.artifacts.find(({ id }) => id === artifactId)
+    <ChatInput
+      label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
+      inputRef={(element) => {
+        textarea = element
+      }}
+      inputId={`composer-${props.channelId}`}
+      inputDescription={[
+        composerSendHint(sendKey(), platformModifierKey()),
+        ...(focusComposerKeys() ? [`${focusComposerKeys()} focus`] : []),
+      ].join(' · ')}
+      resetKey={props.channelId}
+      value={fieldValue()}
+      onValueChange={props.onDraftChange}
+      onSubmit={submit}
+      placeholder={
+        props.disabled ? 'Messaging is unavailable' : (props.placeholder ?? 'Type something...')
+      }
+      disabled={props.disabled || sending()}
+      replyTo={props.replyTo}
+      status={dictationStatus}
+      notices={
+        <Show when={sending() ? undefined : (submissionError() ?? props.retainedFailure)}>
+          {(message) => <p role="status">{message()}</p>}
+        </Show>
+      }
+      attachments={
+        attachmentIds().length ? (
+          <AttachmentList aria-label="Selected attachments">
+            <For each={attachmentIds()}>
+              {(artifactId) => (
+                <li class="min-w-0">
+                  <Attachment
+                    {...artifactAttachment(props.artifacts.find(({ id }) => id === artifactId))}
+                    onRemove={() => detach(artifactId)}
+                  />
+                </li>
+              )}
+            </For>
+          </AttachmentList>
+        ) : undefined
+      }
+      mentions={
+        mentionSuggestions().length ? (
+          <ComposerMenu label="Mention an Agent">
+            <For each={mentionSuggestions()}>
+              {(agent) => (
+                <ComposerMenuItem type="button" onClick={() => insertMention(agent)}>
+                  <AtSign aria-hidden="true" />
+                  {agent.name}
+                </ComposerMenuItem>
+              )}
+            </For>
+          </ComposerMenu>
+        ) : undefined
+      }
+      leadingActions={
+        <>
+          <div class="relative">
+            <ComposerAttachmentButton
+              count={attachmentIds().length}
+              open={attachmentsOpen()}
+              aria-label={
+                attachmentIds().length === 0
+                  ? 'Attach an Artifact'
+                  : `${attachmentIds().length} Artifact${attachmentIds().length === 1 ? '' : 's'} attached, add an Artifact`
+              }
+              disabled={props.disabled || !props.artifacts.length}
+              onClick={() => setAttachmentsOpen((open) => !open)}
+            />
+            <Show when={attachmentsOpen()}>
+              <ComposerMenu label="Attach Artifact" class="absolute bottom-9 left-0 z-(--z-menu)">
+                <div class="text-muted-foreground px-2 py-1 text-2xs font-semibold">
+                  Attach Artifact
+                </div>
+                <For each={artifactRows()}>
+                  {(entry) => {
+                    const attached = () => attachmentIds().includes(entry.item().id)
+                    const attachment = () => artifactAttachment(entry.item())
+                    return (
+                      <ComposerMenuItem
+                        type="button"
+                        aria-pressed={attached() ? 'true' : 'false'}
+                        disabled={attachment().status !== 'ready'}
+                        onClick={() =>
+                          attached()
+                            ? detach(entry.item().id)
+                            : setAttachmentIds((ids) => [...ids, entry.item().id])
+                        }
+                      >
+                        <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
+                        <Show
+                          when={attachment().statusLabel}
+                          fallback={
+                            <Show when={attached()}>
+                              <Check aria-hidden="true" />
+                            </Show>
+                          }
+                        >
+                          {(statusLabel) => (
+                            <small class="text-muted-foreground">{statusLabel()}</small>
                           )}
-                          onRemove={() => detach(artifactId)}
-                        />
-                      </li>
-                    )}
-                  </For>
-                </AttachmentList>
-              </div>
-            </Show>
-            <Show when={mentionSuggestions().length}>
-              <ComposerMenu label="Mention an Agent">
-                <For each={mentionSuggestions()}>
-                  {(agent) => (
-                    <ComposerMenuItem type="button" onClick={() => insertMention(agent)}>
-                      <AtSign aria-hidden="true" />
-                      {agent.name}
-                    </ComposerMenuItem>
-                  )}
+                        </Show>
+                      </ComposerMenuItem>
+                    )
+                  }}
                 </For>
               </ComposerMenu>
             </Show>
-          </>
-        }
-        leading={
-          <>
-            <div class="relative">
-              <ComposerAttachmentButton
-                count={attachmentIds().length}
-                open={attachmentsOpen()}
-                aria-label={
-                  attachmentIds().length === 0
-                    ? 'Attach an Artifact'
-                    : `${attachmentIds().length} Artifact${attachmentIds().length === 1 ? '' : 's'} attached, add an Artifact`
-                }
-                disabled={props.disabled || !props.artifacts.length}
-                onClick={() => setAttachmentsOpen((open) => !open)}
+          </div>
+          {props.controls}
+        </>
+      }
+      trailingActions={
+        <>
+          <Show when={dictation()} keyed>
+            {(current) => (
+              <DictationButton
+                {...(props.voice ? { client: props.voice } : {})}
+                dictation={current}
+                disabled={props.disabled || sending() || conversing()}
+                onText={onDictationText}
+                onFinal={onDictationFinal}
               />
-              <Show when={attachmentsOpen()}>
-                <ComposerMenu label="Attach Artifact" class="absolute bottom-9 left-0 z-(--z-menu)">
-                  <div class="text-muted-foreground px-2 py-1 text-2xs font-semibold">
-                    Attach Artifact
-                  </div>
-                  <For each={artifactRows()}>
-                    {(entry) => {
-                      const attached = () => attachmentIds().includes(entry.item().id)
-                      const attachment = () => artifactAttachment(entry.item())
-                      return (
-                        <ComposerMenuItem
-                          type="button"
-                          aria-pressed={attached() ? 'true' : 'false'}
-                          disabled={attachment().status !== 'ready'}
-                          onClick={() =>
-                            attached()
-                              ? detach(entry.item().id)
-                              : setAttachmentIds((ids) => [...ids, entry.item().id])
-                          }
-                        >
-                          <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
-                          <Show
-                            when={attachment().statusLabel}
-                            fallback={
-                              <Show when={attached()}>
-                                <Check aria-hidden="true" />
-                              </Show>
-                            }
-                          >
-                            {(statusLabel) => (
-                              <small class="text-muted-foreground">{statusLabel()}</small>
-                            )}
-                          </Show>
-                        </ComposerMenuItem>
-                      )
-                    }}
-                  </For>
-                </ComposerMenu>
-              </Show>
-            </div>
-            {props.controls}
-          </>
-        }
-        trailing={
-          <>
-            <Show when={dictation()} keyed>
-              {(current) => (
-                <DictationButton
-                  {...(props.voice ? { client: props.voice } : {})}
-                  dictation={current}
-                  disabled={props.disabled || sending() || conversing()}
-                  onText={onDictationText}
-                  onFinal={onDictationFinal}
-                />
-              )}
-            </Show>
-            <Show when={conversation()} keyed>
-              {(current) => (
-                <VoiceConversationButton
-                  conversation={current}
-                  disabled={props.disabled || dictation().state() !== 'idle'}
-                />
-              )}
-            </Show>
-          </>
-        }
-      />
-      {props.footer}
-    </section>
+            )}
+          </Show>
+          <Show when={conversation()} keyed>
+            {(current) => (
+              <VoiceConversationButton
+                conversation={current}
+                disabled={props.disabled || dictation().state() !== 'idle'}
+              />
+            )}
+          </Show>
+        </>
+      }
+      footer={props.footer}
+    />
   )
 }

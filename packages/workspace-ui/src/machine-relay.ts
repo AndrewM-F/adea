@@ -69,8 +69,13 @@ export async function approveOwnRelaySession(input: {
   return false
 }
 
-/** What the person sees about this browser's relay approval, in plain words. */
-export function relayApprovalCopy(state: RelaySessionApprovalState['state'] | 'unknown') {
+/**
+ * What the person sees about this browser's relay approval, in plain words. While the state is
+ * still unknown there is no copy: the panel shows a spinner instead of loading text.
+ */
+export function relayApprovalCopy(
+  state: RelaySessionApprovalState['state'] | 'unknown'
+): string | undefined {
   switch (state) {
     case 'approved':
       return 'This browser can run Octy on your machines.'
@@ -81,7 +86,7 @@ export function relayApprovalCopy(state: RelaySessionApprovalState['state'] | 'u
     case 'pending':
       return 'Approve this browser on your main machine.'
     default:
-      return 'Checking this browser…'
+      return undefined
   }
 }
 

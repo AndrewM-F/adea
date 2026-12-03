@@ -61,6 +61,7 @@ import { keepEqual } from '../source-control-app/model/keep-equal'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
 import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Chat, ChatHeader, ChatNotice } from '@adea-ai/ui/components/composites/chat'
 
@@ -807,7 +808,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                       disabled={restarting()}
                       onClick={() => void restart()}
                     >
-                      {restarting() ? 'Starting…' : 'Start again'}
+                      <Show when={restarting()}>
+                        <Spinner size="sm" label={false} />
+                      </Show>
+                      Start again
                     </Button>
                   </Show>
                 }

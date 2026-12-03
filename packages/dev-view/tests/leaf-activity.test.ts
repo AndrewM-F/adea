@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
 
-import { leafActivity } from '../src/resources/leaf-activity'
+import { leafActivity, leafActivityDetail } from '../src/resources/leaf-activity'
 
 const run = (runtimeSessionId: string, state: HarnessRun['state']) => ({ runtimeSessionId, state })
 const sessions = [{ id: 'session-a' }, { id: 'session-b' }]
@@ -61,5 +61,30 @@ describe('leafActivity', () => {
     expect(
       leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a', state: 'active' }])
     ).toBe('needs_you')
+  })
+
+  // Feedback 2026-12-02: every new session showed "1 needs you". The default agent each new
+  // session starts waits for its first message (awaiting_input) before anything has happened.
+  test('an agent waiting for the first message of an untouched session is idle, not a request', () => {
+    const fresh = [{ id: 'session-a', state: 'active', hasActivity: false }]
+    expect(leafActivityDetail([run('session-a', 'awaiting_input')], fresh)).toEqual({
+      activity: 'idle',
+    })
+    // An approval always needs the person, from the first moment.
+    expect(leafActivityDetail([run('session-a', 'awaiting_approval')], fresh)).toEqual({
+      activity: 'needs_you',
+      need: 'approval',
+    })
+    // Once the session has had activity, the agent waiting means it is the person's turn.
+    expect(
+      leafActivityDetail(
+        [run('session-a', 'awaiting_input')],
+        [{ id: 'session-a', state: 'active', hasActivity: true }]
+      )
+    ).toEqual({ activity: 'needs_you', need: 'reply' })
+    // A host that does not track activity keeps the old reading.
+    expect(leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a' }])).toBe(
+      'needs_you'
+    )
   })
 })

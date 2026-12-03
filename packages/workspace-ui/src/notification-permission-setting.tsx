@@ -18,11 +18,22 @@ const STATUS_TEXT: Readonly<Record<NotificationPermissionState, string | undefin
     unknown: undefined,
   })
 
-/** The row's one-word status, or undefined where the OS gives no answer to show. */
+/**
+ * The row's one-word status, or undefined where the OS gives no answer to show. After a test
+ * macOS refused, a read that still says "not asked" is older than that answer: the status says
+ * what the test line says, so the two never disagree.
+ */
 export function notificationStatusText(
-  status: NotificationPermissionStatus | undefined
+  status: NotificationPermissionStatus | undefined,
+  test?: NotificationTestResult | 'failed'
 ): string | undefined {
-  return status ? STATUS_TEXT[status.state] : undefined
+  if (!status) return undefined
+  const refused = test !== undefined && test !== 'failed' && !test.sent
+  if (refused && test.reason !== 'unavailable' && status.state === 'not_determined')
+    return 'Not allowed'
+  if (test !== undefined && test !== 'failed' && test.sent && status.state !== 'granted')
+    return 'Allowed'
+  return STATUS_TEXT[status.state]
 }
 
 /** What Send test says after it ran. */
@@ -48,6 +59,8 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
   const [status, setStatus] = createSignal<NotificationPermissionStatus | undefined>()
   const [sending, setSending] = createSignal(false)
   const [result, setResult] = createSignal<string | undefined>()
+  /** The last test's answer, which the status follows until a read catches up with it. */
+  const [tested, setTested] = createSignal<NotificationTestResult | 'failed'>()
   // A test macOS neither showed nor asked about: System Settings is the one place left to allow it.
   const [asked, setAsked] = createSignal(false)
   let disposed = false
@@ -91,6 +104,7 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
     }
     if (disposed) return
     setSending(false)
+    setTested(outcome)
     setResult(notificationTestText(outcome))
     setAsked(outcome !== 'failed' && !outcome.sent && outcome.reason === 'not_allowed')
     refresh()
@@ -110,7 +124,7 @@ export function NotificationPermissionSetting(props: { service: NotificationPerm
   return (
     <SettingsRow label="Permission" data-notification-permission>
       <div class="flex min-w-0 items-center gap-3">
-        <Show when={notificationStatusText(status())}>
+        <Show when={notificationStatusText(status(), tested())}>
           {(text) => (
             <span data-notification-permission-status={status()?.state}>
               <Text variant="caption" tone="muted">

@@ -3,7 +3,7 @@ import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferenc
 import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
-test('the rail carries a static product mark and the global shortcut dispatches once', async ({
+test('the rail product mark opens Home and the global shortcut dispatches once', async ({
   page,
 }) => {
   const path = '/__global-workspace-rail'
@@ -20,12 +20,15 @@ test('the rail carries a static product mark and the global shortcut dispatches 
   }, '/@fs' + entry)
 
   // Workspaces are switched from the top bar's switcher: the rail header is
-  // the Adea mark only, with no switcher button or menu.
+  // the Adea mark only, with no switcher button or menu. A click on the mark
+  // opens Home; it stays out of the tab order (the Home row is the keyboard way).
   const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const mark = rail.locator('[data-slot="shell-rail-mark"]')
   await expect(mark).toBeVisible()
-  await expect(mark.locator('button, [role="button"], [tabindex]')).toHaveCount(0)
+  await expect(mark.locator('[tabindex]:not([tabindex="-1"])')).toHaveCount(0)
   await expect(rail.getByRole('button', { name: /Switch workspace/ })).toHaveCount(0)
+  await mark.locator('[data-slot="rail-home-mark"]').click()
+  await expect(page.getByRole('status', { name: 'Home requests' })).toHaveText('1')
   // The mark keeps the rail row rhythm: it is exactly one rail item tall.
   const rhythm = await mark.evaluate((element) => {
     const firstItem = document.querySelector<HTMLElement>('[aria-label="Search workspace"]')!

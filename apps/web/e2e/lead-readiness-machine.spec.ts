@@ -206,7 +206,8 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   ).length
 
   // Step 11: remove OpenAI in Providers.
-  await page.getByRole('button', { name: 'Remove OpenAI' }).click()
+  await page.getByRole('button', { name: 'OpenAI key actions' }).click()
+  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByText('OpenAI removed from this computer.')).toBeVisible()
   await refreshModels(page)

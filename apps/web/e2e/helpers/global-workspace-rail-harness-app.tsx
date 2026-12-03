@@ -4,7 +4,10 @@ import { createSignal, onSettled } from 'solid-js'
 import { render } from '@solidjs/web'
 import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
 import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
-import { globalWorkspaceRailSlots } from '../../../../packages/workspace-ui/src/global-workspace-rail'
+import {
+  globalWorkspaceRailSlots,
+  RailHomeMark,
+} from '../../../../packages/workspace-ui/src/global-workspace-rail'
 import type { WorkspaceAppId } from '../../../../packages/workspace-ui/src/workspace-apps'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
@@ -52,6 +55,7 @@ function Harness() {
   const [libraryActive, setLibraryActive] = createSignal(false)
   const [searchRequests, setSearchRequests] = createSignal(0)
   const [chatSearchRequests, setChatSearchRequests] = createSignal(0)
+  const [homeRequests, setHomeRequests] = createSignal(0)
 
   const setMode = (nextView: WorkspaceAppId, inLibrary = false) => {
     setView(nextView)
@@ -80,7 +84,11 @@ function Harness() {
       <Button onClick={() => setMode('agent', true)}>Use App Library</Button>
       <ApplicationShell
         name="ADEA"
-        mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
+        mark={
+          <RailHomeMark onOpenHome={() => setHomeRequests((count) => count + 1)}>
+            <WorkspaceLogo aria-hidden="true" class="size-9" />
+          </RailHomeMark>
+        }
         destinations={[]}
         activeDestination={view()}
         onNavigate={() => {}}
@@ -98,6 +106,7 @@ function Harness() {
       />
       <output aria-label="Global search requests">{searchRequests()}</output>
       <output aria-label="Chat search requests">{chatSearchRequests()}</output>
+      <output aria-label="Home requests">{homeRequests()}</output>
     </>
   )
 }

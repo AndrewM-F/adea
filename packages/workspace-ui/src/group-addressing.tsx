@@ -4,6 +4,7 @@ import type {
   ApiGroupAddressRequest,
   ApiRequestedPayer,
 } from '@adea-ai/api-client'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import {
   settledConversationPage,
   settledData,
@@ -19,6 +20,7 @@ import {
 } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, WorkspaceMemberSummary } from '@adea-ai/types'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
@@ -728,7 +730,10 @@ function TurnRow(props: {
             disabled={cancelState()?.status === 'pending'}
             onClick={() => void props.addressing.cancel(props.turn.id)}
           >
-            {cancelState()?.status === 'pending' ? 'Cancelling…' : 'Cancel turn'}
+            <Show when={cancelState()?.status === 'pending'}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Cancel turn
           </Button>
         </Show>
       </span>
@@ -909,9 +914,7 @@ export function MessageTurns(props: {
         </For>
         <Show when={props.hasRequest && request().loading}>
           <li>
-            <Text variant="caption" tone="muted">
-              Loading addressing status…
-            </Text>
+            <LoadingIndicator label="Loading addressing status" />
           </li>
         </Show>
         <Show when={props.hasRequest && request().error}>

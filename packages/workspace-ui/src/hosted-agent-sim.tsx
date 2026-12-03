@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LogIn, TriangleAlert } from '@lucide/solid'
 import {
@@ -277,9 +278,7 @@ export function HostedAgentSim(props: {
         }}
       </Show>
       <Show when={snapshot()?.starting}>
-        <p role="status" class="text-muted-foreground text-sm">
-          Starting Agent Sim…
-        </p>
+        <LoadingIndicator label="Starting Agent Sim" />
       </Show>
       {/* While starting, the status line above is the whole story; the notice is for end states.
           Without a frame the notice is the whole view, so it sits centered with room around it

@@ -99,6 +99,7 @@ import type { WorkspaceShellProps } from './workspace-shell'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
@@ -145,6 +146,23 @@ type AppStatus =
   | 'opening'
   | 'waiting'
 
+/**
+ * What the start surface says: a sentence, or, while something is under way, a spinner named for
+ * it (never loading text).
+ */
+export type StartMessage = string | Readonly<{ busy: string }>
+
+function StartMessageText(props: { message: StartMessage }) {
+  return (
+    <Show
+      when={typeof props.message === 'string' ? props.message : undefined}
+      fallback={<Spinner size="sm" label={(props.message as Readonly<{ busy: string }>).busy} />}
+    >
+      {(text) => text()}
+    </Show>
+  )
+}
+
 const statusMark: Record<AppStatus, string> = {
   authenticated: 'ready',
   failed: 'error',
@@ -163,7 +181,7 @@ export function DesktopWorkspaceEntry(props: {
 }) {
   const runtime = desktopRuntime()
   const [status, setStatus] = createSignal<AppStatus>('loading')
-  const [message, setMessage] = createSignal('Opening your workspace…')
+  const [message, setMessage] = createSignal<StartMessage>({ busy: 'Opening your workspace' })
   // The sign-in link to copy when the system browser did not open; cleared when the attempt ends.
   const [signInLink, setSignInLink] = createSignal<string | undefined>()
   const [workspaceState, setWorkspaceState] = createSignal<DesktopWorkspaceBootstrap | null>(null)
@@ -339,9 +357,9 @@ export function DesktopWorkspaceEntry(props: {
       setSession,
     })
     setStatus('loading')
-    setMessage(
-      activeSession ? 'Opening your saved workspace…' : 'Opening a private guest workspace…'
-    )
+    setMessage({
+      busy: activeSession ? 'Opening your saved workspace' : 'Opening a private guest workspace',
+    })
     let storedTemporaryCredential = temporaryCredential
     // A signed-out desktop opens its existing local authority immediately. Neither
     // guest provisioning nor the legacy guest vault is on the launch critical path.
@@ -513,7 +531,7 @@ export function DesktopWorkspaceEntry(props: {
     signInWait.settle()
     setSignInLink(undefined)
     setStatus('opening')
-    setMessage('Opening your system browser…')
+    setMessage({ busy: 'Opening your system browser' })
     try {
       const nextAttempt = await runtime.beginAuthorization()
       const started = await startDesktopBrowserSignIn(
@@ -597,7 +615,7 @@ export function DesktopWorkspaceEntry(props: {
         <div class={macTrafficLights ? 'desktop-offline-notice--mac' : undefined}>
           <Alert role="status" data-desktop-offline-notice>
             <AlertDescription>
-              {message()}
+              <StartMessageText message={message()} />
               <Button
                 variant="outline"
                 disabled={busy()}
@@ -1147,7 +1165,7 @@ function DesktopWorkspace(props: {
  * presentation harness; the runtime entry keeps owning when it mounts. */
 export function DesktopStartSurface(props: {
   busy: boolean
-  message: string
+  message: StartMessage
   onRetry(): void
   status: AppStatus
   /** This device's services for the Settings the surface opens when no workspace could. */
@@ -1176,7 +1194,9 @@ export function DesktopStartSurface(props: {
             class={`auth-status__mark auth-status__mark--${statusMark[props.status]}`}
             aria-hidden="true"
           />
-          <p>{props.message}</p>
+          <p>
+            <StartMessageText message={props.message} />
+          </p>
         </div>
 
         <div class="auth-actions">

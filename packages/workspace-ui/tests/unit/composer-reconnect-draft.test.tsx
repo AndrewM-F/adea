@@ -81,7 +81,10 @@ function mount(options: Readonly<{ retained?: ComposerSubmission; failure?: stri
 async function dropAndRestore(view: ReturnType<typeof mount>) {
   view.setStream('reconnecting')
   await wait(30)
-  expect(notice()?.textContent).toContain('Reconnecting…')
+  expect(notice()?.querySelector('[data-slot="spinner"]')?.getAttribute('aria-label')).toBe(
+    'Reconnecting'
+  )
+  expect(notice()?.textContent).not.toContain('…')
   view.setStream('live')
   await wait(30)
   expect(notice()).toBeNull()

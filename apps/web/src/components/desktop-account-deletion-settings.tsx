@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   SettingsRow,
   SettingsSection as SettingsGroup,
@@ -91,7 +92,10 @@ export function DesktopAccountDeletionSettings(props: {
               Open page again
             </Button>
             <Button type="button" disabled={props.busy || pending()} onClick={() => void check()}>
-              {pending() ? 'Checking…' : 'Check account'}
+              <Show when={pending()}>
+                <Spinner size="sm" label={false} />
+              </Show>
+              Check account
             </Button>
             <Button
               type="button"

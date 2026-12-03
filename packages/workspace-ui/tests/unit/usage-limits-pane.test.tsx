@@ -4,7 +4,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { UsageLimitsPane, usageLimitSummary } = await import('../../src/usage-limits-pane')
+const { UsageLimitsPane, usageConnectedElsewhere, usageLimitSummary } =
+  await import('../../src/usage-limits-pane')
 type Account = import('../../src/platform').UsageLimitAccount
 
 let dispose: (() => void) | undefined
@@ -154,4 +155,66 @@ test('an expired sign-in shows one button that has the tool renew it, then the n
   await settle()
   expect(renewed).toEqual(['claude'])
   expect(buttons().some((button) => button.textContent?.includes('Renew sign-in'))).toBe(false)
+})
+
+const missing = (provider: Account['provider'], label: string, acceptsKey = false) =>
+  account({
+    provider,
+    label,
+    detected: false,
+    needsConsent: false,
+    acceptsKey,
+    state: 'missing',
+    renew: 'sign_in',
+    message: 'Not read in this profile',
+  })
+
+test('a provider the Providers list shows as connected never reads "Not signed in"', async () => {
+  const connectedElsewhere = usageConnectedElsewhere(
+    [
+      { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: [], auth: 'ready' },
+      { harnessId: 'codex', displayName: 'Codex', accountHosts: [], auth: 'ready' },
+      { harnessId: 'cursor', displayName: 'Cursor', accountHosts: [], auth: 'ready' },
+    ],
+    [
+      {
+        credentialId: 'c1',
+        provider: 'opencode-go',
+        connectorRef: 'r',
+        status: 'active',
+        revision: 1,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ]
+  )
+  // Cursor signs in by itself, so its harness says nothing about a Cursor plan.
+  expect([...connectedElsewhere].toSorted()).toEqual(['claude', 'codex', 'opencode'])
+  const accounts = [
+    missing('claude', 'Claude'),
+    missing('codex', 'ChatGPT'),
+    missing('cursor', 'Cursor'),
+    missing('opencode', 'OpenCode Go', true),
+  ].map((entry) => (entry.provider === 'cursor' ? { ...entry, renew: undefined } : entry))
+  expect(usageLimitSummary(accounts[0]!, connectedElsewhere)).toBe('No usage limits read')
+  const service = {
+    read: async () => accounts,
+    connect: async () => accounts,
+    renew: async () => accounts,
+  }
+  dispose = render(
+    () => <UsageLimitsPane service={service} connectedElsewhere={connectedElsewhere} />,
+    document.body
+  )
+  await settle()
+  const connected = [...document.querySelectorAll('[data-usage-connected]')].map((node) =>
+    node.getAttribute('data-usage-connected')
+  )
+  expect(connected).toEqual(['claude', 'codex', 'opencode'])
+  // Only Cursor, which nothing shows as connected, says it is not signed in; no row offers a
+  // sign-in that Providers already has.
+  const notSignedIn = [...document.querySelectorAll('[data-slot="usage-limit-row"]')].filter(
+    (row) => row.textContent?.includes('Not signed in')
+  )
+  expect(notSignedIn.map((row) => row.getAttribute('data-provider'))).toEqual(['cursor'])
+  expect(document.querySelector('[data-usage-renew]')).toBeNull()
 })

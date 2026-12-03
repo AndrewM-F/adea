@@ -109,8 +109,11 @@ export const BASELINED_ORIGINS = [
   {
     origin: 'https://cursor.com',
     reason:
-      "the subscription usage the shell process reads with the user's own Cursor sign-in for Usage limits (never the webview)",
-    files: ['apps/desktop/shell/src/usage-limits.ts'],
+      "the subscription usage the shell process reads with the user's own Cursor sign-in for Usage limits, and the public installer script that names Cursor's newest build for harness version checks (never the webview)",
+    files: [
+      'apps/desktop/shell/src/usage-limits.ts',
+      'apps/desktop/shell/src/dev-runtime/harness/update.ts',
+    ],
   },
   {
     origin: 'https://opencode.ai',

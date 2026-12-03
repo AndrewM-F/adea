@@ -3,6 +3,7 @@
 // holds the scope, so switching views keeps it. Every change goes through the plan dialog; nothing
 // here writes on its own. Without a desktop runtime (the web app on its own) the view says so
 // instead of showing an empty list.
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
@@ -77,10 +78,7 @@ export default function SkillsPane(props: {
   const [version, setVersion] = createSignal(0)
 
   return (
-    <Show
-      when={!client.loading}
-      fallback={<EmptyDescription role="status">Loading skills…</EmptyDescription>}
-    >
+    <Show when={!client.loading} fallback={<LoadingIndicator label="Loading skills" />}>
       <Show
         when={client()}
         fallback={

@@ -10,6 +10,7 @@
  * `dev.project.browse` lists folders only, so in `file` mode the typeahead walks to the file's
  * folder and the native picker (or the typed name) names the file.
  */
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Command, CommandItem, CommandList, CommandStatus } from '@adea-ai/ui/components/ui/command'
@@ -298,7 +299,9 @@ export function PathPicker(props: PathPickerProps) {
             value={highlightedValue()}
           >
             <Show when={listing()?.status === 'loading' && rows().length === 0}>
-              <CommandStatus role="status">Loading folders…</CommandStatus>
+              <CommandStatus>
+                <Spinner label="Loading folders" />
+              </CommandStatus>
             </Show>
             <Show when={listing()?.status === 'failed' ? listing() : undefined}>
               {(failed) => (

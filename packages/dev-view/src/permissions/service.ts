@@ -12,6 +12,8 @@ import type {
 
 import { macPermissionIds } from '@adea-ai/types/desktop-permissions'
 
+import type { NotificationTestOutcome } from './model'
+
 export type MacPermissionsPageService = Readonly<{
   snapshot(options?: Readonly<{ force?: boolean }>): Promise<MacPermissionsSnapshot>
   openSettings(permissionId: string): Promise<MacPermissionSettingsOpenResult>
@@ -19,6 +21,8 @@ export type MacPermissionsPageService = Readonly<{
   request?(permissionId: string): Promise<unknown>
   /** Quits and reopens the app, which a new Screen Recording grant needs. */
   relaunch?(): Promise<unknown>
+  /** Posts one test notification the way every other one is sent; macOS asks on the first. */
+  sendTestNotification?(): Promise<NotificationTestOutcome>
 }>
 
 /**

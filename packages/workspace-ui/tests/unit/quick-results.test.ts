@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { WorkspaceSearchResult } from '@adea-ai/types'
 
-const { matchQuickResults } = await import('../../src/workspace-utility-dialogs')
+const { matchQuickResults, mergeSearchResults } =
+  await import('../../src/workspace-utility-dialogs')
 
 const destination = (index: number): WorkspaceSearchResult => ({
   id: `channel-${index}`,
@@ -34,4 +35,19 @@ test('a destination past the first screenful is still found by search', () => {
 test('only the shown rows are capped', () => {
   expect(matchQuickResults(destinations, '')).toHaveLength(30)
   expect(matchQuickResults(destinations, 'Conversation')).toHaveLength(30)
+})
+
+test('merged results keep the first copy of a result named twice', () => {
+  const project: WorkspaceSearchResult = {
+    id: 'project-1',
+    kind: 'project',
+    label: 'Atlas',
+    secondary: 'Project',
+    workspaceId: 'workspace-1',
+  }
+  const serverCopy = { ...project, secondary: 'Project · server' }
+  expect(mergeSearchResults([project], [destination(1), serverCopy])).toEqual([
+    project,
+    destination(1),
+  ])
 })

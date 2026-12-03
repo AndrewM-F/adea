@@ -11,6 +11,7 @@ import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
 import { PreferenceSaveOutcomeUnknown } from './preferences'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
@@ -20,6 +21,7 @@ import { createSignal, For, lazy, Loading, onCleanup, onSettled, Show } from 'so
 import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
 import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
+import { PromptTemplatesSettings } from './prompt-templates-ui'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import {
@@ -594,6 +596,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           </SettingsRow>
         </Section>
       </Show>
+      <Show when={props.section === 'prompts'}>
+        <PromptTemplatesSettings />
+      </Show>
       <Show when={props.section === 'keyboard'}>
         <KeyboardShortcutsSettings />
       </Show>
@@ -603,12 +608,16 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             label="Local/private content"
             description={
               privateHealth() === 'checking'
-                ? 'Checking this device…'
+                ? undefined
                 : privateHealth() === 'available'
                   ? 'Available on this authorized desktop device.'
                   : 'Unavailable in this app or on this device.'
             }
-          />
+          >
+            <Show when={privateHealth() === 'checking'}>
+              <Spinner size="sm" label="Checking this device" />
+            </Show>
+          </SettingsRow>
           <SettingsRow
             label="Private notification previews"
             help="Notifications don't include message text yet."
@@ -697,7 +706,10 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             disabled={checkingSavedSettings()}
             onClick={() => void checkSavedSettings()}
           >
-            {checkingSavedSettings() ? 'Checking saved settings…' : 'Check saved settings'}
+            <Show when={checkingSavedSettings()}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Check saved settings
           </Button>
         </div>
       </Show>

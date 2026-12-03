@@ -100,8 +100,8 @@ export const HOME_SETTINGS_STORAGE_KEY = 'adea:home-settings:v1'
 
 export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   version: 1,
-  // The theme's own background until the person picks a scene, a color or an upload.
-  background: 'color',
+  // Each theme's first scene until the person picks another scene, a color or an upload.
+  background: 'catalog',
   backgroundChosen: false,
   catalog: Object.freeze({
     dark: homeCatalogFor('dark')[0]?.id ?? 'rainy-studio',
@@ -181,7 +181,7 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
 
 /**
  * The stored background mode and whether the person chose it. Records from before the flag
- * existed stored the old default (each theme's first scene) on any write, so that exact
+ * existed stored the default of their day (each theme's first scene) on any write, so that exact
  * record reads as never chosen and gets today's default; any other mode or scene was a pick.
  */
 function normalizeHomeBackgroundChoice(

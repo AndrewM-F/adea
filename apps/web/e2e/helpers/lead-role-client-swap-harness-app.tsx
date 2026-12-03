@@ -218,7 +218,6 @@ function Harness() {
         onMarkRead: async () => {},
         onMarkThreadRead: async () => {},
         onMarkThreadUnread: async () => {},
-        onMarkUnread: async () => {},
         onThreadDraftChange: () => {},
         onThreadChange: () => {},
         searchTargetMessageId: null,

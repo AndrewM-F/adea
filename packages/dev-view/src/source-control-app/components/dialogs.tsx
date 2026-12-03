@@ -13,6 +13,7 @@
 import type { GitHubAccount, GitHubBranch, GitHubMergeMethod } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -231,15 +232,17 @@ export function NewPullRequestDialog(props: {
             when={compare()}
             fallback={
               <span class="dev-scm-caption">
-                {branches.error
-                  ? `Branches could not be loaded: ${errorText(branches.error)}`
-                  : base() && head() && base() === head()
-                    ? 'Choose two different branches.'
-                    : compare.loading
-                      ? 'Comparing branches…'
-                      : compare.error
-                        ? errorText(compare.error)
-                        : 'Choose the branches to compare.'}
+                {branches.error ? (
+                  `Branches could not be loaded: ${errorText(branches.error)}`
+                ) : base() && head() && base() === head() ? (
+                  'Choose two different branches.'
+                ) : compare.loading ? (
+                  <Spinner size="sm" label="Comparing branches" />
+                ) : compare.error ? (
+                  errorText(compare.error)
+                ) : (
+                  'Choose the branches to compare.'
+                )}
               </span>
             }
           >
@@ -432,11 +435,13 @@ function ProviderAccountRow(props: {
               <Show
                 when={connected()}
                 fallback={
-                  props.account.status === 'loading'
-                    ? `Checking the ${props.row.cli}…`
-                    : props.settled?.status === 'disconnected'
-                      ? props.settled.reason
-                      : ''
+                  props.account.status === 'loading' ? (
+                    <Spinner size="sm" label={`Checking the ${props.row.cli}`} />
+                  ) : props.settled?.status === 'disconnected' ? (
+                    props.settled.reason
+                  ) : (
+                    ''
+                  )
                 }
               >
                 {(account) =>

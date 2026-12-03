@@ -12,10 +12,14 @@ export function LoadingIndicator(props: {
   return (
     <div
       data-slot="loading-indicator"
+      role="status"
+      aria-busy="true"
+      aria-label={props.label}
       class={cn('flex min-h-16 items-center justify-center p-4 text-muted-foreground', props.class)}
     >
-      {/* The spinner carries the status role and its visually hidden name. */}
-      <Spinner label={props.label} />
+      {/* The region carries the status and its name; the glyph has no text node of its own, so
+          no caption can show even where the visually-hidden style does not reach. */}
+      <Spinner label={false} />
     </div>
   )
 }

@@ -1,0 +1,64 @@
+import { describe, expect, test } from 'bun:test'
+import type { ChannelSummary } from '@adea-ai/types'
+
+import { agentChatChannel, conversationStranded } from '../../src/agent-view-surface'
+
+const channel = (overrides: Partial<ChannelSummary> & { id: string }): ChannelSummary => ({
+  createdAt: '2026-12-01T00:00:00.000Z',
+  isPrimaryProjectChannel: false,
+  kind: 'direct_agent',
+  lifecycleState: 'active',
+  participants: [],
+  sortOrder: 0,
+  title: 'Chat',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  version: 1,
+  visibility: 'participants',
+  workspaceId: 'workspace-1',
+  ...overrides,
+})
+
+describe('conversation page', () => {
+  const base = {
+    surface: 'conversation' as const,
+    newConversation: false,
+    selectedChannelId: 'c1',
+    channelsLoaded: true,
+    channels: [{ id: 'c1' }],
+  }
+
+  test('shows only with a conversation open or one being started', () => {
+    expect(conversationStranded(base)).toBe(false)
+    expect(conversationStranded({ ...base, selectedChannelId: null })).toBe(true)
+    expect(conversationStranded({ ...base, selectedChannelId: null, newConversation: true })).toBe(
+      false
+    )
+    expect(conversationStranded({ ...base, surface: 'agents', selectedChannelId: null })).toBe(
+      false
+    )
+  })
+
+  test('a selected conversation that is no longer listed counts as none once the list loads', () => {
+    expect(conversationStranded({ ...base, channels: [] })).toBe(true)
+    expect(conversationStranded({ ...base, channels: [], channelsLoaded: false })).toBe(false)
+  })
+})
+
+describe('Open chat on an Agent card', () => {
+  test('goes to the Agent’s latest direct conversation', () => {
+    const channels = [
+      channel({ id: 'old', agentId: 'agent-1', updatedAt: '2026-11-01T00:00:00.000Z' }),
+      channel({ id: 'new', agentId: 'agent-1', updatedAt: '2026-12-01T00:00:00.000Z' }),
+      channel({ id: 'other', agentId: 'agent-2' }),
+      channel({ id: 'gone', agentId: 'agent-1', lifecycleState: 'archived' }),
+      channel({ id: 'group', kind: 'group', agentId: 'agent-1' }),
+    ]
+    expect(agentChatChannel(channels, 'agent-1')?.id).toBe('new')
+  })
+
+  test('finds nothing when the Agent has no conversation yet', () => {
+    expect(agentChatChannel([channel({ id: 'other', agentId: 'agent-2' })], 'agent-1')).toBe(
+      undefined
+    )
+  })
+})

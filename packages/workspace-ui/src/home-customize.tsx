@@ -18,6 +18,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ImageUp, RefreshCw, Trash2 } from '@lucide/solid'
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch as Branch } from 'solid-js'
+import { Dynamic } from '@solidjs/web'
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
   defaultHomeSettings,
@@ -29,6 +30,7 @@ import {
   type HomeSettingsV1,
 } from './home-settings'
 import { clearHomeUpload, writeHomeUpload } from './home-upload-store'
+import { HOME_WIDGET_ICONS } from './home-widget-icons'
 import {
   convertHomeUpload,
   createHomeUploadRunner,
@@ -351,7 +353,19 @@ export function HomeCustomizeSheet(props: {
                   .map((id) => HOME_WIDGETS.find((widget) => widget.id === id)!)}
               >
                 {(widget) => (
-                  <SettingsRow label={widget.label}>
+                  // SettingsRow's label is text only, so this row draws the widget's icon beside
+                  // it on the same edges and dividers.
+                  <div
+                    data-slot="settings-row"
+                    data-home-widget-row={widget.id}
+                    class="flex items-center justify-between gap-4 p-4"
+                  >
+                    <span class="flex min-w-0 items-center gap-2">
+                      <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary [&_svg]:size-3.5">
+                        <Dynamic component={HOME_WIDGET_ICONS[widget.id]} aria-hidden="true" />
+                      </span>
+                      <span class="truncate text-sm font-medium">{widget.label}</span>
+                    </span>
                     <Switch
                       aria-label={widget.label}
                       checked={props.settings.widgets[widget.id]}
@@ -359,7 +373,7 @@ export function HomeCustomizeSheet(props: {
                         set({ widgets: { ...props.settings.widgets, [widget.id]: checked } })
                       }
                     />
-                  </SettingsRow>
+                  </div>
                 )}
               </For>
             </SettingsSection>

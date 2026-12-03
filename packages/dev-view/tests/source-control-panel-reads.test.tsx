@@ -142,7 +142,7 @@ test("choosing another check's log never suspends the view", async () => {
   expect(view.counter.fallbacks).toBe(0)
   button('View log for job b')!.click()
   await Promise.resolve()
-  expect(document.body.textContent).toContain('Loading the log…')
+  expect(document.querySelector('[aria-label="Loading the log"]')).not.toBeNull()
   await until(() => shows('error: failed in b'), "job b's failure lines")
   expect(logReads).toEqual(['a', 'b'])
   expect(button('View log for job b')!.getAttribute('aria-pressed')).toBe('true')

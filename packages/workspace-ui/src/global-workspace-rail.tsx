@@ -1,5 +1,6 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
 import {
@@ -101,6 +102,8 @@ export function globalWorkspaceRailSlots(props: {
   activeWorkspace?: WorkspaceSummary
   /** The visible view entries, already ordered and filtered by rail preferences. */
   views: readonly WorkspaceAppId[]
+  /** Views added from the App Library and not opened since: their icons carry a dot. */
+  newViews?: readonly string[]
   onOpenPlugins: () => void
   onOpenAppLibrary: () => void
   libraryActive?: boolean
@@ -186,6 +189,7 @@ export function globalWorkspaceRailSlots(props: {
                   props.onViewIntent?.(view)
               }
               const rowId = `rail-view:${view}`
+              const isNew = () => props.newViews?.includes(view) === true
               return (
                 <div
                   class="global-rail__intent global-rail__slot"
@@ -220,7 +224,21 @@ export function globalWorkspaceRailSlots(props: {
                     aria-pressed={active() ? 'true' : undefined}
                     label={VIEW_LABELS[view] ?? view}
                     aria-label={VIEW_LABELS[view] ?? view}
-                    aria-description={reorderable() ? railReorderHint() : undefined}
+                    aria-description={
+                      [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
+                        .filter(Boolean)
+                        .join('. ') || undefined
+                    }
+                    badge={
+                      isNew() ? (
+                        <span
+                          data-slot="rail-new-dot"
+                          aria-hidden="true"
+                          class="size-2 rounded-full bg-primary"
+                        />
+                      ) : undefined
+                    }
+                    data-new={isNew() ? 'true' : undefined}
                     data-row-id={rowId}
                     draggable={reorderable() ? 'true' : 'false'}
                     onClick={() => props.onViewChange(view)}
@@ -267,4 +285,31 @@ export function globalWorkspaceRailSlots(props: {
       </>
     ),
   }
+}
+
+/**
+ * The product mark at the top of the rail, which opens Home when clicked. It stays out of the tab
+ * order and the accessibility tree (the shell marks it decorative): the Home row just below is the
+ * keyboard and screen-reader way to the same place.
+ */
+export function RailHomeMark(props: { children: JSX.Element; onOpenHome?: () => void }) {
+  return (
+    <Show when={props.onOpenHome} fallback={props.children}>
+      {(openHome) => (
+        <ActionButton
+          type="button"
+          variant="ghost"
+          tooltip="Home"
+          aria-label="Home"
+          tabindex={-1}
+          aria-hidden="true"
+          data-slot="rail-home-mark"
+          size="icon-lg"
+          onClick={() => openHome()()}
+        >
+          {props.children}
+        </ActionButton>
+      )}
+    </Show>
+  )
 }

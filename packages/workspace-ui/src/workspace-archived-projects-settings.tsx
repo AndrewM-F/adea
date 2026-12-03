@@ -1,8 +1,10 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedProjectsQuery, useRestoreProjectMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
 
@@ -63,7 +65,10 @@ export function WorkspaceArchivedProjectsSettings(props: {
       help={`Projects in ${props.workspace.name} that were archived. Restore one to bring it back.`}
     >
       <div class="flex flex-col gap-2">
-        <Show when={!archived.isPending} fallback={<p role="status">Loading archived projects…</p>}>
+        <Show
+          when={!archived.isPending}
+          fallback={<LoadingIndicator label="Loading archived projects" />}
+        >
           <Show
             when={!archived.isError}
             fallback={
@@ -126,7 +131,10 @@ export function WorkspaceArchivedProjectsSettings(props: {
                                 aria-busy={restore.isPending ? 'true' : 'false'}
                                 onClick={() => void confirmRestore()}
                               >
-                                {restore.isPending ? 'Restoring…' : 'Restore project'}
+                                <Show when={restore.isPending}>
+                                  <Spinner size="sm" label={false} />
+                                </Show>
+                                Restore project
                               </Button>
                               <Button
                                 variant="outline"

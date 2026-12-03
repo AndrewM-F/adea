@@ -3,6 +3,7 @@ import { type JSX } from '@solidjs/web'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { openRemoteChild } from '../lib/remote-child-presentation'
 
 export type RemoteChildSelection = Readonly<{
@@ -80,7 +81,7 @@ export function RemoteChildDevView(
       </Button>
       <h1>Remote child session</h1>
       <Show when={busy()}>
-        <p role="status">Checking access…</p>
+        <Spinner size="sm" label="Checking access" />
       </Show>
       <Show when={failed()}>
         <p role="alert">This child session is unavailable or access has changed.</p>

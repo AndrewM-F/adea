@@ -23,6 +23,7 @@ import {
   CollapsibleTrigger,
 } from '@adea-ai/ui/components/ui/collapsible'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
@@ -442,9 +443,10 @@ export function MachinesPane(props: {
       </Show>
 
       <Show when={props.add.step === 'scanning'}>
-        <p role="status" class="text-xs">
-          Reading the host key from {(props.add as { draft: MachineDraft }).draft.host}…
-        </p>
+        <Spinner
+          size="sm"
+          label={`Reading the host key from ${(props.add as { draft: MachineDraft }).draft.host}`}
+        />
       </Show>
 
       <Show when={props.add.step === 'confirm' ? props.add : undefined}>
@@ -482,15 +484,11 @@ export function MachinesPane(props: {
       </Show>
 
       <Show when={props.add.step === 'pairing'}>
-        <p role="status" class="text-xs">
-          Pairing {(props.add as { name: string }).name}…
-        </p>
+        <Spinner size="sm" label={`Pairing ${(props.add as { name: string }).name}`} />
       </Show>
 
       <Show when={props.add.step === 'adding'}>
-        <p role="status" class="text-xs">
-          Adding {(props.add as { draft: MachineDraft }).draft.name}…
-        </p>
+        <Spinner size="sm" label={`Adding ${(props.add as { draft: MachineDraft }).draft.name}`} />
       </Show>
 
       <Show when={props.add.step === 'install' ? props.add : undefined}>

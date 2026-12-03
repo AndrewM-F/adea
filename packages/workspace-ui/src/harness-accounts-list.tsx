@@ -1,9 +1,9 @@
 // The harnesses installed on this machine, in the order the person set: the top one starts new
 // sessions. Drag a row, or focus its handle and use the arrow keys, to reorder; "Make default"
-// lifts a row to the top. Each row shows the installed version and a green update button whenever
-// its install source names one: "Update to <version>" once a newer version is published, or
-// "Update" when the source is not an npm package whose newest version can be read. Which API key a
-// provider uses is chosen under Providers, not per harness.
+// lifts a row to the top. Each row shows the installed version and, once a newer version is
+// published and its install source names an update command, a green "Update to <version>" button.
+// With no newest version known there is no button: one with no target cannot say whether it would
+// do anything. Which API key a provider uses is chosen under Providers, not per harness.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -138,28 +138,16 @@ export function HarnessAccountsList(props: {
                   </Show>
                 </div>
                 <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  {/* An install with a newer published version offers "Update to <version>". One
-                      whose newest version cannot be read but whose install source names a command
-                      still offers "Update": the runtime reports when it finds nothing newer. An
-                      up-to-date install shows nothing here. */}
-                  <Show when={props.onUpdate && row.update && row.outdated !== false}>
+                  {/* Only an install with a newer published version offers "Update to <version>".
+                      An up-to-date install, or one whose newest version is unknown, shows
+                      nothing here. */}
+                  <Show when={props.onUpdate && row.update && row.latestVersion && row.outdated}>
                     <ActionButton
                       type="button"
                       size="sm"
                       variant="success"
-                      tooltip={[
-                        row.version && row.latestVersion
-                          ? `${row.version} → ${row.latestVersion}`
-                          : row.version,
-                        row.update!.command,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      aria-label={
-                        row.latestVersion
-                          ? `Update ${row.displayName} to ${row.latestVersion}`
-                          : `Update ${row.displayName}`
-                      }
+                      tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
+                      aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
                       data-harness-update={row.harnessId}
                       disabled={props.busy}
                       onClick={() => props.onUpdate?.(row)}
@@ -170,7 +158,7 @@ export function HarnessAccountsList(props: {
                       >
                         <Spinner label={false} />
                       </Show>
-                      {row.latestVersion ? `Update to ${row.latestVersion}` : 'Update'}
+                      Update to {row.latestVersion}
                     </ActionButton>
                   </Show>
                   {/* One fixed-width cell on every row: the default's tag stands where the other rows

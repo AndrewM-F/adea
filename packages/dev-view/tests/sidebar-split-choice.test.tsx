@@ -32,15 +32,17 @@ test('a keyboard move of the divider is kept', async () => {
   expect(handle).not.toBeNull()
   expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).toBeNull()
   handle!.focus()
-  handle!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  // Up: Projects never takes more than half, so the divider only moves up from the default.
+  handle!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await settle()
   expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).not.toBeNull()
   dispose()
   host.remove()
 })
 
-// Owner feedback 2026-11-28: the Files view starts at 50-50 on the sidebar by default.
-test('with no kept split, Projects and Files share the sidebar evenly', async () => {
+// Owner feedback 2026-12-02: Projects fits its rows, up to half; Files fills the rest. Before the
+// projects are measured (no layout here) that is the half.
+test('with no kept split and nothing measured, Projects takes half', async () => {
   localStorage.removeItem(SIDEBAR_SPLIT_STORAGE_KEY)
   const host = document.createElement('div')
   document.body.append(host)
@@ -55,8 +57,8 @@ test('with no kept split, Projects and Files share the sidebar evenly', async ()
   host.remove()
 })
 
-test('a double click on the divider forgets the kept split and goes back to even', async () => {
-  localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.7')
+test('a double click on the divider forgets the kept split and goes back to the default', async () => {
+  localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.3')
   const host = document.createElement('div')
   document.body.append(host)
   const dispose = render(
@@ -67,10 +69,25 @@ test('a double click on the divider forgets the kept split and goes back to even
   const handle = host.querySelector<HTMLElement>('[role="separator"]')
   expect(handle).not.toBeNull()
   // The kept share is the one laid out.
-  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(70, 0)
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(30, 0)
   handle!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   await settle()
   expect(localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY)).toBeNull()
+  expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
+  dispose()
+  host.remove()
+})
+
+test('a kept split past half is held to half: Files keeps at least half the sidebar', async () => {
+  localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, '0.8')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <SidebarSplit top={<p>Projects</p>} bottom={<p>Files</p>} bottomId="files" />,
+    host
+  )
+  await settle()
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')
   expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
   dispose()
   host.remove()

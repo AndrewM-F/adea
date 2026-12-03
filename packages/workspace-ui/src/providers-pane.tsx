@@ -27,6 +27,7 @@ import { apiKeyProvider, providerName } from '@adea-ai/types/model-providers'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,17 +37,23 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { KeyRound, LogIn, Plus } from '@lucide/solid'
+import { Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
 import { For, Match, Show, Switch, createEffect, createSignal, onSettled } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -60,7 +67,7 @@ import {
   providerKeysLoadNotice,
   secretProblem,
 } from './control-plane-settings-model'
-import type { WorkspaceConnectionsService } from './platform'
+import type { UsageLimitsService, WorkspaceConnectionsService } from './platform'
 import {
   ModelSetupError,
   providerSetupNeeded,
@@ -87,6 +94,7 @@ import {
 } from './providers-model'
 import { ProviderMark } from './provider-mark'
 import { createClientRequestId } from './request-id'
+import { UsageLimitsPane, usageConnectedElsewhere } from './usage-limits-pane'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
@@ -135,15 +143,22 @@ export default function ProvidersPane(props: {
   client?: AgentHqApiClient
   workspaceId: string
   connections?: WorkspaceConnectionsService
+  /** Usage limits, drawn under the providers with the same sign-ins and keys. */
+  usageLimits?: UsageLimitsService
 }) {
   return (
     <Show
       when={props.client}
       keyed
       fallback={
-        <SettingsSection title="Providers" help={HELP}>
-          <EmptyDescription role="status">Manage providers in ADEA Desktop.</EmptyDescription>
-        </SettingsSection>
+        <>
+          <SettingsSection title="Providers" help={HELP}>
+            <EmptyDescription role="status">Manage providers in ADEA Desktop.</EmptyDescription>
+          </SettingsSection>
+          <Show when={props.usageLimits}>
+            {(service) => <UsageLimitsPane service={service()} />}
+          </Show>
+        </>
       }
     >
       {(client) => (
@@ -151,6 +166,7 @@ export default function ProvidersPane(props: {
           client={client}
           workspaceId={props.workspaceId}
           {...(props.connections ? { connections: props.connections } : {})}
+          {...(props.usageLimits ? { usageLimits: props.usageLimits } : {})}
         />
       )}
     </Show>
@@ -161,6 +177,7 @@ function ProvidersContent(props: {
   client: AgentHqApiClient
   workspaceId: string
   connections?: WorkspaceConnectionsService
+  usageLimits?: UsageLimitsService
 }) {
   const workspaceId = () => props.workspaceId
   const keys = useProviderKeysQuery(props.client, workspaceId)
@@ -504,7 +521,10 @@ function ProvidersContent(props: {
                     disabled={starting()}
                     onClick={() => void startHost()}
                   >
-                    {starting() ? 'Starting…' : 'Start Pi host'}
+                    <Show when={starting()}>
+                      <Spinner size="sm" label={false} />
+                    </Show>
+                    Start Pi host
                   </Button>
                 </Show>
               </div>
@@ -565,6 +585,14 @@ function ProvidersContent(props: {
         onSignIn={(row) => void signIn(row)}
         onAddKey={addKey}
       />
+      <Show when={props.usageLimits}>
+        {(service) => (
+          <UsageLimitsPane
+            service={service()}
+            connectedElsewhere={usageConnectedElsewhere(harnesses(), listed())}
+          />
+        )}
+      </Show>
     </>
   )
 }
@@ -662,7 +690,7 @@ function AddProviderDialog(props: {
                     <span class="shrink-0 text-sm font-medium">{row.provider.name}</span>
                     <span class="min-w-0 truncate text-xs text-muted-foreground">
                       {props.signingIn === row.provider.harnessId
-                        ? 'Finish signing in in your browser…'
+                        ? 'Finish signing in in your browser.'
                         : row.state === 'signed_in' || row.state === 'not_installed'
                           ? signInStatusText(row)
                           : row.provider.plan}
@@ -683,7 +711,10 @@ function AddProviderDialog(props: {
                       disabled={props.signingIn !== undefined}
                       onClick={() => props.onSignIn(row)}
                     >
-                      {props.signingIn === row.provider.harnessId ? 'Waiting…' : 'Sign in'}
+                      <Show when={props.signingIn === row.provider.harnessId}>
+                        <Spinner size="sm" label={false} />
+                      </Show>
+                      Sign in
                     </Button>
                   </Show>
                 </li>
@@ -765,7 +796,10 @@ function AddProviderDialog(props: {
                 Back
               </Button>
               <Button type="submit" disabled={props.busy || provider() === ''}>
-                {props.busy ? 'Connecting…' : 'Connect'}
+                <Show when={props.busy}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Connect
               </Button>
             </div>
           </form>
@@ -827,8 +861,10 @@ function KeyRow(props: {
   onSetUp: (connection: ApiProviderKey) => void
 }) {
   const [replacing, setReplacing] = createSignal(false)
+  const [removing, setRemoving] = createSignal(false)
   const [secret, setSecret] = createSignal('')
   const name = () => providerName(props.connection.provider)
+  const canChange = () => props.canManage && canChangeConnection(props.connection)
   const finish = () => {
     setSecret('')
     setReplacing(false)
@@ -863,53 +899,61 @@ function KeyRow(props: {
               }}
             />
           </Show>
-          <Show when={props.canManage}>
-            <ActionButton
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              tooltip="Add key"
-              aria-label={`Add another ${name()} key`}
-              disabled={props.busy}
-              onClick={() => props.onAddKey(props.connection.provider)}
-            >
-              <Plus aria-hidden="true" />
-            </ActionButton>
-          </Show>
-          <Show when={props.canManage && canChangeConnection(props.connection)}>
-            <Show when={props.needsSetup}>
-              <Button
-                type="button"
-                size="sm"
-                aria-label={`Set up ${name()} models`}
-                data-provider-setup={props.connection.credentialId}
-                disabled={props.busy}
-                onClick={() => props.onSetUp(props.connection)}
-              >
-                Set up models
-              </Button>
-            </Show>
+          <Show when={canChange() && props.needsSetup}>
             <Button
               type="button"
-              variant="outline"
               size="sm"
-              aria-label={`Replace the ${name()} key`}
+              aria-label={`Set up ${name()} models`}
+              data-provider-setup={props.connection.credentialId}
               disabled={props.busy}
-              onClick={() => setReplacing(true)}
+              onClick={() => props.onSetUp(props.connection)}
             >
-              Replace key
+              Set up models
             </Button>
-            <AlertDialog>
-              <AlertDialogTrigger
-                as={Button}
+          </Show>
+          {/* A provider may hold several keys (the picker above chooses the one in use), so the
+              key actions sit in one menu: Replace changes the key in use, Add another key keeps it
+              and saves one more beside it. */}
+          <Show when={props.canManage}>
+            <DropdownMenu placement="bottom-end" gutter={4}>
+              <DropdownMenuTrigger
+                as={ActionButton}
                 type="button"
+                size="icon-sm"
                 variant="ghost"
-                size="sm"
-                aria-label={`Remove ${name()}`}
+                tooltip="Key actions"
+                aria-label={`${name()} key actions`}
+                data-provider-key-actions={props.connection.credentialId}
                 disabled={props.busy}
               >
-                Remove
-              </AlertDialogTrigger>
+                <Ellipsis aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent hideArrow class="w-48">
+                <Show when={canChange()}>
+                  <DropdownMenuItem onSelectAfterClose={() => setReplacing(true)}>
+                    <KeyRound aria-hidden="true" />
+                    Replace key
+                  </DropdownMenuItem>
+                </Show>
+                <DropdownMenuItem
+                  onSelectAfterClose={() => props.onAddKey(props.connection.provider)}
+                >
+                  <Plus aria-hidden="true" />
+                  Add another key
+                </DropdownMenuItem>
+                <Show when={canChange()}>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelectAfterClose={() => setRemoving(true)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    {props.keys.length > 1 ? 'Remove key' : 'Remove'}
+                  </DropdownMenuItem>
+                </Show>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <AlertDialog open={removing()} onOpenChange={setRemoving}>
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>

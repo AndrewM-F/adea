@@ -91,7 +91,7 @@ export class Conversations {
     return this.list.getByRole('button', { name: `Conversation options for ${label}` })
   }
   rowDelete(label: string): Locator {
-    return this.list.getByRole('button', { name: `Delete ${label}`, exact: true })
+    return this.list.getByRole('button', { name: `Delete conversation ${label}`, exact: true })
   }
 
   /** The open conversation's header, transcript and actions. */
@@ -105,7 +105,7 @@ export class Conversations {
     name:
       | 'Search this conversation'
       | 'Add people or agents'
-      | 'Mark conversation unread'
+      | 'Mark conversation read'
       | 'Open conversation details'
   ): Locator {
     return this.page.getByRole('main').getByRole('button', { name, exact: true })

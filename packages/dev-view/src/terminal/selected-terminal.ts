@@ -118,3 +118,69 @@ export async function resolveSelectedTerminal(options: {
     return unavailable(signal?.aborted ? 'cancelled' : 'incompatible')
   }
 }
+
+/** How many resolved terminals a runtime remembers for instant reselection. */
+const REMEMBERED_TERMINALS = 64
+const rememberedByRuntime = new WeakMap<object, Map<string, TerminalRecord>>()
+
+/**
+ * The terminal a pane last resolved for this identity on this runtime, so switching back to a
+ * session shows its terminal at once while the record is checked again behind it. Switching
+ * sessions used to wait for a full `dev.terminal.list` scan before the pane drew anything.
+ */
+export function rememberedTerminal(runtime: object, identity: string): TerminalRecord | undefined {
+  return rememberedByRuntime.get(runtime)?.get(identity)
+}
+
+export function rememberTerminal(runtime: object, identity: string, terminal: TerminalRecord) {
+  let remembered = rememberedByRuntime.get(runtime)
+  if (!remembered) {
+    remembered = new Map()
+    rememberedByRuntime.set(runtime, remembered)
+  }
+  remembered.delete(identity)
+  remembered.set(identity, terminal)
+  if (remembered.size > REMEMBERED_TERMINALS) {
+    const oldest = remembered.keys().next().value
+    if (oldest !== undefined) remembered.delete(oldest)
+  }
+}
+
+export function forgetTerminal(runtime: object, identity: string) {
+  rememberedByRuntime.get(runtime)?.delete(identity)
+}
+
+/** The key a pane remembers its terminal by: scope, session, worktree and terminal. */
+export function terminalIdentity(
+  scope: Scope,
+  selection: Readonly<{ runtimeSessionId: string; worktreeId: string; terminalId?: string }>
+): string {
+  return `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}|${selection.runtimeSessionId}|${selection.worktreeId}|${selection.terminalId ?? ''}`
+}
+
+const prefetching = new Set<string>()
+
+/**
+ * Resolves a session's primary terminal ahead of a likely switch (a hover or focus on its row or
+ * tab), so the pane opens on it at once. Never mints a grant or opens a stream; a terminal that is
+ * not ready is not remembered.
+ */
+export async function prefetchSessionTerminal(options: {
+  runtime: Readonly<{ execute: (command: DevCommand) => Promise<DevReply> }>
+  scope: Scope
+  selection: Readonly<{ runtimeSessionId: string; worktreeId: string; terminalId: string }>
+}): Promise<void> {
+  const identity = terminalIdentity(options.scope, options.selection)
+  if (rememberedTerminal(options.runtime, identity) || prefetching.has(identity)) return
+  prefetching.add(identity)
+  try {
+    const result = await resolveSelectedTerminal({
+      execute: (command) => options.runtime.execute(command),
+      scope: options.scope,
+      selection: options.selection,
+    })
+    if (result.status === 'ready') rememberTerminal(options.runtime, identity, result.terminal)
+  } finally {
+    prefetching.delete(identity)
+  }
+}

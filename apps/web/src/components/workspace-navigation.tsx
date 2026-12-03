@@ -39,6 +39,7 @@ import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   SettingsRow,
   SettingsSection as SettingsGroup,
@@ -69,10 +70,13 @@ import {
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
 import {
   defaultRailPreferences,
+  markNewRailApp,
   railMoveAnnouncement,
+  readNewRailApps,
   readRailPreferences,
   reorderRailItems,
   reorderRailItemsRelativeTo,
+  writeNewRailApps,
   writeRailPreferences,
 } from '@adea-ai/workspace-ui/rail-preferences'
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
@@ -119,7 +123,7 @@ import {
   createUnavailableDevUtilityRuntime,
   type SharedDevUtilityOwner,
 } from '@adea-ai/dev-view/utility-owner'
-import { globalWorkspaceRailSlots } from '@adea-ai/workspace-ui/global-workspace-rail'
+import { globalWorkspaceRailSlots, RailHomeMark } from '@adea-ai/workspace-ui/global-workspace-rail'
 import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
 import { createDictation, ReadAloudButton } from '@adea-ai/app-framework/voice'
 import { ChatReadAloudContext, type ChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
@@ -179,6 +183,7 @@ import {
 } from '../lib/workspace-search'
 import { createDevWorkspaceNavHost, type DevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
 import { RuntimeResourcesControl } from './runtime-resources-control'
+import { NotificationsControl } from './notifications-control'
 import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
@@ -211,6 +216,7 @@ import {
   readHomeDev,
   type HomeDevSnapshot,
   type HomeOpen,
+  stampNeedsYou,
 } from '../lib/home-data'
 import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
@@ -502,7 +508,7 @@ const CreateWorkspaceDialog = lazyComponent(
 function WorkspaceEntryLoading() {
   return (
     <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <p>Opening workspace…</p>
+      <LoadingIndicator label="Opening workspace" />
     </main>
   )
 }
@@ -563,7 +569,7 @@ function WorkspacePersistenceLoading() {
           </Alert>
         )}
       </Show>
-      <p>Opening workspace…</p>
+      <LoadingIndicator label="Opening workspace" />
     </main>
   )
 }
@@ -1054,6 +1060,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
     else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
   }
+  // Apps added from the App Library carry a dot on their rail icon until they are first opened.
+  const [newRailApps, setNewRailApps] = createSignal<readonly string[]>(
+    readNewRailApps(() => (typeof window === 'undefined' ? undefined : window.localStorage))
+  )
+  const markRailApp = (id: string, isNew: boolean) => {
+    const next = markNewRailApp(newRailApps(), id, isNew)
+    if (next === newRailApps()) return
+    setNewRailApps(next)
+    writeNewRailApps(() => window.localStorage, next)
+  }
   // The stream lives above view switching: agent/virtual/dev share the query
   // cache, so one subscription keeps every lane's lists fresh instead of
   // reconnecting and replaying on each surface change.
@@ -1134,6 +1150,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     () => (contextualUtilitiesAvailable() && view() === 'dev' ? 'dev' : 'workspace'),
     (next) => {
       utilityOwner.setView(next)
+    }
+  )
+  // An app on screen is no longer new.
+  createEffect(
+    () => (surface() === 'workspace' ? activeAppId() : undefined),
+    (shown) => {
+      if (shown) markRailApp(shown, false)
     }
   )
   const [threadsOpen, setThreadsOpen] = createSignal(readThreadsOpen())
@@ -1759,6 +1782,28 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       hash: '',
     })
   }
+  // A Project picked in search opens in Dev: the Project's own deep link, with no session named so
+  // Dev View picks the Project's session. False when Dev is not in the rail.
+  const openDevProject = (projectId: string): boolean => {
+    const destination = resolveWorkspaceApp(railPreferences(), 'dev')
+    if (destination?.id !== 'dev') return false
+    workspaceStore.getState().setGlobalPanel(null)
+    setRoomDesignerEnabled(false)
+    setCharacterDesignerEnabled(false)
+    void navigate({
+      search: {
+        ...currentSearch(),
+        view: destination.view,
+        roomDesigner: undefined,
+        characterDesigner: undefined,
+        app: undefined,
+        devProject: projectId,
+        devSession: undefined,
+      } as never,
+      hash: '',
+    })
+    return true
+  }
   // Threads opens a lead's or child's session: the host's Octy session view when it has one,
   // otherwise (or if that read fails) the usual Dev deep link.
   const openThreadSession = (runtimeSessionId: string) => {
@@ -1785,7 +1830,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       view() === 'agent' &&
       !(import.meta.env.DEV && currentSearch().chatE2e === 'visual')
   )
-  const agentMounted = createMemo<boolean>((mounted) => mounted === true || agentShowing())
+  /** Search asked for from another view: the Agent shell mounts (hidden) to open its palette. */
+  const [searchOverView, setSearchOverView] = createSignal(false)
+  const agentMounted = createMemo<boolean>(
+    (mounted) => mounted === true || agentShowing() || searchOverView()
+  )
   // The shell's mode follows the app only while it shows, so leaving Kanban for
   // another view keeps the hidden board instead of rebuilding the Agent surface.
   const taskBoardOnly = createKeptViewMode(agentShowing, () => activeAppId() === 'kanban')
@@ -1806,6 +1855,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       deepLink={deepLink}
       onConsumeDeepLink={consumeDeepLink}
       onOpenTaskBoard={taskBoardOpener()}
+      onOpenProject={openDevProject}
+      onOpenSettingsSection={(section) => {
+        // Terminal, Code and Appearance live in the Appearance panel: search opens it on that tab.
+        const tab = appearancePanelTabForSection(section)
+        if (tab) openAppearancePanel(tab)
+        return tab !== undefined
+      }}
       onBootstrapFallbackChange={setAgentShellBootstrapFallback}
       onViewChange={changeView}
       services={props.services}
@@ -1848,19 +1904,35 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // come from the stores the Agent view already keeps current. The task and
   // channel reads run only while Home is open and go through `settledData`, so
   // a pending, refetching or failed read never suspends the shell around Home.
+  //
+  // Needs you is also the top bar's notifications, so its sources (lead approvals and the
+  // sessions waiting on the person) are read while Home is closed too: every 30 s while Home or
+  // the notifications sheet is open, every 60 s otherwise, and without the pull requests.
   const homeWorkspaceId = () => (homeOpen() ? props.activeWorkspace?.id : undefined)
   const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
-  const homeChannels = useChannelListQuery(props.client, homeWorkspaceId)
+  const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
+  const [notificationsOpen, setNotificationsOpen] = createSignal(false)
+  // A full snapshot (with running, recent and pull requests) has landed; until then Home shows
+  // its skeletons even when Needs you was already read for the notifications.
+  const [homeDevFull, setHomeDevFull] = createSignal(false)
   createEffect(
-    // Home's workspace, channels and ownership restart the reads, as the first read uses them.
+    // The workspace, channels, ownership and whether Home shows restart the reads, as the first
+    // read uses them.
     () =>
-      homeOpen()
-        ? [props.activeWorkspace?.id, settledData(homeChannels), viewerOwnsWorkspace()]
+      props.activeWorkspace?.id
+        ? [
+            props.activeWorkspace.id,
+            settledData(homeChannels),
+            viewerOwnsWorkspace(),
+            homeOpen(),
+            notificationsOpen(),
+          ]
         : undefined,
-    (open) => {
-      if (!open) return
+    (watched) => {
+      if (!watched) return
+      const full = homeOpen()
       let cancelled = false
       const read = async () => {
         const workspaceId = props.activeWorkspace?.id
@@ -1871,14 +1943,27 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             .then((found) => !cancelled && setHomeLead(found))
             .catch(() => undefined)
         try {
-          const snapshot = await readHomeDev(utilityRuntime)
-          if (!cancelled) setHomeDev(snapshot)
+          const snapshot = await readHomeDev(utilityRuntime, { attentionOnly: !full })
+          if (cancelled) return
+          if (full) setHomeDevFull(true)
+          // Closed, only Needs you is refreshed; what Home showed last stays until it opens.
+          setHomeDev((previous) =>
+            full || !previous
+              ? snapshot
+              : {
+                  ...previous,
+                  attention: snapshot.attention,
+                  targets: new Map([...previous.targets, ...snapshot.targets]),
+                }
+          )
         } catch {
-          if (!cancelled) setHomeDev((previous) => previous ?? { targets: new Map() })
+          if (cancelled) return
+          if (full) setHomeDevFull(true)
+          setHomeDev((previous) => previous ?? { targets: new Map() })
         }
       }
       void read()
-      const timer = setInterval(() => void read(), 30_000)
+      const timer = setInterval(() => void read(), full || notificationsOpen() ? 30_000 : 60_000)
       return () => {
         cancelled = true
         clearInterval(timer)
@@ -1906,8 +1991,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       }
     }
   )
-  const homeLiveData = createMemo(() =>
-    homeData({
+  // When each Needs you item was first seen here, for the notifications' "how long ago".
+  const needsYouFirstSeen = new Map<string, string>()
+  const homeLiveData = createMemo(() => {
+    const data = homeData({
       limits: homeLimits(),
       dev: homeDev(),
       relay: relayApprovals.approvals(),
@@ -1916,7 +2003,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       lead: homeLead(),
       spend: spendAlert.notice(),
     })
-  )
+    return { ...data, approvals: stampNeedsYou(data.approvals ?? [], needsYouFirstSeen) }
+  })
+  /** Home's Needs you and the top bar's notifications: one list. */
+  const needsYou = () => homeLiveData().approvals
   const openHomeTarget = (target: HomeOpen | undefined) => {
     if (!target) return
     if (target.kind === 'machines') openSettings('workspace-machines')
@@ -2173,9 +2263,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       openAppLibrary()
       return
     }
-    // The palette belongs to the Agent shell, which only listens while it is the active app:
-    // from Home, Kanban, Usage or another view, open Agent first so the request is seen.
-    if (libraryOpen() || homeOpen() || activeAppId() !== 'agent') changeView('agent')
+    // The palette belongs to the Agent shell but opens over the view on show (Dev, Home, Usage):
+    // a shell not mounted yet mounts hidden to take the request, and only a result that lives in
+    // Agent view switches to it.
+    if (!agentShowing()) setSearchOverView(true)
     workspaceStore.getState().setGlobalPanel('search')
   }
   createEffect(
@@ -2514,6 +2605,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get showDevActions() {
       return activeAppId() === 'dev'
     },
+    get notifications() {
+      return (
+        <NotificationsControl
+          items={needsYou()}
+          onAnswer={answerHome}
+          onOpenItem={(id) => openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))}
+          onOpenChange={setNotificationsOpen}
+        />
+      )
+    },
     get resources() {
       return (
         <>
@@ -2577,6 +2678,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get views() {
       return orderedViews()
     },
+    get newViews() {
+      return newRailApps()
+    },
   })
   // The desktop shell draws no title bar on macOS, so the bar reserves the traffic
   // lights. The workspace mount is browser-only, so navigator is readable at first render.
@@ -2627,8 +2731,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         'workspace-frame--right-open': contextualUtilitiesAvailable() && rightSidebarOpen(),
       })}
       name="ADEA"
-      // The product mark, not a control: workspaces are switched from the top bar's switcher.
-      mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
+      // The product mark opens Home; workspaces are switched from the top bar's switcher.
+      mark={
+        <RailHomeMark onOpenHome={() => openHome()}>
+          <WorkspaceLogo aria-hidden="true" class="size-9" />
+        </RailHomeMark>
+      }
       destinations={[]}
       activeDestination={activeAppId()}
       onNavigate={(id) => changeApp(id as WorkspaceAppId)}
@@ -2708,9 +2816,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             aria-busy={switchingWorkspaceId() ? 'true' : undefined}
           >
             <Show when={switchingWorkspaceId()}>
-              <p class="workspace-switching" role="status">
-                Switching workspace…
-              </p>
+              <div class="workspace-switching">
+                <Spinner size="sm" label="Switching workspace" />
+              </div>
             </Show>
             <div
               class={cn('workspace-contextual-utility-frame', {
@@ -2747,7 +2855,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   <Show when={surface() === 'home'}>
                     <HomeView
                       data={homeLiveData()}
-                      loading={!homeDev()}
+                      loading={!homeDev() || !homeDevFull()}
                       storageScope={props.activeWorkspace?.id}
                       userName={
                         props.account.authenticated ? homeFirstName(props.account.label) : undefined
@@ -2804,6 +2912,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                             persistRailPreferences(
                               setWorkspaceAppEnabled(railPreferences(), id, enabled)
                             )
+                            markRailApp(id, enabled)
                             // Turning Usage off in the library also clears its saved results.
                             if (id === 'usage' && !enabled && utilityRuntime)
                               void import('@adea-ai/dev-view/usage-app').then(({ turnOffUsage }) =>

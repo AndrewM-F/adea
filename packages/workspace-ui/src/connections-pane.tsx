@@ -5,6 +5,7 @@
 // renders the typed unavailable state instead of dead controls.
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -233,11 +234,10 @@ export function ConnectionsPane(props: {
                         aria-label={`Install ${entry.displayName}`}
                         onClick={() => void installer.install(entry.id)}
                       >
-                        {installer.view(entry.id)?.state === 'installing'
-                          ? 'Installing…'
-                          : installer.view(entry.id)?.state === 'failed'
-                            ? 'Try again'
-                            : 'Install'}
+                        <Show when={installer.view(entry.id)?.state === 'installing'}>
+                          <Spinner size="sm" label={false} />
+                        </Show>
+                        {installer.view(entry.id)?.state === 'failed' ? 'Try again' : 'Install'}
                       </Button>
                     </div>
                   )}

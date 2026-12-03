@@ -136,7 +136,11 @@ test('a pending message is busy and says it is sending', () => {
   const article = root.querySelector('article')!
   expect(article.getAttribute('aria-busy')).toBe('true')
   expect(article.querySelector('[data-slot="bubble"]')?.getAttribute('data-state')).toBe('pending')
-  expect(article.querySelector('[data-slot="bubble-status"]')?.textContent).toBe('Sending…')
+  expect(
+    article
+      .querySelector('[data-slot="bubble-status"] [data-slot="spinner"]')
+      ?.getAttribute('aria-label')
+  ).toBe('Sending')
 })
 
 test('a failed message offers Retry', () => {

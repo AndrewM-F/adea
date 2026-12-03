@@ -10,6 +10,7 @@ import type {
 } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -723,7 +724,6 @@ export function GroupManageDialog(props: {
       .join(', ')
   }
   const saveLabel = () => {
-    if (pending()) return 'Saving…'
     if (failure()?.retrySame || failure()?.ambiguous) return 'Try again'
     return draft().remove.length === 0 && adds() > 0 ? `Add ${adds()}` : 'Save'
   }
@@ -900,7 +900,10 @@ export function GroupManageDialog(props: {
                             aria-label={`Confirm revoking access for ${row.label}`}
                             onClick={() => void revokeAccess(row.key, row.label)}
                           >
-                            {grantBusy() === row.key ? 'Revoking…' : 'Revoke now'}
+                            <Show when={grantBusy() === row.key}>
+                              <Spinner size="sm" label={false} />
+                            </Show>
+                            Revoke now
                           </Button>
                           <Button
                             size="xs"
@@ -1017,6 +1020,9 @@ export function GroupManageDialog(props: {
                 disabled={pending() || draftIsEmpty(draft()) || stale() || unavailable()}
                 onClick={() => void save()}
               >
+                <Show when={pending()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
                 {saveLabel()}
               </Button>
             </Footer>

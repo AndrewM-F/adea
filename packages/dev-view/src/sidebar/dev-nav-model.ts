@@ -46,7 +46,7 @@ import {
   type DevProjectSource,
   type DevWorkspaceProjection,
 } from '../platform'
-import { leafActivity } from '../resources/leaf-activity'
+import { leafActivityDetail, type LeafNeed } from '../resources/leaf-activity'
 import type { DevSessionBadgeState } from './badges'
 
 /** The most worktree ids one `dev.worktree.diffSummary` call may name. */
@@ -102,6 +102,8 @@ type DevNavSession = Readonly<{
     | 'cancelled'
     | 'archived'
   generation?: number
+  /** See `DevWorkspaceProjection`'s session `hasActivity`. */
+  hasActivity?: boolean
   /** Fixture-only presentation state; production reads harness runs instead. */
   badges?: DevSessionBadgeState
 }>
@@ -141,6 +143,8 @@ type DevNavLocationRoot = Readonly<{
   runtimeSessionId: string
   /** From what the programs in its terminals reported, never from their output. */
   status: LeafStatus
+  /** What a blocked program asks for, said on hover. */
+  statusDetail?: string
 }>
 
 /** An SSH machine and the approved folders on it. */
@@ -292,18 +296,25 @@ function runsBySession(runs: readonly DevNavRun[]): ReadonlyMap<string, DevNavRu
   return grouped
 }
 
+/** What a leaf that needs the person says on hover: what it waits for. */
+export const leafNeedDetail: Readonly<Record<LeafNeed, string>> = {
+  reply: 'The agent is waiting for your reply',
+  approval: 'The agent is waiting for your approval',
+}
+
 function leafStatus(
   runs: readonly DevNavRun[],
   sessions: readonly DevNavSession[],
   taskId: string | undefined,
   taskStates: DevNavInput['taskStates']
-): LeafStatus {
+): Pick<NavLeaf, 'status' | 'statusDetail'> {
   const grouped = runsBySession(runs)
   const own = sessions.flatMap((session) => grouped.get(session.id) ?? [])
-  const activity = leafActivity(own, sessions)
-  if (activity !== 'idle') return activity
-  if (taskId && taskStates?.get(taskId) === 'in_review') return 'in_review'
-  return 'idle'
+  const { activity, need } = leafActivityDetail(own, sessions)
+  if (activity !== 'idle')
+    return need ? { status: activity, statusDetail: leafNeedDetail[need] } : { status: activity }
+  if (taskId && taskStates?.get(taskId) === 'in_review') return { status: 'in_review' }
+  return { status: 'idle' }
 }
 
 function bindingLeaves(
@@ -349,7 +360,7 @@ function bindingLeaves(
       ...(record.taskId ? { taskId: record.taskId } : {}),
       ...(record.title ? { title: record.title } : {}),
       ...(branchRef ? { branchRef } : {}),
-      status: leafStatus(input.runs, sessions, record.taskId, input.taskStates),
+      ...leafStatus(input.runs, sessions, record.taskId, input.taskStates),
       ...(diff ? { diff: { added: diff.added, removed: diff.removed } } : {}),
       lastActivityAt: orderTimestamp(index),
     })
@@ -373,7 +384,7 @@ function bindingLeaves(
       projectId,
       worktreeId,
       title: sessions.at(-1)?.title ?? 'Session',
-      status: leafStatus(input.runs, sessions, undefined, input.taskStates),
+      ...leafStatus(input.runs, sessions, undefined, input.taskStates),
       lastActivityAt: orderTimestamp(index++),
     })
   }
@@ -421,7 +432,7 @@ function checkoutSessionLeaves(
       projectId,
       title: session.title || 'Session',
       ...(branch ? { secondaryLine: displayBranch(branch) } : {}),
-      status: leafStatus(input.runs, [session], undefined, input.taskStates),
+      ...leafStatus(input.runs, [session], undefined, input.taskStates),
       lastActivityAt: orderTimestamp(index),
     })
   })
@@ -526,6 +537,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
         projectId,
         title: root.label,
         status: root.status,
+        ...(root.statusDetail ? { statusDetail: root.statusDetail } : {}),
         lastActivityAt: orderTimestamp(index),
         machine: location.machine,
       }

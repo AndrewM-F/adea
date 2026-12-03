@@ -32,6 +32,7 @@
  * segment, a repository by its name. Without a workspace service (or when it
  * cannot be reached) the project is added on this device under a client id.
  */
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { DevCommand, DevOperation, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -721,8 +722,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
 
   const status = () => {
     const name = busy()
-    if (name) return { role: 'status' as const, text: `Adding ${name}…` }
-    if (error()) return { role: 'alert' as const, text: error() }
+    if (name) return { role: 'status' as const, text: `Adding ${name}`, busy: true }
+    if (error()) return { role: 'alert' as const, text: error(), busy: false }
     return undefined
   }
 
@@ -1014,7 +1015,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
         fallback={
           <>
             <Show when={isBrowsing() && browseListing()?.status === 'loading'}>
-              <CommandStatus role="status">Loading folders…</CommandStatus>
+              <CommandStatus>
+                <Spinner label="Loading folders" />
+              </CommandStatus>
             </Show>
             <Show when={isBrowsing() && browseListing()?.status === 'failed'}>
               <CommandStatus role="status">
@@ -1038,7 +1041,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
             </Show>
             <Show when={isForgeView(view())}>
               <Show when={repositories()?.status === 'loading'}>
-                <CommandStatus role="status">Loading your repositories…</CommandStatus>
+                <CommandStatus>
+                  <Spinner label="Loading your repositories" />
+                </CommandStatus>
               </Show>
               <Show when={repositories()?.status === 'failed'}>
                 <CommandStatus role="alert">
@@ -1063,7 +1068,18 @@ export function ProjectPicker(props: ProjectPickerProps) {
           </>
         }
       >
-        {(line) => <CommandStatus role={line().role}>{line().text}</CommandStatus>}
+        {(line) => (
+          <Show
+            when={!line().busy}
+            fallback={
+              <CommandStatus>
+                <Spinner label={line().text} />
+              </CommandStatus>
+            }
+          >
+            <CommandStatus role={line().role}>{line().text}</CommandStatus>
+          </Show>
+        )}
       </Show>
       <div class="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
         <CommandHint class="me-auto">

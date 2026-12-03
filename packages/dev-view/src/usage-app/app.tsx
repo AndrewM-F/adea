@@ -9,6 +9,7 @@ import type { UsageAppState, UsageReport } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Stat } from '@adea-ai/ui/components/composites/stat'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import {
   Dialog,
@@ -387,7 +388,10 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 <RefreshCw aria-hidden="true" />
                 {/* The name keeps the visible status text, so a spoken "Updated…" still finds it. */}
                 <span class="sr-only">Refresh usage. </span>
-                <Show when={!report.loading} fallback="Reading transcripts…">
+                <Show
+                  when={!report.loading}
+                  fallback={<Spinner size="sm" label="Reading transcripts" />}
+                >
                   <Show when={shownReport()} fallback="Refresh">
                     {(current) => <>Updated {relative(current().generatedAt, now())}</>}
                   </Show>
@@ -614,9 +618,10 @@ function ConsentCard(props: {
           Cancel
         </Button>
         <Button onClick={props.onTurnOn} disabled={props.busy}>
-          <Show when={!props.busy} fallback="Downloading…">
-            {props.error ? 'Try again' : 'Turn on'}
+          <Show when={props.busy}>
+            <Spinner size="sm" label={false} />
           </Show>
+          {props.error ? 'Try again' : 'Turn on'}
         </Button>
       </div>
     </section>

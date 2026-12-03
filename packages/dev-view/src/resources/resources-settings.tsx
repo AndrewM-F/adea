@@ -11,6 +11,7 @@ import type { ResourcePreferencesInput } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, X } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField, NumberField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -63,7 +64,9 @@ export function ResourceSettings(props: {
         <div class="dev-resources__row-main">
           <span class="dev-resources__row-title">Resource settings</span>
           <span class="dev-resources__row-detail">
-            {props.saving ? 'Saving…' : 'Changes apply right away.'}
+            <Show when={props.saving} fallback="Changes apply right away.">
+              <Spinner size="sm" label="Saving" />
+            </Show>
           </span>
         </div>
       </div>

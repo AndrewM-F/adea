@@ -12,8 +12,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import {
-  Activity,
-  Bell,
   CalendarClock,
   ChartBar,
   Check,
@@ -22,11 +20,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
-  GitPullRequest,
   GripVertical,
-  History,
-  Inbox,
-  ListTodo,
   Pencil,
   SlidersHorizontal,
   X,
@@ -42,7 +36,7 @@ import {
   onSettled,
   Show,
 } from 'solid-js'
-import { type JSX } from '@solidjs/web'
+import { Dynamic, type JSX } from '@solidjs/web'
 import {
   formatHomeClock,
   homeGaugeColumns,
@@ -64,6 +58,7 @@ import {
   type HomeSettingsV1,
   type HomeWidgetId,
 } from './home-settings'
+import { HOME_WIDGET_ICONS } from './home-widget-icons'
 import { readHomeUpload } from './home-upload-store'
 import { allocateHomeRows } from './home-allocate'
 
@@ -77,6 +72,10 @@ export type HomeApproval = Readonly<{
   who: string
   title: string
   detail?: string
+  /** What it waits for, in a word or two ("Approval", "Reply"); the notifications panel tags it. */
+  need?: string
+  /** When it started waiting (ISO), when known; the notifications panel shows how long ago. */
+  since?: string
   choices: readonly Readonly<{ id: string; label: string; primary?: boolean }>[]
 }>
 
@@ -434,7 +433,6 @@ const MOVE_HINT = 'Drag to move, or press Alt with an arrow key.'
 function Widget(props: {
   id: HomeWidgetId
   title: string
-  icon: JSX.Element
   count?: number
   /** The count is a call to act: drawn as the accent badge. */
   urgent?: boolean
@@ -450,7 +448,7 @@ function Widget(props: {
   const heading = () => (
     <span class="flex min-w-0 items-center gap-2">
       <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary [&_svg]:size-3.5">
-        {props.icon}
+        <Dynamic component={HOME_WIDGET_ICONS[props.id]} aria-hidden="true" />
       </span>
       <span class="truncate text-sm font-semibold">{props.title}</span>
     </span>
@@ -882,7 +880,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Needs you"
-            icon={<Inbox aria-hidden="true" />}
             count={pending().length}
             urgent
             hidden={hidden(id, pending().length)}
@@ -978,7 +975,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Running now"
-            icon={<Activity aria-hidden="true" />}
             count={props.data?.running?.length}
             hidden={hidden(id, props.data?.running?.length ?? 0)}
             opens="Sessions"
@@ -998,7 +994,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Pull requests"
-            icon={<GitPullRequest aria-hidden="true" />}
             count={props.data?.pullRequests?.length}
             hidden={hidden(id, props.data?.pullRequests?.length ?? 0)}
             opens="Source control"
@@ -1041,7 +1036,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Usage left"
-            icon={<Gauge aria-hidden="true" />}
             hidden={hidden(id, props.data?.usage?.length ?? 0)}
             opens="Providers"
             onOpen={() => props.onOpenApp?.('providers')}
@@ -1138,7 +1132,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Reminders"
-            icon={<Bell aria-hidden="true" />}
             count={openReminders()}
             hidden={Math.max(0, reminders().length - visible(id))}
             opens="Add a reminder"
@@ -1270,7 +1263,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Recent sessions"
-            icon={<History aria-hidden="true" />}
             hidden={hidden(id, props.data?.recent?.length ?? 0)}
             opens="Sessions"
             onOpen={() => props.onOpenApp?.('sessions')}
@@ -1289,7 +1281,6 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Tasks"
-            icon={<ListTodo aria-hidden="true" />}
             count={props.data?.tasks?.length}
             hidden={hidden(id, props.data?.tasks?.length ?? 0)}
             opens="Board"

@@ -7,6 +7,7 @@
  */
 import { For, Show } from 'solid-js'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -26,7 +27,7 @@ const RETAINED_LABELS: Record<RetainedDataRecord['kind'], string> = {
 
 const STATE_LABELS: Record<StorageRow['state'], string> = {
   measured: '',
-  measuring: 'Measuring…',
+  measuring: 'Measuring',
   stale: 'Still measuring',
   unreadable: 'Unreadable',
   unknown: 'Not measured',
@@ -119,7 +120,13 @@ export function StorageTab(props: {
                       <span class="dev-resources__row-detail">
                         <Show
                           when={row.state === 'measured' || row.state === 'stale'}
-                          fallback={STATE_LABELS[row.state]}
+                          fallback={
+                            row.state === 'measuring' ? (
+                              <Spinner size="xs" label={STATE_LABELS.measuring} />
+                            ) : (
+                              STATE_LABELS[row.state]
+                            )
+                          }
                         >
                           {formatSize(row.sourceBytes)} source · {formatSize(row.buildBytes)} builds
                           <Show when={row.state === 'stale'}> · {STATE_LABELS.stale}</Show>

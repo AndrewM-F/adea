@@ -295,73 +295,25 @@ test('input denial prevents terminal listing, while missing manage disables resi
   ).toEqual([])
 })
 
-test('closing the last terminal pane ends its runtime instance and offers a fresh one', async ({
-  page,
-}) => {
-  await openHarness(page, 'primary')
-  await expect(
-    page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
-  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
+// Dec 2 feedback: a session keeps at least one terminal. Its last terminal pane has no close (the
+// button is disabled and says to close the session), so nothing is terminated.
+for (const harness of ['primary', 'no-manage'] as const)
+  test(`the last terminal pane cannot be closed (${harness})`, async ({ page }) => {
+    await openHarness(page, harness)
+    await expect(
+      page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
+    ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
 
-  await page.getByRole('button', { name: 'Close terminal pane' }).click()
-
-  // Real close: the privileged terminate runs against the revalidated record.
-  await expect
-    .poll(async () =>
-      (await report(page)).commands.find((item) => item.operation === 'dev.terminal.terminate')
-    )
-    .toEqual(
-      expect.objectContaining({
-        terminalId: '33333333-3333-4333-8333-333333333333',
-        generation: 7,
-      })
-    )
-  await expect(page.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
-  // The view says the instance was freed, not merely hidden.
-  await expect(page.getByText(/Terminal closed/)).toBeVisible()
-
-  // New terminal creates a fresh instance and binds it — the pane never
-  // reattaches the terminated record.
-  await page.getByRole('button', { name: 'New terminal', exact: true }).click()
-  // The create waits on the shell-profile lookup and the lazily loaded terminal
-  // code, so it is not issued in the same tick as the click.
-  await expect
-    .poll(async () =>
-      (await report(page)).commands.find((item) => item.operation === 'dev.terminal.create')
-    )
-    .toEqual(expect.objectContaining({ sessionId: '11111111-1111-4111-8111-111111111111' }))
-  await expect(
-    page.locator('[data-pane-id^="dev-terminal-"] .dev-terminal-pane-status')
-  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
-  const state = await report(page)
-  await expect(page.locator('[data-pane-id^="dev-terminal-"] .xterm-rows')).toContainText(
-    'selected terminal 99999999-9994-4999-8999-000000000001'
-  )
-  // The terminated primary is never reattached: its initial read grant stays
-  // the only one.
-  expect(
-    state.attachments.filter(
-      (item) =>
-        item.terminalId === '33333333-3333-4333-8333-333333333333' && item.direction === 'read'
-    )
-  ).toHaveLength(1)
-})
-
-test('without the manage capability the close stays renderer-only', async ({ page }) => {
-  await openHarness(page, 'no-manage')
-  await expect(
-    page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
-  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
-
-  await page.getByRole('button', { name: 'Close terminal pane' }).click()
-  await expect(page.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
-  expect(
-    (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.terminate')
-  ).toEqual([])
-  // Creating a terminal also needs the manage capability, so the empty state
-  // offers no dead action.
-  await expect(page.getByRole('button', { name: 'New terminal' })).toHaveCount(0)
-})
+    const close = page.getByRole('button', { name: 'Close terminal pane' })
+    await expect(close).toBeDisabled()
+    await close.hover()
+    await expect(page.getByRole('tooltip')).toHaveText('Close the session to end its last terminal')
+    await close.click({ force: true })
+    await expect(page.locator('[data-pane-id="dev-terminal"]')).toHaveCount(1)
+    expect(
+      (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.terminate')
+    ).toEqual([])
+  })
 
 test('a workspace with no selected project asks for one instead of reporting a runtime error', async ({
   page,

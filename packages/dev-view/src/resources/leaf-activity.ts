@@ -27,7 +27,10 @@ const LIVE_STATES: ReadonlySet<HarnessRun['state']> = new Set([
 type LeafRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
   Partial<Pick<HarnessRun, 'startedAt'>>
 
-type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string }>
+type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string; hasActivity?: boolean }>
+
+/** What a leaf that needs the person is waiting for: a reply, or an approval. */
+export type LeafNeed = 'reply' | 'approval'
 
 /**
  * The activity of a leaf whose sessions are `sessions`: `needs_you` when any
@@ -37,15 +40,29 @@ type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string }>
  * it) is done: an older run of it still listed as waiting does not make it
  * need you. Ended sessions, runs of other sessions, and terminal and unknown
  * run states never count as activity.
+ *
+ * An agent waiting for input in a session with no activity yet (`hasActivity: false`) is the
+ * default agent every new session starts, ready for its first message: that is idle, not a
+ * request. It used to mark every new session "1 needs you". An approval always needs the person.
  */
 export function leafActivity(
   runs: readonly LeafRun[],
   sessions: readonly LeafSession[]
 ): LeafActivity {
-  const open = new Set(
-    sessions
-      .filter((session) => session.state === undefined || !ENDED_SESSION_STATES.has(session.state))
-      .map((session) => session.id)
+  return leafActivityDetail(runs, sessions).activity
+}
+
+/** `leafActivity`, with what a leaf that needs the person is waiting for. */
+export function leafActivityDetail(
+  runs: readonly LeafRun[],
+  sessions: readonly LeafSession[]
+): Readonly<{ activity: LeafActivity; need?: LeafNeed }> {
+  const live = sessions.filter(
+    (session) => session.state === undefined || !ENDED_SESSION_STATES.has(session.state)
+  )
+  const open = new Set(live.map((session) => session.id))
+  const fresh = new Set(
+    live.filter((session) => session.hasActivity === false).map((session) => session.id)
   )
   const newest = new Map<string, LeafRun>()
   for (const run of runs) {
@@ -55,11 +72,15 @@ export function leafActivity(
       newest.set(run.runtimeSessionId, run)
   }
   let running = false
+  let need: LeafNeed | undefined
   for (const run of runs) {
     const latest = newest.get(run.runtimeSessionId)
     if (!latest || !LIVE_STATES.has(latest.state)) continue
-    if (ATTENTION_STATES.has(run.state)) return 'needs_you'
-    if (RUNNING_STATES.has(run.state)) running = true
+    if (run.state === 'awaiting_approval') return { activity: 'needs_you', need: 'approval' }
+    if (ATTENTION_STATES.has(run.state)) {
+      if (!fresh.has(run.runtimeSessionId)) need = 'reply'
+    } else if (RUNNING_STATES.has(run.state)) running = true
   }
-  return running ? 'running' : 'idle'
+  if (need) return { activity: 'needs_you', need }
+  return { activity: running ? 'running' : 'idle' }
 }

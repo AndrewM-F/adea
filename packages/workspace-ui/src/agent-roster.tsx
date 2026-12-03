@@ -30,6 +30,7 @@ import {
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Avatar, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -260,7 +261,10 @@ function AgentRosterCard(props: {
             </Show>
             <div class="flex min-w-0 flex-1 items-center gap-1.5">
               <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
-                {starting() ? 'Starting…' : 'Start'}
+                <Show when={starting()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Start
               </Button>
               <Button
                 type="button"
@@ -538,7 +542,10 @@ function AgentCustomizationForm(props: {
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>
-            {props.busy ? 'Saving…' : 'Save changes'}
+            <Show when={props.busy}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Save changes
           </Button>
           <AlertDialog>
             <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
@@ -595,7 +602,10 @@ function AgentCreateDialog(props: {
             Cancel
           </Button>
           <Button type="submit" form={formId} disabled={props.busy}>
-            {props.busy ? 'Creating…' : 'Create agent'}
+            <Show when={props.busy}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Create agent
           </Button>
         </>
       }

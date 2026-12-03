@@ -1,9 +1,21 @@
 import { describe, expect, test } from 'bun:test'
 import { createRoot, createSignal } from 'solid-js'
 
-import { agentExitInput } from '../src/terminal/agents'
+import {
+  agentExitPlan,
+  cliAgentForHarness,
+  detectCliAgent,
+  runningCliAgent,
+} from '../src/terminal/agents'
 import { createHarnessList, type LaunchableHarness } from '../src/terminal/harness-launch'
-import { reportTerminalCommand, runningTerminalCommand } from '../src/terminal/running-agents'
+import {
+  reportTerminalAgent,
+  reportTerminalCommand,
+  runningSessionAgent,
+  runningTerminalAgent,
+  runningTerminalCommand,
+} from '../src/terminal/running-agents'
+import { harnessLaunchTarget } from '../src/terminal/toolbar-menus'
 
 const claude: LaunchableHarness = { id: 'claude-code', name: 'Claude Code', command: 'claude' }
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -52,10 +64,35 @@ describe('launch menu agents', () => {
   })
 })
 
-test('each agent gets the exit it documents, Ctrl+D otherwise', () => {
-  expect(agentExitInput('claude-code')).toBe('/exit\r')
-  expect(agentExitInput('codex')).toBe('/quit\r')
-  expect(agentExitInput('pi')).toBe('\x04')
+// Mac check of !885: End Codex typed /quit into Codex's command palette, whose completion ran the
+// highlighted entry (session resume) instead. A TUI quits on Ctrl+C pressed twice.
+test('End quits a TUI with Ctrl+C presses, a line prompt with its command, else Ctrl+D', () => {
+  for (const id of ['codex', 'claude-code', 'gemini', 'opencode'])
+    expect(agentExitPlan(id)).toEqual({ steps: ['\x03', '\x03', '\x03'], gapMs: 250 })
+  expect(agentExitPlan('aider')).toEqual({ steps: ['/exit', '\r'], gapMs: 30 })
+  expect(agentExitPlan('pi')).toEqual({ steps: ['\x04'], gapMs: 0 })
+  expect(agentExitPlan('constructor')).toEqual({ steps: ['\x04'], gapMs: 0 })
+})
+
+// Mac check of !885: the host typed Claude by its versioned install path, which named no agent.
+test('a versioned or platform-named install path names its agent', () => {
+  const claudeCode = { id: 'claude-code', name: 'Claude Code' }
+  const codex = { id: 'codex', name: 'Codex' }
+  expect(detectCliAgent('/Users/me/.local/share/claude/versions/2.1.334')).toEqual(claudeCode)
+  expect(detectCliAgent('/Users/me/.local/share/claude/versions/2.1.334 --model sonnet')).toEqual(
+    claudeCode
+  )
+  expect(detectCliAgent('env CODEX_HOME=/tmp/x /opt/codex/versions/v0.5.0-beta.1')).toEqual(codex)
+  expect(detectCliAgent('/opt/homebrew/lib/codex-aarch64-apple-darwin')).toEqual(codex)
+  expect(detectCliAgent('/Users/me/.gemini-cli/1.0.0')).toEqual({
+    id: 'gemini',
+    name: 'Gemini CLI',
+  })
+  // A version-named file outside an agent's folder, or any other file in one, is not an agent.
+  expect(detectCliAgent('/usr/local/node/versions/22.1.0')).toBeUndefined()
+  expect(detectCliAgent('/Users/claude/bin/ls')).toBeUndefined()
+  expect(detectCliAgent('/opt/claude/bin/codexify')).toBeUndefined()
+  expect(detectCliAgent('constructor')).toBeUndefined()
 })
 
 test('what a terminal runs is kept by terminal id until it stops', () => {
@@ -64,4 +101,79 @@ test('what a terminal runs is kept by terminal id until it stops', () => {
   reportTerminalCommand('t1', undefined)
   expect(runningTerminalCommand('t1')).toBeUndefined()
   expect(runningTerminalCommand(undefined)).toBeUndefined()
+})
+
+// Dec 2 feedback: with an agent running, the launch menu still launches agents, in a new terminal.
+test('a pick runs here at an idle prompt, else in a new terminal, else nowhere', () => {
+  const ran: string[] = []
+  const here = (harness: LaunchableHarness) => ran.push(`here ${harness.command}`)
+  const beside = (harness: LaunchableHarness) => ran.push(`new ${harness.command}`)
+  harnessLaunchTarget({ onLaunchHarness: here, onLaunchHarnessInNewTerminal: beside })?.(claude)
+  // An agent (or any command) runs here: the prompt is not offered, a new terminal is.
+  harnessLaunchTarget({ onLaunchHarnessInNewTerminal: beside })?.(claude)
+  expect(ran).toEqual(['here claude', 'new claude'])
+  expect(harnessLaunchTarget({})).toBeUndefined()
+})
+
+test('a harness family names the agent ADEA knows, else the host’s name', () => {
+  expect(cliAgentForHarness('claude-code', 'Anything')).toEqual({
+    id: 'claude-code',
+    name: 'Claude Code',
+  })
+  expect(cliAgentForHarness('newcomer', 'Newcomer CLI')).toEqual({
+    id: 'newcomer',
+    name: 'Newcomer CLI',
+  })
+})
+
+// Dec 2 feedback: a session tab shows the agent running in its terminals.
+test("a session's running agent is kept by terminal until it quits or the terminal ends", () => {
+  const codex = { id: 'codex', name: 'Codex' }
+  reportTerminalAgent('t-agent', codex, 'session-a')
+  expect(runningTerminalAgent('t-agent')).toEqual(codex)
+  expect(runningSessionAgent(['session-b', 'session-a'])).toEqual(codex)
+  expect(runningSessionAgent(['session-b'])).toBeUndefined()
+  expect(runningSessionAgent([])).toBeUndefined()
+  reportTerminalAgent('t-agent', undefined)
+  expect(runningTerminalAgent('t-agent')).toBeUndefined()
+  expect(runningSessionAgent(['session-a'])).toBeUndefined()
+})
+
+// Dec 2 feedback: the new session's harness runs inside the login shell, so quitting it returns to
+// that shell; the toolbar follows the harness while it runs there and the shell after.
+test('the host’s harness names the running agent until it quits back to its shell', () => {
+  const claudeCode = { id: 'claude-code', name: 'Claude Code' }
+  // A versioned executable the command line does not recognise.
+  const harnessBlock = { state: 'running', command: '/home/me/.local/share/claude/versions/2.1.0' }
+  // An older host: the harness is the terminal's program and no shell reports anything.
+  expect(runningCliAgent({ block: undefined, shellReports: false, program: claudeCode })).toEqual(
+    claudeCode
+  )
+  // A pane that attached mid-run and has seen no prompt or command since: the host's run names it.
+  expect(runningCliAgent({ block: undefined, shellReports: true, program: claudeCode })).toEqual(
+    claudeCode
+  )
+  expect(runningCliAgent({ block: undefined, shellReports: true })).toBeUndefined()
+  // A newer host: at the shell's first prompt nothing runs yet, then the harness does.
+  expect(
+    runningCliAgent({ block: { state: 'prompt' }, shellReports: true, program: claudeCode })
+  ).toBeUndefined()
+  expect(runningCliAgent({ block: harnessBlock, shellReports: true, program: claudeCode })).toEqual(
+    claudeCode
+  )
+  // A recognised command line names its own agent.
+  expect(
+    runningCliAgent({
+      block: { state: 'running', command: 'codex' },
+      shellReports: true,
+      program: claudeCode,
+    })
+  ).toEqual({ id: 'codex', name: 'Codex' })
+  // After it quit (no program any more), the shell's reports alone decide: the versioned path
+  // still names Claude while it runs, a plain command names nothing.
+  expect(runningCliAgent({ block: harnessBlock, shellReports: true })).toEqual(claudeCode)
+  expect(runningCliAgent({ block: { state: 'prompt' }, shellReports: true })).toBeUndefined()
+  expect(runningCliAgent({ block: { state: 'running', command: 'ls' }, shellReports: true })).toBe(
+    undefined
+  )
 })

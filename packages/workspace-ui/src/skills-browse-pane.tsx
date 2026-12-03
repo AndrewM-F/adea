@@ -3,6 +3,7 @@
 // Popularity is shown as it is reported and never as trust; license, scripts and digest come from
 // the preview, which pins the source.
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -357,7 +358,7 @@ export default function SkillsBrowsePane(props: {
             </Show>
             <Show when={previewing()}>
               <div class="flex items-center gap-2">
-                <EmptyDescription role="status">Reading source…</EmptyDescription>
+                <Spinner size="sm" label="Reading source" />
                 <Button
                   type="button"
                   variant="ghost"
@@ -383,10 +384,7 @@ export default function SkillsBrowsePane(props: {
                   />
                 }
               >
-                <Show
-                  when={!results.loading}
-                  fallback={<EmptyDescription role="status">Searching…</EmptyDescription>}
-                >
+                <Show when={!results.loading} fallback={<Spinner size="sm" label="Searching" />}>
                   <Show
                     when={(results()?.results.length ?? 0) > 0}
                     fallback={<EmptyDescription role="status">No skills found.</EmptyDescription>}

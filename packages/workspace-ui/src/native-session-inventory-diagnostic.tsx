@@ -1,5 +1,6 @@
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 
@@ -179,7 +180,7 @@ export function NativeSessionInventoryDiagnostic(props: {
           <EmptyDescription role="status">No inventory captured yet.</EmptyDescription>
         </Show>
         <Show when={state().status === 'capturing'}>
-          <EmptyDescription role="status">Reading the desktop runtime…</EmptyDescription>
+          <Spinner size="sm" label="Reading the desktop runtime" />
         </Show>
         <Show when={capturedState()}>
           {(current) => (

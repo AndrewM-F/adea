@@ -24,6 +24,8 @@ export function ConventionalWorkspaceEntry(props: {
   /** Forwards the shell's bootstrap-fallback state to the frame's top bar. */
   onBootstrapFallbackChange?: (fallback: boolean) => void
   onOpenTaskBoard?: () => void
+  onOpenProject?: (projectId: string) => boolean
+  onOpenSettingsSection?: (section: string) => boolean
   onViewChange: (view: WorkspaceView) => void
   services: WorkspacePlatformServices
   workspaceHost?: WorkspaceNavHost
@@ -39,6 +41,8 @@ export function ConventionalWorkspaceEntry(props: {
           onBootstrapFallbackChange={props.onBootstrapFallbackChange}
           onConsumeDeepLink={props.onConsumeDeepLink}
           onOpenTaskBoard={props.onOpenTaskBoard}
+          onOpenProject={props.onOpenProject}
+          onOpenSettingsSection={props.onOpenSettingsSection}
           onViewChange={props.onViewChange}
           view="agent"
           services={{ ...props.services, client: props.client }}

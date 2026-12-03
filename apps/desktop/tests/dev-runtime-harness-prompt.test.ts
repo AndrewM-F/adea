@@ -862,7 +862,11 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       const session = await sessionReady(shell, channel, { installPi: false })
       await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
+      // Nothing has happened in the session yet.
+      expect(shell.host().projectSession?.getSession(session.id)?.hasActivity).toBe(false)
       okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
+      // The person's first message is activity: closing the session now archives it.
+      expect(shell.host().projectSession?.getSession(session.id)?.hasActivity).toBe(true)
       emit!({
         sessionUpdate: 'agent_message_chunk',
         messageId: 'msg-1',

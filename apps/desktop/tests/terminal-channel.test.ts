@@ -85,6 +85,9 @@ async function makeHarness(
     shell?: (paths: { dir: string; flag: string; log: string }) => string
     now?: () => number
     scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
+    onSessionInput?: (runtimeSessionId: string) => void
+    /** The shell wrapper; none by default, so terminals run the script bare. */
+    shellIntegration?: Parameters<typeof registerTerminalRuntime>[0]['shellIntegration']
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-terminal-channel-'))
@@ -125,7 +128,8 @@ async function makeHarness(
     now: options.now,
     scheduleHeartbeat: options.scheduleHeartbeat,
     shellDetection: shellsFor(shellPath),
-    shellIntegration: null,
+    shellIntegration: options.shellIntegration ?? null,
+    ...(options.onSessionInput ? { onSessionInput: options.onSessionInput } : {}),
   })
 
   // A real handshake: identity + secret for HMAC-proved frames.
@@ -603,6 +607,29 @@ describe('terminal runtime over the m10 gate', () => {
     expect(stream.closes).toEqual([])
   })
 
+  test('a wrapped shell is seeded with its shell and folder, so a late first viewer gets them', async () => {
+    // The wrapped shell reports its state at its first prompt, before any viewer attached. The
+    // host seeds what it knows at create, so the first viewer's toolbar has a folder (and blocks)
+    // before the first command runs.
+    const harness = await makeHarness({
+      shellIntegration: {
+        launch: ({ shellPath }) => ({ argv: [shellPath], env: {} }),
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+      } as never,
+    })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    const first = await until(
+      () => stream.frames.find((frame) => frame.type === 'data'),
+      'the replayed state'
+    )
+    expect(first.type === 'data' && first.sequence).toBe('0')
+    const replayed = first.type === 'data' ? text.decode(first.bytes) : ''
+    expect(replayed).toContain('\x1b]6974;S;other;adea\x07')
+    expect(replayed).toContain(`\x1b]6974;P;${WORKTREE_ROOT}\x07\x1b]6974;W;.\x07`)
+  })
+
   test('a reader resuming from a cursor is told to restart from the first paint', async () => {
     const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
@@ -830,6 +857,31 @@ describe('terminal runtime over the m10 gate', () => {
     await Bun.sleep(100)
     expect(readFileSync(harness.log, 'utf8')).toBe('cargo test\n')
     expect(stream.closes.join(' ')).toContain('stale_generation')
+  })
+
+  test('a submitted line is session activity; typing that is never submitted is not', async () => {
+    const active: string[] = []
+    const harness = await makeHarness({
+      shell: RECORD_INPUT,
+      onSessionInput: (id) => active.push(id),
+    })
+    const terminalId = await harness.createTerminal()
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const stream = harness.openStream(await writeGrant(harness, terminalId))
+    stream.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('ls -l') })
+    await until(
+      () => readFileSync(harness.log, 'utf8') === 'ls -l' || undefined,
+      'the typed keys to arrive'
+    )
+    expect(active).toEqual([])
+    stream.send({ type: 'input', sequence: '2', generation: 1, bytes: encoder.encode('\r') })
+    stream.send({ type: 'input', sequence: '3', generation: 1, bytes: encoder.encode('pwd\r') })
+    await until(
+      () => readFileSync(harness.log, 'utf8') === 'ls -l\rpwd\r' || undefined,
+      'the submitted lines to arrive'
+    )
+    // Reported once per writer: the first submitted line is enough.
+    expect(active).toEqual([runtimeSessionId])
   })
 
   test('terminal search reads the screen and scrollback Core keeps', async () => {

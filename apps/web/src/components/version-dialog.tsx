@@ -1,5 +1,6 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { Accessor } from 'solid-js'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -102,20 +103,26 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
           )}
         </Show>
         <Show when={!result()}>
-          <p role="status" class="text-sm">
-            {status() === 'checking' || status() === undefined
-              ? 'Checking origin/main…'
-              : behind() === 0
+          <Show
+            when={status() !== 'checking' && status() !== undefined}
+            fallback={<Spinner size="sm" label="Checking origin/main" />}
+          >
+            <p role="status" class="text-sm">
+              {behind() === 0
                 ? 'Up to date with origin/main.'
                 : behind() !== undefined
                   ? `${behind()} new commit${behind() === 1 ? '' : 's'} on origin/main.`
                   : ((status() as DevPullStatus).message ?? 'Could not check origin/main.')}
-          </p>
+            </p>
+          </Show>
         </Show>
         <Show when={busy() || (behind() ?? 0) > 0}>
           <div class="flex justify-end">
             <Button variant="outline" disabled={busy()} onClick={() => void pull()}>
-              {busy() ? 'Pulling latest changes…' : 'Pull latest changes'}
+              <Show when={busy()}>
+                <Spinner size="sm" label={false} />
+              </Show>
+              Pull latest changes
             </Button>
           </div>
         </Show>

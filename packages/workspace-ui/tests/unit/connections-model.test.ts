@@ -8,6 +8,7 @@ import {
   gitHostingRows,
   harnessAccountRows,
   isConnectionsUnavailable,
+  isNewerHarnessVersion,
 } from '../../src/connections-model'
 import type { WorkspaceConnectionsSnapshot } from '../../src/platform'
 
@@ -144,6 +145,13 @@ describe('workspace connections view model', () => {
     // Only a family that takes a workspace account offers one.
     expect(rows.map((row) => row.accountFamily)).toEqual(['pi', undefined, undefined])
     expect(rows[1]!.update?.command).toBe('cursor-agent update')
+  })
+
+  test("Cursor's dated builds compare by date, then by build", () => {
+    expect(isNewerHarnessVersion('2026.12.02-8b70b6c', '2026.12.02-5c6ebdc')).toBe(true)
+    expect(isNewerHarnessVersion('2026.12.02-5c6ebdc', '2026.12.02-5c6ebdc')).toBe(false)
+    expect(isNewerHarnessVersion('2026.12.01-8b70b6c', '2026.12.02-5c6ebdc')).toBe(false)
+    expect(isNewerHarnessVersion('0.10.0', '0.9.3')).toBe(true)
   })
 
   test('notices are typed and unavailable codes are recognized', () => {

@@ -660,8 +660,8 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           fallback={
             <Show when={load().state === 'loading'}>
               <div role="status" aria-live="polite">
-                <WorkspaceSkeleton label="Opening synced items…" />
-                <span class="sr-only">Opening synced items…</span>
+                <WorkspaceSkeleton label="Opening synced items" />
+                <span class="sr-only">Opening synced items</span>
               </div>
             </Show>
           }

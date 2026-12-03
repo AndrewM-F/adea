@@ -15,11 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
-import {
-  StatusChip,
-  statusDotVariants,
-  type StatusTone,
-} from '@adea-ai/ui/components/ui/status-chip'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
@@ -51,7 +47,6 @@ import {
   SlidersHorizontal,
   Timer,
   User,
-  X,
 } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -65,7 +60,6 @@ import {
   wantsPathCompletion,
   type CompletionRequest,
 } from './completions'
-import { HarnessMark } from '../harness-mark'
 import type { CliAgent } from './agents'
 import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
 import { isImeComposing } from './pane-keys'
@@ -587,23 +581,6 @@ export type AgentToolbarProps = {
   launch?: TerminalLaunchOptions
 }
 
-function agentTone(status: AgentToolbarProps['status']): StatusTone {
-  switch (status?.state) {
-    case 'working':
-      return 'pending'
-    case 'blocked':
-      return 'warning'
-    case 'error':
-      return 'danger'
-    case 'done':
-      return 'success'
-    case 'idle':
-      return 'neutral'
-    default:
-      return 'info'
-  }
-}
-
 /** A chip that only says something: an icon, a short value, and its meaning on hover. */
 function InfoChip(props: {
   chip: string
@@ -668,53 +645,22 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const render = (item: AgentToolbarItem): JSX.Element => {
     switch (item) {
       case 'agent':
+        // One outlined button either way: the terminal icon, or the running agent's mark. Both
+        // open the launch menu, which also ends the agent when it can.
         return (
-          <Show
-            when={props.agent}
-            fallback={
-              <LaunchMenu {...props.launch} {...(props.shell ? { shell: props.shell } : {})} />
-            }
-          >
-            {(agent) => (
-              <span
-                class="dev-terminal-agent-mark"
-                data-chip="agent"
-                data-state={props.status?.state}
-                data-endable={props.onEndAgent ? '' : undefined}
-              >
-                <span
-                  class="dev-terminal-agent-mark__logo"
-                  title={props.status ? `${agent().name} · ${props.status.state}` : agent().name}
-                  role="img"
-                  aria-label={
-                    props.status ? `${agent().name}, ${props.status.state}` : agent().name
-                  }
-                >
-                  <HarnessMark harnessId={agent().id} name={agent().name} class="size-4" />
-                  <Show when={props.status}>
-                    <span class={statusDotVariants({ tone: agentTone(props.status) })} />
-                  </Show>
-                </span>
-                {/* Hovering the logo offers to quit the agent and go back to the shell. */}
-                <Show when={props.onEndAgent}>
-                  {(end) => (
-                    <span class="dev-terminal-agent-mark__end">
-                      <ActionButton
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        tooltip={`End ${agent().name}`}
-                        aria-label={`End ${agent().name}`}
-                        onClick={() => end()(agent())}
-                      >
-                        <X aria-hidden="true" />
-                      </ActionButton>
-                    </span>
-                  )}
-                </Show>
-              </span>
-            )}
-          </Show>
+          <LaunchMenu
+            {...props.launch}
+            {...(props.shell ? { shell: props.shell } : {})}
+            {...(props.agent
+              ? {
+                  running: {
+                    agent: props.agent,
+                    ...(props.status ? { status: props.status } : {}),
+                    ...(props.onEndAgent ? { onEnd: props.onEndAgent } : {}),
+                  },
+                }
+              : {})}
+          />
         )
       case 'attach':
         return (

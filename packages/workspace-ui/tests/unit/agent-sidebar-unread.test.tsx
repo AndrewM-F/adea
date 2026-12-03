@@ -66,6 +66,7 @@ test('a read-state refresh updates unread badges in place and moves the selectio
         onArchiveChannel={async () => undefined}
         onCreateConversation={() => undefined}
         onMarkAllRead={() => undefined}
+        onMarkChannelUnread={async () => undefined}
         onOpenAgents={() => undefined}
         onRenameChannel={async () => undefined}
         onSelectChannel={() => undefined}

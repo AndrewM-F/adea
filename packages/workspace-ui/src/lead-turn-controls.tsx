@@ -2,6 +2,7 @@ import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
@@ -342,7 +343,6 @@ export function LeadTurnControls(props: {
     if (notice) return notice.text
     if (funding() && !readyFunding()) return blockedFundingMessage(funding())
     if (presentation().detail) return presentation().detail
-    if (view().busy) return 'Sending…'
     return undefined
   }
   const shown = () => Boolean(view().turn || view().notice || view().requiresNewAdmission)
@@ -372,7 +372,12 @@ export function LeadTurnControls(props: {
           class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
           title={message()}
         >
-          {message()}
+          <Show
+            when={message()}
+            fallback={view().busy ? <Spinner size="sm" label="Sending" /> : null}
+          >
+            {message()}
+          </Show>
         </span>
         <div class="flex shrink-0 gap-1">
           <Show when={view().hostUnreachable && reviewable()}>

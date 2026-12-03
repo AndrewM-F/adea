@@ -2,7 +2,9 @@
 // controls this device's encrypted synced folder through the shell's
 // `deviceSync` service; on the web, which has no local folder, it says where
 // sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
@@ -28,7 +30,7 @@ type BadgeVariant = 'success' | 'warning' | 'destructive' | 'info' | 'secondary'
 /** The badge beside the switch: one word or two for where sync stands. */
 function deviceSyncBadge(
   status: DeviceSyncStatus
-): Readonly<{ label: string; variant: BadgeVariant }> {
+): Readonly<{ label: string; variant: BadgeVariant; busy?: boolean }> {
   switch (status.state) {
     case 'off':
       return { label: 'Off', variant: 'secondary' }
@@ -36,7 +38,7 @@ function deviceSyncBadge(
       return { label: 'Not running', variant: 'secondary' }
     case 'starting':
     case 'syncing':
-      return { label: 'Syncing…', variant: 'info' }
+      return { label: 'Syncing', variant: 'info', busy: true }
     case 'waiting_for_key':
       return { label: 'Paused', variant: 'warning' }
     case 'waiting_for_approval':
@@ -193,11 +195,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
       fallback={
         <Show
           when={loadFailed()}
-          fallback={
-            <Text tone="muted" role="status">
-              Checking sync on this device…
-            </Text>
-          }
+          fallback={<LoadingIndicator label="Checking sync on this device" />}
         >
           <Alert variant="destructive">
             <AlertDescription>Sync status isn't available right now.</AlertDescription>
@@ -217,6 +215,9 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
               >
                 <div class="flex items-center gap-2">
                   <Badge variant={badge().variant} data-slot="device-sync-badge">
+                    <Show when={badge().busy}>
+                      <Spinner size="xs" label={false} />
+                    </Show>
                     {badge().label}
                   </Badge>
                   <Switch

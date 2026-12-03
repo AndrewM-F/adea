@@ -11,6 +11,7 @@ import {
   type SimSurface,
 } from '@adea-ai/spatial/sim-bridge'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { TriangleAlert } from '@lucide/solid'
 import {
   documentSimTheme,
@@ -248,7 +249,7 @@ export function HostedSimEntry(props: {
         }
       >
         <Show when={configuration.loading}>
-          <p role="status">Checking Agent Sim…</p>
+          <Spinner size="sm" label="Checking Agent Sim" />
         </Show>
         <Show when={configuration.latest}>
           <Show when={frameGeneration()} keyed>

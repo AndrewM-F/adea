@@ -14,6 +14,7 @@
  * and docs/research/dev-view-donor-audit.md.
  */
 import { matchShortcut } from '../shortcuts'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type {
   BrowserAnnotation,
   BrowserCapture,
@@ -1810,7 +1811,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                 aria-busy={annotationBusy() ? 'true' : 'false'}
                 onClick={submitAnnotation}
               >
-                {annotationBusy() ? 'Submitting…' : 'Submit annotation'}
+                <Show when={annotationBusy()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Submit annotation
               </Button>
               <Button
                 type="button"
@@ -1904,9 +1908,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               )}
             </Show>
             <Show when={screenshotBusy() && !screenshotResult()}>
-              <p role="status" aria-label="Screenshot capture">
-                Capturing screenshot…
-              </p>
+              <Spinner size="sm" label="Capturing screenshot" />
             </Show>
             <Show
               when={(() => {
@@ -1935,7 +1937,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   <span>Expires: {state().reference.expiresAt}</span>
                   <span>Redacted: {String(state().reference.redacted)}</span>
                   <Show when={screenshotBusy()}>
-                    <span>Capturing a newer screenshot…</span>
+                    <Spinner size="sm" label="Capturing a newer screenshot" />
                   </Show>
                 </div>
               )}
@@ -2193,7 +2195,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                     inspectionBusy()
                   }
                 >
-                  {inspectionBusy() ? 'Inspecting…' : 'Inspect selector'}
+                  <Show when={inspectionBusy()}>
+                    <Spinner size="sm" label={false} />
+                  </Show>
+                  Inspect selector
                 </Button>
               </form>
               <Show
@@ -2262,9 +2267,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 <div class="dev-browser__viewport-state" role="status">
                   <Show
                     when={!creatingLane() && paneError()}
-                    fallback={
-                      <span class="dev-terminal-muted">Opening a browser for this session…</span>
-                    }
+                    fallback={<Spinner label="Opening a browser for this session" />}
                   >
                     {(shown) => (
                       <>

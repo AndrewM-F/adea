@@ -34,6 +34,36 @@ export const HARNESS_EFFORT_LABELS: Readonly<Record<HarnessEffort, string>> = {
   ultra: 'Ultra',
 }
 
+/**
+ * The level each family's CLI runs at when it is given none, so a picker can show the real level
+ * instead of an empty "default": Claude Code's `--effort` defaults to high, Codex's
+ * `model_reasoning_effort` and Pi's `--thinking` to medium.
+ */
+const HARNESS_DEFAULT_EFFORT: Readonly<Record<string, string>> = {
+  'claude-code': 'high',
+  codex: 'medium',
+  pi: 'medium',
+}
+
+/**
+ * The level a picker pre-selects from `offered` (lowest first): the family's own default when it is
+ * offered, else medium, else the middle level. Undefined when nothing is offered.
+ */
+export function defaultEffortLevel<Level extends string>(
+  family: string | undefined,
+  offered: readonly Level[]
+): Level | undefined {
+  const preferred =
+    family !== undefined && Object.hasOwn(HARNESS_DEFAULT_EFFORT, family)
+      ? HARNESS_DEFAULT_EFFORT[family]
+      : undefined
+  return (
+    offered.find((level) => level === preferred) ??
+    offered.find((level) => level === 'medium') ??
+    offered[Math.floor((offered.length - 1) / 2)]
+  )
+}
+
 /** The effort levels a family offers; empty when it has no reasoning control. */
 export function harnessEffortLevels(family: string | undefined): readonly HarnessEffort[] {
   return family !== undefined && Object.hasOwn(HARNESS_EFFORT_LEVELS, family)

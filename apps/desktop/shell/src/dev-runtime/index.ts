@@ -244,6 +244,11 @@ export type CreateDevRuntimeHostInput = {
   core?: CoreHost
   /** Test seam: where terminal shells are looked for (see terminal/shells.ts). */
   shellDetection?: ShellDetectionDeps
+  /**
+   * Whether a harness launched into a terminal runs inside the login shell (the default) or as the
+   * terminal's program; see `RegisterTerminalRuntimeInput.harnessInShell`.
+   */
+  harnessInShell?: boolean
   runLsof?: () => Promise<string>
   resolveDns?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>
   ownedServices?: () => readonly AdeaOwnedService[]
@@ -455,13 +460,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                   spec: harnessFamilySpec(entry.harnessId),
                 })
               : undefined,
-          latest: (npmPackage) => latestVersions.read(npmPackage),
-          refreshLatest: (npmPackages) => latestVersions.refresh(npmPackages),
+          latest: (source) => latestVersions.read(source),
+          refreshLatest: (sources) => latestVersions.refresh(sources),
           run: async (update) => {
             await runHarnessUpdate(update)
-            if (update.npmPackage) latestVersions.forget(update.npmPackage)
+            if (update.latestSource) latestVersions.forget(update.latestSource)
             await harness?.rescan()
-            if (update.npmPackage) await latestVersions.refresh([update.npmPackage])
+            if (update.latestSource) await latestVersions.refresh([update.latestSource])
           },
         },
         signIn: async (harnessId) => {
@@ -828,6 +833,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
           resolveSessionGeneration: (id) => projectSession?.getSession(id)?.generation,
+          onSessionInput: (id) => projectSession?.markSessionActive(id),
           assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
           authority: input.authority,
           gateway: input.gateway,
@@ -839,6 +845,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ...(assertSessionRoot ? { assertWorktreeRoot: assertSessionRoot } : {}),
           ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
           ...(input.shellDetection ? { shellDetection: input.shellDetection } : {}),
+          ...(input.harnessInShell !== undefined ? { harnessInShell: input.harnessInShell } : {}),
         })
       : undefined
 
@@ -864,6 +871,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         resolveSession: (runtimeSessionId) => projectSession?.getSession(runtimeSessionId),
         ...(piSessions ? { piSessions } : {}),
         persistSession: (session, restoreId) => projectSession?.upsertSession(session, restoreId),
+        markSessionActive: (runtimeSessionId) =>
+          projectSession?.markSessionActive(runtimeSessionId),
         getSessionRestoreCommit: (restoreId) =>
           projectSession?.getCheckpointRestoreCommit(restoreId),
         publish,

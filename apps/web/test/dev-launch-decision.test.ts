@@ -635,13 +635,16 @@ test('the reasoning control is offered only for a harness that takes one, with t
   expect(levels('pi')).toEqual(['low', 'medium', 'high', 'xhigh'])
   // opencode takes no reasoning level here, so none is offered.
   expect(levels('opencode')).toEqual([])
-  // The pick shows only while it is one the harness takes.
+  // The pick shows only while it is one the harness takes; otherwise the harness's own default
+  // is pre-selected, so the pill always names a real level.
   expect(launchCustomization(loaded, { harnessId: 'codex', effort: 'high' }, none).effortId).toBe(
     'high'
   )
-  expect(
-    launchCustomization(loaded, { harnessId: 'codex', effort: 'max' }, none).effortId
-  ).toBeUndefined()
+  expect(launchCustomization(loaded, { harnessId: 'codex', effort: 'max' }, none).effortId).toBe(
+    'medium'
+  )
+  expect(launchCustomization(loaded, { harnessId: 'claude-code' }, none).effortId).toBe('high')
+  expect(launchCustomization(loaded, { harnessId: 'opencode' }, none).effortId).toBeUndefined()
   const labels = launchCustomization(loaded, { harnessId: 'claude-code' }, none).effortOptions
   expect(labels?.find((option) => option.id === 'xhigh')?.label).toBe('Extra high')
 })
@@ -687,7 +690,8 @@ test('a Customize launch sends the chosen level to a harness that takes it, and 
     ['inst-open', undefined],
     // Auto never carries a Customize pick.
     ['inst-claude', undefined],
-    ['inst-claude', undefined],
+    // Customize with no pick sends the level its pill showed: the harness's own default.
+    ['inst-claude', 'high'],
   ])
 })
 
@@ -750,7 +754,8 @@ test('a Codex model offers the reasoning levels it advertises, and the common th
   ).toBe('Ultra')
   // A level shows as chosen only on a model that advertises it.
   expect(offered('big', 'max')[1]).toBe('max')
-  expect(offered('small', 'max')[1]).toBeUndefined()
+  // Otherwise the pill shows the default level the model takes.
+  expect(offered('small', 'max')[1]).toBe('medium')
   // A remembered level is seeded back only for a model that takes it.
   expect(
     launchSelectionWithEffort(loaded, { harnessId: 'codex', modelId: 'big' }, { codex: 'ultra' })
@@ -806,8 +811,9 @@ test('a launch sends a Codex level only if the model that starts advertises it',
   await launch('small')
   expect(created.map((input) => [input.modelId, input.effort])).toEqual([
     ['big', 'ultra'],
-    // A level the model does not advertise is not sent, so Codex never gets one it would refuse.
-    ['small', undefined],
+    // A level the model does not advertise is not sent, so Codex never gets one it would refuse:
+    // the pill's pre-selected level for that model goes instead.
+    ['small', 'low'],
     ['small', 'high'],
   ])
 })
@@ -850,7 +856,7 @@ test('the panel default model is the workspace default, and launching it takes t
   const installation = { ...launchFacts.installations[1]!, acp: true }
   // The empty choice names no model; the panel says what the model layer then does.
   const options = deviceLaunchModelOptions(installation.models)
-  expect(options[0]).toEqual({ value: '', label: 'Workspace default' })
+  expect(options[0]).toEqual({ value: '', label: 'Default' })
   expect(options.map((option) => option.label)).not.toContain('Harness default')
   // Workspace default is the empty pick: the default harness, with no model named.
   const chosen = deviceLaunchChoice([installation], {})!

@@ -1,4 +1,5 @@
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -66,7 +67,10 @@ export function CreateWorkspaceDialog(props: {
           )}
         </Show>
         <Button type="submit" disabled={props.busy || name().trim() === ''}>
-          {props.busy ? 'Creating…' : 'Create workspace'}
+          <Show when={props.busy}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          Create workspace
         </Button>
       </form>
     </ModalDialog>
@@ -121,7 +125,10 @@ export function RenameConversationDialog(props: {
           )}
         </Show>
         <Button type="submit" disabled={props.busy}>
-          {props.busy ? 'Saving…' : 'Save title'}
+          <Show when={props.busy}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          Save title
         </Button>
       </form>
     </ModalDialog>

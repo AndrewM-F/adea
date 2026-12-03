@@ -32,6 +32,7 @@ import {
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -148,7 +149,7 @@ function SectionRows(props: {
                 description={
                   item.state === 'measured' || item.state === 'stale'
                     ? item.pathLabel
-                    : `${item.pathLabel} · measuring…`
+                    : `${item.pathLabel} · measuring`
                 }
                 onChange={(value: boolean) => props.onToggle(item.id, value)}
               />
@@ -375,7 +376,10 @@ export function JanitorTab(props: {
       <Show when={props.searching}>
         {(searching) => (
           <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
-            {searching() === 'stopping' ? 'Stopping the search…' : 'Still scanning…'}{' '}
+            <Spinner
+              size="sm"
+              label={searching() === 'stopping' ? 'Stopping the search' : 'Still scanning'}
+            />{' '}
             <Show when={searching() === 'repositories'}>
               <Button
                 type="button"

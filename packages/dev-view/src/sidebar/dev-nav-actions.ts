@@ -12,8 +12,12 @@ import {
   devOperationMetadataFor_dev_project_unbind,
   devOperationMetadataFor_dev_session_archive,
   devOperationMetadataFor_dev_session_create,
+  devOperationMetadataFor_dev_session_delete,
+  devOperationMetadataFor_dev_session_get,
   devOperationMetadataFor_dev_session_list,
   devOperationMetadataFor_dev_session_rename,
+  devOperationMetadataFor_dev_terminal_list,
+  devOperationMetadataFor_dev_terminal_terminate,
   devOperationMetadataFor_dev_worktree_archive,
   devOperationMetadataFor_dev_worktree_cleanupCommit,
   devOperationMetadataFor_dev_worktree_cleanupPlan,
@@ -311,6 +315,73 @@ export function archiveSession(
     body: { runtimeSessionId: session.id, expectedGeneration: session.generation ?? 1 },
     resource: sessionResource(session),
   })
+}
+
+/**
+ * Close a session from its tab or its row. A session with activity (a line submitted in its
+ * terminal, a prompt to its agent, an agent turn) is archived, so the archive shelf can restore it.
+ * One without any holds nothing worth keeping: its idle terminals are ended and it is deleted, so
+ * opening a tab and closing it again leaves no trace in the archive. Activity is read from the
+ * runtime at close time, never from the list's copy, which can predate the session's first command.
+ */
+export async function closeSession(
+  runtime: Execute,
+  scope: Scope,
+  session: SessionRef
+): Promise<DevNavActionResult<'archived' | 'deleted'>> {
+  const read = await run<{ generation?: unknown; hasActivity?: unknown; archived?: unknown }>(
+    runtime,
+    devOperationMetadataFor_dev_session_get,
+    { scope, body: { runtimeSessionId: session.id }, resource: sessionResource(session) }
+  )
+  // An unreadable session is archived as before: deleting is only ever chosen on a fresh read.
+  const current =
+    read.ok && typeof read.value?.generation === 'number'
+      ? { id: session.id, generation: read.value.generation }
+      : session
+  // Only a host that tracks activity says `false`; a session it cannot vouch for is kept.
+  const unused = read.ok && read.value?.hasActivity === false && read.value?.archived !== true
+  if (unused) await endSessionTerminals(runtime, scope, session.id)
+  const archived = await archiveSession(runtime, scope, current)
+  if (!archived.ok) return archived
+  if (!unused) return { ok: true, value: 'archived' }
+  const deleted = await run(runtime, devOperationMetadataFor_dev_session_delete, {
+    scope,
+    body: { runtimeSessionId: current.id, expectedGeneration: current.generation ?? 1 },
+    resource: sessionResource(current),
+  })
+  // A refused delete leaves the session archived, which is still closed.
+  return { ok: true, value: deleted.ok ? 'deleted' : 'archived' }
+}
+
+/** Ends a session's live terminals (best effort): a deleted session leaves no shell running. */
+async function endSessionTerminals(runtime: Execute, scope: Scope, runtimeSessionId: string) {
+  const listed = await run<{
+    items?: readonly { id?: unknown; generation?: unknown; state?: unknown }[]
+  }>(runtime, devOperationMetadataFor_dev_terminal_list, {
+    scope,
+    body: { runtimeSessionId, limit: 500 },
+  })
+  if (!listed.ok) return
+  await Promise.all(
+    (listed.value?.items ?? []).flatMap((terminal) =>
+      typeof terminal.id === 'string' &&
+      typeof terminal.generation === 'number' &&
+      (terminal.state === 'running' || terminal.state === 'detached')
+        ? [
+            run(runtime, devOperationMetadataFor_dev_terminal_terminate, {
+              scope,
+              body: {
+                terminalId: terminal.id,
+                expectedGeneration: terminal.generation,
+                confirmationId: `close-${terminal.id}-${terminal.generation}`,
+              },
+              resource: { kind: 'terminal', id: terminal.id, generation: terminal.generation },
+            }),
+          ]
+        : []
+    )
+  )
 }
 
 /** Name a session (`dev.session.rename`); the name shows wherever the session is listed. */

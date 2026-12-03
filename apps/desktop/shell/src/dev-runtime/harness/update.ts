@@ -15,7 +15,10 @@
 // never copies a harness, so there is no Adea-owned backup to grow.
 //
 // The newest version comes from the npm registry's public `latest` tag for the install's own
-// package. It is read on request, kept for a few hours, and sends nothing but the package name.
+// package, or for a vendor binary with no package, from the vendor's own installer script (Cursor
+// names its current build there). It is read on request, kept a few minutes, and sends nothing but
+// the package name. With no newest version known, Settings offers no update: a button with no
+// target cannot tell a person whether it will do anything.
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
@@ -28,7 +31,26 @@ export type HarnessUpdateSpec = Readonly<{
   npmPackage?: string
   /** The harness's own update subcommand (`claude update`), when it has one. */
   selfUpdateArgv?: readonly string[]
+  /** Where a vendor binary with no npm package publishes its newest version. */
+  vendorLatest?: VendorLatestSource
 }>
+
+/** Vendor feeds that name a harness's newest build. */
+type VendorLatestSource = 'cursor'
+
+/**
+ * The key a newest version is cached under: the npm package, or `vendor:<name>` for a vendor
+ * feed (a colon never appears in an npm package name).
+ */
+function latestSourceOf(spec: HarnessUpdateSpec | undefined): string | undefined {
+  if (spec?.npmPackage) return spec.npmPackage
+  return spec?.vendorLatest ? `vendor:${spec.vendorLatest}` : undefined
+}
+
+// Cursor's installer script names the build it installs: `downloads.cursor.com/lab/<build>/…`.
+const CURSOR_INSTALLER = 'https://cursor.com/install'
+const CURSOR_BUILD = /downloads\.cursor\.com\/lab\/(\d{4}\.\d{1,2}\.\d{1,2}-[0-9a-f]{6,40})\//
+const VENDOR_SCRIPT_MAX_CHARS = 256 * 1024
 
 export type ResolvedHarnessUpdate = Readonly<{
   plan: HarnessUpdatePlan
@@ -38,12 +60,15 @@ export type ResolvedHarnessUpdate = Readonly<{
   pathDirs: readonly string[]
   /** The package whose `latest` tag is this harness's newest version. */
   npmPackage?: string
+  /** Where this install's newest version is read: an npm package or a `vendor:` feed. */
+  latestSource?: string
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000
 // Short enough that a release published while Adea runs shows up the next time Settings opens.
 const LATEST_TTL_MS = 15 * 60_000
 const LATEST_TIMEOUT_MS = 5_000
+const VENDOR_SOURCES: ReadonlySet<string> = new Set(['vendor:cursor'])
 const NPM_PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const BREW_NAME = /^[a-z0-9][a-z0-9@._+-]*$/
 const DISTRO_PACKAGE = /^[a-z0-9][a-z0-9@._+-]*$/
@@ -131,6 +156,7 @@ export function resolveHarnessUpdate(input: {
       argv: [program, ...args],
       pathDirs: [`${brew[1]}/bin`, ...own],
       ...(spec?.npmPackage ? { npmPackage: spec.npmPackage } : {}),
+      ...withLatest(latestSourceOf(spec)),
     }
   }
 
@@ -147,6 +173,7 @@ export function resolveHarnessUpdate(input: {
       argv: [found.program, 'install', target],
       pathDirs: dirsOf(found.dir, `${root}/.volta/bin`, ...own),
       npmPackage: packageName,
+      latestSource: packageName,
     }
   }
 
@@ -161,6 +188,7 @@ export function resolveHarnessUpdate(input: {
         argv: [exists(local) ? local : 'bun', 'add', '-g', target],
         pathDirs: own,
         npmPackage: packageName,
+        latestSource: packageName,
       }
     }
     if (/\/pnpm\/(?:global\/|.*\/global\/)/.test(executable)) {
@@ -169,6 +197,7 @@ export function resolveHarnessUpdate(input: {
         argv: ['pnpm', 'add', '-g', target],
         pathDirs: own,
         npmPackage: packageName,
+        latestSource: packageName,
       }
     }
     // Yarn's classic global folder. Yarn Berry has no `global add`, so only this layout counts.
@@ -178,6 +207,7 @@ export function resolveHarnessUpdate(input: {
         argv: ['yarn', 'global', 'add', target],
         pathDirs: own,
         npmPackage: packageName,
+        latestSource: packageName,
       }
     }
     // npm's own prefix, on POSIX (`<prefix>/lib/node_modules`) and Windows (`<prefix>/node_modules`
@@ -193,6 +223,7 @@ export function resolveHarnessUpdate(input: {
         argv: [local ?? 'npm', 'install', '-g', target],
         pathDirs: own,
         npmPackage: packageName,
+        latestSource: packageName,
       }
     }
   }
@@ -225,6 +256,7 @@ export function resolveHarnessUpdate(input: {
       argv: [found.program, ...args],
       pathDirs: dirsOf(found.dir, home && `${home}/.local/bin`, ...HOMEBREW_BINS, ...SYSTEM_BINS),
       npmPackage: spec.npmPackage,
+      latestSource: spec.npmPackage,
     }
   }
 
@@ -253,6 +285,7 @@ export function resolveHarnessUpdate(input: {
         argv: [...elevate, ...args],
         pathDirs: [...SYSTEM_BINS],
         ...(spec?.npmPackage ? { npmPackage: spec.npmPackage } : {}),
+        ...withLatest(latestSourceOf(spec)),
       }
     }
   }
@@ -266,14 +299,31 @@ export function resolveHarnessUpdate(input: {
       argv: [executable, ...spec.selfUpdateArgv],
       pathDirs: own,
       ...(spec.npmPackage ? { npmPackage: spec.npmPackage } : {}),
+      ...withLatest(latestSourceOf(spec)),
     }
   }
   return undefined
 }
 
-/** True when `latest` is a newer version than `installed`. */
+function withLatest(source: string | undefined): { latestSource?: string } {
+  return source ? { latestSource: source } : {}
+}
+
+// A dated build (`2026.12.02-5c6ebdc`, Cursor's format): the date orders builds, and two builds of
+// one day differ only by their commit, which has no order.
+const DATED_BUILD = /^(\d{4}\.\d{1,2}\.\d{1,2})-([0-9a-f]{6,40})$/
+
+/**
+ * True when `latest` is a newer version than `installed`. Dotted versions compare by number; two
+ * dated builds of the same day compare by commit, so a different build of that day is newer, since
+ * the feed only ever names the current one.
+ */
 export function isNewerVersion(latest: string, installed: string): boolean {
-  return compareVersions(latest, installed) > 0
+  const order = compareVersions(latest, installed)
+  if (order !== 0) return order > 0
+  const left = DATED_BUILD.exec(latest.trim())
+  const right = DATED_BUILD.exec(installed.trim())
+  return Boolean(left && right && left[2] !== right[2])
 }
 
 /**
@@ -371,6 +421,14 @@ export function createLatestVersionCache(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? LATEST_TIMEOUT_MS)
     try {
+      if (packageName === 'vendor:cursor') {
+        const response = await fetcher(CURSOR_INSTALLER, { signal: controller.signal })
+        if (!response.ok) return
+        const script = (await response.text()).slice(0, VENDOR_SCRIPT_MAX_CHARS)
+        const build = CURSOR_BUILD.exec(script)?.[1]
+        if (build) known.set(packageName, { version: build, at: now() })
+        return
+      }
       const response = await fetcher(
         `https://registry.npmjs.org/${packageName.replace('/', '%2F')}/latest`,
         { signal: controller.signal }
@@ -397,7 +455,7 @@ export function createLatestVersionCache(
       if (options.offline) return
       await Promise.all(
         [...new Set(packageNames)].map((packageName) => {
-          if (!NPM_PACKAGE.test(packageName)) return undefined
+          if (!NPM_PACKAGE.test(packageName) && !VENDOR_SOURCES.has(packageName)) return undefined
           const entry = known.get(packageName)
           if (entry && now() - entry.at < ttl) return undefined
           let run = pending.get(packageName)

@@ -11,16 +11,20 @@
  */
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from '@lucide/solid'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
 
 import type { MacPermissionId, MacPermissionReport } from '@adea-ai/types/desktop-permissions'
 
 import {
   PERMISSION_GROUPS,
   actionsFor,
+  notificationRowAfterTest,
+  notificationTestOutcome,
   presentPermission,
+  type NotificationTestOutcome,
   rowMeta,
   snapshotSummary,
   stateChangeAnnouncement,
@@ -31,6 +35,9 @@ import './permissions-pane.css'
 /** The probe presentation's tone drawn with the published status rung:
  *  granted is success, denied is danger, not-requested is warning, and an
  *  unprobed permission stays honestly unknown. */
+/** How long macOS gets to answer the prompt a first test may show before the row reads it again. */
+const AFTER_TEST_REREAD_MS = 1_500
+
 const PERMISSION_CHIP_TONE: Record<'ready' | 'blocked' | 'attention' | 'unknown', StatusTone> = {
   ready: 'success',
   blocked: 'danger',
@@ -49,6 +56,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
   const [pending, setPending] = createSignal<string>()
   const [bridgeReachable, setBridgeReachable] = createSignal(true)
   const [announcement, setAnnouncement] = createSignal('')
+  /** What the last Send test answered, shown on the notifications row until the next one. */
+  const [testResult, setTestResult] = createSignal<NotificationTestOutcome | 'failed'>()
+  /** The re-read after a test, once macOS has had a moment to answer its prompt. */
+  let afterTestTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(afterTestTimer))
 
   // Donor refresh-sequence semantics: only the latest probe may paint or
   // announce, so a slow earlier probe can never overwrite a newer answer.
@@ -120,6 +132,27 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
     }
   }
 
+  const sendTest = async (meta: { id: MacPermissionId; title: string }) => {
+    const send = service().sendTestNotification
+    if (!send) return
+    setPending(meta.id)
+    setTestResult(undefined)
+    let result: NotificationTestOutcome | 'failed'
+    try {
+      result = await send()
+    } catch {
+      result = 'failed'
+    }
+    setTestResult(result)
+    setAnnouncement(notificationTestOutcome(result).text)
+    // A first test may have made macOS ask: read the answer back into the row now, and again once
+    // the prompt has had a moment to be answered.
+    await refresh({ force: true })
+    clearTimeout(afterTestTimer)
+    afterTestTimer = setTimeout(() => void refresh({ force: true }), AFTER_TEST_REREAD_MS)
+    if (pending() === meta.id) setPending(undefined)
+  }
+
   const openSettings = async (meta: { id: MacPermissionId; title: string }) => {
     setPending(meta.id)
     try {
@@ -189,8 +222,10 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
             if (!busy()) void refresh({ force: true })
           }}
         >
-          <RefreshCw aria-hidden="true" />
-          {busy() ? 'Checking…' : 'Check again'}
+          <Show when={busy()} fallback={<RefreshCw aria-hidden="true" />}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          Check again
         </Button>
       </div>
       <Show when={!bridgeReachable()}>
@@ -206,12 +241,25 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                 <Show when={reports().get(id)}>
                   {(report) => {
                     const meta = rowMeta(id)
-                    const presentation = () => presentPermission(report(), hostPlatform())
+                    const presentation = () =>
+                      id === 'notifications'
+                        ? notificationRowAfterTest(report(), testResult(), hostPlatform())
+                        : presentPermission(report(), hostPlatform())
                     const degraded = () =>
                       report().state === 'denied' || report().state === 'not_determined'
                     const actions = createMemo(() =>
-                      actionsFor(report(), hostPlatform()).filter(
-                        (action) => action.kind !== 'relaunch' || !!service().relaunch
+                      actionsFor(
+                        // Asked and not allowed: the row offers System Settings as a denial does.
+                        id === 'notifications' &&
+                          notificationRowAfterTest(report(), testResult(), hostPlatform())
+                            .askedSettings
+                          ? { ...report(), state: 'denied' }
+                          : report(),
+                        hostPlatform()
+                      ).filter(
+                        (action) =>
+                          (action.kind !== 'relaunch' || !!service().relaunch) &&
+                          (action.kind !== 'send-test' || !!service().sendTestNotification)
                       )
                     )
                     return (
@@ -231,16 +279,25 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                             {(kind) => (
                               <Button
                                 type="button"
-                                variant={kind === 'open-settings' ? 'outline' : 'default'}
+                                variant={
+                                  kind === 'open-settings' || kind === 'send-test'
+                                    ? 'outline'
+                                    : 'default'
+                                }
                                 size="sm"
+                                data-permission-action={kind}
                                 aria-disabled={pending() !== undefined ? 'true' : 'false'}
                                 onClick={() => {
                                   if (pending() !== undefined) return
                                   if (kind === 'request') request(meta)
                                   else if (kind === 'relaunch') void relaunch(meta)
+                                  else if (kind === 'send-test') void sendTest(meta)
                                   else void openSettings(meta)
                                 }}
                               >
+                                <Show when={kind === 'send-test' && pending() === meta.id}>
+                                  <Spinner label={false} />
+                                </Show>
                                 {actions().find((action) => action.kind === kind)?.label}
                               </Button>
                             )}

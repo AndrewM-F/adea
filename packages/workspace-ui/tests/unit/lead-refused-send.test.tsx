@@ -150,7 +150,6 @@ test("a send whose turn this computer's host refused before it ran reads Not sen
           onMarkRead={settled}
           onMarkThreadRead={settled}
           onMarkThreadUnread={settled}
-          onMarkUnread={settled}
           onThreadDraftChange={noop}
           onThreadChange={noop}
           searchTargetMessageId={null}

@@ -51,7 +51,7 @@ test('a lead choice reaches canonical admission and lost-ACK retry keeps the sam
 }) => {
   await page.goto(url)
   await pick(page, 'Lead model', 'model-a')
-  // One model selector only: delegated agents follow the workspace default.
+  // One model selector only: delegated agents follow the workspace's default.
   await expect(page.getByRole('group', { name: 'Model for delegated agents' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText(
@@ -81,7 +81,7 @@ test('audience invalidation resets choices without losing draft', async ({ page 
   await page.goto(url)
   await pick(page, 'Lead model', 'model-b')
   await page.getByRole('button', { name: 'Invalidate audience', exact: true }).click()
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Default')
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
 
@@ -142,11 +142,11 @@ test('the workspace default sends no model picks and choosing it drops an earlie
   page,
 }) => {
   await page.goto(url)
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Default')
   await pick(page, 'Lead model', 'model-a')
   await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: model-a')
-  await pick(page, 'Lead model', 'Workspace default')
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
+  await pick(page, 'Lead model', 'Default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Default')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText('null')
   await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
@@ -174,7 +174,7 @@ test("the lead model list is searchable, ranked, and says each model's price and
   await page.keyboard.press('Escape')
   await expect(picker(page, 'Lead model')).toBeFocused()
   // Searching never picks for the person: nothing is requested until one is chosen.
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Default')
 })
 
 test('who pays lists the payers the machine offers, and the pick goes with the message', async ({
@@ -230,13 +230,14 @@ test('a model that can think harder offers Reasoning, and the chosen level goes 
 }) => {
   await page.goto(`${url}?effort`)
   const reasoning = page.getByRole('button', { name: /^Reasoning: / })
-  // A model with no levels still shows Reasoning beside it, fixed at the harness default.
+  // A model with no levels has no Reasoning pill.
   await pick(page, 'Lead model', 'model-b')
-  await expect(reasoning).toHaveAccessibleName('Reasoning: Harness default')
-  await expect(reasoning).toHaveAttribute('aria-disabled', 'true')
+  await expect(reasoning).toHaveCount(0)
+  // A model with levels pre-selects a real one (Pi's default), never a "default" row.
   await pick(page, 'Lead model', 'model-a')
-  await expect(reasoning).toHaveAccessibleName('Reasoning: Harness default')
+  await expect(reasoning).toHaveAccessibleName('Reasoning: Medium')
   await reasoning.click()
+  await expect(page.getByRole('menuitemradio')).toHaveText(['Off', 'Low', 'Medium', 'High'])
   await page.getByRole('menuitemradio', { name: 'High' }).click()
   await expect(reasoning).toHaveAccessibleName('Reasoning: High')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()

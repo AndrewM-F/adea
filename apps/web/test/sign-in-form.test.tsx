@@ -418,7 +418,9 @@ describe('sign-in form submit', () => {
     await settle()
     expect(resendAttempts).toHaveLength(1)
     expect(resend.disabled).toBe(true)
-    expect(resendStatusText(container)).toContain('Requesting')
+    expect(
+      container.querySelector('[data-slot="spinner"][aria-label]')?.getAttribute('aria-label')
+    ).toBe('Requesting a verification link')
 
     actionButton(container, 'Edit email').click()
     await settle()

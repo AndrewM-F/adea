@@ -30,6 +30,7 @@ import { keyedRows } from './keyed-rows'
 import { staticIcon } from './static-icon'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { fuzzyMatcher } from './workspace-text-match'
 import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
@@ -69,6 +70,24 @@ const searchResultKey = (result: SearchResult) =>
   encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('_', '_5F').replaceAll('%', '_')
 
 const quickResultLimit = 30
+/** How many in-memory destinations lead the results once message search joins in. */
+const destinationLimitWithMessages = 10
+
+/** Joins result lists in order, keeping the first of any result that appears twice. */
+export function mergeSearchResults(
+  ...lists: readonly (readonly SearchResult[])[]
+): readonly SearchResult[] {
+  const seen = new Set<string>()
+  const merged: SearchResult[] = []
+  for (const list of lists)
+    for (const result of list) {
+      const key = searchResultKey(result)
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(result)
+    }
+  return merged
+}
 /** How long a private match's message metadata is reused before it is read again. */
 const PRIVATE_MATCH_STALE_MS = 60_000
 
@@ -342,13 +361,19 @@ export function WorkspaceSearchDialog(props: {
     if (debounced.length >= 2) {
       const opened = openedResults()
       const openedIds = new Set(opened.map(({ id }) => id))
-      return [
-        ...paletteMatches,
-        ...settingMatches,
-        ...opened,
-        ...localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
-        ...(props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])),
-      ]
+      // The Projects, conversations and Agents the query names stay at the top while messages
+      // and the server's matches join below them; the server's copy of one is not shown twice.
+      const destinations = props.scopeChannelId
+        ? []
+        : matchQuickResults(quickResults().slice(0, -2), live, destinationLimitWithMessages)
+      return mergeSearchResults(
+        paletteMatches,
+        destinations,
+        settingMatches,
+        opened,
+        localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
+        props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])
+      )
     }
     if (props.scopeChannelId) return []
     return matchQuickResults(quickResults(), live)
@@ -435,7 +460,9 @@ export function WorkspaceSearchDialog(props: {
         </CommandList>
       </Command>
       <Show when={(remote.isFetching || localSearching()) && debouncedQuery().length >= 2}>
-        <CommandStatus role="status">Searching…</CommandStatus>
+        <CommandStatus>
+          <Spinner size="sm" label="Searching" />
+        </CommandStatus>
       </Show>
       <Show when={debouncedQuery().length >= 2}>
         <CommandStatus role="status">Searches messages you've opened on this device.</CommandStatus>

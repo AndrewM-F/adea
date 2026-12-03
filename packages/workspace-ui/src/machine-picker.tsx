@@ -2,13 +2,14 @@ import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@adea-ai/ui/components/ui/select'
-import { Show } from 'solid-js'
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { ComposerMenuPill, ComposerStaticPill } from '@adea-ai/dev-view/chat/composer-controls'
+import { Monitor } from '@lucide/solid'
+import { For, Show } from 'solid-js'
 import {
   chooseMachine,
   lastSeenCopy,
@@ -39,10 +40,20 @@ export function machineOptionLabel(machine: RelayMachine, now?: Date): string {
 }
 
 /**
- * Chooses which of the person's machines runs Octy. The primary device is preselected. Every
- * enrolled machine is listed with whether it is online; one that was removed or is not approved yet
- * is shown but cannot be chosen. When the chosen machine is offline it says so, and work never
- * moves to another machine unless the person picks it here.
+ * The machine's one-word name on the composer pill: "Local" for this computer, else the first word
+ * of the name the machine was paired with ("Andrew's MacBook Pro" reads "Andrew's").
+ */
+export function machineNickname(machine: RelayMachine): string {
+  if (machine.deviceId === LOCAL_MACHINE_ID) return 'Local'
+  return machine.name.trim().split(/\s+/)[0] || 'Machine'
+}
+
+/**
+ * Chooses which of the person's machines runs Octy, as the composer's machine pill: a machine icon
+ * and the chosen machine's one-word name, left of the model pill. The primary device is
+ * preselected. Every enrolled machine is listed with whether it is online; one that was removed or
+ * is not approved yet is shown but cannot be chosen. When the chosen machine is offline it says so,
+ * and work never moves to another machine unless the person picks it here.
  */
 export function MachinePicker(props: {
   machines: readonly RelayMachine[]
@@ -64,97 +75,102 @@ export function MachinePicker(props: {
     const deviceId = props.choice?.machine?.deviceId
     return options().find((option) => option.value === deviceId)
   }
+  const chosen = () =>
+    props.machines.find((machine) => machine.deviceId === props.choice?.machine?.deviceId)
+  const choose = (value: string) => {
+    const option = options().find((candidate) => candidate.value === value)
+    if (!option || option.disabled || option.value === selected()?.value) return
+    const machine = props.machines.find((candidate) => candidate.deviceId === option.value)
+    props.onChoose(machine?.primary ? null : option.value)
+  }
   return (
-    <div class="flex flex-col gap-1" data-machine-picker="">
-      <Select<MachineOption>
-        options={options()}
-        value={selected()}
-        onChange={(option) => {
-          if (!option || option.disabled || option.value === selected()?.value) return
-          const machine = props.machines.find((candidate) => candidate.deviceId === option.value)
-          props.onChoose(machine?.primary ? null : option.value)
-        }}
-        optionValue="value"
-        optionTextValue="label"
-        optionDisabled="disabled"
-        placeholder="Choose a machine"
-        disabled={props.disabled || props.machines.length === 0}
-        itemComponent={(item) => (
-          <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
-        )}
-      >
-        <SelectTrigger class="w-64 max-w-full" aria-label="Machine that runs Octy">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent />
-      </Select>
+    <>
+      <span class="contents" data-machine-picker="">
+        <ComposerMenuPill
+          label="Machine that runs Octy"
+          title="Machine"
+          text={chosen() ? machineNickname(chosen()!) : 'None'}
+          icon={<Monitor aria-hidden="true" />}
+          disabled={props.disabled || props.machines.length === 0}
+        >
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Machine that runs Octy</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={selected()?.value ?? ''}
+              onChange={(value: unknown) => typeof value === 'string' && choose(value)}
+            >
+              <For each={options()}>
+                {(option) => (
+                  <DropdownMenuRadioItem
+                    value={option.value}
+                    disabled={option.disabled}
+                    closeOnSelect
+                  >
+                    {option.label}
+                  </DropdownMenuRadioItem>
+                )}
+              </For>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </ComposerMenuPill>
+      </span>
       <Show when={props.notice !== false}>
         <MachineStatusNotice choice={props.choice} />
       </Show>
-    </div>
+    </>
   )
 }
 
 export type MachineApprovalReview = Readonly<{ count: number; open(): void }>
 
-/** The current workspace's machine, available beside the Agent conversation. */
-export function WorkspaceMachinePicker(props: {
-  workspaceId: string
-  approvalReview?: MachineApprovalReview
-}) {
+/** Machines waiting for approval, as one button that opens their review. */
+export function MachineApprovalReviewButton(props: { review: MachineApprovalReview }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      class="self-start"
+      onClick={() => props.review.open()}
+    >
+      {props.review.count === 1
+        ? '1 pending machine approval'
+        : `${props.review.count} pending machine approvals`}
+    </Button>
+  )
+}
+
+/**
+ * The current workspace's machine pill, in the Agent conversation's composer bar. Without a machine
+ * list it states that nothing can be chosen, its tooltip saying why.
+ */
+export function WorkspaceMachinePicker(props: { workspaceId: string }) {
   const selection = () => machineSelection(props.workspaceId)
   return (
-    <section aria-label="Machine that runs Octy" class="flex flex-col gap-1">
-      <Show when={props.approvalReview}>
-        {(review) => (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            class="self-start"
-            onClick={() => review().open()}
-          >
-            {review().count === 1
-              ? '1 pending machine approval'
-              : `${review().count} pending machine approvals`}
-          </Button>
-        )}
-      </Show>
-      <Show
-        when={selection()}
-        fallback={
-          <EmptyDescription role="status">
-            Machine selection is unavailable. Check this workspace’s machine connection.
-          </EmptyDescription>
-        }
-      >
-        {(current) => (
-          <Show
-            when={current().machines.length > 0}
-            fallback={
-              <EmptyDescription role="status">
-                No machines are available for this workspace.
-              </EmptyDescription>
-            }
-          >
-            <span class="text-muted-foreground text-xs">Machine that runs Octy</span>
-            <MachinePicker
-              machines={current().machines}
-              choice={current().choice}
-              onChoose={(deviceId) => chooseMachine(props.workspaceId, deviceId)}
-            />
-            <Show
-              when={
-                current().machines.length === 1 &&
-                current().machines[0]?.deviceId === LOCAL_MACHINE_ID
-              }
-            >
-              <EmptyDescription>This workspace runs on this computer.</EmptyDescription>
-            </Show>
-          </Show>
-        )}
-      </Show>
-    </section>
+    <Show
+      when={selection()?.machines.length ? selection() : undefined}
+      fallback={
+        <ComposerStaticPill
+          label="Machine that runs Octy"
+          text="None"
+          icon={<Monitor aria-hidden="true" />}
+          title={
+            selection()
+              ? 'No machines are available for this workspace.'
+              : 'Machine selection is unavailable. Check this workspace’s machine connection.'
+          }
+        />
+      }
+    >
+      {(current) => (
+        <MachinePicker
+          machines={current().machines}
+          choice={current().choice}
+          notice={false}
+          onChoose={(deviceId) => chooseMachine(props.workspaceId, deviceId)}
+        />
+      )}
+    </Show>
   )
 }
 

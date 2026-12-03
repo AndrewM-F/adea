@@ -62,7 +62,7 @@ async function seedNeedles(page: Page, pane: Locator) {
 }
 
 /**
- * Waits for the grid's cells to stop moving. The code font arrives after the first paint and the
+ * Waits for the grid's cells to stop moving. The terminal font arrives after the first paint and the
  * pane refits to it, so a row measured before then is not where the pointer would find it.
  */
 async function settleGrid(page: Page, pane: Locator) {
@@ -168,7 +168,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   })
 
   for (const bufferType of ['normal', 'alternate'] as const) {
-    test(`${bufferType} code font changes refit the PTY without replacing terminal state`, async ({
+    test(`${bufferType} terminal font changes refit the PTY without replacing terminal state`, async ({
       page,
     }) => {
       const pane = await openHarness(page)
@@ -195,18 +195,20 @@ test.describe('terminal pane (real xterm surface)', () => {
       await selectWord(page, pane, marker)
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
       const originalTerminal = (await pane.locator('.xterm-helper-textarea').elementHandle())!
-      const beforeCodeFont = await report(page)
+      const beforeTerminalFont = await report(page)
       const fontResponse = page.waitForResponse(
         (response) =>
           response.url().includes('jetbrains-mono') &&
           response.url().includes('.woff') &&
           response.ok()
       )
-      await page.evaluate(() => window.__adeaTerminalPaneHarness.setCodeFont('jetbrains-mono', 16))
+      await page.evaluate(() =>
+        window.__adeaTerminalPaneHarness.setTerminalFont('jetbrains-mono', 16)
+      )
       await fontResponse
       await expect
         .poll(async () => (await report(page)).resizes.length)
-        .toBeGreaterThan(beforeCodeFont.resizes.length)
+        .toBeGreaterThan(beforeTerminalFont.resizes.length)
       await expect(pane.locator('.xterm-rows')).toHaveCSS('font-size', '16px')
       await expect(pane.locator('.xterm-rows')).toHaveCSS('font-family', /JetBrains Mono/)
       await expect
@@ -224,12 +226,15 @@ test.describe('terminal pane (real xterm surface)', () => {
       await expectDraft()
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
-      const afterCodeFont = await report(page)
-      expect(afterCodeFont.sockets).toBe(1)
-      expect(afterCodeFont.resizes.at(-1)?.generation).toBe(beforeCodeFont.generation)
-      expect([afterCodeFont.resizes.at(-1)?.cols, afterCodeFont.resizes.at(-1)?.rows]).not.toEqual([
-        beforeCodeFont.resizes.at(-1)?.cols,
-        beforeCodeFont.resizes.at(-1)?.rows,
+      const afterTerminalFont = await report(page)
+      expect(afterTerminalFont.sockets).toBe(1)
+      expect(afterTerminalFont.resizes.at(-1)?.generation).toBe(beforeTerminalFont.generation)
+      expect([
+        afterTerminalFont.resizes.at(-1)?.cols,
+        afterTerminalFont.resizes.at(-1)?.rows,
+      ]).not.toEqual([
+        beforeTerminalFont.resizes.at(-1)?.cols,
+        beforeTerminalFont.resizes.at(-1)?.rows,
       ])
       expect(
         await pane.evaluate((element) => {
@@ -242,7 +247,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       expect((await report(page)).copies).toEqual(['font-selection-marker'])
 
       const beforeSystemFont = await report(page)
-      await page.evaluate(() => window.__adeaTerminalPaneHarness.setCodeFont('system', 12))
+      await page.evaluate(() => window.__adeaTerminalPaneHarness.setTerminalFont('system', 12))
       await expect
         .poll(async () => (await report(page)).resizes.length)
         .toBeGreaterThan(beforeSystemFont.resizes.length)
@@ -478,7 +483,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       // One fetch for the whole sequence, and the bar says so while it waits.
       await expect.poll(() => search.requests.length).toBe(1)
       const count = bar.locator('.dev-terminal-search-count')
-      await expect(count).toHaveText('Searching…')
+      await expect(count.getByRole('status', { name: 'Searching', exact: true })).toBeVisible()
       // The terminal keeps taking output while the addon downloads.
       await page.evaluate(() => window.__adeaTerminalPaneHarness.write('while-loading\r\n'))
       await expect(pane.locator('.xterm-rows')).toContainText('while-loading')

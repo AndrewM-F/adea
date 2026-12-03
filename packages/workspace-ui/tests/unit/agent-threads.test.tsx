@@ -777,3 +777,28 @@ test('a hidden view does not poll its threads, and reads them at once when shown
     globalThis.clearInterval = realClearInterval
   }
 })
+
+// Feedback 2026-12-02: "I should be able to resize the thread sidebar just like any other."
+test('Threads is resized on its inner edge and keeps the width', async () => {
+  window.localStorage.setItem('adea:agent-threads-width', '360')
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await promisesSettled()
+  const separator = document.querySelector<HTMLElement>('[role="separator"]')
+  expect(separator?.getAttribute('aria-label')).toBe('Resize Threads')
+  expect(separator?.getAttribute('aria-valuenow')).toBe('360')
+  const panel = document.querySelector<HTMLElement>('.workspace-threads')!
+  expect(panel.style.getPropertyValue('--workspace-threads-width')).toBe('360px')
+  window.localStorage.removeItem('adea:agent-threads-width')
+})
