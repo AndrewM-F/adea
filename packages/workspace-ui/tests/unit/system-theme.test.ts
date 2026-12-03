@@ -201,5 +201,8 @@ describe('the follow switch', () => {
     expect(followAfterSelectionChange({ ...ours, appearance: 'light' }, ours)).toBe(false)
     expect(followAfterSelectionChange({ ...ours, darkThemeId: 'nord' }, ours)).toBe(false)
     expect(followAfterSelectionChange({ ...ours, appearance: 'system' }, ours)).toBe(true)
+    const system = { ...ours, appearance: 'system' }
+    expect(followAfterSelectionChange({ ...system, darkThemeId: 'nord' }, system)).toBe(false)
+    expect(followAfterSelectionChange({ ...system, lightThemeId: 'paper' }, system)).toBe(false)
   })
 })
