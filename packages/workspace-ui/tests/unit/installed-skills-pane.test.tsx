@@ -419,6 +419,44 @@ test('a rate-limited search says when to try again', async () => {
   done()
 })
 
+// #318: after a 429, Try again shows once the cooldown has passed, and the same query typed again
+// is sent again instead of being swallowed by the unchanged search text.
+test('a rate-limited search offers Try again after the cooldown and resends the same query', async () => {
+  let limited = true
+  const { client, calls } = fakeClient({
+    search: () =>
+      limited
+        ? Promise.reject(
+            Object.assign(new Error('slow'), { code: 'rate-limited', retryAfterMs: 60 })
+          )
+        : Promise.reject(Object.assign(new Error('down'), { code: 'offline' })),
+  })
+  const { root, done } = mount(client, 'discover')
+  await settle()
+  const search = root.querySelector<HTMLInputElement>('[aria-label="Search skills"]')!
+  const enter = (text: string) => {
+    search.value = text
+    search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+  enter('review')
+  await settle(SKILL_SEARCH_DEBOUNCE_MS + 30)
+  expect(calls.search).toEqual(['review'])
+  expect(root.textContent).toContain('Too many searches. Try again in 1 s.')
+  expect(button(root, 'Try again')).toBeUndefined()
+  await settle(80)
+  expect(root.textContent).not.toContain('Try again in 1 s.')
+  limited = false
+  button(root, 'Try again')!.click()
+  await settle()
+  expect(calls.search).toEqual(['review', 'review'])
+  // The same query entered again is a new request, not a no-op.
+  enter('revie')
+  enter('review')
+  await settle(SKILL_SEARCH_DEBOUNCE_MS + 30)
+  expect(calls.search).toEqual(['review', 'review', 'review'])
+  done()
+})
+
 test('a modified skill blocks Apply until a choice re-plans with it', async () => {
   const { client, calls } = fakeClient({
     plan: (request) =>

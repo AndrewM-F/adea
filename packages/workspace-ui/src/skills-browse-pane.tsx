@@ -48,9 +48,10 @@ const operationId = (kind: string) => `skills-${kind}-${Date.now()}-${(operation
 const toggle = <T,>(list: T[], item: T) =>
   list.includes(item) ? list.filter((value) => value !== item) : [...list, item]
 
-/** Whether asking again can help: not while rate-limited, and not after the person cancelled. */
-const retryable = (failure: Failure) =>
-  failure.code !== 'cancelled' && failure.code !== 'rate-limited'
+/** Whether asking again can help: not after the person cancelled, and not while the provider's
+ *  cooldown after a 429 is still running (`cooling`). */
+const retryable = (failure: Failure, cooling: boolean) =>
+  failure.code !== 'cancelled' && !(failure.code === 'rate-limited' && cooling)
 
 const FailureAlert = (props: { failure: Failure; onRetry?: () => void }) => (
   <Alert variant={props.failure.code === 'cancelled' ? 'default' : 'destructive'}>
@@ -236,15 +237,29 @@ export default function SkillsBrowsePane(props: {
   const cancel = (id: string | undefined) => {
     if (id) void props.client.cancel(id).catch(() => {})
   }
+  // Settling on the query already shown does not change the signal, so the read would not run
+  // again: after a failed search (a 429, offline) the same query is sent again on purpose.
+  const settle = (value: string) => {
+    if (value === settled() && results.error) searchAgain()
+    else setSettled(value)
+  }
   const type = (value: string) => {
     setQuery(value)
     clearTimeout(timer)
-    timer = setTimeout(() => setSettled(value.trim()), SKILL_SEARCH_DEBOUNCE_MS)
+    timer = setTimeout(() => settle(value.trim()), SKILL_SEARCH_DEBOUNCE_MS)
   }
   const suggest = (value: string) => {
     clearTimeout(timer)
     setQuery(value)
-    setSettled(value)
+    settle(value)
+  }
+  // After a 429 the search waits out the provider's cooldown, then offers Try again.
+  const [cooling, setCooling] = createSignal(false, { ownedWrite: true })
+  let cooldown: ReturnType<typeof setTimeout> | undefined
+  const coolDown = (ms: number) => {
+    clearTimeout(cooldown)
+    setCooling(true)
+    cooldown = setTimeout(() => setCooling(false), ms)
   }
   const [results, { refetch: searchAgain }] = createSkillsResource(
     () => (settled().length >= MIN_QUERY ? settled() : undefined),
@@ -254,11 +269,21 @@ export default function SkillsBrowsePane(props: {
       searching = id
       try {
         return await props.client.search({ query: text, operationId: id })
+      } catch (error) {
+        const failure = failureOf(error)
+        if (failure.code === 'rate-limited') coolDown(failure.retryAfterMs ?? 0)
+        throw error
       } finally {
         if (searching === id) searching = undefined
       }
     }
   )
+
+  // Once the cooldown has passed, the countdown is over: the copy drops it and Try again shows.
+  const searchFailure = (): Failure => {
+    const failure = failureOf(results.error)
+    return failure.code === 'rate-limited' && !cooling() ? { code: failure.code } : failure
+  }
 
   const [source, setSource] = createSignal('')
   const [previewing, setPreviewing] = createSignal<string>()
@@ -280,6 +305,7 @@ export default function SkillsBrowsePane(props: {
   }
   onCleanup(() => {
     clearTimeout(timer)
+    clearTimeout(cooldown)
     cancel(searching)
     cancel(previewing())
   })
@@ -379,8 +405,8 @@ export default function SkillsBrowsePane(props: {
                 when={!results.error}
                 fallback={
                   <FailureAlert
-                    failure={failureOf(results.error)}
-                    {...(retryable(failureOf(results.error)) ? { onRetry: searchAgain } : {})}
+                    failure={searchFailure()}
+                    {...(retryable(searchFailure(), cooling()) ? { onRetry: searchAgain } : {})}
                   />
                 }
               >
