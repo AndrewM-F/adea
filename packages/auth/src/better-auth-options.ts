@@ -18,6 +18,19 @@ export type BetterAuthOptionSources = Readonly<{
   config: BetterAuthConfig
   database: NonNullable<BetterAuthOptions['database']>
   delivery: AuthDelivery
+  /**
+   * Hashes and checks account passwords somewhere other than the calling request. Omitted, Better
+   * Auth hashes in process (scrypt, about 65 ms of CPU), which alone exceeds the 10 ms per-request
+   * CPU limit of a Worker on Workers Free (adea#292). Any implementation must produce and accept
+   * Better Auth's own `salt:key` scrypt format so existing hashes keep working.
+   */
+  passwordHasher?: PasswordHasher
+}>
+
+/** Better Auth's `emailAndPassword.password` pair. */
+export type PasswordHasher = Readonly<{
+  hash(password: string): Promise<string>
+  verify(input: { hash: string; password: string }): Promise<boolean>
 }>
 
 /** Why the application refused to delete an account. Nothing has been changed. */
@@ -48,6 +61,7 @@ export function createBetterAuthOptions({
   config,
   database,
   delivery,
+  passwordHasher,
 }: BetterAuthOptionSources): BetterAuthOptions {
   const sendVerificationEmail = async (data: {
     token: string
@@ -93,6 +107,9 @@ export function createBetterAuthOptions({
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+      ...(passwordHasher
+        ? { password: { hash: passwordHasher.hash, verify: passwordHasher.verify } }
+        : {}),
       requireEmailVerification: config.emailVerificationRequired,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword,

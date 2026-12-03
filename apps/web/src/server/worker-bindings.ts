@@ -9,12 +9,15 @@
  * Bun-run unit tests, where that package's default entry throws. The compiled
  * client-boundary guard keeps these modules out of browser bundles instead.
  */
+import type { PasswordHasherNamespace } from './password-hasher'
 import type { RelayNamespace } from './pi-device-relay'
 
 export interface WorkerBindings {
   AUTH_HYPERDRIVE?: Pick<Hyperdrive, 'connectionString'>
   /** One relay object per Control Plane workspace (`server/pi-device-relay`). */
   PI_DEVICE_RELAY?: RelayNamespace
+  /** Better Auth's scrypt, off the request's CPU budget (`server/password-hasher`). */
+  PASSWORD_HASHER?: PasswordHasherNamespace
   AUTH_EMAIL?: SendEmail
   HYPERDRIVE?: { connectionString?: string | undefined }
 }

@@ -37,6 +37,7 @@ import {
 // its separate startup limit, and Start's own import then finds the module already evaluated.
 import './router'
 
+export { PasswordHasher } from './password-hasher-object'
 export { PiDeviceRelay } from './pi-device-relay-object'
 export { SimAuthorityEntrypoint as SimAuthority } from './sim-authority-entrypoint'
 
