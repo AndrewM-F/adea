@@ -179,6 +179,9 @@ export function productionEnv() {
   }
 }
 
+/** Where the production database (Railway, us-east4) runs, as a Workers placement region. */
+const PRODUCTION_DATABASE_REGION = 'gcp:us-east4'
+
 /** The Durable Object classes the production Worker defines (`src/start/worker.ts`). */
 export const productionExports = {
   PiDeviceRelay: exports.durableObject({ storage: 'sqlite' }),
@@ -199,6 +202,12 @@ export default defineConfig(({ isPreview, mode }) => {
       ],
       entrypoint: 'dist/server/index.js',
       exports: preview ? undefined : productionExports,
+      // Run the API next to the database (adea#292). Every authenticated request makes many
+      // sequential Hyperdrive round trips to the Railway PostgreSQL in us-east4, so from the
+      // visitor's own data center a single read took 1.3 to 3.6 s. The hint places the Worker in the
+      // data center closest to that region; static assets are still served at the edge. Production
+      // only: a Preview's isolated database may live elsewhere.
+      placement: preview ? undefined : { region: PRODUCTION_DATABASE_REGION },
       workersDev: false,
       // The live product Custom Domain is declared only for production. A Preview may not claim
       // the production hostname.
