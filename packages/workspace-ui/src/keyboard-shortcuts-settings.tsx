@@ -163,7 +163,7 @@ export function KeyboardShortcutsSettings() {
                             setListening(listening() === row().id ? undefined : row().id)
                           }}
                         >
-                          {listening() === row().id ? 'Listening…' : 'Change'}
+                          {listening() === row().id ? 'Press keys' : 'Change'}
                         </Button>
                         <Show when={revision() >= 0 && !isShortcutOff(row().id)}>
                           <Button

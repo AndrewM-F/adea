@@ -110,7 +110,10 @@ test('editing the retained text sends a new message with a new key', async () =>
   expect(view.settled()).toBe(0)
 })
 
-const status = () => document.querySelector('[aria-label="Message composer"] > p[role="status"]')
+const status = () =>
+  document.querySelector(
+    '[aria-label="Message composer"] [data-slot="composer-notices"] > p[role="status"]'
+  )
 const NOT_CONNECTED = 'Not sent. Connect your main machine to send messages. Your draft is kept.'
 
 test('an opening message that failed elsewhere says why until the person sends again', async () => {

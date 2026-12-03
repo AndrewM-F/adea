@@ -16,6 +16,13 @@
   --dev-terminal-font-size: var(--font-terminal-size, var(--font-code-size, var(--text-xs)));
 }
 
+/* Commands inside the terminal (a block's sticky header, the completion menu) are terminal text:
+   they wear the Terminal font, not the Code font bare `code` takes elsewhere. */
+.dev-terminal-pane code {
+  font-family: var(--dev-terminal-font);
+  font-size: inherit;
+}
+
 .dev-terminal-pane {
   position: relative;
   display: flex;
@@ -43,6 +50,8 @@
 /* No top bar: the connection state shows over the grid only when it needs attention. */
 .dev-terminal-pane-status {
   position: absolute;
+  display: inline-flex;
+  align-items: center;
   inset-block-start: 0.5rem;
   inset-inline-end: 0.75rem;
   z-index: 3;
@@ -308,17 +317,6 @@
   flex: none;
 }
 
-.dev-terminal-agent-mark {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  width: 1.5rem;
-  height: 1.5rem;
-  align-items: center;
-  justify-content: center;
-  color: var(--foreground);
-}
-
 .dev-terminal-agent-mark__logo {
   position: relative;
   display: inline-flex;
@@ -326,27 +324,9 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  transition: opacity 120ms ease;
 }
 
-/* Hover or focus dims the logo and shows the end button over it. */
-.dev-terminal-agent-mark__end {
-  position: absolute;
-  inset: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-}
-
-.dev-terminal-agent-mark[data-endable]:is(:hover, :focus-within) .dev-terminal-agent-mark__logo {
-  opacity: 0.25;
-}
-
-.dev-terminal-agent-mark[data-endable]:is(:hover, :focus-within) .dev-terminal-agent-mark__end {
-  opacity: 1;
-}
-
+/* The running agent's reported state, as a dot on the corner of its mark. */
 .dev-terminal-agent-mark__logo > [class*='rounded-full'] {
   position: absolute;
   inset-block-end: 0.125rem;
@@ -382,8 +362,12 @@
 
 .dev-terminal-chip--expanding > button {
   max-width: 24rem;
-  /* A click copies the path or branch. */
-  cursor: copy;
+  /* A click copies the path or branch: an arrow with the copy glyph (two sheets). The system
+     copy cursor, an arrow with a plus, read as "add"; it stays only as the fallback. */
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2v15l4-4 3 7 3-1-3-7h6z' fill='black' stroke='white' stroke-width='1.25' stroke-linejoin='round'/%3E%3Crect x='17.5' y='16.5' width='5' height='6' rx='1' fill='white' stroke='black' stroke-width='1.25'/%3E%3Crect x='15' y='14' width='5' height='6' rx='1' fill='white' stroke='black' stroke-width='1.25'/%3E%3C/svg%3E")
+      3 2,
+    copy;
   border-radius: 999px;
   font-family: var(--dev-terminal-font);
   font-size: var(--text-xs);
@@ -460,10 +444,13 @@
   position: relative;
 }
 
-/* The ghost mirrors the textarea's text box so the suggestion lines up after the caret. */
+/* The ghost mirrors the textarea's text box so the suggestion lines up after the caret. It is
+   drawn over the textarea, whose own background would otherwise hide it; the typed part is
+   invisible and the ghost takes no pointer, so only the grey suggestion shows. */
 .dev-terminal-command-ghost {
   position: absolute;
   inset: 0;
+  z-index: 1;
   overflow: hidden;
   padding: 0.5rem 0.75rem;
   border: 1px solid transparent;

@@ -503,18 +503,20 @@ describe('harness launch menu', () => {
     expect(harnessCommand('unknown')).toBeUndefined()
   })
 
-  test('lists each eligible family once, with a known command, in host order', () => {
-    expect(
-      launchableHarnesses([
-        { family: 'codex', displayName: 'Codex', eligibility: { eligible: true } },
-        { family: 'claude-code', displayName: 'Claude Code', eligibility: { eligible: true } },
-        { family: 'codex', displayName: 'Codex (second install)' },
-        { family: 'pi', displayName: 'Pi', eligibility: { eligible: false } },
-        { family: 'mystery', displayName: 'Mystery' },
-      ])
-    ).toEqual([
+  // Mac check of !885: Pi read Installed in Settings › Harnesses (any listed installation) but sat
+  // under Install here, because its unverified sign-in made it ineligible for a structured run.
+  test('lists each installed family once, with a known command, in host order', () => {
+    const items = [
+      { family: 'codex', displayName: 'Codex', eligibility: { eligible: true } },
+      { family: 'claude-code', displayName: 'Claude Code', eligibility: { eligible: true } },
+      { family: 'codex', displayName: 'Codex (second install)' },
+      { family: 'pi', displayName: 'Pi', eligibility: { eligible: false } },
+      { family: 'mystery', displayName: 'Mystery' },
+    ]
+    expect(launchableHarnesses(items)).toEqual([
       { id: 'codex', name: 'Codex', command: 'codex' },
       { id: 'claude-code', name: 'Claude Code', command: 'claude' },
+      { id: 'pi', name: 'Pi', command: 'pi' },
     ])
   })
 })

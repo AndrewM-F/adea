@@ -11,19 +11,20 @@ import { harnessCommand } from './agents'
 
 export type LaunchableHarness = Readonly<{ id: string; name: string; command: string }>
 
-type InventoryEntry = Readonly<{
-  family?: unknown
-  displayName?: unknown
-  eligibility?: Readonly<{ eligible?: unknown }>
-}>
+type InventoryEntry = Readonly<{ family?: unknown; displayName?: unknown }>
 
-/** One row per installed family with a known command, in the order the host lists them. */
+/**
+ * One row per installed family with a known command, in the order the host lists them. Every
+ * installation the inventory lists counts, as Settings › Harnesses counts it: eligibility (sign-in
+ * verified, health checked) decides whether ADEA may start a structured run, not whether the
+ * command can be typed here. A Pi whose sign-in ADEA cannot verify read Installed in Settings and
+ * was offered under Install in this menu.
+ */
 export function launchableHarnesses(items: readonly InventoryEntry[]): LaunchableHarness[] {
   const seen = new Set<string>()
   const harnesses: LaunchableHarness[] = []
   for (const item of items) {
     if (typeof item.family !== 'string' || seen.has(item.family)) continue
-    if (item.eligibility?.eligible === false) continue
     const command = harnessCommand(item.family)
     if (!command) continue
     seen.add(item.family)

@@ -136,6 +136,8 @@ export type HarnessFamilySpec = Readonly<{
   npmPackage?: string
   /** The harness's own update subcommand, as its `--help` names it (`claude update`). */
   selfUpdateArgv?: readonly string[]
+  /** The vendor feed naming the newest build, for a harness with no npm package. */
+  vendorLatest?: 'cursor'
 }>
 
 // Capability names are stable strings, not authority: launch-time revalidation
@@ -298,6 +300,7 @@ function acpHarness(options: {
   appBundlePaths?: readonly string[]
   npmPackage?: string
   selfUpdateArgv?: readonly string[]
+  vendorLatest?: 'cursor'
 }): HarnessFamilySpec {
   return {
     family: options.family,
@@ -322,6 +325,7 @@ function acpHarness(options: {
     modelSource: { kind: 'acp', argv: options.acpArgv },
     ...(options.npmPackage ? { npmPackage: options.npmPackage } : {}),
     ...(options.selfUpdateArgv ? { selfUpdateArgv: options.selfUpdateArgv } : {}),
+    ...(options.vendorLatest ? { vendorLatest: options.vendorLatest } : {}),
   }
 }
 
@@ -337,6 +341,7 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     executableNames: ['cursor-agent'],
     acpArgv: ['acp'],
     selfUpdateArgv: ['update'],
+    vendorLatest: 'cursor',
   }),
   acpHarness({
     family: 'kiro',

@@ -19,6 +19,7 @@ import {
   createShellEventFilter,
   createShellIntegration,
   encodeShellState,
+  initialShellState,
   rememberShellState,
   encodeVerifiedEvent,
   isShellStateEvent,
@@ -26,6 +27,7 @@ import {
   wrapperFiles,
 } from '../shell/src/dev-runtime/terminal/shell-integration'
 import { completePath } from '../shell/src/dev-runtime/terminal/path-completion'
+import { readGitBranch, type GitHeadDeps } from '../shell/src/dev-runtime/terminal/git-head'
 import {
   detectShells,
   loginShellPath,
@@ -144,8 +146,69 @@ describe('shell event filter', () => {
       '\x1b]6974;S;zsh;adea\x07\x1b]6974;P;/repo/src\x07\x1b]6974;W;src\x07\x1b]6974;G;main\x07'
     )
     expect(text(encodeShellState(new Map()))).toBe('')
-    expect(['S', 'P', 'G', 'N'].every(isShellStateEvent)).toBe(true)
-    expect(['A', 'C', 'D', 'W'].some(isShellStateEvent)).toBe(false)
+    expect(['S', 'P', 'G', 'N', 'A', 'C', 'D'].every(isShellStateEvent)).toBe(true)
+    expect(isShellStateEvent('W')).toBe(false)
+  })
+
+  // Mac check of !885: a pane attaching while a harness ran showed its "Run a command" input,
+  // since the command's start was gone with the screen Core repaints. It is replayed now.
+  test('a command still running is replayed to a new viewer as its prompt and start', () => {
+    const latest = new Map([['S', 'zsh;adea']])
+    rememberShellState(latest, { kind: 'A', payload: '' })
+    rememberShellState(latest, {
+      kind: 'C',
+      payload: '/Users/me/.local/share/claude/versions/2.1.334',
+    })
+    expect(text(encodeShellState(latest))).toBe(
+      '\x1b]6974;S;zsh;adea\x07\x1b]6974;A;\x07' +
+        '\x1b]6974;C;/Users/me/.local/share/claude/versions/2.1.334\x07'
+    )
+    // It finished (D), or the next prompt drew (A): nothing runs, nothing is replayed.
+    rememberShellState(latest, { kind: 'D', payload: '0' })
+    expect(text(encodeShellState(latest))).toBe('\x1b]6974;S;zsh;adea\x07')
+    rememberShellState(latest, { kind: 'C', payload: 'bun run dev' })
+    rememberShellState(latest, { kind: 'A', payload: '' })
+    expect(latest.has('C')).toBe(false)
+  })
+
+  test('a new terminal is seeded with its shell, folder and branch before its shell reports', () => {
+    // A pane that attaches after the shell's first prompt still gets these, so its folder and
+    // branch chips and its blocks show before the first command.
+    const seeded = initialShellState({
+      shell: 'zsh',
+      promptMode: 'adea',
+      cwd: '/repo',
+      branch: 'main',
+    })
+    expect(text(encodeShellState(seeded, '/repo'))).toBe(
+      '\x1b]6974;S;zsh;adea\x07\x1b]6974;P;/repo\x07\x1b]6974;W;.\x07\x1b]6974;G;main\x07'
+    )
+    // The shell's own reports replace the seed.
+    rememberShellState(seeded, { kind: 'P', payload: '/repo/src' })
+    expect(seeded.get('P')).toBe('/repo/src')
+    const outside = initialShellState({ shell: 'bash', promptMode: 'shell', cwd: '/tmp' })
+    expect([...outside.entries()]).toEqual([
+      ['S', 'bash;shell'],
+      ['P', '/tmp'],
+    ])
+  })
+
+  test('the seeded branch is read from HEAD, through a linked worktree, or a detached hash', () => {
+    const files = new Map<string, string>([
+      ['/repo/.git/HEAD', 'ref: refs/heads/feature/x\n'],
+      ['/wt/.git', 'gitdir: ../repo/.git/worktrees/wt\n'],
+      ['/repo/.git/worktrees/wt/HEAD', 'ref: refs/heads/session-1\n'],
+      ['/detached/.git/HEAD', `${'a1b2c3d4e5'.repeat(4)}\n`],
+    ])
+    const dirs = new Set(['/repo/.git', '/detached/.git'])
+    const repos: GitHeadDeps = {
+      readText: (path) => files.get(path),
+      kind: (path) => (dirs.has(path) ? 'dir' : files.has(path) ? 'file' : undefined),
+    }
+    expect(readGitBranch('/repo/src/deep', repos)).toBe('feature/x')
+    expect(readGitBranch('/wt', repos)).toBe('session-1')
+    expect(readGitBranch('/detached', repos)).toBe('a1b2c3d')
+    expect(readGitBranch('/elsewhere', repos)).toBeUndefined()
   })
 
   test('prompt context is kept per field and replayed after the other state', () => {

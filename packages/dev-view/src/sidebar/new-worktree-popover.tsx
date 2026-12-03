@@ -6,6 +6,7 @@
  */
 import { displayBranch } from '../branch-name'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -171,7 +172,10 @@ function NewWorktreeForm(
           )}
         </Show>
         <Button type="submit" size="sm" disabled={busy() || name().trim() === ''}>
-          {busy() ? 'Working…' : 'Create worktree'}
+          <Show when={busy()}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          Create worktree
         </Button>
       </form>
     </PopoverContent>

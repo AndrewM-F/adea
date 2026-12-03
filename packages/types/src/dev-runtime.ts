@@ -990,6 +990,13 @@ export type LocalRuntimeSession = Readonly<{
   archived: boolean
   /** When an archived session was archived, from its latest archive record (list replies only). */
   archivedAt?: string
+  /**
+   * Whether the session has had activity: a line submitted in one of its terminals, a prompt
+   * delivered to its agent, or an agent turn. A host that tracks it creates a session with `false`
+   * and sets `true` once; absent means unknown (a session from an older host). A session closed
+   * while `false` is deleted, not archived: there is nothing in it to keep.
+   */
+  hasActivity?: boolean
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
@@ -5430,6 +5437,7 @@ export function decodeRuntimeSession(
       'harnessInstallationId',
       'activeHarnessRunId',
       'archivedAt',
+      'hasActivity',
       'kind',
     ],
     path
@@ -5467,6 +5475,8 @@ export function decodeRuntimeSession(
   // An archived session in a list reply says when it was archived. Refusing the key failed every
   // dev.session.list after a Remove project, so the sidebar lost every project's folder.
   if (item.archivedAt !== undefined) timestamp(item.archivedAt, `${path}.archivedAt`)
+  if (item.hasActivity !== undefined && typeof item.hasActivity !== 'boolean')
+    fail(`${path}.hasActivity`, 'expected boolean')
   return value as RuntimeSession
 }
 

@@ -11,6 +11,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -474,9 +475,12 @@ export function AnnotationBatchBar(props: { controller: SendToChat }) {
     <Show when={count() > 0 || props.controller.batching() > 0}>
       <div class="dev-browser__actions" role="group" aria-label="Annotations to send">
         <span class="dev-browser__row-meta" role="status" aria-live="polite">
-          {props.controller.batching() > 0
-            ? 'Capturing…'
-            : `${count()} ${count() === 1 ? 'annotation' : 'annotations'} ready`}
+          <Show
+            when={props.controller.batching() > 0}
+            fallback={`${count()} ${count() === 1 ? 'annotation' : 'annotations'} ready`}
+          >
+            <Spinner size="sm" label="Capturing" />
+          </Show>
         </span>
         <Button
           type="button"

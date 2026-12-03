@@ -548,7 +548,7 @@ test('DevicesPane distinguishes installed toolchains with no devices from missin
 
 test('DevicesPane does not show an empty state before inventory loads', async ({ page }) => {
   const pendingPane = await mountDevicesPane(page, '&capabilities=available&inventory=pending')
-  await expect(pendingPane).toContainText('Loading device inventory…')
+  await expect(pendingPane.getByRole('status', { name: 'Loading device inventory' })).toBeVisible()
   await expect(pendingPane.getByText('No devices found.')).toHaveCount(0)
   await page.evaluate(() => window.browserPaneHarness.resolvePendingInventory())
   await expect(pendingPane.getByText('No devices found.')).toHaveCount(2)
@@ -1563,5 +1563,7 @@ test('a session without a lane opens one through the host default policy', async
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   await expectScreenshotEnabled(pane)
-  await expect(pane.getByText('Opening a browser for this session…')).toHaveCount(0)
+  await expect(
+    pane.getByRole('status', { name: 'Opening a browser for this session' })
+  ).toHaveCount(0)
 })

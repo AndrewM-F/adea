@@ -43,6 +43,7 @@ import {
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -898,7 +899,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
             Cancel
           </Button>
           <Button type="submit" size="sm" form="task-panel-form" disabled={!canSave()}>
-            {props.mode === 'create' ? (saving() ? 'Creating…' : 'Create task') : 'Save'}
+            <Show when={props.mode === 'create' && saving()}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            {props.mode === 'create' ? 'Create task' : 'Save'}
           </Button>
         </SheetFooter>
       </SheetContent>

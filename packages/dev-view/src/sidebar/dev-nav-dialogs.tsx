@@ -7,9 +7,11 @@ import '@adea-ai/app-ui/dev-view.css'
  * project lives in ./project-picker. Composed only from published primitives; the
  * runtime and cloud calls arrive as callbacks.
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { WorkspaceAccent } from '@adea-ai/types'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -146,7 +148,10 @@ export function DevNameDialog(props: {
           )}
         </Show>
         <Button type="submit" disabled={busy() || !ready()}>
-          {busy() ? 'Working…' : props.confirmLabel}
+          <Show when={busy()}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          {props.confirmLabel}
         </Button>
       </form>
     </ModalDialog>
@@ -233,7 +238,10 @@ export function DevConfirmDialog(props: {
               })
             }}
           >
-            {busy() ? 'Working…' : props.confirmLabel}
+            <Show when={busy()}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            {props.confirmLabel}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -507,20 +515,17 @@ export function DevProjectSettingsDialog(
           class="self-start"
           disabled={busy() || name().trim() === '' || !dirty()}
         >
-          {busy() ? 'Saving…' : 'Save changes'}
+          <Show when={busy()}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          Save changes
         </Button>
         <Show when={runtimeReady() && props.bound}>
           <section class="flex flex-col gap-3" aria-label="Repositories">
             <Heading as="h3" size="subsection">
               Repositories
             </Heading>
-            <Loading
-              fallback={
-                <Text variant="caption" tone="muted">
-                  Loading repositories…
-                </Text>
-              }
-            >
+            <Loading fallback={<LoadingIndicator label="Loading repositories" />}>
               <RepoRegistryPanel
                 scope={props.scope!}
                 execute={props.execute!}

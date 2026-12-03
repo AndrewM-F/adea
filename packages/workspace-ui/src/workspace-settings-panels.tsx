@@ -36,9 +36,6 @@ const RuntimeNodesPane = lazy(() =>
 const MachinesSettings = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
 )
-const UsageLimitsPane = lazy(() =>
-  import('./usage-limits-pane').then((module) => ({ default: module.UsageLimitsPane }))
-)
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
@@ -146,16 +143,10 @@ export function WorkspaceSettingsSectionBody(props: {
             client={deviceClient()}
             workspaceId={props.workspace.id}
             {...(props.services?.connections ? { connections: props.services.connections } : {})}
+            {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
           />
         </Loading>
-        <Show when={props.services?.usageLimits}>
-          {(usageLimits) => (
-            <Loading fallback={<p role="status">Loading usage limits…</p>}>
-              <UsageLimitsPane service={usageLimits()} />
-            </Loading>
-          )}
-        </Show>
-        <Loading fallback={<p role="status">Loading agent models…</p>}>
+        <Loading fallback={<LoadingIndicator label="Loading agent models" />}>
           <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Loading>
       </Show>

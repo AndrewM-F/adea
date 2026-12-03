@@ -24,7 +24,7 @@ export function composerModelSelectorOptions(
   const models: ModelOption[] = [
     {
       id: CONTROL_PLANE_DEFAULT_MODEL_ID,
-      label: 'Control Plane default',
+      label: 'Default',
       provider: 'Default',
       description: 'No pin: the Control Plane resolves the model.',
     },
@@ -79,7 +79,7 @@ export function composerHarnessModelSelectorOptions(
   const models: ModelOption[] = [
     {
       id: composerHarnessModelId(undefined, undefined),
-      label: 'Control Plane default',
+      label: 'Default',
       provider: AUTOMATIC_PROVIDER,
       description: 'No pin: the Control Plane resolves the harness and model.',
     },
@@ -91,7 +91,7 @@ export function composerHarnessModelSelectorOptions(
     const provider = harness.label.trim() || harness.id
     models.push({
       id: composerHarnessModelId(harness.id, undefined),
-      label: 'Harness default',
+      label: 'Default',
       provider,
       description: 'No model pin: the harness uses its own.',
     })

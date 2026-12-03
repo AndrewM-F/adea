@@ -19,7 +19,7 @@ import {
   predictedShift,
   scrollLimit,
 } from '../src/browser/browser-scroll-prediction'
-import { installLabel, pageTakesKey } from '../src/browser/browser-viewport'
+import { installLabel, connectingSpinnerLabel, pageTakesKey } from '../src/browser/browser-viewport'
 import { controlMessage } from '../src/browser/browser-viewport-stream'
 
 const move = (x: number, y: number, b = 0): PaneInputEvent => ({ t: 'move', x, y, b, m: 0 })
@@ -328,7 +328,14 @@ describe('page popups and control messages', () => {
 
   test('install progress reads as one line, other phases as none', () => {
     expect(installLabel({ phase: 'downloading', percent: 42 })).toBe('Downloading the browser… 42%')
-    expect(installLabel({ phase: 'verifying', percent: 100 })).toBe('Checking the browser…')
+    expect(installLabel({ phase: 'verifying', percent: 100 })).toBeUndefined()
+    expect(connectingSpinnerLabel({ phase: 'verifying', percent: 100 })).toBe(
+      'Checking the browser'
+    )
+    expect(connectingSpinnerLabel({ phase: 'unpacking', percent: 100 })).toBe(
+      'Unpacking the browser'
+    )
+    expect(connectingSpinnerLabel(undefined)).toBe('Opening the page')
     expect(installLabel({ phase: 'failed', percent: 0 })).toBeUndefined()
     expect(installLabel(undefined)).toBeUndefined()
   })

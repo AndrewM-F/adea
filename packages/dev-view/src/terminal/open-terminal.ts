@@ -14,6 +14,7 @@ import {
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
+import { reportTerminalAgent } from './running-agents'
 import { resolveSelectedTerminal } from './selected-terminal'
 import { cachedShellProfiles, listShellProfiles } from './shell-profiles'
 import { resolveDefaultShellProfileId, toolbarPreferences } from './toolbar-preferences'
@@ -59,6 +60,8 @@ export async function terminateSessionTerminal(options: {
   })
   try {
     const reply = await options.execute(command)
+    // An ended terminal runs no agent: a session tab stops showing its mark.
+    if (reply.ok) reportTerminalAgent(terminal.id, undefined)
     return reply.ok
   } catch {
     return false

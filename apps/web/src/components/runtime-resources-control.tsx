@@ -7,21 +7,25 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Gauge } from '@lucide/solid'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 import { useWorkspaceState } from '@adea-ai/state'
 import lazyComponent from './lazy-component'
 
-// The sheet and its pane are two chunks; both load before the sheet mounts so
-// it opens once and stays open (a pane chunk that arrived after the pending
-// sheet swapped in a second panel, which read as close and reopen).
+// The sheet and its pane are two chunks. The sheet mounts as soon as its own (small) chunk is
+// here, open on its pending shape, and the pane takes that panel's place when its chunk lands
+// (Mac check of !885: waiting for both before mounting held the click for a second or two). The
+// pane starts loading with the sheet, not after it.
 const loadResourcesSheet = () =>
-  import('@adea-ai/dev-view/resources/sheet').then(async (module) => {
-    await module.preloadResourcesPane()
+  import('@adea-ai/dev-view/resources/sheet').then((module) => {
+    void module.preloadResourcesPane().catch(() => undefined)
     return module.ResourcesSheet
   })
 const ResourcesSheet = lazyComponent(loadResourcesSheet, { loading: () => null })
 let prefetched: Promise<unknown> | undefined
-// Hover or focus on the trigger starts the download, so the click opens at once.
+/** The latest the idle prefetch waits after the top bar shows. */
+const PREFETCH_IDLE_TIMEOUT_MS = 4_000
+// Hover or focus on the trigger starts the download, and so does the first idle moment after the
+// top bar shows, so even a first click (or a keyboard press) opens at once.
 const prefetchResourcesSheet = () => {
   prefetched ??= loadResourcesSheet().catch(() => {
     prefetched = undefined
@@ -68,6 +72,15 @@ export function RuntimeResourcesControl(props: {
   }
   // Opening Appearance or Customize Home closes this sheet, and opening this one closes them.
   exclusiveSideSheet(open, () => setOpen(false))
+  onSettled(() => {
+    const idle = globalThis.requestIdleCallback
+    if (typeof idle === 'function') {
+      const handle = idle(prefetchResourcesSheet, { timeout: PREFETCH_IDLE_TIMEOUT_MS })
+      return () => globalThis.cancelIdleCallback?.(handle)
+    }
+    const timer = setTimeout(prefetchResourcesSheet, PREFETCH_IDLE_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  })
   return (
     <>
       <ActionButton

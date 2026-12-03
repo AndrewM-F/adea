@@ -83,6 +83,7 @@ export function leadApprovalItems(approvals: readonly HomeLeadApproval[]): HomeA
     who: 'Lead',
     title: approval.prompt,
     detail: approval.channelTitle,
+    need: 'Approval',
     choices: [
       { id: 'approve', label: 'Approve', primary: true },
       { id: 'deny', label: 'Deny' },

@@ -1,5 +1,6 @@
 import { createSignal, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -55,7 +56,10 @@ export function WorkspaceEmpty(props: {
         <p role="alert">{error()}</p>
       </Show>
       <Button disabled={pending() || !name().trim()} onClick={() => void create()}>
-        {pending() ? 'Creating…' : 'Create workspace'}
+        <Show when={pending()}>
+          <Spinner size="sm" label={false} />
+        </Show>
+        Create workspace
       </Button>
     </section>
   )

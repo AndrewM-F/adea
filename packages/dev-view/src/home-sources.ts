@@ -53,8 +53,12 @@ export type HomeDevAttention = Readonly<{
   who: string
   title: string
   detail?: string
+  /** What the session waits for, in a few words: "Approval", "Reply", "Sign-in". */
+  need?: string
   runtimeSessionId: string
   projectId?: string
+  /** The terminal the waiting program runs in, when it is a terminal program (OSC 7501). */
+  terminalId?: string
 }>
 
 export type HomeDevPullRequests =
@@ -166,26 +170,76 @@ export function homeRunningRows(
     })
 }
 
-/** Needs you: sessions waiting on an answer or an approval. */
+/** What a terminal program said it is blocked on (OSC 7501), as a Needs you item says it. */
+const TERMINAL_NEEDS: Readonly<Record<string, string>> = {
+  permission: 'Approval',
+  question: 'Answer',
+  auth: 'Sign-in',
+}
+
+const RUN_NEEDS: Partial<Record<HarnessRun['state'], string>> = {
+  awaiting_approval: 'Approval',
+  awaiting_input: 'Reply',
+}
+
+/** A terminal and what the program in it last reported (`dev.terminal.list`). */
+export type HomeDevTerminal = Readonly<{
+  id: string
+  runtimeSessionId: string
+  state: string
+  agentStatus?: Readonly<{ state: string; kind?: string }>
+}>
+
+/**
+ * Needs you: sessions waiting on an answer or an approval, the same ones the Dev sidebar marks.
+ * A run waiting in a session nobody has touched yet (the default agent waiting for its first
+ * message) is not one. A terminal program that reported it is blocked (OSC 7501: a TUI agent
+ * asking to run a tool, asking a question, or asking to sign in) is one too, for its session,
+ * when no run already says so.
+ */
 export function homeAttentionItems(
   runs: readonly HarnessRun[],
-  catalog: Catalog
+  catalog: Catalog,
+  terminals: readonly HomeDevTerminal[] = []
 ): HomeDevAttention[] {
-  return latestRuns(runs)
-    .filter((run) => ATTENTION.has(run.state))
-    .map((run) => {
-      const context = sessionContext(run.runtimeSessionId, catalog)
-      return {
-        id: `session:${run.runtimeSessionId}`,
-        who: run.agentProfile.displayName,
-        title: context.title || 'Session',
-        detail:
-          [ACTIVITY_STATE_LABELS[run.state], context.place].filter(Boolean).join(' · ') ||
-          undefined,
-        runtimeSessionId: run.runtimeSessionId,
-        projectId: context.session?.projectId,
-      }
+  const items: HomeDevAttention[] = []
+  const seen = new Set<string>()
+  for (const run of latestRuns(runs)) {
+    if (!ATTENTION.has(run.state)) continue
+    const context = sessionContext(run.runtimeSessionId, catalog)
+    if (run.state === 'awaiting_input' && context.session?.hasActivity === false) continue
+    seen.add(run.runtimeSessionId)
+    items.push({
+      id: `session:${run.runtimeSessionId}`,
+      who: run.agentProfile.displayName,
+      title: context.title || 'Session',
+      detail:
+        [ACTIVITY_STATE_LABELS[run.state], context.place].filter(Boolean).join(' · ') || undefined,
+      need: RUN_NEEDS[run.state],
+      runtimeSessionId: run.runtimeSessionId,
+      projectId: context.session?.projectId,
+      ...(run.terminalId ? { terminalId: run.terminalId } : {}),
     })
+  }
+  for (const terminal of terminals) {
+    if (terminal.state !== 'running' || terminal.agentStatus?.state !== 'blocked') continue
+    if (seen.has(terminal.runtimeSessionId)) continue
+    const context = sessionContext(terminal.runtimeSessionId, catalog)
+    if (!context.session) continue
+    seen.add(terminal.runtimeSessionId)
+    const need = TERMINAL_NEEDS[terminal.agentStatus.kind ?? ''] ?? 'Input'
+    items.push({
+      id: `session:${terminal.runtimeSessionId}`,
+      who: 'Terminal',
+      title: context.title || 'Session',
+      detail: [`Waiting for ${need.toLowerCase()}`, context.place].filter(Boolean).join(' · '),
+      need,
+      runtimeSessionId: terminal.runtimeSessionId,
+      projectId: context.session.projectId,
+      terminalId: terminal.id,
+    })
+  }
+  return items
 }
 
 const FINISHED_TONES: Partial<Record<HarnessRun['state'], HomeDevTone>> = {
@@ -302,6 +356,22 @@ async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<Ha
   return items
 }
 
+async function liveTerminals(runtime: DevRuntimeService, scope: Scope): Promise<HomeDevTerminal[]> {
+  const reply = await runtime.execute(
+    buildDevCommand({ operation: 'dev.terminal.list', scope, body: { limit: 500 } })
+  )
+  if (!reply.ok) throw new Error(reply.error.message)
+  const items = (reply.value as { items?: unknown[] }).items ?? []
+  return items.filter(
+    (item): item is HomeDevTerminal =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as HomeDevTerminal).id === 'string' &&
+      typeof (item as HomeDevTerminal).runtimeSessionId === 'string' &&
+      typeof (item as HomeDevTerminal).state === 'string'
+  )
+}
+
 async function settle<T>(work: Promise<T>): Promise<T | undefined> {
   try {
     return await work
@@ -316,7 +386,15 @@ async function settle<T>(work: Promise<T>): Promise<T | undefined> {
  */
 export async function readHomeDevSources(
   runtime: DevRuntimeService,
-  options: { projectName?: (projectId: string) => string | undefined; now?: number } = {}
+  options: {
+    projectName?: (projectId: string) => string | undefined
+    now?: number
+    /**
+     * Only what Needs you shows (the notifications read while Home is closed): the pull
+     * requests, which ask every forge, are left out.
+     */
+    attentionOnly?: boolean
+  } = {}
 ): Promise<HomeDevSnapshot> {
   const scope = runtime.preferenceScope?.()
   const targets = new Map<string, HomeDevTarget>()
@@ -324,12 +402,13 @@ export async function readHomeDevSources(
   const now = options.now ?? Date.now()
   const scm = createScmClient(runtime, scope)
 
-  const [runs, sessions, worktrees, projects, repos] = await Promise.all([
+  const [runs, sessions, worktrees, projects, repos, terminals] = await Promise.all([
     settle(harnessRuns(runtime, scope)),
     settle(scm.sessions()),
     settle(scm.worktrees()),
     settle(scm.projects()),
     settle(scm.repos()),
+    settle(liveTerminals(runtime, scope)),
   ])
   const folderNames = homeProjectNames(projects ?? [], repos ?? [])
   const catalog: Catalog = {
@@ -348,8 +427,9 @@ export async function readHomeDevSources(
     targets,
     running: runs ? homeRunningRows(runs, catalog, now) : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
-    attention: runs ? homeAttentionItems(runs, catalog) : undefined,
-    pullRequests: repos ? await readPullRequests(scm, repos, targets) : undefined,
+    attention: runs ? homeAttentionItems(runs, catalog, terminals ?? []) : undefined,
+    pullRequests:
+      repos && !options.attentionOnly ? await readPullRequests(scm, repos, targets) : undefined,
   }
 }
 

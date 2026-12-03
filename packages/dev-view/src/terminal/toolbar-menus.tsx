@@ -1,10 +1,14 @@
-// The bottom toolbar's launch menu, behind the terminal icon while no agent
-// runs: start one of this machine's CLI agents in this terminal, or open a new
-// terminal (the default shell is chosen in Settings). It only lists what the
-// host reported; picking an agent types its command at the prompt. Claude Code,
-// Codex and Pi, when not installed here, follow with Install, and More harnesses
-// opens the install picker with the rest.
-import { SquareTerminal } from '@lucide/solid'
+// The bottom toolbar's launch menu, behind the terminal icon (or the running agent's mark, drawn
+// the same outlined way): start one of this machine's CLI agents, or open a new terminal (the
+// default shell is chosen in Settings). It only lists what the host reported. At an idle prompt
+// picking an agent types its command there; while an agent (or any command) runs here, it starts
+// in a new terminal instead, so the running one is never typed into. Claude Code, Codex and Pi,
+// when not installed here, follow with Install, and More harnesses opens the install picker with
+// the rest. Installs run on the host with each harness's own installer, never in a terminal.
+//
+// The menu stays mounted whichever icon the trigger shows, so an open install picker (and an
+// install it follows) survives the agent starting, reporting or ending.
+import { SquareTerminal, X } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -27,20 +31,67 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
+
+import type { CliAgent } from './agents'
 
 export type TerminalLaunchOptions = Readonly<{
   /** This machine's CLI agents; read each time the menu opens. */
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>
   /** Runs the agent in this terminal. Absent while nothing can type at a prompt. */
   onLaunchHarness?: (harness: LaunchableHarness) => void
+  /**
+   * Runs the agent in a new terminal: what a pick does while this terminal is busy (an agent or a
+   * command runs in it). Absent where this surface cannot create terminals.
+   */
+  onLaunchHarnessInNewTerminal?: (harness: LaunchableHarness) => void
   /** Opens a terminal with the default shell. Absent when this surface cannot create terminals. */
   onNewTerminal?: () => void
   /** Installs a harness with its own installer. Absent where this surface cannot install. */
   installHarness?: HarnessInstallPort
 }>
 
-export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): JSX.Element {
+/** The running agent the trigger shows in place of the terminal icon. */
+export type LaunchMenuAgent = Readonly<{
+  agent: CliAgent
+  /** What the agent reported about itself (OSC 7501), when it reports. */
+  status?: Readonly<{ state: string; kind?: string }>
+  /** Quits the agent and goes back to the shell; absent when that would end the terminal. */
+  onEnd?: (agent: CliAgent) => void
+}>
+
+function agentTone(status: LaunchMenuAgent['status']): StatusTone {
+  switch (status?.state) {
+    case 'working':
+      return 'pending'
+    case 'blocked':
+      return 'warning'
+    case 'error':
+      return 'danger'
+    case 'done':
+      return 'success'
+    case 'idle':
+      return 'neutral'
+    default:
+      return 'info'
+  }
+}
+
+/**
+ * Where a pick from the menu runs: here at an idle prompt, else in a new terminal (an agent or a
+ * command already runs here), else nowhere (the row is disabled).
+ */
+export function harnessLaunchTarget(
+  options: Pick<TerminalLaunchOptions, 'onLaunchHarness' | 'onLaunchHarnessInNewTerminal'>
+): ((harness: LaunchableHarness) => void) | undefined {
+  return options.onLaunchHarness ?? options.onLaunchHarnessInNewTerminal
+}
+
+export function LaunchMenu(
+  props: TerminalLaunchOptions & { shell?: string; running?: LaunchMenuAgent }
+): JSX.Element {
   const [open, setOpen] = createSignal(false)
   const [refresh, setRefresh] = createSignal(0)
   const { harnesses, loading } = createHarnessList(
@@ -77,39 +128,80 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
     if (!row) return ''
     return mac ? row.keys.map((key) => (key === 'Alt' ? '⌥' : key)).join('') : row.keys.join('+')
   }
-  const label = () => (props.shell ? `${props.shell}. Launch an agent` : 'Launch an agent')
+  const label = () => {
+    const running = props.running
+    if (running)
+      return running.status
+        ? `${running.agent.name}, ${running.status.state}. Launch an agent`
+        : `${running.agent.name}. Launch an agent`
+    return props.shell ? `${props.shell}. Launch an agent` : 'Launch an agent'
+  }
+  const launch = () => harnessLaunchTarget(props)
   return (
     <>
       <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start">
         <DropdownMenuTrigger
           as={ActionButton}
           type="button"
-          // Outlined so it reads as a button; the running agent's mark in its place stays plain.
+          // Outlined so it reads as a button, with the terminal icon or the running agent's mark.
           variant="outline"
           size="icon-xs"
           tooltip={label()}
           aria-label={label()}
           data-chip="agent"
           data-terminal-launch-menu=""
+          data-agent={props.running?.agent.id}
+          data-state={props.running?.status?.state}
         >
-          <SquareTerminal aria-hidden="true" />
+          <Show when={props.running} fallback={<SquareTerminal aria-hidden="true" />}>
+            {(running) => (
+              <span class="dev-terminal-agent-mark__logo" aria-hidden="true">
+                <HarnessMark
+                  harnessId={running().agent.id}
+                  name={running().agent.name}
+                  class="size-4"
+                />
+                <Show when={running().status}>
+                  <span class={statusDotVariants({ tone: agentTone(running().status) })} />
+                </Show>
+              </span>
+            )}
+          </Show>
         </DropdownMenuTrigger>
         <DropdownMenuContent hideArrow>
+          <Show when={props.running?.onEnd ? props.running : undefined}>
+            {(running) => (
+              <>
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    onSelect={() => running().onEnd?.(running().agent)}
+                    aria-label={`End ${running().agent.name}`}
+                  >
+                    <X aria-hidden="true" />
+                    <span class="min-w-0 flex-1 truncate">End {running().agent.name}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+          </Show>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
             <Show
               when={(harnesses() ?? []).length > 0}
               fallback={
                 <DropdownMenuItem disabled>
-                  {loading() ? 'Finding agents…' : 'No agents found on this machine'}
+                  <Show when={loading()} fallback="No agents found on this machine">
+                    <Spinner size="sm" label="Finding agents" />
+                  </Show>
                 </DropdownMenuItem>
               }
             >
               <For each={harnesses()}>
                 {(harness) => (
                   <DropdownMenuItem
-                    disabled={props.onLaunchHarness === undefined}
-                    onSelect={() => props.onLaunchHarness?.(harness)}
+                    disabled={launch() === undefined}
+                    onSelect={() => launch()?.(harness)}
                     aria-label={`Launch ${harness.name}`}
                     title={harness.command}
                   >
@@ -137,13 +229,16 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
                   >
                     <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-4" />
                     <span class="min-w-0 flex-1 truncate">{entry.displayName}</span>
-                    <Text variant="caption" tone="muted">
-                      {installer.view(entry.id)?.state === 'installing'
-                        ? 'Installing…'
-                        : installer.view(entry.id)?.state === 'failed'
-                          ? 'Try again'
-                          : 'Install'}
-                    </Text>
+                    <Show
+                      when={installer.view(entry.id)?.state === 'installing'}
+                      fallback={
+                        <Text variant="caption" tone="muted">
+                          {installer.view(entry.id)?.state === 'failed' ? 'Try again' : 'Install'}
+                        </Text>
+                      }
+                    >
+                      <Spinner size="sm" label={`Installing ${entry.displayName}`} />
+                    </Show>
                   </DropdownMenuItem>
                 )}
               </For>

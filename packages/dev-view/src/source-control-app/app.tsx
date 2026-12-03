@@ -6,6 +6,7 @@
  * panel, and a status bar. Everything reaches GitHub through the Dev Runtime
  * channel; the UI never talks to a provider directly.
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { workspaceStore, useWorkspaceState } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { StatusBar, StatusBarItem, StatusBarSpacer } from '@adea-ai/ui/components/layout/status-bar'
@@ -273,14 +274,15 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
       when={props.runtime.state().status === 'ready' && scope()}
       fallback={
         <main class="dev-scm" aria-label="Source control">
-          <StateMessage
-            title="Source control needs the ADEA desktop runtime"
-            description={
-              props.runtime.state().status === 'unavailable'
-                ? 'Open ADEA Desktop to review pull and merge requests.'
-                : 'Connecting to the runtime…'
-            }
-          />
+          <Show
+            when={props.runtime.state().status === 'unavailable'}
+            fallback={<LoadingIndicator class="h-full" label="Connecting to the runtime" />}
+          >
+            <StateMessage
+              title="Source control needs the ADEA desktop runtime"
+              description="Open ADEA Desktop to review pull and merge requests."
+            />
+          </Show>
         </main>
       }
     >

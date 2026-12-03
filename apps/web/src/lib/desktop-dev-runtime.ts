@@ -1137,6 +1137,7 @@ export function toProjection(
       raw.generation >= 0
         ? { generation: raw.generation }
         : {}),
+      ...(typeof raw.hasActivity === 'boolean' ? { hasActivity: raw.hasActivity } : {}),
     })
     sessionsByProject.set(projectId, sessions)
   }

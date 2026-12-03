@@ -1,0 +1,82 @@
+// The composer toolbar's shared pills, as Agent view's and Dev chat's composers draw them: the
+// Reasoning pill always names a real level and offers no "default" row. The DOM is registered
+// before the components load.
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
+const { ComposerEffortPill, ComposerMenuPill } = await import('../src/chat/composer-controls')
+const { isHiddenChatEventKind } = await import('../src/chat/model/lifecycle')
+
+afterAll(() => GlobalRegistrator.unregister())
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+
+const levels = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+]
+
+function mount(view: () => ReturnType<typeof ComposerEffortPill>): HTMLElement {
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(view, root))
+  flush()
+  return root
+}
+
+test('the reasoning pill names the level in effect, never a default', async () => {
+  const picked: string[] = []
+  const root = mount(() => (
+    <ComposerEffortPill options={levels} value="medium" onChange={(level) => picked.push(level)} />
+  ))
+  const trigger = root.querySelector<HTMLElement>('[aria-label^="Reasoning: "]')!
+  expect(trigger.getAttribute('aria-label')).toBe('Reasoning: Medium')
+  expect(trigger.querySelector('[data-control-label]')?.textContent).toBe('Medium')
+  trigger.click()
+  flush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const items = [...document.querySelectorAll('[role="menuitemradio"]')].map((item) =>
+    item.textContent?.trim()
+  )
+  expect(items).toEqual(['Low', 'Medium', 'High'])
+  expect(document.body.textContent).not.toContain('default')
+})
+
+test('one level is stated and cannot change; no levels draw no pill', () => {
+  const one = mount(() => (
+    <ComposerEffortPill
+      options={[{ id: 'high', label: 'High' }]}
+      value={undefined}
+      onChange={() => {}}
+    />
+  ))
+  const fixed = one.querySelector<HTMLElement>('[aria-label="Reasoning: High"]')
+  expect(fixed?.getAttribute('aria-disabled')).toBe('true')
+  const none = mount(() => <ComposerEffortPill options={[]} value={undefined} />)
+  expect(none.querySelector('[aria-label^="Reasoning"]')).toBeNull()
+})
+
+test('a menu pill is named by its label and current text', () => {
+  const root = mount(() => (
+    <ComposerMenuPill label="Machine that runs Octy" text="Local">
+      <p>Menu</p>
+    </ComposerMenuPill>
+  ))
+  expect(root.querySelector('[aria-label="Machine that runs Octy: Local"]')).not.toBeNull()
+})
+
+test('run and session bookkeeping is hidden from chat; failures are not', () => {
+  for (const kind of ['session.starting', 'session.ready', 'run.ready', 'run.completed'])
+    expect(isHiddenChatEventKind(kind)).toBe(true)
+  for (const kind of ['session.failed', 'run.failed', 'run.cancelled', 'tool.started'])
+    expect(isHiddenChatEventKind(kind)).toBe(false)
+})

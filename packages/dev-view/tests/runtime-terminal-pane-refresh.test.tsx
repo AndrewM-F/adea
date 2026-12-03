@@ -103,14 +103,61 @@ describe('RuntimeTerminalPane across a capability re-read', () => {
     // first comes 400 ms later, well after this test's own reads have settled.
     const initialLists = lists()
     setStatus('loading')
-    expect(container.querySelector('[data-state="loading"]')?.textContent ?? '').not.toContain(
-      'Connecting'
-    )
+    // The connecting state is a spinner in the middle of the pane; the terminal stays instead.
+    expect(container.querySelector('[data-slot="loading-indicator"]')).toBeNull()
+    expect(container.querySelector('.dev-terminal-pane')).not.toBeNull()
     setStatus('ready')
     // A reconnect would read the terminal again through promises alone.
     await promisesSettled()
     expect(lists()).toBe(initialLists)
     dispose()
+  })
+})
+
+// Feedback 2026-12-02: switching back to a session waited for a full terminal list read before
+// the pane drew anything. A terminal the pane resolved before is drawn at once and checked behind.
+/** The pane's own waiting state (before it has a terminal), whatever it shows. */
+const connecting = (container: HTMLElement) =>
+  container.querySelector('div[data-state="loading"]') !== null
+
+describe('RuntimeTerminalPane switching back to a session', () => {
+  test('a terminal resolved before is shown at once, then checked again without reconnecting', async () => {
+    const { runtime, operations } = fakeRuntime()
+    const mount = () => {
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const dispose = render(
+        () => (
+          <RuntimeTerminalPane
+            runtime={runtime}
+            scope={scope}
+            runtimeSessionId={session}
+            worktreeId={worktree}
+            terminalId={terminalId}
+            capabilityStatus="ready"
+            canAttach
+            canInput
+          />
+        ),
+        container
+      )
+      return { container, dispose }
+    }
+    const lists = () => operations.filter((operation) => operation === 'dev.terminal.list').length
+    const first = mount()
+    expect(connecting(first.container)).toBe(true)
+    await until(() => lists() >= 1, 'the first terminal read')
+    await promisesSettled()
+    first.dispose()
+
+    const before = lists()
+    const second = mount()
+    // Drawn before any read: no Connecting state in between.
+    expect(connecting(second.container)).toBe(false)
+    await until(() => lists() > before, 'the check behind the shown terminal')
+    await promisesSettled()
+    expect(connecting(second.container)).toBe(false)
+    second.dispose()
   })
 })
 

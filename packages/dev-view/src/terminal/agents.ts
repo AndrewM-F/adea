@@ -30,31 +30,60 @@ const AGENTS: Readonly<Record<string, CliAgent>> = {
 
 export type CliAgent = Readonly<{ id: string; name: string }>
 
-/** The agent for a display name a host reports (a harness terminal), else a generic one. */
-export function cliAgentNamed(name: string): CliAgent {
+/**
+ * The agent for a harness family the host reports (a harness it started as a terminal's
+ * program), with the host's display name when ADEA does not know the family.
+ */
+export function cliAgentForHarness(family: string, displayName?: string): CliAgent {
   return (
-    Object.values(AGENTS).find((agent) => agent.name === name) ?? { id: name.toLowerCase(), name }
+    Object.values(AGENTS).find((agent) => agent.id === family) ?? {
+      id: family,
+      name: displayName ?? family,
+    }
   )
 }
 
 /**
- * The command each agent quits on. Most CLIs quit on Ctrl+D at an empty prompt; these take a
- * slash command instead (or need Ctrl+D twice), so they get the command they document.
+ * Agents with a full-screen TUI quit on Ctrl+C pressed twice: the first clears the draft or stops
+ * the turn and arms the quit, the next quits. A typed slash command is not reliable there: the
+ * command palette opens on "/" and completes as the keys arrive, so Enter can run the entry it had
+ * highlighted (Codex's resume picker) instead of the quit.
  */
+const CTRL_C_QUIT: ReadonlySet<string> = new Set([
+  'claude-code',
+  'codex',
+  'copilot',
+  'gemini',
+  'opencode',
+  'qwen',
+])
+
+/** Line-based prompts that read a whole typed line, where the documented command is reliable. */
 const EXIT_COMMANDS: Readonly<Record<string, string>> = {
   aider: '/exit',
-  'claude-code': '/exit',
-  codex: '/quit',
-  gemini: '/quit',
   goose: '/exit',
-  opencode: '/exit',
-  qwen: '/quit',
 }
 
-/** What to type to end an agent session and get back to the shell. */
-export function agentExitInput(id: string): string {
-  const command = EXIT_COMMANDS[id]
-  return command ? `${command}\r` : '\x04'
+/** Ctrl+C presses End sends at most: a turn to stop, a draft to clear, then the quit itself. */
+const CTRL_C_PRESSES = 3
+/** Long enough for the TUI to arm its quit, short enough to land inside its confirm window. */
+const CTRL_C_GAP_MS = 250
+
+/**
+ * What End types to quit an agent and get back to the shell: each step is written in turn, `gapMs`
+ * apart, and the pane stops as soon as the agent has quit (so a spare Ctrl+C never reaches the
+ * shell once it is back).
+ */
+export type AgentExitPlan = Readonly<{ steps: readonly string[]; gapMs: number }>
+
+export function agentExitPlan(id: string): AgentExitPlan {
+  if (CTRL_C_QUIT.has(id))
+    return { steps: Array.from({ length: CTRL_C_PRESSES }, () => '\x03'), gapMs: CTRL_C_GAP_MS }
+  const command = Object.hasOwn(EXIT_COMMANDS, id) ? EXIT_COMMANDS[id] : undefined
+  // Enter goes separately so the prompt sees the finished command first.
+  if (command) return { steps: [command, '\r'], gapMs: 30 }
+  // Most CLIs quit on Ctrl+D at an empty prompt.
+  return { steps: ['\x04'], gapMs: 0 }
 }
 
 /** The command that starts a harness family in a shell, such as `claude` for claude-code. */
@@ -122,12 +151,53 @@ export function detectCliAgent(line: string): CliAgent | undefined {
       index++
       continue
     }
-    const subcommands = RUNNER_SUBCOMMANDS[name]
+    const subcommands = Object.hasOwn(RUNNER_SUBCOMMANDS, name)
+      ? RUNNER_SUBCOMMANDS[name]
+      : undefined
     if (subcommands && subcommands.includes(words[index + 1] ?? '')) {
       index += 2
       continue
     }
-    return AGENTS[name] ?? scopedAgent(word)
+    return (
+      (Object.hasOwn(AGENTS, name) ? AGENTS[name] : undefined) ??
+      scopedAgent(word) ??
+      installedAgent(word)
+    )
+  }
+  return undefined
+}
+
+/** Folder names an agent's own installs use, beside its command name. */
+const INSTALL_FOLDERS: Readonly<Record<string, CliAgent>> = {
+  ...AGENTS,
+  'claude-code': AGENTS.claude!,
+  'gemini-cli': AGENTS.gemini!,
+}
+
+/** A file named by a version, as self-updating CLIs name each install (`2.1.334`, `v0.5.0`). */
+const VERSION_FILE = /^v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/
+/** A platform suffix on a native build (`codex-aarch64-apple-darwin`, `claude-darwin-arm64`). */
+const PLATFORM_SUFFIX = /^(?:x86_64|aarch64|arm64|x64|darwin|linux|macos|apple|unknown)(?:[-_].*)?$/
+
+/**
+ * The agent behind an executable path whose file name alone does not say: a versioned install
+ * (`~/.local/share/claude/versions/2.1.334`, `~/.codex/versions/0.5.0/codex`), or a native build
+ * named for its platform (`…/codex-aarch64-apple-darwin`). Read from the path's own segments, the
+ * nearest folder that names an agent winning; a plain file in a folder of that name (a user called
+ * `claude`) is not one.
+ */
+function installedAgent(word: string): CliAgent | undefined {
+  const segments = word.split('/').filter((segment) => segment !== '')
+  const file = segments.at(-1)
+  if (!file || segments.length < 2) return undefined
+  for (const [command, agent] of Object.entries(AGENTS))
+    if (file.startsWith(`${command}-`) && PLATFORM_SUFFIX.test(file.slice(command.length + 1)))
+      return agent
+  if (!VERSION_FILE.test(file)) return undefined
+  for (let index = segments.length - 2; index >= 0; index--) {
+    const folder = segments[index]!.replace(/^\./, '')
+    const agent = Object.hasOwn(INSTALL_FOLDERS, folder) ? INSTALL_FOLDERS[folder] : undefined
+    if (agent) return agent
   }
   return undefined
 }
@@ -139,4 +209,27 @@ function scopedAgent(word: string): CliAgent | undefined {
   if (bare === '@anthropic-ai/claude-code') return AGENTS.claude
   if (bare === '@google/gemini-cli') return AGENTS.gemini
   return undefined
+}
+
+/**
+ * The agent a terminal runs now. `program` is the harness the host started in it (a new
+ * session's default harness), until it quit back to its shell. An older host runs it as the
+ * terminal's program, where no shell reports anything; a newer host types it at the shell's
+ * prompt, where it is the command running there (named by the host, since its executable can be
+ * a versioned file the command line does not recognise). A pane that attached while it ran and
+ * has seen no prompt or command since (no block yet) still shows it: the host's live run is bound
+ * to this terminal, so the harness is what runs. Otherwise the agent is found from the command
+ * line the shell reported.
+ */
+export function runningCliAgent(input: {
+  block: Readonly<{ state: string; command?: string }> | undefined
+  /** The shell wrapper reports commands (prompt, start, finish) in this terminal. */
+  shellReports: boolean
+  program?: CliAgent
+}): CliAgent | undefined {
+  const running = input.block?.state === 'running'
+  const detected = running && input.block?.command ? detectCliAgent(input.block.command) : undefined
+  if (!input.program) return detected
+  if (!input.shellReports || input.block === undefined) return input.program
+  return running ? (detected ?? input.program) : undefined
 }

@@ -271,7 +271,10 @@ test('explicit handoff admits through the canonical path with server-side recove
   // No turn observed yet: the handoff button offers an explicit request.
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   await expect(page.getByLabel('Admission posts')).toHaveText('1')
 
   // A transport failure loses nothing: every attempt mints a fresh key
@@ -302,7 +305,10 @@ test('explicit handoff admits through the canonical path with server-side recove
   // still be stopped — intent-scoped, actor-gated, claiming nothing.
   await expect(section(page).getByText(/no explicit target-bound/)).toBeVisible()
   await page.getByRole('button', { name: 'Stop lead', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Stopping lead…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop lead', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   await page.getByRole('button', { name: 'Resolve lead cancel' }).click()
   // The turn ended terminally with no coordination ever claimed; the
   // session run, draft, and descendants are untouched, and re-engaging
@@ -429,11 +435,14 @@ test('concurrent starts admit once: double activation never duplicates the cance
 }) => {
   await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
 
   // Disabled rows swallow activation: force-clicking the busy row and the
   // paused sibling dispatches nothing.
-  await page.getByRole('button', { name: 'Handing off…', exact: true }).click({ force: true })
+  await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click({ force: true })
   await page.getByRole('button', { name: 'Stop session run', exact: true }).click({ force: true })
   await expect(page.getByLabel('Admission posts')).toHaveText('1')
   await expect(page.getByLabel('Session cancel calls')).toHaveText('0')
@@ -467,7 +476,10 @@ test('a replaced register run retargets session-stop instead of applying stale f
 test('a late completion cannot mark the newly selected session coordinated', async ({ page }) => {
   await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   await page.getByRole('button', { name: 'Show session 2' }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
 
@@ -484,20 +496,25 @@ test('a late completion cannot mark the newly selected session coordinated', asy
 test('ABA: an old completion cannot clear a new action’s busy state', async ({ page }) => {
   await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Handing off…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   await page.getByRole('button', { name: 'Show session 2' }).click()
   await page.getByRole('button', { name: 'Show session 1' }).click()
   await page.getByRole('button', { name: 'Stop session run', exact: true }).click()
-  await expect(
-    page.getByRole('button', { name: 'Stopping session run…', exact: true })
-  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
 
   // The oldest intent (from before navigation) resolves first: the epoch
   // fence drops it, and the new action stays busy with no error parked.
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(
-    page.getByRole('button', { name: 'Stopping session run…', exact: true })
-  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   // The dropped admission parks no error: the only alert is the expected
   // requested-tracking notice for the newly observed turn.
   await expect(appAlert(page)).toHaveCount(1)
@@ -571,9 +588,10 @@ test('keyboard reachability, visible focus, and keyboard activation', async ({ p
   expect(focusedName).toBe('Stop session run')
 
   await page.keyboard.press('Enter')
-  await expect(
-    page.getByRole('button', { name: 'Stopping session run…', exact: true })
-  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop session run', exact: true })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   await page.getByRole('button', { name: 'Resolve session cancel' }).click()
   await expect(page.getByLabel('Cancelled run ids')).toHaveText('run-1')
 })

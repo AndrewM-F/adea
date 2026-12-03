@@ -518,7 +518,6 @@ function Harness() {
         onMarkRead: async () => {},
         onMarkThreadRead: async () => {},
         onMarkThreadUnread: async () => {},
-        onMarkUnread: async () => {},
         onOpenDetails: () => {},
         onOpenSearch: () => {},
         onOpenTask: () => {},

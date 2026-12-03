@@ -4,9 +4,10 @@ import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 /** The color the picker starts on before a custom accent is chosen. */
 const EXAMPLE_ACCENT_DIGITS = '7c3aed'
 
@@ -62,7 +63,7 @@ export function WorkspaceIdentitySettings(props: {
   const status = () =>
     ({
       idle: editable() ? 'Changes save as you make them.' : '',
-      saving: 'Saving…',
+      saving: '',
       saved: 'Saved.',
       conflict: 'This workspace changed elsewhere. The latest settings are shown; try again.',
       error: 'Could not save.',
@@ -79,7 +80,9 @@ export function WorkspaceIdentitySettings(props: {
           aria-label="Workspace identity save status"
           aria-live="polite"
         >
-          {status()}
+          <Show when={state() === 'saving'} fallback={status()}>
+            <Spinner size="sm" label="Saving" />
+          </Show>
         </Text>
       }
     >

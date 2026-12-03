@@ -1,24 +1,23 @@
-import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
-import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
+import {
+  useModelConnectionsQuery,
+  useWorkspaceModelDefaultsQuery,
+} from '@adea-ai/data/model-connections'
+import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
-import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { providerName } from '@adea-ai/types/model-providers'
-import { Bot, ChevronDown, CreditCard, Folder } from '@lucide/solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
+import { Bot, CreditCard, Folder } from '@lucide/solid'
+import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
@@ -26,9 +25,12 @@ import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { rankSelectableModels } from './lead-model-ranking'
-import { projectSelectableModels } from './lead-model-state'
+import { leadEffortLevel, projectRoleModel, projectSelectableModels } from './lead-model-state'
+import { WorkspaceMachinePicker } from './machine-picker'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
+import { MessageRow } from './message-row'
 import { ModelSetupLine, useModelSetup } from './model-setup'
+import { PromptSuggestions } from './prompt-templates-ui'
 import { ProviderMark } from './provider-mark'
 import {
   modelChoiceId,
@@ -36,6 +38,7 @@ import {
   NEW_CONVERSATION_SUGGESTIONS,
   newConversationAgents,
   newConversationProjects,
+  nextOctyWelcome,
 } from './new-conversation-model'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 
@@ -59,11 +62,7 @@ export type NewConversationStart = Readonly<{
   submission: ComposerSubmission
 }>
 
-/**
- * One bottom-bar pill: the composer control the lead conversation uses, with its icon, opening a
- * short menu above the composer. In a narrow composer the value truncates, then folds to the icon
- * (app-ui base.css); the tooltip keeps the full choice.
- */
+/** One bottom-bar pill: the shared composer pill, its menu drawn here. */
 function ComposerPill(props: {
   children: JSX.Element
   icon: JSX.Element
@@ -72,24 +71,16 @@ function ComposerPill(props: {
   value: string
 }) {
   return (
-    <DropdownMenu placement="top-start" gutter={6}>
-      <DropdownMenuTrigger
-        as={PromptInputControl}
-        class="shrink"
-        title={`${props.title}: ${props.value}`}
-        aria-label={`${props.label}: ${props.value}`}
-        data-new-conversation-pill={props.label}
+    <span class="contents" data-new-conversation-pill={props.label}>
+      <ComposerMenuPill
+        label={props.label}
+        title={props.title}
+        text={props.value}
+        icon={props.icon}
       >
-        {props.icon}
-        <span data-control-label="" class="max-w-40">
-          {props.value}
-        </span>
-        <ChevronDown aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow class="w-72 max-w-full">
         {props.children}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </ComposerMenuPill>
+    </span>
   )
 }
 
@@ -103,6 +94,8 @@ export function NewConversationSurface(props: {
   artifacts: readonly ArtifactSummary[]
   client: AgentHqApiClient
   draft: string
+  /** The Agent chosen when the surface opens (an Agent card's Open chat). */
+  initialAgentId?: string
   onDraftChange: (value: string) => void
   onStart: (start: NewConversationStart) => Promise<void>
   projects: readonly ProjectSummary[]
@@ -111,7 +104,10 @@ export function NewConversationSurface(props: {
 }) {
   const choices = createMemo(() => newConversationAgents(props.agents))
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
-  const agent = createMemo(() => choices().find(({ id }) => id === chosenAgentId()) ?? choices()[0])
+  const agent = createMemo(
+    () =>
+      choices().find(({ id }) => id === (chosenAgentId() ?? props.initialAgentId)) ?? choices()[0]
+  )
   const isLead = () => agent()?.isWorkspaceLead === true
   const [leadChoice, setLeadChoice] = createSignal<string>(DEFAULT_MODEL)
   // Model choices exist only for the lead; another Agent runs on its own profile.
@@ -131,7 +127,7 @@ export function NewConversationSurface(props: {
   const modelOptions = createMemo<ModelOption[]>(() => [
     {
       id: DEFAULT_MODEL,
-      label: 'Workspace default',
+      label: 'Default',
       provider: 'Automatic',
       description: 'The workspace’s lead model setup decides.',
     },
@@ -155,6 +151,26 @@ export function NewConversationSurface(props: {
   const chosenModel = createMemo(() =>
     models().find((model) => modelChoiceId(model.choice) === leadChoice())
   )
+  // Reasoning: always a real level, pre-selected from the workspace default's level or Pi's own.
+  const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
+  const workspaceDefaults = () => {
+    const page = settledData(defaults)
+    return page?.availability === 'available' ? page.defaults : undefined
+  }
+  const effectiveModel = () =>
+    chosenModel() ?? projectRoleModel(settledData(inventory), workspaceDefaults(), 'lead')
+  const [chosenEffort, setChosenEffort] = createSignal<ApiModelThinkingLevel>()
+  const effort = () =>
+    leadEffortLevel(
+      effectiveModel()?.thinkingLevels,
+      chosenEffort(),
+      chosenModel() ? undefined : workspaceDefaults()?.lead?.thinkingLevel
+    )
+  const effortChoices = () =>
+    (effectiveModel()?.thinkingLevels ?? []).map((id) => ({
+      id,
+      label: id === 'xhigh' ? 'Extra high' : id[0]!.toUpperCase() + id.slice(1),
+    }))
   // Who pays: a funding source the machine lists with ready models, or none asked for. The pick
   // is sent with the first message and enforced by Adea at prepare; nothing here decides a payer.
   const [chosenPayer, setChosenPayer] = createSignal<string>(ANY_PAYER)
@@ -170,28 +186,66 @@ export function NewConversationSurface(props: {
   const [chosenProjectId, setChosenProjectId] = createSignal<string>(NO_PROJECT)
   const project = () => projectChoices().find(({ id }) => id === chosenProjectId())
   const requestedChoices = (): LeadRequestedChoices => {
-    const model = isLead() ? chosenModel() : undefined
+    // A picked level pins the model it runs on, as the conversation composer does.
+    const picked = chosenEffort()
+    const level =
+      isLead() && picked && effectiveModel()?.thinkingLevels?.includes(picked) ? picked : undefined
+    const model = isLead() ? (level ? effectiveModel() : chosenModel()) : undefined
     const fundingSource = payer()?.fundingSource
     return {
-      ...(model ? { lead: model.choice } : {}),
+      ...(model ? { lead: level ? { ...model.choice, thinkingLevel: level } : model.choice } : {}),
       ...(fundingSource ? { payer: fundingSource } : {}),
     }
   }
   let textarea: HTMLTextAreaElement | undefined
 
   const name = () => agent()?.name ?? 'an Agent'
+  // Octy greets each new conversation, as its own message. Drawn here only: it is not stored and
+  // never sent to the model.
+  const welcomeText = untrack(() => nextOctyWelcome())
+  const welcomedAt = new Date().toISOString()
+  const agentMap = createMemo(() => new Map(props.agents.map((entry) => [entry.id, entry])))
+  const welcome = createMemo(() => {
+    const lead = agent()
+    if (!lead?.isWorkspaceLead) return undefined
+    return {
+      artifactIds: [],
+      bodyText: welcomeText,
+      channelId: NEW_CONVERSATION_DRAFT,
+      createdAt: welcomedAt,
+      deleted: false,
+      id: 'octy-welcome',
+      mentions: [],
+      sender: { kind: 'agent' as const, agentId: lead.id },
+      sequence: 0,
+      updatedAt: welcomedAt,
+      version: 1,
+      workspaceId: props.workspaceId,
+    }
+  })
 
   return (
     <div
       class="flex min-h-full flex-col items-center justify-center gap-3.5 px-4 py-10 sm:px-10 sm:pb-20"
       data-new-conversation=""
     >
-      <Show when={isLead()}>
-        <img class="size-21 object-contain" src={OCTY_FACE_SRC} alt="" />
+      <Show
+        when={welcome()}
+        fallback={
+          <Heading as="h1" size="title">
+            What should we work on?
+          </Heading>
+        }
+      >
+        {(message) => (
+          <>
+            <h1 class="visually-hidden">What should we work on?</h1>
+            <div class="w-full max-w-180" data-octy-welcome="">
+              <MessageRow agents={agentMap()} artifacts={new Map()} message={message()} />
+            </div>
+          </>
+        )}
       </Show>
-      <Heading as="h1" size="title">
-        What should we work on?
-      </Heading>
       <div
         class="flex w-full max-w-180 flex-col gap-3"
         ref={(element) => {
@@ -209,7 +263,7 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${payer()?.fundingSource ?? ''}|${project()?.id ?? ''}`}
+          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${chosenEffort() ?? ''}|${payer()?.fundingSource ?? ''}|${project()?.id ?? ''}`}
           voice={props.voice}
           onSubmit={async (submission) => {
             const chosen = agent()
@@ -255,6 +309,7 @@ export function NewConversationSurface(props: {
                 </DropdownMenuGroup>
               </ComposerPill>
               <Show when={isLead()}>
+                <WorkspaceMachinePicker workspaceId={props.workspaceId} />
                 <ModelSelector
                   label="Lead model"
                   providerIcon={providerIcon}
@@ -262,6 +317,15 @@ export function NewConversationSurface(props: {
                   value={leadChoice()}
                   footer={setupFooter()}
                   onChange={setLeadChoice}
+                />
+                <ComposerEffortPill
+                  options={effortChoices()}
+                  value={effort()}
+                  onChange={(level) =>
+                    setChosenEffort(
+                      effectiveModel()?.thinkingLevels?.find((candidate) => candidate === level)
+                    )
+                  }
                 />
               </Show>
               <Show when={projectChoices().length}>
@@ -333,7 +397,7 @@ export function NewConversationSurface(props: {
                     )}
                   </Show>
                   <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
-                    Adea holds the turn to this payer. You review the exact payer before it runs.
+                    ADEA holds the turn to this payer. You review the exact payer before it runs.
                   </p>
                 </ComposerPill>
               </Show>
@@ -343,16 +407,13 @@ export function NewConversationSurface(props: {
         <Show when={isLead()}>
           <ModelSetupLine setup={setup} />
         </Show>
-        <Suggestions
-          class="justify-center"
-          label="Suggested prompts"
+        <PromptSuggestions
+          suggestions={NEW_CONVERSATION_SUGGESTIONS}
           onSelect={(text) => {
             props.onDraftChange(text)
             queueMicrotask(() => textarea?.focus())
           }}
-        >
-          <For each={NEW_CONVERSATION_SUGGESTIONS}>{(text) => <Suggestion text={text} />}</For>
-        </Suggestions>
+        />
       </div>
     </div>
   )

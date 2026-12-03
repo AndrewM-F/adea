@@ -17,12 +17,13 @@ import { createSignal, onSettled, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
+import { defaultEffortLevel, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
 import { HarnessMark, harnessDisplayName } from '@adea-ai/workspace-ui/harness-mark'
 import { harnessOrder, sortByHarnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import {
@@ -75,7 +76,7 @@ const effortOptions = (levels: readonly string[]) =>
  * The launchable harness models as the shared ModelSelector's options: one tab per harness, in the
  * order the person arranged them in Settings › Providers (`order`), each tab listing that harness's
  * models. A harness that lists none offers its own default instead, so every tab has a choice.
- * "Workspace default" is not a row here: it picks the harness too, so it is the selector's footer.
+ * "Default" is not a row here: it picks the harness too, so it is the selector's footer.
  */
 export function newThreadModelOptions(
   installations: readonly LaunchInstallation[],
@@ -167,9 +168,12 @@ export function DevSessionLaunch(
       chosen?.installation.models.find((model) => model.id === chosen.modelId)
     )
   }
+  /** Always a real level: the pick (or the last one for this harness), else its own default. */
   const effort = () => {
     const level = selection().effort ?? rememberedLaunchEffort(choice()?.installation.family)
-    return effortLevels().some((offered) => offered === level) ? level : undefined
+    return effortLevels().some((offered) => offered === level)
+      ? level
+      : defaultEffortLevel(choice()?.installation.family, effortLevels())
   }
 
   const launch = async () => {
@@ -192,7 +196,7 @@ export function DevSessionLaunch(
 
   const blockedReason = () =>
     !known() && facts.loading
-      ? 'Reading this machine’s harnesses…'
+      ? ''
       : facts.state === 'errored'
         ? 'This machine’s harnesses could not be read.'
         : choice()
@@ -244,7 +248,7 @@ export function DevSessionLaunch(
                   : undefined
               })()}
               footer={{
-                label: 'Workspace default',
+                label: 'Default',
                 selected: choice()?.workspaceDefault === true,
                 icon: (() => {
                   const chosen = choice()
@@ -277,13 +281,18 @@ export function DevSessionLaunch(
             />
           }
           status={
-            <Show when={facts.state === 'errored' || ((known() || !facts.loading) && !choice())}>
-              <p>
-                <Button type="button" variant="link" size="sm" onClick={() => void rereadFacts()}>
-                  {facts.state === 'errored' ? 'Try again' : 'Check again'}
-                </Button>
-              </p>
-            </Show>
+            <>
+              <Show when={!known() && facts.loading}>
+                <Spinner size="sm" label="Reading this machine’s harnesses" />
+              </Show>
+              <Show when={facts.state === 'errored' || ((known() || !facts.loading) && !choice())}>
+                <p>
+                  <Button type="button" variant="link" size="sm" onClick={() => void rereadFacts()}>
+                    {facts.state === 'errored' ? 'Try again' : 'Check again'}
+                  </Button>
+                </p>
+              </Show>
+            </>
           }
         />
 

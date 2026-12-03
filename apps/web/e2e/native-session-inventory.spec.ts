@@ -38,7 +38,9 @@ test('the local inventory action cancels, invalidates on identity change, and do
   const capture = page.getByRole('button', { name: 'Capture local inventory' })
   await expect(capture).toBeVisible()
   await capture.click()
-  await expect(page.getByText(/Reading the desktop runtime/)).toBeVisible()
+  await expect(
+    page.getByRole('status', { name: 'Reading the desktop runtime', exact: true })
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Cancel capture' }).click()
   await expect(page.getByText(/Capture was cancelled/)).toBeVisible()
   expect(
@@ -88,7 +90,9 @@ test('the local inventory action cancels, invalidates on identity change, and do
   await expect(page.getByRole('button', { name: 'Download redacted inventory' })).toHaveCount(0)
 
   await capture.click()
-  await expect(page.getByText(/Reading the desktop runtime/)).toBeVisible()
+  await expect(
+    page.getByRole('status', { name: 'Reading the desktop runtime', exact: true })
+  ).toBeVisible()
   await setBindingIdentity('new-principal')
   await expect(page.getByText(/No inventory captured yet/)).toBeVisible()
   expect(

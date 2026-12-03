@@ -105,4 +105,54 @@ describe('Permissions pane', () => {
     expect(relaunched).toBe(1)
     dispose()
   })
+
+  test('Send test posts a notification, says what happened, and reads the answer back', async () => {
+    let notifications: 'not_determined' | 'granted' = 'not_determined'
+    let sent = 0
+    const testing: Service = {
+      ...service,
+      snapshot: async () => ({
+        hostPlatform: 'macos',
+        permissions: macPermissionIds.map((id) => ({
+          id,
+          state: id === 'notifications' ? notifications : ('granted' as const),
+          probedAt: new Date().toISOString(),
+        })),
+        probedAt: new Date().toISOString(),
+      }),
+      sendTestNotification: async () => {
+        sent += 1
+        // macOS asked on the first notification and the person allowed it.
+        notifications = 'granted'
+        return { sent: true }
+      },
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(() => <PermissionsPane service={testing} />, container)
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    const row = () => container.querySelector('[data-permission="notifications"]')
+    expect(row()?.textContent).toContain('Send a test to have macOS ask.')
+    const send = row()?.querySelector<HTMLButtonElement>('[data-permission-action="send-test"]')
+    expect(send?.textContent).toBe('Send test')
+    send!.click()
+    for (let tick = 0; tick < 6; tick += 1) await settle()
+    expect(sent).toBe(1)
+    expect(row()?.textContent).toContain('Granted')
+    expect(row()?.textContent).toContain('Test sent. Check that it appeared.')
+    // Still offered once granted: it is how a person checks notifications arrive.
+    expect(row()?.querySelector('[data-permission-action="send-test"]')).not.toBeNull()
+    dispose()
+  })
+
+  test('a row whose service cannot send a test offers no Send test', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(() => <PermissionsPane service={service} />, container)
+    for (let tick = 0; tick < 4; tick += 1) await settle()
+    expect(
+      container.querySelector('[data-permission="notifications"] [data-permission-action]')
+    ).toBeNull()
+    dispose()
+  })
 })

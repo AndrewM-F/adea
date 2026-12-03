@@ -103,12 +103,14 @@ export type WorkspaceNavHost = Readonly<{
 const CONVERSATION_MENU: readonly NavMenuItem[] = [
   { id: 'rename', label: 'Rename' },
   { id: 'copy-link', label: 'Copy link' },
+  { id: 'mark-unread', label: 'Mark unread' },
   { id: 'delete', label: 'Delete', destructive: true, separatorBefore: true },
 ]
 
 type ConversationActions = Readonly<{
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
+  onMarkUnread: (channel: ChannelSummary) => void
   onRename: (channel: ChannelSummary) => void
 }>
 
@@ -120,8 +122,12 @@ function runConversationAction(
 ): void {
   if (id === 'rename') actions.onRename(channel)
   else if (id === 'copy-link') actions.onCopyLink(channel)
+  else if (id === 'mark-unread') actions.onMarkUnread(channel)
   else if (id === 'delete') actions.onArchive(channel)
 }
+
+/** The delete button's tooltip: the conversation's title there read as deleting the agent. */
+const DELETE_TOOLTIP = 'Delete conversation'
 
 /** A conversation row's real menu and delete button, mounted on first use of the row. */
 function ConversationRowControls(props: {
@@ -135,6 +141,7 @@ function ConversationRowControls(props: {
   optionsLabel: string
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
+  onMarkUnread: (channel: ChannelSummary) => void
   onRename: (channel: ChannelSummary) => void
   portalMount?: HTMLElement
   tooltips: boolean
@@ -181,7 +188,7 @@ function ConversationRowControls(props: {
         variant="ghost"
         size="icon-xs"
         touchTarget={props.touchTarget}
-        tooltip={props.tooltips ? props.deleteLabel : undefined}
+        tooltip={props.tooltips ? DELETE_TOOLTIP : undefined}
         aria-label={props.deleteLabel}
         data-row-action="delete"
         onClick={() => props.onArchive(props.channel())}
@@ -198,6 +205,7 @@ function ConversationChannelRow(props: {
   label: Accessor<string>
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
+  onMarkUnread: (channel: ChannelSummary) => void
   onIntent?: () => void
   onRename: (channel: ChannelSummary) => void
   onSelect: () => void
@@ -220,7 +228,9 @@ function ConversationChannelRow(props: {
   touchTarget?: 'comfortable'
 }) {
   const optionsLabel = () => `Conversation options for ${props.label()}`
-  const deleteLabel = () => `Delete ${props.label()}`
+  // The tooltip says what the button does; the accessible name also says which conversation,
+  // since a title like "Octy" alone reads as deleting the agent.
+  const deleteLabel = () => `Delete conversation ${props.label()}`
   const tooltips = () => props.tooltips !== false
   // The menu, tooltips and their poppers mount when the row is first used;
   // until then each action is a look-alike placeholder (see row-actions).
@@ -266,6 +276,7 @@ function ConversationChannelRow(props: {
         optionsLabel={optionsLabel()}
         onArchive={props.onArchive}
         onCopyLink={props.onCopyLink}
+        onMarkUnread={props.onMarkUnread}
         onRename={props.onRename}
         portalMount={props.portalMount}
         tooltips={tooltips()}
@@ -377,6 +388,7 @@ function ConversationsSection(props: {
   selectedChannelId: string | null
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
+  onMarkUnread: (channel: ChannelSummary) => void
   onCreateConversation: () => void
   onIntent?: (channelId: string) => void
   onOpenAgents: () => void
@@ -472,6 +484,7 @@ function ConversationsSection(props: {
         label={label}
         onArchive={props.onArchive}
         onCopyLink={props.onCopyLink}
+        onMarkUnread={props.onMarkUnread}
         onRename={props.onRename}
         onIntent={() => props.onIntent?.(channel().id)}
         onSelect={() => props.onSelect(channel().id)}
@@ -643,6 +656,8 @@ type Props = Readonly<{
   /** An empty New conversation is open in place of a selected one. */
   newConversationActive?: boolean
   onMarkAllRead: () => void | Promise<void>
+  /** Marks one conversation unread, from its row's menu. */
+  onMarkChannelUnread: (channel: ChannelSummary) => Promise<void>
   onOpenAgents: () => void
   /** Opens the Synced section; Agent view only, so Virtual view leaves it out. */
   onOpenSynced?: () => void
@@ -714,6 +729,12 @@ export function AgentSidebar(props: Props) {
   onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
   const hasUnread = () => readStateHasUnread(props.readState)
+  const markChannelUnread = (channel: ChannelSummary) => {
+    setActionError(null)
+    void props
+      .onMarkChannelUnread(channel)
+      .catch(() => setActionError('The conversation could not be marked unread.'))
+  }
   const copyChannelLink = (channel: ChannelSummary) => {
     setActionError(null)
     const url = new URL(window.location.href)
@@ -839,6 +860,7 @@ export function AgentSidebar(props: Props) {
           selectedChannelId={highlightedChannelId()}
           onArchive={archiveChannel}
           onCopyLink={copyChannelLink}
+          onMarkUnread={markChannelUnread}
           onCreateConversation={() => props.onCreateConversation()}
           onIntent={(channelId) => props.onChannelIntent?.(channelId)}
           onOpenAgents={() => {

@@ -51,6 +51,7 @@ import { Portal } from '@solidjs/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
+import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
 import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
 import { KeyringNotice } from './keyring-notice'
@@ -163,6 +164,7 @@ import {
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { runningTerminalCommand } from './terminal/running-agents'
+import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
@@ -1391,7 +1393,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   /**
-   * A harness started into a terminal (New session, ⌘⌥T) is bound to its run, not recorded as the
+   * A harness started into a terminal (New session, ⌘N or ⌘⌥T) is bound to its run, not recorded as the
    * session's primary terminal: a pane learnt it only from the launch's reply. A session whose
    * pane says "No terminal open" while its run is live shows that run's terminal there instead.
    * Not while a first terminal is on its way (its own reply fills the pane), and not after the
@@ -1483,8 +1485,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     })
   }
   /**
-   * ⌘T and ⌘⌥T: a terminal with the default shell, or with the default harness. Chat covers the
-   * panes, so the session is shown as terminals first. Returns false when nothing can open.
+   * ⌘T: a terminal with the default shell. Chat covers the panes, so the session is shown as
+   * terminals first. Returns false when nothing can open.
    */
   const terminalFromShortcut = (): boolean => {
     const sessionId = selectedSession()
@@ -1500,14 +1502,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (!terminalFromShortcut()) return
     const leafId = emptyTerminalLeafId()
     void startTerminal('device-default', leafId, leafId ? undefined : direction, initialCommand)
-  }
-  const newAgentTerminalFromShortcut = () => {
-    const scope = activeScope()
-    const projectId = selectedProject()
-    const runtimeSessionId = selectedSession()
-    if (!scope || !projectId || !runtimeSessionId || !terminalFromShortcut()) return
-    const leafId = emptyTerminalLeafId()
-    void openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId)
   }
   /**
    * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
@@ -1720,7 +1714,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         },
         newWorktree: () => openNewWorktree?.(),
         newTerminal: () => newTerminalFromShortcut(),
-        newAgentTerminal: newAgentTerminalFromShortcut,
+        // ⌘⌥T (`dev.new-agent-terminal`) opens a new session tab with the default harness running
+        // in its first terminal, as New session does.
+        newAgentTerminal: () => {
+          if (selectedProject()) openNewSessionPanel?.(selectedProject())
+        },
         splitFocusedPane: (direction) => {
           // A terminal splits into a new terminal; its empty pane is filled instead of split.
           const focused = listLeaves(layout().center).find(
@@ -1734,6 +1732,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         toggleZoomPane: () => toggleZoomPane(layout().focusedLeafId),
         closeFocusedPane: () => {
           if (chatShown() || centerShowsNoTerminal()) return
+          if (isLastTerminalPane(layout().focusedLeafId)) {
+            setAnnouncement(LAST_TERMINAL_CLOSE_HINT)
+            return
+          }
           if (zoomedLeaf()?.id === layout().focusedLeafId) setZoomedLeafId(undefined)
           if (floatingLeaf()?.id === layout().focusedLeafId) setFloatingLeafId(undefined)
           const leafId = layout().focusedLeafId
@@ -1939,6 +1941,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     worktreeId={current.worktreeId}
                     terminalId={current.terminalId}
                     worktreeLabel={selectedProjectLabel()}
+                    {...(selectedProject() ? { historyKey: selectedProject() } : {})}
                     branch={
                       selectedBreadcrumb()?.projectId === selectedProject()
                         ? selectedBreadcrumb()?.branch
@@ -1950,8 +1953,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     canManage={capabilities().get('dev.terminal.manage')?.granted}
                     {...(props.terminalAgentTools ? { agentTools: props.terminalAgentTools } : {})}
                     onNewTerminal={() => newTerminalFromShortcut()}
+                    // An agent picked while this terminal is busy runs in a new one beside it.
+                    onNewAgentTerminal={(command) => newTerminalFromShortcut(undefined, command)}
                     onEnded={noteTerminalEnded}
-                    onReplace={() => void startTerminal('device-default', leaf.id)}
+                    onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
                     onWorktreeCwd={(relativePath) =>
                       setTerminalFolders((folders) =>
                         folders.get(leaf.id) === relativePath && folders.has(leaf.id)
@@ -2110,6 +2115,53 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (leaf?.pane !== 'terminal') return undefined
     return runningTerminalCommand(leaf.resourceId ?? selectedSessionRecord()?.terminalId)
   }
+  /**
+   * A session keeps at least one terminal: its last terminal pane has no close (button, ⌘W, Close
+   * all panes). Ending that terminal means closing the session.
+   */
+  const terminalLeafIds = () =>
+    listLeaves(layout().center)
+      .filter((leaf) => leaf.pane === 'terminal')
+      .map((leaf) => leaf.id)
+  const isLastTerminalPane = (leafId: string) => {
+    const terminals = terminalLeafIds()
+    return terminals.includes(leafId) && terminals.length <= 1
+  }
+  /** The terminal pane Close all panes keeps: the focused one, or else the first. */
+  const keptTerminalLeafId = (): string | undefined => {
+    const terminals = terminalLeafIds()
+    const focused = layout().focusedLeafId
+    return terminals.includes(focused) ? focused : terminals[0]
+  }
+  /** Session states that are over: an exited terminal in one is not replaced. */
+  const sessionOver: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'archived'])
+  /** When shells started in place of exited ones last began, so a shell that dies at once stops. */
+  let replacementStarts: number[] = []
+  /**
+   * A terminal that exited on its own (`exit`, Ctrl+D): beside other terminal panes its pane
+   * closes; as the session's last terminal a shell starts in its place, so there is no ended
+   * screen. Declined (false) when the session is no longer the one on show or is ending, or when
+   * shells have kept exiting at once (three in ten seconds); the pane then says it ended.
+   */
+  const replaceEndedTerminal = (leafId: string, runtimeSessionId: string): boolean => {
+    if (selectedSession() !== runtimeSessionId) return false
+    const state = selectedSessionRecord()?.state
+    if (state !== undefined && sessionOver.has(state)) return false
+    if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
+    if (!isLastTerminalPane(leafId)) {
+      if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
+      if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
+      closeLeaf(leafId)
+      setAnnouncement('Terminal ended')
+      return true
+    }
+    const now = Date.now()
+    replacementStarts = replacementStarts.filter((at) => now - at < 10_000)
+    if (replacementStarts.length >= 3) return false
+    replacementStarts.push(now)
+    void startTerminal('device-default', leafId)
+    return true
+  }
   const guardClose = (leafIds: readonly string[], run: () => void) => {
     const running = leafIds.flatMap((leafId) => runningInLeaf(leafId) ?? [])
     if (running.length === 0) return run()
@@ -2237,12 +2289,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     },
     float: toggleFloatPane,
     zoom: toggleZoomPane,
-    close: (leafId) =>
+    canClose: (leafId) => !isLastTerminalPane(leafId),
+    close: (leafId) => {
+      if (isLastTerminalPane(leafId)) return
       guardClose([leafId], () => {
         if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
         if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
         focusPaneElement(closeLeaf(leafId), { typing: true })
-      }),
+      })
+    },
   }
   const devPaneActions = () => (
     <>
@@ -2283,9 +2338,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           disabled={countLeaves(layout().center) <= 1}
           onClick={() =>
             guardClose(
-              listLeaves(layout().center).map((leaf) => leaf.id),
+              listLeaves(layout().center)
+                .map((leaf) => leaf.id)
+                .filter((leafId) => leafId !== keptTerminalLeafId()),
               () => {
-                const leaves = listLeaves(layout().center)
+                // The session keeps one terminal: the focused one, or the first.
+                const kept = keptTerminalLeafId()
+                const leaves = listLeaves(layout().center).filter((leaf) => leaf.id !== kept)
                 const unsaved = firstUnsaved(
                   editorPanes(),
                   leaves.map((leaf) => leaf.id)
@@ -2304,7 +2363,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 const closes: Array<{ before: DevLayoutState; closedLeaf: PaneLeaf }> = []
                 updateLayout((state) => {
                   let next = state
-                  for (const leaf of listLeaves(next.center)) {
+                  for (const leaf of listLeaves(next.center).filter((item) => item.id !== kept)) {
                     const before = next
                     next = closePane(next, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
                     closes.push({ before, closedLeaf: leaf })
@@ -2313,15 +2372,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   return next
                 })
                 setTerminalCloseOutcome(undefined)
-                // The final close empties the center onto the placeholder; the same
-                // last-leaf terminate decision applies to it as to a single close.
+                // Without a terminal to keep, the final close empties the center onto the
+                // placeholder; the same last-leaf terminate decision applies to it as to a
+                // single close.
                 for (const close of closes)
                   maybeTerminateClosedTerminal(close.before, close.closedLeaf)
                 setEditorPanes((state) =>
                   leaves.reduce((next, leaf) => dropEditorPane(next, leaf.id), state)
                 )
-                focusPaneElement(nextFocusId)
-                setAnnouncement('All panes closed')
+                if (kept) updateLayout((state) => focusPane(state, kept))
+                focusPaneElement(kept ?? nextFocusId)
+                setAnnouncement(kept ? 'Other panes closed' : 'All panes closed')
               }
             )
           }
@@ -2498,7 +2559,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       aria-hidden={chatShown() ? 'true' : undefined}
                     >
                       <Loading
-                        fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
+                        fallback={
+                          <LoadingIndicator class="h-full" label="Loading workspace panes" />
+                        }
                       >
                         <DevLayoutView
                           state={gridLayout()}
@@ -2509,9 +2572,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
                               return (
                                 <Loading
-                                  fallback={
-                                    <p class="dev-pane-state__line">Loading test terminal…</p>
-                                  }
+                                  fallback={<LoadingIndicator label="Loading test terminal" />}
                                 >
                                   <FixtureTerminalPane
                                     connect={createFixtureTerminalConnect()}
@@ -2552,6 +2613,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           }}
                           onClose={closeLeaf}
                           onRenamePane={setRenamingPaneId}
+                          paneDetail={(leaf) =>
+                            leaf.pane === 'terminal'
+                              ? terminalShellName(
+                                  leaf.resourceId ??
+                                    (firstUnboundTerminalLeafId() === leaf.id
+                                      ? selectedSessionRecord()?.terminalId
+                                      : undefined)
+                                )
+                              : undefined
+                          }
                           onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
                           onResize={(splitId, ratio) =>
                             updateLayout((state) =>
@@ -2602,7 +2673,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         </div>
 
         <Show when={!props.utilityHostOwnedByShell && visiblePaneOf('right')}>
-          <Loading fallback={<p class="dev-pane-state__line">Loading workspace utilities…</p>}>
+          <Loading fallback={<LoadingIndicator label="Loading workspace utilities" />}>
             <SharedDevUtilityHost
               owner={utilityOwner}
               restoreFocusRef={() => rightUtilityOpener}

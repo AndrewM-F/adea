@@ -250,6 +250,7 @@ describe('every discovered harness is listed', () => {
                   argv: ['bun', 'add', '-g', '@openai/codex@latest'],
                   pathDirs: [],
                   npmPackage: '@openai/codex',
+                  latestSource: '@openai/codex',
                 }
               : undefined,
           latest: (name) => latest.get(name),
@@ -341,6 +342,7 @@ describe('every discovered harness is listed', () => {
             argv: ['mise'],
             pathDirs: [],
             npmPackage: '@earendil-works/pi-coding-agent',
+            latestSource: '@earendil-works/pi-coding-agent',
           }),
           latest: () => '1.7.0',
           refreshLatest: async () => {},
@@ -349,6 +351,13 @@ describe('every discovered harness is listed', () => {
         },
       })
       const handler = handlers.get('dev.harness.update')!
+      const offered = async () =>
+        (
+          (await handlers.get('dev.connections.get')!(
+            commandFor('dev.connections.get', SCOPE_A, {})
+          )) as { availableHarnesses: { latestVersion?: string }[] }
+        ).availableHarnesses[0]?.latestVersion
+      expect(await offered()).toBe('1.7.0')
       await expect(
         handler(commandFor('dev.harness.update', SCOPE_A, { harnessId: 'pi' }))
       ).rejects.toMatchObject({
@@ -356,6 +365,9 @@ describe('every discovered harness is listed', () => {
         message:
           'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent finished, but Pi is still 1.6.1: mise kept the configured version; a project or global pin may hold it back.',
       })
+      // The offer that just did nothing is withdrawn until something changes: no button stays up
+      // promising 1.7.0.
+      expect(await offered()).toBeUndefined()
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

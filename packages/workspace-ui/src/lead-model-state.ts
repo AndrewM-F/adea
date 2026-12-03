@@ -15,6 +15,7 @@ import {
   type ModelReadinessReasonCode,
   type ModelReadinessRemedyAction,
 } from '@adea-ai/api-client/model-projections'
+import { defaultEffortLevel } from '@adea-ai/types'
 
 /** Product projections only: these values authorize no inference or spending. */
 export { MODEL_READINESS_REASON_CODES, type ModelReadinessReasonCode }
@@ -483,4 +484,19 @@ function executionTarget(value: unknown): boolean {
     enumValue(target.harness, ['pi', 'pi_durable', 'acp']) &&
     enumValue(target.providerBinding, ['pi_model_runtime', 'pi_durable_models', 'native_harness'])
   )
+}
+
+/**
+ * The level a lead turn runs at when none is picked, so the Reasoning pill always names a real one:
+ * the workspace default's own level when the turn runs on that model, else Pi's default.
+ */
+export function leadEffortLevel(
+  levels: readonly ApiModelThinkingLevel[] | undefined,
+  picked: ApiModelThinkingLevel | undefined,
+  workspaceLevel: ApiModelThinkingLevel | undefined
+): ApiModelThinkingLevel | undefined {
+  if (!levels?.length) return undefined
+  if (picked && levels.includes(picked)) return picked
+  if (workspaceLevel && levels.includes(workspaceLevel)) return workspaceLevel
+  return defaultEffortLevel('pi', levels)
 }

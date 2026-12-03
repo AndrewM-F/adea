@@ -7,7 +7,7 @@ import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 
-import { ariaKeyshortcuts, chordCaps } from '../shortcuts'
+import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from '../shortcuts'
 
 export type PaneActionsProps = Readonly<{
   /** "terminal" or "editor": names the pane in each button's accessible name. */
@@ -18,6 +18,8 @@ export type PaneActionsProps = Readonly<{
   canFloat: boolean
   canZoom: boolean
   canSplit: boolean
+  /** False on a session's last terminal pane: it closes only with the session. */
+  canClose?: boolean
   onSplit(direction: 'row' | 'column'): void
   onFloat(): void
   onZoom(): void
@@ -40,7 +42,8 @@ function PaneAction(props: {
       variant="ghost"
       size="icon-xs"
       tooltip={props.title}
-      tooltipShortcut={caps()}
+      // A disabled action's chord does nothing either, so its tooltip draws no keys.
+      tooltipShortcut={props.disabled ? undefined : caps()}
       aria-label={props.label}
       aria-keyshortcuts={ariaKeyshortcuts(props.shortcut)}
       aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
@@ -95,9 +98,10 @@ export function PaneActions(props: PaneActionsProps) {
         {props.zoomed ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
       </PaneAction>
       <PaneAction
-        title="Close Pane"
+        title={props.canClose === false ? LAST_TERMINAL_CLOSE_HINT : 'Close Pane'}
         label={`Close ${props.paneName} pane`}
         shortcut="dev.close-pane"
+        disabled={props.canClose === false}
         onClick={() => props.onClose()}
       >
         <X aria-hidden="true" />

@@ -65,7 +65,7 @@ const FOLLOW_LEAD_VALUE = '\u0000follow-lead'
 type Notice = Readonly<{
   tone: ModelPaneNoticeTone
   text: string
-  action?: { label: string; onClick: () => void }
+  action?: { label: string; onClick: () => void; busy?: boolean }
 }>
 
 const sameModel = (left: ApiModelChoice, right: ApiModelChoice) =>
@@ -360,7 +360,8 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         ...(blocked.action
           ? {
               action: {
-                label: setup.busy() ? 'Starting…' : blocked.action.label,
+                label: blocked.action.label,
+                busy: setup.busy(),
                 onClick: () => void setup.run(blocked.action!.kind),
               },
             }

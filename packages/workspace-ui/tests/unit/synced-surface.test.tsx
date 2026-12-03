@@ -403,7 +403,7 @@ describe('Synced section', () => {
   test('the first read shows a loading state and no stale items', async () => {
     const gate = deferred<SyncedSnapshot>()
     mount(fakeLibrary(() => gate.promise).library)
-    expect(text()).toContain('Opening synced items…')
+    expect(text()).toContain('Opening synced items')
     expect(text()).not.toContain('plan.md')
     gate.resolve(snapshot())
     await waitFor(() => text().includes('plan.md'), 'the items')
@@ -458,7 +458,7 @@ describe('Synced section', () => {
       }).library
     )
     await waitFor(() => text().includes('Sign in again'), 'the sign-in note')
-    expect(text()).not.toContain('Opening synced items…')
+    expect(text()).not.toContain('Opening synced items')
   })
 
   test('an old list says it is out of date instead of up to date, and its items still open', async () => {

@@ -19,6 +19,7 @@ import type {
 } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -327,7 +328,10 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 onChange={setInviteRole}
               />
               <Button type="submit" disabled={createInvitation.isPending}>
-                {createInvitation.isPending ? 'Creating…' : 'Create link'}
+                <Show when={createInvitation.isPending}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Create link
               </Button>
             </form>
             <Show when={inviteLink()}>

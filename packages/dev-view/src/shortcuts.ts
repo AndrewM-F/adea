@@ -90,6 +90,12 @@ const widgetMove = { id: 'focus.home-widget-move', label: 'Move a Home widget' }
 const hunkStep = { id: 'focus.diff-hunk', label: 'Previous or next change' } as const
 const fileStep = { id: 'focus.diff-file', label: 'Previous or next file' } as const
 
+/**
+ * Why Close Pane (its button and ⌘W) does nothing on a session's last terminal pane: a session
+ * keeps at least one terminal, so ending it means closing the session.
+ */
+export const LAST_TERMINAL_CLOSE_HINT = 'Close the session to end its last terminal'
+
 const mac = (macKeys: KeySpec, other: KeySpec): PlatformKeys => ({ mac: macKeys, other })
 
 export const shortcutRegistry: readonly ShortcutDefinition[] = [

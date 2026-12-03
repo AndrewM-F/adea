@@ -50,6 +50,7 @@ import {
   untrack,
 } from 'solid-js'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   SheetBody,
@@ -102,6 +103,11 @@ import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 export type ResourcesPaneProps = {
   runtime: DevRuntimeService
+  /**
+   * The sheet is already open on its pending shape: the panel takes its place without fading in a
+   * second time, which read as the sheet closing and opening again.
+   */
+  replacesPending?: boolean
   /** Where focus goes when the sheet closes, when that is not its opener (the Dev terminal). */
   restoreFocusTo?: HTMLElement | undefined
   runtimeSessionId?: string
@@ -559,6 +565,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     <SheetContent
       side="end"
       class="w-150"
+      // No second fade: the panel takes the pending one's place (resources-pane.css).
+      data-replaces-pending={props.replacesPending ? '' : undefined}
       closeLabel="Close runtime resources"
       restoreFocusRef={() => props.restoreFocusTo}
     >
@@ -944,7 +952,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               </p>
                             }
                           >
-                            <p class="dev-resources__note">Scanning the usual suspects…</p>
+                            <Spinner size="sm" label="Scanning the usual suspects" />
                           </Show>
                         }
                       >

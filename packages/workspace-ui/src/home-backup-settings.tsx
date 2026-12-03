@@ -1,5 +1,6 @@
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import type { HomeBackupHistory, WorkspaceHomeBackupService } from './platform'
@@ -125,7 +126,7 @@ export function HomeBackupSettings(props: {
         </Button>
       </SettingsRow>
       <Show when={busy()}>
-        <p role="status">Working on Home backup…</p>
+        <Spinner size="sm" label="Working on Home backup" />
       </Show>
       <Show when={status()}>
         {(result) => <p role={result().error ? 'alert' : 'status'}>{result().text}</p>}

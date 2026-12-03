@@ -31,13 +31,17 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
 })
 
 describe('home settings', () => {
-  test("defaults to the theme's own color, with each theme's first scene ready, dimmed 20%", () => {
-    expect(defaultHomeSettings.background).toBe('color')
+  test("defaults to each theme's first scene, with the theme color ready, dimmed 20%", () => {
+    expect(defaultHomeSettings.background).toBe('catalog')
     expect(defaultHomeSettings.color).toBe('theme')
     expect(defaultHomeSettings.backgroundChosen).toBe(false)
-    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
-      kind: 'color',
-      swatch: 'bg-background',
+    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toMatchObject({
+      kind: 'image',
+      src: '/home/rainy-studio.webp',
+    })
+    expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toMatchObject({
+      kind: 'image',
+      src: '/home/koi-garden.webp',
     })
     expect(defaultHomeSettings.catalog).toEqual({ dark: 'rainy-studio', light: 'koi-garden' })
     expect(defaultHomeSettings.dim).toBe(20)
@@ -52,7 +56,7 @@ describe('home settings', () => {
       widgets: { tasks: true, running: 'yes' },
       catalog: { dark: 'missing', light: 'seaside-balcony' },
     })
-    expect(settings.background).toBe('color')
+    expect(settings.background).toBe('catalog')
     expect(settings.dim).toBe(80)
     expect(settings.clock).toBe('12h')
     expect(settings.widgets.tasks).toBe(true)
@@ -75,14 +79,14 @@ describe('home settings', () => {
     })
   })
 
-  test('a stored default scene from before the choice was recorded reads as the theme color', () => {
+  test('a stored default scene from before the choice was recorded reads as unchosen', () => {
     const settings = normalizeHomeSettings({
       version: 1,
       background: 'catalog',
       catalog: { dark: 'rainy-studio', light: 'koi-garden' },
       clock: '12h',
     })
-    expect(settings.background).toBe('color')
+    expect(settings.background).toBe('catalog')
     expect(settings.backgroundChosen).toBe(false)
     expect(settings.clock).toBe('12h')
   })
@@ -110,10 +114,10 @@ describe('home settings', () => {
     expect(chosen.backgroundChosen).toBe(true)
     const unchosen = normalizeHomeSettings({
       version: 1,
-      background: 'rotate',
+      background: 'color',
       backgroundChosen: false,
     })
-    expect(unchosen.background).toBe('color')
+    expect(unchosen.background).toBe('catalog')
   })
 
   test('rejects records from another version', () => {
@@ -318,6 +322,7 @@ describe('home background', () => {
     const settings = normalizeHomeSettings({
       ...defaultHomeSettings,
       background: 'color',
+      backgroundChosen: true,
       color: '#1E3A8A',
     })
     expect(settings.color).toBe('#1e3a8a')

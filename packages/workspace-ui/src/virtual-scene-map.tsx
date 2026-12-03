@@ -1,4 +1,5 @@
 import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import {
   buildSceneGraph,
   createSceneEntityRegistry,
@@ -439,9 +440,7 @@ export function VirtualSceneMap(props: {
       </header>
       <div class="min-h-0 overflow-auto p-2" hidden={collapsed()}>
         <Show when={!graph()}>
-          <p class="p-3 text-xs text-muted-foreground" role="status">
-            Loading the workspace…
-          </p>
+          <LoadingIndicator label="Loading the workspace" />
         </Show>
         <svg
           role="group"

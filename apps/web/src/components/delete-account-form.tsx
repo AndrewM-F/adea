@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -154,7 +155,10 @@ export function DeleteAccountForm(props: {
             </Show>
           </div>
           <Button type="submit" size="lg" variant="destructive" disabled={pending()}>
-            {pending() ? 'Deleting account…' : 'Delete account permanently'}
+            <Show when={pending()}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Delete account permanently
           </Button>
         </form>
         <p class="text-center text-sm">

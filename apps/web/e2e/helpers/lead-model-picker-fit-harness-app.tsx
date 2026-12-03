@@ -50,7 +50,15 @@ client.useMachineModelConnections('fixture', {
   resolveWorkspaceModelSelection: unscripted,
   createModelConnection: unscripted,
   revokeModelConnection: unscripted,
-  getWorkspaceModelDefaults: unscripted,
+  // The workspace default is the first model, which has reasoning levels: Reasoning shows a level.
+  getWorkspaceModelDefaults: async () => ({
+    availability: 'available',
+    defaults: {
+      revision: 1,
+      lead: { connectionRef: `mconn_${'0'.repeat(32)}`, providerModel: 'anthropic-model-1' },
+    },
+    canManage: true,
+  }),
   setWorkspaceModelDefaults: unscripted,
   getModelSelectionFunding: unscripted,
 } as unknown as AgentHqModelConnectionsClient)

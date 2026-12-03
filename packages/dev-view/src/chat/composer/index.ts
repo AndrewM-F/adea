@@ -13,12 +13,6 @@ export * from './model-options'
 
 export type ComposerMode = 'auto' | 'customize'
 
-export type ComposerAgentProfile = Readonly<{
-  id: string
-  versionId?: string
-  label: string
-}>
-
 export type ComposerPinOption = Readonly<{ id: string; label: string }>
 
 /**

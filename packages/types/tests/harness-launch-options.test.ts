@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  defaultEffortLevel,
   HARNESS_EFFORT_LABELS,
   HARNESS_EFFORT_LEVELS,
   harnessEffortLevels,
@@ -65,5 +66,15 @@ describe('harness launch options', () => {
     )
     expect(offeredEffortLevels('opencode', { capabilities: ['effort:low'] })).toEqual([])
     expect(offeredEffortLevels(undefined)).toEqual([])
+  })
+
+  test('a picker pre-selects the family default, else medium, else the middle level', () => {
+    expect(defaultEffortLevel('claude-code', harnessEffortLevels('claude-code'))).toBe('high')
+    expect(defaultEffortLevel('codex', harnessEffortLevels('codex'))).toBe('medium')
+    expect(defaultEffortLevel('pi', ['off', 'minimal', 'low', 'medium', 'high'])).toBe('medium')
+    expect(defaultEffortLevel('claude-code', ['low', 'medium'])).toBe('medium')
+    expect(defaultEffortLevel(undefined, ['low', 'high', 'max'])).toBe('high')
+    expect(defaultEffortLevel(undefined, ['low', 'high'])).toBe('low')
+    expect(defaultEffortLevel('pi', [])).toBeUndefined()
   })
 })

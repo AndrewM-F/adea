@@ -5,6 +5,7 @@
  * revision 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7) translated to Solid;
  * the responsive lane is always available (Dev Runtime spec).
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type {
   DeviceCapabilityReport,
   DeviceInventoryItem,
@@ -267,25 +268,28 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
             <Show
               when={platformAvailability()}
               fallback={
-                <p class="dev-terminal-muted" role="status">
-                  {capabilities.state === 'errored'
-                    ? 'Simulator toolchain availability could not be checked.'
-                    : 'Checking simulator toolchains…'}
-                </p>
+                <Show
+                  when={capabilities.state === 'errored'}
+                  fallback={<LoadingIndicator label="Checking simulator toolchains" />}
+                >
+                  <p class="dev-terminal-muted" role="status">
+                    Simulator toolchain availability could not be checked.
+                  </p>
+                </Show>
               }
             >
               {(availability) => (
                 <Show
                   when={inventory.state === 'ready' || inventory.state === 'refreshing'}
                   fallback={
-                    <p
-                      class="dev-terminal-muted"
-                      role={inventory.state === 'errored' ? 'alert' : 'status'}
+                    <Show
+                      when={inventory.state === 'errored'}
+                      fallback={<LoadingIndicator label="Loading device inventory" />}
                     >
-                      {inventory.state === 'errored'
-                        ? 'Device inventory could not be loaded.'
-                        : 'Loading device inventory…'}
-                    </p>
+                      <p class="dev-terminal-muted" role="alert">
+                        Device inventory could not be loaded.
+                      </p>
+                    </Show>
                   }
                 >
                   <For

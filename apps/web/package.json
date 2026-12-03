@@ -39,7 +39,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.67.16",
+    "@adea-ai/app-framework": "0.68.1",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/auth": "workspace:*",
@@ -52,8 +52,8 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.162.40",
-    "@adea-ai/voice": "0.7.11",
+    "@adea-ai/ui": "0.164.0",
+    "@adea-ai/voice": "0.7.16",
     "@adea-ai/workspace-nav": "workspace:*",
     "@adea-ai/workspace-ui": "workspace:*",
     "@lucide/solid": "1.79.0",
@@ -61,6 +61,7 @@
     "@tanstack/solid-query": "6.0.0-rc.6",
     "@tanstack/solid-router": "2.0.0-rc.12",
     "@tanstack/solid-start": "2.0.0-rc.12",
+    "chart.js": "4.6.2",
     "effect": "4.1.5",
     "server-only": "^0.0.1",
     "solid-js": "2.0.3"

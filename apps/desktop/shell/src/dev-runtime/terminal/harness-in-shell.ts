@@ -1,0 +1,101 @@
+// A harness launched into a terminal (a new session's default harness) runs INSIDE the person's
+// login shell, the way they would start it themselves: the terminal's program is the shell with
+// Adea's wrapper, and the harness command is typed at its first prompt. Quitting the harness
+// (Ctrl+D, /exit) leaves that same shell with the harness's output in its scrollback, instead of
+// ending the terminal.
+//
+// The run still ends when the harness does. The wrapper's verified events (shell-integration.ts)
+// say when the shell is ready (A), when the typed command started (C) and how it finished (D, with
+// its exit status), so the host observes the harness's exit the way Core observes a program's.
+// Nothing here is inferred from output text: an event a program prints cannot pass the key.
+import { createShellEventFilter, type VerifiedShellEvent } from './shell-integration'
+
+/** How long the shell may take to draw its first prompt before the command is typed anyway. */
+const HARNESS_SHELL_READY_TIMEOUT_MS = 4000
+
+/**
+ * One word quoted for the shell's command line. Plain words stay as they are; anything else is
+ * single-quoted, with `'\''` for a quote inside, which zsh, bash and fish all read the same way.
+ */
+export function shellWord(word: string): string {
+  if (word !== '' && /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word
+  return `'${word.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * The command line that starts the harness: its host-built environment through `env` (so it
+ * reaches the harness only, not the shell around it), then the executable and its flags.
+ */
+export function harnessCommandLine(input: {
+  executable: string
+  args?: readonly string[]
+  env?: Readonly<Record<string, string>>
+}): string {
+  const assignments = Object.entries(input.env ?? {}).map(
+    ([key, value]) => `${key}=${shellWord(value)}`
+  )
+  const words = [input.executable, ...(input.args ?? [])].map(shellWord)
+  return [...(assignments.length > 0 ? ['env', ...assignments] : []), ...words].join(' ')
+}
+
+export type HarnessShellWatcher = Readonly<{
+  /** Raw output of the terminal, as a viewer receives it. */
+  onData(bytes: Uint8Array): void
+  /** Stops watching: the terminal ended or its harness was settled another way. */
+  dispose(): void
+}>
+
+/**
+ * Types `command` once the wrapper reports the shell's first prompt (or after the ready timeout,
+ * for a shell whose wrapper said nothing), then reports the exit status of that command when the
+ * wrapper says it finished. `onEnded` runs at most once; null is a status the wrapper did not say.
+ */
+export function createHarnessShellWatcher(input: {
+  /** The terminal's wrapper key (`ShellIntegration.keyFor`). */
+  key: string
+  command: string
+  write: (text: string) => void
+  onEnded: (exitCode: number | null) => void
+  /**
+   * Every verified event, in stream order: the host keeps the shell's state (the command running
+   * now among it) from these while no pane is attached, so a pane attaching later is told.
+   */
+  onEvent?: (event: VerifiedShellEvent) => void
+  setTimer?: (callback: () => void, ms: number) => () => void
+  readyTimeoutMs?: number
+}): HarnessShellWatcher {
+  const setTimer =
+    input.setTimer ??
+    ((callback: () => void, ms: number) => {
+      const timer = setTimeout(callback, ms)
+      return () => clearTimeout(timer)
+    })
+  let stage: 'waiting' | 'typed' | 'running' | 'done' = 'waiting'
+  const type = () => {
+    if (stage !== 'waiting') return
+    stage = 'typed'
+    cancelReady()
+    input.write(`${input.command}\r`)
+  }
+  const cancelReady = setTimer(type, input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
+  const filter = createShellEventFilter(input.key, (event) => {
+    input.onEvent?.(event)
+    if (stage === 'done') return
+    if (event.kind === 'A' && stage === 'waiting') type()
+    else if (event.kind === 'C' && stage === 'typed') stage = 'running'
+    else if (event.kind === 'D' && stage === 'running') {
+      stage = 'done'
+      const status = /^\d{1,3}$/.test(event.payload.trim()) ? Number(event.payload.trim()) : null
+      input.onEnded(status)
+    }
+  })
+  return {
+    onData(bytes) {
+      if (stage !== 'done') filter.filter(bytes)
+    },
+    dispose() {
+      stage = 'done'
+      cancelReady()
+    },
+  }
+}

@@ -1,4 +1,6 @@
+import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { agentAvatarSrc } from './agent-avatars'
 import { createMemo, For, Show, type Accessor } from 'solid-js'
 import { ConversationAvatar } from './conversation-avatar'
 import type { KeyedRow } from './keyed-rows'
@@ -17,6 +19,42 @@ export const CURRENT_USER_ID = 'current-user'
 
 /** Three or more people make a group worth drawing in full; a 1:1 shows only its Agent. */
 export const AVATAR_GROUP_MIN = 3
+
+/** Who is in a conversation: you, then its Agents (a project conversation with none, the project's). */
+export function peopleForConversation(
+  channel: ChannelSummary,
+  agents: readonly AgentSummary[],
+  directAgent?: AgentSummary
+): ConversationPerson[] {
+  const participantIds = new Set(
+    channel.participants
+      .filter(
+        (participant): participant is { kind: 'agent'; agentId: string } =>
+          participant.kind === 'agent'
+      )
+      .map(({ agentId }) => agentId)
+  )
+  if (directAgent) participantIds.add(directAgent.id)
+  if (channel.kind === 'project' && participantIds.size === 0) {
+    for (const agent of agents)
+      if (agent.projectId === channel.projectId) participantIds.add(agent.id)
+  }
+  const activeAgentId = directAgent?.id ?? participantIds.values().next().value
+  const people: ConversationPerson[] = [
+    { active: false, id: CURRENT_USER_ID, kind: 'user', label: 'You' },
+  ]
+  for (const agent of agents) {
+    if (!participantIds.has(agent.id)) continue
+    people.push({
+      active: activeAgentId === agent.id,
+      id: agent.id,
+      kind: 'agent',
+      label: agent.name,
+      ...(agentAvatarSrc(agent) ? { avatarRef: agentAvatarSrc(agent) } : {}),
+    })
+  }
+  return people
+}
 
 /**
  * Who is in the conversation, drawn in the header's center. A 1:1 shows only the Agent: you are

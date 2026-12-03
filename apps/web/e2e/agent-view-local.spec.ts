@@ -68,7 +68,7 @@ test('no account: add a provider from the list, and its models are ready to choo
   await expect(panel.getByRole('status').filter({ hasText: /^OpenAI connected\./u })).toBeVisible({
     timeout: 30_000,
   })
-  await expect(panel.getByRole('button', { name: 'Remove OpenAI' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
 
   for (const role of [/^Lead\b/u, /^Threads\b/u, /^Direct sessions\b/u]) {
     // The default-model trigger is a select-only combobox.

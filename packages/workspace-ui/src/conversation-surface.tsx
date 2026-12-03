@@ -16,7 +16,7 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Info, MailOpen, Search, UserPlus } from '@lucide/solid'
+import { Info, MailCheck, Search, UserPlus } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
@@ -70,6 +70,7 @@ import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { ThreadPanel } from './thread-panel'
 import {
+  MachineApprovalReviewButton,
   MachineStatusNotice,
   WorkspaceMachinePicker,
   type MachineApprovalReview,
@@ -84,8 +85,8 @@ const LeadTurnControls = lazy(() =>
 const LeadTurnModelChoices = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnModelChoices }))
 )
-const LeadTurnReadyLine = lazy(() =>
-  import('./lead-chat').then((module) => ({ default: module.LeadTurnReadyLine }))
+const LeadTurnSetupLine = lazy(() =>
+  import('./lead-chat').then((module) => ({ default: module.LeadTurnSetupLine }))
 )
 const loadGroupAddressing = () => import('./group-addressing')
 const GroupAddressingController = lazy(() =>
@@ -111,8 +112,7 @@ import type { GroupAddressing } from './group-addressing'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
 import { AgentStatusBadge } from './agent-status'
-import { agentAvatarSrc } from './agent-avatars'
-import { ConversationPeople, CURRENT_USER_ID, type ConversationPerson } from './conversation-people'
+import { ConversationPeople, peopleForConversation } from './conversation-people'
 import { useViewActive } from './view-active'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -200,41 +200,6 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
 })
 
-function peopleForConversation(
-  channel: ChannelSummary,
-  agents: readonly AgentSummary[],
-  directAgent?: AgentSummary
-): ConversationPerson[] {
-  const participantIds = new Set(
-    channel.participants
-      .filter(
-        (participant): participant is { kind: 'agent'; agentId: string } =>
-          participant.kind === 'agent'
-      )
-      .map(({ agentId }) => agentId)
-  )
-  if (directAgent) participantIds.add(directAgent.id)
-  if (channel.kind === 'project' && participantIds.size === 0) {
-    for (const agent of agents)
-      if (agent.projectId === channel.projectId) participantIds.add(agent.id)
-  }
-  const activeAgentId = directAgent?.id ?? participantIds.values().next().value
-  const people: ConversationPerson[] = [
-    { active: false, id: CURRENT_USER_ID, kind: 'user', label: 'You' },
-  ]
-  for (const agent of agents) {
-    if (!participantIds.has(agent.id)) continue
-    people.push({
-      active: activeAgentId === agent.id,
-      id: agent.id,
-      kind: 'agent',
-      label: agent.name,
-      ...(agentAvatarSrc(agent) ? { avatarRef: agentAvatarSrc(agent) } : {}),
-    })
-  }
-  return people
-}
-
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
@@ -281,7 +246,11 @@ export function ConversationSurface(props: {
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkThreadRead: (rootId: string, lastReadSequence: number) => Promise<void>
   onMarkThreadUnread: (rootId: string) => Promise<void>
-  onMarkUnread: () => Promise<void>
+  /**
+   * Whether this conversation reads as unread (marked unread, or new messages). The header's
+   * Mark read button is disabled, "Already read", when this is false. Left out, it stays enabled.
+   */
+  unread?: boolean
   onThreadDraftChange: (value: string) => void
   onThreadChange: (messageId: string | null) => void
   privateContent?: PrivateContentResolver
@@ -1036,18 +1005,11 @@ export function ConversationSurface(props: {
               </Show>
               <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
                 <Show
-                  when={props.showWorkspaceMachinePicker}
-                  fallback={
-                    <MachineStatusNotice
-                      choice={machineSelection(props.workspaceId)?.choice ?? null}
-                    />
-                  }
+                  when={props.showWorkspaceMachinePicker ? props.machineApprovalReview : undefined}
                 >
-                  <WorkspaceMachinePicker
-                    workspaceId={props.workspaceId}
-                    approvalReview={props.machineApprovalReview}
-                  />
+                  {(review) => <MachineApprovalReviewButton review={review()} />}
                 </Show>
+                <MachineStatusNotice choice={machineSelection(props.workspaceId)?.choice ?? null} />
                 <Show when={props.client} keyed>
                   {(client) => (
                     <Loading fallback={null}>
@@ -1116,6 +1078,15 @@ export function ConversationSurface(props: {
                       // The pills load their machine inventory on their own; until it arrives the
                       // conversation shows without them rather than waiting on the machine.
                       <Loading fallback={null}>
+                        {/* The machine pill leads, left of the model pill. */}
+                        <Show
+                          when={
+                            props.showWorkspaceMachinePicker &&
+                            isWorkspaceLeadConversation(channel(), directAgent())
+                          }
+                        >
+                          <WorkspaceMachinePicker workspaceId={props.workspaceId} />
+                        </Show>
                         <LeadTurnModelChoices
                           client={client}
                           workspaceId={props.workspaceId}
@@ -1139,11 +1110,7 @@ export function ConversationSurface(props: {
                   >
                     {(client) => (
                       <Loading fallback={null}>
-                        <LeadTurnReadyLine
-                          client={client}
-                          workspaceId={props.workspaceId}
-                          choices={requestedChoices()}
-                        />
+                        <LeadTurnSetupLine client={client} workspaceId={props.workspaceId} />
                       </Loading>
                     )}
                   </Show>
@@ -1203,15 +1170,19 @@ export function ConversationSurface(props: {
                       <UserPlus aria-hidden="true" />
                     </ActionButton>
                   </Show>
+                  {/* Stateful: a conversation already read has nothing to mark. Mark unread is
+                      in the conversation's menu in the sidebar (and its shortcut). */}
                   <ActionButton
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Mark conversation unread"
-                    tooltip={`Mark conversation unread (${platformModifierKey()}+Shift+U)`}
+                    aria-label="Mark conversation read"
+                    tooltip={props.unread === false ? 'Already read' : 'Mark conversation read'}
                     tooltipSide="top"
-                    onClick={() => void props.onMarkUnread()}
+                    data-conversation-read-state={props.unread === false ? 'read' : 'unread'}
+                    disabled={props.unread === false || latestRootSequence() === 0}
+                    onClick={() => void props.onMarkRead(latestRootSequence())}
                   >
-                    <MailOpen aria-hidden="true" />
+                    <MailCheck aria-hidden="true" />
                   </ActionButton>
                   <Show when={props.onOpenDetails}>
                     {(openDetails) => (

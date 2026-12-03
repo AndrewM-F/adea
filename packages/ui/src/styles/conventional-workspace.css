@@ -77,10 +77,12 @@
   pointer-events: none;
 }
 
-/* Agent view's Threads sidebar: the open conversation's sessions. */
+/* Agent view's Threads sidebar: the open conversation's sessions. Its width is dragged on its
+   inner edge (agent-threads-width.ts) and kept on this device. */
 .workspace-threads {
+  position: relative;
   display: flex;
-  flex: 0 0 18rem;
+  flex: 0 0 var(--workspace-threads-width, 18rem);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -127,12 +129,30 @@
   min-height: 0;
 }
 
+/* The edge ruler lies over the panel; only its handle takes the pointer (as Dev's utility panes'). */
+.workspace-threads__splitter {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-docked);
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.workspace-threads
+  [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]) {
+  background: transparent;
+}
+
 @media (max-width: 48rem) {
   .workspace-threads {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
     width: min(18rem, 100%);
+  }
+
+  .workspace-threads__splitter {
+    display: none;
   }
 }
 

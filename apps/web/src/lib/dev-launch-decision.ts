@@ -21,7 +21,12 @@ import { harnessFamilyOrder, harnessOrder } from '@adea-ai/workspace-ui/harness-
 import { harnessDisplayName } from '@adea-ai/dev-view/harness-mark'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
-import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
+import {
+  defaultEffortLevel,
+  DEVICE_LEAD_PROFILE_PIN,
+  HARNESS_EFFORT_LABELS,
+  offeredEffortLevels,
+} from '@adea-ai/types'
 
 /**
  * The families a machine can launch. Auto prefers them in the order the person arranged in
@@ -325,11 +330,25 @@ export function launchCustomization(
     effortOptions: levels.map((level) => ({ id: level, label: HARNESS_EFFORT_LABELS[level] })),
     ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
-    ...(levels.some((level) => level === selection.effort) ? { effortId: selection.effort } : {}),
+    // Always a real level: the pick, else the harness's own default, pre-selected.
+    ...(launchEffort(family, levels, selection.effort)
+      ? { effortId: launchEffort(family, levels, selection.effort) }
+      : {}),
     onHarnessChange: onChange.harness,
     onModelChange: onChange.model,
     onEffortChange: onChange.effort,
   }
+}
+
+const optionalEffort = (effort: string | undefined) => (effort ? { effort } : {})
+
+/** The level a launch runs at: the pick when the harness takes it, else the harness's default. */
+function launchEffort(
+  family: string | undefined,
+  levels: readonly string[],
+  picked: string | undefined
+): string | undefined {
+  return levels.some((level) => level === picked) ? picked : defaultEffortLevel(family, levels)
 }
 
 /**
@@ -417,7 +436,7 @@ export function deviceLaunchChoice(
  * `modelId` takes the conversation model's `initialModel`: the workspace's stored default (or a
  * block when it cannot be read), not the harness's own default. So it is labelled that way.
  */
-const WORKSPACE_DEFAULT_MODEL_LABEL = 'Workspace default'
+const WORKSPACE_DEFAULT_MODEL_LABEL = 'Default'
 export function deviceLaunchModelOptions(
   models: LaunchInstallation['models']
 ): Array<Readonly<{ value: string; label: string }>> {
@@ -645,12 +664,18 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
             : { modelId: modelChoice.modelId }),
           // A level is the person's Customize pick for this launch, and only goes to a harness
           // that takes it: the host refuses one that does not, so it is never sent blind.
-          ...(request.mode === 'customize' &&
-          offeredEffortLevels(
-            installation.family,
-            installation.models.find((model) => model.id === modelChoice.modelId)
-          ).some((level) => level === request.effort)
-            ? { effort: request.effort }
+          // The Reasoning pill always shows a level, so Customize sends the one it shows.
+          ...(request.mode === 'customize'
+            ? optionalEffort(
+                launchEffort(
+                  installation.family,
+                  offeredEffortLevels(
+                    installation.family,
+                    installation.models.find((model) => model.id === modelChoice.modelId)
+                  ),
+                  request.effort
+                )
+              )
             : {}),
           initialPrompt: request.objective.trim(),
           // An ACP harness runs as its own process; any other runs in the session's terminal,

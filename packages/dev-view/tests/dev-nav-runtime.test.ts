@@ -151,7 +151,15 @@ describe('Dev sidebar runtime reads', () => {
         machine: 'lab',
         connection: 'connected',
         roots: [
-          { id: 'r1', label: 'app', path: '/srv/app', runtimeSessionId: 's1', status: 'needs_you' },
+          {
+            id: 'r1',
+            label: 'app',
+            path: '/srv/app',
+            runtimeSessionId: 's1',
+            status: 'needs_you',
+            // What the blocked program asks for, said on hover.
+            statusDetail: 'A program is waiting for your approval',
+          },
           { id: 'r2', label: 'docs', path: '/srv/docs', runtimeSessionId: 's2', status: 'idle' },
         ],
       },
@@ -441,5 +449,74 @@ describe('shared live worktree list', () => {
     expect(
       fake.commands.filter((command) => command.operation === 'dev.worktree.list')
     ).toHaveLength(2)
+  })
+})
+
+// Feedback 2026-12-02: "There's really no need to archive a session if there's no activity; that
+// will just quickly clutter the archive."
+async function close(session: Record<string, unknown>, terminals: unknown[] = []) {
+  const { closeSession } = await import('../src/sidebar/dev-nav-actions')
+  const service = runtime((command) => {
+    if (command.operation === 'dev.session.get') return session
+    if (command.operation === 'dev.terminal.list') return { items: terminals }
+    return {}
+  })
+  const result = await closeSession(service, scope, { id: 's1', generation: 1 })
+  return {
+    result,
+    calls: service.commands.map(({ operation, body }) => [operation, body] as const),
+  }
+}
+
+describe('closing a session', () => {
+  test('a session with activity is archived, at its current generation', async () => {
+    const { result, calls } = await close({ id: 's1', generation: 3, hasActivity: true })
+    expect(result).toEqual({ ok: true, value: 'archived' })
+    expect(calls).toEqual([
+      ['dev.session.get', { runtimeSessionId: 's1' }],
+      ['dev.session.archive', { runtimeSessionId: 's1', expectedGeneration: 3 }],
+    ])
+  })
+
+  test('a session with no activity ends its idle terminals and is deleted, not archived', async () => {
+    const { result, calls } = await close({ id: 's1', generation: 2, hasActivity: false }, [
+      { id: 't1', generation: 4, state: 'running' },
+      { id: 't2', generation: 1, state: 'exited' },
+    ])
+    expect(result).toEqual({ ok: true, value: 'deleted' })
+    expect(calls).toEqual([
+      ['dev.session.get', { runtimeSessionId: 's1' }],
+      ['dev.terminal.list', { runtimeSessionId: 's1', limit: 500 }],
+      [
+        'dev.terminal.terminate',
+        { terminalId: 't1', expectedGeneration: 4, confirmationId: 'close-t1-4' },
+      ],
+      ['dev.session.archive', { runtimeSessionId: 's1', expectedGeneration: 2 }],
+      ['dev.session.delete', { runtimeSessionId: 's1', expectedGeneration: 2 }],
+    ])
+  })
+
+  test('a session from a host that does not track activity is kept in the archive', async () => {
+    const { result, calls } = await close({ id: 's1', generation: 1 })
+    expect(result).toEqual({ ok: true, value: 'archived' })
+    expect(calls.map(([operation]) => operation)).toEqual([
+      'dev.session.get',
+      'dev.session.archive',
+    ])
+  })
+
+  test('a session that cannot be read is archived, never deleted', async () => {
+    const { closeSession } = await import('../src/sidebar/dev-nav-actions')
+    const service = runtime((command) =>
+      command.operation === 'dev.session.get' ? new Error('unreadable') : {}
+    )
+    expect(await closeSession(service, scope, { id: 's1', generation: 2 })).toEqual({
+      ok: true,
+      value: 'archived',
+    })
+    expect(service.commands.map(({ operation }) => operation)).toEqual([
+      'dev.session.get',
+      'dev.session.archive',
+    ])
   })
 })

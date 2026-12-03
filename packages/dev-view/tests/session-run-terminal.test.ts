@@ -7,9 +7,12 @@ import { describe, expect, test } from 'bun:test'
 import type { DevCommand, PaneLeaf } from '@adea-ai/types/dev-runtime'
 
 import {
+  afterTerminalEnded,
+  harnessAgentOfTerminal,
   liveRunTerminalId,
   paneToShowRunTerminal,
   readSessionRunTerminal,
+  readTerminalHarnessAgent,
 } from '../src/terminal/session-run-terminal'
 
 const scope = { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' }
@@ -129,4 +132,99 @@ describe('paneToShowRunTerminal', () => {
       })
     ).toBeUndefined()
   })
+})
+
+// Dec 2 feedback: a new session's default harness runs as its terminal's program, with no shell to
+// report the command line, so the toolbar kept the terminal icon. The run bound to the terminal
+// names the harness instead.
+describe('harnessAgentOfTerminal', () => {
+  const inventory = [
+    { id: 'inst-claude', family: 'claude-code', displayName: 'Claude Code' },
+    { id: 'inst-new', family: 'newcomer', displayName: 'Newcomer CLI' },
+  ]
+
+  test("names the agent of the live run bound to the terminal, by its installation's family", () => {
+    expect(
+      harnessAgentOfTerminal(
+        [{ state: 'working', terminalId: 'term-a', installationId: 'inst-claude' }],
+        inventory,
+        'term-a'
+      )
+    ).toEqual({ id: 'claude-code', name: 'Claude Code' })
+    // A family ADEA does not know keeps the host's name.
+    expect(
+      harnessAgentOfTerminal(
+        [{ state: 'starting', terminalId: 'term-a', installationId: 'inst-new' }],
+        inventory,
+        'term-a'
+      )
+    ).toEqual({ id: 'newcomer', name: 'Newcomer CLI' })
+  })
+
+  test('a shell terminal, an ended run or an unlisted installation names none', () => {
+    const run = { state: 'working', terminalId: 'term-a', installationId: 'inst-claude' } as const
+    expect(harnessAgentOfTerminal([run], inventory, 'term-b')).toBeUndefined()
+    expect(
+      harnessAgentOfTerminal([{ ...run, state: 'completed' }], inventory, 'term-a')
+    ).toBeUndefined()
+    expect(harnessAgentOfTerminal([run], [], 'term-a')).toBeUndefined()
+  })
+
+  test('reads the runs, then the inventory only for a terminal a live run is bound to', async () => {
+    const asked: string[] = []
+    const execute = async (command: DevCommand) => {
+      asked.push(command.operation)
+      return command.operation === 'dev.harness.runs'
+        ? ({
+            ok: true,
+            value: {
+              items: [
+                {
+                  runtimeSessionId: 'session-a',
+                  state: 'working',
+                  terminalId: 'term-a',
+                  installationId: 'inst-claude',
+                },
+              ],
+            },
+          } as never)
+        : ({ ok: true, value: { items: inventory } } as never)
+    }
+    expect(
+      await readTerminalHarnessAgent({
+        execute,
+        scope,
+        runtimeSessionId: 'session-a',
+        terminalId: 'term-a',
+      })
+    ).toEqual({ id: 'claude-code', name: 'Claude Code' })
+    expect(asked).toEqual(['dev.harness.runs', 'dev.harness.inventory'])
+    asked.length = 0
+    expect(
+      await readTerminalHarnessAgent({
+        execute,
+        scope,
+        runtimeSessionId: 'session-a',
+        terminalId: 'term-shell',
+      })
+    ).toBeUndefined()
+    expect(asked).toEqual(['dev.harness.runs'])
+    expect(
+      await readTerminalHarnessAgent({
+        execute: async () => {
+          throw new Error('offline')
+        },
+        scope,
+        runtimeSessionId: 'session-a',
+        terminalId: 'term-a',
+      })
+    ).toBeUndefined()
+  })
+})
+
+// Dec 2 feedback: a session always keeps a terminal, so a terminal that exited (a quit harness
+// program, `exit` in a shell) never leaves an ended screen when the pane can start a shell.
+test('an exited terminal gets a shell in its place whenever the pane can start one', () => {
+  expect(afterTerminalEnded({ canStartShell: true })).toBe('shell')
+  expect(afterTerminalEnded({ canStartShell: false })).toBe('ended')
 })

@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RelaySessionApprovalState } from '@adea-ai/api-client/relay-session'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, onSettled, Show } from 'solid-js'
@@ -89,7 +90,7 @@ export function RelaySessionPanel(props: {
       case 'pending':
         return 'Not approved'
       default:
-        return unreachable() ? 'Unavailable' : 'Checking…'
+        return unreachable() ? 'Unavailable' : undefined
     }
   }
   const shown = () =>
@@ -104,9 +105,16 @@ export function RelaySessionPanel(props: {
           label="Relay approval"
           description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
         >
-          <Badge variant={state()?.state === 'approved' ? 'secondary' : 'outline'} role="status">
-            {statusLabel()}
-          </Badge>
+          <Show when={statusLabel()} fallback={<Spinner size="sm" label="Checking this browser" />}>
+            {(label) => (
+              <Badge
+                variant={state()?.state === 'approved' ? 'secondary' : 'outline'}
+                role="status"
+              >
+                {label()}
+              </Badge>
+            )}
+          </Show>
         </SettingsRow>
         <Show when={notice()}>
           {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}

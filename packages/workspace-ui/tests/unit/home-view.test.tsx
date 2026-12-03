@@ -42,10 +42,10 @@ const button = (name: string) =>
       candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name
   )
 
-test('Home starts on the theme color, with the greeting and empty widget states', async () => {
+test('Home starts on the theme’s first scene, with the greeting and empty widget states', async () => {
   dispose = render(() => <HomeView userName="Andrew" />, document.body)
   await settle()
-  expect(document.querySelector('img')).toBeNull()
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
   expect(text()).toContain(', Andrew')
   expect(text()).toContain('All clear')
   expect(text()).toContain('Nothing running')
@@ -150,7 +150,12 @@ test('a picked scene draws behind Home', async () => {
 test('a plain color background shows no scene image', async () => {
   localStorage.setItem(
     HOME_SETTINGS_STORAGE_KEY,
-    JSON.stringify({ ...defaultHomeSettings, background: 'color', color: 'muted' })
+    JSON.stringify({
+      ...defaultHomeSettings,
+      background: 'color',
+      backgroundChosen: true,
+      color: 'muted',
+    })
   )
   dispose = render(() => <HomeView />, document.body)
   await settle()
@@ -225,6 +230,39 @@ test('Customize offers Image and Color, with Rotate and Upload as cards in the i
   expect(document.querySelector('[aria-label="Change"]')).toBeNull()
   expect(button('Moonlit harbor')).toBeDefined()
   expect(button('Koi garden')).toBeUndefined()
+})
+
+test('Customize draws each widget row with the icon its card header draws', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  const { HOME_WIDGETS } = await import('../../src/home-settings')
+  const widgets = Object.fromEntries(HOME_WIDGETS.map(({ id }) => [id, true]))
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify({ ...sceneSettings, widgets }))
+  dispose = render(
+    () => (
+      <>
+        <HomeView />
+        <HomeCustomizeSheet
+          open
+          onOpenChange={() => {}}
+          settings={defaultHomeSettings}
+          theme="dark"
+          onChange={() => {}}
+          hasUpload={false}
+          onUploaded={() => {}}
+        />
+      </>
+    ),
+    document.body
+  )
+  await settle()
+  for (const { id, label } of HOME_WIDGETS) {
+    const row = document.querySelector(`[data-home-widget-row="${id}"]`)!
+    expect(row.textContent).toContain(label)
+    const rowIcon = row.querySelector('svg')!.getAttribute('class')
+    const cardIcon = document.querySelector(`[data-home-widget="${id}"] svg`)!.getAttribute('class')
+    expect(rowIcon).toBeTruthy()
+    expect(rowIcon).toBe(cardIcon)
+  }
 })
 
 test('the Color tab is the Appearance accent control: theme grounds, then Custom', async () => {

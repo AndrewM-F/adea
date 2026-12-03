@@ -96,7 +96,11 @@ describe('in-pane search state', () => {
     let state = searchOpen(createSearchState())
     expect(searchPresentation(state).count).toBe('')
     state = searchSetQuery(state, 'bun test')
-    expect(searchPresentation(state)).toMatchObject({ count: 'Searching…', steppable: false })
+    expect(searchPresentation(state)).toMatchObject({
+      count: '',
+      searching: true,
+      steppable: false,
+    })
     state = searchSetResults(state, { resultCount: 12, resultIndex: 2 })
     expect(searchPresentation(state)).toEqual({ count: '3 of 12 matches', steppable: true })
     // An out-of-range index never fabricates an ordinal.

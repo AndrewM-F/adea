@@ -46,7 +46,7 @@ test('Dev reauthorizes a remote child on reopen and fails closed after revocatio
     (window as unknown as { remoteChildHarness: { defer(): void } }).remoteChildHarness.defer()
   )
   await page.getByRole('button', { name: 'Open child in Dev' }).click()
-  await expect(page.getByRole('status')).toContainText('Checking access')
+  await expect(page.getByRole('status', { name: 'Checking access', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Back to Dev' }).click()
   await page.evaluate(() =>
     (window as unknown as { remoteChildHarness: { release(): void } }).remoteChildHarness.release()

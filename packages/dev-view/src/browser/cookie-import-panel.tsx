@@ -27,6 +27,7 @@ import {
   type CookieSourceDomain,
 } from './cookie-import-model'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -272,7 +273,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                 )}
               </Show>
               <Show when={domains.loading}>
-                <span class="dev-terminal-muted">Reading domains…</span>
+                <Spinner size="sm" label="Reading domains" />
               </Show>
               <div class="dev-browser__cookies-domain-list" aria-label="Domains">
                 <For each={extra()}>
@@ -361,7 +362,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
             )}
           </Show>
           <Show when={sources.loading}>
-            <span class="dev-terminal-muted">Reading browser profiles…</span>
+            <Spinner size="sm" label="Reading browser profiles" />
           </Show>
           <For each={sources()?.items ?? []}>
             {(source) => {

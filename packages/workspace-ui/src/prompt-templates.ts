@@ -1,0 +1,141 @@
+// The person's own prompt templates, offered beside the built-in suggestions under an empty New
+// conversation. They are a device preference kept in `localStorage`, like the composer's send key:
+// a template is a personal shortcut, not workspace content, so it never reaches a workspace or
+// another member.
+
+export type PromptTemplate = Readonly<{ id: string; title: string; prompt: string }>
+
+export type PromptTemplateInput = Readonly<{ title: string; prompt: string }>
+
+export const PROMPT_TEMPLATES_STORAGE_KEY = 'adea:prompt-templates:v1'
+/** A chip is one line: the title stays short. */
+export const PROMPT_TEMPLATE_TITLE_LIMIT = 40
+export const PROMPT_TEMPLATE_TEXT_LIMIT = 4000
+/** Enough for a row of chips that still fits under the composer. */
+export const PROMPT_TEMPLATE_LIMIT = 24
+
+// One shared copy, because the templates reach the page from more than one bundle.
+type TemplatesState = { value: readonly PromptTemplate[] | undefined; listeners: Set<() => void> }
+const STATE_KEY = Symbol.for('adea.workspace-ui.prompt-templates')
+const state: TemplatesState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
+  value: undefined,
+  listeners: new Set<() => void>(),
+}) as TemplatesState
+
+function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** A template's fields trimmed to their limits; `undefined` when either is empty. */
+export function cleanPromptTemplate(input: PromptTemplateInput): PromptTemplateInput | undefined {
+  const title = input.title.trim().replace(/\s+/g, ' ').slice(0, PROMPT_TEMPLATE_TITLE_LIMIT).trim()
+  const prompt = input.prompt.trim().slice(0, PROMPT_TEMPLATE_TEXT_LIMIT)
+  return title && prompt ? { title, prompt } : undefined
+}
+
+/** Reads a stored list entry by entry, so one bad entry never drops the rest. */
+export function normalizePromptTemplates(raw: unknown): readonly PromptTemplate[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const templates: PromptTemplate[] = []
+  for (const entry of raw) {
+    if (templates.length >= PROMPT_TEMPLATE_LIMIT) break
+    if (typeof entry !== 'object' || entry === null) continue
+    const { id, title, prompt } = entry as Record<string, unknown>
+    if (typeof id !== 'string' || !id || seen.has(id)) continue
+    if (typeof title !== 'string' || typeof prompt !== 'string') continue
+    const clean = cleanPromptTemplate({ title, prompt })
+    if (!clean) continue
+    seen.add(id)
+    templates.push(Object.freeze({ id, ...clean }))
+  }
+  return Object.freeze(templates)
+}
+
+/** The saved templates, in the person's order. */
+export function promptTemplates(): readonly PromptTemplate[] {
+  if (state.value === undefined) {
+    let raw: unknown = []
+    try {
+      raw = JSON.parse(storage()?.getItem(PROMPT_TEMPLATES_STORAGE_KEY) ?? '[]')
+    } catch {
+      // Unreadable storage reads as no templates.
+    }
+    state.value = normalizePromptTemplates(raw)
+  }
+  return state.value
+}
+
+function save(templates: readonly PromptTemplate[]): void {
+  state.value = Object.freeze([...templates])
+  try {
+    if (templates.length === 0) storage()?.removeItem(PROMPT_TEMPLATES_STORAGE_KEY)
+    else storage()?.setItem(PROMPT_TEMPLATES_STORAGE_KEY, JSON.stringify(templates))
+  } catch {
+    // The change still applies for this session.
+  }
+  for (const listener of state.listeners) listener()
+}
+
+function newTemplateId(): string {
+  const random =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `template-${random}`
+}
+
+/** Saves a new template at the end of the list; `undefined` when it is empty or the list is full. */
+export function addPromptTemplate(input: PromptTemplateInput): PromptTemplate | undefined {
+  const clean = cleanPromptTemplate(input)
+  const current = promptTemplates()
+  if (!clean || current.length >= PROMPT_TEMPLATE_LIMIT) return undefined
+  const template = Object.freeze({ id: newTemplateId(), ...clean })
+  save([...current, template])
+  return template
+}
+
+/** Replaces a template's title and prompt in place; an empty field leaves it unchanged. */
+export function updatePromptTemplate(id: string, input: PromptTemplateInput): void {
+  const clean = cleanPromptTemplate(input)
+  if (!clean) return
+  const current = promptTemplates()
+  if (!current.some((template) => template.id === id)) return
+  save(current.map((template) => (template.id === id ? Object.freeze({ id, ...clean }) : template)))
+}
+
+export function removePromptTemplate(id: string): void {
+  const current = promptTemplates()
+  if (!current.some((template) => template.id === id)) return
+  save(current.filter((template) => template.id !== id))
+}
+
+/** Moves a template one place up (-1) or down (1); the ends stay put. */
+export function movePromptTemplate(id: string, offset: -1 | 1): void {
+  const current = [...promptTemplates()]
+  const from = current.findIndex((template) => template.id === id)
+  const to = from + offset
+  if (from < 0 || to < 0 || to >= current.length) return
+  const [moved] = current.splice(from, 1)
+  current.splice(to, 0, moved!)
+  save(current)
+}
+
+/** Calls `listener` after the templates change, here or in another window; returns the way to stop. */
+export function subscribePromptTemplates(listener: () => void): () => void {
+  state.listeners.add(listener)
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
+    state.value = undefined
+    listener()
+  }
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+  return () => {
+    state.listeners.delete(listener)
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
+  }
+}

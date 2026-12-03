@@ -138,7 +138,45 @@ describe('harness install picker', () => {
     ;(host.querySelector('[aria-label="Install Pi"]') as HTMLButtonElement).click()
     await flush()
     expect(installs).toEqual(['pi'])
-    expect(host.querySelector('[aria-label="Install Pi"]')!.textContent).toBe('Installing…')
+    // A spinner says it is installing, never loading text.
+    const installing = host.querySelector('[aria-label="Install Pi"]')!
+    expect(installing.querySelector('[data-slot="spinner"]')).not.toBeNull()
+    expect(installing.textContent).not.toContain('…')
+    dispose()
+    host.remove()
+  })
+
+  // Dec 2 feedback: the dialog scrolled sideways. The three cards share the row, and the rest are
+  // a carousel that scrolls on its own.
+  test('the three cards fit the row and Discover more scrolls sideways on its own', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => {
+      const controller = createHarnessInstallController({
+        install: async (id) => status(id, 'installing'),
+        status: async (id) => status(id, 'installing'),
+      })
+      return (
+        <HarnessInstallPicker controller={controller} installed={new Set()} platform="darwin" />
+      )
+    }, host)
+    flushSync()
+    const picker = host.querySelector('[data-harness-install-picker]')!
+    // The dialog's body is a grid: without min-w-0 a wide row widens the dialog itself.
+    expect(picker.classList.contains('min-w-0')).toBe(true)
+    const cards = [...host.querySelectorAll('[aria-label="Recommended harnesses"] > li')]
+    expect(cards).toHaveLength(3)
+    for (const card of cards) expect(card.classList.contains('min-w-0')).toBe(true)
+    ;[...host.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Discover more')!
+      .click()
+    flushSync()
+    const more = host.querySelector('[aria-label="More harnesses"]')!
+    const carousel = more.closest('[data-slot="scroll-area"]')!
+    expect(carousel).not.toBeNull()
+    expect(carousel.classList.contains('overflow-x-auto')).toBe(true)
+    expect(carousel.classList.contains('snap-x')).toBe(true)
+    expect(more.querySelector('li')!.classList.contains('snap-start')).toBe(true)
     dispose()
     host.remove()
   })

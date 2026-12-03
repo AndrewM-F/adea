@@ -6,6 +6,7 @@ import {
   useModelConnectionsQuery,
 } from '@adea-ai/data/model-connections'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal, Show } from 'solid-js'
 
@@ -107,9 +108,10 @@ export function ModelSetupLine(props: { setup: ModelSetup }) {
                 disabled={props.setup.busy()}
                 onClick={() => void props.setup.run(action().kind)}
               >
-                {props.setup.busy() && action().kind === 'start_host'
-                  ? 'Starting…'
-                  : action().label}
+                <Show when={props.setup.busy() && action().kind === 'start_host'}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                {action().label}
               </Button>
             )}
           </Show>

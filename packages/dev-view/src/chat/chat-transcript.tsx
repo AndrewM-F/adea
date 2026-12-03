@@ -91,6 +91,7 @@ import {
   type WorkEntry,
   type WorkNode,
 } from './model/work-view'
+import { lifecycleKindWords } from './model/lifecycle'
 import { ChatApproval } from './chat-approval'
 import { CallAlert, CallLine, WorkTitleText } from './chat-calls'
 import { ResultLine } from './chat-results'
@@ -171,6 +172,9 @@ const KIND_TITLES: Partial<Record<RuntimeEvent['kind'], string>> = {
   'session.completed': 'Session completed',
   'session.failed': 'Session failed',
   'session.cancelled': 'Session cancelled',
+  'run.failed': 'Agent failed',
+  'run.cancelled': 'Agent stopped',
+  'run.disconnected': 'Agent disconnected',
   'capability.degraded': 'Capability degraded',
   'capability.restored': 'Capability restored',
   'turn.result': 'Turn finished',
@@ -179,10 +183,12 @@ const KIND_TITLES: Partial<Record<RuntimeEvent['kind'], string>> = {
 }
 
 function noticeTone(kind: RuntimeEvent['kind']): 'neutral' | 'warning' | 'danger' | 'success' {
-  if (kind === 'session.failed') return 'danger'
+  if (kind === 'session.failed' || kind === 'run.failed') return 'danger'
   if (
     kind === 'session.cancelled' ||
     kind === 'session.disconnected' ||
+    kind === 'run.cancelled' ||
+    kind === 'run.disconnected' ||
     kind === 'capability.degraded'
   )
     return 'warning'
@@ -190,11 +196,23 @@ function noticeTone(kind: RuntimeEvent['kind']): 'neutral' | 'warning' | 'danger
   return 'neutral'
 }
 
-function noticeTitle(item: ChatTranscriptItem): string {
-  // A payload-supplied name (already bounded and redacted) wins; the wire kind
-  // is the fallback, so no event is ever left without words.
-  if (item.label !== item.kind) return item.label
-  return KIND_TITLES[item.kind] ?? item.kind
+/**
+ * A status notice's words: a payload-supplied name (already bounded and redacted) wins, then the
+ * kind's title. With neither, the host's own sentence is the title, and failing that the kind in
+ * words: a wire name such as `run.disconnected` is never shown. The description repeats nothing.
+ */
+export function noticeLines(
+  item: Pick<ChatTranscriptItem, 'kind' | 'label' | 'text'>
+): Readonly<{ title: string; description?: string }> {
+  const named =
+    item.label !== item.kind
+      ? item.label
+      : Object.hasOwn(KIND_TITLES, item.kind)
+        ? KIND_TITLES[item.kind]
+        : undefined
+  const text = item.text?.trim() ? item.text : undefined
+  if (named) return text && text !== named ? { title: named, description: text } : { title: named }
+  return { title: text ?? lifecycleKindWords(item.kind) }
 }
 
 /** The kind's stated outcome, and nothing a payload hints at. */
@@ -218,7 +236,7 @@ function activityTitle(item: ChatTranscriptItem): string {
   if (item.label !== item.kind) return item.label
   if (item.role === 'tool') return 'Tool'
   if (item.role === 'subagent') return 'Subagent'
-  return item.kind
+  return lifecycleKindWords(item.kind)
 }
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -1239,8 +1257,8 @@ function NoticeEntry(props: { entry: ChatTurnNotice }): JSX.Element {
       <Marker
         variant="note"
         tone={noticeTone(item().kind)}
-        label={noticeTitle(item())}
-        description={item().text}
+        label={noticeLines(item()).title}
+        description={noticeLines(item()).description}
       />
     </div>
   )

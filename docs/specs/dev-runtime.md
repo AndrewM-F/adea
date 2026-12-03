@@ -392,6 +392,7 @@ type RuntimeSession = {
   activeHarnessRunId?: string
   lifecycle: RuntimeSessionState
   archived: boolean
+  hasActivity?: boolean // false at create; true once a line, prompt or agent turn happened
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
@@ -1762,6 +1763,30 @@ that drives `archived → restoring → restored` and set/clear
 removes the session from the active list, never stops a terminal, harness,
 browser, device, or process, and never deletes worktree data. Worktree archive
 (`dev.worktree.archive`) remains a separate decision.
+
+Because archive and rename are navigation metadata, they accept any
+`expectedGeneration` from 1 to the session's current generation: a harness
+launch or input transfer bumps the generation without the client's list hearing
+of it, and a person's close bound to the generation the list last read was
+refused `stale_generation` ("is owned by generation 2"). A generation the
+session never reached is still refused. Unarchive and delete keep the exact
+generation check.
+
+`RuntimeSession.hasActivity` is `false` when `dev.session.create` commits the
+session and becomes `true`, durably and once, when the session has activity: a
+chunk with Enter (CR or LF) written into one of its terminals by a person's
+write stream, the person's first prompt delivered at a harness launch, or an
+agent turn (an ACP reply or tool call). A launch alone, the memory preamble and
+unsubmitted typing are not activity. Setting it changes neither the generation
+nor the version, and a sibling authority writing back an older copy never
+clears it; absent means unknown (a session from an older host). Closing a
+session from its tab or row re-reads it: with `hasActivity: false` the client
+ends its live terminals, archives it and deletes it (`dev.session.delete`), so
+an untouched session never reaches the archive; otherwise, or when the read
+fails, it is archived. A harness run awaiting input in a session with
+`hasActivity: false` is the default agent waiting for its first message and
+shows as idle, not "Needs you"; a run awaiting approval always needs the
+person, and each leaf that needs the person names what it waits for on hover.
 
 ### Historical CP Pi child references
 
@@ -4994,6 +5019,14 @@ it. Kinds: `S` (shell and prompt mode), `A` (prompt), `C` (command line), `D`
 (exit code), `P` (cwd), `G` (git branch), `N` (the Node.js version on PATH,
 sent only when PATH changes).
 
+Core repaints only the screen when a viewer attaches, so the host keeps each
+terminal's last `S`, `P`, `G`, `N` (and prompt context) and sends them first on
+every read stream. A wrapped shell reports them at its first prompt, usually
+before any viewer has attached, so `dev.terminal.create` seeds them: `S` from the
+shell kind and prompt mode it launched, `P` from the worktree root, and `G` from
+the branch the root's `HEAD` names (read from the file; no git process runs). The
+shell's own reports replace the seed.
+
 #### Adea and Shell (PS1)
 
 A device preference picks the view, Adea by default. The Adea view is laid out
@@ -5017,8 +5050,15 @@ toolbar stays in place. The wrapper clears the shell's prompt
   Down. Paths come from `dev.terminal.pathComplete`, which lists names (and
   whether each is a folder) from the shell's last verified cwd; a terminal on an
   added machine completes no paths.
-  Ctrl+C clears the input, or interrupts on an empty one. Typing in the grid at
-  the prompt moves to the input. While a command runs the input keeps its place
+  The ghost suggestion's history is the project's: every terminal of the project
+  adds the commands it runs to one newest-first list kept on the device (200
+  commands, 50 projects), so a new terminal suggests what an earlier one ran.
+  Ctrl+C clears the input, or interrupts on an empty one. With the wrapper live
+  and nothing running, the input is the only input: the pane opens on it, a
+  click on the output focuses it (a drag that selects text keeps the grid), and
+  typing or editing keys in the grid move to it, so nothing reaches the shell's
+  own (blank) prompt line. A pane that attached to a shell already at its prompt
+  has no prompt mark yet and counts as idle. While a command runs the input keeps its place
   (so the grid never resizes between commands) but takes no typing: focus moves
   to the terminal and every key goes to the program. A CLI agent or a
   full-screen program removes the input, since it draws its own. The grid shows
@@ -5074,12 +5114,26 @@ the shortcuts worth knowing from an empty pane (search, new worktree, sidebar,
 moving panes, settings), drawn from the shortcut registry so a moved chord shows
 its new keys.
 
-Closing the last terminal pane replaces it with that view. The outcome is
-reported by the close: when the runtime instance was ended
-(`dev.terminal.terminate`) the view says the terminal was closed and no longer
-uses memory (`terminal-freed`); when the renderer-only close left the instance
-running (no `dev.terminal.manage`) it says so (`terminal-kept`). New terminal
-starts a fresh instance for the selected session. A create the runtime refuses
+A session keeps at least one terminal. Its last terminal pane has no close:
+Close Pane is disabled there with "Close the session to end its last
+terminal", ⌘W does nothing, and Close all panes keeps the focused terminal
+(or the first). Ending that terminal means closing the session. The
+`terminal-freed` and `terminal-kept` outcomes remain for a layout that ends
+with no terminal pane (only editor panes closed onto the placeholder): when the
+runtime instance was ended (`dev.terminal.terminate`) the view says the
+terminal was closed and no longer uses memory (`terminal-freed`); when the
+renderer-only close left the instance running (no `dev.terminal.manage`) it
+says so (`terminal-kept`). New terminal starts a fresh instance for the
+selected session.
+
+A terminal whose process exits on its own (`exit`, Ctrl+D, a harness run as the
+terminal's program quitting) shows no ended screen. With
+`dev.terminal.manage`, the session's last terminal pane gets a fresh default
+shell in its place; a terminal beside other terminal panes closes its pane. The
+replacement is declined while the session is not the one on show or has ended
+(completed, failed, cancelled, archived), and after three shells in ten seconds
+(a shell that exits at once), when the pane says "This terminal has ended."
+Without `dev.terminal.manage` the pane says so too. A create the runtime refuses
 is shown as an error toast carrying the runtime's reason, never only announced.
 `dev.terminal.create` and a harness launch refuse a worktree whose root no
 longer exists on disk with `not_found` ("Project folder is missing: <path>")

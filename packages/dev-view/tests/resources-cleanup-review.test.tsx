@@ -63,7 +63,7 @@ describe('Clean-up review', () => {
       container
     )
     for (let tick = 0; tick < 10; tick += 1) await settle()
-    expect(container.textContent).not.toContain('Checking archived worktrees')
+    expect(container.querySelector('[aria-label="Checking archived worktrees"]')).toBeNull()
     expect(container.textContent).toContain('worktree-24')
     expect(container.textContent).toContain('Clean up 25 items')
     expect(mostInFlight).toBeLessThanOrEqual(20)

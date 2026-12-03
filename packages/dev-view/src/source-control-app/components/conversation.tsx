@@ -5,6 +5,7 @@
  * string renders as text; nothing here forwards text to an agent.
  */
 import { matchShortcut } from '../../shortcuts'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -332,9 +333,7 @@ export function Conversation(props: {
         </p>
       </Show>
       <Show when={props.loading && !props.items}>
-        <p class="dev-scm-caption" role="status">
-          Loading the conversation…
-        </p>
+        <LoadingIndicator label="Loading the conversation" />
       </Show>
 
       <For each={entries() ?? []}>

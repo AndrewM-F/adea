@@ -37,6 +37,7 @@ import { type JSX } from '@solidjs/web'
 
 import { AlertCircle } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia } from '@adea-ai/ui/components/ui/empty'
 import '@adea-ai/app-ui/dev-view.css'
 
@@ -601,10 +602,7 @@ export function DevSessionChat(
         when={conversation()}
         fallback={
           <Empty class="h-full" role="status">
-            <Show
-              when={attachmentError()}
-              fallback={<EmptyDescription>Opening conversation…</EmptyDescription>}
-            >
+            <Show when={attachmentError()} fallback={<Spinner label="Opening conversation" />}>
               <EmptyMedia variant="icon">
                 <AlertCircle aria-hidden="true" />
               </EmptyMedia>

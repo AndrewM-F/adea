@@ -37,10 +37,12 @@ const channel = (id: string, title: string) =>
   }) as unknown as ChannelSummary
 
 const archived: string[] = []
+const markedUnread: string[] = []
 
 /** Delete waits for its Undo window; the tests shorten it unless they press Undo. */
 function renderSidebar(count: number, deleteUndoMs = 0) {
   archived.length = 0
+  markedUnread.length = 0
   const channels = Array.from({ length: count }, (_, index) =>
     channel(`c${index}`, `Topic ${index}`)
   )
@@ -62,6 +64,9 @@ function renderSidebar(count: number, deleteUndoMs = 0) {
         deleteUndoMs={deleteUndoMs}
         onCreateConversation={() => undefined}
         onMarkAllRead={() => undefined}
+        onMarkChannelUnread={async (target) => {
+          markedUnread.push(target.id)
+        }}
         onOpenAgents={() => undefined}
         onRenameChannel={async () => undefined}
         onSelectChannel={() => undefined}
@@ -112,7 +117,7 @@ test('no row menu, tooltip or action button mounts until the row is used', async
   expect(document.querySelectorAll('[data-row-action-placeholder]')).toHaveLength(80)
   // Keyboard and screen-reader users still find both actions by name.
   expect(control('Conversation options for Topic 7').getAttribute('aria-haspopup')).toBe('menu')
-  expect(control('Delete Topic 7').tagName).toBe('BUTTON')
+  expect(control('Delete conversation Topic 7').tagName).toBe('BUTTON')
 
   // A mouse over one row mounts that row's controls only.
   rowOf('Topic 3').dispatchEvent(
@@ -137,12 +142,12 @@ test('a placeholder draws the same control as the one that replaces it', async (
   renderSidebar(2)
   await settle()
   const options = markup(control('Conversation options for Topic 1'))
-  const remove = markup(control('Delete Topic 1'))
+  const remove = markup(control('Delete conversation Topic 1'))
   ;(rowOf('Topic 1').querySelector('[data-conventional-nav-item]') as HTMLElement).focus()
   await settle()
   expect(menuTriggers()).toHaveLength(1)
   expect(markup(control('Conversation options for Topic 1'))).toEqual(options)
-  expect(markup(control('Delete Topic 1'))).toEqual(remove)
+  expect(markup(control('Delete conversation Topic 1'))).toEqual(remove)
 })
 
 test('the first press on a placeholder opens the menu or runs the action', async () => {
@@ -159,7 +164,7 @@ test('the first press on a placeholder opens the menu or runs the action', async
   expect(menus).toHaveLength(1)
   expect(menus[0]!.id.startsWith(trigger.id.replace(/-trigger$/, ''))).toBe(true)
 
-  control('Delete Topic 0').click()
+  control('Delete conversation Topic 0').click()
   await settle()
   expect(archived).toEqual(['c0'])
   expect(rowOf('Topic 0')).toBeUndefined()
@@ -169,9 +174,9 @@ test('the first press on a placeholder opens the menu or runs the action', async
 test('Delete hides the row at once and keeps focus in the list, archiving nothing yet', async () => {
   renderSidebar(3, 60_000)
   await settle()
-  control('Delete Topic 1').focus()
+  control('Delete conversation Topic 1').focus()
   await settle()
-  control('Delete Topic 1').click()
+  control('Delete conversation Topic 1').click()
   await settle()
   expect(rowOf('Topic 1')).toBeUndefined()
   // Focus moves to the next conversation instead of falling to the page.
@@ -183,7 +188,7 @@ test('Delete hides the row at once and keeps focus in the list, archiving nothin
 test('a delete still waiting is sent when the sidebar goes away', async () => {
   renderSidebar(2, 60_000)
   await settle()
-  control('Delete Topic 0').click()
+  control('Delete conversation Topic 0').click()
   await settle()
   expect(archived).toEqual([])
   dispose?.()
@@ -209,9 +214,14 @@ test('the options menu leads each item with its icon and ends with Delete', asyn
   control('Conversation options for Topic 1').click()
   await settle()
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  expect(items.map((item) => item.dataset.menuItemId)).toEqual(['rename', 'copy-link', 'delete'])
+  expect(items.map((item) => item.dataset.menuItemId)).toEqual([
+    'rename',
+    'copy-link',
+    'mark-unread',
+    'delete',
+  ])
   for (const item of items) expect(item.querySelector('svg')).not.toBeNull()
-  choose(items[2]!)
+  choose(items[3]!)
   await settle()
   expect(archived).toEqual(['c1'])
 })
@@ -225,8 +235,38 @@ test('a right-click on a conversation opens its options at the pointer', async (
   )
   await settle()
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  expect(items.map((entry) => entry.dataset.menuItemId)).toEqual(['rename', 'copy-link', 'delete'])
-  choose(items[2]!)
+  expect(items.map((entry) => entry.dataset.menuItemId)).toEqual([
+    'rename',
+    'copy-link',
+    'mark-unread',
+    'delete',
+  ])
+  choose(items[3]!)
   await settle()
   expect(archived).toEqual(['c2'])
+})
+
+test('Mark unread in a conversation menu marks that conversation unread', async () => {
+  renderSidebar(2)
+  await settle()
+  control('Conversation options for Topic 0').click()
+  await settle()
+  choose(menuItem('Mark unread') as HTMLElement)
+  await settle()
+  expect(markedUnread).toEqual(['c0'])
+})
+
+test('the delete button names the conversation, and its tooltip says Delete conversation', async () => {
+  renderSidebar(1)
+  await settle()
+  control('Delete conversation Topic 0').focus()
+  await settle()
+  const real = control('Delete conversation Topic 0')
+  expect(real.hasAttribute('data-row-action-placeholder')).toBe(false)
+  real.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))
+  real.dispatchEvent(new FocusEvent('focus'))
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  await settle()
+  const tip = document.querySelector('[role="tooltip"]')
+  expect(tip?.textContent).toBe('Delete conversation')
 })

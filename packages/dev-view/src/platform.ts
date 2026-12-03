@@ -79,6 +79,12 @@ export type DevWorkspaceProjection = Readonly<{
       generation?: number
       /** The session primary PTY; absence never selects another terminal. */
       terminalId?: string
+      /**
+       * The session has had activity (`RuntimeSession.hasActivity`): closing one without any
+       * deletes it instead of archiving it, and its agent waiting for a first message does not
+       * need the person.
+       */
+      hasActivity?: boolean
     }>[]
   }>[]
 }>

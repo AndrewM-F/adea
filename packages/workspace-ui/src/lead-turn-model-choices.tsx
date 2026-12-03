@@ -7,23 +7,21 @@ import {
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
-import { Brain, ChevronDown, CreditCard } from '@lucide/solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
-import { type JSX } from '@solidjs/web'
+import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
+import { CreditCard } from '@lucide/solid'
+import { createMemo, For, Show } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
 import {
+  leadEffortLevel,
   projectModelReadiness,
   projectRoleModel,
   projectSelectableModels,
@@ -79,7 +77,9 @@ function useLeadModelInventory(props: { client: AgentHqApiClient; workspaceId: s
   }
   /** The model the workspace default names for a role, when it is ready on this target. */
   const defaultModel = (role: Role) => projectRoleModel(currentInventory(), currentDefaults(), role)
-  return { inventory, currentInventory, defaultModel }
+  /** The reasoning level the workspace default names for a role, if any. */
+  const defaultLevel = (role: Role) => currentDefaults()?.[role]?.thinkingLevel
+  return { inventory, currentInventory, defaultModel, defaultLevel }
 }
 
 function LeadTurnModelChoicesForClient(props: {
@@ -89,7 +89,7 @@ function LeadTurnModelChoicesForClient(props: {
   onChange: (choices: LeadRequestedChoices) => void
   payerOnly?: boolean
 }) {
-  const { inventory, currentInventory, defaultModel } = useLeadModelInventory(props)
+  const { inventory, currentInventory, defaultModel, defaultLevel } = useLeadModelInventory(props)
   // Why no model can run (the Pi host is down, no provider key yet), named in the menu with its fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
@@ -134,20 +134,14 @@ function LeadTurnModelChoicesForClient(props: {
   }
   /**
    * Sets the lead's reasoning effort. On the workspace default it pins the default's model with
-   * that effort for the next turn; "Harness default" drops the effort and keeps the model.
+   * that effort for the next turn. Every option is a real level; there is no "default" row.
    */
   const pickEffort = (role: Role, effort: string) => {
     const model = effective(role)
     if (!model) return
-    if (effort === DEFAULT) {
-      const chosen = props.choices[role]
-      if (!chosen?.thinkingLevel) return
-      const { thinkingLevel: _dropped, ...rest } = chosen
-      props.onChange({ ...props.choices, [role]: rest })
-      return
-    }
     const level = model.thinkingLevels?.find((item) => item === effort)
     if (!level) return
+    if (level === leadEffort() && !props.choices[role]?.thinkingLevel) return
     props.onChange({ ...props.choices, [role]: { ...model.choice, thinkingLevel: level } })
   }
   /** The model the next lead turn asks for: the pick, else the workspace default. */
@@ -176,7 +170,7 @@ function LeadTurnModelChoicesForClient(props: {
   const modelOptions = (role: Role): ModelOption[] => [
     {
       id: DEFAULT,
-      label: 'Workspace default',
+      label: 'Default',
       provider: 'Workspace',
       description: defaultModel(role)?.choice.providerModel ?? 'Set in workspace settings',
     },
@@ -232,9 +226,13 @@ function LeadTurnModelChoicesForClient(props: {
   // Reasoning as its own pill with the Dev composer's icon. Delegated agents use the workspace's model for them
   // (Settings › Agent models), so the composer has no second model selector.
   const leadEfforts = () => effortOptions(effective('lead')?.thinkingLevels) ?? []
-  const leadEffort = () => props.choices.lead?.thinkingLevel
-  const leadEffortLabel = () =>
-    leadEfforts().find((option) => option.id === leadEffort())?.label ?? 'Harness default'
+  /** The level the next turn runs at: the pick, else the workspace default's, else Pi's own. */
+  const leadEffort = () =>
+    leadEffortLevel(
+      effective('lead')?.thinkingLevels,
+      props.choices.lead?.thinkingLevel,
+      props.choices.lead ? undefined : defaultLevel('lead')
+    )
   return (
     <div
       role="group"
@@ -250,58 +248,19 @@ function LeadTurnModelChoicesForClient(props: {
           searchThreshold={0}
           footer={setupFooter()}
           onChange={(id) => pick('lead', id)}
-          {...(!models().length && inventory.isFetching
-            ? { disabledReason: 'Checking models…' }
-            : {})}
+          {...(!models().length && inventory.isFetching ? { disabledReason: '' } : {})}
         />
-        {/* Always beside the model, as in the Dev chat composer. A model with one level states
-            the harness default and cannot change it. */}
-        <Show
-          when={leadEfforts().length > 0}
-          fallback={
-            <PromptInputControl
-              type="button"
-              class="shrink"
-              aria-disabled="true"
-              aria-label="Reasoning: Harness default"
-              title={
-                effective('lead')
-                  ? 'This model has one reasoning level'
-                  : 'Reasoning levels appear once a model is ready'
-              }
-            >
-              <Brain aria-hidden="true" />
-              <span data-control-label="">Harness default</span>
-            </PromptInputControl>
-          }
-        >
-          <ComposerPicker
-            label="Reasoning"
-            text={leadEffortLabel()}
-            icon={<Brain aria-hidden="true" />}
-          >
-            <DropdownMenuRadioGroup
-              value={leadEffort() ?? DEFAULT}
-              onChange={(value: unknown) => typeof value === 'string' && pickEffort('lead', value)}
-            >
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Reasoning</DropdownMenuLabel>
-                <DropdownMenuRadioItem closeOnSelect value={DEFAULT}>
-                  <OptionText name="Harness default" />
-                </DropdownMenuRadioItem>
-                <For each={leadEfforts()}>
-                  {(option) => (
-                    <DropdownMenuRadioItem closeOnSelect value={option.id}>
-                      <OptionText name={option.label} />
-                    </DropdownMenuRadioItem>
-                  )}
-                </For>
-              </DropdownMenuGroup>
-            </DropdownMenuRadioGroup>
-          </ComposerPicker>
+        <Show when={!models().length && inventory.isFetching}>
+          <Spinner size="sm" label="Checking models" />
         </Show>
+        {/* Beside the model, as in the Dev chat composer: always a real level. */}
+        <ComposerEffortPill
+          options={leadEfforts()}
+          value={leadEffort()}
+          onChange={(level) => pickEffort('lead', level)}
+        />
       </Show>
-      <ComposerPicker
+      <ComposerMenuPill
         label="Who pays"
         text={payerLabel(props.choices.payer)}
         icon={<CreditCard aria-hidden="true" />}
@@ -332,9 +291,18 @@ function LeadTurnModelChoicesForClient(props: {
           </DropdownMenuGroup>
         </DropdownMenuRadioGroup>
         <Show when={!payers().length}>
-          <p role="status" class="text-muted-foreground px-2 py-1.5 text-xs">
-            {inventory.isFetching ? 'Checking payers…' : 'No ready payers right now.'}
-          </p>
+          <Show
+            when={!inventory.isFetching}
+            fallback={
+              <div class="px-2 py-1.5">
+                <Spinner size="sm" label="Checking payers" />
+              </div>
+            }
+          >
+            <p role="status" class="text-muted-foreground px-2 py-1.5 text-xs">
+              No ready payers right now.
+            </p>
+          </Show>
         </Show>
         <Show when={conflict()}>
           {(text) => (
@@ -345,72 +313,30 @@ function LeadTurnModelChoicesForClient(props: {
         </Show>
         <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
           {props.payerOnly
-            ? 'Adea holds the group lead’s turn to this payer. You still review the exact payer before it starts.'
-            : 'Adea holds the turn to this payer. You still review the exact payer before the lead starts.'}
+            ? 'ADEA holds the group lead’s turn to this payer. You still review the exact payer before it starts.'
+            : 'ADEA holds the turn to this payer. You still review the exact payer before the lead starts.'}
         </p>
-      </ComposerPicker>
+      </ComposerMenuPill>
     </div>
   )
 }
 
-/** One line under the composer: whether the lead has a ready model, and when the payer is reviewed. */
-export function LeadTurnReadyLine(props: {
-  client: AgentHqApiClient
-  workspaceId: string
-  choices: LeadRequestedChoices
-}) {
+/** One line under the composer, only when no model can run: why, and its one-click fix. */
+export function LeadTurnSetupLine(props: { client: AgentHqApiClient; workspaceId: string }) {
   return (
     <Show when={props.client} keyed>
-      {(client) => <LeadTurnReadyLineForClient {...props} client={client} />}
+      {(client) => <LeadTurnSetupLineForClient workspaceId={props.workspaceId} client={client} />}
     </Show>
   )
 }
 
-function LeadTurnReadyLineForClient(props: {
-  client: AgentHqApiClient
-  workspaceId: string
-  choices: LeadRequestedChoices
-}) {
-  const { currentInventory, defaultModel } = useLeadModelInventory(props)
+function LeadTurnSetupLineForClient(props: { client: AgentHqApiClient; workspaceId: string }) {
   const setup = useModelSetup(props.client, () => props.workspaceId)
-  const lead = () => {
-    const chosen = props.choices.lead
-    if (!chosen) return defaultModel('lead')
-    return (
-      projectSelectableModels(currentInventory()).find(
-        (model) => choiceId(model.choice) === choiceId(chosen)
-      ) ?? null
-    )
-  }
-  // A lead whose model is paid another way than the payer asked for would be refused at prepare.
-  const ready = () => Boolean(lead()) && !payerConflict(props.choices.payer, lead())
-  const line = () =>
-    `${ready() ? 'Lead ready' : 'Choose a lead model'} · ${
-      props.choices.payer
-        ? `${payerLabel(props.choices.payer)} pays, reviewed when you send`
-        : 'payer reviewed when you send'
-    }`
   return (
-    <Show
-      when={!setup.block()}
-      fallback={
-        <div class="px-1 pt-1.5">
-          <ModelSetupLine setup={setup} />
-        </div>
-      }
-    >
-      <Show when={currentInventory()}>
-        <p
-          class="text-muted-foreground flex items-center gap-1.5 px-1 pt-1.5 text-xs"
-          data-lead-ready={ready() ? 'ready' : 'blocked'}
-        >
-          <span
-            aria-hidden="true"
-            class={`size-1.5 shrink-0 rounded-full ${ready() ? 'bg-success' : 'bg-warning'}`}
-          />
-          {line()}
-        </p>
-      </Show>
+    <Show when={setup.block()}>
+      <div class="px-1 pt-1.5">
+        <ModelSetupLine setup={setup} />
+      </div>
     </Show>
   )
 }
@@ -423,33 +349,5 @@ function OptionText(props: { name: string; detail?: string }) {
         <span class="text-muted-foreground min-w-0 truncate text-xs">{props.detail}</span>
       </Show>
     </span>
-  )
-}
-
-/** A compact pill in the composer bar that opens a menu of choices (T3 Code style). */
-function ComposerPicker(props: {
-  label: string
-  text: string
-  icon: JSX.Element
-  children: JSX.Element
-}) {
-  const [open, setOpen] = createSignal(false)
-  return (
-    <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start" gutter={6}>
-      {/* The Dev chat composer's pill (PromptInputControl), so both composers' controls match: the
-          value truncates in a narrow composer and, below its container breakpoint, the pill shows
-          only its icon (app-ui base.css), the tooltip keeping the full choice. */}
-      <DropdownMenuTrigger
-        as={PromptInputControl}
-        class="shrink"
-        aria-label={`${props.label}: ${props.text}`}
-        title={`${props.label}: ${props.text}`}
-      >
-        {props.icon}
-        <span data-control-label="">{props.text}</span>
-        <ChevronDown aria-hidden="true" class="shrink-0" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent class="w-72 max-w-full">{props.children}</DropdownMenuContent>
-    </DropdownMenu>
   )
 }

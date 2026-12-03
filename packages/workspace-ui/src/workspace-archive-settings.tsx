@@ -3,6 +3,7 @@ import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchiveWorkspaceMutation, useWorkspaceMembersQuery } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
@@ -100,7 +101,10 @@ export function WorkspaceArchiveSettings(props: {
                   aria-busy={archive.isPending ? 'true' : 'false'}
                   onClick={() => void confirmArchive()}
                 >
-                  {archive.isPending ? 'Archiving…' : 'Archive workspace'}
+                  <Show when={archive.isPending}>
+                    <Spinner size="sm" label={false} />
+                  </Show>
+                  Archive workspace
                 </Button>
                 <Button
                   variant="outline"

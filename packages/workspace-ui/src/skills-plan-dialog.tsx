@@ -1,7 +1,9 @@
 // The exact plan for an install, update, removal or adoption, and its receipt. Nothing is written until
 // Apply: the dialog lists every path, the lock file, conflicts with their choices, harnesses that
 // will see the change, and what to restart. Focus stays in the dialog and returns to the opener.
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -246,11 +248,12 @@ export default function SkillsPlanDialog(props: {
             }
             onClick={() => void apply()}
           >
-            {applying()
-              ? 'Applying…'
-              : props.request.action === 'install' || props.request.action === 'update'
-                ? 'Apply'
-                : PLAN_VERBS[props.request.action]}
+            <Show when={applying()}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            {props.request.action === 'install' || props.request.action === 'update'
+              ? 'Apply'
+              : PLAN_VERBS[props.request.action]}
           </Button>
         </Show>
       }
@@ -266,7 +269,7 @@ export default function SkillsPlanDialog(props: {
         >
           <Show
             when={plan.latest && !plan.loading}
-            fallback={<EmptyDescription role="status">Checking…</EmptyDescription>}
+            fallback={<LoadingIndicator label="Checking skills" />}
           >
             <SkillPlanBody plan={plan.latest!} choice={choice()} onChoose={setChoice} />
           </Show>

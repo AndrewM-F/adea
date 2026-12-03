@@ -39,6 +39,7 @@ describe('Adea settings sections', () => {
       'source-control',
       'input-notifications',
       'voice',
+      'prompts',
       'keyboard',
       'privacy-data',
       'device-sync',

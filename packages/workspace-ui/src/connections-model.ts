@@ -56,7 +56,11 @@ function versionParts(version: string): number[] {
     .map((part) => (Number.isFinite(part) ? part : 0))
 }
 
-/** True when `latest` is a newer dotted version than `installed`. */
+// A dated build (`2026.12.02-5c6ebdc`, Cursor's format): two builds of one day differ only by
+// their commit, and the feed only ever names the current one.
+const DATED_BUILD = /^(\d{4}\.\d{1,2}\.\d{1,2})-([0-9a-f]{6,40})$/
+
+/** True when `latest` is a newer version than `installed`: dotted, or a different dated build. */
 export function isNewerHarnessVersion(latest: string, installed: string): boolean {
   const left = versionParts(latest)
   const right = versionParts(installed)
@@ -64,7 +68,9 @@ export function isNewerHarnessVersion(latest: string, installed: string): boolea
     const difference = (left[index] ?? 0) - (right[index] ?? 0)
     if (difference !== 0) return difference > 0
   }
-  return false
+  const leftBuild = DATED_BUILD.exec(latest.trim())
+  const rightBuild = DATED_BUILD.exec(installed.trim())
+  return Boolean(leftBuild && rightBuild && leftBuild[2] !== rightBuild[2])
 }
 
 function usable(ref: CredentialRef): boolean {

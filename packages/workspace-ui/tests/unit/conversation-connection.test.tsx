@@ -79,7 +79,10 @@ test('a short drop never shows; a lasting one shows politely with Retry, and rec
   jest.advanceTimersByTime(1)
   flush()
   expect(notice()?.getAttribute('role')).toBe('status')
-  expect(notice()?.textContent).toContain('Reconnecting…')
+  expect(notice()?.querySelector('[data-slot="spinner"]')?.getAttribute('aria-label')).toBe(
+    'Reconnecting'
+  )
+  expect(notice()?.textContent).not.toContain('…')
 
   // Moving from one problem to the other keeps the notice up without a second wait.
   setState('refresh-failed')

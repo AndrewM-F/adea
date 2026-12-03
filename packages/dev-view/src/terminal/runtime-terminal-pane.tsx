@@ -15,17 +15,28 @@ import {
   untrack,
 } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 import type { DevRuntimeService } from '../platform'
 import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
 import { completeTerminalPath } from './path-completion'
 import { listLaunchableHarnesses } from './harness-launch'
+import type { CliAgent } from './agents'
+import { afterTerminalEnded, readTerminalHarnessAgent } from './session-run-terminal'
 import { runtimeHarnessInstallPort } from '../harness-install'
 import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
 import { reportTerminalAgent, reportTerminalCommand } from './running-agents'
-import { resolveSelectedTerminal } from './selected-terminal'
+import {
+  forgetTerminal,
+  rememberTerminal,
+  rememberedTerminal,
+  resolveSelectedTerminal,
+  terminalIdentity,
+} from './selected-terminal'
+import { profileShellName, reportTerminalShell } from './terminal-shells'
+import { projectCommandHistory, rememberProjectCommand } from './command-history'
 
 // The new-terminal flow ships with the pane chunk so the Dev View shell stays
 // free of shell-profile and toolbar-preference code.
@@ -42,7 +53,7 @@ type RuntimeTerminalState =
       reason: DevErrorCode
       message: string
       retryable: boolean
-      /** The terminal's process has exited; the pane offers a new terminal in its place. */
+      /** The terminal's process has exited and no shell could take its place. */
       ended?: true
     }>
   | Readonly<{
@@ -61,16 +72,29 @@ export type RuntimeTerminalPaneProps = Readonly<{
   worktreeLabel?: string
   /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
   branch?: string | undefined
+  /**
+   * Whose command history the command input suggests from (the project's id): every terminal
+   * with the same key shares one history. The worktree when absent.
+   */
+  historyKey?: string
   capabilityStatus: 'loading' | 'ready' | 'unavailable'
   canAttach?: boolean
   canInput?: boolean
   canManage?: boolean
   /** Opens a new terminal started with the chosen shell profile. */
   onNewTerminal?: () => void
+  /** See `TerminalPaneProps.onNewAgentTerminal`. */
+  onNewAgentTerminal?: (command: string) => void
   /** Told when this pane's terminal turns out to have exited, so a new one can take the pane. */
   onEnded?: (terminalId: string) => void
-  /** Starts a new terminal in this pane, in place of one that has exited. */
-  onReplace?: () => void
+  /**
+   * Called when this pane's terminal exited on its own (`exit`, Ctrl+D, a harness the host ran as
+   * the program quitting). A session always keeps a terminal, so there is no ended screen: the
+   * workspace starts a shell in this pane, or closes the pane when other terminal panes remain.
+   * Returns false when it could not (the session is going away, or shells keep exiting at once);
+   * the pane then says the terminal ended.
+   */
+  onReplace?: () => boolean
   /** See `TerminalPaneProps.onWorktreeCwd`. */
   onWorktreeCwd?: (relativePath: string | undefined) => void
   /** See `TerminalPaneProps.initialCommand`. */
@@ -135,21 +159,36 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     const current = state()
     return current.status === 'ready' ? current : undefined
   })
-  const fallbackMessage = () => {
+  const unavailableMessage = () => {
     const current = state()
-    return current.status === 'loading'
-      ? 'Connecting to the selected terminal…'
-      : current.status === 'unavailable'
-        ? current.message
-        : ''
+    return current.status === 'unavailable' ? current.message : ''
   }
+  /** The shell the wrapper reported; until it does, the one the host started. */
+  const [wrapperShell, setWrapperShell] = createSignal<string>()
+  const shellName = createMemo(() => {
+    const ready = readyState()
+    if (!ready) return undefined
+    return wrapperShell() ?? profileShellName(shellProfiles(), ready.terminal.shellProfileId)
+  })
+  let reportedShellFor: string | undefined
+  createEffect(
+    () => ({ terminalId: readyState()?.terminal.id, shell: shellName() }),
+    ({ terminalId, shell }) => {
+      if (reportedShellFor !== undefined && reportedShellFor !== terminalId) {
+        reportTerminalShell(reportedShellFor, undefined)
+        setWrapperShell(undefined)
+      }
+      reportedShellFor = terminalId
+      if (terminalId !== undefined) reportTerminalShell(terminalId, shell)
+    }
+  )
+  onCleanup(() => {
+    if (reportedShellFor !== undefined) reportTerminalShell(reportedShellFor, undefined)
+  })
+  const historyKey = () => props.historyKey ?? props.worktreeId
   const retryable = () => {
     const current = state()
     return current.status === 'unavailable' && current.retryable
-  }
-  const ended = () => {
-    const current = state()
-    return current.status === 'unavailable' && current.ended === true
   }
 
   let mounted = true
@@ -161,6 +200,70 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
    * the pane has attached again.
    */
   const [heldCommand, setHeldCommand] = createSignal<string>()
+  /**
+   * The harness the host runs as the program of the terminal on show (no shell around it), read
+   * from the session's runs; undefined for a shell terminal.
+   */
+  const [harnessAgent, setHarnessAgent] = createSignal<
+    Readonly<{ terminal: TerminalRecord; agent: CliAgent }> | undefined
+  >()
+  /** The pane has shown the host's harness, so a later report of no agent means it quit. */
+  let programShown = false
+  /** What the pane last reported running, so a harness read that lands mid-run counts as shown. */
+  let reportedAgent: CliAgent | undefined
+  const programAgent = () => {
+    const shown = harnessAgent()
+    return shown && shown.terminal === readyState()?.terminal ? shown.agent : undefined
+  }
+  /** Reads which harness the host's live run runs in `terminal`, for the terminal on show. */
+  const readHarnessAgent = (terminal: TerminalRecord) => {
+    const { runtime, scope } = untrack(() => ({ runtime: props.runtime, scope: props.scope }))
+    void readTerminalHarnessAgent({
+      execute: (command) => runtime.execute(command),
+      scope,
+      runtimeSessionId: terminal.runtimeSessionId,
+      terminalId: terminal.id,
+    }).then((agent) => {
+      if (!mounted || readyState()?.terminal !== terminal) return
+      // A read that finds nothing never takes away what an earlier read found.
+      if (!agent && untrack(harnessAgent)?.terminal === terminal) return
+      setHarnessAgent(agent ? { terminal, agent } : undefined)
+      if (agent && reportedAgent) programShown = true
+    })
+  }
+  /** The command line last checked against the host's runs, so each new one asks once. */
+  let probedCommand: string | undefined
+  createEffect(
+    () => readyState()?.terminal,
+    (terminal) => {
+      if (!terminal) return
+      programShown = false
+      reportedAgent = undefined
+      probedCommand = undefined
+      readHarnessAgent(terminal)
+    }
+  )
+  /**
+   * A command started that names no agent the pane knows (a harness the host typed by its full,
+   * versioned path) while no harness is known here: the host may have bound its run to this
+   * terminal after the pane's first read, so it is asked again, once per command.
+   */
+  const probeRunningCommand = (running: string | undefined) => {
+    const terminal = untrack(readyState)?.terminal
+    if (!terminal || running === undefined || reportedAgent || untrack(programAgent)) return
+    if (running === probedCommand) return
+    probedCommand = running
+    readHarnessAgent(terminal)
+  }
+  /**
+   * Hands an exited terminal's pane to the workspace (a shell in its place, or the pane closed).
+   * False when the pane cannot start terminals or the workspace declined; it then says it ended.
+   */
+  const replaceEnded = (): boolean => {
+    const replace = props.canManage === true ? props.onReplace : undefined
+    if (afterTerminalEnded({ canStartShell: replace !== undefined }) !== 'shell') return false
+    return replace?.() === true
+  }
   /** The terminal on show whose process the host confirmed exited after its stream closed. */
   const [endedTerminal, setEndedTerminal] = createSignal<TerminalRecord>()
   /**
@@ -194,9 +297,13 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         .then((result) => {
           if (expired()) return
           if (result.status !== 'ready' && result.ended) {
+            reportTerminalAgent(terminal.id, undefined)
+            // A session always keeps a terminal: a shell takes this one's place (or the pane
+            // closes beside other terminals) instead of an ended screen.
+            props.onEnded?.(terminal.id)
+            if (replaceEnded()) return
             // Said at once, not after a reload: the stream closed because the process exited.
             setEndedTerminal(terminal)
-            props.onEnded?.(terminal.id)
           }
           // The record can still read as running or stopping right after the stream closes.
           else if (attempt < ENDED_RECHECK_MS.length)
@@ -226,7 +333,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       // A capability re-read (ready, loading, ready again) for the terminal this
       // pane already shows keeps it: dropping to "Connecting…" unmounted the
       // terminal and replayed its whole scrollback.
-      const identity = `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}|${runtimeSessionId}|${worktreeId}|${terminalId ?? ''}`
+      const identity = terminalIdentity(scope, { runtimeSessionId, worktreeId, terminalId })
       const shown = untrack(state)
       const showing =
         shown.status === 'ready' && readyIdentity === identity && readyRuntime === runtime
@@ -274,7 +381,18 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       if (showing) return
 
       const controller = new AbortController()
-      setState({ status: 'loading' })
+      // A terminal this pane resolved before (the person is switching back to its session) is
+      // drawn at once and checked again behind it; anything else waits for the check.
+      const remembered = rememberedTerminal(runtime, identity)
+      if (remembered) {
+        readyIdentity = identity
+        readyRuntime = runtime
+        setState({
+          status: 'ready',
+          terminal: remembered,
+          connect: createTerminalRuntimeConnection({ runtime, terminal: remembered }).connect,
+        })
+      } else setState({ status: 'loading' })
       // The shell menu is offered only with host-confirmed profiles, and a failed
       // read leaves it out rather than blocking the terminal. The list is shared
       // by every pane on this runtime and scope.
@@ -294,10 +412,13 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         .then((result) => {
           if (controller.signal.aborted) return
           if (result.status !== 'ready') {
+            forgetTerminal(runtime, identity)
             if (result.ended) {
-              // An exited terminal stays exited: no Retry, a new terminal takes the pane instead.
-              setState({ ...result, message: 'This terminal has ended.', retryable: false })
+              // An exited terminal stays exited: no Retry. A shell takes the pane instead (the
+              // terminal ended while nothing showed it, or before a reload).
               props.onEnded?.(terminalId)
+              if (untrack(replaceEnded)) return
+              setState({ ...result, message: 'This terminal has ended.', retryable: false })
               return
             }
             setState({
@@ -307,6 +428,14 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             })
             return
           }
+          rememberTerminal(runtime, identity, result.terminal)
+          // The remembered record still stands: the pane already on show keeps its stream.
+          if (
+            remembered &&
+            remembered.id === result.terminal.id &&
+            remembered.generation === result.terminal.generation
+          )
+            return
           readyIdentity = identity
           readyRuntime = runtime
           setState({
@@ -320,6 +449,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         })
         .catch(() => {
           if (controller.signal.aborted) return
+          forgetTerminal(runtime, identity)
           setState({
             status: 'unavailable',
             reason: 'unavailable',
@@ -335,36 +465,33 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     <Show
       when={readyState()}
       fallback={
-        <div class="dev-pane-state__line" data-state={state().status}>
-          <span role="status">{fallbackMessage()}</span>
-          <Show when={retryable()}>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setRetrySequence((sequence) => sequence + 1)}
-            >
-              Retry terminal
-            </Button>
-          </Show>
-          <Show when={ended() && props.canManage === true && props.onReplace}>
-            {(replace) => (
-              <Button type="button" size="sm" variant="outline" onClick={() => replace()()}>
-                New terminal
+        <Show
+          when={state().status !== 'loading'}
+          fallback={
+            // No caption: the terminal on its way is a spinner in the middle of the pane.
+            <div class="h-full" data-state="loading">
+              <LoadingIndicator class="h-full" label="Connecting to the terminal" />
+            </div>
+          }
+        >
+          <div class="dev-pane-state__line" data-state={state().status}>
+            <span role="status">{unavailableMessage()}</span>
+            <Show when={retryable()}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRetrySequence((sequence) => sequence + 1)}
+              >
+                Retry terminal
               </Button>
-            )}
-          </Show>
-        </div>
+            </Show>
+          </div>
+        </Show>
       }
     >
       {(ready) => (
-        <Loading
-          fallback={
-            <p class="dev-pane-state__line" role="status" data-state="loading">
-              Loading terminal…
-            </p>
-          }
-        >
+        <Loading fallback={<LoadingIndicator class="h-full" label="Loading terminal" />}>
           <TerminalPane
             connect={ready().connect}
             fromSequence="0"
@@ -373,11 +500,26 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             worktreeId={ready().terminal.worktreeId}
             worktreeLabel={props.worktreeLabel}
             // The pane calls these from its effects; the terminal is read as it is now.
-            onAgent={(agent) => reportTerminalAgent(untrack(ready).terminal.id, agent)}
-            onRunningCommand={(running) =>
+            onAgent={(agent) => {
+              const terminal = untrack(ready).terminal
+              reportTerminalAgent(terminal.id, agent, terminal.runtimeSessionId)
+              reportedAgent = agent
+              // The host's harness quit back into its shell (a newer host runs it inside one):
+              // the terminal is a shell now, and ending it later is not the harness quitting.
+              const program = untrack(harnessAgent)
+              if (agent === undefined && program?.terminal === terminal && programShown)
+                setHarnessAgent(undefined)
+              if (agent !== undefined && program?.terminal === terminal) programShown = true
+            }}
+            {...(programAgent() ? { agentProgram: programAgent()! } : {})}
+            onRunningCommand={(running) => {
               reportTerminalCommand(untrack(ready).terminal.id, running)
-            }
+              probeRunningCommand(running)
+            }}
             branch={props.branch}
+            commandHistory={projectCommandHistory(historyKey())}
+            onCommand={(command) => rememberProjectCommand(untrack(historyKey), command)}
+            onShell={setWrapperShell}
             shellProfiles={shellProfiles()}
             currentShellProfileId={ready().terminal.shellProfileId}
             started
@@ -401,6 +543,9 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               scope: props.scope,
             })}
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
+            {...(props.canManage === true && props.onNewAgentTerminal
+              ? { onNewAgentTerminal: props.onNewAgentTerminal }
+              : {})}
             onConnectionClosed={() => checkEnded(ready().terminal)}
             ended={endedTerminal() === ready().terminal}
             onReattach={reattach}

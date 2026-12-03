@@ -102,6 +102,18 @@
       "development": "./src/chat/composer/index.ts",
       "import": "./dist/chat/composer/index.js"
     },
+    "./chat/chat-input": {
+      "types": "./dist/chat/chat-input.d.ts",
+      "solid": "./src/chat/chat-input.tsx",
+      "development": "./src/chat/chat-input.tsx",
+      "import": "./dist/chat/chat-input.js"
+    },
+    "./chat/composer-controls": {
+      "types": "./dist/chat/composer-controls.d.ts",
+      "solid": "./src/chat/composer-controls.tsx",
+      "development": "./src/chat/composer-controls.tsx",
+      "import": "./dist/chat/composer-controls.js"
+    },
     "./chat/lead-turn-transcript": {
       "types": "./dist/chat/lead-turn-transcript.d.ts",
       "solid": "./src/chat/lead-turn-transcript.tsx",
@@ -236,7 +248,7 @@
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.162.40",
+    "@adea-ai/ui": "0.164.0",
     "@adea-ai/workspace-nav": "workspace:*",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-css": "^6.3.1",

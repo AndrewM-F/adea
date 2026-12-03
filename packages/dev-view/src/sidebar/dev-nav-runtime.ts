@@ -201,18 +201,34 @@ const machineConnections = new Set<string>([
   'unreachable',
 ])
 
+const blockedDetail: Readonly<Record<string, string>> = {
+  permission: 'A program is waiting for your approval',
+  question: 'A program is waiting for your answer',
+  auth: 'A program is waiting for you to sign in',
+}
+
 /**
  * What the programs in a location's live terminals last reported (OSC 7501): blocked means it needs
  * the person, working means it is running. A terminal that never reported counts as nothing.
  */
-function locationStatus(terminals: readonly Record<string, unknown>[]): LeafStatus {
+function locationStatus(
+  terminals: readonly Record<string, unknown>[]
+): Readonly<{ status: LeafStatus; statusDetail?: string }> {
   let status: LeafStatus = 'idle'
   for (const terminal of terminals) {
     if (terminal.state !== 'running' || !isRecord(terminal.agentStatus)) continue
-    if (terminal.agentStatus.state === 'blocked') return 'needs_you'
+    if (terminal.agentStatus.state === 'blocked') {
+      const kind = terminal.agentStatus.kind
+      return {
+        status: 'needs_you',
+        statusDetail:
+          (typeof kind === 'string' ? blockedDetail[kind] : undefined) ??
+          'A program is waiting for you',
+      }
+    }
     if (terminal.agentStatus.state === 'working') status = 'running'
   }
-  return status
+  return { status }
 }
 
 /**
@@ -261,7 +277,7 @@ export async function listDevLocations(
                   label: root.label,
                   path: root.path,
                   runtimeSessionId: root.runtimeSessionId,
-                  status: locationStatus(
+                  ...locationStatus(
                     terminalRecords.filter((terminal) => terminal.worktreeId === root.id)
                   ),
                 },

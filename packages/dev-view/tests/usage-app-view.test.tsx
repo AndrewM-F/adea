@@ -204,7 +204,10 @@ describe('Usage app view (#251)', () => {
     const shownBefore = fallbacks
     const app = container.firstElementChild
     button('Refresh')?.click()
-    await waitFor(() => !text().includes('Reading transcripts…'), 'the refreshed report')
+    await waitFor(
+      () => !container.querySelector('[data-slot="spinner"][aria-label="Reading transcripts"]'),
+      'the refreshed report'
+    )
     expect(text()).toContain('By agent')
     button('Week')?.click()
     await waitFor(() => text().includes('Reading transcripts from your agents'), 'scanning')

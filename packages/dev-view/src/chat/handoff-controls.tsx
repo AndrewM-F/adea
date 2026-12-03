@@ -16,6 +16,7 @@ import { For, Show, createUniqueId } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { cn } from '@adea-ai/ui/lib/utils'
@@ -49,12 +50,6 @@ const CONTROL_ACTIONS: Record<HandoffControlKind, string> = {
   handoff_to_lead: 'Hand off to lead',
   job_cancel: 'Cancel job',
   descendant_cancel: 'Cancel descendants',
-}
-
-const BUSY_LABELS: Record<HandoffActionKind, string> = {
-  lead_stop: 'Stopping lead…',
-  session_stop: 'Stopping session run…',
-  handoff_to_lead: 'Handing off…',
 }
 
 const HOLDER_LABELS: Record<DirectSessionHandoffView['holder'], string> = {
@@ -127,7 +122,8 @@ function ControlRow(
     onAction?: () => void | Promise<void>
     unwiredReason?: string
     busy: boolean
-    busyLabel?: string
+    /** This row's action is the one running: it keeps its label, shows a spinner, and is busy. */
+    running?: boolean
   }>
 ): JSX.Element {
   const reasonId = handoffControlReasonId(props.baseId, props.kind)
@@ -148,9 +144,13 @@ function ControlRow(
           size="sm"
           disabled={!effective()}
           aria-describedby={showReason() ? reasonId : undefined}
+          aria-busy={props.running ? 'true' : undefined}
           onClick={() => props.onAction?.()}
         >
-          {props.busy && props.busyLabel ? props.busyLabel : CONTROL_ACTIONS[props.kind]}
+          <Show when={props.running}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          {CONTROL_ACTIONS[props.kind]}
         </Button>
       </div>
       <Show when={showReason()}>
@@ -382,8 +382,7 @@ export function DirectSessionHandoffControls(
   const busyRow = (kind: HandoffControlKind): boolean =>
     (kind === 'lead_stop' || kind === 'session_stop' || kind === 'handoff_to_lead') &&
     props.busyAction !== undefined
-  const busyLabel = (kind: HandoffControlKind): string | undefined =>
-    kind === props.busyAction ? BUSY_LABELS[kind] : undefined
+  const running = (kind: HandoffControlKind): boolean => kind === props.busyAction
   const handlerFor = (kind: HandoffControlKind): (() => void | Promise<void>) | undefined =>
     kind === 'lead_stop'
       ? props.onLeadStop
@@ -480,7 +479,7 @@ export function DirectSessionHandoffControls(
               onAction={handlerFor(kind)}
               unwiredReason={unwiredFor(kind)}
               busy={busyRow(kind)}
-              busyLabel={busyLabel(kind)}
+              running={running(kind)}
             />
           )}
         </For>

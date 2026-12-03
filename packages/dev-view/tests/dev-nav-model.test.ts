@@ -245,6 +245,12 @@ describe('Dev NavTree builder: leaves', () => {
       'wt-review': 'in_review',
       'wt-plain': 'idle',
     })
+    // A leaf that needs the person says what for, on hover.
+    const detail = Object.fromEntries(
+      activeProjects(source)[0]!.leaves.map((leaf) => [leaf.id, leaf.statusDetail])
+    )
+    expect(detail['wt-input']).toBe('The agent is waiting for your approval')
+    expect(detail['wt-run']).toBeUndefined()
   })
 
   test('fixture sessions describe their harness through badges', () => {

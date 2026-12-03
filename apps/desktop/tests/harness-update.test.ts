@@ -207,6 +207,34 @@ describe('the update command for an install', () => {
     expect(isNewerVersion('1.2.2', '1.2.3')).toBe(false)
   })
 
+  test("Cursor's dated builds order by date, and another build of the same day is newer", () => {
+    expect(isNewerVersion('2026.12.02-8b70b6c', '2026.12.02-5c6ebdc')).toBe(true)
+    expect(isNewerVersion('2026.12.02-5c6ebdc', '2026.12.02-5c6ebdc')).toBe(false)
+    expect(isNewerVersion('2026.12.03-1111111', '2026.12.02-5c6ebdc')).toBe(true)
+    expect(isNewerVersion('2026.11.30-8b70b6c', '2026.12.02-5c6ebdc')).toBe(false)
+    // A semver prerelease is not a dated build.
+    expect(isNewerVersion('1.2.3-beta', '1.2.3-alpha')).toBe(false)
+  })
+
+  test('a vendor binary with no package reads its newest build from the vendor feed', () => {
+    const cursor = resolveHarnessUpdate({
+      executable: '/Users/a/.local/share/cursor-agent/versions/2026.12.02-5c6ebdc/cursor-agent',
+      spec: { selfUpdateArgv: ['update'], vendorLatest: 'cursor' },
+      exists: none,
+    })
+    expect(cursor?.plan.manager).toBe('self')
+    expect(cursor?.npmPackage).toBeUndefined()
+    expect(cursor?.latestSource).toBe('vendor:cursor')
+    // A self-updater with neither a package nor a feed has no newest version to offer.
+    const goose = resolveHarnessUpdate({
+      executable: '/Users/a/.local/bin/goose',
+      spec: { selfUpdateArgv: ['update'] },
+      exists: none,
+    })
+    expect(goose?.plan.manager).toBe('self')
+    expect(goose?.latestSource).toBeUndefined()
+  })
+
   test('an update that changes nothing says which manager had nothing to give', () => {
     expect(
       unchangedUpdateNotice(
@@ -282,5 +310,21 @@ describe('the newest published version', () => {
     clock = 2000
     await cache.refresh(['@openai/codex'])
     expect(calls).toHaveLength(3)
+  })
+
+  test("Cursor's newest build comes from the build its installer script downloads", async () => {
+    const calls: string[] = []
+    const cache = createLatestVersionCache({
+      fetch: async (url) => {
+        calls.push(url)
+        return new Response(
+          '#!/bin/sh\nDOWNLOAD_URL="https://downloads.cursor.com/lab/2026.12.02-8b70b6c/${OS}/${ARCH}/agent-cli-package.tar.gz"\n'
+        )
+      },
+    })
+    await cache.refresh(['vendor:cursor', 'vendor:unknown'])
+    expect(calls).toEqual(['https://cursor.com/install'])
+    expect(cache.read('vendor:cursor')).toBe('2026.12.02-8b70b6c')
+    expect(cache.read('vendor:unknown')).toBeUndefined()
   })
 })

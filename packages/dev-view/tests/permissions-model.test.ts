@@ -11,6 +11,8 @@ import {
   PROBE_SUPPORTED_PERMISSIONS,
   actionsFor,
   groupPermissions,
+  notificationRowAfterTest,
+  notificationTestOutcome,
   presentPermission,
   rowMeta,
   snapshotCoversAllRows,
@@ -160,6 +162,29 @@ describe('permissions page model', () => {
     ).toEqual([{ kind: 'open-settings', label: 'Open System Settings' }])
   })
 
+  test('notifications offer Send test, which is how macOS is asked and how a grant is proved', () => {
+    const sendTest = { kind: 'send-test', label: 'Send test' }
+    const settings = { kind: 'open-settings', label: 'Open System Settings' }
+    expect(actionsFor(report('notifications', 'granted'), 'macos')).toEqual([sendTest])
+    expect(actionsFor(report('notifications', 'not_determined'), 'macos')).toEqual([sendTest])
+    expect(actionsFor(report('notifications', 'denied'), 'macos')).toEqual([settings, sendTest])
+    expect(
+      actionsFor(report('notifications', 'unavailable', 'capability_unavailable'), 'macos')
+    ).toEqual([settings, sendTest])
+    expect(actionsFor(report('notifications', 'not_determined'), 'other')).toEqual([])
+    // Not requested is never left bare: the hint says how to ask.
+    expect(presentPermission(report('notifications', 'not_determined')).hint).toBe(
+      'Send a test to have macOS ask.'
+    )
+    expect(notificationTestOutcome({ sent: true })).toEqual({
+      ok: true,
+      text: 'Test sent. Check that it appeared.',
+    })
+    expect(notificationTestOutcome({ sent: false, reason: 'not_allowed' }).ok).toBe(false)
+    expect(notificationTestOutcome({ sent: false, reason: 'denied' }).text).toContain('off')
+    expect(notificationTestOutcome('failed').text).toBe('Could not send the test.')
+  })
+
   test('offers no Request or Open System Settings off macOS or with no shell connected', () => {
     const rows = [
       report('accessibility', 'not_determined'),
@@ -260,5 +285,45 @@ describe('unavailable permissions service', () => {
       () => expect.unreachable(),
       (error: unknown) => expect(String(error)).toContain('cannot be opened from this lane')
     )
+  })
+})
+
+// Mac check of !885: after Send test the row said "macOS has not allowed ADEA yet" beside a
+// "Not requested" badge: the probe right after the test still read the state from before it.
+const notifications = (state: MacPermissionReport['state']) => report('notifications', state)
+
+describe('the notifications row after Send test', () => {
+  const notAllowed = { sent: false, reason: 'not_allowed' } as const
+  test('badge and line say the same thing whatever the probe still reads', () => {
+    const asked = notificationRowAfterTest(notifications('not_determined'), notAllowed)
+    expect(asked.label).toBe('Not allowed')
+    expect(asked.hint).toBe('Not shown: macOS has not allowed ADEA yet.')
+    expect(asked.askedSettings).toBe(true)
+    const off = notificationRowAfterTest(notifications('not_determined'), {
+      sent: false,
+      reason: 'denied',
+    })
+    expect([off.label, off.tone]).toEqual(['Denied', 'blocked'])
+    const denied = notificationRowAfterTest(notifications('denied'), notAllowed)
+    expect([denied.label, denied.hint]).toEqual([
+      'Denied',
+      'Not shown: macOS has not allowed ADEA yet.',
+    ])
+    // Shown, so allowed, even before the probe says so.
+    const shown = notificationRowAfterTest(notifications('not_determined'), { sent: true })
+    expect([shown.label, shown.tone, shown.hint]).toEqual([
+      'Granted',
+      'ready',
+      'Test sent. Check that it appeared.',
+    ])
+  })
+  test('a grant read after a refused test wins, and no test leaves the probe alone', () => {
+    const granted = notificationRowAfterTest(notifications('granted'), notAllowed)
+    expect([granted.label, granted.hint, granted.askedSettings]).toEqual(['Granted', '', false])
+    const untested = notificationRowAfterTest(notifications('not_determined'), undefined)
+    expect(untested.label).toBe('Not requested')
+    expect(untested.hint).toBe('Send a test to have macOS ask.')
+    const failed = notificationRowAfterTest(notifications('not_determined'), 'failed')
+    expect([failed.label, failed.hint]).toEqual(['Not requested', 'Could not send the test.'])
   })
 })

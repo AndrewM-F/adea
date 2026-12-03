@@ -24,6 +24,7 @@ import { RunHistoryPane } from './run-history-pane'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
@@ -164,11 +165,16 @@ function TurnRow(props: {
           <Show
             when={props.turn.reply}
             fallback={
-              <Text variant="caption" tone="muted">
-                {props.turn.state === 'working'
-                  ? 'Waiting for the agent’s reply…'
-                  : 'No reply was recorded for this prompt.'}
-              </Text>
+              <Show
+                when={props.turn.state === 'working'}
+                fallback={
+                  <Text variant="caption" tone="muted">
+                    No reply was recorded for this prompt.
+                  </Text>
+                }
+              >
+                <Spinner size="sm" label="Waiting for the agent’s reply" />
+              </Show>
             }
           >
             {(reply) => (

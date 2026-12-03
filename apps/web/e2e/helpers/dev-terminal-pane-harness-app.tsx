@@ -148,10 +148,11 @@ const harness = {
     disposePane?.()
     disposePane = undefined
   },
-  setCodeFont(family: AppearanceEditorFontFamilyId, size: number) {
+  /** Sets the Terminal font axis, which the pane follows (never the Code axis). */
+  setTerminalFont(family: AppearanceEditorFontFamilyId, size: number) {
     applyAppearanceFontSettings(document.documentElement, {
       ...DEFAULT_APPEARANCE_EDITOR_FONT_SETTINGS,
-      code: { family, size },
+      terminal: { family, size },
     })
   },
   write: writeOutput,
@@ -198,7 +199,7 @@ function mount() {
   // `--terminal-*` roles from the `[data-theme]` rule in theme-variants.css.
   // Without the attribute every role is empty, xterm gets no cursor or
   // selection colour, and search never receives the decoration options it
-  // needs to report match counts (the count sat on "Searching…").
+  // needs to report match counts (the count sat on its searching spinner).
   document.documentElement.dataset.theme = 'adea-dark'
   // Mirror the app's prepaint System defaults before xterm measures glyphs.
   applyAppearanceFontSettings(document.documentElement, DEFAULT_APPEARANCE_EDITOR_FONT_SETTINGS)

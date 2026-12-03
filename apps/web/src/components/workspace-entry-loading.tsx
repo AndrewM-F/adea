@@ -1,3 +1,5 @@
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+
 /**
  * The placeholder a workspace entry shows while its chunk loads. It keeps the
  * workspace frame and an `aria-busy` region on screen, so a deferred import
@@ -6,7 +8,7 @@
 export function WorkspaceEntryLoading() {
   return (
     <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <p>Opening workspace…</p>
+      <LoadingIndicator label="Opening workspace" />
     </main>
   )
 }

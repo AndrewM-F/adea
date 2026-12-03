@@ -57,3 +57,24 @@ export function createRendererPolicy(maxWebglRecoveries = 2) {
 }
 
 export type RendererPolicy = ReturnType<typeof createRendererPolicy>
+
+/**
+ * Whether the terminal's surface is laid out on screen, so a fit can measure it. A view kept
+ * mounted behind another (`data-kept-hidden`: content-visibility and visibility hidden) or a pane
+ * with no box measures as 0 or a sliver: fitting then resized the grid, and the PTY, to a couple
+ * of columns, and the program running there redrew its whole screen reflowed (stray rules, an
+ * indented transcript) when the view came back. A hidden surface keeps its size until it shows.
+ */
+export function surfaceShown(
+  element: Pick<HTMLElement, 'isConnected' | 'clientWidth' | 'clientHeight'> & {
+    checkVisibility?: (options?: {
+      contentVisibilityAuto?: boolean
+      visibilityProperty?: boolean
+    }) => boolean
+  }
+): boolean {
+  if (!element.isConnected || element.clientWidth <= 0 || element.clientHeight <= 0) return false
+  return (
+    element.checkVisibility?.({ contentVisibilityAuto: true, visibilityProperty: true }) ?? true
+  )
+}

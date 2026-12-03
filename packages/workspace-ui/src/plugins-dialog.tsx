@@ -9,7 +9,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
@@ -349,19 +351,20 @@ function PluginDetail(props: {
           disabled={props.saving || props.plugin.installationStatus !== 'available'}
           onClick={() => props.onUpdate()}
         >
-          {props.saving
-            ? 'Requesting…'
-            : props.plugin.installationStatus === 'installed'
-              ? 'Installed'
-              : props.plugin.installationStatus === 'pending-authorization'
-                ? 'Authorization pending'
-                : props.plugin.installationStatus === 'rejected-by-policy'
-                  ? 'Rejected by policy'
-                  : props.plugin.installationStatus === 'superseded'
-                    ? 'Superseded'
-                    : props.plugin.installationStatus === 'unavailable'
-                      ? 'Unavailable'
-                      : 'Add'}
+          <Show when={props.saving}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          {props.plugin.installationStatus === 'installed'
+            ? 'Installed'
+            : props.plugin.installationStatus === 'pending-authorization'
+              ? 'Authorization pending'
+              : props.plugin.installationStatus === 'rejected-by-policy'
+                ? 'Rejected by policy'
+                : props.plugin.installationStatus === 'superseded'
+                  ? 'Superseded'
+                  : props.plugin.installationStatus === 'unavailable'
+                    ? 'Unavailable'
+                    : 'Add'}
         </Button>
       }
       status={
@@ -803,7 +806,7 @@ export function PluginsDialog(props: {
               class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pt-3 pb-5"
               data-slot="plugins-skills-scroller"
             >
-              <Loading fallback={<p role="status">Loading skills…</p>}>
+              <Loading fallback={<LoadingIndicator label="Loading skills" />}>
                 <SkillsPane
                   {...(props.skills?.client ? { client: props.skills.client } : {})}
                   {...(props.skills?.paths ? { paths: props.skills.paths } : {})}

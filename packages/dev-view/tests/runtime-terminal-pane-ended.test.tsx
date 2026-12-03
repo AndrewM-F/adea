@@ -115,3 +115,64 @@ test('a terminal whose process exited says it ended without a reload', async () 
   dispose()
   container.remove()
 })
+
+// Dec 2 feedback: a session always keeps a terminal. When the pane can start terminals, an exited
+// one is handed to the workspace (a shell in its place, or the pane closed beside other
+// terminals) instead of showing the ended screen; when the workspace declines, it says it ended.
+for (const accepted of [true, false])
+  test(`an exited terminal is handed over for a shell (${accepted ? 'taken' : 'declined'})`, async () => {
+    let lists = 0
+    let replaced = 0
+    const runtime = {
+      state: () => ({ status: 'ready' }),
+      execute: async (command: DevCommand) => {
+        if (command.operation === 'dev.terminal.list') {
+          lists += 1
+          return reply(command, {
+            items: [record(lists === 1 ? 'running' : 'exited')],
+            observedAt: '2026-11-28T00:00:00.000Z',
+          })
+        }
+        if (command.operation === 'dev.terminal.shellProfiles') return reply(command, { items: [] })
+        return {
+          ok: false,
+          error: { code: 'runtime_node_unavailable', retryable: false, message: command.operation },
+        } as unknown as DevReply
+      },
+    } as unknown as DevRuntimeService
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <RuntimeTerminalPane
+          runtime={runtime}
+          scope={scope}
+          runtimeSessionId={session}
+          worktreeId={worktree}
+          terminalId={terminalId}
+          capabilityStatus="ready"
+          canAttach
+          canInput
+          canManage
+          onReplace={() => {
+            replaced += 1
+            return accepted
+          }}
+        />
+      ),
+      container
+    )
+    const deadline = Date.now() + 2_000
+    for (;;) {
+      if (replaced > 0 || Date.now() > deadline) break
+      await settle()
+    }
+    await settle(50)
+    expect(replaced).toBe(1)
+    const status = container.querySelector('.dev-terminal-pane-status')?.textContent
+    if (accepted) expect(status).not.toBe('This terminal has ended.')
+    else expect(status).toBe('This terminal has ended.')
+    expect(container.textContent ?? '').not.toContain('New terminal')
+    dispose()
+    container.remove()
+  })

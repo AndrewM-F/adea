@@ -2,6 +2,7 @@ import type { AgentHqApiClient, ApiPortableImportResult } from '@adea-ai/api-cli
 import { useImportPortableWorkspaceMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -188,8 +189,10 @@ export function WorkspaceExportSettings(props: {
             aria-busy={state().kind === 'preparing' ? 'true' : 'false'}
             onClick={() => void download()}
           >
-            <Download aria-hidden="true" />
-            {state().kind === 'preparing' ? 'Preparing export…' : 'Download export'}
+            <Show when={state().kind === 'preparing'} fallback={<Download aria-hidden="true" />}>
+              <Spinner size="sm" label={false} />
+            </Show>
+            Download export
           </Button>
           <Button
             variant="outline"
@@ -365,7 +368,7 @@ export function WorkspaceRestoreSettings(props: {
                   <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
                   <div class="flex min-w-0 flex-1 flex-col">
                     <span class="truncate font-medium">{current().fileName}</span>
-                    <span class="text-muted-foreground text-xs">Reading file…</span>
+                    <Spinner size="xs" label="Reading file" />
                   </div>
                 </div>
                 <div>
@@ -421,8 +424,13 @@ export function WorkspaceRestoreSettings(props: {
                     aria-busy={current().kind === 'restoring' ? 'true' : 'false'}
                     onClick={() => void restore()}
                   >
-                    <Upload aria-hidden="true" />
-                    {current().kind === 'restoring' ? 'Restoring…' : 'Restore workspace'}
+                    <Show
+                      when={current().kind === 'restoring'}
+                      fallback={<Upload aria-hidden="true" />}
+                    >
+                      <Spinner size="sm" label={false} />
+                    </Show>
+                    Restore workspace
                   </Button>
                   <Button
                     variant="outline"
@@ -465,7 +473,10 @@ export function WorkspaceRestoreSettings(props: {
                         aria-busy={opening() ? 'true' : 'false'}
                         onClick={() => void open(current().result.workspaceId, onOpen())}
                       >
-                        {opening() ? 'Opening…' : 'Open workspace'}
+                        <Show when={opening()}>
+                          <Spinner size="sm" label={false} />
+                        </Show>
+                        Open workspace
                       </Button>
                     )}
                   </Show>

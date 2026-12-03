@@ -1,0 +1,174 @@
+// ADEA view's command input is the only input at an idle prompt: the grid's blank prompt line is
+// the shell's own (PS1) line editor, which only Shell view uses. A click on the output hands focus
+// to the command input; while a command runs the grid keeps it, so the program reads the keys. A
+// pane that attaches after the shell's first prompt gets its folder, branch and shell from the
+// host's replayed state, so the chips show before any command runs. The DOM is registered before
+// the components load because Solid's browser build decides what it is when it is imported.
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { DevStreamFrame } from '@adea-ai/types/dev-runtime'
+
+import type { TerminalStreamHandlers, TerminalStreamSocket } from '../src/terminal/transport'
+
+GlobalRegistrator.register()
+// happy-dom has no font loading; the terminal waits on it before measuring glyphs.
+if (!('fonts' in document))
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { check: () => true, load: async () => [] },
+  })
+
+const { render } = await import('@solidjs/web')
+const { TerminalPane } = await import('../src/terminal/terminal-pane')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+const encoder = new TextEncoder()
+const event = (kind: string, payload: string) => `\x1b]6974;${kind};${payload}\x07`
+
+/** Names what has focus, so a failure reads as words rather than a DOM dump. */
+const focused = (grid: Element) => {
+  const active = document.activeElement
+  if (active === grid) return 'grid'
+  return active?.getAttribute('aria-label') ?? active?.tagName ?? 'nothing'
+}
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (check()) return
+    await settle(10)
+  }
+  throw new Error(`timed out waiting for ${what}`)
+}
+
+test('ADEA view: clicks on the output focus the command input, a running command keeps the grid', async () => {
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  let sequence = 0
+  const output = (text: string) =>
+    handlers!.onFrame({
+      type: 'data',
+      sequence: String(sequence++),
+      bytes: encoder.encode(text),
+    } as DevStreamFrame)
+  const shells: (string | undefined)[] = []
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <TerminalPane
+        connect={connect}
+        fromSequence="0"
+        heartbeatMode="server_only"
+        onShell={(shell) => shells.push(shell)}
+      />
+    ),
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+  // The host's replayed state for a shell already at its prompt: no prompt mark comes with it.
+  output(event('S', 'zsh;adea') + event('P', '/Users/me/repo') + event('G', 'main'))
+  await until(
+    () => container.querySelector('[data-chip="branch"]') !== null,
+    'the branch chip from the replayed state'
+  )
+  expect(container.querySelector('[data-chip="cwd"]')?.textContent).toContain('repo')
+  expect(container.querySelector('[data-chip="branch"]')?.textContent).toContain('main')
+  expect(shells.at(-1)).toBe('zsh')
+
+  const input = container.querySelector<HTMLTextAreaElement>('[aria-label="Command input"]')!
+  const grid = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  const surface = container.querySelector<HTMLElement>('[data-terminal-surface]')!
+  expect(input).not.toBeNull()
+  expect(grid).not.toBeNull()
+
+  // A click on the output region focuses the command input, not the grid's hidden line.
+  grid.focus()
+  surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  await settle()
+  expect(document.activeElement).toBe(input)
+
+  // A command runs: the grid keeps focus so the program reads the keys.
+  output(event('A', '') + event('C', 'claude'))
+  await settle()
+  grid.focus()
+  surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  await settle()
+  expect(document.activeElement).toBe(grid)
+  dispose()
+  container.remove()
+})
+
+test('ADEA view: the host harness running in the wrapper shell keeps the grid focused', async () => {
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  let sequence = 0
+  const output = (text: string) =>
+    handlers!.onFrame({
+      type: 'data',
+      sequence: String(sequence++),
+      bytes: encoder.encode(text),
+    } as DevStreamFrame)
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <TerminalPane
+        connect={connect}
+        fromSequence="0"
+        heartbeatMode="server_only"
+        agentProgram={{ id: 'claude', name: 'Claude Code' }}
+      />
+    ),
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+  const grid = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  const surface = container.querySelector<HTMLElement>('[data-terminal-surface]')!
+  // The wrapper shell reaches its first prompt, then the host types the harness at it: once the
+  // harness runs as the shell's block, the grid has the keys and keeps them.
+  output(event('S', 'zsh;adea') + event('A', ''))
+  await settle()
+  output(event('C', 'claude'))
+  await settle()
+  expect(focused(grid)).toBe('grid')
+  surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  await settle()
+  expect(focused(grid)).toBe('grid')
+  // Focus that lands on the grid while the harness runs stays there.
+  grid.focus()
+  await settle()
+  expect(focused(grid)).toBe('grid')
+  dispose()
+  container.remove()
+})

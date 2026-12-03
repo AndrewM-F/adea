@@ -14,7 +14,7 @@
  * composition renders the same SheetContent shape with a loading body, and
  * the loaded pane swaps in its full chrome.
  */
-import { Loading, lazy } from 'solid-js'
+import { For, Loading, lazy } from 'solid-js'
 import {
   Sheet,
   SheetBody,
@@ -25,7 +25,7 @@ import {
 
 import { createUnavailableDevRuntimeService, type DevRuntimeService } from '../platform'
 import './resources-pane.css'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 
 // The pane rides its own lazy chunk inside the Dev boundary: mounting code
 // this heavy on the entry chunk would blow the client budget the bundle check
@@ -35,9 +35,9 @@ const ResourcesPane = lazy(() =>
 )
 
 /**
- * Loads the pane chunk. The host waits on it before mounting the sheet, so the
- * sheet opens once with its full chrome instead of mounting the pending shape
- * and then swapping in a second panel (which replayed the open animation).
+ * Starts loading the pane chunk. The host does not wait on it: the sheet opens at once on its
+ * pending shape (Mac check of !885: waiting for the pane chunk held the click for a second or two),
+ * and the pane takes that panel's place without a second open animation.
  */
 export function preloadResourcesPane(): Promise<unknown> {
   return ResourcesPane.preload()
@@ -70,8 +70,12 @@ export type ResourcesSheetProps = {
 
 /** The same panel shape as the loaded pane, without its state: the sheet is
  * visible (and dismissible) from the first frame, the title band never jumps,
- * and the body explains the wait. */
-function ResourcesSheetPending(props: { restoreFocusTo?: HTMLElement | undefined }) {
+ * and the body is the rows to come, as skeletons. */
+function ResourcesSheetPending(props: {
+  restoreFocusTo?: HTMLElement | undefined
+  onShown: () => void
+}) {
+  props.onShown()
   return (
     <SheetContent
       side="end"
@@ -83,13 +87,27 @@ function ResourcesSheetPending(props: { restoreFocusTo?: HTMLElement | undefined
         <SheetTitle>Runtime resources</SheetTitle>
       </SheetHeader>
       <SheetBody>
-        <LoadingIndicator label="Loading" />
+        <div
+          class="flex flex-col gap-3"
+          role="status"
+          aria-busy="true"
+          aria-label="Loading runtime resources"
+          data-resources-pending=""
+        >
+          <Skeleton class="h-8 w-full" aria-hidden="true" />
+          <For each={[0, 1, 2, 3, 4]}>
+            {() => <Skeleton class="h-10 w-full" aria-hidden="true" />}
+          </For>
+        </div>
       </SheetBody>
     </SheetContent>
   )
 }
 
 export function ResourcesSheet(props: ResourcesSheetProps) {
+  // Whether the pending shape opened the sheet; a field, so the pane's prop reads it when the pane
+  // renders (after the pending shape), not when its props were made.
+  const pending = { shown: false }
   return (
     // `open` is always true here: the host conditionally mounts the sheet, so
     // dismissing (Escape, outside click, close button) reports through
@@ -100,9 +118,19 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
         if (!open) props.onClose()
       }}
     >
-      <Loading fallback={<ResourcesSheetPending restoreFocusTo={props.restoreFocusTo} />}>
+      <Loading
+        fallback={
+          <ResourcesSheetPending
+            restoreFocusTo={props.restoreFocusTo}
+            onShown={() => {
+              pending.shown = true
+            }}
+          />
+        }
+      >
         <ResourcesPane
           runtime={props.runtime ?? unavailableRuntime}
+          replacesPending={pending.shown}
           restoreFocusTo={props.restoreFocusTo}
           runtimeSessionId={props.runtimeSessionId}
           openExternal={props.openExternal}

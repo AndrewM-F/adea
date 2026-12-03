@@ -186,7 +186,7 @@ describe('device sync settings', () => {
     expect(calls).toContain('setEnabled:false')
     expect(syncSwitch(container)?.checked).toBe(false)
     syncSwitch(container)!.click()
-    await waitFor(() => badge(container) === 'Syncing…', 'the syncing badge')
+    await waitFor(() => badge(container) === 'Syncing', 'the syncing badge')
     expect(calls).toContain('setEnabled:true')
   })
 

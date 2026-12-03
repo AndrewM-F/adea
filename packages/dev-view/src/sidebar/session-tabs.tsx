@@ -1,6 +1,8 @@
 // The horizontal layout's session tabs: the selected project's sessions over the panes, each with
-// its status and a close button that archives it, and New session at the end. Each session keeps
-// its own split panes. A tab is renamed like any tab: double-click it, or Rename in its menu.
+// its status and a close button (a session with activity is archived, one without is deleted),
+// and New session at the end. Each session keeps
+// its own split panes. A tab is renamed like any tab: double-click it, or Rename in its menu. A
+// session with a CLI agent running in one of its terminals shows that agent's mark on its tab.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   ContextMenu,
@@ -11,15 +13,22 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Archive, Pencil, Plus, X } from '@lucide/solid'
+import { Pencil, Plus, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+
+import { HarnessMark } from '../harness-mark'
+import type { CliAgent } from '../terminal/agents'
 
 export type DevSessionTab = Readonly<{
   /** The sidebar leaf the tab stands for. */
   id: string
   label: string
   status: LeafStatus
+  /** What a session that needs the person waits for, shown on hover over its status. */
+  detail?: string
+  /** The CLI agent running in one of the session's terminals, when one is. */
+  agent?: CliAgent
 }>
 
 export type DevSessionTabsProps = Readonly<{
@@ -29,7 +38,12 @@ export type DevSessionTabsProps = Readonly<{
   /** The selected session's tab, when it is one of these. */
   activeId: string | undefined
   onSelect(id: string): void
-  /** Archives the session; it moves to Settings › Archived sessions. */
+  /** A hover or focus on a tab: the host may get its session ready to show. */
+  onIntent?: (id: string) => void
+  /**
+   * Closes the session: one with activity moves to Settings › Archived sessions, one without is
+   * deleted.
+   */
   onClose(id: string): void
   /** Opens the rename dialog for the session; absent where sessions cannot be renamed. */
   onRename?: (id: string) => void
@@ -80,8 +94,30 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                       value={tab.id}
                       data-dev-session-tab={tab.id}
                       onDblClick={() => props.onRename?.(tab.id)}
+                      onPointerEnter={() => props.onIntent?.(tab.id)}
+                      onFocus={() => props.onIntent?.(tab.id)}
                     >
-                      <LeafStatusIcon status={tab.status} class="size-3.5" />
+                      <LeafStatusIcon
+                        status={tab.status}
+                        class="size-3.5"
+                        detail={tab.detail}
+                        tooltip
+                      />
+                      <Show when={tab.agent}>
+                        {(agent) => (
+                          <span
+                            class="inline-flex"
+                            title={agent().name}
+                            data-dev-session-tab-agent={agent().id}
+                          >
+                            <HarnessMark
+                              harnessId={agent().id}
+                              name={agent().name}
+                              class="size-3.5"
+                            />
+                          </span>
+                        )}
+                      </Show>
                       <span>{tab.label}</span>
                     </TabsTrigger>
                   </ContextMenuTrigger>
@@ -95,8 +131,8 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                       )}
                     </Show>
                     <ContextMenuItem onSelect={() => props.onClose(tab.id)}>
-                      <Archive aria-hidden="true" />
-                      Archive
+                      <X aria-hidden="true" />
+                      Close
                     </ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>
@@ -104,8 +140,8 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  tooltip="Archive session"
-                  aria-label={`Archive ${tab.label}`}
+                  tooltip="Close session"
+                  aria-label={`Close ${tab.label}`}
                   data-dev-session-tab-close={tab.id}
                   onClick={() => props.onClose(tab.id)}
                 >

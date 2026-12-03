@@ -5,6 +5,7 @@ import {
 } from '@adea-ai/api-client'
 import { useAcceptWorkspaceInvitationMutation } from '@adea-ai/data'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
@@ -146,8 +147,8 @@ export function AcceptInvitation() {
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           {preview()?.alreadyMember ? 'Opening the workspace' : 'You’ve joined the workspace'}
         </Heading>
-        <p class="auth-introduction" role="status" aria-live="polite">
-          Opening it now…
+        <p class="auth-introduction" aria-live="polite">
+          <Spinner size="sm" label="Opening the workspace" />
         </p>
       </Match>
       <Match when={status() === 'loading' || status() === 'ready' || status() === 'accepting'}>
@@ -159,8 +160,8 @@ export function AcceptInvitation() {
               <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
                 You’ve been invited to a workspace
               </Heading>
-              <p class="auth-introduction" role="status">
-                Checking the invitation…
+              <p class="auth-introduction">
+                <Spinner size="sm" label="Checking the invitation" />
               </p>
             </>
           }
@@ -196,11 +197,10 @@ export function AcceptInvitation() {
           aria-busy={status() === 'accepting' ? 'true' : 'false'}
           onClick={() => void accept()}
         >
-          {status() === 'accepting'
-            ? 'Joining…'
-            : preview()?.alreadyMember
-              ? 'Open workspace'
-              : 'Accept invitation'}
+          <Show when={status() === 'accepting'}>
+            <Spinner size="sm" label={false} />
+          </Show>
+          {preview()?.alreadyMember ? 'Open workspace' : 'Accept invitation'}
         </Button>
       </Match>
     </Switch>

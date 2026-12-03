@@ -115,8 +115,10 @@ export function searchSetResults(state: SearchState, results: SearchResults): Se
 }
 
 export type SearchPresentation = Readonly<{
-  /** Live-region text for the match count; empty while quiet. */
+  /** Live-region text for the match count; empty while quiet or searching. */
   count: string
+  /** A search is under way: the bar shows a spinner, not loading text. */
+  searching?: boolean
   /** Whether stepping is meaningful right now. */
   steppable: boolean
 }>
@@ -124,7 +126,7 @@ export type SearchPresentation = Readonly<{
 export function searchPresentation(state: SearchState): SearchPresentation {
   if (state.unavailable) return { count: 'Search unavailable', steppable: false }
   if (state.query === '') return { count: '', steppable: false }
-  if (state.results === undefined) return { count: 'Searching…', steppable: false }
+  if (state.results === undefined) return { count: '', searching: true, steppable: false }
   const { resultCount } = state.results
   if (resultCount === 0) return { count: 'No matches', steppable: false }
   const ordinal = Math.min(Math.max(state.activeIndex, 0), resultCount - 1) + 1

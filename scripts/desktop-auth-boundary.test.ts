@@ -304,6 +304,10 @@ describe('desktop packaging and single-UI client boundary', () => {
       join(root, 'apps/web/src/components/workspace-top-bar.tsx'),
       'utf8'
     )
+    const notifications = await readFile(
+      join(root, 'apps/web/src/components/notifications-control.tsx'),
+      'utf8'
+    )
     const bootstrapRoute = await readFile(
       join(root, 'apps/web/src/start/routes/api/workspaces/bootstrap.ts'),
       'utf8'
@@ -318,7 +322,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     // Notifications lives in the top bar now; the rail must not grow a second
     // disabled entry for it.
     expect(rail).not.toContain('Notifications (coming soon)')
-    expect(topBar).toContain('aria-label="Notifications"')
+    expect(topBar).toContain('{props.notifications}')
+    expect(notifications).toContain('aria-label="Notifications"')
     // The bootstrap program lives in the lifecycle programs module; the route only runs it.
     const bootstrapPrograms = await readFile(
       join(root, 'apps/web/src/server/workspace-lifecycle-programs.ts'),

@@ -2,12 +2,14 @@
 // who owns it, what state its bytes are in and which harnesses read it. Only ADEA's skills offer
 // Update and Remove; an external skill is left as it is unless the person adopts it, which records
 // it as ADEA's after a plan they confirm.
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   CatalogDetail,
   CatalogDetailSection,
 } from '@adea-ai/ui/components/composites/catalog-browser'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -225,7 +227,10 @@ function SkillDetail(props: {
                   disabled={preparing()}
                   onClick={() => void update()}
                 >
-                  {preparing() ? 'Checking…' : 'Update'}
+                  <Show when={preparing()}>
+                    <Spinner size="sm" label={false} />
+                  </Show>
+                  Update
                 </Button>
               </Show>
               <Button
@@ -313,7 +318,7 @@ export default function SkillsInstalledPane(props: {
               when={snapshot.latest}
               fallback={
                 <Show when={!snapshot.error}>
-                  <EmptyDescription role="status">Loading skills…</EmptyDescription>
+                  <LoadingIndicator label="Loading skills" />
                 </Show>
               }
             >

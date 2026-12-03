@@ -11,6 +11,48 @@ export const NEW_CONVERSATION_SUGGESTIONS = [
   'Summarize what ran overnight',
 ] as const
 
+/**
+ * What Octy says first in a new conversation. Drawn on this device only, as Octy's message: it is
+ * not stored and never reaches the model.
+ */
+export const OCTY_WELCOME_MESSAGES = [
+  'Hey, how can I help you today?',
+  'Hi there! What are we working on?',
+  'Hello! What should we tackle first?',
+  'Hey! What’s on your mind today?',
+  'Good to see you. Where should we start?',
+  'Hi! Point me at a task and I’ll get going.',
+  'Hey, I’m ready when you are. What’s up?',
+  'Hello! What can I take off your plate?',
+] as const
+
+const WELCOME_KEY = 'adea.octy-welcome'
+let lastWelcome: number | undefined
+
+/**
+ * The next welcome in turn, so two new conversations in a row greet differently. The turn is kept
+ * in this browser's storage (and for this page without it); the first one is picked at random.
+ */
+export function nextOctyWelcome(random: () => number = Math.random): string {
+  const count = OCTY_WELCOME_MESSAGES.length
+  let previous = lastWelcome
+  try {
+    const stored = Number.parseInt(globalThis.localStorage?.getItem(WELCOME_KEY) ?? '', 10)
+    if (Number.isInteger(stored) && stored >= 0) previous = stored
+  } catch {
+    // Storage is unavailable: this page's turn stands.
+  }
+  const index =
+    previous === undefined ? Math.floor(random() * count) % count : (previous + 1) % count
+  lastWelcome = index
+  try {
+    globalThis.localStorage?.setItem(WELCOME_KEY, String(index))
+  } catch {
+    // As above.
+  }
+  return OCTY_WELCOME_MESSAGES[index]!
+}
+
 const TITLE_LIMIT = 60
 
 /**

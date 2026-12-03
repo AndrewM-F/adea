@@ -41,7 +41,7 @@ const AGENT_VIEW_COMPOSITIONS: readonly Composition[] = [
   },
   {
     pattern: 'Prompt Input',
-    consumer: 'chat/chat-composer.tsx',
+    consumer: 'chat/chat-input.tsx',
     module: '@adea-ai/ui/components/conversation/atomic',
     components: ['AtomicChatComposer'],
   },

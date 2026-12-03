@@ -7,7 +7,7 @@ import {
 } from '@adea-ai/ui/components/composites/workspace-switcher'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { ArrowLeft, ArrowRight, Bell } from '@lucide/solid'
+import { ArrowLeft, ArrowRight } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, onSettled, Show } from 'solid-js'
 import {
@@ -81,6 +81,8 @@ export function workspaceTopBarSlots(props: {
   showDevActions: boolean
   /** Workspace-wide actions rendered before the appearance control. */
   resources?: JSX.Element
+  /** The notifications bell and its sheet, after the appearance control. */
+  notifications?: JSX.Element
   /**
    * Mount for the active view's title-slot control: the source-control view
    * portals its pull-request search here in place of the plain title. Rendered
@@ -238,17 +240,7 @@ export function workspaceTopBarSlots(props: {
       <>
         {props.resources}
         <WorkspaceAppearanceControl />
-        <ActionButton
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Notifications are not available yet."
-          tooltipIcon={<Bell aria-hidden="true" />}
-          aria-label="Notifications"
-          aria-description="Notifications are not available yet."
-          disabled
-        >
-          <Bell aria-hidden="true" />
-        </ActionButton>
+        {props.notifications}
         {/* The trailing slot mirrors the leading one: divider first, then the active
             view's right-sidebar toggle (Dev portals its utility-pane control). Views
             without a right pane render no slot at all, so exactly one control speaks

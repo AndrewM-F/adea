@@ -38,7 +38,7 @@ describe('composer model selector adapter', () => {
   test('lists the unpinned default first, then exactly the host options in order', () => {
     const models = composerModelSelectorOptions(hostOptions)
     expect(models.map((model) => model.id)).toEqual(['', 'model-1', 'model-2', 'model-3'])
-    expect(models[0]).toMatchObject({ label: 'Control Plane default', provider: 'Default' })
+    expect(models[0]).toMatchObject({ label: 'Default', provider: 'Default' })
     expect(models[1]?.provider).toBe('Provider A')
     // A host option without a provider is grouped, not given an invented one.
     expect(models[2]?.provider).toBe('Models')
@@ -64,9 +64,7 @@ describe('composer model selector adapter', () => {
     expect(composerModelSelectorValue('')).toBe('')
     expect(composerModelSelectorValue('model-1')).toBe('model-1')
     expect(composerModelChoice(hostOptions, '')).toBe('')
-    expect(findModel(composerModelSelectorOptions(hostOptions), '')?.label).toBe(
-      'Control Plane default'
-    )
+    expect(findModel(composerModelSelectorOptions(hostOptions), '')?.label).toBe('Default')
   })
 
   test('drops blank and repeated host ids so the default row stays unique', () => {
@@ -77,7 +75,7 @@ describe('composer model selector adapter', () => {
       { id: 'model-1', label: 'Second' },
     ])
     expect(models.map((model) => `${model.id}:${model.label}`)).toEqual([
-      ':Control Plane default',
+      ':Default',
       'model-1:First',
     ])
   })
@@ -87,7 +85,7 @@ describe('composer model selector adapter', () => {
     // The composer passes searchThreshold 0, so even one row gets a search box.
     expect(needsSearch(models.length, 0)).toBe(true)
     expect(modelSearchValue(models[1]!)).toContain('Provider A')
-    expect(modelSearchValue(models[0]!)).toContain('Control Plane default')
+    expect(modelSearchValue(models[0]!)).toContain('Default')
   })
 })
 
@@ -102,10 +100,10 @@ describe('composer harness and model selector', () => {
   test('one tab per harness in the host order, each with its own default and models', () => {
     const models = composerHarnessModelSelectorOptions(harnesses)
     expect(models.map((model) => [model.provider, model.label])).toEqual([
-      [models[0]!.provider, 'Control Plane default'],
-      ['Claude Code', 'Harness default'],
+      [models[0]!.provider, 'Default'],
+      ['Claude Code', 'Default'],
       ['Claude Code', 'Sonnet'],
-      ['OpenCode', 'Harness default'],
+      ['OpenCode', 'Default'],
       ['OpenCode', 'MiMo'],
     ])
     expect(new Set(models.map((model) => model.id)).size).toBe(models.length)

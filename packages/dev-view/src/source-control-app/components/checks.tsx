@@ -4,6 +4,7 @@
  * re-running failed jobs. Logs are untrusted text, sanitised by the host and
  * rendered as text nodes.
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { GitHubCheck, GitHubCommitSummary } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -77,9 +78,7 @@ export function CommitsList(props: {
         when={props.commits}
         fallback={
           <Show when={props.loading}>
-            <p class="dev-scm-caption" role="status">
-              Loading commits…
-            </p>
+            <LoadingIndicator label="Loading commits" />
           </Show>
         }
       >
@@ -286,9 +285,7 @@ export function ChecksView(props: {
           when={!checks.error && (!checks.loading || checks())}
           fallback={
             <Show when={!checks.error && checks.loading}>
-              <p class="dev-scm-caption" role="status">
-                Loading checks…
-              </p>
+              <LoadingIndicator label="Loading checks" />
             </Show>
           }
         >
@@ -376,10 +373,7 @@ export function ChecksView(props: {
                 </span>
               </div>
               <div class="dev-scm-log__body" role="log" aria-label="Log lines">
-                <Show
-                  when={!log.loading}
-                  fallback={<p class="dev-scm-caption px-3">Loading the log…</p>}
-                >
+                <Show when={!log.loading} fallback={<LoadingIndicator label="Loading the log" />}>
                   <Show when={log.error}>
                     <p class="dev-scm-caption px-3" role="alert">
                       {errorText(log.error)}

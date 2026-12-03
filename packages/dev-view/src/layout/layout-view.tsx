@@ -33,6 +33,8 @@ export type DevLayoutViewProps = Readonly<{
   onFocus(leafId: string): void
   /** Asks for a new name for a terminal pane (double-click its title, or Rename pane). */
   onRenamePane?(leafId: string): void
+  /** A dimmed word after the pane's title: the shell a terminal pane runs (zsh, bash…). */
+  paneDetail?(leaf: PaneLeaf): string | undefined
   onResize(splitId: string, ratio: number): void
   onMoveTo(
     leafId: string,
@@ -52,6 +54,8 @@ export type DevPaneActionHandlers = Readonly<{
   split(leafId: string, direction: 'row' | 'column'): void
   float(leafId: string): void
   zoom(leafId: string): void
+  /** False for a pane with no close (a session's last terminal); absent means every pane closes. */
+  canClose?(leafId: string): boolean
   close(leafId: string): void
 }>
 
@@ -115,13 +119,24 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
 
 export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
 
-function paneLabel(leaf: Accessor<PaneLeaf>, onRename?: (leafId: string) => void) {
+function paneLabel(
+  leaf: Accessor<PaneLeaf>,
+  onRename?: (leafId: string) => void,
+  detail?: (leaf: PaneLeaf) => string | undefined
+) {
   const label = (
     <span class="dev-center-pane-label" title={paneTitle(leaf())}>
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
         <TerminalSquare aria-hidden="true" />
       </Show>
       <span class="truncate">{paneTitle(leaf())}</span>
+      <Show when={detail?.(leaf())}>
+        {(shell) => (
+          <span class="dev-center-pane-detail" data-pane-shell="">
+            {shell()}
+          </span>
+        )}
+      </Show>
     </span>
   )
   // A terminal pane is renamed like a tab: double-click its title, or Rename pane in its menu.
@@ -159,6 +174,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         canFloat={actions.canFloat()}
         canZoom={actions.canZoom()}
         canSplit={actions.canSplit()}
+        canClose={actions.canClose?.(leaf().id) ?? true}
         onSplit={(direction) => actions.split(leaf().id, direction)}
         onFloat={() => actions.float(leaf().id)}
         onZoom={() => actions.zoom(leaf().id)}
@@ -179,7 +195,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
         labelForSeparator={() => 'Resize workspace panes'}
         paneTabIndex={0}
-        renderPaneLabel={(leaf) => paneLabel(leaf, props.onRenamePane)}
+        renderPaneLabel={(leaf) => paneLabel(leaf, props.onRenamePane, props.paneDetail)}
         renderLeaf={(leaf) => (
           <PaneContent
             leaf={leaf}
@@ -212,7 +228,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
               leaf={leaf}
               label={`${paneName(leaf()).toLowerCase()} pane`}
               focused={props.state.focusedLeafId === id}
-              title={paneLabel(leaf, props.onRenamePane)}
+              title={paneLabel(leaf, props.onRenamePane, props.paneDetail)}
               actions={props.paneActions ? actionsFor(leaf) : undefined}
               onFocus={() => props.onFocus(id)}
             >

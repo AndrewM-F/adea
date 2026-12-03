@@ -4,7 +4,15 @@
  * Cursor app, OpenCode) but reads none of them until a row's Connect is clicked; a row then turns its
  * provider on or off, and Cursor and OpenCode take a pasted key when no sign-in is found. No
  * credential reaches this pane.
+ *
+ * Providers above it may know a provider is connected when this host has nothing to read: a Claude
+ * Code or Codex sign-in an isolated profile may not read, or an OpenCode Go key kept in the Pi host's
+ * vault, which this pane never reads. Such a row says Connected, with no limits, never
+ * "Not signed in".
  */
+import type { ApiProviderKey } from '@adea-ai/api-client'
+import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -29,8 +37,45 @@ const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
   opencode: 'OpenCode API key',
 }
 
+/**
+ * The usage providers the Providers list shows as connected: a signed-in Claude Code, Codex or
+ * OpenCode, and an OpenCode key. An API key for Anthropic or OpenAI is not a subscription, so it
+ * has no plan usage and does not count.
+ */
+export function usageConnectedElsewhere(
+  harnesses: readonly ConnectableHarness[] | undefined,
+  keys: readonly ApiProviderKey[]
+): ReadonlySet<UsageLimitProvider> {
+  const found = new Set<UsageLimitProvider>()
+  const signedIn = (harnessId: string) =>
+    harnesses?.some((harness) => harness.harnessId === harnessId && harness.auth === 'ready')
+  if (signedIn('claude-code')) found.add('claude')
+  if (signedIn('codex')) found.add('codex')
+  if (
+    signedIn('opencode') ||
+    keys.some(
+      (key) =>
+        (key.provider === 'opencode-go' || key.provider === 'opencode') && key.status === 'active'
+    )
+  )
+    found.add('opencode')
+  return found
+}
+
+/** A row Providers shows as connected while this host found nothing it may read. */
+function connectedOnly(
+  account: UsageLimitAccount,
+  elsewhere: ReadonlySet<UsageLimitProvider> | undefined
+): boolean {
+  return !account.detected && Boolean(elsewhere?.has(account.provider))
+}
+
 /** The row's one line: plan and windows when read, else why not. */
-export function usageLimitSummary(account: UsageLimitAccount): string {
+export function usageLimitSummary(
+  account: UsageLimitAccount,
+  elsewhere?: ReadonlySet<UsageLimitProvider>
+): string {
+  if (connectedOnly(account, elsewhere)) return 'No usage limits read'
   const plan = account.plan ? `${account.plan} · ` : ''
   if (account.state === 'ok' && account.windows.length > 0)
     return `${plan}${account.windows
@@ -41,7 +86,11 @@ export function usageLimitSummary(account: UsageLimitAccount): string {
   return `${plan}${account.message ?? account.source}`
 }
 
-export function UsageLimitsPane(props: { service: UsageLimitsService }) {
+export function UsageLimitsPane(props: {
+  service: UsageLimitsService
+  /** Providers the Providers list shows as connected (see `usageConnectedElsewhere`). */
+  connectedElsewhere?: ReadonlySet<UsageLimitProvider>
+}) {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()
   const [busy, setBusy] = createSignal<UsageLimitProvider>()
   const [error, setError] = createSignal<string>()
@@ -135,7 +184,7 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                           : undefined
                       }
                     >
-                      {usageLimitSummary(account)}
+                      {usageLimitSummary(account, props.connectedElsewhere)}
                     </span>
                     <Show when={account.state === 'ok' && account.windows[0]}>
                       {(window) => (
@@ -150,7 +199,13 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
-                  <Show when={props.service.renew && account.renew}>
+                  <Show
+                    when={
+                      props.service.renew &&
+                      !connectedOnly(account, props.connectedElsewhere) &&
+                      account.renew
+                    }
+                  >
                     {(kind) => (
                       <Button
                         size="sm"
@@ -194,8 +249,17 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                   <Show
                     when={account.detected}
                     fallback={
-                      <Show when={!account.acceptsKey && !account.renew}>
-                        <span class="text-sm text-muted-foreground">Not signed in</span>
+                      <Show
+                        when={connectedOnly(account, props.connectedElsewhere)}
+                        fallback={
+                          <Show when={!account.acceptsKey && !account.renew}>
+                            <span class="text-sm text-muted-foreground">Not signed in</span>
+                          </Show>
+                        }
+                      >
+                        <Badge variant="success" data-usage-connected={account.provider}>
+                          Connected
+                        </Badge>
                       </Show>
                     }
                   >

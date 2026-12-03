@@ -401,14 +401,18 @@ describe('project/session authority store', () => {
         () => unarchive(command({ runtimeSessionId: session.id, expectedGeneration: 1 })),
         'invalid_state'
       )
-      // An ownership epoch bump fences commands bound to the old generation.
+      // A generation the session never reached is refused.
       const next = { ...session, generation: session.generation + 1, version: session.version + 1 }
       runtime.upsertSession(next)
       expectCode(
         () =>
           archive(
-            command({ runtimeSessionId: session.id, expectedGeneration: session.generation })
+            command({ runtimeSessionId: session.id, expectedGeneration: next.generation + 1 })
           ),
+        'stale_generation'
+      )
+      expectCode(
+        () => archive(command({ runtimeSessionId: session.id, expectedGeneration: 0 })),
         'stale_generation'
       )
       archive(command({ runtimeSessionId: session.id, expectedGeneration: next.generation }))
@@ -493,6 +497,49 @@ describe('project/session authority store', () => {
       ) as RuntimeSession
       expect(persisted.id).toBe(created.id)
       expect(persisted.worktreeId).toBe('00000000-0000-4000-8000-000000000051')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a session starts with no activity and keeps the first activity it has, across restart', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const first = seedRuntime(dataDir)
+      const created = provider(
+        first,
+        'dev.session.create'
+      )(
+        command({
+          projectId: project.id,
+          repoId: project.repoIds[0]!,
+          worktreeId: '00000000-0000-4000-8000-000000000051',
+        })
+      ) as RuntimeSession
+      expect(created.hasActivity).toBe(false)
+      first.markSessionActive(created.id)
+      const marked = first.getSession(created.id)!
+      expect(marked.hasActivity).toBe(true)
+      // Neither the generation nor the version moves, so nothing bound to them goes stale.
+      expect(marked.generation).toBe(created.generation)
+      expect(marked.version).toBe(created.version)
+      // A sibling writing back the copy it read before the activity does not clear it.
+      first.upsertSession({ ...created, generation: 2, version: 2 })
+      expect(first.getSession(created.id)!.hasActivity).toBe(true)
+      expect(first.getSession(created.id)!.generation).toBe(2)
+      // Unknown sessions are ignored.
+      first.markSessionActive('00000000-0000-4000-8000-0000000000ee')
+
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      const persisted = provider(
+        restarted,
+        'dev.session.get'
+      )(command({ runtimeSessionId: created.id })) as RuntimeSession
+      expect(persisted.hasActivity).toBe(true)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
@@ -757,6 +804,44 @@ describe('project/session authority store', () => {
       )(command({ projectId: project.id })) as Project
       expect(persisted.defaultBaseRef).toBe('refs/heads/main')
       expect(persisted.version).toBe(updated.version)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a person closes a session whose generation moved on since the list read it', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = seedRuntime(dataDir)
+      // A harness launch (or an input transfer) bumps the generation on the host; the sidebar still
+      // holds generation 1 until its next projection read.
+      runtime.upsertSession({ ...session, generation: 2, version: 2 })
+      const renamed = provider(
+        runtime,
+        'dev.session.rename'
+      )(
+        command({
+          runtimeSessionId: session.id,
+          expectedGeneration: session.generation,
+          displayName: 'Eager Tern',
+        })
+      ) as RuntimeSession
+      expect(renamed.displayName).toBe('Eager Tern')
+      expect(renamed.generation).toBe(2)
+      const archived = provider(
+        runtime,
+        'dev.session.archive'
+      )(
+        command({ runtimeSessionId: session.id, expectedGeneration: session.generation })
+      ) as ArchiveRecord
+      expect(archived.state).toBe('archived')
+      const stored = provider(
+        runtime,
+        'dev.session.get'
+      )(command({ runtimeSessionId: session.id })) as RuntimeSession
+      expect(stored.archived).toBe(true)
+      // Archive never changes who owns the session.
+      expect(stored.generation).toBe(2)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

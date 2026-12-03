@@ -288,7 +288,9 @@ test.describe('machine-wide janitor', () => {
     await expect(derived.getByText('MyApp-abc123', { exact: true })).toBeVisible()
     await expect(region.locator('section[aria-label="Git worktrees"]')).toHaveCount(0)
     const searching = region.locator('[data-janitor-searching="repositories"]')
-    await expect(searching).toContainText('Still scanning')
+    await expect(
+      searching.getByRole('status', { name: 'Still scanning', exact: true })
+    ).toBeVisible()
 
     // Selecting and sizing keep working while the search runs.
     await derived.getByText('MyApp-abc123', { exact: true }).click()

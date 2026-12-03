@@ -1,5 +1,6 @@
-// The harness install picker: Claude Code, Codex and Pi as three large tiles in one row, and the
-// rest of the catalog behind a Discover more accordion as one row of small tiles. Each tile
+// The harness install picker: Claude Code, Codex and Pi as three large tiles in one row that
+// always fits the dialog, and the rest of the catalog behind a Discover more accordion as a
+// carousel of small tiles that scrolls sideways on its own; the dialog never does. Each tile
 // installs that harness with its own official installer; one ADEA cannot install unattended on
 // this platform links to the harness's homepage instead. It encourages, it never forces: the
 // dialog form always has Not now.
@@ -18,6 +19,8 @@ import {
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
 import { harnessInstallable, type HarnessCatalogEntry } from '@adea-ai/types/harness-catalog'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -92,11 +95,12 @@ function InstallAction(
           aria-label={`Install ${props.entry.displayName}`}
           onClick={() => void props.controller.install(props.entry.id)}
         >
-          {view()?.state === 'installing'
-            ? 'Installing…'
-            : view()?.state === 'failed'
-              ? 'Try again'
-              : 'Install'}
+          <Show
+            when={view()?.state === 'installing'}
+            fallback={view()?.state === 'failed' ? 'Try again' : 'Install'}
+          >
+            <Spinner size="sm" label={`Installing ${props.entry.displayName}`} />
+          </Show>
         </Button>
       </Show>
     </Show>
@@ -110,13 +114,17 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
       return error ? [error] : []
     })
   return (
-    <div class="flex flex-col gap-4" data-harness-install-picker>
+    // min-w-0: the dialog lays its body out on a grid, where a wide row would otherwise widen the
+    // dialog itself and scroll it sideways.
+    <div class="flex min-w-0 flex-col gap-4" data-harness-install-picker>
       <ul class="grid grid-cols-3 gap-3" aria-label="Recommended harnesses">
         <For each={preferredHarnesses()}>
           {(entry) => (
-            <li class="flex flex-col items-center gap-2 rounded-lg border border-border p-4 text-center">
-              <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-12" />
-              <span class="text-sm font-medium">{entry.displayName}</span>
+            <li class="flex min-w-0 flex-col items-center gap-2 rounded-lg border border-border p-3 text-center">
+              <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-10" />
+              <span class="w-full truncate text-sm font-medium" title={entry.displayName}>
+                {entry.displayName}
+              </span>
               <InstallAction {...props} entry={entry} size="sm" />
             </li>
           )}
@@ -131,20 +139,27 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
           Discover more
           <ChevronDown class="size-3.5 transition-transform group-data-[open]:rotate-180" />
         </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul class="flex gap-2 overflow-x-auto pt-3 pb-1" aria-label="More harnesses">
-            <For each={moreHarnesses()}>
-              {(entry) => (
-                <li class="flex w-20 shrink-0 flex-col items-center gap-1 rounded-md border border-border p-2 text-center">
-                  <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-6" />
-                  <span class="w-full truncate text-xs" title={entry.displayName}>
-                    {entry.displayName}
-                  </span>
-                  <InstallAction {...props} entry={entry} size="xs" />
-                </li>
-              )}
-            </For>
-          </ul>
+        <CollapsibleContent class="min-w-0">
+          {/* A carousel: its own sideways scroll, snapping tile by tile. */}
+          <ScrollArea
+            orientation="horizontal"
+            class="mt-3 snap-x snap-mandatory"
+            aria-label="More harnesses carousel"
+          >
+            <ul class="flex w-max gap-2 px-1 pb-2" aria-label="More harnesses">
+              <For each={moreHarnesses()}>
+                {(entry) => (
+                  <li class="flex w-20 shrink-0 snap-start flex-col items-center gap-1 rounded-md border border-border p-2 text-center">
+                    <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-6" />
+                    <span class="w-full truncate text-xs" title={entry.displayName}>
+                      {entry.displayName}
+                    </span>
+                    <InstallAction {...props} entry={entry} size="xs" />
+                  </li>
+                )}
+              </For>
+            </ul>
+          </ScrollArea>
         </CollapsibleContent>
       </Collapsible>
       <Show when={errors().length > 0}>
@@ -185,7 +200,11 @@ export function HarnessInstallDialog(
         </DialogHeader>
         <Show
           when={!props.refreshing}
-          fallback={<p role="status">Refreshing harness availability…</p>}
+          fallback={
+            <div class="flex justify-center py-6">
+              <Spinner label="Refreshing harness availability" />
+            </div>
+          }
         >
           <HarnessInstallPicker {...props} />
         </Show>

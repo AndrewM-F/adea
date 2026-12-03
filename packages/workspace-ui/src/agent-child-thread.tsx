@@ -3,7 +3,7 @@ import {
   type AgentHqApiClient,
   type ApiLeadTurnChild,
 } from '@adea-ai/api-client'
-import { MessageComposer } from '@adea-ai/ui/components/conversation'
+import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createMemo, createSignal, Show } from 'solid-js'
@@ -153,7 +153,8 @@ export function AgentChildThread(props: {
           </p>
         }
       >
-        <MessageComposer
+        <ChatInput
+          label={`Reply to ${role()}`}
           value={draft()}
           onValueChange={(value) => {
             setDraft(value)

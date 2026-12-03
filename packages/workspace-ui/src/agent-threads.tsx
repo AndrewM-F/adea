@@ -13,7 +13,15 @@ import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/st
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
+import { PixelResizeHandle } from '@adea-ai/ui/components/layout/pixel-resize-handle'
 import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
+import {
+  AGENT_THREADS_MIN_WIDTH,
+  agentThreadsMaxWidth,
+  clampAgentThreadsWidth,
+  persistAgentThreadsWidth,
+  readAgentThreadsWidth,
+} from './agent-threads-width'
 import {
   ApprovalPending,
   ApprovalRequests,
@@ -33,7 +41,7 @@ import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 
 export type AgentThreadsPort = Pick<
   AgentHqApiClient,
@@ -311,6 +319,23 @@ export function AgentThreads(props: {
   onSettled(() => {
     if (overlaid()) panel?.focus()
   })
+  // Resized on its inner edge like the workspace sidebar and Dev's utility panes, and kept on
+  // this device. Over the conversation (narrow windows) it keeps its fixed overlay width.
+  const [width, setWidth] = createSignal(readAgentThreadsWidth())
+  const [viewportWidth, setViewportWidth] = createSignal(
+    typeof window === 'undefined' ? 1280 : window.innerWidth
+  )
+  const measure = () => setViewportWidth(window.innerWidth)
+  onSettled(() => {
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  })
+  createEffect(
+    () => clampAgentThreadsWidth(width(), viewportWidth()),
+    (shown) => {
+      panel?.style.setProperty('--workspace-threads-width', `${shown}px`)
+    }
+  )
   const closeOnEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !overlaid()) return
     event.preventDefault()
@@ -327,6 +352,19 @@ export function AgentThreads(props: {
       tabindex={-1}
       onKeyDown={closeOnEscape}
     >
+      <div class="workspace-threads__splitter">
+        <PixelResizeHandle
+          side="right"
+          grip="rung"
+          value={clampAgentThreadsWidth(width(), viewportWidth())}
+          minimum={AGENT_THREADS_MIN_WIDTH}
+          maximum={agentThreadsMaxWidth(viewportWidth())}
+          step={16}
+          label="Resize Threads"
+          onChange={(next) => setWidth(clampAgentThreadsWidth(next, viewportWidth()))}
+          onCommit={persistAgentThreadsWidth}
+        />
+      </div>
       {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
       <header class="flex items-center gap-2 py-2 ps-3 pe-2">
         <h2 class="text-sm font-medium">Threads</h2>
@@ -385,7 +423,20 @@ export function AgentThreads(props: {
             </EmptyDescription>
           </Show>
           <Show when={read().state === 'loading'}>
-            <LoadingIndicator label="Loading threads" />
+            {/* The tabs and rows to come, as skeletons: no caption while threads load. */}
+            <div
+              class="flex flex-col gap-3 p-1"
+              role="status"
+              aria-busy="true"
+              aria-label="Loading threads"
+              data-agent-threads-loading=""
+            >
+              <div class="flex gap-2" aria-hidden="true">
+                <Skeleton class="h-7 w-20" />
+                <Skeleton class="h-7 w-24" />
+              </div>
+              <For each={[0, 1, 2]}>{() => <Skeleton class="h-9 w-full" aria-hidden="true" />}</For>
+            </div>
           </Show>
           <Show when={read().state === 'ready' && !turn()}>
             <EmptyDescription>

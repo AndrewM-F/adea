@@ -7,6 +7,7 @@
  * draw the popups a headless page cannot show. The lane's viewport follows the pane's size, so
  * the page is laid out for the space it has.
  */
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { BrowserInspection, BrowserLane } from '@adea-ai/types/dev-runtime'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -139,9 +140,15 @@ type InstallState = Readonly<{ phase: string; percent: number }>
 export function installLabel(install: InstallState | undefined): string | undefined {
   if (!install) return undefined
   if (install.phase === 'downloading') return `Downloading the browser… ${install.percent}%`
-  if (install.phase === 'verifying') return 'Checking the browser…'
-  if (install.phase === 'unpacking') return 'Unpacking the browser…'
+  // Checking and unpacking report no progress: the pane shows a named spinner for them instead.
   return undefined
+}
+
+/** The spinner's name while the pane connects: the install step under way, else the page. */
+export function connectingSpinnerLabel(install: InstallState | undefined): string {
+  if (install?.phase === 'verifying') return 'Checking the browser'
+  if (install?.phase === 'unpacking') return 'Unpacking the browser'
+  return 'Opening the page'
 }
 
 /** The mouse buttons held, as the lane's three bits (left, right, middle). */
@@ -892,7 +899,12 @@ export function BrowserViewport(props: {
       <Show when={state() !== 'live'}>
         <div class="dev-browser__viewport-state" role="status">
           <Show when={state() === 'connecting'}>
-            <span class="dev-terminal-muted">{installLabel(install()) ?? 'Opening the page…'}</span>
+            <Show
+              when={installLabel(install())}
+              fallback={<Spinner label={connectingSpinnerLabel(install())} />}
+            >
+              {(label) => <span class="dev-terminal-muted">{label()}</span>}
+            </Show>
           </Show>
           <Show when={state() === 'unavailable' && install()?.phase === 'failed'}>
             <span class="dev-terminal-muted">The browser download failed.</span>

@@ -30,6 +30,10 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.5rem;
+  /* The title row and the actions share one line with the sheet's close button: the published
+     close sits 0.875rem down and is 1.5rem tall (centered 1.625rem down), inside a header padded
+     1rem, so a row of toolbar-height buttons starts this far up to center on the same line. */
+  margin-top: calc(0.625rem - var(--control-height-sm, 1.75rem) / 2);
   font-family: var(--font-ui, var(--font-sans));
   font-size: var(--text-base, 1rem);
 }
@@ -808,4 +812,10 @@
   gap: 0.5rem;
   font-family: var(--font-ui, var(--font-sans));
   font-size: var(--text-xs);
+}
+
+/* The loaded pane takes the pending panel's place in a sheet already open: no second fade in. The
+   repeated attribute outranks the sheet's own enter animation. */
+[data-replaces-pending][data-replaces-pending][data-expanded] {
+  animation: none;
 }

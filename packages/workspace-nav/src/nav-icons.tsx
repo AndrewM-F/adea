@@ -3,7 +3,8 @@ import { workspaceAccentRoles } from '@adea-ai/app-ui/components/workspace-accen
 import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
 import { Circle, CircleAlert, GitPullRequest, LoaderCircle } from '@lucide/solid'
-import { createEffect, createSignal, Match, Switch } from 'solid-js'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
+import { createEffect, createSignal, Match, Show, Switch } from 'solid-js'
 
 import { leafStatusLabel, type LeafStatus } from './model'
 import { ProjectIcon } from './project-icon'
@@ -11,29 +12,54 @@ import { ProjectIcon } from './project-icon'
 /**
  * A leaf's status as a glyph plus its words. The glyph is decorative; the
  * visually hidden label carries the meaning, so colour is never the only
- * signal.
+ * signal. With `detail` (what a leaf that needs the person waits for), the words
+ * say it too, and with `tooltip` the glyph shows it on hover.
  */
-export function LeafStatusIcon(props: { status: LeafStatus; class?: string }) {
+export function LeafStatusIcon(props: {
+  status: LeafStatus
+  class?: string
+  detail?: string
+  tooltip?: boolean
+}) {
+  const glyph = () => (
+    <Switch>
+      <Match when={props.status === 'running'}>
+        <LoaderCircle
+          aria-hidden="true"
+          class={cn('text-primary animate-spin motion-reduce:animate-none', props.class)}
+        />
+      </Match>
+      <Match when={props.status === 'needs_you'}>
+        <CircleAlert aria-hidden="true" class={cn('text-warning', props.class)} />
+      </Match>
+      <Match when={props.status === 'in_review'}>
+        <GitPullRequest aria-hidden="true" class={cn('text-info', props.class)} />
+      </Match>
+      <Match when={props.status === 'idle'}>
+        <Circle aria-hidden="true" class={cn('scale-50 text-muted-foreground', props.class)} />
+      </Match>
+    </Switch>
+  )
+  const words = () =>
+    props.detail
+      ? `${leafStatusLabel[props.status]}: ${props.detail}`
+      : leafStatusLabel[props.status]
   return (
     <>
-      <Switch>
-        <Match when={props.status === 'running'}>
-          <LoaderCircle
-            aria-hidden="true"
-            class={cn('text-primary animate-spin motion-reduce:animate-none', props.class)}
-          />
-        </Match>
-        <Match when={props.status === 'needs_you'}>
-          <CircleAlert aria-hidden="true" class={cn('text-warning', props.class)} />
-        </Match>
-        <Match when={props.status === 'in_review'}>
-          <GitPullRequest aria-hidden="true" class={cn('text-info', props.class)} />
-        </Match>
-        <Match when={props.status === 'idle'}>
-          <Circle aria-hidden="true" class={cn('scale-50 text-muted-foreground', props.class)} />
-        </Match>
-      </Switch>
-      <span class="visually-hidden">{leafStatusLabel[props.status]}</span>
+      <Show when={props.tooltip && props.detail} fallback={glyph()}>
+        <Tooltip>
+          <TooltipTrigger
+            as="span"
+            tabindex={-1}
+            class="inline-flex"
+            data-slot="leaf-status-detail"
+          >
+            {glyph()}
+          </TooltipTrigger>
+          <TooltipContent>{props.detail}</TooltipContent>
+        </Tooltip>
+      </Show>
+      <span class="visually-hidden">{words()}</span>
     </>
   )
 }

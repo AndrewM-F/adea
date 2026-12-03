@@ -5,6 +5,7 @@ import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
 import type { RelayApprovalRequest, UsageLimitAccount } from '@adea-ai/workspace-ui/platform'
 import {
   homeAnswer,
+  stampNeedsYou,
   homeApprovalOpen,
   homeData,
   homeRowOpen,
@@ -59,6 +60,8 @@ describe('Needs you', () => {
         id: 'relay:r1',
         who: 'You',
         title: 'Studio Mac wants to join',
+        need: 'Approval',
+        since: '2026-11-13T10:00:00Z',
         detail: 'Wants to run commands',
         choices: [
           { id: 'approve', label: 'Approve', primary: true },
@@ -233,4 +236,25 @@ describe('subscription usage on Home', () => {
     expect(homeData({ limits }).usage).toHaveLength(1)
     expect(homeData({ limits: [] }).usage).toBeUndefined()
   })
+})
+
+// Dec 2 feedback: the top bar's notifications show how long each item has waited. A source's own
+// time is kept; otherwise it is when this window first saw the item, held across reads.
+test('Needs you items carry when they started waiting', () => {
+  const firstSeen = new Map<string, string>()
+  const items = [
+    { id: 'relay:r1', who: 'You', title: 'A', since: '2026-11-13T10:00:00Z', choices: [] },
+    { id: 'session:s1', who: 'Claude Code', title: 'B', choices: [] },
+  ]
+  const first = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:00:00Z'))
+  expect(first.map((item) => item.since)).toEqual([
+    '2026-11-13T10:00:00Z',
+    '2026-12-02T10:00:00.000Z',
+  ])
+  // Read again later: the session keeps the time it was first seen.
+  const again = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:05:00Z'))
+  expect(again[1]?.since).toBe('2026-12-02T10:00:00.000Z')
+  // Gone, then back: it counts from its return.
+  stampNeedsYou([], firstSeen)
+  expect(firstSeen.size).toBe(0)
 })

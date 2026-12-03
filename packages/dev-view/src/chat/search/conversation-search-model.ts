@@ -1,4 +1,5 @@
 import type { HarnessRun, RuntimeEvent, RuntimeSession } from '@adea-ai/types/dev-runtime'
+import { isHiddenChatEventKind } from '../model/lifecycle'
 
 export type ConversationSearchKind =
   | 'prompt'
@@ -165,7 +166,10 @@ function buildEventRow(event: RuntimeEvent, title: string): ConversationSearchRo
   } else if (kind.startsWith('question.')) {
     searchKind = 'question'
     preview = payloadString(event, ['question', 'title', 'text'])
-  } else if (kind.startsWith('session.') || kind.startsWith('run.')) {
+  } else if (
+    (kind.startsWith('session.') || kind.startsWith('run.')) &&
+    !isHiddenChatEventKind(kind)
+  ) {
     searchKind = 'status'
     preview = kind
   } else {

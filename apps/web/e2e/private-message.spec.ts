@@ -22,9 +22,10 @@ for (const surface of ['message', 'objective']) {
         '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/private-message-harness-app.tsx')
       )
       await expect(
-        page.getByText(
-          surface === 'objective' ? 'Opening private objective…' : 'Opening private content…'
-        )
+        page.getByRole('status', {
+          name: surface === 'objective' ? 'Opening private objective' : 'Opening private content',
+          exact: true,
+        })
       ).toBeVisible()
     })
 
@@ -49,9 +50,10 @@ for (const surface of ['message', 'objective']) {
       await expect(page.locator('[data-message-id="second"]')).toBeVisible()
       await page.getByRole('button', { name: 'Reject old' }).click()
       await expect(
-        page.getByText(
-          surface === 'objective' ? 'Opening private objective…' : 'Opening private content…'
-        )
+        page.getByRole('status', {
+          name: surface === 'objective' ? 'Opening private objective' : 'Opening private content',
+          exact: true,
+        })
       ).toBeVisible()
       await expect(appAlert(page)).toHaveCount(0)
       await page.getByRole('button', { name: 'Resolve current' }).click()
@@ -66,9 +68,10 @@ for (const surface of ['message', 'objective']) {
       await expect(page.getByTestId('switch-observation')).toHaveText('clear')
       await expect(page.getByText(oldContent)).toHaveCount(0)
       await expect(
-        page.getByText(
-          surface === 'objective' ? 'Opening private objective…' : 'Opening private content…'
-        )
+        page.getByRole('status', {
+          name: surface === 'objective' ? 'Opening private objective' : 'Opening private content',
+          exact: true,
+        })
       ).toBeVisible()
     })
   })

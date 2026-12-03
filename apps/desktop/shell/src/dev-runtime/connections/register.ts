@@ -103,10 +103,10 @@ export type DiscoveredHarness = Readonly<{
 export type HarnessUpdater = Readonly<{
   /** How this install is updated, or undefined when Adea knows no command for it. */
   resolve(harness: DiscoveredHarness): ResolvedHarnessUpdate | undefined
-  /** The newest known version of a package; never touches the network. */
-  latest(npmPackage: string): string | undefined
-  /** Reads the newest version of each package that is not freshly known. Never rejects. */
-  refreshLatest(npmPackages: readonly string[]): Promise<void>
+  /** The newest known version from a source (an npm package or a vendor feed); no network. */
+  latest(source: string): string | undefined
+  /** Reads the newest version from each source that is not freshly known. Never rejects. */
+  refreshLatest(sources: readonly string[]): Promise<void>
   /** Runs the update, then re-reads this machine's harnesses. */
   run(update: ResolvedHarnessUpdate): Promise<void>
 }>
@@ -173,6 +173,12 @@ export function registerConnectionsRuntime(input: {
   const audit =
     input.audit ?? createAuthorityAudit({ file: workspaceAuditFile(input.dataDir, input.scope) })
   const recentAudit = new Map<string, number>()
+  // An update that ran and changed nothing holds back the offer for that installed and newest
+  // pair, so the button does not stay up promising a version its manager will not install. A newer
+  // release, or a different install, offers again.
+  const heldBack = new Map<string, string>()
+  const offerKey = (installed: string | undefined, latest: string | undefined) =>
+    `${installed ?? ''}\n${latest ?? ''}`
 
   function iso(): string {
     return new Date(now()).toISOString()
@@ -219,7 +225,11 @@ export function registerConnectionsRuntime(input: {
       if (seen.has(entry.harnessId)) continue
       seen.add(entry.harnessId)
       const update = input.updater?.resolve(entry)
-      const latest = update?.npmPackage ? input.updater?.latest(update.npmPackage) : undefined
+      const newest = update?.latestSource ? input.updater?.latest(update.latestSource) : undefined
+      const latest =
+        newest && heldBack.get(entry.harnessId) !== offerKey(entry.version, newest)
+          ? newest
+          : undefined
       harnesses.push({
         harnessId: entry.harnessId,
         displayName: entry.displayName.slice(0, 128) || entry.harnessId,
@@ -451,8 +461,8 @@ export function registerConnectionsRuntime(input: {
       const updater = input.updater
       if (updater) {
         const packages = (input.discoveredHarnesses?.() ?? []).flatMap((entry) => {
-          const npmPackage = updater.resolve(entry)?.npmPackage
-          return npmPackage ? [npmPackage] : []
+          const source = updater.resolve(entry)?.latestSource
+          return source ? [source] : []
         })
         await updater.refreshLatest(packages)
       }
@@ -471,6 +481,9 @@ export function registerConnectionsRuntime(input: {
       if (!input.updater || !update)
         throw devError('capability_unavailable', `no update command is known for ${harnessId}`)
       const installedBefore = entry.version
+      const latestBefore = update.latestSource
+        ? input.updater.latest(update.latestSource)
+        : undefined
       try {
         await input.updater.run(update)
         // A manager that exits 0 without installing anything (an exact pin, a lagging Homebrew
@@ -478,7 +491,8 @@ export function registerConnectionsRuntime(input: {
         const installed = (input.discoveredHarnesses?.() ?? []).find(
           (candidate) => candidate.harnessId === harnessId
         )?.version
-        if (installedBefore && installed !== undefined && installed === installedBefore)
+        if (installedBefore && installed !== undefined && installed === installedBefore) {
+          heldBack.set(harnessId, offerKey(installedBefore, latestBefore))
           throw devError(
             'no_new_version',
             unchangedUpdateNotice(
@@ -487,6 +501,8 @@ export function registerConnectionsRuntime(input: {
               installedBefore
             )
           )
+        }
+        heldBack.delete(harnessId)
         record('harness.update', harnessId, 'granted', { manager: update.plan.manager })
       } catch (error) {
         record('harness.update', harnessId, 'failed', { manager: update.plan.manager })

@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 
 /**
  * The dev chat composer's launch choices are pills over radio menus, named
- * "Label: Value" (packages/dev-view/src/chat/composer-pill.tsx). These read and
+ * "Label: Value" (packages/dev-view/src/chat/composer-controls.tsx). These read and
  * set them the way a person does: open the pill, pick a row.
  */
 export function composerPill(scope: Page | Locator, label: string): Locator {

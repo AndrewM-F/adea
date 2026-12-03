@@ -101,6 +101,11 @@ async function boot(
     withCore?: boolean
     /** Boots a second shell on an earlier boot's data and Core, as a restarted app would be. */
     restartOf?: { dataDir: string; core: TestCore | undefined }
+    /**
+     * Runs the harness inside the login shell, as production does. Off by default here: most
+     * tests pin the harness-as-program path (a host with no wrapped login shell).
+     */
+    harnessInShell?: boolean
   } = {}
 ): Promise<{
   core: TestCore | undefined
@@ -173,6 +178,7 @@ async function boot(
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
     harnessInstallRunner: pi.run,
+    harnessInShell: options.harnessInShell ?? false,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   return {
@@ -582,6 +588,58 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
         .harness!.events.read(session.id)
         .find((entry) => entry.sourceEventId.startsWith(`host:run-status:${launched.id}`))
       expect(event!.payload).toMatchObject({ source: 'terminal_fallback', reported: 'working' })
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  // Dec 2 feedback: Ctrl+D quits the harness, never the terminal. The harness runs inside the
+  // login shell (typed at its first prompt), so quitting it leaves that shell, scrollback and all,
+  // and the run still ends with the status the shell wrapper verified.
+  test('a harness in the login shell ends its run when it quits and leaves the shell running', async () => {
+    const shell = await boot({ harnessInShell: true })
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const installationId = await installPi(channel, shell)
+      const launched = okValue(
+        await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
+      ) as unknown as { id: string; terminalId: string; terminalGeneration: number }
+      expect(launched.terminalGeneration).toBe(1)
+      // The terminal's program is the person's shell, not the harness.
+      const spawned = shell.coreTerminals()[0]!
+      expect(spawned.argv[0]).not.toBe(shell.piExecutable)
+      expect(spawned.argv[0]).toMatch(/(bash|zsh|fish)$/)
+
+      // The harness was typed at the prompt and runs: its exit status ends the run.
+      shell.exitHarnessWith(7)
+      await waitFor(
+        () => shell.host().harness!.history.get(launched.id)?.state === 'failed',
+        15_000
+      )
+      const ended = runEventsOf(shell, session.id).find(
+        (event) => event.sourceEventId === `host:run-exit:${launched.id}:1`
+      )
+      expect(ended!.payload).toMatchObject({ terminalId: launched.terminalId, exitCode: 7 })
+
+      // The terminal is still there, running its shell at a prompt.
+      const terminals = okValue(
+        await channel.execute(
+          commandFor('dev.terminal.list', SCOPE_A, { runtimeSessionId: session.id })
+        )
+      ) as unknown as { items: Array<{ id: string; state: string }> }
+      expect(terminals.items.find((item) => item.id === launched.terminalId)?.state).toBe('running')
+      expect(shell.coreTerminals()[0]!.state).toBe('live')
+
+      // A harness that is not there is refused before anything starts, as a program would be.
+      const live = await currentSession(channel, session.id)
+      rmSync(shell.piExecutable)
+      const failed = errorOf(
+        await channel.execute(launchCommand(live, installationId, { attachTerminal: true }))
+      )
+      expect(failed.code).toBe('spawn_failed')
+      expect(shell.coreTerminals()).toHaveLength(1)
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })

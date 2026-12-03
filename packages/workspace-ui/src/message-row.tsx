@@ -1,6 +1,7 @@
 import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
 import { MessageBody as SharedMessageBody } from '@adea-ai/ui/components/conversation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -161,9 +162,12 @@ function PrivateMessageBody(props: {
           <LockKeyhole aria-hidden="true" />
           <div class="grid min-w-0 gap-0.5">
             <strong>
-              {resolutionState() === 'loading'
-                ? 'Opening private content…'
-                : 'Private content unavailable'}
+              <Show
+                when={resolutionState() === 'loading'}
+                fallback={<>Private content unavailable</>}
+              >
+                <Spinner size="sm" label="Opening private content" />
+              </Show>
             </strong>
             <span class="text-muted-foreground text-xs">
               {props.privateContent
@@ -393,7 +397,13 @@ export function MessageRow(props: {
         >
           <Bubble
             state={props.pending ? 'pending' : failed() ? 'failed' : 'sent'}
-            status={props.pending ? 'Sending…' : failed() ? 'Not sent' : undefined}
+            status={
+              props.pending ? (
+                <Spinner size="xs" label="Sending" />
+              ) : failed() ? (
+                'Not sent'
+              ) : undefined
+            }
             statusAction={retryButton()}
           >
             {body()}
@@ -406,7 +416,7 @@ export function MessageRow(props: {
             <span>edited</span>
           </Show>
           <Show when={!own() && props.pending}>
-            <span role="status">Sending…</span>
+            <Spinner size="xs" label="Sending" />
           </Show>
           <MessageActions>
             <Show when={!props.message.deleted && props.message.bodyText}>

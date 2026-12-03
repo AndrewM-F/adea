@@ -1,12 +1,13 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { AtomicChatComposer } from '@adea-ai/ui/components/conversation/atomic'
 import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Sparkles, Square, Target } from '@lucide/solid'
+import { Cpu, ListPlus, MapPin, Rocket, Sparkles, Square, Target } from '@lucide/solid'
+import { defaultEffortLevel } from '@adea-ai/types'
 import { HarnessMark } from '../harness-mark'
-import { ComposerPill } from './composer-pill'
+import { ComposerEffortPill, ComposerPill } from './composer-controls'
+import { ChatInput } from './chat-input'
 
 import type { ChatConversation } from './model'
 import type { ChatUsageFigures } from './model/usage'
@@ -42,7 +43,6 @@ import {
   composerModelSelectorValue,
   resolvedLocationLabel,
   resolveAndLaunchComposer,
-  type ComposerAgentProfile,
   type ComposerCustomization,
   type ComposerDecisionConsumer,
   type ComposerMode,
@@ -88,10 +88,7 @@ export type ChatComposerProps = Readonly<{
   createPasteBlockId: () => string
   draftRevision?: number
   mode?: ComposerMode
-  agentProfile?: ComposerAgentProfile
-  agentProfiles?: readonly ComposerAgentProfile[]
   onModeChange?: (mode: ComposerMode) => void
-  onAgentProfileChange?: (profileId: string) => void
   customization?: ComposerCustomization
   decisionRequest?: (input: {
     mode: ComposerMode
@@ -115,6 +112,43 @@ function pinOptions(
       label: option.label,
     })),
   ]
+}
+
+/**
+ * The launch pins as Auto shows them: nothing pinned, so each pill reads as its default, and a pick
+ * first switches to Customize (`customize`) so the pin it makes is the one the launch sends.
+ */
+function autoPins(
+  customization: ComposerCustomization,
+  customize: () => void
+): ComposerCustomization {
+  const thenChange = <Value,>(change: ((value: Value) => void) | undefined) =>
+    change &&
+    ((value: Value) => {
+      customize()
+      change(value)
+    })
+  return {
+    ...customization,
+    harnessId: undefined,
+    modelId: undefined,
+    effortId: undefined,
+    runtimeDefinitionId: undefined,
+    onHarnessChange: thenChange(customization.onHarnessChange),
+    onModelChange: thenChange(customization.onModelChange),
+    onEffortChange: thenChange(customization.onEffortChange),
+    onRuntimeChange: thenChange(customization.onRuntimeChange),
+  }
+}
+
+/**
+ * Whether the host's customization already names a harness, model or location: a pin the launch
+ * sends. A reasoning level alone is not one; it follows the harness either way.
+ */
+function hasLaunchPick(customization: ComposerCustomization | undefined): boolean {
+  return Boolean(
+    customization?.harnessId || customization?.modelId || customization?.runtimeDefinitionId
+  )
 }
 
 function sameDraft(left: ChatDraftValue, right: ChatDraftValue): boolean {
@@ -308,6 +342,19 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     setResolutionStatus(undefined)
     props.onModeChange?.(next)
   }
+  /**
+   * The launch's mode. There is no Auto/Customize pill (the bar matches Agent view's), so a pick
+   * the host already holds (the last one made on this device) launches as Customize, as a pick
+   * made in the bar does.
+   */
+  const launchMode = (): ComposerMode =>
+    mode() === 'customize' || hasLaunchPick(props.customization) ? 'customize' : 'auto'
+  /** The pins the bar draws: always shown, as defaults in Auto, where a pick turns on Customize. */
+  const shownPins = createMemo(() => {
+    const customization = props.customization
+    if (!customization || launchMode() === 'customize') return customization
+    return autoPins(customization, () => selectMode('customize'))
+  })
   const resolve = async () => {
     const context = decisionContext()
     if (!context) {
@@ -339,7 +386,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     try {
       const objective = expandChatDraftForSend(draft())
       const explicitPins: DecisionPins =
-        mode() === 'customize'
+        launchMode() === 'customize'
           ? {
               ...(props.customization?.harnessId
                 ? { harness: { harnessId: props.customization.harnessId } }
@@ -352,7 +399,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 : {}),
             }
           : {}
-      const request = context.request({ mode: mode(), objective, explicitPins })
+      const request = context.request({ mode: launchMode(), objective, explicitPins })
       if (!isCurrent()) return
       const guardedConsumer: ComposerDecisionConsumer = {
         client: {
@@ -519,244 +566,227 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     stopInsertFiles?.()
   })
   return (
-    <section
-      class="@container/composer border-t border-border bg-background px-4 py-3"
-      aria-label="Chat composer"
-      data-chat-composer=""
-      data-insert-text=""
-      data-insert-files={props.attachments ? '' : undefined}
+    <ChatInput
+      label="Chat composer"
+      class="border-t border-border bg-background px-4 py-3"
+      dataset={{
+        'data-chat-composer': '',
+        'data-insert-text': '',
+        'data-insert-files': props.attachments ? '' : undefined,
+      }}
       ref={(element) => {
         stopInsertText = listenInsertText(element, (text) => insertFromWorkspace(element, text))
         stopInsertFiles = listenInsertFiles(element, (files) => insertFiles(element, files))
       }}
       onPaste={pasteFiles}
-    >
-      <AtomicChatComposer
-        value={draft().text}
-        pasteTokens={{
-          blocks: draft().blocks,
-          createBlockId: props.createPasteBlockId,
-          onChange: changeDraft,
-        }}
-        onSubmit={submit}
-        resetKey={currentDraftKey()}
-        disabled={disabledReason() !== undefined}
-        readOnly={sending()}
-        inputLabel="Message runtime"
-        placeholder="Send a message to the runtime"
-        sendableActions={{
-          send: typeof props.onSend === 'function' && draft().text.trim().length > 0,
-        }}
-        followUps={
-          <Show when={props.followUps}>{(binding) => <ChatFollowUps binding={binding()} />}</Show>
-        }
-        attachments={
-          <Show when={attachmentsVisible(props.attachments) ? props.attachments : undefined}>
-            {(binding) => <ChatAttachments binding={binding()} />}
-          </Show>
-        }
-        context={
-          <Show when={decisionReady() && mode() === 'customize' ? props.customization : undefined}>
-            {(customization) => (
-              <div
-                class="flex min-w-0 flex-wrap items-center gap-1"
-                role="group"
-                aria-label="Customize launch pins"
-              >
-                <Show
-                  when={(customization().harnessModels ?? []).length > 0}
-                  fallback={
-                    <>
-                      <ComposerPill
-                        label="Harness"
-                        icon={<Cpu aria-hidden="true" />}
-                        value={customization().harnessId ?? ''}
-                        options={pinOptions(
-                          customization().harnessOptions,
-                          'Control Plane default'
-                        )}
-                        onChange={(value) => customization().onHarnessChange?.(value)}
-                      />
-                      <ModelSelector
-                        label="Model"
-                        providerIcon={() => <Sparkles class="size-4" aria-hidden="true" />}
-                        models={modelSelectorOptions()}
-                        value={composerModelSelectorValue(customization().modelId)}
-                        // Always searchable: the list is the host's, and its length is not ours to assume.
-                        searchThreshold={0}
-                        onChange={
-                          customization().onModelChange
-                            ? (id) => {
-                                const choice = composerModelChoice(customization().modelOptions, id)
-                                if (choice !== undefined) customization().onModelChange?.(choice)
-                              }
-                            : undefined
-                        }
-                      />
-                    </>
-                  }
-                >
-                  {/* One selector for both pins: a tab per harness, then a search box and that
-                      harness's models. Reasoning stays its own control beside it. */}
-                  <ModelSelector
-                    label="Model"
-                    layout="tabs"
-                    providerIcon={(provider) => {
-                      const harnessId = composerHarnessOfProvider(
-                        customization().harnessModels ?? [],
-                        provider
-                      )
-                      return harnessId ? (
-                        <HarnessMark harnessId={harnessId} name={provider} class="size-4" />
-                      ) : (
-                        <Sparkles class="size-4" aria-hidden="true" />
-                      )
-                    }}
-                    models={harnessModelSelectorOptions()}
-                    value={composerHarnessModelId(
-                      customization().harnessId,
-                      customization().modelId
-                    )}
-                    onChange={(id) => {
-                      const choice = composerHarnessModelChoice(
-                        customization().harnessModels ?? [],
-                        id
-                      )
-                      if (choice === undefined) return
-                      const sameHarness = choice.harnessId === (customization().harnessId ?? '')
-                      // A model belongs to one harness: a new harness first, then its model.
-                      if (!sameHarness) customization().onHarnessChange?.(choice.harnessId)
-                      if (sameHarness || choice.modelId !== '')
-                        customization().onModelChange?.(choice.modelId)
-                    }}
-                  />
-                </Show>
-                <Show when={(customization().effortOptions ?? []).length > 0}>
-                  <ComposerPill
-                    label="Reasoning"
-                    icon={<Brain aria-hidden="true" />}
-                    value={customization().effortId ?? ''}
-                    options={pinOptions(customization().effortOptions, 'Harness default')}
-                    onChange={(value) => customization().onEffortChange?.(value || undefined)}
-                  />
-                </Show>
-                <Show when={(customization().runtimeOptions ?? []).length > 0}>
-                  <ComposerPill
-                    label="Location"
-                    icon={<MapPin aria-hidden="true" />}
-                    value={customization().runtimeDefinitionId ?? ''}
-                    options={pinOptions(customization().runtimeOptions, 'Control Plane default')}
-                    onChange={(value) => customization().onRuntimeChange?.(value)}
-                  />
-                </Show>
-              </div>
+      value={draft().text}
+      pasteTokens={{
+        blocks: draft().blocks,
+        createBlockId: props.createPasteBlockId,
+        onChange: changeDraft,
+      }}
+      onSubmit={submit}
+      resetKey={currentDraftKey()}
+      disabled={disabledReason() !== undefined}
+      readOnly={sending()}
+      inputLabel="Message runtime"
+      placeholder="Type something..."
+      sendableActions={{
+        send: typeof props.onSend === 'function' && draft().text.trim().length > 0,
+      }}
+      followUps={
+        <Show when={props.followUps}>{(binding) => <ChatFollowUps binding={binding()} />}</Show>
+      }
+      attachments={
+        <Show when={attachmentsVisible(props.attachments) ? props.attachments : undefined}>
+          {(binding) => <ChatAttachments binding={binding()} />}
+        </Show>
+      }
+      notices={
+        <div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          <p id="dev-chat-composer-status" role="status">
+            <Show when={disabledReason()}>{(reason) => <>{reason()}</>}</Show>
+          </p>
+          <Show when={decisionReady() && resolvedLocation()}>
+            {(label) => (
+              <p data-chat-composer-location="" aria-live="polite">
+                Running on {label()}
+              </p>
             )}
           </Show>
-        }
-        notices={
-          <div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            <p id="dev-chat-composer-status" role="status">
-              <Show when={disabledReason()}>{(reason) => <>{reason()}</>}</Show>
-            </p>
-            <Show when={decisionReady() && resolvedLocation()}>
-              {(label) => (
-                <p data-chat-composer-location="" aria-live="polite">
-                  Running on {label()}
-                </p>
-              )}
-            </Show>
-            <Show when={decisionReady() && resolutionStatus()}>
-              {(status) => <p role="alert">{status()}</p>}
-            </Show>
-            <Show when={sendStatus()}>{(status) => <p role="alert">{status()}</p>}</Show>
-            <Show when={props.busy && steerUnavailable()}>
-              <p role="status">Steer is unavailable on this host.</p>
-            </Show>
-          </div>
-        }
-        leadingActions={
-          <>
-            <Show when={props.attachments}>
-              {(binding) => (
-                <ChatAttachButton binding={binding()} disabled={disabledReason() !== undefined} />
-              )}
-            </Show>
-            <Show when={decisionReady()}>
-              <ComposerPill
-                label="Agent"
-                icon={<Bot aria-hidden="true" />}
-                value={props.agentProfile?.id ?? ''}
-                placeholder={props.agentProfile?.label ?? 'Select an agent profile'}
-                options={(props.agentProfiles ?? []).map((profile) => ({
-                  value: profile.id,
-                  label: profile.label,
-                }))}
-                onChange={
-                  props.agentProfiles && props.agentProfiles.length > 0
-                    ? (id) => props.onAgentProfileChange?.(id)
-                    : undefined
-                }
-              />
-              <ComposerPill
-                label="Mode"
-                value={mode()}
-                options={[
-                  { value: 'auto', label: 'Auto' },
-                  { value: 'customize', label: 'Customize' },
-                ]}
-                onChange={(value) => selectMode(value as ComposerMode)}
-              />
-              <PromptInputButton
-                aria-label={resolving() ? 'Resolving…' : 'Resolve & launch'}
-                tooltip={resolving() ? 'Resolving…' : 'Resolve & launch'}
-                disabled={disabled() || resolving() || draft().text.trim().length === 0}
-                onClick={() => void resolve()}
-              >
-                <Show when={resolving()} fallback={<Rocket />}>
-                  <Spinner size="sm" label={false} />
-                </Show>
-              </PromptInputButton>
-            </Show>
-          </>
-        }
-        trailingActions={
-          <>
-            <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
-            <Show when={props.busy}>
-              <PromptInputButton
-                aria-label="Stop"
-                tooltip="Stop"
-                disabled={disabled() || stopUnavailable()}
-                onClick={() => props.onStop?.()}
-              >
-                <Square class="fill-current" />
-              </PromptInputButton>
-              <PromptInputButton
-                aria-label="Steer"
-                tooltip="Steer: act on this now"
-                disabled={disabled() || steerUnavailable() || draft().text.trim().length === 0}
-                onClick={() =>
-                  void submit({ text: draft().text, blocks: draft().blocks, action: 'steer' })
-                }
-              >
-                <Target />
-              </PromptInputButton>
-              <Show when={!queueUnavailable()}>
-                <PromptInputButton
-                  aria-label="Queue"
-                  tooltip="Queue: run after the current work"
-                  disabled={disabled() || draft().text.trim().length === 0}
-                  onClick={() =>
-                    void submit({ text: draft().text, blocks: draft().blocks, action: 'queue' })
-                  }
+          <Show when={decisionReady() && resolutionStatus()}>
+            {(status) => <p role="alert">{status()}</p>}
+          </Show>
+          <Show when={sendStatus()}>{(status) => <p role="alert">{status()}</p>}</Show>
+          <Show when={props.busy && steerUnavailable()}>
+            <p role="status">Steer is unavailable on this host.</p>
+          </Show>
+        </div>
+      }
+      leadingActions={
+        <>
+          <Show when={props.attachments}>
+            {(binding) => (
+              <ChatAttachButton binding={binding()} disabled={disabledReason() !== undefined} />
+            )}
+          </Show>
+          <Show when={decisionReady()}>
+            {/* The launch pins are the bar's pills, as Agent view's composer draws its machine,
+                model and reasoning pills: no agent-profile or Auto/Customize pill of their own. A
+                pick turns on Customize, so the launch sends it. */}
+            <Show when={shownPins()}>
+              {(customization) => (
+                <div
+                  class="flex min-w-0 items-center gap-0.5"
+                  role="group"
+                  aria-label="Launch pins"
                 >
-                  <ListPlus />
-                </PromptInputButton>
-              </Show>
+                  <Show
+                    when={(customization().harnessModels ?? []).length > 0}
+                    fallback={
+                      <>
+                        <ComposerPill
+                          label="Harness"
+                          icon={<Cpu aria-hidden="true" />}
+                          value={customization().harnessId ?? ''}
+                          options={pinOptions(
+                            customization().harnessOptions,
+                            'Control Plane default'
+                          )}
+                          onChange={(value) => customization().onHarnessChange?.(value)}
+                        />
+                        <ModelSelector
+                          label="Model"
+                          providerIcon={() => <Sparkles class="size-4" aria-hidden="true" />}
+                          models={modelSelectorOptions()}
+                          value={composerModelSelectorValue(customization().modelId)}
+                          // Always searchable: the list is the host's, and its length is not ours to assume.
+                          searchThreshold={0}
+                          onChange={
+                            customization().onModelChange
+                              ? (id) => {
+                                  const choice = composerModelChoice(
+                                    customization().modelOptions,
+                                    id
+                                  )
+                                  if (choice !== undefined) customization().onModelChange?.(choice)
+                                }
+                              : undefined
+                          }
+                        />
+                      </>
+                    }
+                  >
+                    {/* One selector for both pins: a tab per harness, then a search box and that
+                        harness's models. Reasoning stays its own control beside it. */}
+                    <ModelSelector
+                      label="Model"
+                      layout="tabs"
+                      providerIcon={(provider) => {
+                        const harnessId = composerHarnessOfProvider(
+                          customization().harnessModels ?? [],
+                          provider
+                        )
+                        return harnessId ? (
+                          <HarnessMark harnessId={harnessId} name={provider} class="size-4" />
+                        ) : (
+                          <Sparkles class="size-4" aria-hidden="true" />
+                        )
+                      }}
+                      models={harnessModelSelectorOptions()}
+                      value={composerHarnessModelId(
+                        customization().harnessId,
+                        customization().modelId
+                      )}
+                      onChange={(id) => {
+                        const choice = composerHarnessModelChoice(
+                          customization().harnessModels ?? [],
+                          id
+                        )
+                        if (choice === undefined) return
+                        const sameHarness = choice.harnessId === (customization().harnessId ?? '')
+                        // A model belongs to one harness: a new harness first, then its model.
+                        if (!sameHarness) customization().onHarnessChange?.(choice.harnessId)
+                        if (sameHarness || choice.modelId !== '')
+                          customization().onModelChange?.(choice.modelId)
+                      }}
+                    />
+                  </Show>
+                  {/* Always a real level: the pick, else the harness's own default, pre-selected. */}
+                  <ComposerEffortPill
+                    options={customization().effortOptions ?? []}
+                    value={
+                      customization().effortId ??
+                      defaultEffortLevel(
+                        customization().harnessId,
+                        (customization().effortOptions ?? []).map((option) => option.id)
+                      )
+                    }
+                    onChange={(level) => customization().onEffortChange?.(level)}
+                  />
+                  <Show when={(customization().runtimeOptions ?? []).length > 0}>
+                    <ComposerPill
+                      label="Location"
+                      icon={<MapPin aria-hidden="true" />}
+                      value={customization().runtimeDefinitionId ?? ''}
+                      options={pinOptions(customization().runtimeOptions, 'Control Plane default')}
+                      onChange={(value) => customization().onRuntimeChange?.(value)}
+                    />
+                  </Show>
+                </div>
+              )}
             </Show>
-          </>
-        }
-      />
-    </section>
+            <PromptInputButton
+              aria-label="Resolve & launch"
+              aria-busy={resolving() ? 'true' : undefined}
+              tooltip="Resolve & launch"
+              disabled={disabled() || resolving() || draft().text.trim().length === 0}
+              onClick={() => void resolve()}
+            >
+              <Show when={resolving()} fallback={<Rocket />}>
+                <Spinner size="sm" label={false} />
+              </Show>
+            </PromptInputButton>
+          </Show>
+        </>
+      }
+      trailingActions={
+        <>
+          <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
+          <Show when={props.busy}>
+            <PromptInputButton
+              aria-label="Stop"
+              tooltip="Stop"
+              disabled={disabled() || stopUnavailable()}
+              onClick={() => props.onStop?.()}
+            >
+              <Square class="fill-current" />
+            </PromptInputButton>
+            <PromptInputButton
+              aria-label="Steer"
+              tooltip="Steer: act on this now"
+              disabled={disabled() || steerUnavailable() || draft().text.trim().length === 0}
+              onClick={() =>
+                void submit({ text: draft().text, blocks: draft().blocks, action: 'steer' })
+              }
+            >
+              <Target />
+            </PromptInputButton>
+            <Show when={!queueUnavailable()}>
+              <PromptInputButton
+                aria-label="Queue"
+                tooltip="Queue: run after the current work"
+                disabled={disabled() || draft().text.trim().length === 0}
+                onClick={() =>
+                  void submit({ text: draft().text, blocks: draft().blocks, action: 'queue' })
+                }
+              >
+                <ListPlus />
+              </PromptInputButton>
+            </Show>
+          </Show>
+        </>
+      }
+    />
   )
 }

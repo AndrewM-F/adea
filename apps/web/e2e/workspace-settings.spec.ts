@@ -673,20 +673,20 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   // Nobody names a connector or types a provider.
   await expect(panel.getByText(/connector/iu)).toHaveCount(0)
 
-  await panel.getByRole('button', { name: 'Replace the OpenAI key' }).click()
+  await keyAction(page, 'OpenAI', 'Replace key')
   await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
   await expect(panel.getByRole('status').filter({ hasText: 'OpenAI key replaced.' })).toBeVisible()
   await expect(panel.getByText('API key · replaced 2026-10-07')).toBeVisible()
 
-  await panel.getByRole('button', { name: 'Remove OpenAI' }).click()
+  await keyAction(page, 'OpenAI', 'Remove')
   const confirm = page.getByRole('alertdialog')
   await expect(confirm).toContainText('Remove OpenAI?')
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
     panel.getByRole('status').filter({ hasText: 'OpenAI removed from this computer.' })
   ).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toHaveCount(0)
 
   await panel.getByRole('button', { name: 'Add provider' }).click()
   const add = page.getByRole('dialog', { name: 'Add provider' })
@@ -728,7 +728,7 @@ test('a second key of a provider is named, and the provider row picks which key 
   const panel = settingsPanel(page, 'Providers')
   // One key: no picker, only a way to add another.
   await expect(panel.getByRole('combobox', { name: 'Key for OpenAI' })).toHaveCount(0)
-  await panel.getByRole('button', { name: 'Add another OpenAI key' }).click()
+  await keyAction(page, 'OpenAI', 'Add another key')
   const form = page.getByRole('dialog', { name: 'Add an API key' })
   await expect(form.getByRole('combobox', { name: 'Provider' })).toHaveValue('openai')
   const name = form.getByRole('textbox', { name: 'Name' })
@@ -787,9 +787,17 @@ async function failModelCalls(page: Page, ...names: string[]) {
     .evaluate((element, value) => element.setAttribute('data-model-fail', value), names.join(','))
 }
 
+/** Opens a provider row's key menu and picks one of its actions. */
+async function keyAction(page: Page, provider: string, action: string) {
+  await settingsPanel(page, 'Providers')
+    .getByRole('button', { name: `${provider} key actions` })
+    .click()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
 async function replaceOpenAiKey(page: Page) {
   const panel = settingsPanel(page, 'Providers')
-  await panel.getByRole('button', { name: 'Replace the OpenAI key' }).click()
+  await keyAction(page, 'OpenAI', 'Replace key')
   await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
 }
@@ -840,7 +848,7 @@ test('replacing a key moves the lead, threads and direct sessions to it with the
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   await replaceOpenAiKey(page)
   await expect(
     panel.getByRole('status').filter({
@@ -904,9 +912,9 @@ test('a failed model registration is reported, and Set up models finishes it wit
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   // A second Anthropic key cannot be added while one is connected, so remove it first.
-  await panel.getByRole('button', { name: 'Remove Anthropic' }).click()
+  await keyAction(page, 'Anthropic', 'Remove')
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
     panel.getByRole('status').filter({ hasText: 'Anthropic removed from this computer.' })
@@ -966,7 +974,7 @@ test('a defaults save that loses a race is retried on the new revision', async (
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   await failModelCalls(page, 'race')
   await replaceOpenAiKey(page)
   await expect(
@@ -989,7 +997,7 @@ test('defaults that cannot be saved keep the old connection working until the re
     modelSeed: 'registered',
   })
   const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   await failModelCalls(page, 'save')
   await replaceOpenAiKey(page)
   await expect(
@@ -1036,7 +1044,7 @@ for (const failure of ['register', 'save'] as const)
       modelSeed: 'registered',
     })
     const panel = settingsPanel(page, 'Providers')
-    await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
     await failModelCalls(page, failure)
     await replaceOpenAiKey(page)

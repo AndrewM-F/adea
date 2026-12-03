@@ -511,7 +511,7 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
     // Every new page loads the Dev shell's ~1,200 dev-server modules (about 8 s locally), which a
     // busy CI runner can stretch past the default expect timeout; openDevView's first mount wait
     // gets the same room.
-    await expect(page.getByText('Loading workspace panes…', { exact: true })).toBeVisible({
+    await expect(page.getByRole('status', { name: 'Loading workspace panes' })).toBeVisible({
       timeout: 60_000,
     })
     // The harness viewport is Playwright's 1280×720 default, so close-all shows.
@@ -523,7 +523,7 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
     await expect(leaf).toHaveAttribute('aria-selected', 'true')
     release()
     await expect(page.getByRole('region', { name: 'terminal pane' })).toBeVisible()
-    await expect(page.getByText('Loading workspace panes…', { exact: true })).toBeHidden()
+    await expect(page.getByRole('status', { name: 'Loading workspace panes' })).toBeHidden()
     await expect(leaf).toHaveAttribute('aria-selected', 'true')
     expect(
       await sidebar.evaluate((element, original) => element === original, originalSidebar)

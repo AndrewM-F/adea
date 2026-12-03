@@ -107,6 +107,12 @@ export type HarnessRuntimeInput = {
   piSessions?: PiSessionResolver
   /** Persists canonical session mutations so both views observe them. */
   persistSession: (session: RuntimeSession, checkpointRestoreId?: string) => void
+  /**
+   * Told when a session has activity: a person's prompt delivered to its agent, or an agent turn
+   * (a reply or a tool call). A launch alone is not activity: the default agent starts with every
+   * new session.
+   */
+  markSessionActive?: (runtimeSessionId: string) => void
   getSessionRestoreCommit?: Parameters<
     typeof createConversationCheckpointRuntime
   >[0]['getSessionRestoreCommit']
@@ -1036,6 +1042,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           : undefined
       // The harness started on a turn (a reply or a tool call): the run is working again.
       if (kind === 'agent_message_chunk' || kind === 'tool_call') {
+        input.markSessionActive?.(params.session.id)
         const current = runs.get(params.run.id)
         if (
           current &&
@@ -1135,6 +1142,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     memory?: Readonly<{ entries: number; bytes: number }>
   }): Promise<void> {
     checkpoints.assertInputAvailable(params.session.id)
+    // The person's own first message is activity; the memory preamble alone is not.
+    if (params.userPrompt !== undefined) input.markSessionActive?.(params.session.id)
     const sourceEventId = `host:prompt:${params.run.id}`
     // Provenance names how much of the delivery was workspace memory —
     // counts only; neither the memory nor the prompt text enters the event.

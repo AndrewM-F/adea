@@ -203,6 +203,10 @@ test('chat for a session whose terminal run ended is not working', async () => {
   await flush()
   const text = host.textContent ?? ''
   expect(text).toContain('Session disconnected')
+  // Mac check of !885: the run's own end showed its wire name above the sentence. The session's
+  // end says it once.
+  expect(text).not.toContain('run.disconnected')
+  expect(text).not.toContain('Agent disconnected')
   expect(text).not.toContain('Working')
   expect(host.querySelector('button[aria-label="Stop"]')).toBeNull()
   dispose()

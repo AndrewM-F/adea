@@ -44,6 +44,11 @@ export type NavLeaf = Readonly<{
    */
   secondaryLine?: string
   status: LeafStatus
+  /**
+   * What the status means for this leaf, said on hover: for `needs_you`, what the person is
+   * asked for (a reply, an approval, a sign-in). Absent shows the status label alone.
+   */
+  statusDetail?: string
   diff?: Readonly<{ added: number; removed: number }>
   pullRequest?: Readonly<{ number: number }>
   /**
