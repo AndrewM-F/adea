@@ -1120,11 +1120,13 @@ desktop-qualify-linux:
       - desktop-lane/
       - qualification/
 
-# Qualifies the exact .deb and AppImage the tag published (scripts/desktop-qualify-linux-formats.sh):
-# size and SHA-256 against release.json, the package's own version, then a launch from each with a
-# fresh profile until the Adea window and renderer come up. The image runs as an unprivileged user,
-# so the .deb is unpacked rather than installed; the receipts record the mode. The Daily gate needs
-# both receipts (apps/desktop/scripts/daily-gate.mjs QUALIFIED_CHECKS).
+# Qualifies the exact .deb, AppImage and CLI the tag published
+# (scripts/desktop-qualify-linux-formats.sh): size and SHA-256 against release.json and the
+# package's own version, then a launch from each with a fresh profile until the Adea window and
+# renderer come up. The image runs as an unprivileged user, so the .deb is unpacked rather than
+# installed; the receipts record the mode. The CLI is installed with scripts/install.sh
+# (ADEA_INSTALL=cli) and must start adea serve. The Daily gate needs all three receipts
+# (apps/desktop/scripts/daily-gate.mjs QUALIFIED_CHECKS).
 desktop-qualify-linux-formats:
   extends: [.adea-linux, .desktop-release-lane]
   image:

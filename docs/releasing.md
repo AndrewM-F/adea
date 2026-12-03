@@ -45,8 +45,11 @@ script, so the lane logic is in one place.
   (`scripts/desktop-qualify-linux-formats.sh`): size and SHA-256 against `release.json`, the
   package's own version, then a launch from each with a fresh profile until the Adea window and
   the local renderer come up. The `.deb` is installed with `dpkg` when the job runs as root and
-  unpacked otherwise; the AppImage is extracted, since CI has no FUSE. The Daily gate requires
-  both receipts (`qualified-linux-x64-deb.json`, `qualified-linux-x64-appimage.json`).
+  unpacked otherwise; the AppImage is extracted, since CI has no FUSE. It also installs the
+  tag's `adea` CLI with `scripts/install.sh` (`ADEA_INSTALL=cli ADEA_VERSION=<tag>`), checks
+  `adea --version`, and starts `adea serve` signed out until `adea status --json` reports it
+  running. The Daily gate requires all three receipts (`qualified-linux-x64-deb.json`,
+  `qualified-linux-x64-appimage.json`, `qualified-linux-x64-cli.json`).
 - `desktop-daily-linux-catch-up` publishes the Linux app and CLI for the release before the tag
   when that release's own workflow ended without them (v0.137.0, v0.137.1 and v0.138.1 were
   cancelled mid-lane, adea#17). It builds that release's own commit with its own
