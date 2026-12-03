@@ -5323,9 +5323,13 @@ toolbar stays in place. The wrapper clears the shell's prompt
   the shell choice below).
 
 Shell (PS1) is a plain terminal with the user's own prompt and line editor:
-no command input, no toolbar, no top bar. In the Adea view, a
-shell without the wrapper (or before its first verified event) shows the plain
-terminal with the command input under it. A separate agent mode with a combined agent and terminal view is not part of
+no command input, no toolbar, no top bar. In the Adea view, the command input
+belongs to a shell the wrapper reports, because that is the only state in which
+typing is routed to it. A shell without the wrapper, and a terminal that runs a
+program instead of a shell (an agent the host started as its program), show the
+plain terminal and keep the grid as their input, so a program's own question —
+a trust confirmation, a password, a full-screen TUI — always has the keys. A
+separate agent mode with a combined agent and terminal view is not part of
 this terminal.
 
 Settings › Terminal holds the default shell (the login shell unless another is

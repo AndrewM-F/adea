@@ -354,13 +354,19 @@ export function TerminalPane(props: TerminalPaneProps) {
    * keeps its own: it stays in place while a command runs (so the screen above never resizes) and
    * gives way only to a CLI agent or a full-screen program, which draw their own input. Shell
    * view never shows it: the terminal takes typing directly.
+   *
+   * It needs a shell the wrapper reports, because that is the only state in which typing is routed
+   * to it (`promptTakesInput`). A terminal that runs a program instead — an agent the host started
+   * as its program, which no prompt mark ever describes — keeps the grid as its input, so the pane
+   * never sits over the program's own question (a trust confirmation, a password, a TUI) holding
+   * keys that cannot reach it.
    */
   const showCommandInput = () =>
     view() === 'adea' &&
     editor().mode === 'compose' &&
     !altScreen() &&
     runningAgent() === undefined &&
-    (gridBlocks() || !props.agentProgram)
+    gridBlocks()
   /** A command runs: the input holds its place but takes no typing; the program reads the keys. */
   const inputBusy = () => gridBlocks() && currentBlock()?.state === 'running'
   const busyPlaceholder = () => {

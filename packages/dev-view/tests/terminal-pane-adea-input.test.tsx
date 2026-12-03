@@ -116,6 +116,109 @@ test('ADEA view: clicks on the output focus the command input, a running command
   container.remove()
 })
 
+test('ADEA view: a terminal running a program has no command input, so the program keeps the keys', async () => {
+  // An agent the host started as this terminal's program (no shell), such as a harness launched
+  // from a session whose installation Adea does not name: nothing reports a prompt, so the pane
+  // cannot know when typing belongs to it. A program's own question — mise asking whether to trust
+  // a config, a password, a TUI — must reach the program, so the grid keeps the keys throughout.
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  let sequence = 0
+  const output = (text: string) =>
+    handlers!.onFrame({
+      type: 'data',
+      sequence: String(sequence++),
+      bytes: encoder.encode(text),
+    } as DevStreamFrame)
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => <TerminalPane connect={connect} fromSequence="0" heartbeatMode="server_only" />,
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+  const grid = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  expect(grid).not.toBeNull()
+
+  // The program asks a question on the normal screen (no wrapper events at all).
+  output('? config files in /repo are not trusted. Trust them? (y/N) ')
+  await settle()
+  expect(container.querySelector('[aria-label="Command input"]')).toBeNull()
+  expect(focused(grid)).toBe('grid')
+
+  // A click on the output keeps them there: there is no input to hand them to.
+  const surface = container.querySelector<HTMLElement>('[data-terminal-surface]')!
+  surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  await settle()
+  expect(focused(grid)).toBe('grid')
+  dispose()
+  container.remove()
+})
+
+test('ADEA view: a full-screen program takes the keys from the command input', async () => {
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  let sequence = 0
+  const output = (text: string) =>
+    handlers!.onFrame({
+      type: 'data',
+      sequence: String(sequence++),
+      bytes: encoder.encode(text),
+    } as DevStreamFrame)
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => <TerminalPane connect={connect} fromSequence="0" heartbeatMode="server_only" />,
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+  const grid = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  // A wrapped shell at its prompt: the input has the keys.
+  output(event('S', 'zsh;adea') + event('A', ''))
+  await until(
+    () => document.activeElement?.getAttribute('aria-label') === 'Command input',
+    'the command input to take the keys'
+  )
+  const input = container.querySelector<HTMLTextAreaElement>('[aria-label="Command input"]')!
+  expect(input).not.toBeNull()
+
+  // The command it starts is a full-screen program: the input goes, and the grid takes the keys
+  // rather than losing them to the body.
+  const pane = container.querySelector<HTMLElement>('.dev-terminal-pane')!
+  output(event('C', 'vim') + '\x1b[?1049h')
+  await until(() => pane.dataset.altScreen === 'true', 'the alternate screen')
+  await settle()
+  expect(container.querySelector('[aria-label="Command input"]')).toBeNull()
+  expect(focused(grid)).toBe('grid')
+  dispose()
+  container.remove()
+})
+
 test('ADEA view: the host harness running in the wrapper shell keeps the grid focused', async () => {
   let handlers: TerminalStreamHandlers | undefined
   const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
