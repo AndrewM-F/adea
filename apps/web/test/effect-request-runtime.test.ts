@@ -8,11 +8,15 @@ import {
   runRequestStep,
   runWriteRequest,
 } from '../src/server/effect/boundary'
+import { ControlPlaneClient } from '../src/server/effect/control-plane-port'
+import { RequestAuthority } from '../src/server/effect/request-authority'
+import { RuntimeConfig } from '../src/server/effect/runtime-config'
 import {
   BackgroundWork,
   backgroundWorkLayer,
   RequestInfo,
   RequestResources,
+  WorkerEnv,
 } from '../src/server/effect/services'
 import {
   openRequestScope,
@@ -45,6 +49,29 @@ const makeRequest = (signal?: AbortSignal) =>
   new Request('https://adea.test/api', signal ? { signal } : {})
 
 describe('runRequest', () => {
+  test('the program receives every request service, with this request in RequestInfo', async () => {
+    const request = makeRequest()
+    const response = await runRequest(
+      Effect.gen(function* () {
+        const info = yield* RequestInfo
+        const services = [
+          yield* WorkerEnv,
+          yield* RequestResources,
+          yield* BackgroundWork,
+          yield* RequestAuthority,
+          yield* ControlPlaneClient,
+          yield* RuntimeConfig,
+        ]
+        return Response.json({
+          sameRequest: info.request === request,
+          provided: services.every((service) => service !== undefined),
+        })
+      }),
+      { request, mapping }
+    )
+    expect(await response.json()).toEqual({ sameRequest: true, provided: true })
+  })
+
   test('success answers with the program response and closes resources once', async () => {
     const { events, resource } = counter()
     const response = await runRequest(

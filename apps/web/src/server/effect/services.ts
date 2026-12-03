@@ -60,19 +60,12 @@ export type RequestServices =
   | ControlPlaneClient
   | RuntimeConfig
 
-export function requestInfoLayer(request: Request): Layer.Layer<RequestInfo> {
-  return Layer.succeed(RequestInfo, { request })
-}
-
-export function workerEnvLayer(bindings: WorkerBindings | undefined): Layer.Layer<WorkerEnv> {
-  return Layer.succeed(WorkerEnv, { bindings })
-}
-
-export function requestResourcesLayer(scope: Scope.Scope): Layer.Layer<RequestResources> {
-  return Layer.succeed(RequestResources, {
+/** The request's {@link RequestResources}, tied to its scope. */
+export function requestResources(scope: Scope.Scope): RequestResources['Service'] {
+  return {
     acquire: (acquire, release) =>
       Effect.acquireRelease(acquire, release).pipe(Scope.provide(scope)),
-  })
+  }
 }
 
 /** Logs one background failure. Interruption is not a failure. */
@@ -84,10 +77,11 @@ export type BackgroundFailureLog = (entry: {
 
 const consoleFailureLog: BackgroundFailureLog = (entry) => console.error(JSON.stringify(entry))
 
-export function backgroundWorkLayer(
+/** Hands work to the Worker's `waitUntil` and logs its failure. It holds no request state. */
+export function backgroundWork(
   log: BackgroundFailureLog = consoleFailureLog
-): Layer.Layer<BackgroundWork> {
-  return Layer.succeed(BackgroundWork, {
+): BackgroundWork['Service'] {
+  return {
     run: (name, work) =>
       Effect.sync(() =>
         runAfterResponse(async () => {
@@ -97,5 +91,11 @@ export function backgroundWorkLayer(
           }
         })
       ),
-  })
+  }
+}
+
+export function backgroundWorkLayer(
+  log: BackgroundFailureLog = consoleFailureLog
+): Layer.Layer<BackgroundWork> {
+  return Layer.succeed(BackgroundWork, backgroundWork(log))
 }

@@ -15,7 +15,7 @@
  * Resources acquired through `RequestResources` close with the request scope, not when the
  * program returns, so a streaming body that `retain()`ed the scope keeps them open.
  */
-import { Cause, Effect, Exit, Layer, Option, Result } from 'effect'
+import { Cause, Context, Effect, Exit, Option, Result } from 'effect'
 
 import {
   currentRequestEffectScope,
@@ -25,15 +25,17 @@ import {
   type RequestScope,
 } from '../request-scope'
 import { workerBindings } from '../worker-bindings'
-import { controlPlaneClientLayer } from './control-plane-port'
-import { runtimeConfigLayer, runtimeEnvironment } from './runtime-config'
-import { productionRequestAuthority, requestAuthorityLayer } from './request-authority'
+import { ControlPlaneClient, productionControlPlaneClient } from './control-plane-port'
+import { RuntimeConfig, runtimeEnvironment } from './runtime-config'
+import { productionRequestAuthority, RequestAuthority } from './request-authority'
 import {
-  backgroundWorkLayer,
-  requestInfoLayer,
-  requestResourcesLayer,
+  backgroundWork,
+  RequestInfo,
+  requestResources,
+  RequestResources,
   type RequestServices,
-  workerEnvLayer,
+  WorkerEnv,
+  BackgroundWork,
 } from './services'
 
 /** Maps a route family's expected failures to HTTP. Exhaustive over `E` by type. */
@@ -140,25 +142,29 @@ async function runOwned<E>(
   }
 }
 
+/** Holds no request state, so every request shares one. */
+const BACKGROUND_WORK = backgroundWork()
+
 async function runInScope<E>(
   program: Effect.Effect<Response, E, RequestServices>,
   options: RunRequestOptions<E>,
-  scope: Parameters<typeof requestResourcesLayer>[0],
+  scope: Parameters<typeof requestResources>[0],
   interruptOnAbort: boolean
 ): Promise<Response> {
   // The environment is read once, here at the edge, and handed to every port that needs it.
   const environment = runtimeEnvironment()
-  const layer = Layer.mergeAll(
-    requestInfoLayer(options.request),
-    workerEnvLayer(workerBindings()),
-    requestResourcesLayer(scope),
-    backgroundWorkLayer(),
-    requestAuthorityLayer(productionRequestAuthority(environment)),
-    controlPlaneClientLayer,
-    runtimeConfigLayer(environment)
+  // Every request service is a plain value, so the request's context is built directly: building
+  // and merging a Layer per service costs several times as much CPU for the same result (adea#292).
+  const services = Context.make(RequestInfo, { request: options.request }).pipe(
+    Context.add(WorkerEnv, { bindings: workerBindings() }),
+    Context.add(RequestResources, requestResources(scope)),
+    Context.add(BackgroundWork, BACKGROUND_WORK),
+    Context.add(RequestAuthority, productionRequestAuthority(environment)),
+    Context.add(ControlPlaneClient, productionControlPlaneClient),
+    Context.add(RuntimeConfig, { environment })
   )
   const exit = await Effect.runPromiseExit(
-    program.pipe(Effect.provide(layer)),
+    program.pipe(Effect.provideContext(services)),
     interruptOnAbort ? { signal: options.request.signal } : undefined
   )
   return responseFromExit(exit, options.mapping)
