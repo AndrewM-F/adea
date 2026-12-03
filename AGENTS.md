@@ -104,8 +104,8 @@ Run from the repository root unless a package directory is specified.
   its data folder. A plain `electrobun dev` build (`Adea-dev.app`) uses the
   installed app's identifier, so do not leave one running or lying around.
 - CI runs on the self-hosted GitLab runners, in `.gitlab-ci.yml`. Merge request
-  pipelines run the static checks, the build and the security scans; tests run
-  on the merge train; the release and publish jobs run from `main`, and the
+  pipelines run static checks, builds and security scans; full suites run in
+  nightly qualification. The release and publish jobs run from `main`, and the
   release tag runs the desktop lane. There is no CircleCI configuration.
 
 ## Module specs: read the spec before touching the subsystem
@@ -287,11 +287,8 @@ Never push branches or open pull requests there.
   release-please builds the changelog from the squash commit.
 - Before you mark it ready, make sure it has no conflicts with `main` and every
   review thread is resolved. CI should never run twice on the same change.
-- Marking ready is all you do. The ready queue starts the pipeline and adds the
-  merge request to the merge train, and the tests run on the train. Never merge
-  outside the train.
-- If a train run fails, push a fix. The queue arms it again but never retries a
-  failed run on its own.
+- After marking ready, run the merge request pipeline and merge when required checks pass.
+- If a check fails, fix the cause before retrying.
 
 ### Review threads
 
