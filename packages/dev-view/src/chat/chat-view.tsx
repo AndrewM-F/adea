@@ -30,6 +30,7 @@ import {
   type ChatInputAuthority,
 } from './chat-composer'
 import { ChatTranscript, ChatTranscriptNotices, type ChatTranscriptProps } from './chat-transcript'
+import { useOutputDetail } from './output-detail'
 import { createFollowUpsBinding } from './chat-follow-ups'
 import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
 import { DirectSessionHandoffControls } from './handoff-controls'
@@ -339,6 +340,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     })
   )
   const responding = () => busy() && !runWaiting() && !awaitingFirstMessage()
+  const detail = useOutputDetail('chat')
   // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
   // stream is not a live session, so chat says the harness ended and offers to start it again, as
   // an ended terminal offers a new one.
@@ -959,6 +961,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               projection={projection()}
               transcript={transcript()}
               running={responding()}
+              detail={detail()}
               awaitingApproval={props.awaitingApproval}
               onResolveApproval={props.onResolveApproval}
               onResolveQuestion={props.onResolveQuestion}

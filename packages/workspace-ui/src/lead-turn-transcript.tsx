@@ -1,6 +1,11 @@
-import { createSignal, Match, Switch } from 'solid-js'
+import { createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import {
+  outputDetail,
+  subscribeChatPreferences,
+  type OutputDetail,
+} from '@adea-ai/dev-view/chat-preferences'
 import type {
   LeadTurnEventTranscript,
   LeadTurnEventTranscriptProps,
@@ -20,6 +25,12 @@ export type LeadTurnTranscriptProps = Readonly<{
    * shows under the question. Absent, every question stays read-only.
    */
   onAnswerQuestion?: LeadTurnEventTranscriptProps['onAnswerQuestion']
+  /**
+   * The turn's work in place under its message in the conversation, without the chat shell, the
+   * prompt or the answer (both are the conversation's own messages). Nothing is drawn while there
+   * is no progress yet.
+   */
+  inline?: boolean
 }>
 
 // Dev's chat transcript is off Agent view's static graph: it loads the first time a
@@ -32,7 +43,8 @@ const transcriptModule = createLazyModule(() =>
 
 /**
  * A durable lead turn's progress, drawn with the Dev session chat's model and
- * transcript. There is no composer, and an approval shows as pending with its
+ * transcript at the Agent view's output detail (Settings › Agents › Sessions),
+ * followed live. There is no composer, and an approval shows as pending with its
  * controls closed; a question its host marked answerable takes an answer. A browser keeps a failed module fetch for the life of
  * the page, so a failed load asks for a reload rather than importing again in place.
  */
@@ -42,6 +54,8 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
     transcriptModule.current()
   )
   const [failed, setFailed] = createSignal(false)
+  const [detail, setDetail] = createSignal<OutputDetail>(outputDetail('agent'))
+  onCleanup(subscribeChatPreferences(() => setDetail(outputDetail('agent'))))
   createLazyModuleRequest({
     request: () => (props.state === 'live' || props.state === 'complete' ? 'load' : undefined),
     current: transcript,
@@ -52,7 +66,7 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
 
   return (
     <Switch>
-      <Match when={props.state === 'unavailable'}>
+      <Match when={props.state === 'unavailable' && !props.inline}>
         <p class="m-0 px-4 py-3 text-sm text-muted-foreground" role="status">
           Live progress isn't available for this turn.
         </p>
@@ -69,10 +83,12 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
             events={props.events}
             running={props.state === 'live'}
             onAnswerQuestion={props.onAnswerQuestion}
+            detail={detail()}
+            inline={props.inline}
           />
         )}
       </Match>
-      <Match when={true}>
+      <Match when={!props.inline}>
         <WorkspaceSkeleton label="Loading turn progress" />
       </Match>
     </Switch>

@@ -1,0 +1,386 @@
+// What one turn shows at an output detail: which of its entries are drawn as they are, which fold
+// into one summary line, and what the line says. The Agent view and the Dev chat draw the same
+// turn from the same plan; only the detail differs.
+//
+// The rules, from the audit's detail table (bb's completed-turn grouping and T3's tool call
+// visibility; see `work-log.ts` for the attribution):
+//
+// - At every detail: the person's prompt, the final answer (the prose after the turn's last step),
+//   approvals, questions, notices, plans, tasks, test results, changed files, failures and failed
+//   calls. A reader acts on these, so no setting hides them.
+// - `minimal`: the work before the answer (calls, reasoning, interim prose) folds into one "Worked
+//   for 2m 14s" line, closed; while the turn runs the line reads "Working for 12s" with the latest
+//   step. A failed call shows as an alert. Opening the fold shows the turn at `standard`.
+// - `standard`: interim prose shows; each run of two or more steps folds into one summary line
+//   ("Explored 4 files, ran 2 commands"), closed, that opens to the steps; reasoning stays closed.
+// - `detailed`: every step on its own line with its kind's title; a failure and the command still
+//   running open by themselves, and reasoning shows.
+//
+// Edits also add a change summary ("Changed 3 files +40 -12") at `minimal` and `standard`, unless
+// the producer already reported the turn's changed files.
+import type { OutputDetail } from '../chat-preferences'
+import type { ChatTurnEntry } from './turns'
+import {
+  classifyToolCall,
+  summarizeChanges,
+  summarizeWork,
+  workTitle,
+  type ChangeSummary,
+  type ToolCallFacts,
+  type WorkStep,
+  type WorkStepStatus,
+  type WorkSummary,
+  type WorkTitle,
+} from './work-log'
+
+type Keyed = Readonly<{ key: string }>
+export type WorkEntry = ChatTurnEntry & Keyed
+
+export type WorkNode<E extends WorkEntry = WorkEntry> =
+  /** A text, notice, approval or question, drawn as it is. */
+  | Readonly<{ type: 'entry'; key: string; entry: E }>
+  /** A step or a result on its own line. `open`: it opens by itself. `alert`: a failed call as an alert. */
+  | Readonly<{ type: 'step'; key: string; entry: E; open: boolean; alert?: boolean }>
+  /** A run of steps as one summary line that opens to them. */
+  | Readonly<{
+      type: 'group'
+      key: string
+      entries: readonly E[]
+      summary: WorkSummary
+      active: boolean
+      latest?: WorkTitle
+    }>
+  /** The turn's work as one "Worked for" line that opens to `nodes`. */
+  | Readonly<{
+      type: 'fold'
+      key: string
+      active: boolean
+      summary: WorkSummary
+      latest?: WorkTitle
+      nodes: readonly WorkNode<E>[]
+    }>
+  /** What the turn's edits changed. */
+  | Readonly<{ type: 'changes'; key: string; changes: ChangeSummary }>
+
+const COLUMN = new Set(['activity', 'call', 'result', 'reasoning', 'method'])
+
+const isColumn = (entry: ChatTurnEntry) => COLUMN.has(entry.type)
+
+/** How a step stands now. A step the producer left mid-flight only runs while the turn does. */
+function callStatus(phase: string, live: boolean): WorkStepStatus {
+  switch (phase) {
+    case 'completed':
+      return 'completed'
+    case 'failed':
+      return 'failed'
+    case 'cancelled':
+      return 'cancelled'
+    case 'requested':
+      return live ? 'pending' : 'stopped'
+    default:
+      return live ? 'running' : 'stopped'
+  }
+}
+
+function itemStatus(state: string | undefined, live: boolean): WorkStepStatus {
+  if (state === 'completed' || state === 'resolved') return 'completed'
+  if (state === 'failed') return 'failed'
+  if (state === 'expired') return 'cancelled'
+  return live ? 'running' : state === undefined ? 'completed' : 'stopped'
+}
+
+const THOUGHT: ToolCallFacts = { kind: 'think', paths: [] }
+
+/**
+ * A column entry as a step: its facts and where it stands. A result other than terminal output
+ * (a plan, a test run, changed files, a failure) is not a step; it is always shown.
+ */
+export function workStep(entry: ChatTurnEntry, live: boolean): WorkStep | undefined {
+  switch (entry.type) {
+    case 'call': {
+      const call = entry.call
+      return {
+        facts: classifyToolCall({
+          ...(call.name !== undefined ? { name: call.name } : {}),
+          ...(call.input?.type === 'inline' ? { input: call.input.text } : {}),
+          family: call.family,
+        }),
+        status: callStatus(call.phase, live),
+      }
+    }
+    case 'activity': {
+      const item = entry.item
+      return {
+        facts: classifyToolCall({
+          ...(item.label !== item.kind ? { name: item.label } : {}),
+          ...(item.text !== undefined ? { input: item.text } : {}),
+          family: item.role === 'subagent' ? 'subagent' : 'tool',
+        }),
+        status: itemStatus(item.state, live),
+      }
+    }
+    case 'result': {
+      const result = entry.result
+      if (result.type !== 'terminal') return undefined
+      const status: WorkStepStatus =
+        result.status === 'succeeded'
+          ? 'completed'
+          : result.status === 'failed'
+            ? 'failed'
+            : result.status === 'cancelled'
+              ? 'cancelled'
+              : result.status === 'running'
+                ? live
+                  ? 'running'
+                  : 'stopped'
+                : 'completed'
+      return {
+        facts: {
+          kind: 'command',
+          paths: [],
+          ...(result.command !== undefined ? { command: result.command } : {}),
+        },
+        status,
+      }
+    }
+    case 'reasoning': {
+      const status = entry.summary.status
+      return {
+        facts: THOUGHT,
+        status: status === 'streaming' ? (live ? 'running' : 'stopped') : 'completed',
+      }
+    }
+    case 'method':
+      return { facts: THOUGHT, status: 'completed' }
+    default:
+      return undefined
+  }
+}
+
+/** A column entry every detail shows: a structured result other than output, or a failed call. */
+export function alwaysShown(entry: ChatTurnEntry): boolean {
+  if (entry.type === 'result') return entry.result.type !== 'terminal'
+  if (entry.type === 'call') return entry.call.phase === 'failed'
+  if (entry.type === 'activity') return entry.item.state === 'failed'
+  return false
+}
+
+const failedCall = (entry: ChatTurnEntry) =>
+  (entry.type === 'call' && entry.call.phase === 'failed') ||
+  (entry.type === 'activity' && entry.item.state === 'failed')
+
+const failedResult = (entry: ChatTurnEntry) =>
+  entry.type === 'result' &&
+  (entry.result.type === 'failure' ||
+    (entry.result.type === 'test_run' && entry.result.status === 'failed'))
+
+/** The latest step a running turn is on, in the present tense, or its last one. */
+function latestStep(steps: readonly WorkStep[]): WorkTitle | undefined {
+  const step =
+    steps.findLast(
+      (candidate) => candidate.status === 'running' || candidate.status === 'pending'
+    ) ?? steps.at(-1)
+  return step && step.facts.kind !== 'think' ? workTitle(step.facts, step.status) : undefined
+}
+
+export type PlanTurnOptions = Readonly<{
+  detail: OutputDetail
+  /** The turn is the newest one and its session is working. */
+  live: boolean
+  /**
+   * Leave the turn's answer (its prose after the last step) out: a host that shows the reply as a
+   * message of its own. Prose between steps stays.
+   */
+  hideAnswer?: boolean
+}>
+
+function stepsOf<E extends WorkEntry>(entries: readonly E[], live: boolean): WorkStep[] {
+  return entries.flatMap((entry) => {
+    const step = workStep(entry, live)
+    return step ? [step] : []
+  })
+}
+
+/** Steps a group counts; reasoning alone never makes a group. */
+const countedSteps = (steps: readonly WorkStep[]) =>
+  steps.filter((step) => step.facts.kind !== 'think').length
+
+function standardNodes<E extends WorkEntry>(entries: readonly E[], live: boolean): WorkNode<E>[] {
+  const nodes: WorkNode<E>[] = []
+  let run: E[] = []
+  const flush = (last: boolean) => {
+    if (run.length === 0) return
+    const steps = stepsOf(run, live)
+    if (countedSteps(steps) >= 2) {
+      const active =
+        live && last && steps.some((step) => step.status === 'running' || step.status === 'pending')
+      const latest = active ? latestStep(steps) : undefined
+      nodes.push({
+        type: 'group',
+        key: run[0]!.key,
+        entries: run,
+        summary: summarizeWork(steps, { active }),
+        active,
+        ...(latest ? { latest } : {}),
+      })
+    } else for (const entry of run) nodes.push({ type: 'step', key: entry.key, entry, open: false })
+    run = []
+  }
+  for (const entry of entries) {
+    if (isColumn(entry) && !alwaysShown(entry)) {
+      run.push(entry)
+      continue
+    }
+    flush(false)
+    if (isColumn(entry))
+      nodes.push({
+        type: 'step',
+        key: entry.key,
+        entry,
+        open: failedCall(entry) || failedResult(entry),
+      })
+    else nodes.push({ type: 'entry', key: entry.key, entry })
+  }
+  flush(true)
+  return nodes
+}
+
+function detailedNodes<E extends WorkEntry>(entries: readonly E[], live: boolean): WorkNode<E>[] {
+  const lastRunning = entries.findLast((entry) => {
+    const step = workStep(entry, live)
+    return step?.facts.kind === 'command' && step.status === 'running'
+  })
+  return entries.map((entry) =>
+    isColumn(entry)
+      ? {
+          type: 'step',
+          key: entry.key,
+          entry,
+          open:
+            failedCall(entry) ||
+            failedResult(entry) ||
+            entry === lastRunning ||
+            entry.type === 'reasoning',
+        }
+      : { type: 'entry', key: entry.key, entry }
+  )
+}
+
+/** The turn's prose after its last step: its answer. */
+function finalTextStart(entries: readonly WorkEntry[]): number {
+  const last = entries.findLastIndex(isColumn)
+  return last + 1
+}
+
+/**
+ * What a turn shows at a detail, in its order. Keys are the entries' own, so a node keeps its
+ * place (and its open state) while the turn streams; a fold or group is keyed by its first entry.
+ */
+export function planTurnWork<E extends WorkEntry>(
+  all: readonly E[],
+  options: PlanTurnOptions
+): readonly WorkNode<E>[] {
+  const answerStart = finalTextStart(all)
+  const entries = options.hideAnswer
+    ? all.filter((entry, index) => entry.type !== 'text' || index < answerStart)
+    : all
+  const { detail, live } = options
+  if (detail === 'detailed') return detailedNodes(entries, live)
+
+  const reported = entries.some((entry) => entry.type === 'result' && entry.result.type === 'files')
+  const changes = reported ? undefined : summarizeChanges(stepsOf(entries, live))
+  const answerAt = finalTextStart(entries)
+  const changeNode = (): WorkNode<E>[] =>
+    changes ? [{ type: 'changes', key: `${entries[0]?.key ?? 'turn'}:changes`, changes }] : []
+
+  if (detail === 'standard') {
+    const nodes = standardNodes(entries.slice(0, answerAt), live)
+    return [...nodes, ...changeNode(), ...standardNodes(entries.slice(answerAt), live)]
+  }
+
+  // minimal: the work and the prose between it fold; what every detail shows stays out.
+  const nodes: WorkNode<E>[] = []
+  const folded: E[] = []
+  let foldAt = -1
+  for (const [index, entry] of entries.entries()) {
+    const answer = index >= answerAt
+    if (
+      answer ||
+      entry.type === 'notice' ||
+      entry.type === 'approval' ||
+      entry.type === 'question'
+    ) {
+      nodes.push({ type: 'entry', key: entry.key, entry })
+      continue
+    }
+    if (isColumn(entry) && alwaysShown(entry)) {
+      nodes.push({
+        type: 'step',
+        key: entry.key,
+        entry,
+        open: failedResult(entry),
+        ...(failedCall(entry) ? { alert: true } : {}),
+      })
+      continue
+    }
+    if (foldAt < 0) foldAt = nodes.length
+    folded.push(entry)
+  }
+  const steps = stepsOf(folded, live)
+  if (foldAt < 0 || steps.length === 0) {
+    // Prose with no work to fold reads as it is; with no work there is no change either.
+    if (foldAt >= 0)
+      nodes.splice(
+        foldAt,
+        0,
+        ...folded.map((entry): WorkNode<E> => ({ type: 'entry', key: entry.key, entry }))
+      )
+    return nodes
+  }
+  const latest = live ? latestStep(steps) : undefined
+  const fold: WorkNode<E> = {
+    type: 'fold',
+    key: `${folded[0]!.key}:fold`,
+    active: live,
+    summary: summarizeWork(steps, { active: live }),
+    ...(latest ? { latest } : {}),
+    nodes: standardNodes(folded, live),
+  }
+  nodes.splice(foldAt, 0, fold, ...changeNode())
+  return nodes
+}
+
+/** The event ids an entry was built from, for its time. */
+export function entryEventIds(entry: ChatTurnEntry): readonly string[] {
+  switch (entry.type) {
+    case 'activity':
+    case 'approval':
+    case 'question':
+    case 'notice':
+      return [entry.item.id]
+    default:
+      return entry.eventIds
+  }
+}
+
+/**
+ * How long a turn worked: from its prompt (or its first event) to its last event, by the times the
+ * events carry. Nothing when fewer than two times are known.
+ */
+export function turnWorkSpan(
+  turn: Readonly<{
+    user?: Readonly<{ event?: Readonly<{ occurredAt?: string }> }>
+    entries: readonly ChatTurnEntry[]
+  }>,
+  occurredAt: (eventId: string) => string | undefined
+): Readonly<{ start: number; end: number }> | undefined {
+  const times: number[] = []
+  const add = (value: string | undefined) => {
+    const time = value === undefined ? Number.NaN : Date.parse(value)
+    if (Number.isFinite(time)) times.push(time)
+  }
+  add(turn.user?.event?.occurredAt)
+  for (const entry of turn.entries) for (const id of entryEventIds(entry)) add(occurredAt(id))
+  if (times.length === 0) return undefined
+  return { start: Math.min(...times), end: Math.max(...times) }
+}

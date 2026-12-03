@@ -1,0 +1,240 @@
+// The words a conversation gives an agent's calls: their kinds, titles, group sentences and folds.
+import { describe, expect, test } from 'bun:test'
+
+import {
+  classifyToolCall,
+  commandIntent,
+  formatWorkDuration,
+  parseCallInput,
+  patchStats,
+  summarizeChanges,
+  summarizeWork,
+  turnFoldTitle,
+  workTitle,
+  type WorkStep,
+} from '../src/chat/model/work-log'
+
+const json = (value: unknown) => JSON.stringify(value, null, 2)
+const classify = (name: string | undefined, input?: unknown, family?: 'tool' | 'subagent') =>
+  classifyToolCall({
+    ...(name !== undefined ? { name } : {}),
+    ...(input !== undefined ? { input: typeof input === 'string' ? input : json(input) } : {}),
+    ...(family ? { family } : {}),
+  })
+const done = (name: string | undefined, input?: unknown): WorkStep => ({
+  facts: classify(name, input),
+  status: 'completed',
+})
+
+describe('classifyToolCall', () => {
+  test('reads the kind from the name and the shape of the input', () => {
+    expect(classify('Bash', { command: 'bun test', description: 'Run tests' }).kind).toBe('command')
+    expect(classify('exec_command', { cmd: ['bash', '-lc', 'git status'] }).command).toBe(
+      'git status'
+    )
+    expect(classify('`bun run lint`').command).toBe('bun run lint')
+    expect(classify('bash', 'bun test packages/db').command).toBe('bun test packages/db')
+    expect(classify('Read', { file_path: '/repo/src/a.ts' })).toMatchObject({
+      kind: 'read',
+      paths: ['/repo/src/a.ts'],
+    })
+    expect(classify('Grep', { pattern: 'TODO', path: 'src' })).toMatchObject({
+      kind: 'search',
+      query: 'TODO',
+      target: 'src',
+    })
+    expect(classify('Glob', { pattern: '**/*.ts' })).toMatchObject({
+      kind: 'list',
+      glob: '**/*.ts',
+    })
+    expect(classify('WebSearch', { query: 'solid 2 release' })).toMatchObject({
+      kind: 'web-search',
+      query: 'solid 2 release',
+    })
+    expect(classify('WebFetch', { url: 'https://example.com/docs', prompt: 'x' })).toMatchObject({
+      kind: 'web-fetch',
+      url: 'https://example.com/docs',
+    })
+    expect(classify('mcp__linear__create_issue', { title: 'Bug' })).toMatchObject({
+      kind: 'mcp',
+      server: 'linear',
+      tool: 'create_issue',
+    })
+    expect(classify('workspace.search', { q: 'notes' })).toMatchObject({ kind: 'search' })
+    expect(classify('workspace.open_note', { id: 3 })).toMatchObject({
+      kind: 'mcp',
+      server: 'workspace',
+    })
+    expect(classify('view_image', { path: 'shot.png' }).kind).toBe('image')
+    expect(classify('AskUserQuestion', { questions: [] }).kind).toBe('question')
+    expect(classify('frobnicate', { level: 3 }).kind).toBe('tool')
+    expect(classify(undefined).kind).toBe('tool')
+  })
+
+  test('an edit carries its line counts and a diff', () => {
+    const facts = classify('Edit', {
+      file_path: 'src/a.ts',
+      old_string: 'one\ntwo\nthree',
+      new_string: 'one\n2\nthree\nfour',
+    })
+    expect(facts.kind).toBe('edit')
+    expect(facts.change).toMatchObject({ action: 'edited', additions: 2, deletions: 1 })
+    expect(facts.change?.patch).toContain('-two')
+    expect(facts.change?.patch).toContain('+four')
+    expect(classify('Write', { file_path: 'b.ts', content: 'a\nb\n' }).change).toMatchObject({
+      action: 'wrote',
+      additions: 2,
+    })
+    const patched = classify('apply_patch', {
+      input: '*** Begin Patch\n*** Add File: new.ts\n+export {}\n*** End Patch',
+    })
+    expect(patched).toMatchObject({ kind: 'edit', paths: ['new.ts'] })
+    expect(patched.change).toMatchObject({ action: 'created', additions: 1, deletions: 0 })
+    expect(
+      classify('shell', {
+        command: ['apply_patch', '*** Begin Patch\n*** Update File: x.ts\n-a\n+b\n*** End Patch'],
+      })
+    ).toMatchObject({ kind: 'edit', change: { additions: 1, deletions: 1 } })
+  })
+
+  test('a plan update counts its steps; a subagent names itself', () => {
+    const plan = classify('TodoWrite', {
+      todos: [
+        { content: 'Read', status: 'completed' },
+        { content: 'Write', status: 'in_progress' },
+        { content: 'Test', status: 'pending' },
+      ],
+    })
+    expect(plan.plan).toMatchObject({ done: 1, total: 3, current: 'Write' })
+    expect(
+      classify('Task', { subagent_type: 'reviewer', description: 'Review the diff', prompt: '…' })
+    ).toMatchObject({ kind: 'subagent', agent: 'reviewer', task: 'Review the diff' })
+    expect(classify('reviewer', undefined, 'subagent')).toMatchObject({
+      kind: 'subagent',
+      agent: 'reviewer',
+    })
+  })
+
+  test('a cut input still yields the fields the title needs', () => {
+    expect(parseCallInput('{\n  "command": "bun test",\n  "description": "Run the te')).toEqual({
+      command: 'bun test',
+    })
+    expect(classify('Bash', '{\n  "command": "bun test",\n  "descr').command).toBe('bun test')
+  })
+})
+
+describe('commandIntent', () => {
+  test('a command that only reads explores', () => {
+    expect(commandIntent('cat src/a.ts src/b.ts')).toMatchObject({
+      intent: 'read',
+      paths: ['src/a.ts', 'src/b.ts'],
+    })
+    expect(commandIntent('cd app && rg "useThing" src | head -20')).toMatchObject({
+      intent: 'search',
+      query: 'useThing',
+      target: 'src',
+    })
+    expect(commandIntent('ls -la')).toMatchObject({ intent: 'list' })
+    expect(commandIntent('bun test')).toBeUndefined()
+    expect(commandIntent('cat a > b')).toBeUndefined()
+  })
+})
+
+describe('workTitle', () => {
+  test('says what a call did in its tense', () => {
+    const bash = classify('Bash', { command: 'bun test' })
+    expect(workTitle(bash, 'completed').text).toBe('Ran `bun test`')
+    expect(workTitle(bash, 'running')).toMatchObject({
+      verb: 'Running',
+      subject: 'bun test',
+      code: true,
+    })
+    expect(
+      workTitle(classify('Read', { paths: ['src/a.ts', 'src/b.ts', 'src/c.ts'] }), 'completed').text
+    ).toBe('Read src/a.ts +2 more')
+    expect(
+      workTitle(
+        classify('Edit', { file_path: 'pkg/src/a.ts', old_string: 'x', new_string: 'y\nz' }),
+        'completed'
+      ).text
+    ).toBe('Edited a.ts +2 -1')
+    expect(workTitle(classify('Grep', { pattern: 'TODO', path: 'src' }), 'running').text).toBe(
+      'Searching for `TODO` in src'
+    )
+    expect(workTitle(classify('WebSearch', { query: 'bun' }), 'completed').text).toBe(
+      'Searched the web for bun'
+    )
+    expect(workTitle(classify('WebFetch', { url: 'https://a.dev/x' }), 'completed').text).toBe(
+      'Fetched a.dev/x'
+    )
+    expect(workTitle(classify('mcp__linear__create_issue', {}), 'completed').text).toBe(
+      'Used Linear: create_issue'
+    )
+    expect(workTitle(classify('reviewer', undefined, 'subagent'), 'running').text).toBe(
+      'Running subagent reviewer'
+    )
+    expect(workTitle(classify('cat', 'src/a.ts'), 'completed').text).toBe('Read src/a.ts')
+    expect(workTitle(classify('Bash', { command: 'cat src/a.ts' }), 'completed').text).toBe(
+      'Read src/a.ts'
+    )
+  })
+})
+
+describe('summarizeWork', () => {
+  test('one sentence in the order the kinds first appear, with exploration counted by file', () => {
+    const steps = [
+      done('Read', { file_path: 'a.ts' }),
+      done('Read', { file_path: 'b.ts' }),
+      done('Read', { file_path: 'a.ts' }),
+      done('Grep', { pattern: 'x' }),
+      done('Bash', { command: 'bun test' }),
+      done('Bash', { command: 'cat c.ts' }),
+      done('Bash', { command: 'bun run lint' }),
+      done('Edit', { file_path: 'a.ts', old_string: 'a', new_string: 'b' }),
+    ]
+    expect(summarizeWork(steps).text).toBe(
+      'Explored 3 files, 1 search, ran 2 commands, edited 1 file'
+    )
+    expect(summarizeWork(steps, { active: true }).text).toBe(
+      'Exploring 3 files, 1 search, running 2 commands, editing 1 file'
+    )
+  })
+
+  test('counts failures, and has words for a run of thoughts or nothing at all', () => {
+    const failed: WorkStep = { facts: classify('Bash', { command: 'x' }), status: 'failed' }
+    expect(summarizeWork([failed]).failed).toBe(1)
+    expect(summarizeWork([{ facts: classify('think'), status: 'completed' }]).text).toBe('Thought')
+    expect(summarizeWork([]).text).toBe('Worked')
+  })
+})
+
+describe('summarizeChanges', () => {
+  test('one row per file with its line counts summed', () => {
+    const summary = summarizeChanges([
+      done('Edit', { file_path: 'a.ts', old_string: 'a', new_string: 'b' }),
+      done('Edit', { file_path: 'a.ts', old_string: 'c', new_string: 'd\ne' }),
+      done('Write', { file_path: 'b.ts', content: 'x\ny\n' }),
+      done('Bash', { command: 'bun test' }),
+    ])
+    expect(summary?.text).toBe('Changed 2 files +5 -2')
+    expect(summary?.files.map((file) => file.path)).toEqual(['a.ts', 'b.ts'])
+    expect(summarizeChanges([done('Bash', { command: 'ls' })])).toBeUndefined()
+  })
+
+  test('patch stats leave the headers out', () => {
+    expect(patchStats('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c')).toEqual({
+      additions: 2,
+      deletions: 1,
+    })
+  })
+})
+
+describe('turn folds', () => {
+  test('say how long the turn worked', () => {
+    expect(turnFoldTitle({ active: false, durationMs: 134_000 })).toBe('Worked for 2m 14s')
+    expect(turnFoldTitle({ active: true, durationMs: 12_400 })).toBe('Working for 12s')
+    expect(turnFoldTitle({ active: false })).toBe('Worked')
+    expect(formatWorkDuration(300)).toBe('<1s')
+    expect(formatWorkDuration(3_723_000)).toBe('1h 2m 3s')
+  })
+})

@@ -91,6 +91,7 @@ function rememberPrivateBody(identity: PrivateContentIdentity, plaintext: string
 function PrivateMessageBody(props: {
   message: OpenedMessage
   privateContent?: PrivateContentResolver
+  format: 'plain' | 'markdown'
 }) {
   const [resolution, setResolution] = createSignal<PrivateContentResolution>()
   // Compared by value: a refetched message object with the same content
@@ -173,7 +174,7 @@ function PrivateMessageBody(props: {
         </div>
       }
     >
-      <SharedMessageBody text={props.message.bodyText ?? resolvedBody() ?? ''} />
+      <BodyText text={props.message.bodyText ?? resolvedBody() ?? ''} format={props.format} />
     </Show>
   )
 }
@@ -195,20 +196,35 @@ function ArtifactAttachments(props: {
   )
 }
 
+/** Markdown through `MessageText`; plain text through the shared reader, fences as CodeBlocks. */
+function BodyText(props: { text: string; format: 'plain' | 'markdown' }) {
+  return (
+    <Show when={props.format === 'markdown'} fallback={<SharedMessageBody text={props.text} />}>
+      <MessageText text={props.text} />
+    </Show>
+  )
+}
+
 /**
- * The body as written. Plain text goes through the shared reader, which draws
- * fenced code as a CodeBlock that copies the source exactly; any other body
- * (a private content reference, a sealed body) is `PrivateMessageBody`'s.
+ * The body as written. An agent's reply reads as Markdown, so its
+ * tables, alerts, task lists and chart, stats and diff fences draw as such; a person's own message
+ * stays plain text with its fenced code drawn as a CodeBlock that copies the source exactly. Any
+ * other body (a private content reference, a sealed body) is `PrivateMessageBody`'s.
  */
 function RowBody(props: { message: OpenedMessage; privateContent?: PrivateContentResolver }) {
+  const format = () => (props.message.sender.kind === 'user' ? 'plain' : 'markdown')
   return (
     <Show
       when={props.message.bodyText}
       fallback={
-        <PrivateMessageBody message={props.message} privateContent={props.privateContent} />
+        <PrivateMessageBody
+          message={props.message}
+          privateContent={props.privateContent}
+          format={format()}
+        />
       }
     >
-      {(text) => <MessageText text={text()} />}
+      {(text) => <BodyText text={text()} format={format()} />}
     </Show>
   )
 }

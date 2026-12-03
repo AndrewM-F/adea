@@ -1,6 +1,7 @@
 // One durable lead turn's ordered RuntimeEvent stream, drawn by the same model and
 // transcript as a Dev session: text, calls nested under the call that parented them,
-// structured results, reasoning, approvals and questions. Nothing here answers an
+// structured results, reasoning, approvals and questions. It draws at the Agent view's
+// output detail (Settings > Agents > Sessions) and follows a change to it. Nothing here answers an
 // approval, so each shows as pending with its controls closed for the reason the
 // transcript gives. A question the host marked answerable opens for an answer when the
 // host passes `onAnswerQuestion`; any other stays read-only. The usage the turn reported
@@ -11,8 +12,10 @@ import { Chat, ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
+import type { OutputDetail } from './chat-preferences'
 import { ChatTranscript, type ChatTranscriptProps } from './chat-transcript'
 import { ChatUsage } from './chat-usage'
+import { useOutputDetail } from './output-detail'
 import { latestUsageFigures, type ChatUsageFigures } from './model/usage'
 import { keepEqual } from '../source-control-app/model/keep-equal'
 
@@ -23,15 +26,53 @@ export type LeadTurnEventTranscriptProps = Readonly<{
   running: boolean
   /** Answers a question the turn asked; absent, every question stays read-only. */
   onAnswerQuestion?: ChatTranscriptProps['onAnswerQuestion']
+  /** Absent: the Agent view's output detail, followed live. */
+  detail?: OutputDetail
+  /**
+   * The turn's work in place under its message, with no chat shell or usage: the prompt and the
+   * answer are the conversation's own messages, so only the work and the prose between its steps
+   * are drawn.
+   */
+  inline?: boolean
 }>
 
 export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JSX.Element {
+  const agentDetail = useOutputDetail('agent')
+  const detail = () => props.detail ?? agentDetail()
   const scope = () => props.events[0]
   // Kept while it reads the same, so the figures are not redrawn for every event of the turn.
   const usage = createMemo<ChatUsageFigures | undefined>((previous) => {
     const first = scope()
     return keepEqual(previous, first && latestUsageFigures(props.events, first.generation))
   })
+  if (props.inline)
+    return (
+      <Show
+        when={scope()}
+        fallback={
+          <Show when={props.running}>
+            <Trace data-lead-turn-transcript="" data-inline="">
+              <TraceLine title="Working" status="running" />
+            </Trace>
+          </Show>
+        }
+      >
+        {(first) => (
+          <div data-lead-turn-transcript="" data-inline="">
+            <ChatTranscript
+              events={props.events}
+              resetKey={`${first().runtimeSessionId}:${first().generation}`}
+              running={props.running}
+              onAnswerQuestion={props.onAnswerQuestion}
+              detail={detail()}
+              inline
+              hideAnswer
+              hideUser
+            />
+          </div>
+        )}
+      </Show>
+    )
   return (
     <Chat
       data-lead-turn-transcript=""
@@ -64,6 +105,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
             resetKey={`${first().runtimeSessionId}:${first().generation}`}
             running={props.running}
             onAnswerQuestion={props.onAnswerQuestion}
+            detail={detail()}
           />
         )}
       </Show>

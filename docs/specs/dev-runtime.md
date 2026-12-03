@@ -1941,6 +1941,26 @@ marker; it offers Restore (after a confirmation) only when its own payload says
 is reported only as the host's typed outcome; each is a separate backend dependency documented in
 `docs/evidence/chat-canvas-2026-10-15.md`.
 
+How much of a turn's work the canvas opens is the reader's output detail, a
+device preference per view (`chat-preferences.ts`: `agentDetail`, default
+`minimal`, for the Agent view; `chatDetail`, default `detailed`, for Dev chat),
+planned by `model/work-view.ts`. The detail only folds lines behind a
+disclosure; it never drops an event, and what folds is decided by entry type,
+position and the gate-validated call phase, never by payload text. At every
+detail the prompt, the prose after the turn's last step (its answer), approvals,
+questions, notices, structured results other than terminal output, and failed
+calls are drawn. `minimal` folds the rest into one "Worked for" line (live:
+"Working for", with the latest step) and shows a failed call as an alert;
+`standard` keeps interim prose and folds each run of two or more steps into one
+summary line; `detailed` draws every step, opening failures and the running
+command. A step's title and summary words come from its name and input shape
+(`model/work-log.ts`); they describe the call and authorize nothing. Agent view
+draws a lead turn's work under its message with the same transcript and leaves
+out the prompt and answer, which the conversation already shows as messages.
+Settings › Agents › Sessions sets each view's detail (Minimal, Standard,
+Detailed). In the conversation an agent's message reads as Markdown (tables,
+alerts, task lists, chart, stats and diff fences); a person's own stays plain.
+
 Adea's persisted appearance IDs are the complete published `@adea-ai/themes`
 catalogue, as carried by the published `@adea-ai/ui` ThemeProvider (pinned to an
 exact version) through its lazy entry, so the catalogue is not in the start-up

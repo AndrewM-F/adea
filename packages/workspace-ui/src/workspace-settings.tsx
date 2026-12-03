@@ -35,6 +35,7 @@ import {
   type SettingsSection,
 } from './settings-section'
 import { ChatTimesSetting } from './chat-times-setting'
+import { OutputDetailSetting } from './output-detail-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
@@ -479,6 +480,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <ThreadNamingSetting />
           <LaunchSelectionSetting />
           <ChatTimesSetting />
+          <OutputDetailSetting />
           <SettingsRow
             label="Harnesses and accounts"
             help="Installed harnesses and their accounts."

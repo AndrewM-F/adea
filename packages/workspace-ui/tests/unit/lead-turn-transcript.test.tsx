@@ -15,6 +15,8 @@ const { render } = await import('@solidjs/web')
 const { flush: applyWrites } = await import('solid-js')
 const { LeadTurnTranscript } = await import('../../src/lead-turn-transcript')
 const { fixtureEvent } = await import('../../../dev-view/src/chat/visual-fixture-data')
+const { DEFAULT_CHAT_PREFERENCES, setChatPreferences } =
+  await import('@adea-ai/dev-view/chat-preferences')
 
 type Props = Parameters<typeof LeadTurnTranscript>[0]
 
@@ -94,6 +96,7 @@ afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  setChatPreferences(DEFAULT_CHAT_PREFERENCES)
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -159,7 +162,17 @@ describe('LeadTurnTranscript', () => {
     expect(working(empty)).toBe(true)
   })
 
+  test('at the Agent view default, the finished turn folds its calls into one line', async () => {
+    const host = mount({ events: delegateEvents, state: 'complete' })
+    const transcript = await drawn(host)
+    const fold = transcript.querySelector('[data-turn-fold]')
+    expect(fold?.textContent).toContain('Worked')
+    expect(transcript.querySelector('[data-entry-id="lead-1"]')).toBeNull()
+    expect(transcript.querySelector('[data-lead-turn-usage]')).not.toBeNull()
+  })
+
   test('a delegate call nests its child tool and subagent, and the usage row shows', async () => {
+    setChatPreferences({ agentDetail: 'detailed' })
     const host = mount({ events: delegateEvents, state: 'complete' })
     const transcript = await drawn(host)
     const delegate = transcript.querySelector('[data-entry-id="lead-1"]')!

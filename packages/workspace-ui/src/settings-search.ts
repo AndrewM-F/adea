@@ -134,6 +134,14 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Show message times', ['timestamp', 'time', 'clock', 'sent at', 'conversation', 'chat']],
     [
+      'Agent view detail',
+      ['output detail', 'verbosity', 'tool calls', 'minimal', 'detailed', 'agent view', 'work'],
+    ],
+    [
+      'Dev chat detail',
+      ['output detail', 'verbosity', 'tool calls', 'minimal', 'detailed', 'chat', 'work'],
+    ],
+    [
       'Remember harness and model',
       ['last model', 'default model', 'composer model', 'customize', 'remember'],
     ],
