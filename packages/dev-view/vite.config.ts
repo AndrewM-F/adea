@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import solid from '@solidjs/vite-plugin'
@@ -22,7 +22,7 @@ export default defineConfig({
     minify: false,
     lib: { entry: sourceEntries(srcRoot), formats: ['es'] },
     rollupOptions: {
-      external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
+      external: (id) => !id.startsWith('.') && !isAbsolute(id) && !id.startsWith('\0'),
       output: {
         entryFileNames: '[name].js',
         format: 'es',
