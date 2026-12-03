@@ -1,12 +1,31 @@
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
+import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { CodeBlock, InlineCode } from '@adea-ai/ui/components/ui/code-block'
+import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
+import { Sources } from '@adea-ai/ui/components/composites/sources'
+import { StackTrace } from '@adea-ai/ui/components/composites/stack-trace'
 import { Subagent } from '@adea-ai/ui/components/composites/subagent'
+import {
+  TaskItemList,
+  TaskItemRow,
+  type TaskItemStatus,
+} from '@adea-ai/ui/components/composites/task'
+import { Terminal, type TerminalStatus } from '@adea-ai/ui/components/composites/terminal'
 import { Tool, type ToolStatus } from '@adea-ai/ui/components/composites/tool'
 
+import {
+  callExitCode,
+  callOutputSources,
+  callOutputText,
+  firstLine,
+  looksLikeStack,
+} from './model/call-output'
 import type { ChatTurnCall } from './model/turns'
+import { workTitle, type ToolCallFacts, type WorkStep, type WorkTitle } from './model/work-log'
+import { workStep } from './model/work-view'
 import type { ChatCall, ChatCallData } from './presentation'
 
 const isTerminalPhase = (phase: ChatCall['phase']) =>
@@ -120,11 +139,167 @@ function CallLines(props: {
   )
 }
 
-/** A tool or subagent call the producer identified, with the calls it parented inside it. */
-export function CallLine(props: { entry: () => ChatTurnCall; live: () => boolean }): JSX.Element {
+/** A call's title: the verb, its subject (in code when it is a command, a pattern or a path) and what follows. */
+export function WorkTitleText(props: { title: WorkTitle }): JSX.Element {
+  return (
+    <>
+      {props.title.verb}
+      <Show when={props.title.subject}>
+        {(subject) => (
+          <>
+            {' '}
+            <Show when={props.title.code} fallback={subject()}>
+              <InlineCode>{subject()}</InlineCode>
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={props.title.suffix}>{(suffix) => <> {suffix()}</>}</Show>
+    </>
+  )
+}
+
+const PLAN_STATUS: Readonly<Record<string, TaskItemStatus>> = {
+  complete: 'complete',
+  active: 'active',
+  pending: 'pending',
+}
+
+/** What the call was given and what it returned, as text, for a kind with no body of its own. */
+function CallData(props: { call: ChatCall }): JSX.Element {
+  return (
+    <>
+      <Show when={inlineText(props.call.input)}>
+        {(text) => (
+          <TraceDetail data-call-input="">
+            <CodeBlock code={text()} language="json" size="sm" wrap maxHeight="12rem" />
+          </TraceDetail>
+        )}
+      </Show>
+      <Show when={callOutputText(inlineText(props.call.output))}>
+        {(text) => (
+          <TraceDetail data-call-output="">
+            <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="16rem" />
+          </TraceDetail>
+        )}
+      </Show>
+    </>
+  )
+}
+
+/** A failed call's error: its first line as an alert, then a stack trace or the rest of its output. */
+function CallFailure(props: { call: ChatCall; title: string }): JSX.Element {
+  const text = () => callOutputText(inlineText(props.call.output))
+  return (
+    <>
+      <Alert variant="destructive" data-call-failure="">
+        <AlertTitle>{props.title}</AlertTitle>
+        <Show when={firstLine(text())}>
+          {(line) => <AlertDescription>{line()}</AlertDescription>}
+        </Show>
+      </Alert>
+      <Show
+        when={looksLikeStack(text())}
+        fallback={
+          <Show when={text()}>
+            {(output) => (
+              <CodeBlock code={output()} language="text" size="sm" wrap maxHeight="16rem" />
+            )}
+          </Show>
+        }
+      >
+        <StackTrace text={text()!} />
+      </Show>
+    </>
+  )
+}
+
+/** A failed call as an alert on its own, where the turn's work is folded away. */
+export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
+  const step = createMemo(() => workStep(props.entry(), false)!)
+  return (
+    <Alert
+      variant="destructive"
+      data-entry-id={props.entry().id}
+      data-event-id={props.entry().id}
+      data-call-failure=""
+    >
+      <AlertTitle>{workTitle(step().facts, 'failed').text}</AlertTitle>
+      <Show when={firstLine(callOutputText(inlineText(props.entry().call.output)))}>
+        {(line) => <AlertDescription>{line()}</AlertDescription>}
+      </Show>
+    </Alert>
+  )
+}
+
+/** The body a call's kind draws when its line opens. */
+function CallBody(props: { call: ChatCall; step: WorkStep; live: boolean }): JSX.Element {
+  const facts = (): ToolCallFacts => props.step.facts
+  const output = () => inlineText(props.call.output)
+  const terminalStatus = (): TerminalStatus | undefined => {
+    if (props.step.status === 'running') return { state: 'running' }
+    if (props.step.status === 'cancelled') return { state: 'cancelled' }
+    const code = callExitCode(output())
+    return code === undefined ? undefined : { state: 'exited', code }
+  }
+  const sources = createMemo(() =>
+    facts().kind === 'web-search' ? callOutputSources(output()) : []
+  )
+  return (
+    <Switch fallback={<CallData call={props.call} />}>
+      <Match when={props.step.status === 'failed' && facts().kind !== 'command'}>
+        <CallFailure call={props.call} title={workTitle(facts(), 'failed').text} />
+      </Match>
+      <Match when={facts().kind === 'command' && facts().command}>
+        {(command) => (
+          <Terminal
+            command={command()}
+            output={callOutputText(output()) ?? ''}
+            status={terminalStatus()}
+            size="sm"
+            wrap
+            maxHeight="16rem"
+          />
+        )}
+      </Match>
+      <Match when={facts().kind === 'edit' && facts().change?.patch}>
+        {(patch) => <DiffBlock patch={patch()} />}
+      </Match>
+      <Match
+        when={facts().kind === 'plan' && facts().plan?.steps.length ? facts().plan : undefined}
+      >
+        {(plan) => (
+          <TaskItemList label="Plan">
+            <For each={plan().steps}>
+              {(step) => <TaskItemRow text={step.label} status={PLAN_STATUS[step.state]} />}
+            </For>
+          </TaskItemList>
+        )}
+      </Match>
+      <Match when={sources().length > 0}>
+        <Sources sources={sources()} defaultOpen />
+      </Match>
+    </Switch>
+  )
+}
+
+/**
+ * A tool or subagent call the producer identified, with the calls it parented inside it. Its line
+ * is titled by kind ("Ran `bun test`", "Edited a.ts +12 -3") and opens to the kind's body: a
+ * command's terminal, an edit's diff, a plan's steps, a web search's pages, a failure's error.
+ * An MCP or unknown tool keeps the shared Tool with its input and output. `open`: the line opens
+ * by itself (a failure, the command still running).
+ */
+export function CallLine(props: {
+  entry: () => ChatTurnCall
+  live: () => boolean
+  open?: boolean
+}): JSX.Element {
   const call = () => props.entry().call
   const children = () => props.entry().children
   const status = createMemo(() => callStatus(call(), props.live()))
+  const step = createMemo(() => workStep(props.entry(), props.live())!)
+  const title = createMemo(() => workTitle(step().facts, step().status))
   // Only a change in approval state should update Tool's default disclosure state.
   const openForApproval = createMemo(() => status() === 'awaiting-approval')
   const common = () => ({
@@ -132,48 +307,71 @@ export function CallLine(props: { entry: () => ChatTurnCall; live: () => boolean
     'data-event-id': props.entry().id,
     'data-kind': call().family === 'subagent' ? 'subagent.observed' : `tool.${call().phase}`,
     'data-call-phase': call().phase,
+    'data-call-kind': step().facts.kind,
   })
+  const generic = () => step().facts.kind === 'mcp' || step().facts.kind === 'tool'
+  const nested = () => (
+    <Show when={children().length > 0}>
+      <Trace size="sm">
+        <CallLines entries={children} live={props.live} />
+      </Trace>
+    </Show>
+  )
   return (
-    <Show
-      when={call().family === 'subagent'}
-      fallback={
+    <Switch>
+      <Match when={call().family === 'subagent'}>
+        <Subagent
+          {...common()}
+          name={call().name ?? 'Subagent'}
+          status={callStatus(call(), props.live()) as TraceStatus | undefined}
+          meta={callMeta(call(), props.live(), false)}
+          defaultOpen={props.open}
+          duration={
+            isTerminalPhase(call().phase) && call().durationMs !== undefined
+              ? call().durationMs! / 1000
+              : undefined
+          }
+          // The input line is not a step the subagent took.
+          stepCount={children().length}
+          result={
+            call().output === undefined ? undefined : <SubagentResult output={call().output!} />
+          }
+        >
+          <Show when={call().input}>{(input) => <SubagentInput input={input()} />}</Show>
+          <CallLines entries={children} live={props.live} />
+        </Subagent>
+      </Match>
+      <Match when={generic()}>
         <Tool
           {...common()}
-          name={call().name ?? 'Tool call'}
+          name={title().text}
           status={status()}
-          defaultOpen={openForApproval()}
+          defaultOpen={openForApproval() || props.open === true}
           meta={callMeta(call(), props.live())}
           input={inlineText(call().input)}
           output={inlineText(call().output)}
         >
           <CallNotes call={call()} />
-          <Show when={children().length > 0}>
-            <Trace size="sm">
-              <CallLines entries={children} live={props.live} />
-            </Trace>
-          </Show>
+          {nested()}
         </Tool>
-      }
-    >
-      <Subagent
-        {...common()}
-        name={call().name ?? 'Subagent'}
-        status={callStatus(call(), props.live()) as TraceStatus | undefined}
-        meta={callMeta(call(), props.live(), false)}
-        duration={
-          isTerminalPhase(call().phase) && call().durationMs !== undefined
-            ? call().durationMs! / 1000
-            : undefined
-        }
-        // The input line is not a step the subagent took.
-        stepCount={children().length}
-        result={
-          call().output === undefined ? undefined : <SubagentResult output={call().output!} />
-        }
-      >
-        <Show when={call().input}>{(input) => <SubagentInput input={input()} />}</Show>
-        <CallLines entries={children} live={props.live} />
-      </Subagent>
-    </Show>
+      </Match>
+      <Match when={true}>
+        <TraceLine
+          {...common()}
+          title={<WorkTitleText title={title()} />}
+          status={status() as TraceStatus | undefined}
+          meta={callMeta(call(), props.live())}
+          defaultOpen={props.open === true}
+        >
+          {() => (
+            <>
+              <CallBody call={call()} step={step()} live={props.live()} />
+              <CallNotes call={call()} />
+              {nested()}
+            </>
+          )}
+        </TraceLine>
+      </Match>
+    </Switch>
   )
 }

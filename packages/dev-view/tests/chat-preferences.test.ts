@@ -1,4 +1,5 @@
-// The Dev conversation's device preference: whether each of your messages shows the time sent.
+// A conversation's device preferences: whether each of your messages shows the time sent, and how
+// much of an agent's work each view shows.
 import { afterEach, describe, expect, test } from 'bun:test'
 
 // A small in-memory `localStorage`, installed before the module under test reads it.
@@ -18,6 +19,7 @@ const {
   chatPreferences,
   messageDateTimeLabel,
   messageTimeLabel,
+  outputDetail,
   parseChatPreferences,
   setChatPreferences,
   subscribeChatPreferences,
@@ -29,7 +31,25 @@ afterEach(() => {
 
 describe('chat preferences', () => {
   test('default to no times, and keep nothing in storage', () => {
-    expect(chatPreferences()).toEqual({ showTimes: false })
+    expect(chatPreferences()).toEqual({
+      showTimes: false,
+      agentDetail: 'minimal',
+      chatDetail: 'detailed',
+    })
+    expect(localStorage.getItem(CHAT_PREFERENCES_KEY)).toBeNull()
+  })
+
+  test('each view has its own output detail: the Agent view the least, Dev chat the most', () => {
+    expect(outputDetail('agent')).toBe('minimal')
+    expect(outputDetail('chat')).toBe('detailed')
+    setChatPreferences({ agentDetail: 'standard' })
+    expect(outputDetail('agent')).toBe('standard')
+    expect(outputDetail('chat')).toBe('detailed')
+    // Only what differs from the default is kept.
+    expect(JSON.parse(localStorage.getItem(CHAT_PREFERENCES_KEY)!)).toEqual({
+      agentDetail: 'standard',
+    })
+    setChatPreferences({ agentDetail: 'minimal' })
     expect(localStorage.getItem(CHAT_PREFERENCES_KEY)).toBeNull()
   })
 
@@ -37,7 +57,7 @@ describe('chat preferences', () => {
     let calls = 0
     const stop = subscribeChatPreferences(() => (calls += 1))
     setChatPreferences({ showTimes: true })
-    expect(chatPreferences()).toEqual({ showTimes: true })
+    expect(chatPreferences()).toEqual({ ...DEFAULT_CHAT_PREFERENCES, showTimes: true })
     expect(JSON.parse(localStorage.getItem(CHAT_PREFERENCES_KEY)!)).toEqual({ showTimes: true })
     setChatPreferences({ showTimes: false })
     expect(localStorage.getItem(CHAT_PREFERENCES_KEY)).toBeNull()
@@ -48,8 +68,19 @@ describe('chat preferences', () => {
   })
 
   test('a saved value is read back keeping only what is valid', () => {
-    expect(parseChatPreferences('{"showTimes":true}')).toEqual({ showTimes: true })
-    expect(parseChatPreferences('{"showTimes":"yes"}')).toEqual({ showTimes: false })
+    expect(parseChatPreferences('{"showTimes":true}')).toEqual({
+      ...DEFAULT_CHAT_PREFERENCES,
+      showTimes: true,
+    })
+    expect(parseChatPreferences('{"showTimes":"yes"}')).toEqual(DEFAULT_CHAT_PREFERENCES)
+    expect(parseChatPreferences('{"agentDetail":"detailed","chatDetail":"standard"}')).toEqual({
+      showTimes: false,
+      agentDetail: 'detailed',
+      chatDetail: 'standard',
+    })
+    expect(parseChatPreferences('{"agentDetail":"loud","chatDetail":3}')).toEqual(
+      DEFAULT_CHAT_PREFERENCES
+    )
     expect(parseChatPreferences('not json')).toEqual(DEFAULT_CHAT_PREFERENCES)
     expect(parseChatPreferences(null)).toEqual(DEFAULT_CHAT_PREFERENCES)
     expect(parseChatPreferences('')).toEqual(DEFAULT_CHAT_PREFERENCES)

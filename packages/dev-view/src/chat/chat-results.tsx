@@ -257,6 +257,7 @@ function TestRunResult(props: {
   run: ChatTestRunResult
   live: boolean
   common: Record<string, string>
+  open?: boolean
 }): JSX.Element {
   // A failure no test names still has to be read.
   const unattached = () => {
@@ -274,6 +275,7 @@ function TestRunResult(props: {
       title="Test run"
       status={runStatus(props.run.status, props.live)}
       meta={stoppedWord(props.run.status, props.live)}
+      defaultOpen={props.open === true}
     >
       {() => (
         <>
@@ -474,10 +476,14 @@ function TaskResult(props: {
   )
 }
 
-/** A structured result the producer observed, drawn with the shared AI Elements. */
+/**
+ * A structured result the producer observed, drawn with the shared AI Elements. `open`: the line
+ * opens by itself (a failure, a failed test run).
+ */
 export function ResultLine(props: {
   entry: () => ChatTurnResult
   live: () => boolean
+  open?: boolean
   onRestoreCheckpoint?: (checkpoint: {
     checkpointId: string
     checkpointEventId: string
@@ -523,7 +529,9 @@ export function ResultLine(props: {
         )}
       </Show>
       <Show when={as('test_run')}>
-        {(run) => <TestRunResult run={run()} live={props.live()} common={common()} />}
+        {(run) => (
+          <TestRunResult run={run()} live={props.live()} common={common()} open={props.open} />
+        )}
       </Show>
       <Show when={as('failure')}>
         {(failure) => (
@@ -532,6 +540,7 @@ export function ResultLine(props: {
             title={failure().name ?? 'Failure'}
             description={failure().message.split('\n')[0]?.slice(0, 120)}
             status="error"
+            defaultOpen={props.open === true}
           >
             {() => <FailureBlock failure={failure()} />}
           </TraceLine>

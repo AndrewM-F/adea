@@ -1,0 +1,154 @@
+// One transcript drawn at each output detail: the answer and what every detail shows stay, and
+// only how much of the work between them is open changes.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { ChatTranscript } = await import('../src/chat/chat-transcript')
+const { LeadTurnEventTranscript } = await import('../src/chat/lead-turn-transcript')
+
+afterAll(() => GlobalRegistrator.unregister())
+
+let sequence = 0
+function raw(kind: string, payload: unknown, id: string, at: string): RuntimeEvent {
+  sequence += 1
+  return {
+    schemaVersion: 1,
+    eventId: id,
+    runtimeSessionId: 'session-1',
+    harnessRunId: 'run-1',
+    generation: 1,
+    seq: String(sequence),
+    occurredAt: at,
+    receivedAt: at,
+    source: 'native',
+    sourceEventId: `s${sequence}`,
+    confidence: 'authoritative',
+    classification: 'restricted_local',
+    kind,
+    payload,
+  } as RuntimeEvent
+}
+
+const call = (
+  id: string,
+  phase: 'started' | 'completed' | 'failed',
+  name: string,
+  input: unknown
+) =>
+  raw(
+    `tool.${phase}`,
+    {
+      schemaVersion: 1,
+      callId: id,
+      phase,
+      permissionEligibility: 'unknown',
+      name,
+      input: { type: 'inline', value: input },
+    },
+    `${id}-${phase}`,
+    '2026-12-02T10:00:30Z'
+  )
+
+const events: RuntimeEvent[] = [
+  raw('turn.user_input', { text: 'Fix the test' }, 'prompt', '2026-12-02T10:00:00Z'),
+  raw(
+    'turn.assistant_message',
+    { text: 'Looking around first.' },
+    'interim',
+    '2026-12-02T10:00:01Z'
+  ),
+  call('read', 'completed', 'Read', { file_path: 'src/a.ts' }),
+  call('grep', 'completed', 'Grep', { pattern: 'TODO', path: 'src' }),
+  call('test', 'completed', 'Bash', { command: 'bun test' }),
+  raw('turn.assistant_message', { text: 'All tests pass now.' }, 'answer', '2026-12-02T10:02:14Z'),
+]
+
+function draw(detail: 'minimal' | 'standard' | 'detailed') {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <ChatTranscript events={events} resetKey="session-1:1" detail={detail} inline />,
+    host
+  )
+  return {
+    text: () => host.textContent ?? '',
+    host,
+    dispose: () => {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('output detail', () => {
+  test('minimal: the prompt, one "Worked for" line and the answer', async () => {
+    const view = draw('minimal')
+    try {
+      await flush()
+      expect(view.text()).toContain('Fix the test')
+      expect(view.text()).toContain('Worked for 2m 14s')
+      expect(view.text()).toContain('Explored 1 file, 1 search, ran 1 command')
+      expect(view.text()).toContain('All tests pass now.')
+      // The work and the prose between it are folded away.
+      expect(view.text()).not.toContain('Looking around first.')
+      expect(view.text()).not.toContain('bun test')
+      expect(view.host.querySelectorAll('[data-turn-fold]').length).toBe(1)
+    } finally {
+      view.dispose()
+    }
+  })
+
+  test('standard: interim prose and one summary line for the run of steps', async () => {
+    const view = draw('standard')
+    try {
+      await flush()
+      expect(view.text()).toContain('Looking around first.')
+      expect(view.text()).toContain('Explored 1 file, 1 search, ran 1 command')
+      expect(view.text()).not.toContain('Worked for')
+      expect(view.host.querySelectorAll('[data-work-group]').length).toBe(1)
+      expect(view.text()).toContain('All tests pass now.')
+    } finally {
+      view.dispose()
+    }
+  })
+
+  test('detailed: every step titled by its kind', async () => {
+    const view = draw('detailed')
+    try {
+      await flush()
+      const text = view.text()
+      expect(text).toContain('Read src/a.ts')
+      expect(text).toContain('Searched for TODO in src')
+      expect(text).toContain('Ran bun test')
+      expect(view.host.querySelector('[data-call-kind="command"]')).not.toBeNull()
+      expect(view.host.querySelectorAll('[data-work-group]').length).toBe(0)
+    } finally {
+      view.dispose()
+    }
+  })
+
+  test("a lead turn's work under its message leaves out the prompt and the answer it posts", async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => <LeadTurnEventTranscript events={events} running={false} detail="minimal" inline />,
+      host
+    )
+    try {
+      await flush()
+      const text = host.textContent ?? ''
+      expect(text).toContain('Worked for 2m 14s')
+      expect(text).not.toContain('Fix the test')
+      expect(text).not.toContain('All tests pass now.')
+    } finally {
+      dispose()
+      host.remove()
+    }
+  })
+})

@@ -25,6 +25,7 @@ import {
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
 import { refreshLocalMachine } from './machine-connection'
 import { useLeadTurnEvents } from './lead-turn-events'
+import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
@@ -489,6 +490,13 @@ export function LeadTurnControls(props: {
             </div>
           </Show>
         )}
+      </Show>
+      {/* The turn's work under its message, at the Agent view's output detail. The answer it
+          posts is the conversation's next message, so the transcript leaves it out. */}
+      <Show when={view().turn?.dispatchId && turnEvents.events().length > 0}>
+        <div data-lead-turn-work="" class="min-w-0">
+          <LeadTurnTranscript events={turnEvents.events()} state={turnEvents.state()} inline />
+        </div>
       </Show>
       <Show when={view().turn?.dispatchId ? view().turn?.intentId : undefined}>
         {(intentId) => (

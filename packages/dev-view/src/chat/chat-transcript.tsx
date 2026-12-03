@@ -6,6 +6,7 @@ import {
   messageDateTimeLabel,
   messageTimeLabel,
   subscribeChatPreferences,
+  type OutputDetail,
 } from './chat-preferences'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -26,8 +27,10 @@ import {
   type QuestionnaireQuestion,
   type QuestionnaireStatus,
 } from '@adea-ai/ui/components/ui/questionnaire'
+import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine } from '@adea-ai/ui/components/ui/trace'
 import { ChatEmpty, ChatNotice } from '@adea-ai/ui/components/composites/chat'
+import { FileTree } from '@adea-ai/ui/components/composites/file-tree'
 import {
   ChainOfThought,
   ChainOfThoughtStep,
@@ -51,18 +54,14 @@ import {
 } from '../history/event-reveal'
 import {
   createChatPresentationIdentity,
-  type PresentedColumnEntry,
   type PresentedStandaloneEntry,
-  type PresentedSegment,
   type PresentedTurn,
 } from './model/identity'
 import {
   buildChatTurns,
   CHAT_ASSISTANT_TEXT_LIMIT,
-  type ChatTurnActivity,
   type ChatTurnApproval,
   type ChatTurnCall,
-  type ChatTurnResult,
   type ChatTurnMethod,
   type ChatTurnNotice,
   type ChatTurnQuestion,
@@ -77,8 +76,23 @@ import {
 } from './presentation'
 import type { TranscriptAccumulator } from './model'
 import { transcriptHistoryNotice } from './model/transcript'
+import {
+  formatWorkDuration,
+  turnFoldTitle,
+  workTitle,
+  type ChangeSummary,
+  type WorkSummary,
+  type WorkTitle,
+} from './model/work-log'
+import {
+  planTurnWork,
+  turnWorkSpan,
+  workStep,
+  type WorkEntry,
+  type WorkNode,
+} from './model/work-view'
 import { ChatApproval } from './chat-approval'
-import { CallLine } from './chat-calls'
+import { CallAlert, CallLine, WorkTitleText } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
 import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
@@ -131,6 +145,20 @@ export type ChatTranscriptProps = Readonly<{
   historyFailed?: boolean
   readingPosition?: Readonly<{ top: number; following: boolean }>
   onReadingPositionChange?: (position: Readonly<{ top: number; following: boolean }>) => void
+  /**
+   * How much of the agent's work each turn shows (see `OutputDetail`). Absent, `detailed`: every
+   * step on its own line. Approvals, questions, results and errors show at every detail.
+   */
+  detail?: OutputDetail
+  /** Leave each turn's answer out: the host shows the reply as a message of its own. */
+  hideAnswer?: boolean
+  /** Leave the person's prompts out: the host shows them as messages of their own. */
+  hideUser?: boolean
+  /**
+   * Draw the turns in place, without the scrolling thread: the host already scrolls (a turn's
+   * work shown under its message). History, older turns and the reading position do not apply.
+   */
+  inline?: boolean
 }>
 
 /** Words for a runtime event kind that stands on a line of its own. */
@@ -191,18 +219,6 @@ function activityTitle(item: ChatTranscriptItem): string {
   if (item.role === 'tool') return 'Tool'
   if (item.role === 'subagent') return 'Subagent'
   return item.kind
-}
-
-/** Same segments by object: the presentation reuses unchanged ones, so only the streaming segment differs. */
-function sameSegments(
-  previous: readonly PresentedSegment[],
-  next: readonly PresentedSegment[]
-): boolean {
-  if (previous === next) return true
-  if (previous.length !== next.length) return false
-  for (let index = 0; index < previous.length; index += 1)
-    if (previous[index] !== next[index]) return false
-  return true
 }
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -393,6 +409,34 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   )
 
   const hasEntries = () => items().length > 0
+  // When each event happened, for how long a turn worked.
+  const eventTimes = createMemo(
+    () => new Map(props.events.map((event) => [event.eventId, event.occurredAt] as const))
+  )
+  const turns = () => (
+    <For each={turnIds()}>
+      {(id) => {
+        // One memo per turn: the presentation reuses a finished turn's
+        // object while another turn streams, so this view is not notified.
+        const current = createMemo(() => turnById().get(id))
+        const isLast = createMemo(() => turnIds().at(-1) === id)
+        return (
+          <Show when={current()}>
+            {(turn) => (
+              <ChatTurnView
+                turn={() => current() ?? turn()}
+                last={isLast}
+                chat={props}
+                answers={answers}
+                setAnswers={setAnswers}
+                occurredAt={(eventId) => eventTimes().get(eventId)}
+              />
+            )}
+          </Show>
+        )
+      }}
+    </For>
+  )
 
   // MessageScroller keeps the reader's place by turn. A reply split across
   // history pages stays one turn, so an entry above the reader that changes
@@ -411,6 +455,13 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
       void pin?.restore()
     }
   }
+
+  if (props.inline)
+    return (
+      <div class="flex min-w-0 flex-col gap-3" data-dev-chat-stream="" data-inline="">
+        {turns()}
+      </div>
+    )
 
   return (
     <MessageScroller
@@ -434,27 +485,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
           />
         }
       >
-        <For each={turnIds()}>
-          {(id) => {
-            // One memo per turn: the presentation reuses a finished turn's
-            // object while another turn streams, so this view is not notified.
-            const current = createMemo(() => turnById().get(id))
-            const isLast = createMemo(() => turnIds().at(-1) === id)
-            return (
-              <Show when={current()}>
-                {(turn) => (
-                  <ChatTurnView
-                    turn={() => current() ?? turn()}
-                    last={isLast}
-                    chat={props}
-                    answers={answers}
-                    setAnswers={setAnswers}
-                  />
-                )}
-              </Show>
-            )
-          }}
-        </For>
+        {turns()}
       </Show>
     </MessageScroller>
   )
@@ -466,31 +497,73 @@ type TurnViewProps = {
   chat: ChatTranscriptProps
   answers: () => Record<string, QuestionnaireAnswers>
   setAnswers: (value: Record<string, QuestionnaireAnswers>) => void
+  occurredAt: (eventId: string) => string | undefined
+}
+
+/** What a turn's lines share: whether it is live, how long it worked, and the chat's handlers. */
+type WorkContext = Readonly<{
+  live: () => boolean
+  durationMs: () => number | undefined
+  lastEntryId: () => string | undefined
+  chat: ChatTranscriptProps
+  answers: () => Record<string, QuestionnaireAnswers>
+  setAnswers: (value: Record<string, QuestionnaireAnswers>) => void
+}>
+
+/** Re-reads the clock each second while `active`, for a "Working for 12s" that counts. */
+function useTicking(active: () => boolean): () => number {
+  const [now, setNow] = createSignal(Date.now())
+  createEffect(active, (running) => {
+    if (!running) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1_000)
+    return () => clearInterval(timer)
+  })
+  return now
 }
 
 function ChatTurnView(props: TurnViewProps): JSX.Element {
-  const segments = createMemo(() => props.turn().segments, {
-    equals: sameSegments,
-  })
-  const segmentIds = createMemo<readonly string[]>(() => segments().map((segment) => segment.key), {
-    equals: sameIds,
-  })
-  const segmentById = createMemo(() => new Map(segments().map((segment) => [segment.key, segment])))
   const live = () => props.last() && props.chat.running === true
   const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
   onCleanup(subscribeChatPreferences(() => setShowTimes(chatPreferences().showTimes)))
-  const hasReply = () => props.turn().entries.length > 0 || live()
+  const nodes = createMemo(() =>
+    planTurnWork(props.turn().entries as readonly WorkEntry[], {
+      detail: props.chat.detail ?? 'detailed',
+      live: live(),
+      ...(props.chat.hideAnswer ? { hideAnswer: true } : {}),
+    })
+  )
+  const span = createMemo(() => turnWorkSpan(props.turn(), props.occurredAt))
+  const now = useTicking(live)
+  const durationMs = () => {
+    const value = span()
+    if (!value) return undefined
+    return live() ? Math.max(0, now() - value.start) : value.end - value.start
+  }
+  const hasReply = () => nodes().length > 0 || live()
   const readAloud = useChatReadAloud()
   // What Copy takes from a finished reply: its prose, not the tool calls between it.
   const replyText = () =>
-    props
-      .turn()
-      .entries.flatMap((entry) => (entry.type === 'text' && entry.text ? [entry.text] : []))
-      .join('\n\n')
+    props.chat.hideAnswer
+      ? ''
+      : props
+          .turn()
+          .entries.flatMap((entry) => (entry.type === 'text' && entry.text ? [entry.text] : []))
+          .join('\n\n')
+  // A minimal turn's fold already says it is working.
+  const folded = () => nodes().some((node) => node.type === 'fold')
+  const context: WorkContext = {
+    live,
+    durationMs,
+    lastEntryId: () => props.turn().entries.at(-1)?.id,
+    chat: props.chat,
+    answers: props.answers,
+    setAnswers: props.setAnswers,
+  }
 
   return (
     <>
-      <Show when={props.turn().user}>
+      <Show when={!props.chat.hideUser && props.turn().user}>
         {(user) => (
           <Message
             role="user"
@@ -524,25 +597,15 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
           label="Assistant"
           anchorId={`${props.turn().key}:reply`}
           streaming={live()}
+          data-output-detail={props.chat.detail ?? 'detailed'}
         >
           <MessageContent>
-            <For each={segmentIds()}>
-              {(id) => {
-                const segment = createMemo(() => segmentById().get(id))
-                return (
-                  <SegmentView
-                    segment={segment}
-                    lastEntryId={() => props.turn().entries.at(-1)?.id}
-                    live={live}
-                    chat={props.chat}
-                    answers={props.answers}
-                    setAnswers={props.setAnswers}
-                  />
-                )
-              }}
-            </For>
-            <Show when={live()}>
-              <WorkingLine awaitingApproval={props.chat.awaitingApproval === true} />
+            <WorkBlocks nodes={nodes} context={context} />
+            <Show when={live() && !folded()}>
+              <WorkingLine
+                awaitingApproval={props.chat.awaitingApproval === true}
+                durationMs={durationMs()}
+              />
             </Show>
           </MessageContent>
           <Show when={!live() && replyText()}>
@@ -561,47 +624,270 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   )
 }
 
-type Segment = PresentedSegment
+type Block =
+  | Readonly<{ type: 'lines'; key: string; nodes: readonly WorkNode[] }>
+  | Readonly<{ type: 'entry'; key: string; entry: PresentedStandaloneEntry }>
+  | Readonly<{ type: 'alert'; key: string; entry: ChatTurnCall }>
 
-function SegmentView(props: {
-  segment: () => Segment | undefined
-  lastEntryId: () => string | undefined
-  live: () => boolean
-  chat: ChatTranscriptProps
-  answers: () => Record<string, QuestionnaireAnswers>
-  setAnswers: (value: Record<string, QuestionnaireAnswers>) => void
-}): JSX.Element {
-  const activity = () => {
-    const segment = props.segment()
-    return segment?.type === 'activity' ? segment.entries : undefined
+/** Consecutive lines share one list; prose, cards and alerts stand between them. */
+function blocksOf(nodes: readonly WorkNode[]): readonly Block[] {
+  const blocks: Block[] = []
+  let lines: WorkNode[] | undefined
+  for (const node of nodes) {
+    if (node.type === 'entry') {
+      lines = undefined
+      blocks.push({ type: 'entry', key: node.key, entry: node.entry as PresentedStandaloneEntry })
+    } else if (node.type === 'step' && node.alert && node.entry.type === 'call') {
+      lines = undefined
+      blocks.push({ type: 'alert', key: node.key, entry: node.entry })
+    } else if (lines) lines.push(node)
+    else {
+      lines = [node]
+      blocks.push({ type: 'lines', key: node.key, nodes: lines })
+    }
   }
-  const single = () => {
-    const segment = props.segment()
-    return segment?.type === 'entry' ? segment.entry : undefined
+  return blocks
+}
+
+/** A turn's planned nodes, drawn by key so a line keeps its DOM (and open state) as the turn streams. */
+function WorkBlocks(props: {
+  nodes: () => readonly WorkNode[]
+  context: WorkContext
+}): JSX.Element {
+  const blocks = createMemo(() => blocksOf(props.nodes()))
+  const ids = createMemo<readonly string[]>(() => blocks().map((block) => block.key), {
+    equals: sameIds,
+  })
+  const byId = createMemo(() => new Map(blocks().map((block) => [block.key, block])))
+  return (
+    <For each={ids()}>
+      {(id) => {
+        const block = createMemo(() => byId().get(id))
+        const as = <T extends Block['type']>(type: T) => {
+          const value = block()
+          return value?.type === type ? (value as Extract<Block, { type: T }>) : undefined
+        }
+        return (
+          <>
+            <Show when={as('lines')}>
+              {(lines) => (
+                <Trace>
+                  <WorkLines nodes={() => lines().nodes} context={props.context} />
+                </Trace>
+              )}
+            </Show>
+            <Show when={as('entry')}>
+              {(entry) => (
+                <EntryView
+                  entry={entry().entry}
+                  streaming={
+                    props.context.live() && props.context.lastEntryId() === entry().entry.id
+                  }
+                  chat={props.context.chat}
+                  answers={props.context.answers}
+                  setAnswers={props.context.setAnswers}
+                />
+              )}
+            </Show>
+            <Show when={as('alert')}>{(alert) => <CallAlert entry={() => alert().entry} />}</Show>
+          </>
+        )
+      }}
+    </For>
+  )
+}
+
+function WorkLines(props: { nodes: () => readonly WorkNode[]; context: WorkContext }): JSX.Element {
+  const ids = createMemo<readonly string[]>(() => props.nodes().map((node) => node.key), {
+    equals: sameIds,
+  })
+  const byId = createMemo(() => new Map(props.nodes().map((node) => [node.key, node])))
+  return (
+    <For each={ids()}>
+      {(id) => {
+        const node = createMemo(() => byId().get(id))
+        const as = <T extends WorkNode['type']>(type: T) => {
+          const value = node()
+          return value?.type === type ? (value as Extract<WorkNode, { type: T }>) : undefined
+        }
+        return (
+          <>
+            <Show when={as('step')}>
+              {(step) => (
+                <StepLine
+                  entry={() => step().entry}
+                  open={step().open}
+                  live={props.context.live}
+                  onRestoreCheckpoint={props.context.chat.onRestoreCheckpoint}
+                />
+              )}
+            </Show>
+            <Show when={as('group')}>
+              {(group) => (
+                <GroupLine
+                  entries={() => group().entries}
+                  summary={group().summary}
+                  active={group().active}
+                  latest={group().latest}
+                  context={props.context}
+                />
+              )}
+            </Show>
+            <Show when={as('fold')}>
+              {(fold) => (
+                <FoldLine
+                  nodes={() => fold().nodes}
+                  summary={fold().summary}
+                  active={fold().active}
+                  latest={fold().latest}
+                  context={props.context}
+                />
+              )}
+            </Show>
+            <Show when={as('changes')}>
+              {(changes) => <ChangesLine changes={changes().changes} />}
+            </Show>
+          </>
+        )
+      }}
+    </For>
+  )
+}
+
+/** One column entry on its own line, drawn by its type. */
+function StepLine(props: {
+  entry: () => WorkEntry
+  open: boolean
+  live: () => boolean
+  onRestoreCheckpoint?: ChatTranscriptProps['onRestoreCheckpoint']
+}): JSX.Element {
+  const as = <T extends WorkEntry['type']>(type: T) => {
+    const value = props.entry()
+    return value.type === type ? (value as Extract<WorkEntry, { type: T }>) : undefined
   }
   return (
     <>
-      <Show when={activity()}>
-        {(entries) => (
-          <ActivityColumn
-            entries={entries}
+      <Show when={as('activity')}>
+        {(activity) => (
+          <ActivityLine item={() => activity().item} open={props.open} live={props.live} />
+        )}
+      </Show>
+      <Show when={as('call')}>
+        {(call) => <CallLine entry={call} live={props.live} open={props.open} />}
+      </Show>
+      <Show when={as('result')}>
+        {(result) => (
+          <ResultLine
+            entry={result}
             live={props.live}
-            onRestoreCheckpoint={props.chat.onRestoreCheckpoint}
+            open={props.open}
+            onRestoreCheckpoint={props.onRestoreCheckpoint}
           />
         )}
       </Show>
-      <Show when={single()}>
-        {(entry) => (
-          <EntryView
-            entry={entry()}
-            streaming={props.live() && props.lastEntryId() === entry().id}
-            chat={props.chat}
-            answers={props.answers}
-            setAnswers={props.setAnswers}
-          />
-        )}
+      <Show when={as('reasoning')}>
+        {(reasoning) => <ReasoningLine entry={reasoning} live={props.live} open={props.open} />}
       </Show>
+      <Show when={as('method')}>{(method) => <MethodLine entry={method} live={props.live} />}</Show>
     </>
+  )
+}
+
+function SummaryTitle(props: { summary: WorkSummary; latest?: WorkTitle; active: boolean }) {
+  return (
+    <Show when={props.active && props.latest} fallback={props.summary.text}>
+      {(latest) => <WorkTitleText title={latest()} />}
+    </Show>
+  )
+}
+
+/** A run of steps as one sentence, closed, that opens to the steps. */
+function GroupLine(props: {
+  entries: () => readonly WorkEntry[]
+  summary: WorkSummary
+  active: boolean
+  latest?: WorkTitle
+  context: WorkContext
+}): JSX.Element {
+  const nodes = createMemo<readonly WorkNode[]>(() =>
+    props.entries().map((entry) => ({ type: 'step', key: entry.key, entry, open: false }))
+  )
+  return (
+    <TraceLine
+      title={<SummaryTitle summary={props.summary} latest={props.latest} active={props.active} />}
+      description={props.active && props.latest ? props.summary.text : undefined}
+      status={props.active ? 'running' : props.summary.failed > 0 ? 'error' : undefined}
+      meta={props.summary.failed > 0 ? `${props.summary.failed} failed` : undefined}
+      data-work-group=""
+      data-entry-id={props.entries()[0]?.id}
+    >
+      {() => (
+        <Trace size="sm">
+          <WorkLines nodes={nodes} context={props.context} />
+        </Trace>
+      )}
+    </TraceLine>
+  )
+}
+
+/** A turn's work as one "Worked for 2m 14s" line; open, the turn at `standard`. */
+function FoldLine(props: {
+  nodes: () => readonly WorkNode[]
+  summary: WorkSummary
+  active: boolean
+  latest?: WorkTitle
+  context: WorkContext
+}): JSX.Element {
+  return (
+    <TraceLine
+      title={turnFoldTitle({
+        active: props.active,
+        ...(props.context.durationMs() !== undefined
+          ? { durationMs: props.context.durationMs()! }
+          : {}),
+      })}
+      description={
+        props.active && props.latest ? <WorkTitleText title={props.latest} /> : props.summary.text
+      }
+      status={props.active ? 'running' : undefined}
+      data-turn-fold=""
+    >
+      {() => (
+        <div class="flex min-w-0 flex-col gap-3 py-1">
+          <WorkBlocks nodes={props.nodes} context={props.context} />
+        </div>
+      )}
+    </TraceLine>
+  )
+}
+
+/** What a turn's edits changed, opening to each file's diff. */
+function ChangesLine(props: { changes: ChangeSummary }): JSX.Element {
+  return (
+    <TraceLine title={props.changes.text} data-change-summary="">
+      {() => (
+        <>
+          <FileTree
+            showSummary={false}
+            files={props.changes.files.map((file) => ({
+              path: file.path,
+              ...(file.action === 'created'
+                ? { change: 'added' as const }
+                : file.action === 'deleted'
+                  ? { change: 'deleted' as const }
+                  : file.action === 'renamed'
+                    ? { change: 'renamed' as const }
+                    : { change: 'modified' as const }),
+              ...(file.additions !== undefined ? { additions: file.additions } : {}),
+              ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+            }))}
+          />
+          <For each={props.changes.files.filter((file) => file.patch !== undefined)}>
+            {(file) => <DiffBlock patch={file.patch!} />}
+          </For>
+        </>
+      )}
+    </TraceLine>
   )
 }
 
@@ -624,55 +910,26 @@ function TruncationNote(props: { limit?: number; contextUnavailable?: boolean })
   )
 }
 
-function WorkingLine(props: { awaitingApproval: boolean }): JSX.Element {
+/** The working line while no fold says so: "Working", with how long so far. */
+function WorkingLine(props: { awaitingApproval: boolean; durationMs?: number }): JSX.Element {
   return (
     <Trace>
-      <Show when={props.awaitingApproval} fallback={<TraceLine title="Working" status="running" />}>
+      <Show
+        when={props.awaitingApproval}
+        fallback={
+          <TraceLine
+            title="Working"
+            status="running"
+            meta={
+              props.durationMs !== undefined && props.durationMs >= 1_000
+                ? formatWorkDuration(props.durationMs)
+                : undefined
+            }
+          />
+        }
+      >
         <TraceLine title="Waiting for a response from you" status="pending" />
       </Show>
-    </Trace>
-  )
-}
-
-function ActivityColumn(props: {
-  entries: () => readonly PresentedColumnEntry[]
-  live: () => boolean
-  onRestoreCheckpoint?: ChatTranscriptProps['onRestoreCheckpoint']
-}): JSX.Element {
-  const ids = createMemo<readonly string[]>(() => props.entries().map((entry) => entry.key), {
-    equals: sameIds,
-  })
-  const byId = createMemo(() => new Map(props.entries().map((entry) => [entry.key, entry])))
-  return (
-    <Trace>
-      <For each={ids()}>
-        {(id) => {
-          const entry = () => byId().get(id)
-          return (
-            <>
-              <Show when={entry()?.type === 'activity' ? (entry() as ChatTurnActivity) : undefined}>
-                {(activity) => <ActivityLine item={() => byId().get(id) && activity().item} />}
-              </Show>
-              <Show when={entry()?.type === 'call'}>
-                <CallLine entry={() => entry() as ChatTurnCall} live={props.live} />
-              </Show>
-              <Show when={entry()?.type === 'result'}>
-                <ResultLine
-                  entry={() => entry() as ChatTurnResult}
-                  live={props.live}
-                  onRestoreCheckpoint={props.onRestoreCheckpoint}
-                />
-              </Show>
-              <Show when={entry()?.type === 'reasoning'}>
-                <ReasoningLine entry={() => entry() as ChatTurnReasoning} live={props.live} />
-              </Show>
-              <Show when={entry()?.type === 'method'}>
-                <MethodLine entry={() => entry() as ChatTurnMethod} live={props.live} />
-              </Show>
-            </>
-          )
-        }}
-      </For>
     </Trace>
   )
 }
@@ -701,15 +958,20 @@ function snapshotWords(
   return words.length > 0 ? words : undefined
 }
 
+/** `open`: shown open until the reader closes it (the detailed view); otherwise the stream decides. */
 function ReasoningLine(props: {
   entry: () => ChatTurnReasoning
   live: () => boolean
+  open?: boolean
 }): JSX.Element {
   const summary = () => props.entry().summary
   const streaming = () => summary().status === 'streaming' && props.live()
   const done = () => isTerminalStatus(summary().status)
+  const [chosen, setChosen] = createSignal<boolean>()
   return (
     <Reasoning
+      open={props.open === true ? (chosen() ?? true) : chosen()}
+      onOpenChange={setChosen}
       text={summary().text.length > 0 ? summary().text : undefined}
       streaming={streaming()}
       duration={
@@ -789,7 +1051,11 @@ function MethodLine(props: { entry: () => ChatTurnMethod; live: () => boolean })
 /** A result that fits on the line is the line's description; a longer one expands. */
 const INLINE_DETAIL_LIMIT = 120
 
-function ActivityLine(props: { item: () => ChatTranscriptItem | undefined }): JSX.Element {
+function ActivityLine(props: {
+  item: () => ChatTranscriptItem | undefined
+  open?: boolean
+  live: () => boolean
+}): JSX.Element {
   return (
     <Show when={props.item()}>
       {(item) => {
@@ -797,11 +1063,18 @@ function ActivityLine(props: { item: () => ChatTranscriptItem | undefined }): JS
           const text = item().text
           return text !== undefined && text.length <= INLINE_DETAIL_LIMIT ? text : undefined
         }
+        // A tool or subagent row is titled by its kind, as a versioned call is.
+        const title = () => {
+          if (item().role !== 'tool' && item().role !== 'subagent') return activityTitle(item())
+          const step = workStep({ type: 'activity', id: item().id, item: item() }, props.live())
+          return step ? workTitle(step.facts, step.status).text : activityTitle(item())
+        }
         const lineProps = () => ({
-          title: activityTitle(item()),
+          title: title(),
           description: inline(),
           status: activityStatus(item()),
           meta: item().state ? STATE_WORDS[item().state!] : undefined,
+          defaultOpen: props.open === true,
           'data-entry-id': item().id,
           'data-event-id': item().id,
           'data-kind': item().kind,
