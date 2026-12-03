@@ -136,3 +136,35 @@ describe('the second launch', () => {
     expect(shown).toBe(0)
   })
 })
+
+describe('a later launch that carries the sign-in callback', () => {
+  test('hands the URL to the running shell, which shows its window', async () => {
+    const path = join(dataDir(), INSTANCE_SOCKET_FILE)
+    const opened: string[] = []
+    let shown = 0
+    servers.push(
+      serveInstanceActivation(path, {
+        activate: () => (shown += 1),
+        openUrl: (url) => opened.push(url),
+      })
+    )
+    await listening(path)
+    const url = `adea://auth/callback?code=${'c'.repeat(43)}&state=${'s'.repeat(43)}`
+    expect(await activateRunningInstance(path, undefined, url)).toBe(true)
+    expect(opened).toEqual([url])
+    expect(shown).toBe(1)
+  })
+
+  test('a URL with a line break is never sent as one; the launch only asks for the window', async () => {
+    const path = join(dataDir(), INSTANCE_SOCKET_FILE)
+    const opened: string[] = []
+    servers.push(
+      serveInstanceActivation(path, { activate: () => {}, openUrl: (url) => opened.push(url) })
+    )
+    await listening(path)
+    expect(
+      await activateRunningInstance(path, undefined, 'adea://auth/callback\nadea-activate')
+    ).toBe(true)
+    expect(opened).toEqual([])
+  })
+})

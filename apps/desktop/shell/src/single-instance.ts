@@ -19,7 +19,11 @@ import { dirname, join } from 'node:path'
 
 export const INSTANCE_SOCKET_FILE = 'shell-instance.sock'
 const ACTIVATE = 'adea-activate\n'
+/** A later launch that carries a URL the OS opened (the sign-in callback) sends it after this. */
+export const OPEN_URL_PREFIX = 'adea-open-url '
 const ACTIVATED = 'activated\n'
+/** The longest request: the open-url prefix, a callback URL (2048 at most) and its newline. */
+const MAX_REQUEST_LENGTH = OPEN_URL_PREFIX.length + 2048 + 1
 /** Linux's `sun_path` holds 108 bytes, its terminator included. */
 const MAX_SOCKET_PATH_BYTES = 107
 const DEFAULT_TIMEOUT_MS = 1500
@@ -40,8 +44,13 @@ export function instanceSocketPath(
  */
 export function activateRunningInstance(
   path: string,
-  timeoutMs: number = DEFAULT_TIMEOUT_MS
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  openUrl?: string
 ): Promise<boolean> {
+  const request =
+    openUrl && !/[\r\n]/.test(openUrl) && openUrl.length <= 2048
+      ? `${OPEN_URL_PREFIX}${openUrl}\n`
+      : ACTIVATE
   return new Promise((resolve) => {
     let reply = ''
     let settled = false
@@ -55,7 +64,7 @@ export function activateRunningInstance(
     }
     const timer = setTimeout(() => done(false), timeoutMs)
     socket.setEncoding('utf8')
-    socket.on('connect', () => socket.write(ACTIVATE))
+    socket.on('connect', () => socket.write(request))
     socket.on('data', (chunk: string) => {
       reply += chunk
       if (reply.includes('\n') || reply.length > 64) done(reply === ACTIVATED)
@@ -74,7 +83,12 @@ export type InstanceActivationServer = Readonly<{ close: () => void }>
  */
 export function serveInstanceActivation(
   path: string,
-  options: Readonly<{ activate: () => void; log?: (line: string) => void }>
+  options: Readonly<{
+    activate: () => void
+    /** A URL the OS opened in a later launch (Linux has no open-url event of its own). */
+    openUrl?: (url: string) => void
+    log?: (line: string) => void
+  }>
 ): InstanceActivationServer {
   let closed = false
   const server = createServer((socket) => {
@@ -84,10 +98,23 @@ export function serveInstanceActivation(
     socket.on('error', () => socket.destroy())
     socket.on('data', (chunk: string) => {
       request += chunk
-      if (!request.includes('\n') && request.length <= 64) return
-      if (request !== ACTIVATE || closed) {
+      if (!request.includes('\n') && request.length <= MAX_REQUEST_LENGTH) return
+      const line = request.endsWith('\n') ? request.slice(0, -1) : undefined
+      const url =
+        line?.startsWith(OPEN_URL_PREFIX) && !line.includes('\n')
+          ? line.slice(OPEN_URL_PREFIX.length)
+          : undefined
+      if ((request !== ACTIVATE && !url) || closed) {
         socket.destroy()
         return
+      }
+      if (url) {
+        try {
+          // The receiver validates the URL strictly; this only hands it over.
+          options.openUrl?.(url)
+        } catch {
+          // A refused URL is the receiver's to report.
+        }
       }
       try {
         options.activate()
