@@ -62,6 +62,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
         sha256: createHash('sha256').update(wrapper).digest('hex'),
       },
       dataDir: join(dir, 'data'),
+      keyringHeadFile: join(dir, 'desktop-keyring-head.json'),
       port: PORT,
       pairing,
       identity,
