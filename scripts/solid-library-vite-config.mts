@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import solid from '@solidjs/vite-plugin'
@@ -35,7 +35,7 @@ export function solidLibraryConfig(configUrl: string) {
         // `#`-prefixed ids are this package's own `imports` aliases, so they are
         // bundled and rewritten to relative specifiers.
         external: (id) =>
-          !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('#') && !id.startsWith('\0'),
+          !id.startsWith('.') && !isAbsolute(id) && !id.startsWith('#') && !id.startsWith('\0'),
         output: {
           entryFileNames: '[name].js',
           format: 'es',
