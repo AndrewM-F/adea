@@ -30,7 +30,12 @@ globalThis.fetch = async (url, options) => {
   }
   if (origin === 'https://api.openai.com' && pathname === '/v1/responses') {
     const body = await request.json()
-    const prompt = body.input?.[0]?.content?.[0]?.text ?? ''
+    // The Responses request can include system messages before the user's prompt.
+    const userMessages = Array.isArray(body.input) ? body.input.filter(item => item.role === 'user') : []
+    const latestText = userMessages.findLast(item =>
+      Array.isArray(item.content) && item.content.some(part => typeof part.text === 'string')
+    )
+    const prompt = latestText?.content?.find(part => typeof part.text === 'string')?.text ?? ''
     globalThis.__sends ??= new Map()
     const sends = (globalThis.__sends.get(prompt) ?? 0) + 1
     globalThis.__sends.set(prompt, sends)
