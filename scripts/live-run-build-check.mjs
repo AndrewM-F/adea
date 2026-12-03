@@ -33,8 +33,9 @@ export const DEFAULT_BASE = 'origin/main'
 // PI_LEAD_NOT_CONFIGURED; fixed in control-plane caa0d8fc, released in 9.0.0). Hosts before
 // 9.1.1 hold only the Octy v1 lead profile, whose input hold is exhausted by a 1M-context lead
 // (PI_CONSERVATIVE_INPUT_BUDGET_EXHAUSTED; fixed in control-plane #1611), and they refuse the v2
-// pin Adea now sends, so the first pi-host a live run can use is 9.1.1.
-export const DEFAULT_MIN_PI_HOST = 'workspace-v9.1.1'
+// pin. Hosts before 10.3.0 do not publish the Octy v3 profile Adea now pins (role
+// instructions sent to the model, rich output), so the first pi-host a live run can use is 10.3.0.
+export const DEFAULT_MIN_PI_HOST = 'workspace-v10.3.0'
 
 const RELEASE = /^workspace-v(\d+)\.(\d+)\.(\d+)$/
 const SHA256 = /^[0-9a-f]{64}$/
