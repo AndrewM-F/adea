@@ -239,3 +239,177 @@ describe('commands for machines this app controls', () => {
     expect(data[1]!.bytes.byteLength).toBe(17)
   })
 })
+
+const ACCOUNT_PEER: Scope = { ...SELF, runtimeNodeId: '00000000-0000-4000-8000-000000000044' }
+const hello = (scope: Scope) => ({
+  kind: 'answered' as const,
+  status: 200,
+  body: { scope, label: 'omarchy', access: 'full' },
+})
+
+function account(
+  answers: Record<string, (request: { operation: string; body: unknown }) => unknown>,
+  machines = [
+    { machineId: 'account:node-a', name: 'omarchy', state: 'online' as const },
+    { machineId: 'account:node-self', name: 'This Mac', state: 'online' as const },
+    { machineId: 'account:node-off', name: 'windows11', state: 'offline' as const },
+  ]
+) {
+  const sent: Array<{ machineId: string; operation: string; body: unknown }> = []
+  return {
+    sent,
+    link: {
+      machines: async () => machines,
+      send: async (machineId: string, request: { operation: string; body: unknown }) => {
+        sent.push({ machineId, operation: request.operation, body: request.body })
+        const answer = answers[machineId]
+        if (!answer) return { kind: 'refused' as const, reason: 'host_offline' as const, code: 'X' }
+        return answer(request) as never
+      },
+    },
+  }
+}
+
+describe('the person’s machines on their Adea account', () => {
+  test('lists them after the direct machines, without this computer or an offline hello', async () => {
+    const host = shell(() => [machine('live')])
+    const relay = account({
+      'account:node-a': (request) =>
+        request.operation === 'peer.hello' ? hello(ACCOUNT_PEER) : undefined,
+      'account:node-self': () => hello(SELF),
+    })
+    const router = createPeerRouter({
+      execute: host.execute,
+      self: () => SELF,
+      account: () => relay.link,
+    })
+    const reply = await router.execute(
+      buildDevCommand({ operation: 'dev.peer.list', scope: SELF, body: {} })
+    )
+    const items = (reply as { value: { items: PeerMachine[] } }).value.items
+    expect(items.map((item) => [item.machineId, item.via, item.grant])).toEqual([
+      ['m1', 'direct', 'live'],
+      ['account:node-a', 'account', 'live'],
+      ['account:node-off', 'account', 'unknown'],
+    ])
+    expect(items[1]).toMatchObject({ scope: ACCOUNT_PEER, access: 'full', state: 'reachable' })
+    expect(items[2]).toMatchObject({ state: 'unreachable' })
+    // The offline machine is never asked.
+    expect(relay.sent.some((call) => call.machineId === 'account:node-off')).toBe(false)
+  })
+
+  test('a machine whose person has not answered is listed as pending', async () => {
+    const host = shell(() => [])
+    const relay = account({
+      'account:node-a': () => ({
+        kind: 'refused',
+        reason: 'pending',
+        code: 'CONTROL_GRANT_PENDING',
+      }),
+      'account:node-self': () => hello(SELF),
+    })
+    const router = createPeerRouter({
+      execute: host.execute,
+      self: () => SELF,
+      account: () => relay.link,
+    })
+    const reply = await router.execute(
+      buildDevCommand({ operation: 'dev.peer.list', scope: SELF, body: {} })
+    )
+    const items = (reply as { value: { items: PeerMachine[] } }).value.items
+    expect(items.find((item) => item.machineId === 'account:node-a')).toMatchObject({
+      grant: 'pending',
+    })
+  })
+
+  test('a machine already paired directly is listed once', async () => {
+    const host = shell(() => [machine('live')])
+    const relay = account({
+      'account:node-a': () => hello(PEER),
+      'account:node-self': () => hello(SELF),
+    })
+    const router = createPeerRouter({
+      execute: host.execute,
+      self: () => SELF,
+      account: () => relay.link,
+    })
+    const reply = await router.execute(
+      buildDevCommand({ operation: 'dev.peer.list', scope: SELF, body: {} })
+    )
+    const items = (reply as { value: { items: PeerMachine[] } }).value.items
+    expect(items.map((item) => item.machineId)).toEqual(['m1', 'account:node-off'])
+  })
+
+  test('its records go over the relay, never through the shell', async () => {
+    const host = shell(() => [])
+    const relay = account({
+      'account:node-a': (request) =>
+        request.operation === 'peer.hello'
+          ? hello(ACCOUNT_PEER)
+          : {
+              kind: 'answered',
+              status: 200,
+              body: { ok: true, value: { items: [{ id: 's1' }], observedAt: 'x' } },
+            },
+      'account:node-self': () => hello(SELF),
+    })
+    const router = createPeerRouter({
+      execute: host.execute,
+      self: () => SELF,
+      account: () => relay.link,
+      nameSession: () => 'Named',
+    })
+    const sessions = await router.execute(
+      buildDevCommand({
+        operation: 'dev.peer.sessions',
+        scope: SELF,
+        body: { machineId: 'account:node-a', projectId: 'p1' },
+      })
+    )
+    expect(sessions).toMatchObject({
+      ok: true,
+      value: { items: [{ id: 's1', displayName: 'Named' }] },
+    })
+    expect(relay.sent.at(-1)).toMatchObject({
+      machineId: 'account:node-a',
+      operation: 'dev.session.list',
+      body: { projectId: 'p1' },
+    })
+    // A command in the machine's own scope is routed by the scope it answered with.
+    const list = buildDevCommand({ operation: 'dev.project.list', scope: ACCOUNT_PEER, body: {} })
+    expect(await router.execute(list)).toMatchObject({ ok: true, requestId: list.requestId })
+    expect(relay.sent.at(-1)).toMatchObject({ operation: 'dev.project.list' })
+    expect(host.sent.some((sent) => sent.operation === 'dev.peer.exec')).toBe(false)
+  })
+
+  test('a refusal there keeps its meaning here', async () => {
+    const host = shell(() => [])
+    const relay = account({
+      'account:node-a': (request) =>
+        request.operation === 'peer.hello'
+          ? hello(ACCOUNT_PEER)
+          : { kind: 'refused', reason: 'view', code: 'CONTROL_GRANT_VIEW_ONLY' },
+      'account:node-self': () => hello(SELF),
+    })
+    const router = createPeerRouter({
+      execute: host.execute,
+      self: () => SELF,
+      account: () => relay.link,
+    })
+    await router.execute(buildDevCommand({ operation: 'dev.peer.list', scope: SELF, body: {} }))
+    const reply = await router.execute(
+      buildDevCommand({
+        operation: 'dev.peer.exec',
+        scope: SELF,
+        body: { machineId: 'account:node-a', peerOperation: 'dev.session.create', body: {} },
+      })
+    )
+    expect(reply).toMatchObject({
+      ok: false,
+      error: {
+        code: 'permission_denied',
+        message: 'omarchy lets this computer look, not start work',
+      },
+    })
+  })
+})

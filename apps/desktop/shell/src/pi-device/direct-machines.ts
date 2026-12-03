@@ -48,14 +48,11 @@ export type DirectChoice =
   | Readonly<{ kind: 'unavailable' }>
 
 /** How a machine answered a Dev request (adea#315), or why it did not. */
-export type PeerDevAnswer =
-  | Readonly<{ kind: 'answered'; status: number; body: unknown }>
-  | Readonly<{
-      kind: 'refused'
-      /** `revoked`: its grant or key for this app is gone; `view`: it lets this app read only. */
-      reason: 'revoked' | 'no_grant' | 'view' | 'unreachable' | 'host_offline' | 'busy' | 'invalid'
-      code: string
-    }>
+import {
+  peerRefusalFromRelay,
+  type PeerDevAnswer,
+} from '../../../../../packages/types/src/peer-dev-answer'
+export type { PeerDevAnswer }
 
 /** Dev requests one app keeps open to one machine at once (the listener allows eight per address). */
 const PEER_DEV_CONCURRENCY = 6
@@ -591,22 +588,9 @@ export function createDirectMachines(options: {
             }
           }
           if (error instanceof RelayDeviceError) {
-            const code = /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'RELAY_UNAVAILABLE'
-            if (code === 'CONTROL_GRANT_REVOKED' || code === 'RELAY_SENDER_REVOKED') {
-              if (code === 'RELAY_SENDER_REVOKED') await markRevoked()
-              return { kind: 'refused' as const, reason: 'revoked' as const, code }
-            }
-            if (code === 'CONTROL_GRANT_REQUIRED')
-              return { kind: 'refused' as const, reason: 'no_grant' as const, code }
-            if (code === 'CONTROL_GRANT_VIEW_ONLY')
-              return { kind: 'refused' as const, reason: 'view' as const, code }
-            if (code === 'PEER_DEV_HOST_OFFLINE' || code === 'RELAY_DEVICE_OFFLINE')
-              return { kind: 'refused' as const, reason: 'host_offline' as const, code }
-            if (code === 'RATE_LIMITED' || code === 'RELAY_DEVICE_BUSY')
-              return { kind: 'refused' as const, reason: 'busy' as const, code }
-            if (error.status === 0 || error.status >= 500 || code === 'RELAY_UNAVAILABLE')
-              return { kind: 'refused' as const, reason: 'unreachable' as const, code }
-            return { kind: 'refused' as const, reason: 'invalid' as const, code }
+            const refused = peerRefusalFromRelay(error.code, error.status)
+            if (refused.code === 'RELAY_SENDER_REVOKED') await markRevoked()
+            return refused
           }
           if (error instanceof DirectPairError)
             return {

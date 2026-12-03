@@ -97,6 +97,21 @@ export type ProjectSessionRuntime = Readonly<{
    * root is bound once across projects, as import binds it.
    */
   addLocalRepo(input: { projectId: string; rootBookmarkId: string; canonicalRoot: string }): Project
+  /**
+   * Removes a folder on this computer from a project: one of its repository bindings other than
+   * the first (the project's main folder leaves with the project). Refused with `invalid_state`
+   * while a session of the project not archived is bound to it. `beforeRemove` runs once the
+   * register's own checks pass and before anything is written, with the projects as they will
+   * be; it refuses by throwing and releases what else the composition keeps for the repository.
+   * The root bookmark is left authorized: the folder stays on disk and can be added again.
+   */
+  removeLocalRepo(input: {
+    projectId: string
+    repoId: string
+    beforeRemove?: (
+      remaining: ReadonlyArray<Readonly<{ projectId: string; repoIds: readonly string[] }>>
+    ) => void
+  }): Project
   /** Test/ops introspection: the durable archive journal, oldest first. */
   archiveRecords(): readonly ArchiveRecord[]
   /** A workspace deletion must never turn a live session into fabricated
@@ -1941,6 +1956,56 @@ export function registerProjectSessionRuntime(input: {
       publishProject(projected, 'project.updated')
       // The new repository joins the registry as an imported one does.
       notifyBound(projected)
+      return projected
+    },
+    removeLocalRepo(remove) {
+      const binding = findBinding(remove.projectId)
+      if (binding.lifecycle === 'archived')
+        throw new DevAuthorityError('invalid_state', `project ${remove.projectId} is archived`)
+      if (!binding.repoIds.includes(remove.repoId))
+        throw new DevAuthorityError(
+          'not_found',
+          `repository ${remove.repoId} is not bound to project ${remove.projectId}`
+        )
+      if (binding.repoIds[0] === remove.repoId)
+        throw new DevAuthorityError(
+          'invalid_state',
+          "the project's main folder leaves with the project"
+        )
+      if (
+        record.sessions.some(
+          (session) =>
+            session.kind !== 'control_plane_remote' &&
+            session.projectId === remove.projectId &&
+            session.repoId === remove.repoId &&
+            !session.archived
+        )
+      )
+        throw new DevAuthorityError('invalid_state', 'archive the sessions in this folder first')
+      const next: ProjectBinding = {
+        ...binding,
+        repoIds: binding.repoIds.filter((repoId) => repoId !== remove.repoId),
+        ...(binding.repos
+          ? { repos: binding.repos.filter((repo) => repo.repoId !== remove.repoId) }
+          : {}),
+        version: binding.version + 1,
+      }
+      remove.beforeRemove?.(
+        record.projects.map((entry) => ({
+          projectId: entry.projectId,
+          repoIds: [...(entry.projectId === next.projectId ? next : entry).repoIds],
+        }))
+      )
+      const previous = record
+      replaceBinding(next)
+      try {
+        save()
+      } catch (error) {
+        record = previous
+        throw error
+      }
+      const projected = toProject(next)
+      publishProject(projected, 'project.updated')
       return projected
     },
   }

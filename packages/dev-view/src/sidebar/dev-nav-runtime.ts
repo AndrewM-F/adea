@@ -413,8 +413,9 @@ function peerSession(value: unknown): DevNavPeerSession | undefined {
 }
 
 /**
- * Machines this computer controls through a direct pairing that let it in now (adea#315), with
- * their projects and live sessions as each machine reports them. Undefined when the list cannot be
+ * Machines this computer controls through a direct pairing or the person's account that let it in
+ * now (adea#315), then the account machines still waiting for their person to answer. Each live
+ * one comes with its projects and live sessions as the machine reports them. Undefined when the list cannot be
  * read; a machine whose projects cannot be read is listed with none.
  */
 export async function listDevPeers(
@@ -423,6 +424,29 @@ export async function listDevPeers(
 ): Promise<DevNavPeer[] | undefined> {
   const listed = await readValue(runtime, devOperationMetadataFor_dev_peer_list, scope, {})
   if (!isRecord(listed) || !Array.isArray(listed.items)) return undefined
+  // Account machines waiting for their person to allow this computer: a row each, no reads.
+  const waiting: DevNavPeer[] = listed.items
+    .filter(
+      (item): item is Record<string, unknown> =>
+        isRecord(item) &&
+        item.grant === 'pending' &&
+        typeof item.machineId === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.state === 'string' &&
+        directStates.has(item.state)
+    )
+    .slice(0, PEER_READ_LIMIT)
+    .map((machine) => {
+      const nickname = sanitizeMachineLabel(machine.nickname)
+      return {
+        waiting: 'approval' as const,
+        machineId: machine.machineId as string,
+        name: machine.name as string,
+        ...(nickname ? { nickname } : {}),
+        state: machine.state as DevNavPeer['state'],
+        projects: [] as const,
+      }
+    })
   const live = listed.items
     .filter(
       (item): item is Record<string, unknown> =>
@@ -436,7 +460,7 @@ export async function listDevPeers(
         isScope(item.scope)
     )
     .slice(0, PEER_READ_LIMIT)
-  return Promise.all(
+  const reachable = await Promise.all(
     live.map(async (machine): Promise<DevNavPeer> => {
       const machineId = machine.machineId as string
       const [projects, sessions] = await Promise.all([
@@ -477,10 +501,11 @@ export async function listDevPeers(
           ? { kind: machine.kind as MachineKind }
           : {}),
         state: machine.state as DevNavPeer['state'],
-        access: machine.access as DevNavPeer['access'],
+        access: machine.access as 'full' | 'view',
         scope: machine.scope as Scope,
         projects: peerProjects,
       }
     })
   )
+  return [...reachable, ...waiting]
 }

@@ -67,6 +67,13 @@
       "import": "./dist/machine-selection.js",
       "default": "./dist/machine-selection.js"
     },
+    "./account-peer-link": {
+      "types": "./dist/account-peer-link.d.ts",
+      "solid": "./src/account-peer-link.ts",
+      "development": "./src/account-peer-link.ts",
+      "import": "./dist/account-peer-link.js",
+      "default": "./dist/account-peer-link.js"
+    },
     "./machine-relay": {
       "types": "./dist/machine-relay.d.ts",
       "solid": "./src/machine-relay.ts",

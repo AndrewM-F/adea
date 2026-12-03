@@ -538,4 +538,103 @@ describe('Remove project, then add the same folder again', () => {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   })
+
+  test('a folder on this computer leaves its project once nothing uses it, its bookmark kept', async () => {
+    const shell = await boot()
+    try {
+      const main = gitFolder(shell.dataDir, 'app')
+      const first = await addProject(shell, main)
+      const docs = gitFolder(shell.dataDir, 'docs')
+      const bookmark = shell.host.roots.authorize({ scope: SCOPE, absolutePath: docs })
+      type Folder = { id: string; repoId?: string; hostId: string }
+      const added = (await shell.run(
+        commandFor('dev.project.folderAdd', SCOPE, {
+          projectId: first.projectId,
+          rootBookmarkId: bookmark.id,
+        })
+      )) as Folder
+      const docsPrimary = async () =>
+        (await listWorktrees(shell, { projectId: first.projectId })).find(
+          (entry) => entry.repoId === added.repoId && entry.kind === 'primary'
+        )
+      for (let attempt = 0; attempt < 200 && !(await docsPrimary()); attempt += 1)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(await docsPrimary()).toBeDefined()
+      const remove = (folderId: string) =>
+        shell.execute(
+          commandFor('dev.project.folderRemove', SCOPE, { projectId: first.projectId, folderId })
+        )
+      const folders = async () =>
+        (
+          await shell.run(
+            commandFor('dev.project.folderList', SCOPE, { projectId: first.projectId })
+          )
+        ).items as Folder[]
+
+      // The project's main folder leaves only with the project.
+      const mainFolder = (await folders()).find((entry) => entry.repoId === first.primary.repoId)!
+      expect(errorOf(await remove(mainFolder.id))).toMatchObject({
+        code: 'invalid_state',
+        message: "the project's main folder leaves with the project",
+      })
+
+      // A worktree of the folder still in use holds it.
+      const checkout = join(shell.dataDir, 'docs-feature')
+      execFileSync('git', ['-C', docs, 'worktree', 'add', '-q', '-b', 'feature', checkout])
+      const adopted = await shell.host.worktreeService!.adoptWorktree({
+        scope: SCOPE,
+        repoId: added.repoId!,
+        projectId: first.projectId,
+        worktreePath: checkout,
+      })
+      expect(errorOf(await remove(added.id))).toMatchObject({
+        code: 'invalid_state',
+        message: 'archive the worktrees in this folder first',
+      })
+      shell.host.worktreeService!.archiveWorktree({
+        scope: SCOPE,
+        worktreeId: adopted.id,
+        expectedGeneration: adopted.generation,
+      })
+
+      // A session in it holds it until it is archived.
+      const session = okValue(await createSession(shell, (await docsPrimary())!)) as {
+        id: string
+        generation: number
+      }
+      expect(errorOf(await remove(added.id))).toMatchObject({
+        code: 'invalid_state',
+        message: 'archive the sessions in this folder first',
+      })
+      await shell.run(
+        commandFor(
+          'dev.session.archive',
+          SCOPE,
+          { runtimeSessionId: session.id, expectedGeneration: session.generation },
+          { resource: { kind: 'runtime_session', id: session.id, generation: session.generation } }
+        )
+      )
+
+      expect((await remove(added.id)).ok).toBe(true)
+      expect((await folders()).map((entry) => entry.id)).toEqual([mainFolder.id])
+      expect(await docsPrimary()).toBeUndefined()
+      expect((await listRepos(shell)).map((repo) => repo.id)).toEqual([first.primary.repoId])
+      // The folder stays on disk and its bookmark stays authorized, so it can be added again.
+      expect(readFileSync(join(docs, 'README.md'), 'utf8')).toBe('keep me\n')
+      expect(shell.host.roots.validate({ scope: SCOPE, bookmarkId: bookmark.id }).state).toBe(
+        'active'
+      )
+      const again = (await shell.run(
+        commandFor('dev.project.folderAdd', SCOPE, {
+          projectId: first.projectId,
+          rootBookmarkId: bookmark.id,
+        })
+      )) as Folder
+      expect(again.repoId).not.toBe(added.repoId)
+      expect(await folders()).toHaveLength(2)
+    } finally {
+      shell.host.dispose()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
 })

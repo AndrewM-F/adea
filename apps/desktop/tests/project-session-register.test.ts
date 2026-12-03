@@ -1149,6 +1149,96 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a folder on this computer leaves its project: never the first, nor one a session is in', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const events: Array<{ event: string; payload: unknown }> = []
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        publish: (event, payload) => events.push({ event, payload }),
+      })
+      const first = project.repoIds[0]!
+      runtime.upsertProject({
+        ...project,
+        repos: [{ repoId: first, rootBookmarkId: 'bookmark-1', canonicalRoot: '/work/adea' }],
+      })
+      const added = runtime.addLocalRepo({
+        projectId: project.id,
+        rootBookmarkId: 'bookmark-2',
+        canonicalRoot: '/work/docs',
+      })
+      const second = added.repoIds[1]!
+      expect(added.version).toBe(2)
+
+      // The project's main folder leaves with the project.
+      expectCode(
+        () => runtime.removeLocalRepo({ projectId: project.id, repoId: first }),
+        'invalid_state'
+      )
+      expectCode(
+        () => runtime.removeLocalRepo({ projectId: project.id, repoId: 'unknown' }),
+        'not_found'
+      )
+      // A session not archived in the folder holds it, whatever its lifecycle.
+      const inFolder = { ...session, repoId: second, lifecycle: 'completed' as const }
+      runtime.upsertSession(inFolder)
+      expectCode(
+        () => runtime.removeLocalRepo({ projectId: project.id, repoId: second }),
+        'invalid_state'
+      )
+      runtime.upsertSession({ ...inFolder, archived: true, version: inFolder.version + 1 })
+
+      // The composition's own check refuses before anything is written.
+      expectCode(
+        () =>
+          runtime.removeLocalRepo({
+            projectId: project.id,
+            repoId: second,
+            beforeRemove: () => {
+              throw new DevAuthorityError('invalid_state', 'archive the worktrees first')
+            },
+          }),
+        'invalid_state'
+      )
+      expect(runtime.listProjects()[0]!.repoIds).toEqual([first, second])
+
+      let remaining: unknown
+      events.length = 0
+      const removed = runtime.removeLocalRepo({
+        projectId: project.id,
+        repoId: second,
+        beforeRemove: (projects) => {
+          remaining = projects
+        },
+      })
+      expect(remaining).toEqual([{ projectId: project.id, repoIds: [first] }])
+      expect(removed.repoIds).toEqual([first])
+      expect(removed.repos?.map((repo) => repo.repoId)).toEqual([first])
+      expect(removed.version).toBe(3)
+      expect(events.map((entry) => entry.event)).toEqual(['dev.project.updated'])
+      expect(events[0]!.payload).toMatchObject({ kind: 'project.updated', version: 3 })
+
+      // Durable across a restart, and the same root can be bound again.
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      expect(restarted.listProjects()[0]!.repoIds).toEqual([first])
+      expect(
+        restarted.addLocalRepo({
+          projectId: project.id,
+          rootBookmarkId: 'bookmark-2',
+          canonicalRoot: '/work/docs',
+        }).repoIds
+      ).toHaveLength(2)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('leaves v1 authority files byte-identical and unread', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

@@ -46,6 +46,11 @@
       "development": "./src/project-folders.ts",
       "import": "./dist/project-folders.js"
     },
+    "./peer-dev-answer": {
+      "types": "./dist/peer-dev-answer.d.ts",
+      "development": "./src/peer-dev-answer.ts",
+      "import": "./dist/peer-dev-answer.js"
+    },
     "./peer-dev": {
       "types": "./dist/peer-dev.d.ts",
       "development": "./src/peer-dev.ts",

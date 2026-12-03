@@ -48,6 +48,11 @@ export type RelayDeviceOptions = Readonly<{
   sleep?: (ms: number) => Promise<void>
   /** How long each sealed command stays valid; the session's default when left out. */
   lifetimeMs?: number
+  /**
+   * The signed header's `payloadSchemaVersion`; 1 (a Pi host request) when left out. A Dev request
+   * for another machine's Dev Runtime names PEER_DEV_RELAY_SCHEMA_VERSION (@adea-ai/types/peer-dev).
+   */
+  payloadSchemaVersion?: number
 }>
 
 /** The machine's answer, and what lets Adea attest it: its signed result and the opened plaintext. */
@@ -128,7 +133,7 @@ function relayRateLimitWaitMs(
 
 /** Seals one device request to the machine; the returned `open` accepts only its own answer. */
 async function sealRequest(
-  options: Pick<RelayDeviceOptions, 'deviceId' | 'keyring'> & {
+  options: Pick<RelayDeviceOptions, 'deviceId' | 'keyring' | 'payloadSchemaVersion'> & {
     session: Pick<ReturnType<typeof createRelaySession>, 'sealCommand'>
   },
   request: DeviceRequest,
@@ -143,7 +148,7 @@ async function sealRequest(
     targetDeviceId: options.deviceId,
     commandId,
     payloadType: 'device_request',
-    payloadSchemaVersion: 1,
+    payloadSchemaVersion: options.payloadSchemaVersion ?? 1,
     plaintext: new TextEncoder().encode(
       JSON.stringify({
         method,

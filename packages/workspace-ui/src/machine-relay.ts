@@ -1,5 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SelfRelaySessionService } from './platform'
+import { ACCOUNT_PEER_PREFIX, type AccountPeerLink } from './account-peer-link'
 import { lastUsedMachine, rememberMachineUsed } from './machine-selection'
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
@@ -394,4 +395,109 @@ export async function readMachineSessions(input: {
   return createRelayMachineSessions({ call, workspaceId: approval.keyring.workspaceId }).list(
     input.cursor === undefined ? {} : { cursor: input.cursor }
   )
+}
+
+/** How long the list of machines is reused before the relay is asked again. */
+const ACCOUNT_PEERS_TTL_MS = 15_000
+
+/**
+ * Dev work on the workspace's other machines through the relay (adea#315): each request is sealed
+ * by this window's approved session to one machine and opened there by its app's Dev Runtime
+ * (`PEER_DEV_RELAY_SCHEMA_VERSION`), never by its Pi host. That machine checks its own grant for
+ * this session first, and asks its person the first time. Nothing waits in a queue: a machine
+ * that is offline is refused at once.
+ */
+export async function createAccountPeerLink(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  session?: MachineRelaySession
+}): Promise<AccountPeerLink> {
+  const [
+    { createRelayDeviceCall, RelayDeviceError },
+    { PEER_DEV_COMMAND_LIFETIME_MS, PEER_DEV_RELAY_SCHEMA_VERSION, PEER_DEV_REQUEST_PATH },
+    { peerRefusalFromRelay },
+  ] = await Promise.all([
+    import('@adea-ai/api-client/relay-device-fetch'),
+    import('@adea-ai/types/peer-dev'),
+    import('@adea-ai/types/peer-dev-answer'),
+  ])
+  const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  const approved = async () => {
+    const approval = (await session.pinned()) ? await session.approval() : null
+    if (approval?.state !== 'approved') return undefined
+    const { keyId } = await session.identity()
+    const own = approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)
+    // A session approved to read history only never commands a machine.
+    if (!own || own.scope === 'content') return undefined
+    return approval.keyring
+  }
+  let listed: { at: number; machines: RelayMachine[] } | undefined
+  const relayMachines = async (): Promise<RelayMachine[]> => {
+    if (listed && Date.now() - listed.at < ACCOUNT_PEERS_TTL_MS) return listed.machines
+    const keyring = await approved()
+    if (!keyring) return []
+    const machines = await loadMachines({
+      client: input.client,
+      workspaceId: input.workspaceId,
+      keyring,
+    })
+    listed = { at: Date.now(), machines }
+    return machines
+  }
+  const calls = new Map<string, ReturnType<typeof createRelayDeviceCall>>()
+  const callFor = (machine: RelayMachine) => {
+    let call = calls.get(machine.runtimeNodeId)
+    if (!call) {
+      call = createRelayDeviceCall({
+        session,
+        keyring: async () => {
+          const keyring = await approved()
+          if (!keyring) throw new RelayDeviceError('RELAY_SESSION_NOT_APPROVED', 0)
+          return keyring
+        },
+        post: (path: string, envelope: unknown) => input.client.relayEnvelope(path, envelope),
+        workspaceId: input.workspaceId,
+        runtimeNodeId: machine.runtimeNodeId,
+        deviceId: machine.deviceId,
+        lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
+        payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+      })
+      calls.set(machine.runtimeNodeId, call)
+    }
+    return call
+  }
+  return {
+    async machines() {
+      return (await relayMachines().catch(() => []))
+        .filter((machine) => machine.state === 'online' || machine.state === 'offline')
+        .map((machine) => ({
+          machineId: `${ACCOUNT_PEER_PREFIX}${machine.runtimeNodeId}`,
+          name: machine.name,
+          state: machine.state as 'online' | 'offline',
+        }))
+    },
+    async send(machineId, request) {
+      const machine = (await relayMachines().catch(() => [])).find(
+        (candidate) => `${ACCOUNT_PEER_PREFIX}${candidate.runtimeNodeId}` === machineId
+      )
+      if (!machine) return { kind: 'refused', reason: 'revoked', code: 'RELAY_MACHINE_UNKNOWN' }
+      if (machine.state === 'offline')
+        return { kind: 'refused', reason: 'host_offline', code: 'RELAY_DEVICE_OFFLINE' }
+      try {
+        const answer = await callFor(machine)({
+          method: 'POST',
+          path: PEER_DEV_REQUEST_PATH,
+          body: request,
+        })
+        return { kind: 'answered', status: answer.status, body: answer.body }
+      } catch (error) {
+        if (error instanceof RelayDeviceError) {
+          // The machine may have dropped off since the list: read it again next time.
+          if (error.code === 'RELAY_DEVICE_OFFLINE') listed = undefined
+          return peerRefusalFromRelay(error.code, error.status)
+        }
+        return { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' }
+      }
+    },
+  }
 }

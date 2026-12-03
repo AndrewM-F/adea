@@ -64,7 +64,7 @@ export type WorkspaceNavProps = {
   /** Why adding is unavailable; shown in the tooltip and read by assistive tech while disabled. */
   createDisabledReason?: string
   /** An item of a project row's ⋯ menu (`adapter.projectRowMenu`); also its right-click menu. */
-  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject) => void
+  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject, choice?: string) => void
   onCreateLeaf?: (project: NavProject) => void
   onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
   /** Hover or focus on a leaf, for prefetching what selecting it shows. */

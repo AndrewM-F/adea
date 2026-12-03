@@ -27,6 +27,7 @@ import {
   type PiDeviceRelayFrame,
   type PiDeviceRelayResponse,
 } from '../../../../../packages/types/src/pi-device-relay'
+import { PEER_DEV_RELAY_SCHEMA_VERSION } from '../../../../../packages/types/src/peer-dev'
 import { signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
@@ -83,7 +84,49 @@ export type RelayClientOptions = Readonly<{
    * a refusal is answered as is, with its code, and never reaches the host.
    */
   gate?: (envelope: string) => Promise<Readonly<{ status: number; code: string }> | undefined>
+  /**
+   * Dev work another of the person's machines asks of this app (adea#315), for an envelope whose
+   * signed header names PEER_DEV_RELAY_SCHEMA_VERSION: it goes to this app's Dev Runtime, never to
+   * the host, and is answered sealed (direct-dev.ts). The gate runs first; a view-only grant still
+   * reaches it, since a view grant may read there. Without it such an envelope goes to the host,
+   * which does not know the request.
+   */
+  peerDev?: (envelope: string) => Promise<Readonly<{ status: number; body: unknown }>>
 }>
+
+/**
+ * Whether an envelope is a Dev request for this app rather than a command for the Pi host. Only the
+ * public header is read; its signature covers the field, and the handler checks it again.
+ */
+export function isPeerDevEnvelope(envelope: string): boolean {
+  try {
+    const header = JSON.parse(envelope) as Record<string, unknown> | null
+    return (
+      header !== null &&
+      typeof header === 'object' &&
+      header.direction === 'command' &&
+      header.payloadType === 'device_request' &&
+      header.payloadSchemaVersion === PEER_DEV_RELAY_SCHEMA_VERSION
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Answers one Dev request frame from this app's Dev Runtime. Never throws. */
+async function answerPeerDevEnvelope(
+  frame: Extract<PiDeviceRelayFrame, { envelope: string }>,
+  peerDev: NonNullable<RelayClientOptions['peerDev']>
+): Promise<PiDeviceRelayResponse> {
+  const answer = await peerDev(frame.envelope).catch(() => ({
+    status: 503,
+    body: { code: 'PEER_DEV_HOST_OFFLINE' },
+  }))
+  const body = JSON.stringify(answer.body ?? null)
+  if (body.length > PI_DEVICE_RELAY_MAX_ENVELOPE)
+    return { type: 'response', id: frame.id, status: 502, body: '' }
+  return { type: 'response', id: frame.id, status: answer.status, body }
+}
 
 function defaultOpen(url: string, headers: Record<string, string>): RelaySocket {
   // Bun's WebSocket client takes upgrade request headers.
@@ -202,7 +245,12 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       if (socket !== current) return
       const frame = parsePiDeviceRelayFrame(event.data)
       if (!frame) return
-      if (inFlight >= RELAY_MAX_IN_FLIGHT || !options.hostReady()) {
+      // A Dev request for this app does not wait for the Pi host.
+      const peerDev =
+        frame.type !== 'keyring' && options.peerDev && isPeerDevEnvelope(frame.envelope)
+          ? options.peerDev
+          : undefined
+      if (inFlight >= RELAY_MAX_IN_FLIGHT || (!peerDev && !options.hostReady())) {
         socket.send(JSON.stringify({ type: 'response', id: frame.id, status: 503, body: '' }))
         // Adea keeps the commands for this machine while it refuses the keyring a new socket is
         // handed first, and hands them over on a new socket only: reconnect once the host is up.
@@ -216,7 +264,7 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
             status: 503,
             code: 'CONTROL_GRANTS_UNAVAILABLE',
           }))
-          if (refused)
+          if (refused && !(peerDev && refused.code === 'CONTROL_GRANT_VIEW_ONLY'))
             return {
               type: 'response' as const,
               id: frame.id,
@@ -225,6 +273,8 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
               gated: true as const,
             }
         }
+        if (peerDev && frame.type !== 'keyring')
+          return { ...(await answerPeerDevEnvelope(frame, peerDev)), gated: true as const }
         return answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
       })
       if (frame.type === 'keyring') keyringBarrier = answering.catch(() => undefined)

@@ -129,8 +129,8 @@
         "./shortcuts": "client",
         "./session-surface": "client",
         "./archived-sessions": "client",
-        "./machines": "client",
         "./path-picker": "client",
+        "./machines": "client",
         "./utility-owner": "client",
         "./utility-host": "client"
       }
@@ -163,6 +163,7 @@
         "./dev-runtime": "client",
         "./machine-host": "client",
         "./project-folders": "client",
+        "./peer-dev-answer": "client",
         "./peer-dev": "client",
         "./dev-runtime-terminal": "client",
         "./dev-runtime-stream": "client",
@@ -232,9 +233,9 @@
         "./global-workspace-rail": "client",
         "./relay-approvals": "client",
         "./relay-access": "client",
-        "./machine-relay": "client",
         "./machine-selection": "client",
-        "./notifications-sheet": "client",
+        "./account-peer-link": "client",
+        "./machine-relay": "client",
         "./relay-session-panel": "client",
         "./conversation-surface": "client",
         "./approval-requests": "client",
@@ -274,6 +275,7 @@
         "./project-share": "client",
         "./app-library-page": "client",
         "./home-view": "client",
+        "./notifications-sheet": "client",
         "./home-settings": "client"
       }
     }
