@@ -8,7 +8,7 @@
 // fixed-argv child (`bun add -g <package>@latest`, `npm install -g …`, `pnpm add -g …`,
 // `yarn global add …`, `brew upgrade …`, `mise upgrade …`, `volta install …`, `pacman -S …`,
 // `<harness> update`); nothing a caller sends reaches the command line, and only the exit code and
-// the manager's own last words about a failure cross back — never its whole output.
+// a fixed failure category cross back — never subprocess output.
 //
 // An update leaves no second copy behind: mise replaces the version it installed (`--prune`), brew
 // cleans its old Cellar version, and the npm-family managers replace the package in place. Adea
@@ -66,13 +66,8 @@ export type ResolvedHarnessUpdate = Readonly<{
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000
-// The manager's stderr is kept only to name why it failed: a bounded tail, cleaned before it can
-// reach a notice. A failing manager typically explains itself on one long line.
-const STDERR_KEEP_BYTES = 8_192
-const FAILURE_DETAIL_LIMIT = 180
-// A line that says the command failed, rather than the progress it printed on the way.
-const FAILURE_LINE =
-  /\b(?:error|failed|failure|fatal|cannot|can't|unable|denied|forbidden|refused|not found|no such)\b/i
+// Keep a bounded tail for classification only, never for display.
+const STDERR_KEEP_CHARS = 8_192
 // Short enough that a release published while Adea runs shows up the next time Settings opens.
 const LATEST_TTL_MS = 15 * 60_000
 const LATEST_TIMEOUT_MS = 5_000
@@ -88,38 +83,28 @@ function devError(code: DevError['code'], message: string, retryable = false): D
   return { code, retryable, message }
 }
 
-/**
- * A manager's stderr read as text: terminal colour sequences removed, control bytes dropped, and
- * every line's own spacing collapsed.
- */
-function plainLines(stderr: string): string[] {
-  return stripVTControlCharacters(stderr)
-    .split('\n')
-    .map((line) =>
-      [...line]
-        .filter((char) => {
-          const code = char.codePointAt(0) ?? 0
-          // Printable ASCII and everything above Latin-1; no C0 or C1 bytes reach a notice.
-          return (code >= 32 && code <= 126) || code > 159
-        })
-        .join('')
-        .split(/\s+/)
-        .join(' ')
-        .trim()
+/** Classify locally and return only app-owned messages, never text from a tool. */
+export function failureDetail(stderr: string): string | undefined {
+  const text = stripVTControlCharacters(stderr).toLowerCase()
+  const tls =
+    /\b(?:bad protocol version|tls handshake|ssl certificate|certificate verify failed)\b/.test(
+      text
     )
-    .filter((line) => line.length > 0)
-}
-
-/**
- * The manager's own sentence for a failed update: the first line that names a failure (else the
- * last one it printed), collapsed and bounded. That is what makes "exited with 1" actionable
- * instead of mute.
- */
-export function failureDetail(stderr: string, limit = FAILURE_DETAIL_LIMIT): string | undefined {
-  const lines = plainLines(stderr)
-  const named = lines.find((line) => FAILURE_LINE.test(line)) ?? lines.at(-1)
-  if (!named) return undefined
-  return named.length > limit ? `${named.slice(0, limit - 1).trimEnd()}…` : named
+  if (/\b(?:provenance|sigstore|tuf metadata)\b/.test(text)) {
+    return tls
+      ? 'The package provenance check could not connect securely.'
+      : 'The package provenance check did not complete.'
+  }
+  if (tls) return 'The package manager could not establish a secure connection.'
+  if (/\b(?:e401|e403|unauthorized|authentication failed)\b/.test(text))
+    return 'The package source did not authorize the update.'
+  if (/\b(?:eacces|eperm|permission denied)\b/.test(text))
+    return 'The package manager did not have permission to update the installation.'
+  if (/\b(?:enotfound|eai_again|econnrefused|econnreset|etimedout)\b/.test(text))
+    return 'The package manager could not reach the package source.'
+  if (/\b(?:registry refused the tarball|e404)\b/.test(text))
+    return 'The package source did not provide the requested package.'
+  return undefined
 }
 
 function isFile(path: string): boolean {
@@ -421,11 +406,11 @@ export function runHarnessUpdate(
         HOMEBREW_NO_ENV_HINTS: '1',
       },
     })
-    // Bounded from the end: the reason a manager failed is the last thing it printed.
+    // Classify a bounded tail; no subprocess text crosses the runtime boundary.
     let stderr = ''
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
-      stderr = `${stderr}${chunk}`.slice(-STDERR_KEEP_BYTES)
+      stderr = `${stderr}${chunk}`.slice(-STDERR_KEEP_CHARS)
     })
     const withDetail = (message: string): string => {
       const detail = failureDetail(stderr)
