@@ -362,7 +362,7 @@ single-instance handoff in `main.rs`.
 
 **Linux.** Electrobun declares URL schemes on macOS only, and Linux has no `open-url` event. The
 shell therefore registers itself at boot, per user and without root
-(`apps/desktop/shell/src/linux-url-scheme.ts`): a hidden desktop entry
+(`apps/desktop/shell/src/url-scheme.ts`): a hidden desktop entry
 `<XDG_DATA_HOME>/applications/dev.adea.desktop.<scheme>-<data dir hash>.url-handler.desktop` with
 `MimeType=x-scheme-handler/<scheme>`, the `[Default Applications]` line for that scheme in
 `<XDG_CONFIG_HOME>/mimeapps.list`, and a forwarder `<data dir>/open-url-handler.mjs` run by the
@@ -370,6 +370,11 @@ app's own Bun. The forwarder hands the URL to the running shell over its owner-o
 socket (`single-instance.ts`, request `adea-open-url <url>`), which feeds it to the same channel
 and receiver as `open-url`; with no running shell it starts the app's launcher with the URL as
 an argument, which the boot reads. Files are rewritten only when their bytes change.
+
+**Windows.** The same forwarder is registered per user under
+`HKCU\Software\Classes\<scheme>` (`shell\open\command` runs the app's Bun with the forwarder
+and `"%1"`), and the running shell answers on a named pipe
+`\\.\pipe\adea-<data dir hash>` instead of a Unix socket.
 
 **The live development app** (`bun run desktop:live`, Adea (Dev)) registers `adea-dev://`
 instead of `adea://` and starts its sign-in with `redirect_uri=adea-dev://auth/callback`, so the

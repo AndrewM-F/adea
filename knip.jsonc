@@ -144,6 +144,7 @@
     "dpkg-deb",
     "mkfifo",
     "gsettings",
+    "reg",
   ],
   "ignore": [
     // scripts/setup-source-contract-tests.mjs generates this fixture's modules

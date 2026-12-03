@@ -33,14 +33,19 @@ async function listening(path: string): Promise<void> {
 }
 
 describe('instanceSocketPath', () => {
-  test('applies on Linux only, in the data directory', () => {
+  test('a socket in the data directory on Linux, a named pipe on Windows, none on macOS', () => {
     expect(instanceSocketPath('/home/a/.local/share/adea', 'linux')).toBe(
       `/home/a/.local/share/adea/${INSTANCE_SOCKET_FILE}`
     )
     expect(
       instanceSocketPath('/Users/a/Library/Application Support/Adea', 'darwin')
     ).toBeUndefined()
-    expect(instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')).toBeUndefined()
+    expect(instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')).toMatch(
+      /^\\\\\.\\pipe\\adea-[0-9a-f]{16}$/
+    )
+    expect(instanceSocketPath('C:\\Users\\A\\AppData\\Local\\Adea', 'win32')).toBe(
+      instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')
+    )
   })
 
   test('refuses a path a Unix socket cannot have', () => {

@@ -1,4 +1,4 @@
-// The sign-in callback on Linux.
+// The sign-in callback on Linux and Windows.
 //
 // On macOS the app bundle declares its URL scheme and Electrobun delivers the URL through
 // `open-url`. Linux has neither: a browser that finishes sign-in opens `adea://auth/callback?…`
@@ -18,6 +18,7 @@
 //
 // Every write is skipped when the file already holds the same bytes, so a boot changes nothing on
 // disk once registered. The URL itself is never written anywhere.
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -89,7 +90,7 @@ export function urlHandlerDesktopEntry(input: {
 }
 
 function urlHandlerScript(input: { socketPath: string; launcher?: string }): string {
-  return `// Written by Adea at boot (linux-url-scheme.ts). Hands a URL the desktop opened to the running app.
+  return `// Written by Adea at boot (url-scheme.ts). Hands a URL the desktop opened to the running app.
 import { createConnection } from 'node:net'
 import { spawn } from 'node:child_process'
 const url = process.argv[2] ?? ''
@@ -203,4 +204,60 @@ export function registerLinuxUrlScheme(input: {
       0o644
     ) || changed
   return { desktopEntry: entryName, changed }
+}
+
+/** Runs `reg.exe` and returns its stdout, or undefined when it failed. Injectable for tests. */
+export type RegRunner = (args: readonly string[]) => string | undefined
+
+function runReg(args: readonly string[]): string | undefined {
+  const run = spawnSync('reg', [...args], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+  return run.status === 0 ? run.stdout : undefined
+}
+
+/** The `shell\open\command` default value the handler key must hold. */
+function windowsUrlHandlerCommand(input: { bunPath: string; handlerPath: string }): string {
+  return `"${input.bunPath}" "${input.handlerPath}" "%1"`
+}
+
+/**
+ * Windows: registers `HKCU\Software\Classes\<scheme>` (per user, no elevation) so the browser's
+ * sign-in callback runs the same forwarder, which hands it to the running app over its named pipe
+ * (single-instance.ts). Electrobun declares URL schemes on macOS only. Writes only when the
+ * command differs. Throws when `reg` refuses a write.
+ */
+export function registerWindowsUrlScheme(input: {
+  scheme: string
+  name: string
+  dataDir: string
+  socketPath: string
+  bunPath: string
+  launcher?: string
+  reg?: RegRunner
+}): Readonly<{ changed: boolean }> {
+  const reg = input.reg ?? runReg
+  const handlerPath = join(input.dataDir, 'open-url-handler.mjs')
+  let changed = writeIfChanged(
+    handlerPath,
+    urlHandlerScript({
+      socketPath: input.socketPath,
+      ...(input.launcher ? { launcher: input.launcher } : {}),
+    }),
+    0o600
+  )
+  const key = `HKCU\\Software\\Classes\\${input.scheme}`
+  const command = windowsUrlHandlerCommand({ bunPath: input.bunPath, handlerPath })
+  const current = reg(['query', `${key}\\shell\\open\\command`, '/ve'])
+  if (current?.includes(command) && reg(['query', key, '/v', 'URL Protocol']) !== undefined) {
+    return { changed }
+  }
+  const writes: string[][] = [
+    ['add', key, '/ve', '/d', `URL:${input.name}`, '/f'],
+    ['add', key, '/v', 'URL Protocol', '/d', '', '/f'],
+    ['add', `${key}\\shell\\open\\command`, '/ve', '/d', command, '/f'],
+  ]
+  for (const args of writes) {
+    if (reg(args) === undefined) throw new Error('reg refused the URL handler')
+  }
+  changed = true
+  return { changed }
 }

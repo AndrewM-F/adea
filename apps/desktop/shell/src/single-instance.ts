@@ -29,6 +29,11 @@ const MAX_REQUEST_LENGTH = OPEN_URL_PREFIX.length + 2048 + 1
 const MAX_SOCKET_PATH_BYTES = 107
 const DEFAULT_TIMEOUT_MS = 1500
 
+/** A Windows named pipe (`\\.\pipe\…`), which has no file to make, chmod or remove. */
+function isNamedPipe(path: string): boolean {
+  return path.startsWith('\\\\.\\pipe\\')
+}
+
 /**
  * The socket a running shell answers on, or undefined where this guard does not apply. A data
  * directory too deep for a Unix socket uses the per-user runtime directory instead, named by a
@@ -39,6 +44,11 @@ export function instanceSocketPath(
   platform: NodeJS.Platform = process.platform,
   runtimeDir: string | undefined = process.env.XDG_RUNTIME_DIR
 ): string | undefined {
+  // Windows: a named pipe per data directory (case-insensitive paths, so the hash is too). It
+  // carries the sign-in callback from the registered handler (url-scheme.ts) to the running app.
+  if (platform === 'win32') {
+    return `\\\\.\\pipe\\adea-${createHash('sha256').update(dataDir.toLowerCase()).digest('hex').slice(0, 16)}`
+  }
   if (platform !== 'linux') return undefined
   const path = join(dataDir, INSTANCE_SOCKET_FILE)
   if (Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES) return path
@@ -140,10 +150,14 @@ export function serveInstanceActivation(
   server.on('error', (error) => {
     options.log?.(`desktop shell: later launches cannot reach this window (${String(error)})`)
   })
+  const pipe = isNamedPipe(path)
   try {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    rmSync(path, { force: true })
+    if (!pipe) {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      rmSync(path, { force: true })
+    }
     server.listen(path, () => {
+      if (pipe) return
       try {
         chmodSync(path, 0o600)
       } catch {
@@ -162,7 +176,7 @@ export function serveInstanceActivation(
       } catch {
         // Not listening.
       }
-      rmSync(path, { force: true })
+      if (!pipe) rmSync(path, { force: true })
     },
   }
 }

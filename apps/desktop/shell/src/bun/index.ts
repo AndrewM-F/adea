@@ -117,8 +117,9 @@ import {
   createOpenUrlSource,
   openUrlFromArgv,
   registerLinuxUrlScheme,
+  registerWindowsUrlScheme,
   withOpenUrlSource,
-} from '../linux-url-scheme'
+} from '../url-scheme'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import { desktopRendererFor } from '../desktop-renderer'
@@ -277,7 +278,7 @@ const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 // that lands during start-up is buffered rather than dropped; the receiver is
 // attached below once the command surface and gateway exist.
 // Linux has no open-url event: its URLs arrive from the registered handler through the instance
-// socket (linux-url-scheme.ts), or as a launch argument, and join the same channel.
+// socket (url-scheme.ts), or as a launch argument, and join the same channel.
 const linuxOpenUrls = createOpenUrlSource()
 const authCallbackChannel = createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
 // macOS delivers the standard key equivalents (copy, paste, quit, hide) through
@@ -488,20 +489,33 @@ if (launchOpenUrl) linuxOpenUrls.emit(launchOpenUrl)
 if (process.platform === 'linux' && !instanceSocket) {
   shellLog('desktop shell: no instance socket for this data directory; sign-in cannot return here')
 }
-// Linux: make this app the desktop's handler for its sign-in callback scheme, so a browser that
-// finishes sign-in opens the app instead of an empty "Open With…" dialog.
+// Linux and Windows: make this app the desktop's handler for its sign-in callback scheme, so a
+// browser that finishes sign-in returns to the app (Electrobun registers schemes on macOS only).
 if (instanceSocket) {
   try {
-    const launcher = join(dirname(process.execPath), 'launcher')
-    const registration = registerLinuxUrlScheme({
-      scheme: AUTH_CALLBACK_SCHEME,
-      identifier: `dev.adea.desktop.${AUTH_CALLBACK_SCHEME}-${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 8)}`,
-      name: 'ADEA',
-      dataDir: DATA_DIR,
-      socketPath: instanceSocket,
-      bunPath: process.execPath,
-      ...(existsSync(launcher) ? { launcher } : {}),
-    })
+    const launcher = join(
+      dirname(process.execPath),
+      process.platform === 'win32' ? 'launcher.exe' : 'launcher'
+    )
+    const registration =
+      process.platform === 'win32'
+        ? registerWindowsUrlScheme({
+            scheme: AUTH_CALLBACK_SCHEME,
+            name: 'ADEA',
+            dataDir: DATA_DIR,
+            socketPath: instanceSocket,
+            bunPath: process.execPath,
+            ...(existsSync(launcher) ? { launcher } : {}),
+          })
+        : registerLinuxUrlScheme({
+            scheme: AUTH_CALLBACK_SCHEME,
+            identifier: `dev.adea.desktop.${AUTH_CALLBACK_SCHEME}-${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 8)}`,
+            name: 'ADEA',
+            dataDir: DATA_DIR,
+            socketPath: instanceSocket,
+            bunPath: process.execPath,
+            ...(existsSync(launcher) ? { launcher } : {}),
+          })
     if (registration.changed) {
       shellLog(`desktop shell: registered the ${AUTH_CALLBACK_SCHEME}:// sign-in handler`)
     }

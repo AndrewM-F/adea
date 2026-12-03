@@ -1,4 +1,4 @@
-// The Linux sign-in callback handler (shell/src/linux-url-scheme.ts): the desktop entry, the
+// The Linux sign-in callback handler (shell/src/url-scheme.ts): the desktop entry, the
 // default-application line, and the forwarder that hands the URL to the running shell.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -9,10 +9,11 @@ import {
   createOpenUrlSource,
   openUrlFromArgv,
   registerLinuxUrlScheme,
+  registerWindowsUrlScheme,
   urlHandlerDesktopEntry,
   withDefaultApplication,
   withOpenUrlSource,
-} from '../shell/src/linux-url-scheme'
+} from '../shell/src/url-scheme'
 import { INSTANCE_SOCKET_FILE, serveInstanceActivation } from '../shell/src/single-instance'
 
 const roots: string[] = []
@@ -154,5 +155,48 @@ describe('registration', () => {
     } finally {
       server.close()
     }
+  })
+})
+
+describe('Windows registration', () => {
+  test('writes the per-user protocol key once, and nothing while the command is current', () => {
+    const dataDir = join(tempRoot(), 'data')
+    const keys = new Map<string, string>()
+    const reg = (args: readonly string[]): string | undefined => {
+      const [verb, key, flag, ...rest] = args
+      const name = flag === '/ve' ? '(Default)' : rest[0]!
+      if (verb === 'add') {
+        keys.set(`${key}|${name}`, flag === '/ve' ? rest[1]! : rest[2]!)
+        return ''
+      }
+      const value = keys.get(`${key}|${name}`)
+      return value === undefined ? undefined : `${key}\n    ${name}    REG_SZ    ${value}\n`
+    }
+    const input = {
+      scheme: 'adea',
+      name: 'ADEA',
+      dataDir,
+      socketPath: '\\\\.\\pipe\\adea-0123456789abcdef',
+      bunPath: 'C:\\Adea\\bin\\bun.exe',
+      reg,
+    }
+    expect(registerWindowsUrlScheme(input).changed).toBe(true)
+    const command = keys.get('HKCU\\Software\\Classes\\adea\\shell\\open\\command|(Default)')
+    expect(command).toBe(`"C:\\Adea\\bin\\bun.exe" "${join(dataDir, 'open-url-handler.mjs')}" "%1"`)
+    expect(keys.get('HKCU\\Software\\Classes\\adea|URL Protocol')).toBe('')
+    expect(registerWindowsUrlScheme(input).changed).toBe(false)
+  })
+
+  test('a refused write throws', () => {
+    expect(() =>
+      registerWindowsUrlScheme({
+        scheme: 'adea',
+        name: 'ADEA',
+        dataDir: join(tempRoot(), 'data'),
+        socketPath: 'x',
+        bunPath: 'bun.exe',
+        reg: () => undefined,
+      })
+    ).toThrow(/reg refused/)
   })
 })
