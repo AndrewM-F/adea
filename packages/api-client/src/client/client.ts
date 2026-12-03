@@ -182,7 +182,8 @@ const SETTLED_LEAD_STATES = new Set(['completed', 'failed', 'cancelled', 'timed_
 
 /** Whether a turn still has news on its machine: running, or completed but not yet published. */
 function machineObserves(turn: ApiLeadTurnStatus) {
-  if (turn.state === 'dispatch_pending') return true
+  // A prepared turn starts only while its machine answers, which only the machine can say.
+  if (turn.state === 'dispatch_pending' || turn.state === 'prepared') return true
   if (!turn.dispatchId) return false
   return (
     !SETTLED_LEAD_STATES.has(turn.state) ||

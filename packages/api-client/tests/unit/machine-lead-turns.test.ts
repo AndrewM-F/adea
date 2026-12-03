@@ -61,6 +61,13 @@ test('an approved relay drives one workspace’s lead turns on its machine, from
   expect(calls).toEqual([])
 })
 
+test('a prepared turn is read on its machine, which alone says whether it can start', async () => {
+  const { calls, client } = adea({ intentId, state: 'prepared' })
+  client.useMachineLeadTurns('one', machine(calls))
+  await client.getLeadTurnStatus('one', intentId)
+  expect(calls).toEqual([`adea:GET ${intentId}`, 'machine:status:prepared'])
+})
+
 test('a settled, published turn is read from Adea alone', async () => {
   const { calls, client } = adea({
     intentId,
