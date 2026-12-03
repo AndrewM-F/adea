@@ -68,11 +68,9 @@ function recordingDatabase() {
 
 // Parse, Describe, Bind, Execute, Sync: the whole statement in one write.
 const ONE_ROUND_TRIP = ['P', 'D', 'B', 'E', 'S']
-// Parse, Describe, Flush: the driver waits for the parameter types before it binds.
-const DESCRIBE_FIRST = ['P', 'D', 'H']
 
 describe('statements a desktop request runs on every request', () => {
-  test('control: a plain string parameter is described first', async () => {
+  test('a plain string parameter is sent in one round trip too', async () => {
     const { db, statement, close } = recordingDatabase()
     try {
       void db
@@ -80,7 +78,9 @@ describe('statements a desktop request runs on every request', () => {
         .from(workspaces)
         .where(eq(workspaces.id, WORKSPACE_ID))
         .catch(() => {})
-      expect(await statement()).toEqual(DESCRIBE_FIRST)
+      // The connection's statement view states `unknown` for a plain string, so the server infers
+      // its type from the query, as it would after a Describe (packages/db/src/connection.ts).
+      expect(await statement()).toEqual(ONE_ROUND_TRIP)
     } finally {
       await close()
     }

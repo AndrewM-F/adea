@@ -82,6 +82,18 @@ export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
   }
 }
 
+/** No account adapter: there is no durable session to confirm against. */
+const noFreshSession = async (): Promise<AuthResult | null> => null
+
+/** Whether a fresh session read still names the same account as the (possibly cached) one. */
+function sameAccount(cached: AuthResult, fresh: AuthResult | null) {
+  return (
+    fresh !== null &&
+    fresh.identity.provider === cached.identity.provider &&
+    fresh.identity.subject === cached.identity.subject
+  )
+}
+
 /**
  * Who is asking: a principal, or null when the request carries no credential this service accepts
  * (answer 401). A failure to look the credential up throws `WorkspacePrincipalUnavailableError`
@@ -159,6 +171,10 @@ async function resolvePrincipal(
   }
   const credential = readTemporaryCredential(request)
   let authentication: AuthResult | null = null
+  // Reads the durable session row, bypassing the session-data cookie cache. Used before a request
+  // grants new standing, so a session revoked or an account deleted elsewhere cannot provision or
+  // claim anything from a still-valid cached copy.
+  let confirmFresh: () => Promise<AuthResult | null> = noFreshSession
   // A desktop guest presents `Authorization: Temporary <credential>` and no cookies (its shell proxy
   // drops them), so there is no account session to read. Opening the account adapter anyway costs a
   // database connection and a round trip on every guest request.
@@ -175,10 +191,12 @@ async function resolvePrincipal(
       // (same factory, first account call), and non-account paths never
       // evaluate the framework at all.
       const { createStartRequestContext } = await import('./auth-request-context')
-      authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
+      const account = createAuthServerAdapter(createStartRequestContext, undefined, {
         registerCleanup: registerRequestCleanup,
         databaseConnectionString: dependencies.authConnectionString(),
-      }).getSession()
+      })
+      confirmFresh = () => account.refreshSession()
+      authentication = await account.getSession()
     } catch {
       // Account persistence is optional. A missing provider configuration must not block guests.
     }
@@ -188,7 +206,7 @@ async function resolvePrincipal(
     // Account allowlist: when configured, only listed emails may hold a
     // workspace principal.
     if (!allowed(authentication.profile.email)) return null
-    if (credential) {
+    if (credential && sameAccount(authentication, await confirmFresh())) {
       try {
         const principal = await claimTemporaryUserSession(database, {
           credentialDigest: await digestTemporaryCredential(credential),
@@ -211,7 +229,8 @@ async function resolvePrincipal(
 
     const principal = await resolveOrProvisionDesktopPrincipal(
       authentication,
-      desktopPrincipalMapping(dependencies.database)
+      desktopPrincipalMapping(dependencies.database),
+      async () => sameAccount(authentication, await confirmFresh())
     )
     return principal
       ? Object.freeze({

@@ -98,4 +98,46 @@ describe('desktop stable identity provisioning', () => {
 
     expect(principal).toEqual({ kind: 'user', userId: 'winner' })
   })
+
+  test('does not provision a new principal when the durable session no longer confirms it', async () => {
+    let provisioned = false
+    const principal = await resolveOrProvisionDesktopPrincipal(
+      authentication,
+      {
+        async findUserPrincipals() {
+          return []
+        },
+        async provision() {
+          provisioned = true
+        },
+        async setDisplayNameIfMissing() {},
+      },
+      // A cached session for an account deleted elsewhere: the fresh read no longer finds it.
+      async () => false
+    )
+
+    expect(principal).toBeNull()
+    expect(provisioned).toBeFalse()
+  })
+
+  test('resolves an existing principal without re-reading the durable session', async () => {
+    let confirmed = 0
+    const principal = await resolveOrProvisionDesktopPrincipal(
+      authentication,
+      {
+        async findUserPrincipals() {
+          return [{ kind: 'user', userId: 'user-1' }]
+        },
+        async provision() {},
+        async setDisplayNameIfMissing() {},
+      },
+      async () => {
+        confirmed += 1
+        return true
+      }
+    )
+
+    expect(principal).toEqual({ kind: 'user', userId: 'user-1' })
+    expect(confirmed).toBe(0)
+  })
 })

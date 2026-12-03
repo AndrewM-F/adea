@@ -19,7 +19,13 @@ function accountLabel(authentication: AuthResult) {
 
 export async function resolveOrProvisionDesktopPrincipal(
   authentication: AuthResult,
-  provisioning: DesktopPrincipalProvisioning
+  provisioning: DesktopPrincipalProvisioning,
+  /**
+   * Re-checks the account against the durable session before a new principal is provisioned. The
+   * session read may come from Better Auth's cookie cache, which can outlive a deleted account by
+   * a few minutes; provisioning from it would recreate that account's principal.
+   */
+  confirmFresh: () => Promise<boolean> = async () => true
 ) {
   const displayName = accountLabel(authentication)
   const existing = await resolveAuthenticatedPrincipal(authentication, provisioning)
@@ -31,6 +37,7 @@ export async function resolveOrProvisionDesktopPrincipal(
     }
     return existing
   }
+  if (!(await confirmFresh())) return null
 
   try {
     await provisioning.provision({

@@ -50,6 +50,26 @@ const transparentParser = (value: unknown) => value
 type StatementOptions = postgres.UnsafeQueryOptions
 
 /**
+ * Postgres.js sends a statement whose string parameters have no stated type as Parse + Describe +
+ * Flush, and waits for the server's ParameterDescription before it binds (adea#292). A Worker opens
+ * a new connection per request, so nothing is ever described already and every such statement paid
+ * a second round trip. Stating the type `unknown` (OID 705) for a plain string lets Postgres.js send
+ * Parse, Describe, Bind, Execute and Sync in one flight. The server resolves an `unknown` parameter
+ * from the query exactly as it resolves an unspecified one (parse_param.c coerces both to the type
+ * the query needs), which is the type the Describe step would have reported. The bytes sent are the
+ * same string. Parameters that already carry a type (`statementParameters`), numbers, nulls and
+ * every other value are left as they are.
+ */
+const UNKNOWN_OID = 705
+function oneFlightParameters(client: Sql, parameters?: unknown[]): unknown[] | undefined {
+  if (!parameters || parameters.length === 0 || typeof client.typed !== 'function')
+    return parameters
+  return parameters.map((value) =>
+    typeof value === 'string' ? client.typed(value as never, UNKNOWN_OID) : value
+  )
+}
+
+/**
  * drizzle's postgres-js session executes every statement as `client.unsafe(sql, params)`, and
  * Postgres.js builds an `unsafe()` query with `prepare: false` unless the call says otherwise (and
  * since 0.45.4 drizzle says `prepare: false` itself for every unnamed statement). So
@@ -75,7 +95,10 @@ function preparedStatementView(client: Sql): Sql {
   // drizzle-orm 0.45.4 passes `prepare: false` explicitly for every unnamed statement (true only
   // for a named `.prepare()`), so the view's `prepare: true` has to win over the caller's options.
   const unsafe = (query: string, parameters?: unknown[], options?: StatementOptions) =>
-    client.unsafe(query, parameters as never, { ...options, prepare: true })
+    client.unsafe(query, oneFlightParameters(client, parameters) as never, {
+      ...options,
+      prepare: true,
+    })
 
   return new Proxy(client, {
     get(target, property, receiver) {

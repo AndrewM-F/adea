@@ -45,6 +45,12 @@ describe('shared Better Auth options', () => {
     })
   })
 
+  test('serve session reads from a five-minute signed cookie cache', () => {
+    const { options } = optionsFor()
+
+    expect(options.session?.cookieCache).toEqual({ enabled: true, maxAge: 300 })
+  })
+
   test('keep email/password on with the fixed password policy and revoke sessions on reset', () => {
     const { options } = optionsFor()
 

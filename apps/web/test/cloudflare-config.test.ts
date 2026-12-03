@@ -237,6 +237,18 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.migrations).toBeUndefined()
   })
 
+  test('the Worker runs next to the production database, in both configs', async () => {
+    const production = evaluate({ isPreview: false, mode: undefined }) as unknown as {
+      worker: { placement?: unknown }
+    }
+    expect(production.worker.placement).toEqual({ region: 'gcp:us-east4' })
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as { placement?: unknown }
+    expect(wrangler.placement).toEqual(production.worker.placement)
+  })
+
   test('the release deployment enables incoming request cancellation', () => {
     const production = evaluate({ isPreview: false, mode: undefined })
     expect(production.worker.compatibilityFlags).toContain('enable_request_signal')

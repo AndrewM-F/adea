@@ -27,6 +27,9 @@ export type BetterAuthOptionSources = Readonly<{
   passwordHasher?: PasswordHasher
 }>
 
+/** How long a session read may be served from the signed session-data cookie (adea#292). */
+const SESSION_COOKIE_CACHE_SECONDS = 5 * 60
+
 /** Better Auth's `emailAndPassword.password` pair. */
 export type PasswordHasher = Readonly<{
   hash(password: string): Promise<string>
@@ -136,6 +139,13 @@ export function createBetterAuthOptions({
     session: {
       expiresIn: config.sessionExpiresInSeconds,
       updateAge: config.sessionUpdateAgeSeconds,
+      // A signed, short-lived copy of the session in a cookie answers most session reads without
+      // the auth database (adea#292): that read cost every API request its own Postgres connection
+      // and about 6 sequential round trips, and about a third of the request's CPU on Workers Free.
+      // Signing out clears it at once on that browser; a session revoked elsewhere stays readable
+      // here for at most `maxAge`. Anything that grants new standing (provisioning a principal,
+      // issuing a desktop session) re-reads the durable row with `refreshSession` instead.
+      cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_SECONDS },
     },
     // Better Auth only understands HTTP(S) origins. The custom `adea://`
     // callback stays owned by the desktop broker and is validated separately.
