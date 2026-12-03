@@ -111,3 +111,65 @@ export function firstLine(text: string | undefined, limit = 200): string | undef
       ? `${line.slice(0, limit - 1)}…`
       : line
 }
+
+export type CallSearchResult = Readonly<{ path: string; line?: number; preview?: string }>
+
+const MAX_SEARCH_RESULTS = 500
+/** `path:12:text` (grep -n, ripgrep) or `path-12-text` (a context line, which is skipped). */
+const MATCH_LINE = /^(.+?):(\d+):(.*)$/u
+const SUMMARY_LINE = /^(?:Found \d+ (?:files?|matches?|results?)|No (?:files|matches) found\.?)$/iu
+/** A path on its own: no code punctuation, and a directory or an extension to show it is one. */
+const PATH_LINE = /^(?:[A-Za-z]:[\\/]|[./~]|[\w@-])[^\t:(){};=,"'<>|*?]*$/u
+const looksLikePath = (line: string) =>
+  PATH_LINE.test(line) && (/[\\/]/u.test(line) || /\.\w{1,10}$/u.test(line))
+
+function structuredResult(value: unknown): CallSearchResult | undefined {
+  const record = asRecord(value)
+  const path = record?.['path'] ?? record?.['file'] ?? record?.['filename'] ?? record?.['file_path']
+  if (typeof path !== 'string' || !path.trim()) return undefined
+  const line = record?.['line'] ?? record?.['line_number'] ?? record?.['lineNumber']
+  const preview =
+    record?.['preview'] ?? record?.['text'] ?? record?.['match'] ?? record?.['content']
+  return {
+    path: path.trim(),
+    ...(typeof line === 'number' && Number.isInteger(line) && line > 0 ? { line } : {}),
+    ...(typeof preview === 'string' ? { preview } : {}),
+  }
+}
+
+/**
+ * What a search call found, when its output reads as results: a list of `{ path, line, text }`
+ * objects, grep/ripgrep `path:line:text` lines, or (for a file search) one path per line. Nothing
+ * when any line reads otherwise, so a shape this module does not know stays raw text; at most 500.
+ */
+export function callOutputSearchResults(
+  output: string | undefined
+): readonly CallSearchResult[] | undefined {
+  if (output === undefined) return undefined
+  const value = parseCallInput(output)
+  const list = Array.isArray(value)
+    ? value
+    : (['matches', 'results', 'files'] as const)
+        .map((key) => asRecord(value)?.[key])
+        .find(Array.isArray)
+  if (list && list.length > 0 && list.every((entry) => structuredResult(entry) !== undefined))
+    return list.slice(0, MAX_SEARCH_RESULTS).map((entry) => structuredResult(entry)!)
+
+  const text = callOutputText(output)
+  if (text === undefined) return undefined
+  const lines = text
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0 && line !== '--' && !SUMMARY_LINE.test(line.trim()))
+  if (lines.length === 0) return undefined
+  const matches = lines.map((line) => MATCH_LINE.exec(line))
+  if (matches.every(Boolean))
+    return matches.slice(0, MAX_SEARCH_RESULTS).map((match) => ({
+      path: match![1]!,
+      line: Number(match![2]),
+      preview: match![3]!,
+    }))
+  if (lines.every(looksLikePath))
+    return lines.slice(0, MAX_SEARCH_RESULTS).map((path) => ({ path }))
+  return undefined
+}

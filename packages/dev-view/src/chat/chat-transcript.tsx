@@ -27,10 +27,12 @@ import {
   type QuestionnaireQuestion,
   type QuestionnaireStatus,
 } from '@adea-ai/ui/components/ui/questionnaire'
-import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine } from '@adea-ai/ui/components/ui/trace'
+import {
+  ChangeSummary,
+  type ChangeSummaryFile,
+} from '@adea-ai/ui/components/composites/change-summary'
 import { ChatEmpty, ChatNotice } from '@adea-ai/ui/components/composites/chat'
-import { FileTree } from '@adea-ai/ui/components/composites/file-tree'
 import {
   ChainOfThought,
   ChainOfThoughtStep,
@@ -39,6 +41,12 @@ import {
 import { messageCitations } from '@adea-ai/ui/components/composites/inline-citation'
 import { formatDuration, Reasoning } from '@adea-ai/ui/components/composites/reasoning'
 import { Sources, type Source } from '@adea-ai/ui/components/composites/sources'
+import { TurnFold, turnFoldLabel } from '@adea-ai/ui/components/composites/turn-fold'
+import {
+  summarizeWork,
+  WorkSummary,
+  type WorkEntry as SummaryEntry,
+} from '@adea-ai/ui/components/composites/work-summary'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import type {
   RuntimeEvent,
@@ -76,14 +84,7 @@ import {
 } from './presentation'
 import type { TranscriptAccumulator } from './model'
 import { transcriptHistoryNotice } from './model/transcript'
-import {
-  formatWorkDuration,
-  turnFoldTitle,
-  workTitle,
-  type ChangeSummary,
-  type WorkSummary,
-  type WorkTitle,
-} from './model/work-log'
+import { titleWords, workTitle, type ChangedFile } from './model/work-log'
 import {
   planTurnWork,
   turnWorkSpan,
@@ -93,7 +94,7 @@ import {
 } from './model/work-view'
 import { lifecycleKindWords } from './model/lifecycle'
 import { ChatApproval } from './chat-approval'
-import { CallAlert, CallLine, WorkTitleText } from './chat-calls'
+import { CallAlert, CallLine, kindIcon } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
 import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
@@ -642,17 +643,23 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   )
 }
 
+type FoldNode = Extract<WorkNode, { type: 'fold' }>
+
 type Block =
   | Readonly<{ type: 'lines'; key: string; nodes: readonly WorkNode[] }>
   | Readonly<{ type: 'entry'; key: string; entry: PresentedStandaloneEntry }>
   | Readonly<{ type: 'alert'; key: string; entry: ChatTurnCall }>
+  | Readonly<{ type: 'fold'; key: string; fold: FoldNode }>
 
-/** Consecutive lines share one list; prose, cards and alerts stand between them. */
+/** Consecutive lines share one list; prose, cards, alerts and the turn's fold stand between them. */
 function blocksOf(nodes: readonly WorkNode[]): readonly Block[] {
   const blocks: Block[] = []
   let lines: WorkNode[] | undefined
   for (const node of nodes) {
-    if (node.type === 'entry') {
+    if (node.type === 'fold') {
+      lines = undefined
+      blocks.push({ type: 'fold', key: node.key, fold: node })
+    } else if (node.type === 'entry') {
       lines = undefined
       blocks.push({ type: 'entry', key: node.key, entry: node.entry as PresentedStandaloneEntry })
     } else if (node.type === 'step' && node.alert && node.entry.type === 'call') {
@@ -708,6 +715,9 @@ function WorkBlocks(props: {
               )}
             </Show>
             <Show when={as('alert')}>{(alert) => <CallAlert entry={() => alert().entry} />}</Show>
+            <Show when={as('fold')}>
+              {(fold) => <FoldLine fold={() => fold().fold} context={props.context} />}
+            </Show>
           </>
         )
       }}
@@ -744,26 +754,14 @@ function WorkLines(props: { nodes: () => readonly WorkNode[]; context: WorkConte
               {(group) => (
                 <GroupLine
                   entries={() => group().entries}
-                  summary={group().summary}
+                  work={group().work}
                   active={group().active}
-                  latest={group().latest}
-                  context={props.context}
-                />
-              )}
-            </Show>
-            <Show when={as('fold')}>
-              {(fold) => (
-                <FoldLine
-                  nodes={() => fold().nodes}
-                  summary={fold().summary}
-                  active={fold().active}
-                  latest={fold().latest}
                   context={props.context}
                 />
               )}
             </Show>
             <Show when={as('changes')}>
-              {(changes) => <ChangesLine changes={changes().changes} />}
+              {(changes) => <ChangesLine files={changes().files} active={props.context.live()} />}
             </Show>
           </>
         )
@@ -811,31 +809,20 @@ function StepLine(props: {
   )
 }
 
-function SummaryTitle(props: { summary: WorkSummary; latest?: WorkTitle; active: boolean }) {
-  return (
-    <Show when={props.active && props.latest} fallback={props.summary.text}>
-      {(latest) => <WorkTitleText title={latest()} />}
-    </Show>
-  )
-}
-
-/** A run of steps as one sentence, closed, that opens to the steps. */
+/** A run of steps as one sentence (the shared `WorkSummary`), closed, that opens to the steps. */
 function GroupLine(props: {
   entries: () => readonly WorkEntry[]
-  summary: WorkSummary
+  work: readonly SummaryEntry[]
   active: boolean
-  latest?: WorkTitle
   context: WorkContext
 }): JSX.Element {
   const nodes = createMemo<readonly WorkNode[]>(() =>
     props.entries().map((entry) => ({ type: 'step', key: entry.key, entry, open: false }))
   )
   return (
-    <TraceLine
-      title={<SummaryTitle summary={props.summary} latest={props.latest} active={props.active} />}
-      description={props.active && props.latest ? props.summary.text : undefined}
-      status={props.active ? 'running' : props.summary.failed > 0 ? 'error' : undefined}
-      meta={props.summary.failed > 0 ? `${props.summary.failed} failed` : undefined}
+    <WorkSummary
+      entries={props.work}
+      live={props.active}
       data-work-group=""
       data-entry-id={props.entries()[0]?.id}
     >
@@ -844,69 +831,64 @@ function GroupLine(props: {
           <WorkLines nodes={nodes} context={props.context} />
         </Trace>
       )}
-    </TraceLine>
+    </WorkSummary>
   )
 }
 
-/** A turn's work as one "Worked for 2m 14s" line; open, the turn at `standard`. */
-function FoldLine(props: {
-  nodes: () => readonly WorkNode[]
-  summary: WorkSummary
-  active: boolean
-  latest?: WorkTitle
-  context: WorkContext
-}): JSX.Element {
+/**
+ * A turn's work behind one line (the shared `TurnFold`): "Worked for 2m 14s · Explored 4 files, ran
+ * 2 commands", or "Working for 12s · Running bun test" while it runs. It starts closed even while
+ * live, because a minimal turn is the answer; open, it is the turn at `standard`.
+ */
+function FoldLine(props: { fold: () => FoldNode; context: WorkContext }): JSX.Element {
+  const [open, setOpen] = createSignal(false)
+  const state = () => (props.fold().active ? 'live' : 'complete')
+  const seconds = () => {
+    const ms = props.context.durationMs()
+    return ms === undefined ? undefined : ms / 1000
+  }
+  const detail = () => {
+    const latest = props.fold().active ? props.fold().latest : undefined
+    return latest
+      ? titleWords(latest)
+      : summarizeWork(props.fold().work, { active: props.fold().active }).phrase
+  }
   return (
-    <TraceLine
-      title={turnFoldTitle({
-        active: props.active,
-        ...(props.context.durationMs() !== undefined
-          ? { durationMs: props.context.durationMs()! }
-          : {}),
-      })}
-      description={
-        props.active && props.latest ? <WorkTitleText title={props.latest} /> : props.summary.text
-      }
-      status={props.active ? 'running' : undefined}
+    <TurnFold
+      state={state()}
+      duration={seconds()}
+      open={open()}
+      onOpenChange={setOpen}
+      label={`${turnFoldLabel({ state: state(), duration: seconds() })} · ${detail()}`}
       data-turn-fold=""
     >
-      {() => (
-        <div class="flex min-w-0 flex-col gap-3 py-1">
-          <WorkBlocks nodes={props.nodes} context={props.context} />
-        </div>
-      )}
-    </TraceLine>
+      <div class="flex min-w-0 flex-col gap-3 py-1">
+        <WorkBlocks nodes={() => props.fold().nodes} context={props.context} />
+      </div>
+    </TurnFold>
   )
 }
 
-/** What a turn's edits changed, opening to each file's diff. */
-function ChangesLine(props: { changes: ChangeSummary }): JSX.Element {
-  return (
-    <TraceLine title={props.changes.text} data-change-summary="">
-      {() => (
-        <>
-          <FileTree
-            showSummary={false}
-            files={props.changes.files.map((file) => ({
-              path: file.path,
-              ...(file.action === 'created'
-                ? { change: 'added' as const }
-                : file.action === 'deleted'
-                  ? { change: 'deleted' as const }
-                  : file.action === 'renamed'
-                    ? { change: 'renamed' as const }
-                    : { change: 'modified' as const }),
-              ...(file.additions !== undefined ? { additions: file.additions } : {}),
-              ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
-            }))}
-          />
-          <For each={props.changes.files.filter((file) => file.patch !== undefined)}>
-            {(file) => <DiffBlock patch={file.patch!} />}
-          </For>
-        </>
-      )}
-    </TraceLine>
+const FILE_CHANGE: Readonly<Record<ChangedFile['action'], ChangeSummaryFile['change']>> = {
+  created: 'added',
+  wrote: 'modified',
+  edited: 'modified',
+  deleted: 'deleted',
+  renamed: 'renamed',
+}
+
+/** What a turn's edits changed (the shared `ChangeSummary`), opening to its files and their diffs. */
+function ChangesLine(props: { files: readonly ChangedFile[]; active: boolean }): JSX.Element {
+  const files = createMemo<readonly ChangeSummaryFile[]>(() =>
+    props.files.map((file) => ({
+      path: file.path,
+      change: FILE_CHANGE[file.action],
+      ...(file.additions !== undefined ? { additions: file.additions } : {}),
+      ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+      ...(file.patch !== undefined ? { patch: file.patch } : {}),
+    }))
   )
+  return <ChangeSummary files={files()} active={props.active} data-change-summary="" />
 }
 
 function TruncationNote(props: { limit?: number; contextUnavailable?: boolean }): JSX.Element {
@@ -940,7 +922,7 @@ function WorkingLine(props: { awaitingApproval: boolean; durationMs?: number }):
             status="running"
             meta={
               props.durationMs !== undefined && props.durationMs >= 1_000
-                ? formatWorkDuration(props.durationMs)
+                ? formatDuration(props.durationMs / 1000)
                 : undefined
             }
           />
@@ -1081,14 +1063,18 @@ function ActivityLine(props: {
           const text = item().text
           return text !== undefined && text.length <= INLINE_DETAIL_LIMIT ? text : undefined
         }
-        // A tool or subagent row is titled by its kind, as a versioned call is.
+        // A tool or subagent row is titled and marked by its kind, as a versioned call is.
+        const step = () =>
+          item().role === 'tool' || item().role === 'subagent'
+            ? workStep({ type: 'activity', id: item().id, item: item() }, props.live())
+            : undefined
         const title = () => {
-          if (item().role !== 'tool' && item().role !== 'subagent') return activityTitle(item())
-          const step = workStep({ type: 'activity', id: item().id, item: item() }, props.live())
-          return step ? workTitle(step.facts, step.status).text : activityTitle(item())
+          const known = step()
+          return known ? workTitle(known.facts, known.status).text : activityTitle(item())
         }
         const lineProps = () => ({
           title: title(),
+          icon: step() ? kindIcon(step()!.facts) : undefined,
           description: inline(),
           status: activityStatus(item()),
           meta: item().state ? STATE_WORDS[item().state!] : undefined,

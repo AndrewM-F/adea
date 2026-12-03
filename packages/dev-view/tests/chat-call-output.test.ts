@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   callExitCode,
+  callOutputSearchResults,
   callOutputSources,
   callOutputText,
   firstLine,
@@ -56,5 +57,23 @@ describe('call output', () => {
     expect(looksLikeStack(stack)).toBe(true)
     expect(looksLikeStack('Error: boom')).toBe(false)
     expect(firstLine('\n  Error: boom\nmore')).toBe('Error: boom')
+  })
+
+  test('reads search results from grep lines, a file list or result objects, and nothing else', () => {
+    expect(callOutputSearchResults(json('src/a.ts:12:const a = 1\nsrc/b.ts:3:  a()\n'))).toEqual([
+      { path: 'src/a.ts', line: 12, preview: 'const a = 1' },
+      { path: 'src/b.ts', line: 3, preview: '  a()' },
+    ])
+    expect(callOutputSearchResults(json('Found 2 files\nsrc/a.ts\nsrc/b.ts'))).toEqual([
+      { path: 'src/a.ts' },
+      { path: 'src/b.ts' },
+    ])
+    expect(
+      callOutputSearchResults(json({ matches: [{ path: 'a.ts', line_number: 4, text: 'x' }] }))
+    ).toEqual([{ path: 'a.ts', line: 4, preview: 'x' }])
+    // Prose, or a match line beside one that is not, stays raw text.
+    expect(callOutputSearchResults(json('No idea what happened here'))).toBeUndefined()
+    expect(callOutputSearchResults(json('a.ts:1:x\nsomething else'))).toBeUndefined()
+    expect(callOutputSearchResults(undefined)).toBeUndefined()
   })
 })

@@ -133,6 +133,46 @@ describe('output detail', () => {
     }
   })
 
+  test('detailed: a call line starts with its kind, and a search opens to its matches', async () => {
+    const found = [
+      raw('turn.user_input', { text: 'Find the TODOs' }, 'p2', '2026-12-02T10:00:00Z'),
+      raw(
+        'tool.completed',
+        {
+          schemaVersion: 1,
+          callId: 'g2',
+          phase: 'completed',
+          permissionEligibility: 'unknown',
+          name: 'Grep',
+          input: { type: 'inline', value: { pattern: 'TODO' } },
+          output: { type: 'inline', value: 'src/a.ts:3:// TODO fix\nsrc/b.ts:9:TODO later' },
+        },
+        'g2-completed',
+        '2026-12-02T10:00:05Z'
+      ),
+    ]
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => <ChatTranscript events={found} resetKey="session-2:1" detail="detailed" inline />,
+      host
+    )
+    try {
+      await flush()
+      const line = host.querySelector('[data-call-kind="search"]')
+      expect(line?.querySelector('[data-slot="trace-mark"] svg')).not.toBeNull()
+      line?.querySelector('button')?.click()
+      await flush()
+      const results = host.querySelector('[data-slot="search-results"]')
+      expect(results).not.toBeNull()
+      expect(results?.querySelectorAll('[data-slot="search-results-file"]').length).toBe(2)
+      expect(results?.querySelector('mark')?.textContent).toBe('TODO')
+    } finally {
+      dispose()
+      host.remove()
+    }
+  })
+
   test("a lead turn's work under its message leaves out the prompt and the answer it posts", async () => {
     const host = document.createElement('div')
     document.body.append(host)
