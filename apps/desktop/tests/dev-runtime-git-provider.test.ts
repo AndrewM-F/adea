@@ -392,6 +392,113 @@ describe('local git provider', () => {
     git(repoPath, ['remote', 'remove', 'origin'])
   })
 
+  test('push plans then pushes a branch to any remote, binding upstream on the first push', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-gitpush-'))
+    scratch.push(base)
+    // A nested-group style path: plain git push never parses owner/repository.
+    const bare = initRepo(join(base, 'group', 'subgroup', 'project.git'), { bare: true })
+    git(repoPath, ['remote', 'add', 'origin', bare])
+    git(repoPath, ['checkout', '-q', '-b', 'feature/push-any-remote'])
+    writeFileSync(join(repoPath, 'pushed.txt'), 'pushed\n')
+    git(repoPath, ['add', 'pushed.txt'])
+    git(repoPath, ['commit', '-q', '-m', 'push me'])
+    const headSha = git(repoPath, ['rev-parse', 'HEAD']).stdout.trim()
+    try {
+      const { authority } = runtime()
+      const channel = handshakeChannel(authority)
+      const stale = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushPlan', {
+          worktreeId: WORKTREE_ID,
+          ref: 'feature/push-any-remote',
+          expectedLocalSha: '0'.repeat(40),
+        })
+      )
+      expect(stale.ok).toBe(false)
+      if (!stale.ok) expect(stale.error.code).toBe('stale_version')
+
+      const unsafe = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushPlan', {
+          worktreeId: WORKTREE_ID,
+          ref: '--force',
+          expectedLocalSha: headSha,
+        })
+      )
+      expect(unsafe.ok).toBe(false)
+
+      const plan = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushPlan', {
+          worktreeId: WORKTREE_ID,
+          ref: 'feature/push-any-remote',
+          expectedLocalSha: headSha,
+        })
+      )
+      expect(plan.ok).toBe(true)
+      if (!plan.ok) return
+      expect(plan.value.blockers).toEqual([])
+      expect(plan.value.operation).toBe('dev.git.pushCommit')
+
+      const forged = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushCommit', { planId: plan.value.id, planDigest: 'f'.repeat(64) })
+      )
+      expect(forged.ok).toBe(false)
+      if (!forged.ok) expect(forged.error.code).toBe('plan_stale')
+
+      const pushed = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushCommit', {
+          planId: plan.value.id,
+          planDigest: plan.value.digest,
+        })
+      )
+      expect(pushed.ok).toBe(true)
+      if (!pushed.ok) return
+      expect(pushed.value.ref).toBe('feature/push-any-remote')
+      expect(pushed.value.remoteName).toBe('origin')
+      expect(pushed.value.headSha).toBe(headSha)
+      expect(pushed.value.remoteSha).toBe(headSha)
+      expect(pushed.value.upstreamSet).toBe(true)
+      expect(git(bare, ['rev-parse', 'refs/heads/feature/push-any-remote']).stdout.trim()).toBe(
+        headSha
+      )
+
+      // A consumed plan cannot push twice, and an up-to-date branch says so as a blocker.
+      const replay = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushCommit', {
+          planId: plan.value.id,
+          planDigest: plan.value.digest,
+        })
+      )
+      expect(replay.ok).toBe(false)
+      const again = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.pushPlan', {
+          worktreeId: WORKTREE_ID,
+          ref: 'feature/push-any-remote',
+          expectedLocalSha: headSha,
+        })
+      )
+      expect(again.ok).toBe(true)
+      if (again.ok)
+        expect(again.value.blockers.map((item) => item.code)).toEqual(['already_completed'])
+    } finally {
+      git(repoPath, ['checkout', '-q', 'main'])
+      git(repoPath, ['branch', '-q', '-D', 'feature/push-any-remote'])
+      git(repoPath, ['remote', 'remove', 'origin'])
+    }
+  })
+
   test('checkpoints write namespaced refs without dirtying branch or index; restore is explicit', async () => {
     writeFileSync(join(repoPath, 'checkpointed.txt'), 'checkpoint state\n')
     git(repoPath, ['add', 'checkpointed.txt'])
@@ -783,6 +890,8 @@ describe('local git provider', () => {
         'dev.git.history',
         'dev.git.hunkStagingCommit',
         'dev.git.hunkStagingPlan',
+        'dev.git.pushCommit',
+        'dev.git.pushPlan',
         'dev.git.restoreCommit',
         'dev.git.restorePlan',
         'dev.git.stage',
@@ -790,7 +899,7 @@ describe('local git provider', () => {
         'dev.git.unstage',
       ].toSorted()
     )
-    expect(registered.registeredCommands).toBe(15)
+    expect(registered.registeredCommands).toBe(17)
   })
   test('a checkpoint prune keeps the newest snapshots and never touches the branch', async () => {
     const { authority } = runtime()

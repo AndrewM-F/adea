@@ -28,12 +28,14 @@ import type {
   GitCheckpoint,
   GitCommit,
   GitFetchResult,
+  GitPushResult,
   GitStatus,
   MutationPlan,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from '../channel/authority'
+import { classifyPushFailure } from '../github/register'
 import { gitChildEnv, GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
 import type { FileIdentityValue } from '../worktrees/identity'
 import {
@@ -70,6 +72,8 @@ type GitWorktreeContext = Readonly<{
   rootIdentity: FileIdentityValue
   generation: number
   lifecycle: string
+  /** The registered repository, when the worktree belongs to one (push results name it). */
+  repoId?: string
 }>
 
 export type GitRegistrarInput = {
@@ -599,6 +603,24 @@ type PlanEntry = {
   expiresAt: number
 }
 
+/** A planned plain `git push` of one branch to one remote: any host (GitHub, GitLab with nested
+ *  groups, self-managed), with the device's own credentials or the workspace connection's. */
+type PushPlanEntry = {
+  worktreeId: string
+  generation: number
+  ref: string
+  localSha: string
+  remoteName: string
+  remoteUrl: string
+  remoteSha?: string
+  digest: string
+  expiresAt: number
+}
+
+/** A plain branch name: no refs/ prefix, no revision syntax. */
+const PUSH_REF = /^(?!-)(?!refs\/)[A-Za-z0-9._/-]{1,255}$/
+const PUSH_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+
 export function registerGitRuntime(input: GitRegistrarInput): {
   commands: readonly DevOperation[]
   registeredCommands: number
@@ -608,6 +630,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
 } {
   const now = input.now ?? Date.now
   const plans = new Map<string, PlanEntry>()
+  const pushPlans = new Map<string, PushPlanEntry>()
 
   // ── Watcher-driven status invalidation (M12 #399 residue) ─────────────────
   //
@@ -1288,6 +1311,163 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       } satisfies GitCheckpoint
     },
 
+    // ── Plain push (#gitlab): any remote, one branch, plan then commit ──────
+    'dev.git.pushPlan': async (command) => {
+      const body = devOperationDecoders['dev.git.pushPlan'].request(command.body)
+      const { worktreeId, canonicalRoot, generation } = requireLiveWorktreeExtended(command)
+      const ref = String(body.ref)
+      if (!PUSH_REF.test(ref) || ref.includes('..') || ref.endsWith('/') || ref.endsWith('.lock'))
+        throw devError('identity_mismatch', 'ref is not a simple branch name')
+      const remoteName = safeGitRemote(String(body.remoteName ?? 'origin'))
+      const resolved = await runGit(['rev-parse', '--verify', '-q', `refs/heads/${ref}^{commit}`], {
+        cwd: canonicalRoot,
+      }).catch(() => ({ stdout: '', stderr: '', exitCode: 128 }))
+      if (resolved.exitCode !== 0)
+        throw devError('base_not_found', `branch ${ref} is unknown to this worktree`)
+      const localSha = resolved.stdout.trim()
+      if (localSha !== String(body.expectedLocalSha))
+        throw devError('stale_version', 'the branch moved on since the caller observed it')
+      const remoteUrl = await remoteUrlOf(canonicalRoot, remoteName)
+      const blockers: Array<{ code: DevError['code']; message: string }> = []
+      const tracking = await runGit(
+        ['rev-parse', '--verify', '-q', `refs/remotes/${remoteName}/${ref}`],
+        { cwd: canonicalRoot }
+      ).catch(() => ({ stdout: '', stderr: '', exitCode: 128 }))
+      const remoteSha =
+        tracking.exitCode === 0 && PUSH_SHA.test(tracking.stdout.trim())
+          ? tracking.stdout.trim()
+          : undefined
+      if (remoteSha !== undefined && remoteSha !== localSha) {
+        const ancestor = await runGit(['merge-base', '--is-ancestor', remoteSha, localSha], {
+          cwd: canonicalRoot,
+        }).catch(() => ({ exitCode: 1 }))
+        if (ancestor.exitCode !== 0)
+          blockers.push({
+            code: 'remote_changed',
+            message: `${remoteName}/${ref} has commits this branch lacks; pull or fetch and merge first`,
+          })
+      }
+      if (remoteSha === localSha)
+        blockers.push({
+          code: 'already_completed',
+          message: `${remoteName}/${ref} already has this commit`,
+        })
+      const digest = sha256Text(
+        JSON.stringify({
+          kind: 'push',
+          worktreeId,
+          generation,
+          ref,
+          localSha,
+          remoteName,
+          remoteUrl,
+          remoteSha: remoteSha ?? null,
+        })
+      )
+      const planId = randomUUID()
+      const expiresAt = now() + PLAN_TTL_MS
+      pushPlans.set(planId, {
+        worktreeId,
+        generation,
+        ref,
+        localSha,
+        remoteName,
+        remoteUrl,
+        ...(remoteSha !== undefined ? { remoteSha } : {}),
+        digest,
+        expiresAt,
+      })
+      return {
+        id: planId,
+        operation: 'dev.git.pushCommit' as DevOperation,
+        scope: input.scope,
+        resource: { kind: 'worktree', id: worktreeId, generation },
+        factVersions: {
+          localSha,
+          ref,
+          remoteName,
+          ...(remoteSha !== undefined ? { remoteSha } : {}),
+        },
+        steps: [{ id: 'push', kind: 'git_push', targetId: worktreeId, dependsOn: [] }],
+        blockers,
+        requiredApprovalIds: [],
+        digest,
+        expiresAt: new Date(expiresAt).toISOString(),
+      } satisfies MutationPlan
+    },
+
+    'dev.git.pushCommit': async (command) => {
+      const body = devOperationDecoders['dev.git.pushCommit'].request(command.body)
+      const planId = String(body.planId)
+      const entry = pushPlans.get(planId)
+      if (!entry || entry.expiresAt <= now())
+        throw devError('plan_stale', 'the plan is unknown, expired, or already consumed')
+      if (String(body.planDigest) !== entry.digest)
+        throw devError('plan_stale', 'the plan digest does not match the issued plan')
+      const resource = command.resource
+      if (
+        resource === undefined ||
+        resource.kind !== 'worktree' ||
+        resource.id !== entry.worktreeId
+      )
+        throw devError('identity_mismatch', 'the plan is bound to another worktree resource')
+      const { canonicalRoot } = requireWorktreeContext(
+        command,
+        entry.worktreeId,
+        resource.generation
+      )
+      if (entry.generation !== resource.generation)
+        throw devError('stale_generation', 'the plan is bound to another worktree generation')
+      // Re-prove the planned facts: the branch still points at the planned commit and the
+      // remote still names the planned URL.
+      const resolved = await runGit(
+        ['rev-parse', '--verify', '-q', `refs/heads/${entry.ref}^{commit}`],
+        { cwd: canonicalRoot }
+      ).catch(() => ({ stdout: '', stderr: '', exitCode: 128 }))
+      if (resolved.exitCode !== 0 || resolved.stdout.trim() !== entry.localSha)
+        throw devError('stale_version', 'the branch moved on since the push plan was made')
+      if ((await remoteUrlOf(canonicalRoot, entry.remoteName)) !== entry.remoteUrl)
+        throw devError('remote_changed', 'the remote changed since the push plan was made')
+      const upstreamSet = entry.remoteSha === undefined
+      const args = ['push', '-q', ...(upstreamSet ? ['-u'] : [])]
+      args.push(entry.remoteName, `refs/heads/${entry.ref}:refs/heads/${entry.ref}`)
+      const pushEnv = await input.resolveRemoteEnv?.({
+        canonicalRoot,
+        remote: entry.remoteName,
+        operation: 'dev.git.pushCommit',
+      })
+      const pushed = await runGit(args, {
+        cwd: canonicalRoot,
+        timeoutMs: GIT_CHILD_TIMEOUT_MS,
+        maxOutputBytes: 1024 * 1024,
+        ...(pushEnv ? { env: pushEnv } : {}),
+      }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))
+      if (pushed.exitCode !== 0) throw classifyPushFailure(pushed.stderr)
+      pushPlans.delete(planId)
+      invalidateStatusWatcher(entry.worktreeId)
+      // The remote-tracking ref git just updated is the server's answer to this push.
+      const after = await runGit(
+        ['rev-parse', '--verify', '-q', `refs/remotes/${entry.remoteName}/${entry.ref}`],
+        { cwd: canonicalRoot }
+      ).catch(() => ({ stdout: '', stderr: '', exitCode: 128 }))
+      const remoteSha =
+        after.exitCode === 0 && PUSH_SHA.test(after.stdout.trim())
+          ? after.stdout.trim()
+          : entry.localSha
+      const record = input.resolveWorktree(entry.worktreeId)
+      return {
+        repoId: (record?.repoId ?? entry.worktreeId).slice(0, 128),
+        worktreeId: entry.worktreeId,
+        ref: entry.ref,
+        remoteName: entry.remoteName,
+        headSha: entry.localSha,
+        remoteSha,
+        forced: false,
+        upstreamSet,
+        observedAt: new Date(now()).toISOString(),
+      } satisfies GitPushResult
+    },
+
     'dev.git.discardPlan': async (command) => {
       const body = devOperationDecoders['dev.git.discardPlan'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity, ...gate } =
@@ -1556,6 +1736,17 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     } finally {
       rmSync(tempIndexDir, { recursive: true, force: true })
     }
+  }
+
+  /** The configured URL of a remote (not `remote get-url`, which applies insteadOf rewrites). */
+  async function remoteUrlOf(canonicalRoot: string, remoteName: string): Promise<string> {
+    const configured = await runGit(['config', '--get', `remote.${remoteName}.url`], {
+      cwd: canonicalRoot,
+    }).catch(() => ({ stdout: '', stderr: '', exitCode: 128 }))
+    const url = configured.stdout.trim()
+    if (configured.exitCode !== 0 || url.length === 0)
+      throw devError('invalid_state', `the repository has no ${remoteName} remote configured`)
+    return url
   }
 
   async function remoteRefShas(

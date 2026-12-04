@@ -582,6 +582,20 @@ export const devOperationDefinitions = {
     resource: { kind: 'worktree', idField: 'worktreeId' },
     stream: null,
   },
+  'dev.git.pushCommit': {
+    body: '{ planId: string; planDigest: sha256 }',
+    capabilities: ['dev.git.write'],
+    reply: 'GitPushResult',
+    resource: { kind: 'worktree', idField: 'worktreeId' },
+    stream: null,
+  },
+  'dev.git.pushPlan': {
+    body: '{ worktreeId: string; ref: string; expectedLocalSha: sha; remoteName?: string }',
+    capabilities: ['dev.git.write'],
+    reply: 'MutationPlan',
+    resource: { kind: 'worktree', idField: 'worktreeId' },
+    stream: null,
+  },
   'dev.git.restoreCommit': {
     body: '{ planId: string; planDigest: sha256 }',
     capabilities: ['dev.git.write'],

@@ -151,7 +151,8 @@ describe('Dev Runtime operation registry', () => {
     // The Design app adds dev.design.state and dev.design.save.
     // Dev across machines (adea#315) adds dev.peer.list, projects, sessions, worktrees and exec.
     // Harness permission requests add dev.session.answerHarnessApproval.
-    expect(devOperations).toHaveLength(313)
+    // Plain push to any remote (GitLab nested groups included) adds dev.git.pushPlan and pushCommit.
+    expect(devOperations).toHaveLength(315)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -546,8 +547,8 @@ describe('Dev Runtime command envelope', () => {
     const pairedCommits = devOperations.filter((operation) => operation.endsWith('Commit'))
     // 14 before the auto-merge and server-side branch sync pairs; 16 before
     // the GitLab mirrors of update, merge, auto-merge and branch sync; 22
-    // before the janitor cleanup pair.
-    expect(pairedCommits).toHaveLength(23)
+    // before the janitor cleanup pair; 23 before the plain git push pair.
+    expect(pairedCommits).toHaveLength(24)
     for (const operation of pairedCommits) {
       const value = command(operation, {
         planId: 'plan-1',

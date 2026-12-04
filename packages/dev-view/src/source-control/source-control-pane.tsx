@@ -63,6 +63,7 @@ import {
   checkStateLabel,
   checksLabel,
   githubNotConnectedNotice,
+  gitlabNotConnectedNotice,
   pullRequestStateLabel,
   reviewDecisionLabel,
   summarizeChecks,
@@ -629,7 +630,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           >
             Commit
           </ActionButton>
-          <Show when={remote.available()}>
+          <Show when={remote.pushAvailable()}>
             <ActionButton
               type="button"
               variant={remote.pushArmed() ? 'default' : 'outline'}
@@ -699,7 +700,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           </Show>
           <Show when={remote.available()}>
             <SectionHead
-              label="Pull request"
+              label={remote.words().section}
               open={sections().remote}
               onToggle={() => toggleSection('remote')}
             >
@@ -1056,7 +1057,7 @@ function createRemote(input: {
     onRefresh: input.onRefresh,
   }
   const [repository, setRepository] = createSignal<GitHubRepository | undefined>()
-  const [pullRequest, setPullRequest] = createSignal<GitHubPullRequest | undefined>()
+  const [pullRequest, setPullRequest] = createSignal<RemotePullRequest | undefined>()
   const [checks, setChecks] = createSignal<readonly GitHubCheck[]>([])
   const [prBase, setPrBase] = createSignal('main')
   const [pushArmed, setPushArmed] = createSignal(false)
@@ -1066,11 +1067,14 @@ function createRemote(input: {
   // Keyed on the worktree and its repository, not on "a repository exists":
   // switching between two sessions' worktrees re-reads the remote state
   // instead of showing the previous worktree's pull request and checks.
-  // The Pull request section and Push are GitHub features: a repository whose remote is on
-  // another host (GitLab, nested groups and all) or has no usable remote keeps local source
-  // control only, with no error.
+  // The remote's forge decides the section: GitHub pull requests, or GitLab merge requests
+  // (nested groups and all). A remote on any other host keeps local source control and a plain
+  // `git push`, with no error.
+  const [provider, setProvider] = createSignal<RemoteProvider>('github')
   const [remoteElsewhere, setRemoteElsewhere] = createSignal(false)
+  const [remoteKnown, setRemoteKnown] = createSignal(false)
   const remoteAvailable = () => props.worktree?.repoId !== undefined && !remoteElsewhere()
+  const words = () => remoteWords[provider()]
   const remoteKey = createMemo(() => {
     const context = props.worktree
     return context?.repoId !== undefined
@@ -1083,55 +1087,64 @@ function createRemote(input: {
     const isLatest = remoteRead.begin()
     setRemoteNotice(undefined)
     setRemoteElsewhere(false)
+    setRemoteKnown(false)
+    setProvider('github')
     setRepository(undefined)
     setPullRequest(undefined)
     setChecks([])
     setPushArmed(false)
     setUpdateArmed(false)
-    // remoteKey decides a reread (main's `on`); the scope and runtime are read as they are now.
+    // remoteKey decides a reread (main's `on`); the scope is read as it is now.
     const activeScope = untrack(() => props.scope)
-    const runtime = untrack(() => props.runtime)
     if (key === undefined || !activeScope) return
     void (async () => {
-      try {
-        await executeOperation(runtime, activeScope, 'dev.github.account', {})
-      } catch (reply) {
-        if (isLatest()) setRemoteNotice(describeError(reply))
-        return
-      }
-      if (!isLatest()) return
       await loadRepository()
-      if (!isLatest() || remoteElsewhere()) return
+      if (!isLatest() || remoteElsewhere() || !untrack(repository)) return
       await loadPullRequest()
     })()
   })
 
+  // GitHub first (its remote parse refuses other hosts before `gh` is needed), then GitLab;
+  // a remote neither forge claims is "elsewhere".
   async function loadRepository(): Promise<void> {
     const isLatest = remoteRead.join()
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
-    try {
-      const repo = await executeOperation<GitHubRepository>(
-        props.runtime,
-        activeScope,
-        'dev.github.repository',
-        { repoId },
-        { kind: 'repository', id: repoId, generation: 0 }
-      )
-      if (!isLatest()) return
-      setRepository(repo)
-      setRemoteNotice(undefined)
-    } catch (reply) {
-      if (!isLatest()) return
-      setRepository(undefined)
-      if (isNotGitHubRemote(reply)) {
-        setRemoteElsewhere(true)
+    const target = { kind: 'repository', id: repoId, generation: 0 }
+    for (const forge of ['github', 'gitlab'] as const) {
+      try {
+        const repo = await executeOperation<GitHubRepository>(
+          props.runtime,
+          activeScope,
+          `dev.${forge}.repository`,
+          { repoId },
+          target
+        )
+        if (!isLatest()) return
+        setProvider(forge)
+        setRepository(repo)
+        setRemoteElsewhere(false)
+        setRemoteKnown(true)
         setRemoteNotice(undefined)
         return
+      } catch (reply) {
+        if (!isLatest()) return
+        if (!isRemoteElsewhere(reply)) {
+          // A GitHub remote whose `gh` is missing says so; GitLab is only tried when GitHub
+          // disowned the remote.
+          setProvider(forge)
+          setRepository(undefined)
+          setRemoteKnown(true)
+          setRemoteNotice(describeError(reply, forge))
+          return
+        }
       }
-      setRemoteNotice(describeError(reply))
     }
+    setRepository(undefined)
+    setRemoteElsewhere(true)
+    setRemoteKnown(true)
+    setRemoteNotice(undefined)
   }
 
   async function loadPullRequest(): Promise<void> {
@@ -1140,10 +1153,10 @@ function createRemote(input: {
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
     try {
-      const page = await executeOperation<{ items: readonly GitHubPullRequest[] }>(
+      const page = await executeOperation<{ items: readonly RemotePullRequest[] }>(
         props.runtime,
         activeScope,
-        'dev.github.pullRequests',
+        provider() === 'gitlab' ? 'dev.gitlab.pullRequestSummaries' : 'dev.github.pullRequests',
         { repoId, state: 'open', limit: 50 },
         { kind: 'repository', id: repoId, generation: 0 }
       )
@@ -1153,7 +1166,7 @@ function createRemote(input: {
     } catch (reply) {
       if (!isLatest()) return
       setPullRequest(undefined)
-      setRemoteNotice(describeError(reply))
+      setRemoteNotice(describeError(reply, provider()))
     }
   }
 
@@ -1173,6 +1186,12 @@ function createRemote(input: {
     }
     setPushArmed(false)
     setRemoteNotice(undefined)
+    // GitHub pushes through its provider; every other remote (GitLab included) is a plain
+    // `git push` to origin, planned and confirmed the same way.
+    const viaGitHub = provider() === 'github' && !remoteElsewhere()
+    const target = viaGitHub
+      ? { kind: 'repository', id: repoId, generation: 0 }
+      : worktreeTarget(context)
     try {
       const plan = await executeOperation<{
         id: string
@@ -1181,9 +1200,11 @@ function createRemote(input: {
       }>(
         props.runtime,
         activeScope,
-        'dev.github.pushPlan',
-        { repoId, worktreeId: context.worktreeId, ref, expectedLocalSha: headSha },
-        { kind: 'repository', id: repoId, generation: 0 }
+        viaGitHub ? 'dev.github.pushPlan' : 'dev.git.pushPlan',
+        viaGitHub
+          ? { repoId, worktreeId: context.worktreeId, ref, expectedLocalSha: headSha }
+          : { worktreeId: context.worktreeId, ref, expectedLocalSha: headSha },
+        target
       )
       if (plan.blockers.length > 0) {
         setRemoteNotice(
@@ -1194,14 +1215,14 @@ function createRemote(input: {
       await executeOperation(
         props.runtime,
         activeScope,
-        'dev.github.pushCommit',
+        viaGitHub ? 'dev.github.pushCommit' : 'dev.git.pushCommit',
         { planId: plan.id, planDigest: plan.digest },
-        { kind: 'repository', id: repoId, generation: 0 }
+        target
       )
       setRemoteNotice(`Pushed ${truncateUntrusted(ref)}.`)
       props.onRefresh()
     } catch (reply) {
-      setRemoteNotice(describeError(reply))
+      setRemoteNotice(describeError(reply, viaGitHub ? 'github' : 'git'))
     }
   }
 
@@ -1216,10 +1237,10 @@ function createRemote(input: {
       return
     }
     try {
-      const pr = await executeOperation<GitHubPullRequest>(
+      const pr = await executeOperation<RemotePullRequest>(
         props.runtime,
         activeScope,
-        'dev.github.createPullRequest',
+        `dev.${provider()}.createPullRequest`,
         {
           repoId,
           headRef: ref,
@@ -1233,11 +1254,11 @@ function createRemote(input: {
       setPullRequest(pr)
       setRemoteNotice(
         pr.reconciled === true
-          ? 'An open pull request already existed.'
-          : 'Draft pull request created.'
+          ? `An open ${words().noun} already existed.`
+          : `Draft ${words().noun} created.`
       )
     } catch (reply) {
-      setRemoteNotice(describeError(reply))
+      setRemoteNotice(describeError(reply, provider()))
     }
   }
 
@@ -1249,13 +1270,13 @@ function createRemote(input: {
       const page = await executeOperation<{ items: readonly GitHubCheck[] }>(
         props.runtime,
         activeScope,
-        'dev.github.checks',
+        `dev.${provider()}.checks`,
         { pullRequestId: pr.id, limit: 100 },
         { kind: 'pull_request', id: pr.id, generation: 0 }
       )
       setChecks(page.items)
     } catch (reply) {
-      setRemoteNotice(describeError(reply))
+      setRemoteNotice(describeError(reply, provider()))
     }
   }
 
@@ -1264,13 +1285,22 @@ function createRemote(input: {
     const context = props.worktree
     const pr = pullRequest()
     if (!activeScope || !context || !pr) return
+    const gitlab = provider() === 'gitlab'
     if (!updateArmed()) {
       setUpdateArmed(true)
-      setRemoteNotice(`Select Confirm update to merge ${pr.baseRef} into ${pr.headRef}.`)
+      setRemoteNotice(
+        gitlab
+          ? `Select Confirm rebase to rebase ${pr.headRef} onto ${pr.baseRef} on GitLab.`
+          : `Select Confirm update to merge ${pr.baseRef} into ${pr.headRef}.`
+      )
       return
     }
     setUpdateArmed(false)
     setRemoteNotice(undefined)
+    if (gitlab) {
+      await rebaseMergeRequest(activeScope, pr)
+      return
+    }
     try {
       const plan = await executeOperation<{
         id: string
@@ -1286,7 +1316,7 @@ function createRemote(input: {
           expectedGeneration: context.generation,
           strategy: 'merge',
           expectedHeadSha: pr.headSha,
-          expectedBaseSha: pr.baseSha,
+          ...(pr.baseSha !== undefined ? { expectedBaseSha: pr.baseSha } : {}),
         },
         { kind: 'pull_request', id: pr.id, generation: context.generation }
       )
@@ -1317,12 +1347,51 @@ function createRemote(input: {
       props.onRefresh()
       await loadPullRequest()
     } catch (reply) {
-      setRemoteNotice(describeError(reply))
+      setRemoteNotice(describeError(reply, provider()))
+    }
+  }
+
+  // GitLab updates a merge request branch by rebasing it on the server; the local branch then
+  // needs a fetch to match.
+  async function rebaseMergeRequest(activeScope: Scope, pr: RemotePullRequest): Promise<void> {
+    const target = { kind: 'pull_request', id: pr.id, generation: 0 }
+    try {
+      const plan = await executeOperation<{
+        id: string
+        digest: string
+        blockers: readonly { message: string }[]
+      }>(
+        props.runtime,
+        activeScope,
+        'dev.gitlab.syncBranchPlan',
+        { pullRequestId: pr.id, expectedHeadSha: pr.headSha, method: 'rebase' },
+        target
+      )
+      if (plan.blockers.length > 0) {
+        setRemoteNotice(
+          plan.blockers.map((blocker) => truncateUntrusted(blocker.message)).join('; ')
+        )
+        return
+      }
+      const summary = await executeOperation<RemotePullRequest>(
+        props.runtime,
+        activeScope,
+        'dev.gitlab.syncBranchCommit',
+        { planId: plan.id, planDigest: plan.digest },
+        target
+      )
+      setPullRequest(summary)
+      setRemoteNotice('GitLab rebased the branch. Fetch to update your local copy.')
+    } catch (reply) {
+      setRemoteNotice(describeError(reply, 'gitlab'))
     }
   }
 
   return {
     available: remoteAvailable,
+    // Push needs only a remote: GitHub, GitLab or any other host once the repository is read.
+    pushAvailable: () => props.worktree?.repoId !== undefined && remoteKnown(),
+    words,
     notice: remoteNotice,
     repository,
     pullRequest,
@@ -1368,7 +1437,7 @@ function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Ele
         fallback={
           <div class="dev-sc__actions">
             <Input
-              aria-label="Base branch for the new pull request"
+              aria-label={`Base branch for the new ${remote.words().noun}`}
               placeholder="Base branch"
               value={remote.prBase()}
               onInput={(event) => remote.setPrBase(event.currentTarget.value)}
@@ -1379,7 +1448,7 @@ function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Ele
               size="sm"
               onClick={() => void remote.createDraftPullRequest()}
             >
-              Create draft PR
+              {remote.words().create}
             </Button>
           </div>
         }
@@ -1440,7 +1509,7 @@ function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Ele
                 size="sm"
                 onClick={() => void remote.updateBranch()}
               >
-                {remote.updateArmed() ? 'Confirm update' : 'Update branch'}
+                {remote.updateArmed() ? remote.words().confirmUpdate : remote.words().update}
               </Button>
             </div>
           </>
@@ -1466,22 +1535,61 @@ function toWorkspacePath(
   })
 }
 
-/** The repository's remote is not a GitHub repository this device can use: another host, or no
- *  usable origin remote. GitHub features stay hidden rather than showing an error. */
-function isNotGitHubRemote(reply: unknown): boolean {
+type RemoteProvider = 'github' | 'gitlab'
+
+/** A pull or merge request as either forge reports it: GitHub's full read or GitLab's summary. */
+type RemotePullRequest = Pick<
+  GitHubPullRequest,
+  | 'id'
+  | 'number'
+  | 'title'
+  | 'state'
+  | 'draft'
+  | 'headRef'
+  | 'headSha'
+  | 'baseRef'
+  | 'reviewDecision'
+  | 'aheadBehind'
+  | 'reconciled'
+> & { readonly baseSha?: string }
+
+/** The words each forge uses: GitHub pull requests, GitLab merge requests. */
+const remoteWords = {
+  github: {
+    section: 'Pull request',
+    noun: 'pull request',
+    create: 'Create draft PR',
+    update: 'Update branch',
+    confirmUpdate: 'Confirm update',
+  },
+  gitlab: {
+    section: 'Merge request',
+    noun: 'merge request',
+    create: 'Create draft MR',
+    update: 'Rebase branch',
+    confirmUpdate: 'Confirm rebase',
+  },
+} as const satisfies Record<RemoteProvider, Record<string, string>>
+
+/** The forge disowns the repository's remote: another host, a URL it can't read as a project,
+ *  or no usable origin remote. Its features stay hidden rather than showing an error. */
+function isRemoteElsewhere(reply: unknown): boolean {
   const error = (reply as { error?: { code?: string; message?: string } })?.error
   if (error?.code === 'remote_host_untrusted' || error?.code === 'unsupported_capability')
     return true
-  return error?.code === 'invalid_state' && /\bremote\b/i.test(error.message ?? '')
+  return (
+    (error?.code === 'invalid_state' || error?.code === 'identity_mismatch') &&
+    /\bremote\b/i.test(error.message ?? '')
+  )
 }
 
-function describeError(reply: unknown): string {
+function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'github'): string {
   const error = reply as { error?: { code?: string; message?: string } }
   const code = error?.error?.code ?? 'error'
-  // GitHub is optional: a device without `gh`, or without a signed-in `gh`, says so plainly, not
-  // with the CLI's own text.
-  if (code === 'unauthenticated' || code === 'capability_unavailable')
-    return githubNotConnectedNotice
+  // The forge CLI is optional: a device without `gh`/`glab`, or without a signed-in one, says so
+  // plainly, not with the CLI's own text. A plain git push needs neither.
+  if (forge !== 'git' && (code === 'unauthenticated' || code === 'capability_unavailable'))
+    return forge === 'gitlab' ? gitlabNotConnectedNotice : githubNotConnectedNotice
   // The message only: a raw error code means nothing to a person reading the pane.
   return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
 }

@@ -145,6 +145,8 @@ export const devOperationMetadata = {
   'dev.git.history': { capabilities: capabilities17, resource: resource6 },
   'dev.git.hunkStagingCommit': { capabilities: capabilities16, resource: resource6 },
   'dev.git.hunkStagingPlan': { capabilities: capabilities16, resource: resource6 },
+  'dev.git.pushCommit': { capabilities: capabilities16, resource: resource6 },
+  'dev.git.pushPlan': { capabilities: capabilities16, resource: resource6 },
   'dev.git.restoreCommit': { capabilities: capabilities16, resource: resource6 },
   'dev.git.restorePlan': { capabilities: capabilities16, resource: resource6 },
   'dev.git.stage': { capabilities: capabilities16, resource: resource6 },

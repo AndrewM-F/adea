@@ -1248,6 +1248,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             rootIdentity: record.rootIdentity,
             generation: record.generation,
             lifecycle: record.lifecycle,
+            ...(record.repoId !== undefined ? { repoId: record.repoId } : {}),
           }
         },
         // Watcher-driven status invalidation (#399 residue): one bounded
