@@ -309,6 +309,35 @@ describe('the host', () => {
     expect(codex.windows[0]!.usedPercent).toBe(33)
   })
 
+  test('Codex reads a large session log from its end, across chunk boundaries', async () => {
+    const { home, host, replies } = setup()
+    write(join(home, '.codex', 'auth.json'), {
+      tokens: { access_token: 'old' },
+    })
+    const rateLine = JSON.stringify({
+      type: 'event_msg',
+      // Multi-byte text around the limits, so a chunk cut inside it must not corrupt the line.
+      note: 'é'.repeat(200_000),
+      payload: {
+        type: 'token_count',
+        rate_limits: {
+          primary: { used_percent: 41, window_minutes: 300, resets_in_seconds: 900 },
+        },
+      },
+    })
+    const filler = JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message' } })
+    write(
+      join(home, '.codex', 'sessions', '2026', '11', '17', 'rollout.jsonl'),
+      [filler, rateLine, ...Array.from({ length: 12_000 }, () => filler), ''].join('\n')
+    )
+    replies.set('chatgpt.com', { status: 401 })
+    const codex = (await host().connect('codex', true)).find(
+      (account) => account.provider === 'codex'
+    )!
+    expect(codex.state).toBe('ok')
+    expect(codex.windows[0]!.usedPercent).toBe(41)
+  })
+
   test('Claude through the Keychain waits for Connect, then reads it', async () => {
     const { host, replies, keychainReads } = setup({ platform: 'darwin' })
     replies.set('api.anthropic.com', {
