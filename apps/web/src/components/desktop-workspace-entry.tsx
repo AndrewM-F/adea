@@ -82,6 +82,8 @@ import {
   prepareDeviceLocalWorkspace,
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
+  createStartupRestoreHandoff,
+  watchStartupWorkspaceActivity,
   transitionDesktopWorkspaceIdentity,
   loadTemporaryWorkspaceCredential,
   type DesktopWorkspaceBootstrap,
@@ -186,6 +188,7 @@ export function DesktopWorkspaceEntry(props: {
   const [signInLink, setSignInLink] = createSignal<string | undefined>()
   const [workspaceState, setWorkspaceState] = createSignal<DesktopWorkspaceBootstrap | null>(null)
   const [session, setSession] = createSignal<DesktopSession | undefined>()
+  const [pendingRestoredSession, setPendingRestoredSession] = createSignal<DesktopSession>()
   const [nativeInventoryAuthorizationContext, setNativeInventoryAuthorizationContext] =
     createSignal<string | undefined>()
   // Lives with the Entry rather than the keyed resource view: a provider retired
@@ -333,6 +336,7 @@ export function DesktopWorkspaceEntry(props: {
   }
 
   const openWorkspace = async (activeSession?: DesktopSession) => {
+    setPendingRestoredSession(undefined)
     const requestIsCurrent = workspaceRequestGuard.begin()
     // Drop captured output and abort an old read before changing app identity.
     // A replacement is admitted only after this bootstrap's scope selection.
@@ -436,11 +440,21 @@ export function DesktopWorkspaceEntry(props: {
     let unlistenRefused: (() => void) | undefined
     const cleanup = () => {
       disposed = true
+      stopWatchingLocalActivity()
       unlisten?.()
       unlistenSettings?.()
       unlistenRefused?.()
       signInWait.settle()
     }
+
+    // A background refresh may finish after the person starts working. Retiring the local
+    // principal at that point would unmount editors and terminal drafts without warning.
+    const handoff = createStartupRestoreHandoff({
+      isLocalWorkspaceActive: () => workspaceState()?.deviceLocal === true,
+      defer: setPendingRestoredSession,
+      open: openWorkspace,
+    })
+    const stopWatchingLocalActivity = watchStartupWorkspaceActivity(window, handoff.recordActivity)
 
     const startupRequestIsCurrent = workspaceRequestGuard.begin()
     const startupIsCurrent = () => !disposed && !authCallbackObserved && startupRequestIsCurrent()
@@ -449,7 +463,7 @@ export function DesktopWorkspaceEntry(props: {
       openLocal: () =>
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
       restore: () => runtime.sessionManager.restore(),
-      openRestored: openWorkspace,
+      openRestored: handoff.openRestored,
     })
 
     async function receiveCallback() {
@@ -598,6 +612,18 @@ export function DesktopWorkspaceEntry(props: {
       <Show when={signInLink()}>
         {(link) => (
           <DesktopSignInLinkNotice link={link()} onDismiss={() => setSignInLink(undefined)} />
+        )}
+      </Show>
+      <Show when={pendingRestoredSession()}>
+        {(restored) => (
+          <Alert role="status" data-desktop-restored-session-notice>
+            <AlertDescription>
+              Your saved sign-in is ready. Save your work here before opening the saved workspace.
+              <Button variant="outline" onClick={() => void openWorkspace(restored())}>
+                Open saved workspace
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
       </Show>
       <Show when={accountGoneNotice()}>
