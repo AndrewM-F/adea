@@ -17,6 +17,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
   createDesktopAuthStore,
+  CredentialStorePendingError,
   createSystemKeychainPort,
   type DesktopAuthKeychainPort,
   type DesktopAuthStore,
@@ -837,24 +838,38 @@ export function createCommandSurface(
       throw new Error('local_content_revision_conflict')
   }
 
+  const finishAuth = (value: unknown) =>
+    authStore.flushed ? authStore.flushed().then(() => value) : value
+  const readAuth = (read: () => unknown) =>
+    authStore.flushed
+      ? authStore.flushed().then(async () => {
+          try {
+            return await finishAuth(read())
+          } catch (error) {
+            if (!(error instanceof CredentialStorePendingError)) throw error
+            await authStore.flushed!()
+            return read()
+          }
+        })
+      : read()
   const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
-    desktop_user_session_load: () => authStore.loadUserSession(),
+    desktop_user_session_load: () => readAuth(() => authStore.loadUserSession()),
     desktop_user_session_save: (args) => {
       authStore.saveUserSession(args?.session)
-      return null
+      return finishAuth(null)
     },
     desktop_user_session_clear: () => {
       authStore.clearUserSession()
-      return null
+      return finishAuth(null)
     },
-    desktop_auth_attempt_load: () => authStore.loadAuthorizationAttempt(),
+    desktop_auth_attempt_load: () => readAuth(() => authStore.loadAuthorizationAttempt()),
     desktop_auth_attempt_save: (args) => {
       authStore.saveAuthorizationAttempt(args?.attempt)
-      return null
+      return finishAuth(null)
     },
     desktop_auth_attempt_clear: () => {
       authStore.clearAuthorizationAttempt()
-      return null
+      return finishAuth(null)
     },
     desktop_auth_start: (args) => {
       const url = String(args?.authorizationUrl ?? '')
@@ -1002,14 +1017,15 @@ export function createCommandSurface(
       if (callback) clear('auth-callback.json')
       return callback
     },
-    desktop_temporary_workspace_load: () => authStore.loadTemporaryWorkspaceCredential(),
+    desktop_temporary_workspace_load: () =>
+      readAuth(() => authStore.loadTemporaryWorkspaceCredential()),
     desktop_temporary_workspace_save: (args) => {
       authStore.saveTemporaryWorkspaceCredential(args?.credential)
-      return null
+      return finishAuth(null)
     },
     desktop_temporary_workspace_clear: () => {
       authStore.clearTemporaryWorkspaceCredential()
-      return null
+      return finishAuth(null)
     },
     desktop_preferences_snapshot: () => desktopPreferences.snapshot(),
     desktop_preferences_compare_save: (args) =>
