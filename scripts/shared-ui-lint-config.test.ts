@@ -57,6 +57,7 @@ describe('shared UI lint configuration', () => {
       'no-class-list',
       'no-inline-styles',
       'require-action-button-tooltip',
+      'settings-rows-children',
     ]) {
       const rule = `adea/${name}`
       expect(config.rules[rule]).toBe('error')
