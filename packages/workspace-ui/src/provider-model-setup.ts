@@ -9,6 +9,10 @@
 // ref is a hash of that idempotency key) instead of a duplicate. A failure says how far setup got,
 // and an old connection is never revoked while a default still names it.
 import type { ApiProviderKey } from '@adea-ai/api-client'
+import {
+  MODEL_READINESS_REASON_CODES,
+  type ModelReadinessReasonCode,
+} from '@adea-ai/api-client/model-projections'
 import type {
   ApiModelChoice,
   ApiModelConnection,
@@ -56,15 +60,33 @@ export type ModelSetupResult =
 
 export type ModelSetupStage = 'inventory' | 'register' | 'defaults'
 
-/** Setup stopped at `stage`; `connection` is set when the registration itself succeeded. */
+/**
+ * Setup stopped at `stage`; `connection` is set when the registration itself succeeded. `reason` is
+ * the machine's readiness reason for the refusal, when it gave one (a provider that refused the key,
+ * a key that changed, a provider it could not reach), so the notice can say what to do.
+ */
 export class ModelSetupError extends Error {
   constructor(
     readonly stage: ModelSetupStage,
-    readonly connection?: ApiModelConnection
+    readonly connection?: ApiModelConnection,
+    readonly reason?: Exclude<ModelReadinessReasonCode, 'READY'>
   ) {
-    super(`model setup failed at ${stage}`)
+    super(`model setup failed at ${stage}${reason ? ` (${reason})` : ''}`)
     this.name = 'ModelSetupError'
   }
+}
+
+/** The machine's readiness reason carried by a refusal; undefined for anything else. */
+export function refusalReason(
+  error: unknown
+): Exclude<ModelReadinessReasonCode, 'READY'> | undefined {
+  if (!(error instanceof Error)) return undefined
+  const code = (error as { code?: unknown }).code
+  return typeof code === 'string' &&
+    code !== 'READY' &&
+    MODEL_READINESS_REASON_CODES.includes(code as ModelReadinessReasonCode)
+    ? (code as Exclude<ModelReadinessReasonCode, 'READY'>)
+    : undefined
 }
 
 /** The same registration for the same key revision, however many times it is attempted. */
@@ -103,7 +125,10 @@ export function migratedDefaults(
  * - an active connection of the provider belongs to an earlier revision of the key (the machine
  *   reports CREDENTIAL_REVISION_CHANGED), so a replacement did not finish registering, moving
  *   defaults or revoking the old connection;
- * - a saved default names a connection of the provider that is no longer active.
+ * - a saved default names a connection of the provider that is no longer active;
+ * - the workspace has no lead model while the provider has a ready one: a setup that registered
+ *   the connection but stopped before choosing the lead (or ran before setup chose one) left Octy
+ *   with nothing to run on, and Set up models finishes it.
  *
  * Other readiness reasons (an unreachable provider, a quota) are not setup problems.
  */
@@ -120,6 +145,8 @@ export function providerSetupNeeded(
       item.models.some((model) => model.readiness.reasonCode === 'CREDENTIAL_REVISION_CHANGED')
     )
   )
+    return true
+  if (!saved?.lead && active.some((item) => item.models.some((model) => model.readiness.ready)))
     return true
   const activeRefs = new Set(active.map((item) => item.connectionRef))
   const ownRefs = new Set(own.map((item) => item.connectionRef))
@@ -148,8 +175,29 @@ async function step<T>(
 ) {
   try {
     return await run()
-  } catch {
-    throw new ModelSetupError(stage, connection)
+  } catch (error) {
+    throw new ModelSetupError(stage, connection, refusalReason(error))
+  }
+}
+
+/** Reads of the inventory after a registration, before setup gives up on choosing the lead. */
+const FRESH_INVENTORY_ATTEMPTS = 3
+const FRESH_INVENTORY_BACKOFF_MS = 400
+
+/**
+ * The inventory with the new connection's models, to choose the lead from. The read right after
+ * a registration can miss (the machine is still answering the reads the registration set off), and
+ * the connection is already made by then, so it is read again a few times before setup stops.
+ */
+async function freshInventory(port: ModelSetupPort, connection: ApiModelConnection) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await port.inventory()
+    } catch (error) {
+      if (attempt >= FRESH_INVENTORY_ATTEMPTS)
+        throw new ModelSetupError('inventory', connection, refusalReason(error))
+      await new Promise((resolve) => setTimeout(resolve, FRESH_INVENTORY_BACKOFF_MS * attempt))
+    }
   }
 }
 
@@ -202,7 +250,7 @@ export async function setUpProviderModels(
     let choices = migration?.choices
     let lead: ApiModelChoice | undefined
     if (!(choices?.lead ?? saved?.lead)) {
-      const fresh = await step('inventory', port.inventory, connection)
+      const fresh = await freshInventory(port, connection)
       lead = startingModel(key.provider, fresh.connections)
       if (lead) {
         const base = choices ?? {
@@ -227,11 +275,11 @@ export async function setUpProviderModels(
       leadModel = lead?.providerModel
       final = { revision: revision + 1, ...choices }
       break
-    } catch {
+    } catch (error) {
       // Only a moved revision is worth another try: anything else is a refusal.
       const now = await step('defaults', port.defaults, connection)
       if ((now.defaults?.revision ?? 0) === revision || attempt >= DEFAULTS_ATTEMPTS)
-        throw new ModelSetupError('defaults', connection)
+        throw new ModelSetupError('defaults', connection, refusalReason(error))
     }
   }
 
