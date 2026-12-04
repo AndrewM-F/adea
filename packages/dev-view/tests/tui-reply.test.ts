@@ -7,6 +7,7 @@ import {
   tuiInputBytes,
   tuiReply,
   tuiReplyLines,
+  tuiScreenText,
   tuiScreenWorking,
   tuiShowsTyped,
 } from '../src/chat/model/tui-reply'
@@ -229,4 +230,23 @@ test('a typed message shows once a line holds its start, or the CLI folded it as
   expect(
     tuiShowsTyped(before, screen(['Welcome', '> [Pasted text #1 +40 lines]'], 0), 'a\nb')
   ).toBe(true)
+})
+
+test("a CLI's own question shows as its screen does: marker, options and key hints kept", () => {
+  const asking = screen(
+    [
+      '╭──────────────────────────────────────╮',
+      '│ Trust this folder?                   │',
+      '│ /tmp/work                            │',
+      '│ > 1. Trust and continue              │',
+      '│   2. Back                            │',
+      '╰──────────────────────────────────────╯',
+      '  enter continue · esc back · ^c quit',
+    ],
+    0,
+    true
+  )
+  expect(tuiScreenText(asking)).toBe(
+    '```text\nTrust this folder?\n/tmp/work\n> 1. Trust and continue\n  2. Back\n  enter continue · esc back · ^c quit\n```'
+  )
 })
