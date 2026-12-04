@@ -7041,9 +7041,18 @@ chat, on a session whose agent runs in a terminal, cancels that run, ends its
 terminal with `dev.terminal.terminate`, polls `dev.harness.runs` and
 `dev.terminal.list` (5 s at most) until neither is live, then launches the
 same installation, profile, model and level on the structured lane with the
-run's id (`handoffToChat`). When the host refuses the resume with
-`capability_unavailable` or `not_found`, chat launches once more without it
-and the harness starts a fresh conversation. Any other refusal stands.
+run's id (`handoffToChat`). Continue in CLI goes the other way, on a session
+whose agent runs in chat (its structured run live or ended): it cancels that
+run, closes a structured connection still `ready` with
+`dev.harness.acpClose`, polls `dev.harness.runs` and
+`dev.harness.acpConnections` (5 s at most) until neither is live, then
+launches the same installation, profile, model and level with
+`attachTerminal` and the run's id (`handoffToTerminal`). Dev view shows the
+new run's terminal in the agent's pane, which it fills only when nothing runs
+there (else the terminal opens beside it), and flips the pane to the CLI.
+Either way, when the host refuses the resume with `capability_unavailable` or
+`not_found`, the handoff launches once more without it and the harness starts
+a fresh conversation. Any other refusal stands.
 
 ### Initial prompt delivery
 

@@ -40,7 +40,12 @@ import { createFollowUpQueuePort, type FollowUpQueuePort } from './follow-ups'
 import { createCheckpointRestorePort, type CheckpointRestorePort } from './checkpoint-restore'
 import { createAttachmentPort, type AttachmentPort } from './attachments'
 import { conversationTitle } from './thread-title'
-import { handoffTerminalRunToChat, launchContinuing } from './conversation-handoff'
+import {
+  handoffStructuredRunToTerminal,
+  handoffTerminalRunToChat,
+  launchContinuing,
+  type TerminalHandoff,
+} from './conversation-handoff'
 
 export * from './commands'
 export * from './handoff'
@@ -52,6 +57,7 @@ export * from './history'
 export * from './follow-ups'
 export * from './checkpoint-restore'
 export * from './attachments'
+export type { TerminalHandoff } from './conversation-handoff'
 
 const lifecycleByEvent: Readonly<Record<string, ChatConversationStatus>> = {
   'session.starting': 'preparing',
@@ -284,6 +290,13 @@ export type ChatConversationModel = Readonly<{
    * starts the same harness on the structured lane reopening its conversation, as `relaunch`.
    */
   handoffToChat(runtimeSessionId: string, harnessRunId?: string): Promise<ChatConversation>
+  /**
+   * Moves the session's agent from chat into its CLI: stops the structured run (the active one, or
+   * `harnessRunId`, which may have ended), closes a structured connection still open, waits a
+   * bounded time for the host to see both gone, and starts the same harness in a new terminal
+   * reopening its conversation, as `relaunch`. Resolves with that terminal, when the host names it.
+   */
+  handoffToTerminal(runtimeSessionId: string, harnessRunId?: string): Promise<TerminalHandoff>
   attach(runtimeSessionId: string): Promise<ChatConversation>
   list(options?: {
     projectId?: string
@@ -902,26 +915,27 @@ export function createChatConversationModel(
     input: ConversationLaunchInput,
     fromHarnessRunId: string
   ) => launchContinuing(launch, runtimeSessionId, input, fromHarnessRunId)
+  const handoffDeps = {
+    service,
+    scope,
+    conversation: async (id: string) =>
+      sessions.has(id) ? requireConversation(id) : await attach(id),
+    cancel: (id: string, runId: string) => mutateSession(id, 'dev.session.cancelHarness', runId),
+    refresh,
+    launch,
+    ...(options.handoffWait ? { wait: options.handoffWait } : {}),
+  }
   const handoffToChat = (runtimeSessionId: string, harnessRunId?: string) =>
-    handoffTerminalRunToChat(
-      {
-        service,
-        scope,
-        conversation: async (id) => (sessions.has(id) ? requireConversation(id) : await attach(id)),
-        cancel: (id, runId) => mutateSession(id, 'dev.session.cancelHarness', runId),
-        refresh,
-        launch,
-        ...(options.handoffWait ? { wait: options.handoffWait } : {}),
-      },
-      runtimeSessionId,
-      harnessRunId
-    )
+    handoffTerminalRunToChat(handoffDeps, runtimeSessionId, harnessRunId)
+  const handoffToTerminal = (runtimeSessionId: string, harnessRunId?: string) =>
+    handoffStructuredRunToTerminal(handoffDeps, runtimeSessionId, harnessRunId)
 
   return {
     create,
     launch,
     relaunch,
     handoffToChat,
+    handoffToTerminal,
     attach,
     runState,
     async list(listOptions = {}) {
