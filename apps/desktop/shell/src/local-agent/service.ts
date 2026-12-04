@@ -405,7 +405,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     try {
       return await next
-    } catch {
+    } catch (error) {
+      // The renderer only learns "unavailable"; the code says why (LOCAL_HOST_KEYRING_REFUSED, ...).
+      const code =
+        isRecord(error) && typeof error.code === 'string' ? error.code : 'LOCAL_HOST_SESSION_FAILED'
+      console.error(`local agent: the host session did not open (${code})`)
       throw new Refusal(503, 'local_agent_unavailable')
     }
   }

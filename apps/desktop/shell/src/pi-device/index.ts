@@ -52,7 +52,7 @@ import { reapStalePiHost } from './stale-host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
 import { deriveLocalPiDevicePairing } from './local-pairing'
-import { pairPiDevice, PiDevicePairingError } from './pairing'
+import { pairPiDevice, PiDevicePairingError, type PiDevicePairing } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
 import {
@@ -127,6 +127,10 @@ export function readPiHostBundlePin(
 }
 
 export const PI_HOST_DEFAULT_PORT = 3210
+
+/** Where this machine keeps the relay keyring it accepted for a pairing's workspace. */
+const relayKeyringStatePath = (dataDir: string, pairing: PiDevicePairing): string =>
+  join(dataDir, 'components', 'pi-relay', `${pairing.controlPlaneWorkspaceId}.keyring.json`)
 
 const listenOnLoopback = (candidate: number) =>
   new Promise<number | undefined>((resolve) => {
@@ -618,12 +622,7 @@ export function createPiDeviceManager(
     if (!(await stopRunning())) return 'host_not_ready'
     if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     let hostState: PiHostState = 'running'
-    const keyringStatePath = join(
-      options.dataDir,
-      'components',
-      'pi-relay',
-      `${pairing.controlPlaneWorkspaceId}.keyring.json`
-    )
+    const keyringStatePath = relayKeyringStatePath(options.dataDir, pairing)
     // The host's first relay keyring extends the head this machine paired with (CP190-F45).
     try {
       seedPairingKeyringHead(keyringStatePath, pairing)
@@ -940,6 +939,11 @@ export function createPiDeviceManager(
       pidFile: join(options.dataDir, 'pi-host.pid'),
       pairing,
       identity,
+      // The local session installs a keyring on this host too (host-session.ts). A host that names
+      // no head file refuses every keyring (pi-host 10.3.7 and later), so without it each local call
+      // failed with LOCAL_HOST_KEYRING_REFUSED. No desktop keyring backs a device-local pairing, so
+      // the file stays absent and the host anchors its first keyring to this machine's own key.
+      keyringHeadFile: keyringHeadPath(relayKeyringStatePath(options.dataDir, pairing)),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),

@@ -1304,4 +1304,41 @@ describe("this computer's agent host", () => {
     ready = true
     expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: true })
   })
+
+  test('a ready host that refuses the session keyring logs why the session did not open', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 9), identity)
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'k.sqlite')),
+      scope: () => ({ identity, pairing }),
+      host: () => ({
+        hostOrigin: 'http://127.0.0.1:3210',
+        pairing,
+        identity,
+        ready: () => true,
+        recheck: () => undefined,
+      }),
+      // A host started without PI_HOST_RELAY_KEYRING_HEAD_FILE refuses every keyring PUT.
+      fetchImpl: (async () =>
+        Response.json(
+          { error: { code: 'PI_HOST_CONFIGURATION_REQUIRED:PI_HOST_RELAY_KEYRING_HEAD_FILE' } },
+          { status: 409 }
+        )) as unknown as typeof fetch,
+    })
+    const logged: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => logged.push(args.map(String).join(' '))
+    try {
+      expect(
+        await local
+          .invoke('models', 'listModelConnections', ['wrk'])
+          .catch((error: Error) => error.message)
+      ).toBe('local_agent_unavailable')
+    } finally {
+      console.error = original
+    }
+    expect(logged).toEqual([
+      'local agent: the host session did not open (LOCAL_HOST_KEYRING_REFUSED)',
+    ])
+  })
 })
