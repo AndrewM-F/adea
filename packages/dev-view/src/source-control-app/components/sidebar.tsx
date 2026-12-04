@@ -117,7 +117,7 @@ function ProjectRow(props: {
             {(control) => (
               <ActionButton
                 variant="ghost"
-                size="icon-2xs"
+                size="icon-xs"
                 tooltip={control().label}
                 aria-label={control().label}
                 onClick={() => props.state.setRepoHidden(props.row.repoId, props.hidden !== true)}

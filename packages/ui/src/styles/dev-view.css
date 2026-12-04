@@ -823,7 +823,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: calc(var(--spacing) * 0.5);
+  gap: calc(var(--spacing) * 1);
 }
 
 .dev-pane-action-tip {

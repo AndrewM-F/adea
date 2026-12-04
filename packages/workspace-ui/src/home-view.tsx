@@ -508,7 +508,7 @@ function Widget(props: {
             <span class="opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
               <ActionButton
                 variant="ghost"
-                size="icon-2xs"
+                size="icon-xs"
                 aria-label={`Move ${props.title}`}
                 aria-description={MOVE_HINT}
                 tooltip={MOVE_HINT}
@@ -1046,7 +1046,7 @@ export function HomeView(props: HomeViewProps) {
                 <span class="flex items-center opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
                   <ActionButton
                     variant="ghost"
-                    size="icon-2xs"
+                    size="icon-xs"
                     aria-label={
                       settings().usageView === 'gauges' ? 'Show as bars' : 'Show as rings'
                     }
@@ -1174,7 +1174,7 @@ export function HomeView(props: HomeViewProps) {
                     <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
                       <ActionButton
                         variant="ghost"
-                        size="icon-2xs"
+                        size="icon-xs"
                         aria-label={`Remove ${reminder.text}`}
                         tooltip="Remove"
                         onClick={() =>

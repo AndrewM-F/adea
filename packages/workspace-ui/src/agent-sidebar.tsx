@@ -525,7 +525,7 @@ function ConversationsSection(props: {
         <ActionButton
           type="button"
           variant="ghost"
-          size="icon-md"
+          size="icon-xs"
           touchTarget={props.touchTarget}
           tooltip={props.tooltips === false ? undefined : 'New conversation with the lead Agent'}
           aria-label="New conversation"

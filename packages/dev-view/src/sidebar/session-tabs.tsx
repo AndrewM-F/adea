@@ -213,7 +213,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
             <ActionButton
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
               tooltip="New session"
               tooltipShortcut={shortcutTooltip('dev.new-session')}
               aria-keyshortcuts={shortcutAria('dev.new-session')}
@@ -250,7 +250,7 @@ function StartInMenu(props: {
         as={ActionButton}
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         class="w-4"
         tooltip="Start in"
         aria-label="Choose where New session starts"

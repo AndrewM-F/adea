@@ -87,7 +87,7 @@ function PaneAction(props: {
       type="button"
       // A pressed action holds the accent's own tint, the side rail's active treatment.
       variant={props.pressed ? 'subtle' : 'ghost'}
-      size="icon-xs"
+      size="icon-sm"
       tooltip={props.title}
       // A disabled action's chord does nothing either, so its tooltip draws no keys.
       tooltipShortcut={props.disabled ? undefined : caps()}

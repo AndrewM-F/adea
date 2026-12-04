@@ -146,7 +146,7 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                     <ActionButton
                       type="button"
                       variant="ghost"
-                      size="icon-2xs"
+                      size="icon-xs"
                       data-tab-close=""
                       tooltip={tab()?.dirty ? 'Unsaved changes. Close' : 'Close'}
                       aria-label={`Close ${relativePath()}`}

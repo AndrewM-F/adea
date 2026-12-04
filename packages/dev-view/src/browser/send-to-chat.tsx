@@ -455,7 +455,7 @@ export function SendTargetPicker(props: { controller: SendToChat }) {
           <ActionButton
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             tooltip="Cancel"
             aria-label="Cancel sending"
             onClick={() => props.controller.cancelPick()}

@@ -146,7 +146,7 @@ export function LaunchMenu(
           type="button"
           // Outlined so it reads as a button, with the terminal icon or the running agent's mark.
           variant="outline"
-          size="icon-xs"
+          size="icon-sm"
           tooltip={label()}
           aria-label={label()}
           data-chip="agent"

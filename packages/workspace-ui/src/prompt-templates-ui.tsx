@@ -212,7 +212,7 @@ export function PromptTemplatesSettings() {
                   <ActionButton
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     tooltip="Move up"
                     aria-label={`Move ${template.title} up`}
                     disabled={index() === 0}
@@ -223,7 +223,7 @@ export function PromptTemplatesSettings() {
                   <ActionButton
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     tooltip="Move down"
                     aria-label={`Move ${template.title} down`}
                     disabled={index() === templates().length - 1}
@@ -234,7 +234,7 @@ export function PromptTemplatesSettings() {
                   <ActionButton
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     tooltip="Edit"
                     aria-label={`Edit ${template.title}`}
                     onClick={() => setEditing(template)}
@@ -244,7 +244,7 @@ export function PromptTemplatesSettings() {
                   <ActionButton
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     tooltip="Delete"
                     aria-label={`Delete ${template.title}`}
                     onClick={() => removePromptTemplate(template.id)}
