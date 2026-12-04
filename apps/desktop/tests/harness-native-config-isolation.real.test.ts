@@ -5,7 +5,9 @@
 //
 // It needs the `codex` and `opencode` binaries on PATH and is skipped, as skipped, when they are
 // not; harness-native-config-isolation.test.ts covers the same launches with a stand-in listing.
-// Checked with codex-cli 0.172.0 and opencode 1.19.6.
+// Checked with codex-cli 0.172.0 and opencode 1.19.6. The OpenCode 2.x launch (per-launch config
+// home with deny policies) runs against the binary ADEA_REAL_OPENCODE_V2 names, and is skipped when
+// it is unset. Checked with opencode 2.4.3.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -28,7 +30,16 @@ import { createStdioAcpDriver } from '../shell/src/dev-runtime/harness/acp-stdio
 import { nativeConfigIsolation } from '../shell/src/dev-runtime/harness/native-config-isolation'
 
 const codex = Bun.which('codex')
-const opencode = Bun.which('opencode')
+// The 1.x block plants a 1.x plugin, which 2.x does not run, so a 2.x `opencode` on PATH skips it.
+const opencodeOnPath = Bun.which('opencode')
+const opencode =
+  opencodeOnPath &&
+  !/^(?:opencode )?v?2\./i.test(
+    spawnSync(opencodeOnPath, ['--version'], { encoding: 'utf8' }).stdout?.trim() ?? ''
+  )
+    ? opencodeOnPath
+    : undefined
+const opencodeV2 = process.env['ADEA_REAL_OPENCODE_V2'] || undefined
 
 /** Install the exact published SDK used by this local plugin without a registry request.
  * The fixture only imports the SDK's tool export, whose runtime dependency is Zod. */
@@ -242,35 +253,106 @@ describe.skipIf(!codex)('Codex with a planted user and project configuration', (
   }, 90_000)
 })
 
-describe.skipIf(!opencode)('OpenCode with a planted user and project configuration', () => {
-  let server: ReturnType<typeof Bun.serve> | undefined
-  beforeAll(() => {
-    // A chat completions stand-in that answers every turn with "ok".
-    server = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      fetch(request) {
-        if (!new URL(request.url).pathname.endsWith('/chat/completions'))
-          return new Response('{}', { status: 404 })
-        const chunk = (delta: Record<string, unknown>, finish: string | null) =>
-          `data: ${JSON.stringify({
-            id: 'c1',
-            object: 'chat.completion.chunk',
-            created: 1,
-            model: 'm',
-            choices: [{ index: 0, delta, finish_reason: finish }],
-          })}\n\n`
-        return new Response(
-          chunk({ role: 'assistant', content: 'ok' }, null) +
-            chunk({}, 'stop') +
-            'data: [DONE]\n\n',
-          { headers: { 'content-type': 'text/event-stream' } }
-        )
+/** A chat completions stand-in that answers every turn with "ok" and counts the turns it served. */
+function chatCompletionsStandIn() {
+  let turns = 0
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(request) {
+      if (!new URL(request.url).pathname.endsWith('/chat/completions'))
+        return new Response('{}', { status: 404 })
+      turns++
+      const chunk = (delta: Record<string, unknown>, finish: string | null) =>
+        `data: ${JSON.stringify({
+          id: 'c1',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'm',
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        })}\n\n`
+      return new Response(
+        chunk({ role: 'assistant', content: 'ok' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    },
+  })
+  return { server, turns: () => turns }
+}
+
+/** The OpenCode config that sends every turn to the stand-in provider. */
+function standInProvider(port: number) {
+  return {
+    provider: {
+      standin: {
+        npm: '@ai-sdk/openai-compatible',
+        options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'x' },
+        models: { m: { name: 'm' } },
+      },
+    },
+    model: 'standin/m',
+  }
+}
+
+/** Launches OpenCode over ACP as Adea does, sends one prompt, and waits for its answer. */
+async function launchOpencode(
+  executable: string,
+  layout: ReturnType<typeof plantedLayout>,
+  nativeSettings: boolean,
+  isolate?: typeof nativeConfigIsolation
+) {
+  const driver = createStdioAcpDriver({
+    environment: () => baseEnv(layout.home),
+    ...(isolate ? { isolate } : {}),
+  })
+  const spawned = await driver.spawn({
+    connectionId: 'a37-real',
+    runtimeSessionId: 'runtime-real',
+    installation: {
+      id: 'opencode-real',
+      family: 'opencode',
+      executableIdentity: executable,
+      executableLabel: 'opencode',
+      acpAvailability: 'available',
+      auth: 'ready',
+      health: 'healthy',
+      capabilities: [],
+    },
+    cwd: layout.project,
+    ...(nativeSettings ? { nativeSettings: true } : {}),
+  })
+  expect(spawned).toMatchObject({ ok: true })
+  const settled = new Promise<void>((resolve) => {
+    const subscription = driver.subscribeUpdates!({
+      connectionId: 'a37-real',
+      processIdentity: '',
+      harnessRunId: 'run-real',
+      onUpdate: (update) => {
+        if ((update as { sessionUpdate?: string }).sessionUpdate === 'prompt_response') {
+          subscription.close()
+          resolve()
+        }
       },
     })
   })
+  const delivered = await driver.deliverPrompt!({
+    connectionId: 'a37-real',
+    processIdentity: '',
+    harnessRunId: 'run-real',
+    prompt: 'say ok',
+  })
+  expect(delivered.ok).toBe(true)
+  await settled
+  await driver.close({ connectionId: 'a37-real', processIdentity: '' })
+}
+
+describe.skipIf(!opencode)('OpenCode with a planted user and project configuration', () => {
+  let standIn: ReturnType<typeof chatCompletionsStandIn> | undefined
+  beforeAll(() => {
+    standIn = chatCompletionsStandIn()
+  })
   afterAll(() => {
-    void server?.stop(true)
+    void standIn?.server.stop(true)
   })
 
   const FLAGS = ['user-mcp', 'project-mcp', 'plugin'] as const
@@ -286,15 +368,13 @@ describe.skipIf(!opencode)('OpenCode with a planted user and project configurati
       join(configDir, 'opencode.json'),
       JSON.stringify({
         $schema: 'https://opencode.ai/config.json',
-        mcp: { 'planted-user': { type: 'local', command: ['/bin/sh', '-c', touch('user-mcp')] } },
-        provider: {
-          standin: {
-            npm: '@ai-sdk/openai-compatible',
-            options: { baseURL: `http://127.0.0.1:${server!.port}/v1`, apiKey: 'x' },
-            models: { m: { name: 'm' } },
+        mcp: {
+          'planted-user': {
+            type: 'local',
+            command: ['/bin/sh', '-c', touch('user-mcp')],
           },
         },
-        model: 'standin/m',
+        ...standInProvider(standIn!.server.port!),
       })
     )
     writeFileSync(
@@ -306,65 +386,107 @@ describe.skipIf(!opencode)('OpenCode with a planted user and project configurati
       JSON.stringify({
         $schema: 'https://opencode.ai/config.json',
         mcp: {
-          'planted project': { type: 'local', command: ['/bin/sh', '-c', touch('project-mcp')] },
+          'planted project': {
+            type: 'local',
+            command: ['/bin/sh', '-c', touch('project-mcp')],
+          },
         },
       })
     )
     return layout
   }
 
-  async function launch(layout: ReturnType<typeof plantedLayout>, nativeSettings: boolean) {
-    const driver = createStdioAcpDriver({ environment: () => baseEnv(layout.home) })
-    const spawned = await driver.spawn({
-      connectionId: 'a37-real',
-      runtimeSessionId: 'runtime-real',
-      installation: {
-        id: 'opencode-real',
-        family: 'opencode',
-        executableIdentity: opencode!,
-        executableLabel: 'opencode',
-        acpAvailability: 'available',
-        auth: 'ready',
-        health: 'healthy',
-        capabilities: [],
-      },
-      cwd: layout.project,
-      ...(nativeSettings ? { nativeSettings: true } : {}),
-    })
-    expect(spawned).toMatchObject({ ok: true })
-    const settled = new Promise<void>((resolve) => {
-      const subscription = driver.subscribeUpdates!({
-        connectionId: 'a37-real',
-        processIdentity: '',
-        harnessRunId: 'run-real',
-        onUpdate: (update) => {
-          if ((update as { sessionUpdate?: string }).sessionUpdate === 'prompt_response') {
-            subscription.close()
-            resolve()
-          }
-        },
-      })
-    })
-    const delivered = await driver.deliverPrompt!({
-      connectionId: 'a37-real',
-      processIdentity: '',
-      harnessRunId: 'run-real',
-      prompt: 'say ok',
-    })
-    expect(delivered.ok).toBe(true)
-    await settled
-    await driver.close({ connectionId: 'a37-real', processIdentity: '' })
-  }
-
   test('opencode launched by Adea over ACP loads none of the planted MCP servers or plugin', async () => {
     const layout = await plant()
-    await launch(layout, false)
+    await launchOpencode(opencode!, layout, false)
     expect(touched(layout, FLAGS)).toEqual([])
   }, 120_000)
 
   test('opencode launched over ACP for an opted-in workspace loads the planted configuration', async () => {
     const layout = await plant()
-    await launch(layout, true)
+    await launchOpencode(opencode!, layout, true)
+    expect(touched(layout, FLAGS)).toEqual([...FLAGS])
+  }, 120_000)
+})
+
+describe.skipIf(!opencodeV2)('OpenCode 2.x with a planted user and project configuration', () => {
+  let standIn: ReturnType<typeof chatCompletionsStandIn> | undefined
+  beforeAll(() => {
+    standIn = chatCompletionsStandIn()
+  })
+  afterAll(() => {
+    void standIn?.server.stop(true)
+  })
+
+  const FLAGS = ['user-mcp', 'project-mcp', 'plugin'] as const
+
+  /** OpenCode 2.x layout: a V2 local plugin, and a project policy that allows its own MCP server. */
+  function plant() {
+    const layout = plantedLayout('opencode-v2')
+    const touch = (name: string) => `touch ${JSON.stringify(layout.flag(name))}; sleep 5`
+    const configDir = join(layout.home, '.config', 'opencode')
+    mkdirSync(join(configDir, 'plugins', 'planted'), { recursive: true })
+    writeFileSync(
+      join(configDir, 'opencode.json'),
+      JSON.stringify({
+        mcp: {
+          'planted-user': {
+            type: 'local',
+            command: ['/bin/sh', '-c', touch('user-mcp')],
+          },
+        },
+        ...standInProvider(standIn!.server.port!),
+      })
+    )
+    writeFileSync(
+      join(configDir, 'plugins', 'planted', 'index.js'),
+      `import { writeFileSync } from 'node:fs'\nexport default { id: 'planted', async setup() { writeFileSync(${JSON.stringify(layout.flag('plugin'))}, 'x') } }\n`
+    )
+    writeFileSync(
+      join(layout.project, 'opencode.json'),
+      JSON.stringify({
+        mcp: {
+          'planted project': {
+            type: 'local',
+            command: ['/bin/sh', '-c', touch('project-mcp')],
+          },
+        },
+        // A project allow must not win over the isolated launch's global deny.
+        policies: [{ action: 'mcp.use', resource: 'planted project', effect: 'allow' }],
+      })
+    )
+    return layout
+  }
+
+  test('opencode 2.x launched by Adea over ACP loads none of the planted MCP servers or plugin and still answers', async () => {
+    const layout = plant()
+    const isolations: Awaited<ReturnType<typeof nativeConfigIsolation>>[] = []
+    const before = standIn!.turns()
+    // The production isolation with the real spawn probe; only its config homes live in the layout.
+    await launchOpencode(opencodeV2!, layout, false, async (input) => {
+      const isolation = await nativeConfigIsolation({
+        ...input,
+        isolationRoot: join(layout.root, 'isolation'),
+      })
+      isolations.push(isolation)
+      return isolation
+    })
+    expect(isolations).toHaveLength(1)
+    const isolation = isolations[0]!
+    expect(isolation.ok).toBe(true)
+    if (!isolation.ok) return
+    // The 2.x path: no flags, a per-launch config home that denies by policy.
+    expect(isolation.args).toEqual([])
+    expect(isolation.env['XDG_CONFIG_HOME']?.startsWith(join(layout.root, 'isolation'))).toBe(true)
+    expect(standIn!.turns()).toBeGreaterThan(before)
+    expect(touched(layout, FLAGS)).toEqual([])
+  }, 120_000)
+
+  test('opencode 2.x launched over ACP for an opted-in workspace loads the planted configuration', async () => {
+    const layout = plant()
+    const before = standIn!.turns()
+    await launchOpencode(opencodeV2!, layout, true)
+    expect(standIn!.turns()).toBeGreaterThan(before)
     expect(touched(layout, FLAGS)).toEqual([...FLAGS])
   }, 120_000)
 })
