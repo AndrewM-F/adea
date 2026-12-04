@@ -1,5 +1,79 @@
 # Changelog
 
+## [0.147.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.146.0...v0.147.0) (2026-12-04)
+
+
+### Features
+
+* **appearance:** follow the system theme by default ([3811dff](https://gitlab.com/adea-ai/ade/adea/commit/3811dff47b74e61e33b789b206bb62c87612ca15))
+* **appearance:** follow the system theme without a toggle ([397409c](https://gitlab.com/adea-ai/ade/adea/commit/397409cb4b289ced816d5200c6d9b93655c7bbd1))
+* **design:** add the Design view to the App Library ([9d214d7](https://gitlab.com/adea-ai/ade/adea/commit/9d214d7f8046354892e88bc40aba8f4c5737c228))
+* **dev-view:** pane icon tiles, hover pane list and working dots on session tabs ([236ed26](https://gitlab.com/adea-ai/ade/adea/commit/236ed2684001dc1f21f70e2d066dcae06717dc74))
+* **machines:** Dev work on account machines, remove a folder, pick where New session starts ([3d7be3e](https://gitlab.com/adea-ai/ade/adea/commit/3d7be3e019a10b5e0493b82b3d22cb5a6d512a1d))
+
+
+### Bug Fixes
+
+* **agent:** run Octy on a ready model and make provider setup clear ([3e37e03](https://gitlab.com/adea-ai/ade/adea/commit/3e37e0364012ff11bd2df420878bff0ce931fc92))
+* **appearance:** respect explicit system theme choices ([32be5af](https://gitlab.com/adea-ai/ade/adea/commit/32be5af159836d1f9b7618ca39a4ed24157e3822))
+* **ci:** pin resilient release evidence helper ([4bfbbfc](https://gitlab.com/adea-ai/ade/adea/commit/4bfbbfcc0eab38a1abeef76c84f309b18e03225e))
+* **cli:** run whoami and icacls from System32 so adea serve works under Git Bash ([09d2e2b](https://gitlab.com/adea-ai/ade/adea/commit/09d2e2b2175e9e45e75a36c9fd7bd753bdcfd296))
+* **deps:** update adea-ai design system ([24b907c](https://gitlab.com/adea-ai/ade/adea/commit/24b907c938749b74cd2322cc110b571b2862d2d5))
+* **deps:** update external non-major dependencies ([6f08fd7](https://gitlab.com/adea-ai/ade/adea/commit/6f08fd74e5945200a6d39cdca4fe40c20dcef107))
+* **desktop:** give the Linux Setup installer an app icon ([3ce2fd1](https://gitlab.com/adea-ai/ade/adea/commit/3ce2fd10a727f19323ae51c699d606e3c0716f5f))
+* **desktop:** give the Windows app the Adea icon instead of Bun's ([89993c5](https://gitlab.com/adea-ai/ade/adea/commit/89993c5a124828da6381f39410efd521e9a4af60))
+* **desktop:** make sign-in work on Linux and Windows ([87e268d](https://gitlab.com/adea-ai/ade/adea/commit/87e268d3e7523863d88f4ccec19053738077943f))
+* **desktop:** read app archives without the zstd program so release:inspect runs on Windows ([ac164bd](https://gitlab.com/adea-ai/ade/adea/commit/ac164bda8ab26fd1ca5c0cdb39e6d60884a75af4))
+* **desktop:** start the Pi host in installed Windows and Linux apps ([3d2471c](https://gitlab.com/adea-ai/ade/adea/commit/3d2471cdc0d287650d30ee204a8615be84030eda))
+* **desktop:** turn Goose telemetry off when Adea starts it ([6c516fd](https://gitlab.com/adea-ai/ade/adea/commit/6c516fd93e207d903888baf4820db9517d5beea1))
+* **dev-runtime:** end an archived session’s terminals ([b6701d9](https://gitlab.com/adea-ai/ade/adea/commit/b6701d9ba37458febf748239632457d955403ef3))
+* **dev-view:** hover focus reaches a file just opened in the editor ([312eeb8](https://gitlab.com/adea-ai/ade/adea/commit/312eeb8dbfcc1cdd2d707ca9e3448fcf6e41b907))
+* **dev-view:** keep the keys on the grid when a terminal runs a program ([6678f52](https://gitlab.com/adea-ai/ade/adea/commit/6678f528d97c659bea5ca742e0032cfda590ffde))
+* **install:** close the Windows installer window on its own ([7565dda](https://gitlab.com/adea-ai/ade/adea/commit/7565dda13a6923745c172e22008d97e7cd320989))
+* keep harness update diagnostics safe to display ([7d14102](https://gitlab.com/adea-ai/ade/adea/commit/7d14102be5d6032306e1ec272573c35066dfbf9a))
+* **providers:** finish model setup when only the lead pick was left ([45a6e12](https://gitlab.com/adea-ai/ade/adea/commit/45a6e1236143bebb2eea6744a5c2516ea0fbdd2c))
+* **relay:** collect a queued turn's answer live when its machine comes back ([9256d74](https://gitlab.com/adea-ai/ade/adea/commit/9256d741815a015297d718efadbe5c3faa2b77d8))
+* **release:** pin qualified history helper ([69d6f27](https://gitlab.com/adea-ai/ade/adea/commit/69d6f27f2ad647ce6a2ac73b43954792120e4c38))
+* tonight's nightly failures in provider setup, settings and e2e harnesses ([4c9e1e4](https://gitlab.com/adea-ai/ade/adea/commit/4c9e1e418552fba53944ee89a4e6fc783c6e15e6))
+* **top-bar:** keep the corner counts in the bell and threads toggle names ([ffb2df1](https://gitlab.com/adea-ai/ade/adea/commit/ffb2df1cd03dc0faefd77f5f8254dbdd98d597a6))
+* **top-bar:** one corner badge for the sidebar toggle and the bell ([6bfb22d](https://gitlab.com/adea-ai/ade/adea/commit/6bfb22d867159207c775c53b1713b532cad02335))
+* **workspace-nav:** keep sidebar rows mounted through live session updates ([0069aa2](https://gitlab.com/adea-ai/ade/adea/commit/0069aa2922cd86bc320a4af221ac75b918188174))
+* **workspace-nav:** retain sidebar change ancestry ([61f3b51](https://gitlab.com/adea-ai/ade/adea/commit/61f3b51d9cebef27f1140b6ed44f3034d042576f))
+
+
+### Performance
+
+* reconcile memory improvements with current main ([b985035](https://gitlab.com/adea-ai/ade/adea/commit/b9850358174d37ba021a8668df6313a59be86c53))
+
+
+### Documentation
+
+* **ci:** correct release merge guidance ([b7079f7](https://gitlab.com/adea-ai/ade/adea/commit/b7079f734e97d48ff317b74a7983fda78f81f7d5))
+* **ci:** update merge workflow guidance ([8288265](https://gitlab.com/adea-ai/ade/adea/commit/828826584d9e44ae1199cb125473b8d0c9aa9ac0))
+* **desktop:** clarify durable keyring writes ([4c7a9ea](https://gitlab.com/adea-ai/ade/adea/commit/4c7a9eab41a240afb62005936742d2875a3a3cda))
+* **evidence:** record Linux reinstall recovery and the shared chat component map ([d164572](https://gitlab.com/adea-ai/ade/adea/commit/d1645729e639824ae9821808f38c634e2891a551))
+* update free-plan merge guidance ([391bf71](https://gitlab.com/adea-ai/ade/adea/commit/391bf7191a3380352a1cd5d716e7fec6d58dcf0a))
+
+
+### Tests
+
+* **desktop:** sync keyring durability regression coverage ([7a809c9](https://gitlab.com/adea-ai/ade/adea/commit/7a809c9a2d35ecea29282d749aa6bc54d687eb6d))
+* **pi-host:** record bounded readiness exit results ([b1f0593](https://gitlab.com/adea-ai/ade/adea/commit/b1f05933128ffd199d7fe0f76ad69dbf73876ed1))
+* report safe Pi host readiness diagnostics ([5303233](https://gitlab.com/adea-ai/ade/adea/commit/5303233195f5bd7e14245e169d0cb37548105221))
+
+
+### CI
+
+* **release:** pin the fixed release helper for the nightly ([361a299](https://gitlab.com/adea-ai/ade/adea/commit/361a299ede6330ec0ff6f2dc119861ad371f184d))
+* **release:** pin the release helper that waits out evidence throttling ([82a7253](https://gitlab.com/adea-ai/ade/adea/commit/82a725385a8d5e71815d1d24c9d26d63f14936ac))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.3.12 ([28e8751](https://gitlab.com/adea-ai/ade/adea/commit/28e87516dcfea94d6acf93eab46c37cbe2672e32))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.3.9 ([321ed80](https://gitlab.com/adea-ai/ade/adea/commit/321ed8004a2a9c02e17b0c8df85d8717bc7c9080))
+* drop the dead @ui-sdk/core beta.13 patch ([4ff60c4](https://gitlab.com/adea-ai/ade/adea/commit/4ff60c4d5107aaf5179740d03c530f5782c05339))
+
 ## [0.146.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.145.1...v0.146.0) (2026-12-03)
 
 
