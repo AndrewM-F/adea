@@ -28,6 +28,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import { DevAuthorityError, sameScope } from '../authority'
+import { isHostAbsolutePath } from '../roots'
 import type { ChannelAuthority } from '../channel/authority'
 import { identityOfPath, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import { runGit, type GitRunResult } from '../worktrees/git-run'
@@ -78,7 +79,12 @@ function proveCanonicalRoot(path: string): {
   canonicalRoot: string
   identity: FileIdentityValue
 } {
-  if (typeof path !== 'string' || path.length < 1 || path.includes('\0') || !path.startsWith('/'))
+  if (
+    typeof path !== 'string' ||
+    path.length < 1 ||
+    path.includes('\0') ||
+    !isHostAbsolutePath(path)
+  )
     throw new DevAuthorityError('path_escape', 'repository path is malformed')
   const canonicalRoot = resolve(path)
   try {
