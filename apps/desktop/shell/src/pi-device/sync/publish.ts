@@ -31,7 +31,7 @@ import {
 
 import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
 import type { RuntimeEvent } from '../../../../../../packages/types/src/dev-runtime'
-import { readAndHash, scanFolder, type LocalFile } from './folder'
+import { hashFile, readAndHash, scanFolder, type LocalFile } from './folder'
 import { createPiSyncStateWriter } from './state'
 
 /** The largest plaintext one session segment holds. */
@@ -457,7 +457,8 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
           }
           known = {
             metadata: file.metadata,
-            sha256: (await readAndHash(root, file.path, file.size)).sha256,
+            // Streamed: the bytes are read again only for a file that is uploaded.
+            sha256: await hashFile(root, file.path),
           }
           current.files[file.path] = known
         }

@@ -23,13 +23,27 @@
 // acceptance or certification run beside the real install) never touches the machine's real
 // sign-ins: not the Keychain, not another tool's files, not an environment key, and it never runs
 // another tool's sign-in. Only a key or cookie pasted into that profile is used.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { harnessFamilySpec } from './dev-runtime/discovery/families'
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
+
+/** How much of a Codex rollout file one backwards read takes. */
+const CODEX_ROLLOUT_CHUNK_BYTES = 256 * 1024
 
 export const USAGE_LIMIT_PROVIDERS = ['claude', 'codex', 'cursor', 'opencode'] as const
 export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
@@ -740,14 +754,52 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         }
     return []
   }
+  /**
+   * The newest rate limits in a Codex rollout file. Read backwards one chunk at a time: the
+   * limits sit near the end, and a rollout can be tens of megabytes, which a whole-file read
+   * (times up to 12 files per refresh) held in memory as one string and its split lines.
+   */
   function lastRateLimits(file: string): UsageLimitWindow[] {
-    let text: string
+    let fd: number
     try {
-      text = readFileSync(file, 'utf8')
+      fd = openSync(file, 'r')
     } catch {
       return []
     }
-    const lines = text.split('\n')
+    try {
+      let end = fstatSync(fd).size
+      // The bytes of a line cut by the previous (later) chunk's start, completed by this one.
+      let carry = Buffer.alloc(0)
+      while (end > 0) {
+        const start = Math.max(0, end - CODEX_ROLLOUT_CHUNK_BYTES)
+        const chunk = Buffer.alloc(end - start)
+        readSync(fd, chunk, 0, chunk.length, start)
+        let bytes = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk
+        if (start > 0) {
+          // The first line may begin in an earlier chunk: keep its bytes for the next read.
+          const cut = bytes.indexOf(0x0a)
+          if (cut === -1) {
+            carry = bytes
+            end = start
+            continue
+          }
+          carry = Buffer.from(bytes.subarray(0, cut))
+          bytes = bytes.subarray(cut + 1)
+        } else {
+          carry = Buffer.alloc(0)
+        }
+        const found = newestRateLimitsIn(bytes.toString('utf8').split('\n'))
+        if (found) return found
+        end = start
+      }
+      return []
+    } catch {
+      return []
+    } finally {
+      closeSync(fd)
+    }
+  }
+  function newestRateLimitsIn(lines: readonly string[]): UsageLimitWindow[] | undefined {
     for (let index = lines.length - 1; index >= 0; index -= 1) {
       const line = lines[index]!
       if (!line.includes('"rate_limits"')) continue
@@ -766,7 +818,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         // A torn last line while Codex writes: keep looking.
       }
     }
-    return []
+    return undefined
   }
 
   async function readCodex(): Promise<Reading> {

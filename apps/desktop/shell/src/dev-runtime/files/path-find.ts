@@ -150,10 +150,14 @@ export function createPathIndex(options: {
       } else {
         paths = options.list(input.canonicalRoot)
         cache.set(input.worktreeId, { generation: input.generation, at: now(), paths })
-        // A failed walk is not cached.
-        paths.catch(() => {
+        const forget = () => {
           if (cache.get(input.worktreeId)?.paths === paths) cache.delete(input.worktreeId)
-        })
+        }
+        // A failed walk is not cached.
+        paths.catch(forget)
+        // An expired walk is dropped, not kept until the next search: it can hold up to
+        // FIND_PATH_CAP paths for every worktree ever searched.
+        setTimeout(forget, ttl).unref?.()
       }
       return rankPaths(await paths, input.query, Math.min(input.limit, FIND_RESULT_CAP))
     },

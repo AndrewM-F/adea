@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { HqSceneId } from '@adea-ai/app-core'
 import { workspaceStore } from '@adea-ai/state'
@@ -30,6 +30,15 @@ const sceneOptions = [
     manifest: hqWorkManifest,
   },
 ] as const
+
+/**
+ * How long the hosted Agent Sim frame stays loaded behind another view. The frame is a whole
+ * WebGL engine (JS heap, textures, its own frame process where the webview splits origins), and
+ * `content-visibility` only stops it painting, so a sim left behind Agent or Dev view kept all of
+ * it for the rest of the session. A quick look away still returns to the running scene; after
+ * this it is released and relaunches when Virtual view shows again.
+ */
+const HIDDEN_SIM_RELEASE_MS = 2 * 60_000
 
 const sceneById = Object.fromEntries(sceneOptions.map((option) => [option.id, option])) as Record<
   HqSceneId,
@@ -68,6 +77,15 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   const scene = () => sceneById[sceneId()]
 
   const showing = () => props.showing !== false
+  const [simLoaded, setSimLoaded] = createSignal(showing())
+  createEffect(showing, (shown) => {
+    if (shown) {
+      setSimLoaded(true)
+      return
+    }
+    const timer = setTimeout(() => setSimLoaded(false), HIDDEN_SIM_RELEASE_MS)
+    return () => clearTimeout(timer)
+  })
 
   // Each time the view shows, as when it mounted for every visit.
   createEffect(
@@ -109,16 +127,19 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
           openAgent={() => props.onWorkspaceViewChange?.('agent')}
           workspaceHost={props.workspaceHost}
         />
-        {/* Kept while hidden too: the host skips rendering it (content-visibility), which also
-            throttles the sim frame's rendering, and the map holds still until it shows. */}
+        {/* Kept while hidden for a short while: the host skips rendering it (content-visibility),
+            which throttles the sim frame, and the map holds still until it shows. The frame is
+            released after HIDDEN_SIM_RELEASE_MS hidden. */}
         <div class="workspace-scene-viewport">
-          <HostedSimEntry
-            client={apiClient()}
-            character={props.initialCharacter}
-            scene={sceneId()}
-            workspaceScene={wireScene}
-            {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
-          />
+          <Show when={simLoaded()}>
+            <HostedSimEntry
+              client={apiClient()}
+              character={props.initialCharacter}
+              scene={sceneId()}
+              workspaceScene={wireScene}
+              {...(props.onSignIn ? { onSignIn: props.onSignIn } : {})}
+            />
+          </Show>
           <VirtualSceneMap
             client={apiClient()}
             onOpenConversation={openConversation}

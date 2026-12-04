@@ -340,6 +340,8 @@ export type HarnessRuntimeRegistration = Readonly<{
    * find a run that already ended and leave it as it is, instead of calling it disconnected.
    */
   endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void
+  /** Closes an archived session's structured harness lanes, its runs first as cancelled. */
+  endSessionLanes(runtimeSessionId: string, detail: string): Promise<void>
   /**
    * Ingests shell-bus session facts (dev.session.updated) into the canonical
    * event log so the stream carries the register's session lifecycle too.
@@ -2940,9 +2942,74 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
+  /**
+   * Ends a session's structured harness (Claude stream-json or an ACP agent) when the session is
+   * archived. Its runs end as cancelled first, so the close's exit does not call them
+   * disconnected. Before this an archived session's harness process stayed alive, idle, until the
+   * app quit: a whole agent runtime (often 150-400 MB) per closed session tab.
+   */
+  async function endSessionLanes(runtimeSessionId: string, detail: string): Promise<void> {
+    const live = lane
+      .list({ runtimeSessionId })
+      .filter((connection) => connection.state === 'ready' || connection.state === 'connecting')
+    if (live.length === 0) return
+    for (const run of runs.list()) {
+      if (
+        run.runtimeSessionId !== runtimeSessionId ||
+        run.terminalId !== undefined ||
+        !RUN_ACTIVE_STATES.includes(run.state)
+      )
+        continue
+      approvals.expireRun(run.id)
+      try {
+        runs.observe({ runId: run.id, to: 'cancelled', source: 'host', observedAt: iso(), detail })
+      } catch {
+        continue // one run that cannot be settled never stops the others
+      }
+      const session = input.resolveSession(run.runtimeSessionId)
+      if (session) {
+        appendEventFact({
+          session,
+          harnessRunId: run.id,
+          kind: 'run.cancelled',
+          payload: { harnessRunId: run.id, detail },
+          sourceEventId: `host:run-ended:${run.id}`,
+        })
+        appendEventFact({
+          session,
+          harnessRunId: run.id,
+          kind: 'session.cancelled',
+          payload: { harnessRunId: run.id },
+          sourceEventId: `host:session-ended:${run.id}`,
+        })
+      }
+      publish('run.status', {
+        harnessRunId: run.id,
+        runtimeSessionId: run.runtimeSessionId,
+        from: run.state,
+        to: 'cancelled',
+      })
+    }
+    await Promise.all(
+      live.map((connection) =>
+        lane
+          .close({ acpConnectionId: connection.id, expectedGeneration: connection.generation })
+          .then(
+            (closed) =>
+              publish('acpConnection.closed', {
+                acpConnectionId: closed.id,
+                runtimeSessionId: closed.runtimeSessionId,
+              }),
+            () => undefined // a connection that will not close is retired at the next start
+          )
+      )
+    )
+  }
+
   return {
     reconciled,
     endTerminalRuns,
+    endSessionLanes,
     commands: [...Object.keys(providers), 'dev.session.followUps'] as DevOperation[],
     checkpoints,
     installer,
