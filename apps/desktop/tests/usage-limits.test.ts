@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import {
   claudePlanName,
   createUsageLimitsHost,
@@ -500,4 +501,54 @@ describe('the host', () => {
     expect(cursor.windows[0]!.usedPercent).toBe(12)
     expect(seen[0]!.Cookie).toBe(`WorkosCursorSessionToken=user_123%3A%3A${token}`)
   })
+})
+
+test('a refused keyring write cannot mark the provider connected', async () => {
+  const stateDir = join(tempDir(), 'usage')
+  const port = await createSecretsKeychainPort({
+    accounts: ['opencode'],
+    secrets: {
+      get: async () => null,
+      set: async () => {
+        throw new Error('locked')
+      },
+      delete: async () => true,
+    },
+  })
+  const host = createUsageLimitsHost({
+    stateDir,
+    hostSignIns: false,
+    keys: {
+      get: (key) => port.get(key),
+      set: (key, value) => port.set(key, value),
+      delete: (key) => port.delete(key),
+      flushed: () => port.flushed(),
+    },
+  })
+  await expect(host.connect('opencode', true, 'example-key')).rejects.toThrow(
+    /credential store unavailable/
+  )
+  expect(existsSync(join(stateDir, 'limits.json'))).toBe(false)
+})
+
+test('a keyring write that cannot be read back cannot mark the provider connected', async () => {
+  const stateDir = join(tempDir(), 'usage')
+  const port = await createSecretsKeychainPort({
+    accounts: ['opencode'],
+    secrets: { get: async () => null, set: async () => {}, delete: async () => true },
+  })
+  const host = createUsageLimitsHost({
+    stateDir,
+    hostSignIns: false,
+    keys: {
+      get: (key) => port.get(key),
+      set: (key, value) => port.set(key, value),
+      delete: (key) => port.delete(key),
+      flushed: () => port.flushed(),
+    },
+  })
+  await expect(host.connect('opencode', true, 'example-key')).rejects.toThrow(
+    /credential store unavailable/
+  )
+  expect(existsSync(join(stateDir, 'limits.json'))).toBe(false)
 })
