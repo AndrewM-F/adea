@@ -4,12 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  certifyKeyringManagers,
   encodeBase64Url,
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
+  keyringDigest,
+  keyringHead,
   relaySigningKeyPairFromSeed,
+  signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
@@ -19,8 +23,13 @@ import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
   answerRelaySessionApprovals,
   approvedOwnSessionManager,
+  KEYRING_PATH_REQUIRED_FROM,
   keyringBackupPath,
+  keyringHeadPath,
+  keyringPathFrom,
   publishManagedRelayKeyring,
+  seedPairingKeyringHead,
+  verifiedRelayKeyring,
   revokeDepartedMembers,
   requestRelayDeviceApproval,
   relayDeviceEnrolled,
@@ -909,6 +918,160 @@ describe('primary device rounds read the roster only for another member', () => 
           confirm: async () => true,
         })
       ).toBe('refused')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+// CP190-F46: a manager device that skipped revisions walks them, so a fork in between is caught.
+describe('a keyring more than one revision past the one this device holds', () => {
+  const after = '2026-12-08T09:00:00.000Z'
+  async function chain() {
+    const signer = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    const v1 = await signAuthorizedSenderKeyring(
+      {
+        keyringVersion: 1,
+        workspaceId: CP_WORKSPACE,
+        revision: 3,
+        issuedAt: after,
+        primaryDeviceId: NODE_REF,
+        primarySigningKeyId: signer.keyId,
+        entries: [
+          {
+            senderKeyId: signer.keyId,
+            kind: 'device',
+            principalId: pairing.relay.principalId,
+            deviceId: NODE_REF,
+            signingPublicKey: signer.publicKey,
+            approvedAt: after,
+          },
+        ],
+      },
+      signer
+    )
+    const c0 = await certifyKeyringManagers({
+      keyring: v1,
+      revision: 4,
+      managers: [
+        { deviceId: NODE_REF, signingKeyId: signer.keyId, signingPublicKey: signer.publicKey },
+      ],
+      signer,
+    })
+    const managed = (revision: number, previous: `sha256:${string}`, issuedAt = after) =>
+      signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 2 as const,
+          workspaceId: CP_WORKSPACE,
+          revision,
+          previousKeyringDigest: previous,
+          issuedAt,
+          genesisDeviceId: NODE_REF,
+          genesisSigningKeyId: signer.keyId,
+          signerKeyId: signer.keyId,
+          managerChain: [c0],
+          entries: v1.entries,
+        },
+        signer
+      )
+    const r4 = await managed(4, await keyringDigest(v1))
+    const r5 = await managed(5, await keyringDigest(r4))
+    const r6 = await managed(6, await keyringDigest(r5))
+    const forked = await managed(6, `sha256:${'1'.repeat(64)}`)
+    return { v1, r4, r5, r6, forked, managed }
+  }
+
+  /** A fake Adea that serves `newest`, and with `?after=` the revisions it is given. */
+  function relay(newest: unknown, revisions: unknown[]) {
+    const reads: string[] = []
+    const fetchImpl = (async (url: string) => {
+      reads.push(new URL(url).search)
+      const kept = new URL(url).searchParams.has('after') ? { revisions } : {}
+      return Response.json({ keyring: newest, ...kept })
+    }) as unknown as typeof fetch
+    return { reads, fetchImpl }
+  }
+
+  async function verifyFrom(held: unknown, served: ReturnType<typeof relay>) {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-path-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      writeFileSync(statePath, `${JSON.stringify(held)}\n`)
+      const keyring = await verifiedRelayKeyring({
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath,
+        fetchImpl: served.fetchImpl,
+      })
+      return { revision: keyring.revision, kept: JSON.parse(readFileSync(statePath, 'utf8')) }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+
+  test('the revisions in between are walked, and a fork past the next revision is refused', async () => {
+    const { r4, r5, r6, forked } = await chain()
+    const genuine = relay(r6, [r5])
+    expect(await verifyFrom(r4, genuine)).toEqual({ revision: 6, kept: r6 })
+    expect(genuine.reads).toEqual(['', '?after=4'])
+    // Revision 6 must name the revision 5 it is walked through: the device keeps revision 4.
+    expect((await verifyFrom(r4, relay(forked, [r5]))).revision).toBe(4)
+    // A gap Adea does not fill is refused too, never taken as a bare jump.
+    expect((await verifyFrom(r4, relay(r6, []))).revision).toBe(4)
+    expect((await verifyFrom(r4, relay(r6, [forked]))).revision).toBe(4)
+    // The next revision needs no walk.
+    const next = relay(r5, [])
+    expect((await verifyFrom(r4, next)).revision).toBe(5)
+    expect(next.reads).toEqual([''])
+  })
+
+  test('a keyring held from before the relay kept its revisions still takes a jump', async () => {
+    const { r4, r5, r6, v1, managed } = await chain()
+    expect(Date.parse(after)).toBeGreaterThan(Date.parse(KEYRING_PATH_REQUIRED_FROM))
+    const old = await managed(4, await keyringDigest(v1), '2026-11-30T09:00:00.000Z')
+    expect(keyringPathFrom(old, undefined, r6)).toBeUndefined()
+    expect(keyringPathFrom(r4, undefined, r6)).toBe(4)
+    expect(keyringPathFrom(r4, await keyringHead(r5), r6)).toBeUndefined()
+    expect(keyringPathFrom(v1, undefined, r6)).toBeUndefined()
+    expect(keyringPathFrom(undefined, undefined, r6)).toBeUndefined()
+  })
+})
+
+// CP190-F45: the Pi host's first relay keyring extends the head this machine paired with.
+describe('the pairing head seeds the head file the Pi host reads', () => {
+  test('written once, only while this machine has accepted no keyring', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-seed-'))
+    try {
+      const signer = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+      const keyring = await signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 1,
+          workspaceId: CP_WORKSPACE,
+          revision: 3,
+          issuedAt: '2026-12-08T09:00:00.000Z',
+          primaryDeviceId: NODE_REF,
+          primarySigningKeyId: signer.keyId,
+          entries: [],
+        },
+        signer
+      )
+      const head = await keyringHead(keyring)
+      const paired = { ...pairing, relay: { ...pairing.relay, keyringHead: head } }
+      const statePath = join(directory, 'relay', `${CP_WORKSPACE}.keyring.json`)
+      // No pairing head: nothing to seed.
+      expect(seedPairingKeyringHead(statePath, pairing)).toBe(false)
+      expect(seedPairingKeyringHead(statePath, paired)).toBe(true)
+      expect(JSON.parse(readFileSync(keyringHeadPath(statePath), 'utf8'))).toEqual(head)
+      // A head already kept is never replaced by the pairing's.
+      expect(seedPairingKeyringHead(statePath, paired)).toBe(false)
+      // Nor is one seeded beside a keyring this machine kept.
+      const kept = join(directory, 'kept.keyring.json')
+      writeFileSync(kept, '{}')
+      expect(seedPairingKeyringHead(kept, paired)).toBe(false)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

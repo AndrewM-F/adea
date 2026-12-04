@@ -651,6 +651,25 @@ export const handlePiDeviceRelayKeyringReadProgram = (
         : {}
     if (!keyring)
       return workspaceJsonResponse({ keyring: null, ...approvers }, access.resolution, request)
+    // `?after=<revision>`: the kept revisions between that one and the newest, oldest first, so a
+    // device that skipped revisions checks every step's digest link (CP190-F46). Each is public
+    // and verified by the device; a relay that leaves one out only stops the device taking it.
+    const after = url.searchParams.get('after')
+    let revisions: unknown[] | undefined
+    if (after !== null && /^\d{1,12}$/.test(after)) {
+      const kept = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, `/keyring/revisions?after=${after}`)
+          .then((response) => (response.ok ? response.json() : null))
+          .catch(() => null)
+      )
+      const keyrings = (kept as { keyrings?: unknown } | null)?.keyrings
+      revisions = Array.isArray(keyrings)
+        ? keyrings.flatMap((text) => {
+            const fields = typeof text === 'string' ? routingFields(text) : null
+            return fields ? [fields] : []
+          })
+        : []
+    }
     const requestId = url.searchParams.get('approvalRequest')
     let denial
     if (requestId && REQUEST_ID.test(requestId)) {
@@ -672,7 +691,7 @@ export const handlePiDeviceRelayKeyringReadProgram = (
         denial = approval
     }
     return workspaceJsonResponse(
-      { keyring, ...(denial ? { denial } : {}), ...approvers },
+      { keyring, ...(revisions ? { revisions } : {}), ...(denial ? { denial } : {}), ...approvers },
       access.resolution,
       request
     )

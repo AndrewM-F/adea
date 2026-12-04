@@ -59,6 +59,38 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
 }
 
 const KEYRING_KEY = 'sender-keyring'
+/**
+ * Every keyring revision published since the relay started keeping them, one key each
+ * (CP190-F46). A machine or manager device that skipped revisions walks them, so each step's
+ * `previousKeyringDigest` link is checked. Keyrings hold public keys only.
+ */
+const KEYRING_REVISION_PREFIX = 'sender-keyring-revision:'
+/** The revisions kept: as many as one keyring may jump (MAX_KEYRING_REVISION_STEP). */
+export const KEYRING_REVISIONS_KEPT = 1_000
+/** The most revisions one read hands back. */
+export const KEYRING_REVISIONS_PAGE = 64
+/** What a Pi host answers to a keyring more than one revision past the one it holds. */
+const KEYRING_PATH_REQUIRED = 'RELAY_KEYRING_PATH_REQUIRED'
+
+function keyringRevisionKey(revision: number): string {
+  return `${KEYRING_REVISION_PREFIX}${String(revision).padStart(12, '0')}`
+}
+
+/** The revision a machine holds, when it answered that it must be walked from there. */
+function keyringPathFrom(answer: { status: number; body: string } | null | undefined) {
+  if (answer?.status !== 409) return undefined
+  try {
+    const body = JSON.parse(answer.body) as { code?: unknown; revision?: unknown } | null
+    return body?.code === KEYRING_PATH_REQUIRED &&
+      typeof body.revision === 'number' &&
+      Number.isSafeInteger(body.revision) &&
+      body.revision >= 0
+      ? body.revision
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 const APPROVALS_KEY = 'session-approvals'
 const CONTENT_KEYS_KEY = 'content-key-wraps'
 const PRESENCE_KEY = 'machine-presence'
@@ -146,8 +178,33 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   async sendStoredKeyring(socket: Socket): Promise<boolean> {
     const keyring = await this.state.storage?.get(KEYRING_KEY)
     if (typeof keyring !== 'string') return true
-    const answer = await this.#send(socket, { type: 'keyring', id: frameId(), keyring })
-    return answer !== null && answer.status >= 200 && answer.status < 300
+    const answer = await this.#handOverKeyring(keyring, (frame) => this.#send(socket, frame))
+    return answer !== null && answer !== undefined && answer.status >= 200 && answer.status < 300
+  }
+
+  /**
+   * Hands a machine a keyring. When the machine answers that it holds an older one it must walk
+   * from (409 RELAY_KEYRING_PATH_REQUIRED, CP190-F46), it is handed each kept revision after that
+   * one in turn, oldest first, and then the keyring again: the machine checks every step's digest
+   * link. A revision the relay does not keep ends the walk with the machine's refusal.
+   */
+  async #handOverKeyring(
+    keyring: string,
+    send: (
+      frame: PiDeviceRelayFrame
+    ) => Promise<{ status: number; body: string } | null | undefined>
+  ): Promise<{ status: number; body: string } | null | undefined> {
+    const answer = await send({ type: 'keyring', id: frameId(), keyring })
+    const from = keyringPathFrom(answer)
+    const newest = keyringRevision(keyring)
+    if (from === undefined || newest - from > KEYRING_REVISIONS_KEPT) return answer
+    for (let revision = from + 1; revision < newest; revision += 1) {
+      const step = await this.storedKeyringRevision(revision)
+      if (step === undefined) return answer
+      const stepAnswer = await send({ type: 'keyring', id: frameId(), keyring: step })
+      if (!stepAnswer || stepAnswer.status < 200 || stepAnswer.status >= 300) return stepAnswer
+    }
+    return send({ type: 'keyring', id: frameId(), keyring })
   }
 
   /**
@@ -205,13 +262,21 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     if (stored !== keyring) {
       if (revision <= storedRevision) return 'conflict'
       if (ifRevision !== undefined && storedRevision !== ifRevision) return 'conflict'
+      // The revision it replaces is kept too: one stored before revisions were kept is not lost.
+      if (typeof stored === 'string' && storedRevision > 0)
+        await this.state.storage?.put(keyringRevisionKey(storedRevision), stored)
+      await this.state.storage?.put(keyringRevisionKey(revision), keyring)
       await this.state.storage?.put(KEYRING_KEY, keyring)
+      if (revision > KEYRING_REVISIONS_KEPT)
+        await this.state.storage?.delete(keyringRevisionKey(revision - KEYRING_REVISIONS_KEPT))
     }
     const devices = this.connectedDevices()
     if (devices.length === 0) return undefined
     // Every connected machine gets it; the signer's answer is the publisher's, when it is on.
     const answers = await Promise.all(
-      devices.map((deviceId) => this.forward({ type: 'keyring', id: frameId(), keyring }, deviceId))
+      devices.map((deviceId) =>
+        this.#handOverKeyring(keyring, (frame) => this.forward(frame, deviceId))
+      )
     )
     const signer = devices.indexOf(keyringSignerDevice(keyring) ?? '')
     return answers[signer >= 0 ? signer : 0]
@@ -221,6 +286,32 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   async storedKeyring(): Promise<string | undefined> {
     const keyring = await this.state.storage?.get(KEYRING_KEY)
     return typeof keyring === 'string' ? keyring : undefined
+  }
+
+  /** One kept keyring revision, or undefined when the relay does not keep it. */
+  async storedKeyringRevision(revision: number): Promise<string | undefined> {
+    const kept = await this.state.storage?.get(keyringRevisionKey(revision))
+    if (typeof kept === 'string') return kept
+    const newest = await this.storedKeyring()
+    return newest !== undefined && keyringRevision(newest) === revision ? newest : undefined
+  }
+
+  /**
+   * The kept revisions after `after` and before the newest, oldest first, at most
+   * KEYRING_REVISIONS_PAGE of them: what a device that holds revision `after` walks through to
+   * reach the newest. It stops at the first revision the relay does not keep.
+   */
+  async storedKeyringRevisions(after: number): Promise<string[]> {
+    const newest = await this.storedKeyring()
+    if (newest === undefined) return []
+    const end = Math.min(keyringRevision(newest), after + 1 + KEYRING_REVISIONS_PAGE)
+    const revisions: string[] = []
+    for (let revision = after + 1; revision < end; revision += 1) {
+      const kept = await this.storedKeyringRevision(revision)
+      if (kept === undefined) break
+      revisions.push(kept)
+    }
+    return revisions
   }
 
   /**
@@ -864,6 +955,11 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     const published = await hub.publishKeyring(frame.keyring, revision, ifRevision)
     if (published === 'conflict') return new Response(null, { status: 412 })
     return answered(frame.id, published)
+  }
+  if (url.pathname === '/keyring/revisions' && request.method === 'GET') {
+    const after = Number(url.searchParams.get('after') ?? '')
+    if (!Number.isSafeInteger(after) || after < 0) return new Response(null, { status: 400 })
+    return Response.json({ keyrings: await hub.storedKeyringRevisions(after) })
   }
   if (url.pathname === '/keyring' && request.method === 'GET') {
     const keyring = await hub.storedKeyring()
