@@ -1,0 +1,47 @@
+{
+  "schema": "framework/flatpak-recipe/v1",
+  "appId": "dev.adea.desktop",
+  "appName": "Adea",
+  "module": "adea",
+  "runtime": "org.gnome.Platform",
+  "runtimeVersion": "50",
+  "sdk": "org.gnome.Sdk",
+  "command": "adea",
+  "finishArgs": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--env=ADEA_LINUX_PACKAGE_FORMAT=flatpak"
+  ],
+  "buildCommands": [
+    "mkdir -p /app/lib/adea /app/libexec /app/bin",
+    "cp -a Adea/. /app/lib/adea/",
+    "printf 'flatpak\\n' > /app/lib/adea/Resources/app/.adea-linux-package",
+    "cc -std=c17 -Wall -Wextra -Werror -O2 private-xwayland.c -lX11 -o /app/libexec/private-xwayland",
+    "install -Dm755 adea-flatpak /app/libexec/adea-display-session",
+    "printf '#!/bin/sh\\nexec /app/libexec/private-xwayland --scope \"$@\"\\n' > /app/bin/adea",
+    "chmod 0755 /app/bin/adea",
+    "install -Dm644 {appId}.desktop /app/share/applications/{appId}.desktop",
+    "install -Dm644 {metainfo} /app/share/metainfo/{metainfo}",
+    "install -Dm644 Adea/Resources/app/app-icons/violet.png /app/share/icons/hicolor/512x512/apps/{appId}.png"
+  ],
+  "appFiles": ["adea-flatpak", "private-xwayland.c", "dev.adea.desktop.desktop"],
+  "dependencyFiles": ["install-ayatana-libraries", "libxcb-pathname-only.patch"],
+  "dependencyModules": "modules.json",
+  "metainfo": {
+    "summary": "Desktop workspace for local coding agents",
+    "description": [
+      "Work with local coding agents and review their conversations from a desktop workspace.",
+      "Open a project, use its terminal, or select a connected machine to run workspace tasks."
+    ],
+    "developer": {
+      "id": "dev.adea",
+      "name": "Adea"
+    },
+    "homepage": "https://adea.dev/",
+    "bugtracker": "https://gitlab.com/adea-ai/ade/adea/-/issues",
+    "projectLicense": "Apache-2.0"
+  }
+}

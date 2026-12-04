@@ -1,6 +1,22 @@
 {
-  "schema": "adea-channel-rollout/v1",
+  "schema": "framework/channel-rollout/v1",
   "feed": "https://adea.dev/releases/adea/",
+  "policy": "package-channels.json",
+  "releaseConfig": "../release-config.json",
+  "stableCatalog": "stable-catalog.json",
+  "aptRepository": "apt-repository.json",
+  "flatpakRecipe": "flatpak",
+  "protectedTags": "https://gitlab.com/api/v4/projects/adea-ai%2Fade%2Fadea/repository/tags/",
+  "environment": {
+    "packagingKey": "ADEA_PACKAGING_GPG_KEY_B64",
+    "packagingFingerprint": "ADEA_PACKAGING_KEY_FINGERPRINT",
+    "publish": "ADEA_CHANNELS_PUBLISH",
+    "tapToken": "HOMEBREW_TAP_TOKEN"
+  },
+  "tapCommitter": {
+    "name": "A. Mahoney-Fernandes",
+    "email": "noreply@andrewmf.com"
+  },
   "channels": [
     {
       "id": "homebrew",
@@ -158,6 +174,5 @@
         "Flathub submission and verified app id"
       ]
     }
-  ],
-  "policy": "package-channels.json"
+  ]
 }
