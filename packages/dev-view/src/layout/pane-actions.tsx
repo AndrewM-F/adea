@@ -6,7 +6,17 @@
  */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import {
+  Columns2,
+  Maximize2,
+  MessageSquareText,
+  Minimize2,
+  PictureInPicture2,
+  Rows2,
+  TerminalSquare,
+  X,
+} from '@lucide/solid'
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
@@ -23,11 +33,44 @@ export type PaneActionsProps = Readonly<{
   canSplit: boolean
   /** False on a session's last terminal pane: it closes only with the session. */
   canClose?: boolean
+  /**
+   * The agent pane: the session's agent shows here as its CLI or as chat, and the pane switches
+   * between them. Absent on every other pane.
+   */
+  surface?: PaneSurface
+  onSurfaceChange?(surface: PaneSurface): void
   onSplit(direction: 'row' | 'column'): void
   onFloat(): void
   onZoom(): void
   onClose(): void
 }>
+
+/** What an agent pane shows: the harness's own CLI in its terminal, or the session as chat. */
+export type PaneSurface = 'terminal' | 'chat'
+
+function PaneSurfaceSwitch(props: { surface: PaneSurface; onChange(surface: PaneSurface): void }) {
+  return (
+    <ToggleGroup
+      size="sm"
+      attached
+      aria-label="Show the agent as"
+      data-pane-surface={props.surface}
+      value={props.surface}
+      onChange={(value: string | null) => {
+        if (value === 'terminal' || value === 'chat') props.onChange(value)
+      }}
+    >
+      <ToggleGroupItem value="terminal" aria-label="CLI" data-pane-surface-option="terminal">
+        <TerminalSquare aria-hidden="true" />
+        CLI
+      </ToggleGroupItem>
+      <ToggleGroupItem value="chat" aria-label="Chat" data-pane-surface-option="chat">
+        <MessageSquareText aria-hidden="true" />
+        Chat
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
 
 function PaneAction(props: {
   title: string
@@ -63,6 +106,14 @@ function PaneAction(props: {
 export function PaneActions(props: PaneActionsProps) {
   return (
     <span class="dev-pane-actions" role="group" aria-label={`${props.paneName} pane actions`}>
+      <Show when={props.surface !== undefined && props.onSurfaceChange ? props.surface : undefined}>
+        {(surface) => (
+          <PaneSurfaceSwitch
+            surface={surface()}
+            onChange={(next) => props.onSurfaceChange?.(next)}
+          />
+        )}
+      </Show>
       <Show when={!props.zoomed}>
         <PaneAction
           title="Split Right"

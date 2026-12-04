@@ -16,7 +16,7 @@ import { HarnessMark } from '../harness-mark'
 import type { CliAgent } from '../terminal/agents'
 import { countLeaves, paneTitle, type DevLayoutState } from './operations'
 import { FloatingPane } from './floating-pane'
-import { PaneActions } from './pane-actions'
+import { PaneActions, type PaneSurface } from './pane-actions'
 
 export type DevLayoutViewProps = Readonly<{
   state: DevLayoutState
@@ -64,6 +64,9 @@ export type DevPaneActionHandlers = Readonly<{
   /** False for a pane with no close (a session's last terminal); absent means every pane closes. */
   canClose?(leafId: string): boolean
   close(leafId: string): void
+  /** The agent pane's surface (CLI or chat); undefined for every other pane. */
+  surface?(leafId: string): PaneSurface | undefined
+  setSurface?(leafId: string, surface: PaneSurface): void
 }>
 
 /** Domain content only; shared UI owns stable pane owners, drag, separators and focus return. */
@@ -188,6 +191,10 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         canZoom={actions.canZoom()}
         canSplit={actions.canSplit()}
         canClose={actions.canClose?.(leaf().id) ?? true}
+        surface={actions.surface?.(leaf().id)}
+        onSurfaceChange={
+          actions.setSurface ? (surface) => actions.setSurface!(leaf().id, surface) : undefined
+        }
         onSplit={(direction) => actions.split(leaf().id, direction)}
         onFloat={() => actions.float(leaf().id)}
         onZoom={() => actions.zoom(leaf().id)}
