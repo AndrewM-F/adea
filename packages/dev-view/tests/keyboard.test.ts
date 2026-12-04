@@ -38,6 +38,11 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     focusNeighborPane: (step) => calls.push(`focus:${step}`),
     newSession: () => calls.push('session'),
     quickOpen: () => calls.push('quick-open'),
+    focusPaneInDirection: (direction) => calls.push(`focus-pane:${direction}`),
+    resizePane: (direction) => calls.push(`resize:${direction}`),
+    equalizePanes: () => calls.push('equalize'),
+    closeSession: () => calls.push('close-session'),
+    renameSession: () => calls.push('rename-session'),
     focusNeighborTab: (step) => {
       calls.push(`tab:${step}`)
       return tabsOn
@@ -121,7 +126,9 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(keyEvent({ key: 'f', metaKey: true, shiftKey: true }))
     expect(actions.calls).toEqual(['focus'])
 
-    target.dispatchEvent(keyEvent({ key: 'ArrowRight', metaKey: true, altKey: true }))
+    target.dispatchEvent(
+      keyEvent({ key: 'ArrowRight', metaKey: true, altKey: true, shiftKey: true })
+    )
     expect(actions.calls).toEqual(['focus', 'move:1:row'])
 
     controller.dispose()
@@ -185,7 +192,7 @@ describe('Dev keyboard controller', () => {
     const actions = recordingActions()
     const shortcuts = devShortcuts(actions)
     const run = (key: string) => {
-      const event = keyEvent({ key, metaKey: true, altKey: true })
+      const event = keyEvent({ key, metaKey: true, altKey: true, shiftKey: true })
       const shortcut = shortcuts.find((candidate) => candidate.test(event as KeyboardEvent))
       shortcut?.run(event as KeyboardEvent)
     }
@@ -194,6 +201,38 @@ describe('Dev keyboard controller', () => {
     run('ArrowUp')
     run('ArrowDown')
     expect(actions.calls).toEqual(['move:-1:row', 'move:1:row', 'move:-1:column', 'move:1:column'])
+  })
+
+  test('focus, resize and equalize follow each platform default, from a terminal too', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    setShortcutPlatform('mac')
+    const mac = createDevKeyboardController({ target, actions, mac: true })
+    target.dispatchEvent(terminalKeyEvent({ key: 'ArrowLeft', metaKey: true, altKey: true }))
+    target.dispatchEvent(keyEvent({ key: 'ArrowUp', metaKey: true, ctrlKey: true }))
+    target.dispatchEvent(keyEvent({ key: '=', metaKey: true, ctrlKey: true }))
+    target.dispatchEvent(keyEvent({ key: 'w', metaKey: true, altKey: true, code: 'KeyW' }))
+    target.dispatchEvent(keyEvent({ key: 'r', metaKey: true, shiftKey: true }))
+    mac.dispose()
+    expect(actions.calls).toEqual([
+      'focus-pane:left',
+      'resize:up',
+      'equalize',
+      'close-session',
+      'rename-session',
+    ])
+    actions.calls.length = 0
+    setShortcutPlatform('linux')
+    const linux = createDevKeyboardController({ target, actions, mac: false })
+    // Alt+arrow is taken from the program in a terminal, as Windows Terminal and zellij do.
+    target.dispatchEvent(terminalKeyEvent({ key: 'ArrowRight', altKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'L', altKey: true, shiftKey: true, code: 'KeyL' }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'E', altKey: true, shiftKey: true, code: 'KeyE' }))
+    // Plain Alt+B is still the shell's word motion.
+    target.dispatchEvent(terminalKeyEvent({ key: 'b', altKey: true, code: 'KeyB' }))
+    linux.dispose()
+    setShortcutPlatform('mac')
+    expect(actions.calls).toEqual(['focus-pane:right', 'resize:right', 'equalize'])
   })
 
   test('Cmd/Ctrl+Shift+N opens New worktree; unshifted N is New session; plain N is typing', () => {

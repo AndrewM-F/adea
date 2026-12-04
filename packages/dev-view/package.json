@@ -206,6 +206,13 @@
       "import": "./dist/shortcuts.js",
       "default": "./dist/shortcuts.js"
     },
+    "./shortcut-tooltip": {
+      "types": "./dist/shortcut-tooltip.d.ts",
+      "solid": "./src/shortcut-tooltip.ts",
+      "development": "./src/shortcut-tooltip.ts",
+      "import": "./dist/shortcut-tooltip.js",
+      "default": "./dist/shortcut-tooltip.js"
+    },
     "./session-surface": {
       "types": "./dist/session-surface.d.ts",
       "solid": "./src/session-surface.ts",

@@ -58,7 +58,7 @@ import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/r
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
 import { staticIcon } from './static-icon'
-import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { SidebarToggleButton } from './sidebar-toggle-button'
 import { useViewActive } from './view-active'
 import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'
@@ -350,21 +350,21 @@ function GlobalQuickActions(props: {
       </Show>
       <SidebarNavButton
         type="button"
-        aria-keyshortcuts="Meta+Shift+A Control+Shift+A"
+        aria-keyshortcuts={shortcutAria('agent.mark-all-read')}
         disabled={!props.hasUnread}
         onClick={() => props.onMarkAllRead()}
       >
         <MessageCircle aria-hidden="true" />
         Mark all read
-        {/* Modifier first, then ⇧ then A — the same cap order the Help
-            Center draws for this chord; the modifier follows the running OS
-            while `aria-keyshortcuts` declares both working modifiers. The caps are for the
-            eye: the name is the visible label and the chord is in `aria-keyshortcuts`. */}
-        <KbdGroup size="compact" class="ml-auto" aria-hidden="true">
-          <Kbd size="compact">{platformModifierKey()}</Kbd>
-          <Kbd size="compact">⇧</Kbd>
-          <Kbd size="compact">A</Kbd>
-        </KbdGroup>
+        {/* The keys follow Settings › Keyboard shortcuts and go away while the shortcut is off.
+            The caps are for the eye: the chord is in `aria-keyshortcuts`. */}
+        <Show when={shortcutTooltip('agent.mark-all-read')}>
+          {(keys) => (
+            <KbdGroup size="compact" class="ml-auto" aria-hidden="true">
+              <For each={keys()}>{(key) => <Kbd size="compact">{key}</Kbd>}</For>
+            </KbdGroup>
+          )}
+        </Show>
       </SidebarNavButton>
     </div>
   )

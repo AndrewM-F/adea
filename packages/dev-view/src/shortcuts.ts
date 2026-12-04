@@ -79,9 +79,15 @@ export type ShortcutEntry = ShortcutDefinition &
 
 const paneMove = { id: 'dev.pane-move', label: 'Move the focused pane' } as const
 const paneFocus = { id: 'dev.pane-focus', label: 'Previous or next pane' } as const
+const paneFocusDirection = {
+  id: 'dev.pane-focus-direction',
+  label: 'Focus the pane in a direction',
+} as const
+const paneResize = { id: 'dev.pane-resize', label: 'Resize the focused pane' } as const
 // The tab chords act only while Appearance has the Dev tabs on.
 const tabFocus = { id: 'dev.tab-focus', label: 'Previous or next tab' } as const
 const tabGo = { id: 'dev.tab-go', label: 'Go to tab', keys: '1–9' } as const
+const railGo = { id: 'app.rail-go', label: 'Go to a rail view', keys: '1–9' } as const
 const channelMove = { id: 'agent.channel-move', label: 'Move between channels' } as const
 const blockStep = { id: 'dev.terminal-block', label: 'Previous or next command block' } as const
 const editorTab = { id: 'dev.editor-tab', label: 'Previous or next open file' } as const
@@ -105,6 +111,17 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
   { id: 'app.sidebar', label: 'Toggle the sidebar', scope: 'app', keys: 'mod+b' },
   // Alt+T alone would sit next to New agent terminal (⌘⌥T); Shift keeps the two apart.
   { id: 'app.toast-focus', label: 'Focus notifications', scope: 'app', keys: 'alt+shift+t' },
+  // Slack, GitHub and Linear open their shortcut list on ⌘/ (⌘⇧/ is the macOS Help menu).
+  { id: 'app.help', label: 'Open the Help Center', scope: 'app', keys: 'mod+/' },
+  // The rail's views in order, Home first, the way a tiling desktop goes to workspace N
+  // (Hyprland Super+1–9, AeroSpace Alt+1–9). ⌘1–9 and Alt+1–9 already go to Dev tabs.
+  ...Array.from({ length: 9 }, (_, index): ShortcutDefinition => ({
+    id: `app.rail-${index + 1}`,
+    label: `Go to rail view ${index + 1}`,
+    scope: 'app',
+    keys: mac(`ctrl+cmd+${index + 1}`, `ctrl+shift+${index + 1}`),
+    group: railGo,
+  })),
 
   // ── Agent view ──────────────────────────────────────────────────────────────────────────────
   {
@@ -143,12 +160,13 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
   },
 
   // ── Dev view ────────────────────────────────────────────────────────────────────────────────
-  // A Mac follows iTerm, Ghostty and Herdr (⌘T opens, ⌘D splits, ⌘W closes, ⌘[ ⌘] walk the panes).
+  // A Mac follows iTerm, Ghostty and Herdr (⌘T opens a tab, ⌘D splits, ⌘W closes, ⌘[ ⌘] walk the
+  // panes).
   // Windows and Linux follow their terminals: Ctrl+Shift with the same letters, so a bare Ctrl key
   // (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes) stays the program's.
   {
     id: 'dev.new-terminal',
-    label: 'New terminal',
+    label: 'New tab',
     scope: 'dev',
     keys: mac('cmd+t', 'ctrl+shift+t'),
   },
@@ -225,6 +243,19 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     group: tabGo,
   })),
   { id: 'dev.new-session', label: 'New session', scope: 'dev', keys: mac('cmd+n', 'ctrl+shift+n') },
+  // Ghostty closes a tab on ⌥⌘W; ⌘W and Ctrl+Shift+W already close the pane.
+  {
+    id: 'dev.close-session',
+    label: 'Close the session',
+    scope: 'dev',
+    keys: mac('cmd+alt+w', 'alt+shift+w'),
+  },
+  {
+    id: 'dev.rename-session',
+    label: 'Rename the session',
+    scope: 'dev',
+    keys: mac('cmd+shift+r', 'alt+shift+r'),
+  },
   {
     id: 'dev.new-worktree',
     label: 'New worktree',
@@ -328,10 +359,47 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     scope: 'dev',
     // Ctrl+Alt+arrows switch workspaces on GNOME and KDE and rotate the screen on some Windows
     // drivers, and GNOME moves windows on Ctrl+Shift+Alt+arrows, so Windows and Linux use
-    // Alt+Shift (Windows Terminal's pane chord).
-    keys: mac(`cmd+alt+arrow${direction}`, `alt+shift+arrow${direction}`),
+    // Alt+Shift. A Mac adds ⇧ to the focus chord, as tiling desktops add Shift to move.
+    keys: mac(`cmd+alt+shift+arrow${direction}`, `alt+shift+arrow${direction}`),
     group: paneMove,
   })),
+  ...(['left', 'right', 'up', 'down'] as const).map((direction): ShortcutDefinition => ({
+    id: `dev.pane-focus-${direction}`,
+    label: `Focus the pane ${direction === 'up' ? 'above' : direction === 'down' ? 'below' : `on the ${direction}`}`,
+    scope: 'dev',
+    // iTerm2, Ghostty and VS Code's terminal on a Mac; Windows Terminal, zellij and VS Code's
+    // terminal on Windows and Linux.
+    keys: mac(`cmd+alt+arrow${direction}`, `alt+arrow${direction}`),
+    group: paneFocusDirection,
+  })),
+  ...(
+    [
+      ['left', 'h'],
+      ['right', 'l'],
+      ['up', 'k'],
+      ['down', 'j'],
+    ] as const
+  ).map(([direction, vim]): ShortcutDefinition => ({
+    id: `dev.pane-resize-${direction}`,
+    label: `Move the pane divider ${direction}`,
+    scope: 'dev',
+    // ⌃⌘arrows move the divider in iTerm2, Ghostty and VS Code. Windows takes WezTerm's
+    // Ctrl+Shift+Alt+arrows; GNOME keeps those for moving windows, so Linux uses the vim keys.
+    keys: {
+      mac: `ctrl+cmd+arrow${direction}`,
+      windows: `ctrl+alt+shift+arrow${direction}`,
+      linux: `alt+shift+${vim}`,
+      other: `alt+shift+${vim}`,
+    },
+    group: paneResize,
+  })),
+  // tmux spreads panes evenly on prefix E; Ghostty equalizes splits on ⌃⌘=.
+  {
+    id: 'dev.pane-equalize',
+    label: 'Make every pane the same size',
+    scope: 'dev',
+    keys: mac('ctrl+cmd+=', 'alt+shift+e'),
+  },
 
   // ── Keys of a focused list or panel ─────────────────────────────────────────────────────────
   {

@@ -82,6 +82,7 @@ import {
   type DevLayoutState,
 } from './layout/operations'
 import { chooseSplitPlacement } from './layout/placement'
+import { equalizeLayout, leafInDirection, resizeInDirection } from './layout/directional'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
 import type { LayoutStorage } from './layout/storage'
@@ -172,6 +173,7 @@ import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { shortcutTooltip } from './shortcut-tooltip'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
@@ -1254,6 +1256,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * host launcher, or when the harness cannot start, the device's default shell opens instead.
    */
   const [firstTerminalFor, setFirstTerminalFor] = createCurrentSignal<string>()
+  /** When ⌘T last asked for a shell tab: the session created next opens a shell, not the harness. */
+  let shellTabRequestedAt = 0
+  /** Sessions ⌘T created, whose first terminal is the device's default shell. */
+  const shellFirstSessions = new Set<string>()
   // While the first terminal is on its way (the session is listed, the grant arrives, the harness
   // starts), the pane says so instead of offering "New terminal": a click there started a plain
   // shell, and the harness launch then saw a terminal and stood down. A start that never gets
@@ -1401,8 +1407,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     (ready) => {
       if (!ready) return
       setFirstTerminalFor(undefined)
+      const shellFirst = shellFirstSessions.delete(ready.runtimeSessionId)
       if (ready.hasTerminal) return
       const { scope, projectId, runtimeSessionId, leafId } = ready
+      if (shellFirst) {
+        void untrack(() => startTerminal('device-default', leafId))
+        return
+      }
       // The launch reads the layout and selection as it starts, like a click would.
       void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
     }
@@ -1758,7 +1769,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           setAnnouncement('Pane moved')
         },
         newWorktree: () => openNewWorktree?.(),
-        newTerminal: () => newTerminalFromShortcut(),
+        // ⌘T (`dev.new-terminal`) opens a new session tab whose first terminal is a plain shell, as
+        // a terminal app's new tab does; ⌘D is the split.
+        newTerminal: () => {
+          const projectId = selectedProject()
+          if (!projectId || !openNewSessionPanel) return
+          shellTabRequestedAt = Date.now()
+          openNewSessionPanel(projectId)
+        },
         // ⌘⌥T (`dev.new-agent-terminal`) opens a new session tab with the default harness running
         // in its first terminal, as New session does.
         newAgentTerminal: () => {
@@ -1819,6 +1837,31 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           if (openQuickOpen) openQuickOpen()
           else quickOpenPending = true
         },
+        focusPaneInDirection: (direction) => {
+          if (chatShown() || zoomedLeaf()) return
+          const target = leafInDirection(layout(), layout().focusedLeafId, direction)
+          if (!target) return
+          updateLayout((current) => focusPane(current, target.id))
+          focusPaneElement(target.id, { typing: true })
+        },
+        resizePane: (direction) => {
+          if (chatShown() || zoomedLeaf()) return
+          const before = layout()
+          const next = resizeInDirection(before, before.focusedLeafId, direction)
+          if (next === before) setAnnouncement('No divider to move that way')
+          else updateLayout(() => next)
+        },
+        equalizePanes: () => {
+          if (chatShown() || countLeaves(layout().center) < 2) return
+          updateLayout(equalizeLayout)
+          setAnnouncement('Panes evened out')
+        },
+        closeSession: () => {
+          sessionTabs?.closeSelected()
+        },
+        renameSession: () => {
+          sessionTabs?.renameSelected()
+        },
       },
     })
     return () => controller.dispose()
@@ -1859,6 +1902,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // New session opens straight into a terminal running the default harness, never the chat
       // launch page in between, whatever Session UI is set to; the pane's flip still shows chat.
       if (props.renderSessionChat) setSessionSurface(sessionId, 'terminal')
+      if (shellTabRequestedAt && Date.now() - shellTabRequestedAt < FIRST_TERMINAL_WAIT_MS)
+        shellFirstSessions.add(sessionId)
+      shellTabRequestedAt = 0
       setFirstTerminalFor(sessionId)
     }
     // Together, then clear: the two store writes must not be seen one at a time (Solid 2 lands
@@ -2462,6 +2508,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           variant="ghost"
           size="icon-sm"
           tooltip="Reopen the last closed pane in this window"
+          tooltipShortcut={shortcutTooltip('dev.reopen-pane')}
           aria-label="Reopen closed pane"
           disabled={layout().closed.length === 0}
           onClick={() => updateLayout(undoClosePane)}
