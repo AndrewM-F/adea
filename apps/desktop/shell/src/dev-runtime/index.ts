@@ -119,6 +119,8 @@ import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
 import { createOnlinePrices } from './usage/online-prices'
 import { nonessentialTrafficDisabled } from '../network-policy'
 import { registerUsageRuntime } from './usage/register'
+import { createDesignStore, designStatePath } from './design/store'
+import { registerDesignRuntime } from './design/register'
 import {
   createGitButlerHost,
   readWorktreeCopyEnv,
@@ -1067,9 +1069,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // The attachment store is composed after the harness (it writes to the harness event log),
   // so the follow-up queue reads it through this late-bound reference.
   let attachmentReader: ReturnType<typeof registerChatAttachmentRuntime> | undefined
+  // The Design app: saved canvases, and the design-tool MCP servers every harness launch receives.
+  const designStore = createDesignStore({ path: designStatePath(input.dataDir) })
+  registerDesignRuntime({ authority: input.authority, store: designStore })
   harness = input.scope
     ? registerHarnessRuntime({
         authority: input.authority,
+        designMcpServers: designStore.mcpServers,
         readAttachments: () => attachmentReader?.readForDelivery,
         dataDir: input.dataDir,
         scope: input.scope,

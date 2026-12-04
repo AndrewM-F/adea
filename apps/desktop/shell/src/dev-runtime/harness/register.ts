@@ -52,6 +52,7 @@ import type {
   RuntimeEvent,
   RuntimeEventHistoryPage,
   RuntimeSession,
+  DesignMcpServer,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
@@ -173,6 +174,11 @@ export type HarnessRuntimeInput = {
   isolateNativeConfig?: (
     input: Parameters<typeof nativeConfigIsolation>[0]
   ) => Promise<NativeConfigIsolation>
+  /**
+   * The Design app's MCP servers (design tools the person turned on for agents). Each ACP and
+   * Claude Code launch receives them next to Adea's own, which is none by default.
+   */
+  designMcpServers?: () => readonly DesignMcpServer[]
   /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
   runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
   /**
@@ -909,6 +915,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           record.harnessInstallationId === installationId && record.projectId === undefined
       )
     return workspace?.nativeSettings === true ? { nativeSettings: true } : {}
+  }
+
+  /** The Design app's MCP servers for a launch starting now, when there are any. */
+  function designMcpFor(): { mcpServers?: readonly DesignMcpServer[] } {
+    const servers = input.designMcpServers?.() ?? []
+    return servers.length > 0 ? { mcpServers: servers } : {}
   }
 
   /** Runs whose stop is being settled; a second stop of the same run is refused meanwhile. */
@@ -1782,6 +1794,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...(cwd ? { cwd } : {}),
           ...options,
           ...nativeSettingsFor(installation.id),
+          ...designMcpFor(),
         })
       } catch (error) {
         // The lane records why it refused. Nothing else would run this harness, so the launch is
@@ -2251,6 +2264,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         installation,
         ...(cwd ? { cwd } : {}),
         ...nativeSettingsFor(installation.id),
+        ...designMcpFor(),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }
           : {}),

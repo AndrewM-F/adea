@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   GitBranch,
   Map,
+  Palette,
   Plug,
   SquareKanban,
 } from '@lucide/solid'
@@ -27,6 +28,7 @@ const VIEW_ICONS: Record<string, typeof Home> = {
   kanban: SquareKanban,
   'source-control': GitBranch,
   usage: ChartColumn,
+  design: Palette,
 }
 
 const VIEW_LABELS: Record<string, string> = {
@@ -36,6 +38,7 @@ const VIEW_LABELS: Record<string, string> = {
   kanban: 'Kanban',
   'source-control': 'Source control',
   usage: 'Usage',
+  design: 'Design',
 }
 
 /**

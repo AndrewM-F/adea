@@ -309,6 +309,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.design.save': {
+    body: '{ canvases: DesignCanvas[]<=64; connections: DesignConnection[]<=16 }',
+    capabilities: ['dev.resources.configure'],
+    reply: 'DesignState',
+    resource: null,
+    stream: null,
+  },
+  'dev.design.state': {
+    body: '{}',
+    capabilities: ['dev.resources.read'],
+    reply: 'DesignState',
+    resource: null,
+    stream: null,
+  },
   'dev.device.attach': {
     body: "{ deviceSessionId: string; expectedGeneration: integer; direction: 'read'; fromSequence?: uint64-string }",
     capabilities: ['dev.device.read'],

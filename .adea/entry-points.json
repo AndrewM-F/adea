@@ -104,6 +104,7 @@
         "./source-control-app": "client",
         "./gitbutler": "client",
         "./usage-app": "client",
+        "./design-app": "client",
         "./home-sources": "client",
         "./installed-skills": "client",
         "./skills-client": "client",

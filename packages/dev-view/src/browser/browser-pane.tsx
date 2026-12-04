@@ -151,8 +151,13 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { dispatchInsertText, findInsertTextReceiver } from '../insert-text'
 
+/** A page another surface asks the pane to show; a new `seq` opens it again. */
+export type BrowserOpenRequest = Readonly<{ url: string; seq: number }>
+
 export type BrowserPaneProps = {
   context: DevUtilityContextReader
+  /** Opens this page in the active lane once one is ready (the Design view's canvases). */
+  openRequest?: () => BrowserOpenRequest | undefined
 }
 
 type LanePage = {
@@ -1294,6 +1299,23 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (sessionId === undefined || autoLaneSessions.has(sessionId)) return
       autoLaneSessions.add(sessionId)
       void untrack(() => createLane('task_owned'))
+    }
+  )
+
+  // A page asked for from outside the pane opens in the active lane as soon as there is one.
+  let openedRequestSeq: number | undefined
+  createEffect(
+    () => {
+      const request = props.openRequest?.()
+      if (!request || request.seq === openedRequestSeq) return undefined
+      if (runtime().state().status !== 'ready') return undefined
+      const lane = activeLane()
+      return lane ? { request, lane } : undefined
+    },
+    (next) => {
+      if (!next) return
+      openedRequestSeq = next.request.seq
+      void untrack(() => navigateToUrl(next.request.url, next.lane))
     }
   )
 

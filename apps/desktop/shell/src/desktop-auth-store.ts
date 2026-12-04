@@ -418,11 +418,18 @@ export function createDesktopAuthStore(options: {
    * unreadable or invalid legacy value is treated as absent and left intact;
    * a store failure propagates (fail closed).
    */
-  function retireAfterWrite(account: string, expected: string | undefined, path: string): void {
+  function retireAfterWrite(
+    account: string,
+    expected: string | undefined,
+    path: string,
+    verify: boolean
+  ): void {
     const retire = () => rmSync(path, { force: true })
     if (port.afterDurable) port.afterDurable(account, expected, retire)
     else {
-      if (expected !== undefined && port.get(account) !== expected)
+      // Only a migration reads its write back: a save or clear on a synchronous port has already
+      // reached the store, and an extra read per save would defeat the read cache.
+      if (verify && expected !== undefined && port.get(account) !== expected)
         throw new Error('credential store read-back mismatch')
       retire()
     }
@@ -441,7 +448,7 @@ export function createDesktopAuthStore(options: {
     if (decoded === null) return null
     const serialized = entry.codec.encode(decoded)
     port.set(entry.account, serialized)
-    retireAfterWrite(entry.account, serialized, path)
+    retireAfterWrite(entry.account, serialized, path, true)
     if (port.afterDurable) throw new CredentialStorePendingError()
     return decoded
   }
@@ -463,7 +470,7 @@ export function createDesktopAuthStore(options: {
         cached = undefined
         port.delete(entry.account)
         // Clear the legacy file too, so an unmigrated value cannot resurrect.
-        retireAfterWrite(entry.account, undefined, legacyPath(entry as Entry<unknown>))
+        retireAfterWrite(entry.account, undefined, legacyPath(entry as Entry<unknown>), false)
       },
       load(): T | null {
         const stored = read()
@@ -478,7 +485,7 @@ export function createDesktopAuthStore(options: {
         cached = undefined
         port.set(entry.account, serialized)
         // A migrated/legacy value must not resurrect after a fresh save.
-        retireAfterWrite(entry.account, serialized, legacyPath(entry as Entry<unknown>))
+        retireAfterWrite(entry.account, serialized, legacyPath(entry as Entry<unknown>), false)
       },
     }
   }
