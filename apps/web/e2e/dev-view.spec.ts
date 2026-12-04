@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { SIDEBAR_DEFAULT_WIDTH } from '../../../packages/workspace-nav/src/sidebar-width'
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { focusMode, paneMove } from './support/chords'
+import { focusMode, paneMove, reopenPane } from './support/chords'
 
 const rightUtilitySeed = 2 * SIDEBAR_DEFAULT_WIDTH
 
@@ -236,18 +236,18 @@ async function requireBounds(locator: Locator, name: string) {
   return bounds
 }
 
-async function expectDevToolbarHost(page: Page, width: number) {
-  const host = page.locator('.workspace-topbar__view-actions')
-  await expect(host).toBeVisible()
-  // The Files toggle sits on the Files section's bar in the sidebar, not in the top bar.
-  await expect(devToolbarControl(page, 'Collapse files')).toHaveCount(0)
-  // Split, float, zoom and close are on each pane's header now, not in the top bar.
-  await expect(devToolbarControl(page, 'Split right')).toHaveCount(0)
-  await expect(devToolbarControl(page, 'Reopen closed pane')).toBeVisible()
-  // Close-all is a wide-shell convenience: below the shared 48rem breakpoint
-  // the top bar has no room for a fourth pane action, and the per-pane close
-  // carries the work.
-  await expect(devToolbarControl(page, 'Close all panes')).toHaveCount(width > 768 ? 1 : 0)
+async function expectDevToolbarHost(page: Page) {
+  // The top bar's Dev slot holds the session tabs (horizontal layout, live runtime) and no
+  // buttons: Files sits on the sidebar's Files bar, split/float/zoom/close on each pane's header,
+  // and Close all panes, Reopen closed pane and the project title are gone (reopen is a chord).
+  // Wait for the Dev shell's panes first, so the absence checks below see the mounted view.
+  await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(page.locator('.workspace-topbar__view-actions button')).toHaveCount(0)
+  await expect(devToolbarControl(page, 'Reopen closed pane')).toHaveCount(0)
+  await expect(devToolbarControl(page, 'Close all panes')).toHaveCount(0)
+  await expect(page.locator('[data-topbar-title]')).toHaveText('')
   // Runtime resources lives in the top bar on every view; the Dev entry no
   // longer carries its own copy, and the expand control is per panel. The
   // sidebar toggle's label tracks the restored slot state, so either name is
@@ -273,7 +273,7 @@ for (const width of [320, 768, 1280, 1920]) {
     )
     await expect(page.getByRole('main')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible()
-    await expectDevToolbarHost(page, width)
+    await expectDevToolbarHost(page)
     await expect(page).toHaveURL(/devE2e=preserved/)
 
     if (width <= 768) {
@@ -380,9 +380,6 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
 async function expectDevTopbarBoundary(page: Page, width: number) {
   const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
   const divider = page.locator('[data-slot="shell-top-bar-divider"]')
-  // The mount that holds the Dev actions. Solid 1's Portal wrapped them in a div inside it;
-  // Solid 2's inserts them directly, so the group is named, not reached by ancestry.
-  const actionGroup = page.locator('.workspace-topbar__view-actions')
   const rightUtilityToggle = devSidebarControl(page, 'Expand utility sidebar')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const rail = page.locator('[data-slot="shell-rail"]')
@@ -393,16 +390,14 @@ async function expectDevTopbarBoundary(page: Page, width: number) {
       navigation.getByRole('button', { name: 'Forward', exact: true }),
       navigation.getByRole('button', { name: /^(Collapse|Expand) contextual sidebar$/ }),
     ]
-    const [dividerBounds, boundaryBounds, actionBounds, rightBounds, ...controlBounds] =
-      await Promise.all([
-        requireBounds(divider, 'Dev action divider'),
-        requireBounds(boundary, 'Sidebar boundary'),
-        requireBounds(actionGroup, 'Dev action group'),
-        requireBounds(rightUtilityToggle, 'Trailing utility toggle'),
-        ...leadingControls.map((control, index) =>
-          requireBounds(control, `Leading navigation control ${index + 1}`)
-        ),
-      ])
+    const [dividerBounds, boundaryBounds, rightBounds, ...controlBounds] = await Promise.all([
+      requireBounds(divider, 'Dev action divider'),
+      requireBounds(boundary, 'Sidebar boundary'),
+      requireBounds(rightUtilityToggle, 'Trailing utility toggle'),
+      ...leadingControls.map((control, index) =>
+        requireBounds(control, `Leading navigation control ${index + 1}`)
+      ),
+    ])
     const leadingControlsEnd = Math.max(...controlBounds.map((bounds) => bounds.x + bounds.width))
     const sidebarEdge = boundaryBounds.x + boundaryBounds.width
 
@@ -414,24 +409,11 @@ async function expectDevTopbarBoundary(page: Page, width: number) {
       expect(dividerBounds.x).toBeGreaterThanOrEqual(Math.max(sidebarEdge, leadingControlsEnd))
     }
 
-    const titleBounds = await title.boundingBox()
-    if (titleBounds) {
-      expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(titleBounds.x)
-      expect(rightBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width)
-    } else {
-      expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(rightBounds.x)
-    }
+    // The content half (the session tabs' slot) stays between the divider and the trailing
+    // utility toggle.
+    expect(rightBounds.x).toBeGreaterThanOrEqual(dividerBounds.x + dividerBounds.width)
   }
 
-  const title = page.locator('[data-topbar-title]')
-  await title.evaluate((element) => {
-    // The slot shows Project › branch breadcrumbs when Dev has a
-    // selection; lengthen the current crumb so clipping is exercised inside
-    // the breadcrumb row, or the plain title when there is none.
-    const target = element.querySelector('[aria-current="page"]') ?? element
-    target.textContent =
-      'A workspace name long enough to test title clipping without hiding toolbar actions'
-  })
   if (width > 768) {
     // Wide widths keep the inline sidebar: its edge owns the boundary until
     // the collapse toggle hides it.
@@ -449,39 +431,17 @@ for (const width of [768, 1024, 1440]) {
   test(`Dev top-bar actions avoid title and utility overlap at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/?view=dev&devE2e=preserved')
-    await expectDevToolbarHost(page, width)
+    await expectDevToolbarHost(page)
     await exerciseContextualSidebarToggle(page)
     await expectDevTopbarBoundary(page, width)
   })
 }
 
-test('Dev title slot shows Project › branch with the branch in mono', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/?view=dev&devE2e=preserved')
-  await expectDevToolbarHost(page, 1280)
-  const crumbs = page.locator('[data-topbar-title]').getByRole('navigation', { name: 'Breadcrumb' })
-  // The workspace is named by the top bar's switcher, not by a crumb.
-  await expect(crumbs.getByRole('listitem')).toHaveCount(2)
-  await expect(crumbs.getByRole('listitem').nth(0)).toHaveText('Project: Example project')
-  const branch = crumbs.locator('[aria-current="page"]')
-  await expect(branch).toHaveText('Worktree: feature/example')
-  await expect(branch.locator('code')).toHaveText('feature/example')
-  // Dev crumbs are a readout of the selected leaf's project and branch.
-  await expect(crumbs.getByRole('link')).toHaveCount(0)
-
-  await devLeaf(
-    page.getByRole('complementary', { name: 'Workspace navigation' }),
-    'feature/runtime'
-  ).click()
-  await expect(branch).toHaveText('Worktree: feature/runtime')
-  await expect(crumbs.getByRole('listitem').nth(0)).toHaveText('Project: Runtime tools')
-})
-
 test('Dev top-bar actions preserve clear boundaries with 200% text sizing', async ({ page }) => {
   const width = 1280
   await page.setViewportSize({ width, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved')
-  await expectDevToolbarHost(page, width)
+  await expectDevToolbarHost(page)
   await exerciseContextualSidebarToggle(page)
   await page.addStyleTag({ content: 'html { font-size: 200%; }' })
   // The outer rail eases its width (3.5rem) over 150ms, so doubling the text
@@ -520,8 +480,7 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
     await expect(page.getByRole('status', { name: 'Loading workspace panes' })).toBeVisible({
       timeout: 60_000,
     })
-    // The harness viewport is Playwright's 1280×720 default, so close-all shows.
-    await expectDevToolbarHost(page, 1280)
+    await expectDevToolbarHost(page)
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
     const originalSidebar = await sidebar.elementHandle()
     const leaf = devLeaf(sidebar, 'feature/runtime')
@@ -555,7 +514,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved&sentinel=keep')
-  await expectDevToolbarHost(page, 1280)
+  await expectDevToolbarHost(page)
 
   const navigationSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const runtimeCheckout = devLeaf(navigationSidebar, 'feature/runtime')
@@ -619,8 +578,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   // Closing the trailing pane returns focus to the surviving neighbour.
   await expect(page.locator('[data-pane-id="dev-pane-1"]')).toBeFocused()
-  await expect(page.getByRole('button', { name: 'Reopen closed pane' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Reopen closed pane' }).click()
+  await page.keyboard.press(await reopenPane(page))
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(2)
   const centerSeparators = page.getByRole('separator', { name: 'Resize workspace panes' })
   // Split right nests a row inside the focused pane's row, so both handles are horizontal; the
@@ -865,7 +823,7 @@ test('the Dev shell restores the session layout document after a reload', async 
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
     timeout: 60_000,
   })
-  await expectDevToolbarHost(page, 1280)
+  await expectDevToolbarHost(page)
   await expect(
     page
       .getByRole('separator', { name: 'Resize workspace panes' })
@@ -949,7 +907,7 @@ async function openDevView(page: import('@playwright/test').Page, url: string) {
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
     timeout: 60_000,
   })
-  await expectDevToolbarHost(page, 1280)
+  await expectDevToolbarHost(page)
 }
 
 test('a deep link with a missing session recovers visibly and the URL converges', async ({
@@ -1233,13 +1191,12 @@ test('Dev surfaces expose an aria snapshot and run under an eval-blocking CSP', 
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
     timeout: 60_000,
   })
-  await expectDevToolbarHost(page, 1280)
+  await expectDevToolbarHost(page)
 
-  // The labelled pane-action host rides the global top bar, outside main, so
-  // snapshot the whole workspace frame to cover both mount points.
+  // The session tabs ride the global top bar, outside main, so snapshot the whole workspace
+  // frame to cover both mount points.
   const snapshot = await page.locator('.workspace-frame').ariaSnapshot()
   expect(snapshot).toContain('Skip to content')
-  expect(snapshot).toContain('Developer workspace actions')
   expect(snapshot).toContain('Workspace navigation')
 
   const errors: string[] = []

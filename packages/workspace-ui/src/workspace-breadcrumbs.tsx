@@ -6,10 +6,7 @@ import {
   BreadcrumbSeparator,
 } from '@adea-ai/ui/components/ui/breadcrumb'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createViewAdapter } from '@adea-ai/workspace-nav/adapters'
-import { breadcrumbsFor, type NavCrumb } from '@adea-ai/workspace-nav/breadcrumbs'
-import type { NavTree } from '@adea-ai/workspace-nav/model'
-import type { WorkspaceSummary } from '@adea-ai/types'
+import type { NavCrumb } from '@adea-ai/workspace-nav/breadcrumbs'
 import { For, Show } from 'solid-js'
 
 /**
@@ -22,61 +19,6 @@ export type WorkspaceBreadcrumb = NavCrumb &
     href?: string
     onSelect?: () => void
   }>
-
-/** What Dev View reports about its selection; branch names stay on the client. */
-export type DevBreadcrumbSelection = Readonly<{
-  projectId: string
-  projectName: string
-  /** The project's checked-out branch, when known. */
-  branch?: string
-}>
-
-/**
- * Dev's crumbs: Project › branch (mono). Dev is not on the shared
- * sidebar tree yet, so the host projects its selection into a one-leaf tree
- * and reads it through the same `breadcrumbsFor` and Dev adapter.
- */
-export function devBreadcrumbs(
-  workspace: Pick<WorkspaceSummary, 'id' | 'name' | 'logo' | 'accent'>,
-  selection: DevBreadcrumbSelection | undefined
-): NavCrumb[] {
-  const leafId = selection?.branch ? `${selection.projectId}:checkout` : undefined
-  const tree: NavTree = {
-    activeWorkspaceId: workspace.id,
-    workspaces: [
-      {
-        id: workspace.id,
-        name: workspace.name,
-        logo: workspace.logo,
-        accent: workspace.accent,
-        sortOrder: 0,
-        projects: selection
-          ? [
-              {
-                id: selection.projectId,
-                name: selection.projectName,
-                source: 'local_repo',
-                sortOrder: 0,
-                leaves: leafId
-                  ? [
-                      {
-                        id: leafId,
-                        kind: 'checkout',
-                        projectId: selection.projectId,
-                        branchRef: selection.branch,
-                        status: 'idle',
-                        lastActivityAt: '',
-                      },
-                    ]
-                  : [],
-              },
-            ]
-          : [],
-      },
-    ],
-  }
-  return breadcrumbsFor(tree, { leafId, projectId: selection?.projectId }, createViewAdapter())
-}
 
 function openCrumb(event: MouseEvent, crumb: WorkspaceBreadcrumb) {
   // Modified and middle clicks keep the browser's own link behaviour.

@@ -40,3 +40,6 @@ export const markUnread = async (page: Page): Promise<string> =>
 
 export const paneMove = (page: Page, direction: 'Left' | 'Right' | 'Up' | 'Down') =>
   chord(page, `Meta+Alt+Arrow${direction}`, `Alt+Shift+Arrow${direction}`)
+
+/** Reopen the last pane closed in this window (the top bar has no button for it). */
+export const reopenPane = (page: Page) => chord(page, 'Meta+Shift+t', 'Control+Shift+r')

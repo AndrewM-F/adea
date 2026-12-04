@@ -10,9 +10,6 @@ export class DevView {
     this.panes = page.getByRole('region', { name: 'Developer workspace panes' })
   }
 
-  get actions() {
-    return this.page.getByRole('toolbar', { name: 'Developer workspace actions' })
-  }
   get projects() {
     return this.sidebar.getByRole('region', { name: 'Projects' })
   }
@@ -27,12 +24,6 @@ export class DevView {
   }
   get filesAndSourceControl() {
     return this.sidebar.getByRole('group', { name: 'Files and Source Control' })
-  }
-  get closeAllPanes() {
-    return this.actions.getByRole('button', { name: 'Close all panes', exact: true })
-  }
-  get reopenClosedPane() {
-    return this.actions.getByRole('button', { name: 'Reopen closed pane', exact: true })
   }
   /** The Files section's bar toggle: its head when open, the sidebar's foot when minimized. */
   get leftUtilityToggle() {

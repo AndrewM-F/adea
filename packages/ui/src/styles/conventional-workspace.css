@@ -1137,6 +1137,13 @@
   align-items: center;
   gap: 0.375rem;
 }
+/* Dev's session tabs fill the mount: it shrinks to the bar's room (the tabs scroll inside it)
+   while the empty title after it keeps the rest of the row as window drag area. */
+.workspace-topbar__content[data-dev-actions] > .workspace-topbar__view-actions,
+.workspace-topbar__view-actions-group[data-dev-topbar-tabs] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 
 /* Below the shared 48rem breakpoint the title gives its room to the controls, and
    Dev's pane actions keep their focus-aware horizontal scroller (focusing an

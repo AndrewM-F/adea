@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, test } from './helpers/app-harness-test'
 import { noWebglLaunchOptions, refuseWebgl } from './helpers/no-webgl'
+import { reopenPane } from './support/chords'
 
 import {
   DEV_WORKSPACE_RUNTIME_TERMINAL_PATH,
@@ -191,7 +192,7 @@ test('reopening a closed terminal pane reattaches the same live terminal in this
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await originalPane.getByRole('button', { name: 'Close terminal pane' }).click()
   await expect(originalPane).toHaveCount(0)
-  await page.getByRole('button', { name: 'Reopen closed pane', exact: true }).click()
+  await page.keyboard.press(await reopenPane(page))
 
   const reopenedPane = page.locator('[data-pane-id="dev-terminal"]')
   const reopenedTerminal = reopenedPane.locator('.dev-terminal-pane')

@@ -77,7 +77,7 @@ export function workspaceTopBarSlots(props: {
    */
   breadcrumbs?: readonly WorkspaceBreadcrumb[]
   actionsMount(element: HTMLDivElement): void
-  /** Mount Dev pane controls only while Dev owns the active surface. */
+  /** Dev owns the actions mount: its session tabs ride there in place of a title. */
   showDevActions: boolean
   /** Workspace-wide actions rendered before the appearance control. */
   resources?: JSX.Element
@@ -204,7 +204,7 @@ export function workspaceTopBarSlots(props: {
         label="Workspaces"
       />
     ),
-    // The view's own controls lead the content half: Dev portals its pane actions here,
+    // The view's own controls lead the content half: Dev portals its session tabs here,
     // then the title, breadcrumbs or the view's title-slot control.
     title: (
       <div
@@ -219,8 +219,6 @@ export function workspaceTopBarSlots(props: {
             props.actionsMount(element)
             element.addEventListener('focusin', revealFocusedViewAction)
           }}
-          role={props.showDevActions ? 'toolbar' : undefined}
-          aria-label={props.showDevActions ? 'Developer workspace actions' : undefined}
         />
         <div class="workspace-topbar__title" data-topbar-title="">
           <Show
