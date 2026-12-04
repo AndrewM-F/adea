@@ -510,8 +510,11 @@ export function AddMachineSheet(props: AddMachineSheetProps) {
                   >
                     {(entry) => (
                       <li>
+                        {/* A button sizes to its content, not its row: without w-full the row
+                            shrinks to its icon and its words stack one letter per line. */}
                         <ListRowControl
                           as="button"
+                          class="w-full"
                           leading={entry.icon()}
                           description={entry.description}
                           disabled={props.inProgress}

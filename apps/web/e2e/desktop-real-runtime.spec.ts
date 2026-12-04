@@ -309,15 +309,19 @@ for (const window of MAC_WINDOWS) {
       const noteBox = await note.boundingBox()
       expect(Math.abs((noteBox?.x ?? 0) - (headingBox?.x ?? 99))).toBeLessThanOrEqual(2)
 
-      // The Add machine form is longer than the pane at this size; the pane scrolls to its end.
+      // Add machine opens its sheet over the window, not a form inside the narrow pane: every way
+      // to add a machine and the sheet's close button are on screen, and closing it returns here.
       await page.getByRole('button', { name: 'Add machine' }).click()
-      const cancel = page.getByRole('button', { name: 'Cancel' })
-      await expect(cancel).toBeVisible()
-      await page.mouse.move((headingBox?.x ?? 1040) + 20, (headingBox?.y ?? 400) + 80)
-      await page.mouse.wheel(0, 1500)
-      await expect(async () => {
-        await expectInsideWindow(page, cancel, 0)
-      }).toPass()
+      const sheet = page.getByRole('dialog', { name: 'Add machine' })
+      await expect(sheet).toBeVisible()
+      const ways = sheet.getByRole('list', { name: 'Ways to add a machine' }).getByRole('button')
+      await expect(ways.first()).toBeVisible()
+      for (const way of await ways.all()) await expectInsideWindow(page, way, 0)
+      const close = sheet.getByRole('button', { name: 'Close add machine' })
+      await expectInsideWindow(page, close, 0)
+      await close.click()
+      await expect(sheet).toBeHidden()
+      await expect(note).toBeVisible()
     })
 
     test('the terminal toolbar and its menus stay inside the window beside two panes', async ({
@@ -359,12 +363,13 @@ for (const window of MAC_WINDOWS) {
       page,
     }) => {
       await openSessionTerminal(page, 'feature/compose')
-      await page
-        .getByRole('textbox', { name: /message|command|terminal/i })
-        .last()
-        .fill('touch sent-from-the-box')
       // The command input sends on Enter (Adea view; Shell view types straight into the terminal).
-      await page.getByRole('textbox', { name: 'Command input' }).last().press('Enter')
+      // It shows once the shell wrapper reports the shell, a moment after the terminal paints; until
+      // then the grid's own hidden textarea is the only textbox, so name the command input itself.
+      const commandInput = page.getByRole('textbox', { name: 'Command input' }).last()
+      await expect(commandInput).toBeVisible()
+      await commandInput.fill('touch sent-from-the-box')
+      await commandInput.press('Enter')
       await expect
         .poll(() => worktreeHas('feature/compose', 'sent-from-the-box'), { timeout: 20_000 })
         .toBe(true)
