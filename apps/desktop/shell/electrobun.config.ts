@@ -131,10 +131,8 @@ export default {
         // `disable-features` list and replaces it, so CEF's four are repeated here; check them
         // against a renderer's command line (`--disable-features=`) when CEF is updated.
         'disable-features': CEF_DISABLED_FEATURES.join(','),
-        // Chromium's component updater downloaded about 140 MB into a new profile within a
-        // minute (TTS voices, Widevine, suggestion models, crx caches) and kept them updated in
-        // the background. The window uses none of them.
-        'disable-component-update': true,
+        // Keep Chromium's component updater enabled so certificate revocation and
+        // transparency metadata continue to receive security updates.
       },
     },
     win: {
