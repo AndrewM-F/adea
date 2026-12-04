@@ -1,0 +1,18 @@
+{
+  "apps/web/src/start/globals.css": 2,
+  "packages/dev-view/src/browser/browser-pane.css": 39,
+  "packages/dev-view/src/chat/chat.css": 10,
+  "packages/dev-view/src/chat/onboarding/onboarding.css": 4,
+  "packages/dev-view/src/chat/visual-fixture.css": 1,
+  "packages/dev-view/src/design-app/design-app.css": 12,
+  "packages/dev-view/src/files/files-pane.css": 54,
+  "packages/dev-view/src/gitbutler/consent-card.css": 11,
+  "packages/dev-view/src/permissions/permissions-pane.css": 6,
+  "packages/dev-view/src/resources/resources-pane.css": 65,
+  "packages/dev-view/src/source-control-app/source-control-app.css": 78,
+  "packages/dev-view/src/terminal/terminal-pane.css": 35,
+  "packages/dev-view/src/usage-app/usage-app.css": 35,
+  "packages/ui/src/styles/auth-shell.css": 11,
+  "packages/ui/src/styles/conventional-workspace.css": 84,
+  "packages/ui/src/styles/workspace-nav.css": 4
+}
