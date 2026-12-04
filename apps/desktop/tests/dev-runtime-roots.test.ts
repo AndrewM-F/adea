@@ -26,7 +26,7 @@ import {
   type OwnerApprovalVerifier,
 } from '../shell/src/dev-runtime/authority'
 import { createAuthorityAudit } from '../shell/src/dev-runtime/audit'
-import { createRootBookmarkAuthority } from '../shell/src/dev-runtime/roots'
+import { createRootBookmarkAuthority, isHostAbsolutePath } from '../shell/src/dev-runtime/roots'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -493,6 +493,53 @@ describe('root bookmark authorize (dev.project.authorizeRoot mint path)', () => 
       // No stranded approvals: a refused authorization never reaches the
       // issuance ledger, so the verifier's store is never even created.
       expect(existsSync(join(dataDir, 'dev-runtime', 'approvals', 'consumed.json'))).toBe(false)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  // #323: the New session picker's Add folder sends a Windows path (`C:\work\adea-signin`) to
+  // `dev.project.authorizeRoot`; a POSIX-only shape check refused it before the folder was read.
+  test('accepts drive and UNC paths as absolute on Windows, and only there', () => {
+    for (const path of [
+      'C:\\work\\adea-signin',
+      'c:/work/adea-signin',
+      'D:\\',
+      '\\\\server\\share\\repo',
+    ])
+      expect(isHostAbsolutePath(path, 'win32')).toBe(true)
+    for (const path of ['C:', 'C:work', '\\work', 'work\\adea-signin', '/work', ''])
+      expect(isHostAbsolutePath(path, 'win32')).toBe(false)
+    expect(isHostAbsolutePath('/Users/me/work', 'darwin')).toBe(true)
+    expect(isHostAbsolutePath('/home/me/work', 'linux')).toBe(true)
+    for (const path of ['C:\\work\\adea-signin', '\\\\server\\share', 'relative/path'])
+      expect(isHostAbsolutePath(path, 'linux')).toBe(false)
+  })
+
+  test('a Windows host reads a drive path from the disk instead of refusing its shape', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-roots-win32-'))
+    try {
+      verifier = createOwnerApprovalVerifier({ dataDir })
+      const windows = createRootBookmarkAuthority({
+        dataDir,
+        approvalVerifier: verifier,
+        platform: 'win32',
+      })
+      // Past the shape check the folder is looked up; this Linux test host has no drive C.
+      expectCode(
+        () => windows.authorize({ scope, absolutePath: 'C:\\work\\adea-signin' }),
+        'not_found'
+      )
+      expectCode(
+        () => windows.authorize({ scope, absolutePath: 'work\\adea-signin' }),
+        'invalid_state'
+      )
+      // A POSIX host still refuses the Windows spelling outright.
+      const posix = authority(dataDir)
+      expectCode(
+        () => posix.authorize({ scope, absolutePath: 'C:\\work\\adea-signin' }),
+        'invalid_state'
+      )
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

@@ -7,7 +7,7 @@
 // effect: no string-prefix authorization, no ambient absolute paths, symlinked
 // spellings rejected, and identity drift marked stale instead of trusted.
 import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import {
   DevAuthorityError,
   isUuid,
@@ -22,6 +22,19 @@ import {
 } from './authority'
 import type { AuthorityAudit } from './audit'
 import { createDurableJsonStore } from './host-store'
+
+/**
+ * Whether `value` is an absolute host path on `platform`: `/…` on macOS and Linux, a drive path
+ * (`C:\…` or `C:/…`) or a UNC share (`\\server\share…`) on Windows. A bare `C:` (the current
+ * directory on C) and a rooted `\work` (on the current drive) are not absolute.
+ */
+export function isHostAbsolutePath(
+  value: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform === 'win32') return /^[a-zA-Z]:[\\/]/.test(value) || /^\\\\[^\\/]/.test(value)
+  return value.startsWith('/')
+}
 
 export type FileIdentityValue = Readonly<{
   device?: string
@@ -178,8 +191,11 @@ export function createRootBookmarkAuthority(options: {
    * minting a root bookmark without one cannot prove owner consent.
    */
   approvalVerifier: OwnerApprovalVerifier
+  /** The host platform whose absolute paths are accepted; tests pass `win32`. */
+  platform?: NodeJS.Platform
 }) {
   const { dataDir, audit, approvalVerifier } = options
+  const platform = options.platform ?? process.platform
   if (!approvalVerifier) {
     // Startup guard for JavaScript callers that bypass the type.
     throw new DevAuthorityError(
@@ -254,7 +270,7 @@ export function createRootBookmarkAuthority(options: {
       absolutePath.length < 1 ||
       absolutePath.length > 4096 ||
       absolutePath.includes('\0') ||
-      !absolutePath.startsWith('/')
+      !isHostAbsolutePath(absolutePath, platform)
     ) {
       throw new DevAuthorityError('invalid_state', 'root bookmark requires an absolute host path')
     }
@@ -352,7 +368,7 @@ export function createRootBookmarkAuthority(options: {
       input.absolutePath.length < 1 ||
       input.absolutePath.length > 4096 ||
       input.absolutePath.includes('\0') ||
-      !input.absolutePath.startsWith('/')
+      !isHostAbsolutePath(input.absolutePath, platform)
     ) {
       throw new DevAuthorityError('invalid_state', 'root bookmark requires an absolute host path')
     }
@@ -508,7 +524,10 @@ export function createRootBookmarkAuthority(options: {
       // A parent component became a symlink after the bookmark was minted.
       throw new DevAuthorityError('symlink_rejected', 'path resolves through a symlinked parent')
     }
-    if (!real.startsWith(bookmark.canonicalRoot + '/')) {
+    const rootPrefix = bookmark.canonicalRoot.endsWith(sep)
+      ? bookmark.canonicalRoot
+      : bookmark.canonicalRoot + sep
+    if (!real.startsWith(rootPrefix)) {
       throw new DevAuthorityError('path_escape', 'path escapes the authorized root')
     }
     const kind: PathKind = presented.isDirectory()
