@@ -172,11 +172,13 @@ test('an ended ACP run is read from its end facts, with how to start its harness
     agentProfileVersion: 1,
     harnessDefaultModel: true,
   })
-  // Another generation, a newer live run, and a run that ran in a terminal are not this.
+  // Another generation and a newer live run are not this.
   expect(sessionEndedRun(ended, { ...identity, generation: 2 })).toBeUndefined()
   expect(
     sessionEndedRun([...ended, event(13, 'run.created', { harnessRunId: 'run-b' })], identity)
   ).toBeUndefined()
+  // A run that ran in a terminal and ended is one too: chat offers to start the harness again
+  // instead of locking on the ended lifecycle.
   expect(
     sessionEndedRun(
       [
@@ -186,7 +188,7 @@ test('an ended ACP run is read from its end facts, with how to start its harness
       ],
       identity
     )
-  ).toBeUndefined()
+  ).toEqual({ harnessRunId: 'run-a', terminal: true })
 })
 
 test('chat for an ACP session whose harness ended reads Ended, not Live, and offers to start it again', async () => {
@@ -207,8 +209,8 @@ test('chat for an ACP session whose harness ended reads Ended, not Live, and off
       text.lastIndexOf('Session ready')
     )
     expect(view.host.querySelector('button[aria-label="Stop"]')).toBeNull()
-    // The composer does not take a message the harness can no longer receive.
-    expect(text).toContain('Chat is unavailable while the runtime is disconnected.')
+    // The composer stays open: a message starts the harness again (see chat-ended-session-restart).
+    expect(text).not.toContain('Chat is unavailable while the runtime is disconnected.')
 
     view.restartButton()!.click()
     await flush()
