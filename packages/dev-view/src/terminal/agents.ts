@@ -158,9 +158,19 @@ export function detectCliAgent(line: string): CliAgent | undefined {
       index += 2
       continue
     }
+    // An interpreter running a script (`node …/cli.js`): the script names the program.
+    if (
+      INTERPRETERS.has(name) &&
+      words[index + 1] !== undefined &&
+      !words[index + 1]!.startsWith('-')
+    ) {
+      const script = words[index + 1]!
+      return packagedAgent(script) ?? installedAgent(script)
+    }
     return (
       (Object.hasOwn(AGENTS, name) ? AGENTS[name] : undefined) ??
       scopedAgent(word) ??
+      packagedAgent(word) ??
       installedAgent(word)
     )
   }
@@ -202,13 +212,47 @@ function installedAgent(word: string): CliAgent | undefined {
   return undefined
 }
 
+/** Programs that run the script named by their next argument. */
+const INTERPRETERS = new Set(['node', 'bun', 'deno', 'tsx'])
+
+/**
+ * The npm packages each agent installs as. The host types a harness by its real path, and an npm
+ * install's real path is the package's own entry script (`…/node_modules/@earendil-works/
+ * pi-coding-agent/dist/cli.js` for `pi`), whose file name says nothing.
+ */
+const AGENT_PACKAGES: Readonly<Record<string, CliAgent>> = {
+  '@anthropic-ai/claude-code': AGENTS.claude!,
+  '@openai/codex': AGENTS.codex!,
+  'opencode-ai': AGENTS.opencode!,
+  '@earendil-works/pi-coding-agent': AGENTS.pi!,
+  '@mariozechner/pi-coding-agent': AGENTS.pi!,
+  '@google/gemini-cli': AGENTS.gemini!,
+  '@qwen-code/qwen-code': AGENTS.qwen!,
+  '@github/copilot': AGENTS.copilot!,
+  '@kilocode/cli': AGENTS.kilo!,
+  '@augmentcode/auggie': AGENTS.auggie!,
+  '@sourcegraph/amp': AGENTS.amp!,
+  '@charmland/crush': AGENTS.crush!,
+}
+
+/**
+ * The agent whose npm package holds this path: the package folder after the last `node_modules`
+ * (two segments for a scoped one). Undefined for any other path.
+ */
+function packagedAgent(word: string): CliAgent | undefined {
+  const segments = word.split(/[\\/]/).filter((segment) => segment !== '')
+  const at = segments.lastIndexOf('node_modules')
+  if (at < 0 || at + 1 >= segments.length) return undefined
+  const first = segments[at + 1]!
+  const name = first.startsWith('@') ? `${first}/${segments[at + 2] ?? ''}` : first
+  if (Object.hasOwn(AGENT_PACKAGES, name)) return AGENT_PACKAGES[name]
+  return Object.hasOwn(AGENTS, name) ? AGENTS[name] : undefined
+}
+
 /** Packages run by their scoped npm name, such as @openai/codex or @anthropic-ai/claude-code. */
 function scopedAgent(word: string): CliAgent | undefined {
-  const bare = word.replace(/@[^/@]*$/, '')
-  if (bare === '@openai/codex') return AGENTS.codex
-  if (bare === '@anthropic-ai/claude-code') return AGENTS.claude
-  if (bare === '@google/gemini-cli') return AGENTS.gemini
-  return undefined
+  const bare = word.replace(/(.)@[^/@]*$/, '$1')
+  return Object.hasOwn(AGENT_PACKAGES, bare) ? AGENT_PACKAGES[bare] : undefined
 }
 
 /**

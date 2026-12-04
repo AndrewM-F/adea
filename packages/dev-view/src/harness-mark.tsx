@@ -1,6 +1,8 @@
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { harnessTileUrl } from './harness-tile'
+
 /**
  * The marks that identify each harness in a list. They are drawn with `currentColor`, so a mark
  * follows the surrounding text colour in light and dark. Each is the harness vendor's own mark,
@@ -124,4 +126,41 @@ const displayNames: Readonly<Record<string, string>> = {
 /** The harness's name as a person says it; an unknown id is shown as it is. */
 export function harnessDisplayName(harnessId: string): string {
   return displayNames[harnessId] ?? harnessId
+}
+
+/**
+ * A full-colour app-icon tile for a harness (its brand's colour, its mark on top), or a plain
+ * shell's when `harnessId` is absent, filling the `EntityIcon` it is drawn in. The colours live
+ * in `harness-tile-colors.json` beside the marks' own data, and the tile is drawn as an image,
+ * so it holds in light and dark like an app's icon does.
+ */
+export function HarnessTile(props: { harnessId?: string; name?: string }): JSX.Element {
+  const url = () => {
+    const id = props.harnessId
+    if (id === undefined) return harnessTileUrl(undefined, undefined)
+    const known = marks[id]
+    if (known)
+      return harnessTileUrl(id, {
+        viewBox: known.viewBox,
+        paths: [known.d],
+        evenodd: known.evenodd === true,
+      })
+    const more = moreMark(id)
+    return harnessTileUrl(
+      id,
+      more ? { viewBox: '0 0 24 24', paths: more, evenodd: true } : undefined,
+      (props.name ?? id).charAt(0).toUpperCase()
+    )
+  }
+  return (
+    <img
+      src={url()}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      class="pointer-events-none absolute inset-0 size-full"
+      data-harness-tile={props.harnessId ?? 'shell'}
+      data-harness-mark={props.harnessId}
+    />
+  )
 }
