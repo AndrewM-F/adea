@@ -84,6 +84,10 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
           '@tanstack/solid-query',
           // Resolve terminal dependencies from their owning workspace, not the web app.
           '@adea-ai/dev-view > @xterm/addon-fit',
+          // The pane imports search and WebGL only once a terminal is open. Discovered then, they
+          // re-optimize every xterm module under a mounted pane, which stays on "connecting".
+          '@adea-ai/dev-view > @xterm/addon-search',
+          '@adea-ai/dev-view > @xterm/addon-webgl',
           '@adea-ai/dev-view > @xterm/addon-web-links',
           '@adea-ai/dev-view > @xterm/xterm',
           'solid-js',
