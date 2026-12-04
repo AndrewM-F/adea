@@ -6,9 +6,7 @@ import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { shortcutText, subscribeShortcuts } from '@adea-ai/dev-view/shortcuts'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import {
-  createDictation,
   createVoiceConversation,
-  DictationButton,
   VoiceConversationButton,
   VoiceConversationStatus,
   type VoiceClient,
@@ -20,12 +18,14 @@ import {
   ComposerMenuItem,
 } from '@adea-ai/ui/components/conversation'
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
+import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
 import { createVoiceModeFence } from './voice-mode-fence'
+import { createVoiceDictation } from './voice-dictation'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { parseAgentMentions } from './workspace-text-match'
 
@@ -240,7 +240,7 @@ export function MessageComposer(props: {
   // Dictation writes into the draft as it hears: each partial replaces the previous one after the
   // draft as it stood when dictation started, and the final text settles it there, editable. A
   // dictation that ends without text (cancelled, nothing heard) puts the draft back.
-  const dictation = createMemo(() => createDictation(props.voice))
+  const dictation = createMemo(() => createVoiceDictation(props.voice))
   let dictationBase = ''
   let dictationShown: string | undefined
   let dictationFinished = false
@@ -474,9 +474,8 @@ export function MessageComposer(props: {
         <>
           <Show when={dictation()} keyed>
             {(current) => (
-              <DictationButton
-                {...(props.voice ? { client: props.voice } : {})}
-                dictation={current}
+              <SourceDictationButton
+                source={current}
                 disabled={props.disabled || sending() || conversing()}
                 onText={onDictationText}
                 onFinal={onDictationFinal}

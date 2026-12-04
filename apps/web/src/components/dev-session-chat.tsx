@@ -28,6 +28,7 @@ import { subscribeThreadTitleStyle } from '@adea-ai/dev-view/chat/model/thread-t
 import { createLeadChildSupply } from '../lib/lead-child-supply'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevSessionChatTarget } from '@adea-ai/dev-view'
+import type { DictationSource } from '@adea-ai/dev-view/dictation'
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { openRemoteChild } from '../lib/remote-child-presentation'
@@ -88,6 +89,8 @@ export type DevSessionChatHost = Readonly<{
   onSignIn(): void | Promise<void>
   temporary: boolean
   workspaceId: string
+  /** Makes a Chat UI composer's dictation (the shared microphone button). */
+  dictation?: () => DictationSource
 }>
 
 /** How long a chat waits for its session to attach before offering Retry. */
@@ -699,6 +702,7 @@ export function DevSessionChat(
                 <ChatView
                   conversation={active()}
                   model={model()!}
+                  dictation={props.dictation}
                   onJumpToTerminal={props.onShowTerminal}
                   // Continue in CLI: Dev view shows the terminal the agent now runs in.
                   {...(props.target.showAgentTerminal

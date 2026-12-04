@@ -213,6 +213,13 @@
       "import": "./dist/shortcut-tooltip.js",
       "default": "./dist/shortcut-tooltip.js"
     },
+    "./dictation": {
+      "types": "./dist/dictation.d.ts",
+      "solid": "./src/dictation.tsx",
+      "development": "./src/dictation.tsx",
+      "import": "./dist/dictation.js",
+      "default": "./dist/dictation.js"
+    },
     "./session-surface": {
       "types": "./dist/session-surface.d.ts",
       "solid": "./src/session-surface.ts",
@@ -261,7 +268,7 @@
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.171.2",
+    "@adea-ai/ui": "0.172.1",
     "@adea-ai/workspace-nav": "workspace:*",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-css": "^6.3.1",

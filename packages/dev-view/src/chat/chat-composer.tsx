@@ -8,6 +8,7 @@ import { defaultEffortLevel } from '@adea-ai/types'
 import { HarnessMark } from '../harness-mark'
 import { ComposerEffortPill, ComposerPill } from './composer-controls'
 import { ChatInput } from './chat-input'
+import { SourceDictationButton, type DictationSource } from '../dictation'
 
 import type { ChatConversation } from './model'
 import type { ChatUsageFigures } from './model/usage'
@@ -100,6 +101,11 @@ export type ChatComposerProps = Readonly<{
     explicitPins: DecisionPins
   }) => Parameters<ComposerDecisionConsumer['onResolved']>[1]
   decisionConsumer?: ComposerDecisionConsumer
+  /**
+   * Makes this composer's dictation (the shared microphone button); called once. What it hears
+   * goes into the draft, at its end, for the person to send. Absent, the composer has no mic.
+   */
+  dictation?: () => DictationSource
 }>
 
 export { chatComposerDisabledReason } from './composer-availability'
@@ -569,6 +575,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     void binding.pick(images.map((file, index) => pastedImage(file, index)))
   }
 
+  const dictation = props.dictation?.()
+  let composerSection: HTMLElement | undefined
+
   // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
   let stopInsertText: (() => void) | undefined
   let stopInsertFiles: (() => void) | undefined
@@ -586,6 +595,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         'data-insert-files': props.attachments ? '' : undefined,
       }}
       ref={(element) => {
+        composerSection = element
         stopInsertText = listenInsertText(element, (text) => insertFromWorkspace(element, text))
         stopInsertFiles = listenInsertFiles(element, (files) => insertFiles(element, files))
       }}
@@ -795,6 +805,18 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 <ListPlus />
               </PromptInputButton>
             </Show>
+          </Show>
+          {/* Beside send, as in the Agent composer. */}
+          <Show when={dictation}>
+            {(source) => (
+              <SourceDictationButton
+                source={source()}
+                disabled={disabled()}
+                onDictated={(text) => {
+                  if (composerSection) insertFromWorkspace(composerSection, text)
+                }}
+              />
+            )}
           </Show>
         </>
       }

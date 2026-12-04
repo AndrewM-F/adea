@@ -179,6 +179,8 @@ export type ChatViewProps = Readonly<{
   draftRevision?: number
   decisionRequest?: ChatComposerProps['decisionRequest']
   decisionConsumer?: ChatComposerProps['decisionConsumer']
+  /** The composer's dictation; absent, the composer has no microphone. */
+  dictation?: ChatComposerProps['dictation']
   /** The host's Customize pins (harness, model, location); without it Customize pins nothing. */
   customization?: ChatComposerProps['customization']
   onResolveApproval?: ChatTranscriptProps['onResolveApproval']
@@ -1135,6 +1137,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   decisionRequest={props.decisionRequest}
                   decisionConsumer={props.decisionConsumer}
                   customization={props.customization}
+                  dictation={props.dictation}
                   createPasteBlockId={() =>
                     props.model?.createPasteBlockId?.(
                       conversation().runtimeSessionId,

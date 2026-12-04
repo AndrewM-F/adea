@@ -127,7 +127,8 @@ import {
 } from '@adea-ai/dev-view/utility-owner'
 import { globalWorkspaceRailSlots, RailHomeMark } from '@adea-ai/workspace-ui/global-workspace-rail'
 import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
-import { createDictation, ReadAloudButton } from '@adea-ai/app-framework/voice'
+import { ReadAloudButton } from '@adea-ai/app-framework/voice'
+import { createVoiceDictation } from '@adea-ai/workspace-ui/voice-dictation'
 import { ChatReadAloudContext, type ChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -1010,7 +1011,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const voice = props.services.voice
     return {
       pickFiles: pickDesktopFiles,
-      ...(voice ? { dictation: () => createDictation(voice) } : {}),
+      ...(voice ? { dictation: () => createVoiceDictation(voice) } : {}),
     }
   }
   // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
