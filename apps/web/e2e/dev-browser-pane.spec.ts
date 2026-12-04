@@ -102,6 +102,12 @@ function viewportCommandLog(page: import('@playwright/test').Page) {
   let mark = 0
   return {
     async mark() {
+      // The initial pane-fit is debounced and can arrive during the first click.
+      await expect
+        .poll(async () => (await read()).length, {
+          message: 'initial BrowserPane viewport fit',
+        })
+        .toBeGreaterThan(0)
       mark = (await read()).length
     },
     async commands() {
