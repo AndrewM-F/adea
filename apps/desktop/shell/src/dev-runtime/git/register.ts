@@ -897,14 +897,33 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     ref: string | undefined
   ): Promise<string[]> {
     if (mode === 'worktree')
-      return [...PATHSAFE_CONFIG, 'diff', '--no-color', '--no-ext-diff', '--unified=3']
+      return [
+        ...PATHSAFE_CONFIG,
+        'diff',
+        '--no-color',
+        '--no-ext-diff',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        '--unified=3',
+      ]
     if (mode === 'staged')
-      return [...PATHSAFE_CONFIG, 'diff', '--cached', '--no-color', '--no-ext-diff', '--unified=3']
+      return [
+        ...PATHSAFE_CONFIG,
+        'diff',
+        '--cached',
+        '--no-color',
+        '--no-ext-diff',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        '--unified=3',
+      ]
     if (ref === undefined || ref.length === 0)
       throw devError('invalid_state', 'commit diff requires a ref')
     return [
       ...PATHSAFE_CONFIG,
       'diff-tree',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
       '--no-color',
       '-p',
       '--root',
@@ -1071,6 +1090,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
           ...(direction === 'unstage' ? ['--cached'] : []),
           '--no-color',
           '--no-ext-diff',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           '--unified=3',
         ],
         { cwd: canonicalRoot, maxOutputBytes: DIFF_OUTPUT_BUDGET }
