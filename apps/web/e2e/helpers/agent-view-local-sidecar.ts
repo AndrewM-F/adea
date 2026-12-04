@@ -6,14 +6,14 @@
 // loopback HTTP. Environment: ADEA_PI_HOST_BUNDLE, SIDECAR_PORT, PI_HOST_PORT, WORKSPACE_ID,
 // MODEL_API_KEY. It prints `READY` once the host answers.
 import { createHash, randomBytes } from 'node:crypto'
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { fakeModelProviderSource } from '../../../desktop/tests/support/fake-model-provider'
 import { createLocalAgent } from '../../../desktop/shell/src/local-agent/service'
 import { openLocalAgentStore } from '../../../desktop/shell/src/local-agent/store'
-import { startPiHost } from '../../../desktop/shell/src/pi-device/host'
+import { piHostLogPath, startPiHost } from '../../../desktop/shell/src/pi-device/host'
 import { derivePiDeviceIdentity } from '../../../desktop/shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../../../desktop/shell/src/pi-device/local-pairing'
 
@@ -126,7 +126,13 @@ Bun.serve({
 for (let tries = 0; tries < 120 && !host.ready(); tries += 1)
   await new Promise((resolve) => setTimeout(resolve, 500))
 if (!host.ready()) {
-  console.error(`HOST_NOT_READY states=${states.join(',') || 'none'}`)
+  console.error(
+    `HOST_NOT_READY states=${states.join(',') || 'none'} exit=${String(host.lastExitCode?.())} reason=${host.notReadyReason?.() ?? 'none'}`
+  )
+  // The host writes its stderr (redacted) beside its store, which stop() deletes: show its tail so a
+  // lane that never gets a ready host says why the host exited.
+  const log = piHostLogPath(join(dir, 'data'))
+  if (existsSync(log)) console.error(readFileSync(log, 'utf8').split('\n').slice(-40).join('\n'))
   stop()
   process.exit(1)
 }
