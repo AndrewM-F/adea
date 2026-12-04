@@ -90,7 +90,7 @@ export function HarnessAccountsList(props: {
                 <ActionButton
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   tooltip="Drag to reorder"
                   draggable="true"
                   data-harness-handle={row.harnessId}

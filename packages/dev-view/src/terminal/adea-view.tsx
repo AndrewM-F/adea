@@ -534,7 +534,7 @@ function ExpandingChip(props: {
       <Button
         type="button"
         variant="outline"
-        size="xs"
+        size="sm"
         aria-label={`${props.full}. Copy ${props.what}`}
         title={`Copy ${props.what}`}
         onClick={() => void copyChip(props.copy ?? props.full, props.what)}
@@ -668,7 +668,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             <ActionButton
               type="button"
               variant="outline"
-              size="icon-xs"
+              size="icon-sm"
               tooltip="Attach files: types their paths into the agent's input"
               aria-label="Attach files"
               onClick={() => void attachFiles()}
@@ -683,7 +683,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             <ActionButton
               type="button"
               variant={voice() === 'listening' ? 'secondary' : 'outline'}
-              size="icon-xs"
+              size="icon-sm"
               tooltip={
                 voice() === 'listening'
                   ? 'Stop listening'
@@ -770,7 +770,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                   <ActionButton
                     type="button"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     tooltip={`Open ${name().replace(/^./, (first) => first.toLowerCase())}`}
                     aria-label={`Open ${name()}`}
                     disabled={!review().href || !props.onOpenLink}
@@ -920,7 +920,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
           <ActionButton
             type="button"
             variant="outline"
-            size="icon-xs"
+            size="icon-sm"
             tooltip="Compose a prompt"
             aria-label="Compose a prompt"
             onClick={() => setComposing(true)}
@@ -933,7 +933,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
           <ActionButton
             type="button"
             variant="outline"
-            size="icon-xs"
+            size="icon-sm"
             tooltip="Interrupt (Ctrl+C)"
             aria-label="Interrupt the agent"
             onClick={() => props.onInterrupt()}
@@ -964,7 +964,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         <ActionButton
           type="button"
           variant="outline"
-          size="icon-xs"
+          size="icon-sm"
           tooltip="Toolbar settings"
           aria-label="Toolbar settings"
           onClick={openTerminalSettings}

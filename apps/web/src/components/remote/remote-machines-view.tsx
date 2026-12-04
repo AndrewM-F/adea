@@ -71,7 +71,7 @@ export function MachineRow(props: {
           <Show when={props.onChanged && props.machine.state !== 'revoked'}>
             <ActionButton
               variant="ghost"
-              size="icon-md"
+              size="icon-sm"
               aria-label={`Actions for ${props.machine.name}`}
               tooltip="Rename or revoke"
               onClick={() => setOpen(true)}
@@ -267,7 +267,7 @@ export function RefreshButton(props: { onRefresh: () => void; busy: boolean }) {
   return (
     <ActionButton
       variant="ghost"
-      size="icon-md"
+      size="icon-sm"
       aria-label="Refresh"
       tooltip="Check again"
       busy={props.busy}
