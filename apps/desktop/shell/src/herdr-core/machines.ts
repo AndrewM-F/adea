@@ -264,7 +264,7 @@ function checkedTarget(target: SshTarget): SshTarget {
   if (!NAME.test(target.name))
     invalid('a machine name is 1 to 32 lowercase letters, digits, "-" or "_"')
   const host = checkedHost(target)
-  if (target.identityFile !== undefined && !SAFE_PATH.test(target.identityFile))
+  if (target.identityFile !== undefined && !isSshSafePath(target.identityFile))
     invalid('the key path must be absolute and free of spaces and shell characters')
   return {
     name: target.name,
@@ -518,7 +518,7 @@ export function createMachines(input: {
   askpass?: Pick<SshAskpass, 'launcher' | 'sshOptions'>
 }): Machines {
   const { core } = input
-  if (!SAFE_PATH.test(input.knownHostsPath))
+  if (!isSshSafePath(input.knownHostsPath))
     throw new MachineError(
       'invalid_target',
       'the known_hosts path must be absolute and free of spaces'

@@ -18,6 +18,7 @@ import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { isDeveloperApp } from '@adea-ai/app-framework/developer-app'
 import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -66,7 +67,8 @@ import {
 import {
   createDesktopAuthStore,
   createDesktopSessionLoader,
-  createSystemKeychainPort,
+  prepareDesktopAuthStore,
+  createPlatformKeychainPort,
 } from '../desktop-auth-store'
 import {
   createIdentityCommandSurface,
@@ -112,6 +114,13 @@ import {
   instanceSocketPath,
   serveInstanceActivation,
 } from '../single-instance'
+import {
+  createOpenUrlSource,
+  openUrlFromArgv,
+  registerLinuxUrlScheme,
+  registerWindowsUrlScheme,
+  withOpenUrlSource,
+} from '../url-scheme'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import { desktopRendererFor } from '../desktop-renderer'
@@ -129,7 +138,7 @@ import {
   isolatedCredentialServiceName,
   isolatedDesktopProfile,
 } from '../desktop-profile'
-import { createUsageLimitsHost } from '../usage-limits'
+import { createUsageLimitsHost, USAGE_LIMIT_PROVIDERS } from '../usage-limits'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
@@ -269,7 +278,10 @@ const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 // Subscribe at the top of the entry — before the boot's awaits — so a callback
 // that lands during start-up is buffered rather than dropped; the receiver is
 // attached below once the command surface and gateway exist.
-const authCallbackChannel = createDesktopAuthCallbackChannel(app)
+// Linux has no open-url event: its URLs arrive from the registered handler through the instance
+// socket (url-scheme.ts), or as a launch argument, and join the same channel.
+const linuxOpenUrls = createOpenUrlSource()
+const authCallbackChannel = createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
 // macOS delivers the standard key equivalents (copy, paste, quit, hide) through
 // the application menu; without one the window has none of them.
 installStandardApplicationMenu({
@@ -315,7 +327,15 @@ let wakeRelayApprovals: () => void = () => undefined
 // A second launch on Linux (single-instance.ts) shows the running window and stops here, before
 // it binds anything or starts any part of the boot.
 const instanceSocket = instanceSocketPath(DATA_DIR)
-if (instanceSocket && (await activateRunningInstance(instanceSocket))) {
+// The sign-in callback's scheme: `adea-dev` for the developer app, `adea` for a release build.
+const AUTH_CALLBACK_SCHEME = new URL(
+  desktopAuthCallbackUrl(isDeveloperApp() && !isReleaseDesktopBuild(CLIENT_ROOT))
+).protocol.slice(0, -1)
+// A launch the desktop started to open the callback (Linux) carries it as an argument.
+const launchOpenUrl = instanceSocket
+  ? openUrlFromArgv(process.argv, AUTH_CALLBACK_SCHEME)
+  : undefined
+if (instanceSocket && (await activateRunningInstance(instanceSocket, undefined, launchOpenUrl))) {
   shellLog('desktop shell: Adea is already running; showed its window instead of starting again')
   process.exit(0)
 }
@@ -460,8 +480,54 @@ startupMark('window-created')
 if (process.env.ADEA_CLIENT_DEV_URL) console.error(DEVELOPER_WINDOW_UP_LINE)
 // This shell owns the port now: later launches show this window instead of starting again.
 const instanceActivation = instanceSocket
-  ? serveInstanceActivation(instanceSocket, { activate: presentDesktopShellWindow, log: shellLog })
+  ? serveInstanceActivation(instanceSocket, {
+      activate: presentDesktopShellWindow,
+      openUrl: (url) => linuxOpenUrls.emit(url),
+      log: shellLog,
+    })
   : undefined
+if (launchOpenUrl) linuxOpenUrls.emit(launchOpenUrl)
+if (process.platform === 'linux' && !instanceSocket) {
+  shellLog('desktop shell: no instance socket for this data directory; sign-in cannot return here')
+}
+// Linux and Windows: make this app the desktop's handler for its sign-in callback scheme, so a
+// browser that finishes sign-in returns to the app (Electrobun registers schemes on macOS only).
+if (instanceSocket) {
+  try {
+    const launcher = join(
+      dirname(process.execPath),
+      process.platform === 'win32' ? 'launcher.exe' : 'launcher'
+    )
+    const registration =
+      process.platform === 'win32'
+        ? registerWindowsUrlScheme({
+            scheme: AUTH_CALLBACK_SCHEME,
+            name: 'ADEA',
+            dataDir: DATA_DIR,
+            socketPath: instanceSocket,
+            bunPath: process.execPath,
+            ...(existsSync(launcher) ? { launcher } : {}),
+          })
+        : registerLinuxUrlScheme({
+            scheme: AUTH_CALLBACK_SCHEME,
+            identifier: `dev.adea.desktop.${AUTH_CALLBACK_SCHEME}-${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 8)}`,
+            name: 'ADEA',
+            dataDir: DATA_DIR,
+            socketPath: instanceSocket,
+            bunPath: process.execPath,
+            ...(existsSync(launcher) ? { launcher } : {}),
+          })
+    if (registration.changed) {
+      shellLog(`desktop shell: registered the ${AUTH_CALLBACK_SCHEME}:// sign-in handler`)
+    }
+  } catch (error) {
+    shellLog(
+      `desktop shell: could not register the ${AUTH_CALLBACK_SCHEME}:// sign-in handler (${
+        error instanceof Error && 'code' in error ? String(error.code) : 'write failed'
+      })`
+    )
+  }
+}
 
 // The installer's retained payload tar is only for Electrobun's own delta
 // updater, which Adea does not use (installer-archive.ts; updates go through
@@ -569,10 +635,22 @@ const identityVerifier = createCloudIdentityVerifier({
 // The one auth store: the client saves its signed-in session through the command surface into the
 // Keychain, and every identity consumer reads it back through this same loader. No session is local
 // mode; a Keychain failure fails closed.
+// macOS keeps it in the Keychain; Linux and Windows in the Secret Service / Credential Manager.
+const authKeychain = await createPlatformKeychainPort({
+  onWriteFailure: (problem) =>
+    console.error(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
+})
+if (authKeychain.problem) {
+  console.error(
+    `desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`
+  )
+}
 const authStore = createDesktopAuthStore({
   dataDir: DATA_DIR,
-  port: createSystemKeychainPort(),
+  port: authKeychain,
 })
+// Complete legacy migration before identity and Pi startup.
+await prepareDesktopAuthStore(authStore)
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
@@ -764,8 +842,11 @@ const localAgent = createDeviceLocalAgent({
 // Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
 // isolated run (a named profile or its own data directory) keeps them under its own service, so it
 // never reads, replaces or deletes a key the default install saved.
-const usageLimitKeys = createSystemKeychainPort({
+const usageLimitKeys = await createPlatformKeychainPort({
   service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
+  accounts: USAGE_LIMIT_PROVIDERS,
+  onWriteFailure: (problem) =>
+    console.error(`desktop shell: the OS keyring refused a usage key write (${problem})`),
 })
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),
@@ -776,6 +857,7 @@ const usageLimits = createUsageLimitsHost({
     get: (provider) => usageLimitKeys.get(provider),
     set: (provider, value) => usageLimitKeys.set(provider, value),
     delete: (provider) => usageLimitKeys.delete(provider),
+    flushed: () => usageLimitKeys.flushed?.() ?? Promise.resolve(),
   },
 })
 const shellVoice = createShellVoice({

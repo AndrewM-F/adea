@@ -33,18 +33,31 @@ async function listening(path: string): Promise<void> {
 }
 
 describe('instanceSocketPath', () => {
-  test('applies on Linux only, in the data directory', () => {
+  test('a socket in the data directory on Linux, a named pipe on Windows, none on macOS', () => {
     expect(instanceSocketPath('/home/a/.local/share/adea', 'linux')).toBe(
       `/home/a/.local/share/adea/${INSTANCE_SOCKET_FILE}`
     )
     expect(
       instanceSocketPath('/Users/a/Library/Application Support/Adea', 'darwin')
     ).toBeUndefined()
-    expect(instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')).toBeUndefined()
+    expect(instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')).toMatch(
+      /^\\\\\.\\pipe\\adea-[0-9a-f]{16}$/
+    )
+    expect(instanceSocketPath('C:\\Users\\A\\AppData\\Local\\Adea', 'win32')).toBe(
+      instanceSocketPath('C:\\Users\\a\\AppData\\Local\\Adea', 'win32')
+    )
   })
 
   test('refuses a path a Unix socket cannot have', () => {
-    expect(instanceSocketPath(`/home/${'a'.repeat(120)}`, 'linux')).toBeUndefined()
+    expect(instanceSocketPath(`/home/${'a'.repeat(120)}`, 'linux', '')).toBeUndefined()
+  })
+
+  test('a data directory too deep for a socket uses the runtime directory, one per data directory', () => {
+    const deep = `/home/${'a'.repeat(120)}`
+    const path = instanceSocketPath(deep, 'linux', '/run/user/1000')
+    expect(path).toMatch(/^\/run\/user\/1000\/adea-[0-9a-f]{16}\.sock$/)
+    expect(instanceSocketPath(deep, 'linux', '/run/user/1000')).toBe(path)
+    expect(instanceSocketPath(`${deep}b`, 'linux', '/run/user/1000')).not.toBe(path)
   })
 })
 
@@ -134,5 +147,37 @@ describe('the second launch', () => {
     })
     expect(reply).toBe('')
     expect(shown).toBe(0)
+  })
+})
+
+describe('a later launch that carries the sign-in callback', () => {
+  test('hands the URL to the running shell, which shows its window', async () => {
+    const path = join(dataDir(), INSTANCE_SOCKET_FILE)
+    const opened: string[] = []
+    let shown = 0
+    servers.push(
+      serveInstanceActivation(path, {
+        activate: () => (shown += 1),
+        openUrl: (url) => opened.push(url),
+      })
+    )
+    await listening(path)
+    const url = `adea://auth/callback?code=${'c'.repeat(43)}&state=${'s'.repeat(43)}`
+    expect(await activateRunningInstance(path, undefined, url)).toBe(true)
+    expect(opened).toEqual([url])
+    expect(shown).toBe(1)
+  })
+
+  test('a URL with a line break is never sent as one; the launch only asks for the window', async () => {
+    const path = join(dataDir(), INSTANCE_SOCKET_FILE)
+    const opened: string[] = []
+    servers.push(
+      serveInstanceActivation(path, { activate: () => {}, openUrl: (url) => opened.push(url) })
+    )
+    await listening(path)
+    expect(
+      await activateRunningInstance(path, undefined, 'adea://auth/callback\nadea-activate')
+    ).toBe(true)
+    expect(opened).toEqual([])
   })
 })
