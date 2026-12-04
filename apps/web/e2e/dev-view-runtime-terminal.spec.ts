@@ -357,3 +357,61 @@ test('in the selected vertical layout there are no session tabs', async ({ page 
   await expect(page.locator('[data-dev-session-tabs]')).toHaveCount(0)
   await expect(page.getByRole('treeitem', { name: /Other session$/ })).toBeVisible()
 })
+
+test('a terminal pane fills its pane, and its grid follows the pane across session switches', async ({
+  page,
+}) => {
+  // The harness page has no Tailwind; the app's `contents` utility is what let a wrapper drop the
+  // terminal pane out of its host's fill rule, so the page gets it the way the app has it.
+  await page.addInitScript(() =>
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style')
+      style.textContent = '.contents{display:contents}'
+      document.head.append(style)
+    })
+  )
+  await openHarness(page, 'primary')
+  const xterm = page.locator('[data-pane-id="dev-terminal"] .xterm')
+  await expect(xterm.locator('.xterm-rows')).toContainText('selected terminal 3333', {
+    timeout: 30_000,
+  })
+  const widths = () =>
+    page.evaluate(() => {
+      const element = document.querySelector('[data-pane-id="dev-terminal"] .xterm')!
+      const host = element.closest('.dev-agent-pane__terminal')!
+      const pane = element.closest('.dev-terminal-pane')!
+      const screen = element.querySelector('.xterm-screen')!
+      return {
+        host: host.clientWidth,
+        pane: pane.clientWidth,
+        screen: screen.clientWidth,
+      }
+    })
+  const fillsHost = async () => {
+    await expect
+      .poll(async () => {
+        const { host, pane, screen } = await widths()
+        // The grid is whole cells, so it may fall short of the pane by less than a few cells.
+        return pane === host && screen > host - 60
+      })
+      .toBe(true)
+  }
+  await fillsHost()
+
+  // Tabs are named for their focused pane (both "Terminal" here): switch to the one not on show.
+  const otherTab = page
+    .locator('[data-dev-session-tabs]')
+    .getByRole('tab')
+    .and(page.locator('[aria-selected="false"]'))
+  await otherTab.click()
+  await expect(xterm.locator('.xterm-rows')).toContainText('selected terminal 4444', {
+    timeout: 30_000,
+  })
+  await fillsHost()
+  // The window grows while the first session's pane is kept off the page.
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await otherTab.click()
+  await expect(xterm.locator('.xterm-rows')).toContainText('selected terminal 3333')
+  await fillsHost()
+  expect((await widths()).host).toBeGreaterThan(1200)
+})

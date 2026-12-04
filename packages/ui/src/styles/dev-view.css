@@ -179,6 +179,24 @@
   min-width: 0;
 }
 
+/*
+ * A terminal pane kept across session switches (dev-view kept-panes.tsx) sits in this wrapper. It
+ * fills the host and its pane fills it: a pane sized to its content fits the terminal to that
+ * width, and the terminal's own width then holds the pane there.
+ */
+.dev-kept-pane {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dev-kept-pane > * {
+  flex: 1;
+  min-width: 0;
+}
+
 .dev-agent-pane__terminal[data-covered] {
   visibility: hidden;
 }
