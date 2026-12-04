@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.149.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.148.0...v0.149.0) (2026-12-04)
+
+
+### Features
+
+* **dev-view:** continue the harness conversation between CLI and chat ([a3b9100](https://gitlab.com/adea-ai/ade/adea/commit/a3b91000a1237fd0f3e563544090bbcc67fd21a4))
+* **dev-view:** continue the harness conversation from chat in the CLI ([7f2d2bb](https://gitlab.com/adea-ai/ade/adea/commit/7f2d2bb79c297adc4582aeee7048a83c1a1e4433))
+* **dev-view:** VS Code layout for the Files section bar and Git pane ([4696ab9](https://gitlab.com/adea-ai/ade/adea/commit/4696ab99e639e7e7a4167d1532d0f69e9e936c91))
+* **dev:** GitLab push and merge requests in the Git pane ([37b3c1c](https://gitlab.com/adea-ai/ade/adea/commit/37b3c1c9fae61af0c478b36c8ea4965298c43e8d))
+* **harness:** isolate OpenCode 2.x launches with a per-launch policy home ([bbe209b](https://gitlab.com/adea-ai/ade/adea/commit/bbe209bbd4f4c852148f5244784efaf45d975296))
+* **help:** link the Help Center shortcuts to Keyboard settings ([c29eba3](https://gitlab.com/adea-ai/ade/adea/commit/c29eba35703c9117ddbd6b12755ad034b652896d))
+* **relay:** approve a new machine with a recovery key when no approver is online ([28dd3b0](https://gitlab.com/adea-ai/ade/adea/commit/28dd3b0441a60ce2afef907c385e3b47f38a69d8)), refs [#322](https://gitlab.com/adea-ai/ade/adea/issues/322)
+* **release:** use the shared Framework channel rollout ([42bfb0a](https://gitlab.com/adea-ai/ade/adea/commit/42bfb0a4366c5f93e8fd0a5415ef845803e18b82))
+
+
+### Bug Fixes
+
+* **browser:** opening a Claude Design canvas no longer shows "claude.ai is blocked" ([908608b](https://gitlab.com/adea-ai/ade/adea/commit/908608bd8d113f8b72f4f5dfaf27647652b70943))
+* **deps:** update adea-ai design system ([694063e](https://gitlab.com/adea-ai/ade/adea/commit/694063e36d4d2de60e6815881991e5d05f58ad45))
+* **deps:** update dependency @adea-ai/ui to v0.170.0 ([ae507a0](https://gitlab.com/adea-ai/ade/adea/commit/ae507a0050d5ba758811b3580aefd9f4f8733bff))
+* **deps:** update dependency @adea-ai/ui to v0.170.1 ([4c9fd7d](https://gitlab.com/adea-ai/ade/adea/commit/4c9fd7d6150d239c985da81e83f69c52e8fa6a0c))
+* **dev-view:** Add machine choices full width; real-runtime e2e follows the sheet and wrapper-gated command input ([2e60c5e](https://gitlab.com/adea-ai/ade/adea/commit/2e60c5e2a7576f4f5beca8b819f635bc88df3e9c))
+* **dev:** avoid scanning plain history replies past the preview ([88ee83d](https://gitlab.com/adea-ai/ade/adea/commit/88ee83d443c81e5cc592d617f1a2b3ba587c6b05))
+* **privacy:** start the completion sound player with telemetry off ([4fdea52](https://gitlab.com/adea-ai/ade/adea/commit/4fdea52ecb53a3d57b528b8d63cb59d0aea52b2e))
+* **settings:** compact Who manages devices grid, and no control flush against a section border ([fbf83a0](https://gitlab.com/adea-ai/ade/adea/commit/fbf83a05a700fb7955fa7b9b9bf13fd5929cbb9c))
+* **ui:** one small accent dot instead of numbered badges ([5247017](https://gitlab.com/adea-ai/ade/adea/commit/52470173b151f906ba0164035fc265c6849c4eb0))
+
+
+### Performance
+
+* **web:** parse the desktop trusted origins once per configured value ([82b4117](https://gitlab.com/adea-ai/ade/adea/commit/82b4117481fe18005c6917cbe16b79956e9b0d9b))
+
+
+### Tests
+
+* **browser:** wait for the initial viewport fit ([3ece4f5](https://gitlab.com/adea-ai/ade/adea/commit/3ece4f5b0ad4b91c625e2f158ae54d78c9af8952))
+* **dev:** build the exact cited reply size in constant passes ([11a2808](https://gitlab.com/adea-ai/ade/adea/commit/11a28085507f7b581df10323aa69f23e2edccadf))
+* **e2e:** pre-check round 4 baselines, sidebar minimum, load-proof cost tests, Files bar branch name ([5e3839f](https://gitlab.com/adea-ai/ade/adea/commit/5e3839f455c929c78f7350b8218459489030aeb2))
+* **e2e:** put the agent-view-local store under a base the Pi host trusts ([d89fe46](https://gitlab.com/adea-ai/ade/adea/commit/d89fe46400be583a5f51c0e15559579322fd1c03))
+* **e2e:** re-cut stale Linux chat-view and workspace baselines (pre-check round 2) ([e10852c](https://gitlab.com/adea-ai/ade/adea/commit/e10852c3d69e4727a7968bd6c7d7fa82bb13a0af))
+* **e2e:** re-cut workspace-project-populated-light from pre-check round 2 ([964a0a5](https://gitlab.com/adea-ai/ade/adea/commit/964a0a5a37db8d227cca89d7bb703479ae173d50))
+* **e2e:** refresh ChatView attention and reconnect baselines ([1d950d7](https://gitlab.com/adea-ai/ade/adea/commit/1d950d757d39dcf75f0cf97c83a392cd748e5fca))
+* **e2e:** refresh reviewed ChatView live-indicator baselines ([224c812](https://gitlab.com/adea-ai/ade/adea/commit/224c8121d763936cd63c85aff4617cbee5e5fdf3))
+* **e2e:** refresh reviewed workspace appearance and task baselines ([0bd178b](https://gitlab.com/adea-ai/ade/adea/commit/0bd178b454af492e6ed1789111cfcaa216704590))
+* **e2e:** verify the terminal menu's split-right shortcut ([1eca7f6](https://gitlab.com/adea-ai/ade/adea/commit/1eca7f60b1481a181078fbf7416414b0a4c84b80))
+* **e2e:** wait for the pending annotate before rejecting it; show why the Agent view sidecar's host exited ([4d5c32b](https://gitlab.com/adea-ai/ade/adea/commit/4d5c32bc77f64303f7cb0ae5eb43cf416d7a6790))
+* **scripts:** allow the terminal block frames' see-through status tint ([4b7f175](https://gitlab.com/adea-ai/ade/adea/commit/4b7f1753e7f7cff0972003d58f6827fb8514b391))
+* **scripts:** cover the privacy child-process check and channel proof CLIs ([aa1c950](https://gitlab.com/adea-ai/ade/adea/commit/aa1c950b9e952be6a605bbfd5e5f57804c115c2f))
+* **web:** the approvers keyring read also reads relay presence ([65b8187](https://gitlab.com/adea-ai/ade/adea/commit/65b8187779f1746337bf8442a6462afe7743b8bd))
+
+
+### Maintenance
+
+* **lint:** turn on adea/settings-rows-children with @adea-ai/ui 0.170.0 ([a95d807](https://gitlab.com/adea-ai/ade/adea/commit/a95d8078b7014225e7bc87fc48508a0a5234b306))
+
 ## [0.148.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.147.0...v0.148.0) (2026-12-04)
 
 
