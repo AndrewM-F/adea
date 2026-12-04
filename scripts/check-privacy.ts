@@ -1,6 +1,6 @@
 // Privacy guard (docs/privacy.md): Adea ships no telemetry, analytics or crash reporting, contacts
 // only the hosts docs/privacy.md lists, and reads another tool's sign-in only where that page says.
-// Part of `bun run lint`, so every merge train runs it. A failure names the file and line; the fix
+// Part of `bun run lint`, so ready merge request checks run it. A failure names the file and line; the fix
 // is either to drop the call or, when it is needed, to list it on docs/privacy.md in the same change.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
