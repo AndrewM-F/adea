@@ -292,6 +292,48 @@ test('presence refreshes the picker without connecting again, unless the serving
   dispose()
 })
 
+test('the chosen machine coming back online reads its models again, without connecting again', async () => {
+  let connects = 0
+  let state: 'online' | 'offline' = 'offline'
+  const read = () => {
+    const chosen = { ...machine(deskId, 'Desk'), state } as MachineConnection['machines'][number]
+    return { machines: [chosen], choice: { machine: chosen, reason: 'chosen' } } as Omit<
+      MachineConnection,
+      'historyOpens' | 'synced'
+    >
+  }
+  const { invalidated, dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-back',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 5,
+        connectMachine: async () => {
+          connects += 1
+          return { ...read(), historyOpens: false, synced: null } as MachineConnection
+        },
+        readMachineSelection: async () => read(),
+      },
+    })
+  )
+  await settle()
+  const models = () => invalidated.filter((key) => JSON.stringify(key).includes('model')).length
+  const before = models()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  // Still offline: nothing is read again.
+  expect(models()).toBe(before)
+  state = 'online'
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(models()).toBe(before + 1)
+  expect(machineSelection('ws-back')?.choice?.machine?.state).toBe('online')
+  // Staying online reads nothing again, and the machine never connected a second time.
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(models()).toBe(before + 1)
+  expect(connects).toBe(1)
+  dispose()
+})
+
 test('serves a workspace this machine hosts with no account, no relay and no presence', async () => {
   const registered: Record<string, unknown> = {}
   const port = {

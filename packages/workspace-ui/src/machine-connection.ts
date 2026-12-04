@@ -196,12 +196,19 @@ export function createMachineConnection(options: {
           .then((read) => {
             if (!read || options.workspaceId() !== workspaceId || options.userId() !== userId)
               return
-            const before = machineSelection(workspaceId)?.choice?.machine?.deviceId ?? null
+            const shown = machineSelection(workspaceId)?.choice?.machine
+            const before = shown?.deviceId ?? null
             const after = read.choice?.machine?.deviceId ?? null
             if (before !== after) {
               fenceRouting(workspaceId)
               setRoute((count) => count + 1)
-            } else publishMachineSelection(workspaceId, read)
+              return
+            }
+            publishMachineSelection(workspaceId, read)
+            // The chosen machine came back: model reads that failed while it was offline are
+            // read again now, so "Couldn't load models" clears without a reload (Dec 3 VPS run).
+            if (shown?.state !== 'online' && read.choice?.machine?.state === 'online')
+              void refetchModels(workspaceId)
           })
           .catch(() => undefined)
       }, presenceMs)
