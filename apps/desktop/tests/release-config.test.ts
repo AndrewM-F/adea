@@ -91,7 +91,7 @@ test('builds each platform with the renderer installer qualification expects', (
   expect(release).toContain('windows-x64) renderer=cef')
 })
 
-test('gives the Setup installer a Linux icon to write into the desktop entry', () => {
+test('gives the Setup installer a Linux icon and the Windows executables an Adea icon', () => {
   // The .deb and AppImage lanes add `Icon=` and a hicolor SVG themselves (the framework's
   // Linux format producer); the Setup installer only writes the entry Electrobun generates,
   // and that entry carried no `Icon=` line until the build named a source here.
@@ -100,6 +100,11 @@ test('gives the Setup installer a Linux icon to write into the desktop entry', (
   expect(png.subarray(1, 4).toString()).toBe('PNG')
   // Electrobun recommends a 256 x 256 or larger source; the IHDR carries both dimensions.
   expect(Math.min(png.readUInt32BE(16), png.readUInt32BE(20))).toBeGreaterThanOrEqual(256)
+  // Windows: Electrobun's PNG-to-ICO step refuses a PNG over 256 px, which fails the whole build.
+  expect(shellConfig.build.win.icon).toBe('resources/windows-icon.png')
+  const windowsPng = readFileSync(resolve(root, 'apps/desktop/shell/resources/windows-icon.png'))
+  expect(windowsPng.subarray(1, 4).toString()).toBe('PNG')
+  expect([windowsPng.readUInt32BE(16), windowsPng.readUInt32BE(20)]).toEqual([256, 256])
 })
 
 test('runs the framework build hook that ships main-frame-only bridges (#1834)', () => {

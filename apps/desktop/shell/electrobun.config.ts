@@ -117,6 +117,12 @@ export default {
         'no-startup-window': true,
       },
     },
-    win: renderer.win,
+    win: {
+      ...renderer.win,
+      // Electrobun embeds this into launcher.exe and the bundled bun.exe. Without it the taskbar,
+      // Start menu and Explorer showed Bun's own icon. Its PNG-to-ICO step refuses anything over
+      // 256 px (PngTooLarge), so this is the white colourway at 256 px, not the 512 px source.
+      icon: 'resources/windows-icon.png',
+    },
   },
 } satisfies ElectrobunConfig
