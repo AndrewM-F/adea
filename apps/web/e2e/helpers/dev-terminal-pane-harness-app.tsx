@@ -95,11 +95,17 @@ function scriptedConnect(handlers: ConnectHandlers): StreamSocket {
       generation,
       nextSequence: String(state.nextSeq),
     })
-    // Replay the durable anchor line so attach-time rendering is observable.
+    // Replay the durable anchor line so attach-time rendering is observable. A spec that drives
+    // the command input asks for the shell wrapper's verified report (OSC 6974 `S`) first, as the
+    // host re-emits it on attach: the ADEA view's command input belongs only to a shell the
+    // wrapper reports, and without one the grid keeps the keys.
+    const shellReport = window.adeaTerminalPaneShellReport ? '\u001b]6974;S;sh;adea\u0007' : ''
     handlers.onFrame({
       type: 'data',
       sequence: String(state.nextSeq++),
-      bytes: encoder.encode('scripted sidecar attached (generation ' + generation + ')\r\n'),
+      bytes: encoder.encode(
+        shellReport + 'scripted sidecar attached (generation ' + generation + ')\r\n'
+      ),
     })
   })
   return socket as unknown as StreamSocket
@@ -185,6 +191,8 @@ export type TerminalPaneHarness = typeof harness
 declare global {
   interface Window {
     __adeaTerminalPaneHarness: TerminalPaneHarness
+    /** Set before the harness mounts: the scripted sidecar reports a wrapped shell on attach. */
+    adeaTerminalPaneShellReport?: boolean
   }
 }
 

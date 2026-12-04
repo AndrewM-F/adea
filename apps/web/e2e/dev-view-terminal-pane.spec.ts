@@ -121,13 +121,21 @@ test.describe('terminal pane (real xterm surface)', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message))
   }
 
-  async function openHarness(page: Page) {
+  /**
+   * `shell`: the sidecar reports a wrapped shell on attach, which is what gives the ADEA view its
+   * command input (a terminal without one keeps typing on the grid).
+   */
+  async function openHarness(page: Page, options: { shell?: boolean } = {}) {
     watchErrors(page)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.route('**' + TERMINAL_PANE_HARNESS_PATH, (route) =>
       route.fulfill({ contentType: 'text/html', body: terminalPaneHarnessHtml() })
     )
     await page.goto(TERMINAL_PANE_HARNESS_PATH)
+    if (options.shell)
+      await page.evaluate(() => {
+        window.adeaTerminalPaneShellReport = true
+      })
     await page.addScriptTag({ type: 'module', content: terminalPaneHarnessModuleSource() })
     const pane = page.locator('.dev-terminal-pane')
     await expect(pane).toBeVisible({ timeout: 30_000 })
@@ -171,7 +179,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     test(`${bufferType} terminal font changes refit the PTY without replacing terminal state`, async ({
       page,
     }) => {
-      const pane = await openHarness(page)
+      const pane = await openHarness(page, { shell: true })
       await page.addStyleTag({
         content: '.dev-terminal-pane { width: 960px !important; height: 540px !important; }',
       })
@@ -282,7 +290,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   test('canonical palette changes preserve terminal output, editor draft and stream identity', async ({
     page,
   }) => {
-    const pane = await openHarness(page)
+    const pane = await openHarness(page, { shell: true })
     const editor = pane.getByLabel('Command input')
     await editor.fill('unsent draft')
     await page.evaluate(() => window.__adeaTerminalPaneHarness.write('theme-selection-marker\r\n'))
@@ -296,6 +304,10 @@ test.describe('terminal pane (real xterm surface)', () => {
     await pane.locator('.xterm-helper-textarea').evaluate((element) => {
       element.setAttribute('data-theme-owner-proof', 'original')
     })
+    // A palette change moves focus nowhere: whichever control held it keeps it.
+    const focusedLabel = () =>
+      page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)
+    const focusedBefore = await focusedLabel()
     for (const [background, foreground] of [
       ['#f1f5f9', '#111827'],
       ['#111827', '#f1f5f9'],
@@ -321,7 +333,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       )
       await expect(editor).toHaveValue('unsent draft')
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
-      await expect(pane.locator('.xterm-helper-textarea')).toBeFocused()
+      expect(await focusedLabel()).toBe(focusedBefore)
       expect((await report(page)).sockets).toBe(1)
     }
     await pane.locator('.xterm-helper-textarea').focus()
@@ -334,7 +346,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   test('compose input reaches the wire as input bytes and echoes into the pane', async ({
     page,
   }) => {
-    const pane = await openHarness(page)
+    const pane = await openHarness(page, { shell: true })
     const editor = pane.getByLabel('Command input')
     await expect(editor).toBeVisible()
     await editor.fill('echo $((40+2))')
@@ -348,7 +360,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   })
 
   test('compose input uses the same backpressure queue as raw typing', async ({ page }) => {
-    const pane = await openHarness(page)
+    const pane = await openHarness(page, { shell: true })
     await page.evaluate(() => window.__adeaTerminalPaneHarness.setBufferedAmount(2 * 1024 * 1024))
     const editor = pane.getByLabel('Command input')
     await editor.fill('echo queued-composer')
@@ -362,7 +374,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   })
 
   test('a rejected compose draft remains available to edit or retry', async ({ page }) => {
-    const pane = await openHarness(page)
+    const pane = await openHarness(page, { shell: true })
     await page.evaluate(() => window.__adeaTerminalPaneHarness.setBufferedAmount(2 * 1024 * 1024))
     const editor = pane.getByLabel('Command input')
     const draft = 'x'.repeat(64 * 1024)
@@ -653,7 +665,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   test('reconnects after a sidecar restart and keeps the stream byte-continuous', async ({
     page,
   }) => {
-    const pane = await openHarness(page)
+    const pane = await openHarness(page, { shell: true })
     await expect(pane.locator('.xterm-rows')).toContainText('generation 1)')
     await page.evaluate(() => {
       window.__adeaTerminalPaneHarness.restart()
@@ -773,7 +785,8 @@ test.describe('terminal pane (real xterm surface)', () => {
     await expect(menu.getByText('New terminal with')).toHaveCount(0)
     const row = menu.getByRole('menuitem', { name: 'New terminal' })
     await expect(row).toContainText('Terminal')
-    await expect(row).toContainText(/(⌘|Ctrl\+)T/)
+    // Per-OS defaults: ⌘T on macOS, Ctrl+⇧+T elsewhere (Ctrl+T stays with the shell).
+    await expect(row).toContainText(/(⌘|Ctrl\+⇧\+)T/)
     await row.click()
     expect((await report(page)).newTerminals).toEqual(['default'])
     expect(consoleErrors).toEqual([])
