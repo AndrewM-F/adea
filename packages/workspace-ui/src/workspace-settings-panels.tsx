@@ -162,6 +162,9 @@ export function WorkspaceSettingsSectionBody(props: {
             revokeDevice={props.services?.relayApprovals?.revokeDevice}
             managerChoice={props.services?.relayApprovals?.managerChoice}
             chooseManagers={props.services?.relayApprovals?.chooseManagers}
+            recoveryKeyStatus={props.services?.relayApprovals?.recoveryKeyStatus}
+            createRecoveryKey={props.services?.relayApprovals?.createRecoveryKey}
+            useRecoveryKey={props.services?.relayApprovals?.useRecoveryKey}
             selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
             workspaceId={props.workspace.id}
           />

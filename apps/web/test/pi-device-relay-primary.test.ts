@@ -234,5 +234,25 @@ describe('relay keyring anchor and approvers', () => {
     expect(relayApprovers(unpaired, verified5, anchor)).toEqual([])
     expect(relayApprovers([], null, null)).toEqual([])
     expect(genesis.keyId).toStartWith('dpk_')
+    // With the relay's presence list, each approver says whether it can answer now (adea#322).
+    expect(
+      relayApprovers(nodes, verified4, anchor, [
+        { deviceId: GENESIS, online: false, lastSeenAt: '2026-12-03T23:00:00.000Z' },
+        { deviceId: LAPTOP, online: true, lastSeenAt: '2026-12-04T06:00:00.000Z' },
+      ])
+    ).toEqual([
+      { deviceId: GENESIS, name: 'Mac', online: false, lastSeenAt: '2026-12-03T23:00:00.000Z' },
+      {
+        deviceId: LAPTOP,
+        name: 'MacBook Pro',
+        online: true,
+        lastSeenAt: '2026-12-04T06:00:00.000Z',
+      },
+    ])
+    // A manager the relay never saw is offline, with no time.
+    expect(relayApprovers(nodes, verified4, anchor, [])).toEqual([
+      { deviceId: GENESIS, name: 'Mac', online: false },
+      { deviceId: LAPTOP, name: 'MacBook Pro', online: false },
+    ])
   })
 })

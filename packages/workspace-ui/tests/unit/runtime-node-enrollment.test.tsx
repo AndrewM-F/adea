@@ -193,3 +193,111 @@ test('the first machine asks once who manages devices, every machine checked, on
     root.remove()
   }
 })
+
+test('with every approver offline, the waiting machine offers its recovery key', async () => {
+  const client = { listRuntimeNodes: async () => ({ nodes: [] }) } as unknown as AgentHqApiClient
+  const used: Array<[string, string]> = []
+  let approved = false
+  const expiresAt = new Date(Date.now() + 300_000).toISOString()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <AgentHqQueryProvider>
+        <RuntimeNodesPane
+          client={client}
+          workspaceId="workspace-offline"
+          pendingEnrollment={async () =>
+            approved
+              ? null
+              : {
+                  code: 'AAAA-BBBB',
+                  expiresAt,
+                  approvers: [
+                    {
+                      deviceId: 'rnr_mac',
+                      name: 'AMF-MB-PRO',
+                      online: false,
+                      lastSeenAt: new Date(Date.now() - 7 * 3_600_000).toISOString(),
+                    },
+                  ],
+                }
+          }
+          useRecoveryKey={async (id, code) => {
+            used.push([id, code])
+            if (code === 'wrong') return 'no_match'
+            approved = true
+            return 'approved'
+          }}
+        />
+      </AgentHqQueryProvider>
+    ),
+    root
+  )
+  try {
+    const text = () => root.textContent ?? ''
+    await until(() => text().includes('AMF-MB-PRO is offline'), 'offline approver line', 3_000)
+    expect(text()).toContain('(seen 7 h ago)')
+    expect(text()).toContain('Or use your recovery key.')
+    expect(root.querySelector('input[aria-label="Recovery key"]')).not.toBeNull()
+    const submit = async (value: string) => {
+      const field = root.querySelector<HTMLInputElement>('input[aria-label="Recovery key"]')!
+      field.value = value
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      // Typing and pressing Enter are separate tasks; the draft settles in between.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    }
+    await submit('wrong')
+    await until(() => text().includes('does not match this workspace'), 'no match notice', 3_000)
+    await submit('ABCD-EFGH')
+    await until(() => !text().includes('Waiting for approval'), 'approved machine', 3_000)
+    expect(used).toEqual([
+      ['workspace-offline', 'wrong'],
+      ['workspace-offline', 'ABCD-EFGH'],
+    ])
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+test('a manager machine makes a recovery key and sees its code once', async () => {
+  const client = { listRuntimeNodes: async () => ({ nodes: [] }) } as unknown as AgentHqApiClient
+  let present = false
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <AgentHqQueryProvider>
+        <RuntimeNodesPane
+          client={client}
+          workspaceId="workspace-manager"
+          pendingEnrollment={async () => null}
+          recoveryKeyStatus={async () => ({ present, canCreate: true })}
+          createRecoveryKey={async () => {
+            present = true
+            return { code: '7Q4K-M2XD-9HTA-0000-1111-2222-3333-4444' }
+          }}
+        />
+      </AgentHqQueryProvider>
+    ),
+    root
+  )
+  try {
+    const text = () => root.textContent ?? ''
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)
+    await until(() => text().includes('No recovery key'), 'recovery key row', 3_000)
+    button('Create')!.click()
+    await until(() => text().includes('Save this key now'), 'shown code', 3_000)
+    expect(text()).toContain('7Q4K-M2XD-9HTA-0000-1111-2222-3333-4444')
+    button('Done')!.click()
+    await until(() => text().includes('Saved'), 'saved state', 3_000)
+    expect(text()).not.toContain('7Q4K-M2XD-9HTA')
+    expect(button('Replace')).toBeDefined()
+  } finally {
+    dispose()
+    root.remove()
+  }
+})

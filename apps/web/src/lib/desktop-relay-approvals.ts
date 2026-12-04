@@ -6,6 +6,8 @@ import type {
   RelayApprovalService,
   RelayManagerChoice,
   RelayPendingEnrollment,
+  RelayRecoveryKeyCreation,
+  RelayRecoveryKeyStatus,
   SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
@@ -29,6 +31,12 @@ export const desktopRelayApprovals: RelayApprovalService = Object.freeze({
     invoke<RelayManagerChoice | null>('relay_manager_choice', { workspaceId }),
   chooseManagers: (workspaceId: string, deviceIds: readonly string[]) =>
     invoke<string>('relay_choose_managers', { workspaceId, deviceIds }),
+  recoveryKeyStatus: (workspaceId: string) =>
+    invoke<RelayRecoveryKeyStatus | null>('relay_recovery_key_status', { workspaceId }),
+  createRecoveryKey: (workspaceId: string) =>
+    invoke<RelayRecoveryKeyCreation>('relay_recovery_key_create', { workspaceId }),
+  useRecoveryKey: (workspaceId: string, code: string) =>
+    invoke<string>('relay_recovery_key_use', { workspaceId, code }),
 })
 
 // The window's own relay session, approved by this machine when it manages the workspace, without a second screen

@@ -341,8 +341,16 @@ export async function verifyPiRelayDeviceDenial(
   return false
 }
 
-/** A device that can approve a waiting machine or session, as `GET relay/keyring?approvers=1` names it. */
-export type PiRelayApprover = Readonly<{ deviceId: string; name: string }>
+/**
+ * A device that can approve a waiting machine or session, as `GET relay/keyring?approvers=1` names
+ * it. `online` and `lastSeenAt` say whether it can answer now; an older Adea leaves both out.
+ */
+export type PiRelayApprover = Readonly<{
+  deviceId: string
+  name: string
+  online?: boolean
+  lastSeenAt?: string
+}>
 
 /** Parses `{ approvers: [...] }`; anything malformed is left out. */
 export function parsePiRelayApprovers(value: unknown): PiRelayApprover[] {
@@ -354,19 +362,124 @@ export function parsePiRelayApprovers(value: unknown): PiRelayApprover[] {
     typeof entry.name === 'string' &&
     entry.name.length > 0 &&
     entry.name.length <= 128
-      ? [{ deviceId: entry.deviceId, name: entry.name }]
+      ? [
+          {
+            deviceId: entry.deviceId,
+            name: entry.name,
+            ...(typeof entry.online === 'boolean' ? { online: entry.online } : {}),
+            ...(typeof entry.lastSeenAt === 'string' &&
+            Number.isFinite(Date.parse(entry.lastSeenAt))
+              ? { lastSeenAt: entry.lastSeenAt }
+              : {}),
+          },
+        ]
       : []
   )
 }
 
+/** "7 h ago", "3 d ago": how long ago a device was last seen, for the waiting machine's line. */
+export function piRelaySeenAgo(lastSeenAt: string, now: number = Date.now()): string | undefined {
+  const at = Date.parse(lastSeenAt)
+  if (!Number.isFinite(at)) return undefined
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `${hours} h ago`
+  return `${Math.floor(hours / 24)} d ago`
+}
+
 /**
- * How a waiting machine or session names where to approve it: "Approve on any of: MacBook Pro,
- * omarchy". Falls back to "on another of your devices" before the names are known.
+ * How a waiting machine or session names where to approve it: "Approve it on any of: MacBook Pro,
+ * omarchy". Only the approvers online now are named when any is. When every one is known to be
+ * offline it says so, and points at the recovery key (`recovery`: what to say about it, or false
+ * where none can be used, as in a browser session). Falls back to "on another of your devices"
+ * before the names are known.
  */
-export function piRelayApproversLine(approvers: readonly PiRelayApprover[]): string {
+export function piRelayApproversLine(
+  approvers: readonly PiRelayApprover[],
+  options: Readonly<{ now?: number; recovery?: string | false }> = {}
+): string {
   if (approvers.length === 0) return 'Approve it on another of your devices.'
-  if (approvers.length === 1) return `Approve it on ${approvers[0]!.name}.`
-  return `Approve it on any of: ${approvers.map((approver) => approver.name).join(', ')}.`
+  const online = approvers.filter((approver) => approver.online !== false)
+  if (online.length === 0) {
+    const recovery =
+      options.recovery === false ? '' : ` ${options.recovery ?? 'Or use your recovery key.'}`
+    if (approvers.length === 1) {
+      const only = approvers[0]!
+      const seen = only.lastSeenAt ? piRelaySeenAgo(only.lastSeenAt, options.now) : undefined
+      return `${only.name} is offline${seen ? ` (seen ${seen})` : ''}. Open ADEA there to approve it.${recovery}`
+    }
+    return `${approvers.map((approver) => approver.name).join(', ')} are offline. Open ADEA on one of them to approve it.${recovery}`
+  }
+  if (online.length === 1) return `Approve it on ${online[0]!.name}.`
+  return `Approve it on any of: ${online.map((approver) => approver.name).join(', ')}.`
+}
+
+/** Whether every approver is known to be offline, so only a recovery key can approve now. */
+export function piRelayApproversOffline(approvers: readonly PiRelayApprover[]): boolean {
+  return approvers.length > 0 && approvers.every((approver) => approver.online === false)
+}
+
+/**
+ * The recovery key: a manager of the workspace keyring that lives only as a code the owner saved.
+ * It is listed as a device whose id starts with this prefix and is never a paired machine, so it
+ * never shows as one, never counts as outdated and is never offered as a manager.
+ */
+export const PI_RELAY_RECOVERY_DEVICE_PREFIX = 'recovery-key.'
+
+export function isPiRelayRecoveryDeviceId(deviceId: string | undefined): boolean {
+  return deviceId !== undefined && deviceId.startsWith(PI_RELAY_RECOVERY_DEVICE_PREFIX)
+}
+
+/** Bytes of randomness in a recovery key: 160 bits, 32 Crockford base32 characters. */
+export const PI_RELAY_RECOVERY_KEY_BYTES = 20
+
+/** `XXXX-XXXX-…`: eight groups of four Crockford base32 characters. */
+export function formatPiRelayRecoveryKey(bytes: Uint8Array): string {
+  if (bytes.byteLength !== PI_RELAY_RECOVERY_KEY_BYTES)
+    throw new Error('PI_RELAY_RECOVERY_KEY_INVALID')
+  let bits = 0
+  let buffer = 0
+  let text = ''
+  for (const byte of bytes) {
+    buffer = ((buffer << 8) | byte) & 0xffff
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      text += FINGERPRINT_ALPHABET[(buffer >> bits) & 31]
+    }
+  }
+  return text.match(/.{4}/g)!.join('-')
+}
+
+/**
+ * The bytes of a recovery key as a person typed it: case, spaces and dashes do not matter, and the
+ * letters Crockford base32 leaves out read as the digits they look like (O as 0, I and L as 1).
+ * Null when it is not one.
+ */
+export function parsePiRelayRecoveryKey(text: string): Uint8Array<ArrayBuffer> | null {
+  const cleaned = text
+    .toUpperCase()
+    .replace(/[\s-]/g, '')
+    .replaceAll('O', '0')
+    .replace(/[IL]/g, '1')
+  if (cleaned.length !== (PI_RELAY_RECOVERY_KEY_BYTES * 8) / 5) return null
+  const bytes = new Uint8Array(PI_RELAY_RECOVERY_KEY_BYTES)
+  let bits = 0
+  let buffer = 0
+  let index = 0
+  for (const character of cleaned) {
+    const value = FINGERPRINT_ALPHABET.indexOf(character)
+    if (value < 0) return null
+    buffer = ((buffer << 5) | value) & 0xffff
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      bytes[index++] = (buffer >> bits) & 0xff
+    }
+  }
+  return bytes
 }
 
 const FINGERPRINT_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'

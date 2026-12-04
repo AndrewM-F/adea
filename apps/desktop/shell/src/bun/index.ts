@@ -903,6 +903,9 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
       const result = await piDevice.chooseManagers(workspaceId, deviceIds)
       return typeof result === 'string' ? result : 'done'
     },
+    recoveryKeyStatus: (workspaceId) => piDevice.recoveryKeyStatus(workspaceId),
+    createRecoveryKey: (workspaceId) => piDevice.createRecoveryKey(workspaceId),
+    useRecoveryKey: (workspaceId, code) => piDevice.useRecoveryKey(workspaceId, code),
   },
   selfRelaySessions,
   piSpend: { alert: () => piDevice.spendAlert() },
@@ -1509,7 +1512,7 @@ const piDevice = createPiDeviceManager({
   onEnrollment: (enrollment) => {
     if (enrollment.state === 'waiting')
       shellLog(
-        `desktop shell: waiting for approval of this machine; match the code there. ${piRelayApproversLine(enrollment.approvers)}`
+        `desktop shell: waiting for approval of this machine; match the code there. ${piRelayApproversLine(enrollment.approvers, { recovery: 'Or use your recovery key in Settings › Machines.' })}`
       )
   },
   // A member's browser or phone session asks for this workspace's keys. On a machine that manages

@@ -358,7 +358,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       log(
         enrollment.state === 'enrolled'
           ? 'this machine is approved for the workspace'
-          : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers)} On a headless machine, run adea sessions approve ${enrollment.code} there.`
+          : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers, { recovery: false })} On a headless machine, run adea sessions approve ${enrollment.code} there.`
       ),
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
     fetchImpl: options.fetchImpl,

@@ -143,7 +143,7 @@ export function RelaySessionPanel(props: {
             label="Approval"
             description={
               asked()
-                ? `${piRelayApproversLine(approvers())} Approve only if the codes match. This page updates on its own.`
+                ? `${piRelayApproversLine(approvers(), { recovery: false })} Approve only if the codes match. This page updates on its own.`
                 : undefined
             }
           >

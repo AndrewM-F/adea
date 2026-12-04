@@ -43,6 +43,7 @@ import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/releas
 
 import {
   KEYRING_V2_MINIMUM_SOFTWARE_VERSION,
+  isPiRelayRecoveryDeviceId,
   parsePiRelayApprovers,
   parsePiRelaySessionApproval,
   piRelayDeviceDenialSigningInput,
@@ -79,8 +80,8 @@ export type KeyringInput = Readonly<{
   fetchImpl?: typeof fetch
 }>
 
-/** This device's signing key and the newest keyring it manages. */
-type Managed = Readonly<{ signer: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
+/** A manager's signing key and the newest keyring it manages. */
+export type Managed = Readonly<{ signer: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
 
 /**
  * On a manager device, makes sure the workspace has a signed keyring and hands the newest one to
@@ -99,7 +100,7 @@ export async function publishManagedRelayKeyring(
 }
 
 /** Wraps the workspace content key to every key in the newest keyring, rotating when needed. */
-async function publishContentKeys(input: KeyringInput, current: Managed) {
+export async function publishContentKeys(input: KeyringInput, current: Managed) {
   return publishContentKeyWraps({
     cloudOrigin: input.cloudOrigin,
     workspaceId: input.workspaceId,
@@ -645,7 +646,7 @@ async function revokeSenderKeys(
 }
 
 /** The change one round makes to the newest keyring; null when there is nothing to change. */
-type KeyringChange = Readonly<{
+export type KeyringChange = Readonly<{
   entries: readonly AuthorizedSenderKey[]
   /** The whole new manager set, when it changes. */
   managers?: readonly KeyringManager[]
@@ -660,7 +661,7 @@ type KeyringChange = Readonly<{
  * A signed revision Adea never took is only pending: it is never kept, and the next attempt signs
  * the same revision number again on top of whatever Adea then proves is newer.
  */
-async function commitKeyringChange(
+export async function commitKeyringChange(
   input: KeyringInput,
   current: Managed,
   change: (keyring: AuthorizedSenderKeyring, issuedAt: string) => Promise<KeyringChange | null>
@@ -845,6 +846,7 @@ function managerCandidates(input: KeyringInput, keyring: AuthorizedSenderKeyring
       entry.principalId === owner &&
       entry.revokedAt === undefined &&
       entry.scope === undefined &&
+      !isPiRelayRecoveryDeviceId(entry.deviceId) &&
       !isKeyringManager(keyring, entry.senderKeyId)
   )
 }
@@ -909,7 +911,9 @@ export async function relayKeyringOutdatedDevices(
       entry.kind === 'device' &&
       entry.revokedAt === undefined &&
       entry.deviceId !== undefined &&
-      entry.deviceId !== input.pairing.runtimeNodeRefId
+      entry.deviceId !== input.pairing.runtimeNodeRefId &&
+      // A recovery key is no machine: it runs no release, and reads what its holder's machine reads.
+      !isPiRelayRecoveryDeviceId(entry.deviceId)
   )
   // Unknown: every machine counts as outdated below.
   const nodes = await workspaceRuntimeNodes(input)
@@ -937,7 +941,7 @@ export async function relayKeyringOutdatedDevices(
 }
 
 /** Whether this device's person owns the keyring: the person of its genesis device. */
-function ownsKeyring(
+export function ownsKeyring(
   input: Readonly<{ pairing: PiDevicePairing; principalId?: string }>,
   keyring: AuthorizedSenderKeyring
 ): boolean {
@@ -1123,7 +1127,7 @@ export async function approvedOwnSessionManager(
 // life of the identity).
 const deviceSigningKeys = new WeakMap<object, Promise<RelaySigningKeyPair>>()
 
-function deviceSigningKey(identity: PiDeviceIdentity): Promise<RelaySigningKeyPair> {
+export function deviceSigningKey(identity: PiDeviceIdentity): Promise<RelaySigningKeyPair> {
   let key = deviceSigningKeys.get(identity.relaySecrets)
   if (!key) {
     key = relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)

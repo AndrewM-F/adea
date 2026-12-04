@@ -1,4 +1,5 @@
 import type { RuntimeNodeView } from '@adea-ai/db'
+import type { PiDeviceRelayPresence } from '@adea-ai/types/pi-device-relay'
 import {
   AuthorizedSenderKeyringSchema,
   keyringGenesis,
@@ -20,8 +21,17 @@ export type RelayPrimaryDevice = Readonly<{
   primarySigningPublicKey: string
 }>
 
-/** A device that can approve new machines and sessions, as the requester sees it. */
-export type RelayApprover = Readonly<{ deviceId: string; name: string }>
+/**
+ * A device that can approve new machines and sessions, as the requester sees it. `online` and
+ * `lastSeenAt` come from the relay's presence list, when it has one, so a waiting machine can say
+ * that every approver is offline instead of pointing at one that cannot answer.
+ */
+export type RelayApprover = Readonly<{
+  deviceId: string
+  name: string
+  online?: boolean
+  lastSeenAt?: string
+}>
 
 /**
  * Before any keyring is stored: the first paired machine (`local_device`) that is still paired and
@@ -141,7 +151,8 @@ export async function verifiedStoredRelayKeyring(
 export function relayApprovers(
   nodes: readonly RuntimeNodeView[],
   keyring: AuthorizedSenderKeyring | null,
-  anchor: RelayPrimaryDevice | null
+  anchor: RelayPrimaryDevice | null,
+  presence?: readonly PiDeviceRelayPresence[]
 ): RelayApprover[] {
   const deviceIds = keyring
     ? keyringManagers(keyring).map((manager) => manager.deviceId)
@@ -149,10 +160,20 @@ export function relayApprovers(
       ? [anchor.primaryDeviceId]
       : []
   return deviceIds.flatMap((deviceId) => {
+    // A recovery key manages too, but is never a paired machine, so it is never offered here.
     const node = nodes.find(
       (candidate) =>
         candidate.controlPlaneRuntimeNodeRefId === deviceId && candidate.pairingState === 'paired'
     )
-    return node ? [{ deviceId, name: node.displayName }] : []
+    if (!node) return []
+    const seen = presence?.find((machine) => machine.deviceId === deviceId)
+    return [
+      {
+        deviceId,
+        name: node.displayName,
+        ...(presence === undefined ? {} : { online: seen?.online ?? false }),
+        ...(seen?.lastSeenAt ? { lastSeenAt: seen.lastSeenAt } : {}),
+      },
+    ]
   })
 }
