@@ -130,7 +130,7 @@ test('the check rejects drift between the policies', async () => {
     ],
     [
       (p) => void (p.rollout.channels[5]!.asset = 'adea.rpm'),
-      'rpm: asset must be an Adea-{tag}- template',
+      'rpm: asset must match Adea-{tag}-<format>',
     ],
     [
       (p) => void (p.rollout.channels[5]!.keyFingerprint = 'abc'),
@@ -252,7 +252,7 @@ test('stage generates the cask from the exact Stable release and reports every o
   expect(cask).toContain(`sha256 "${sha256(Buffer.from('dmg bytes'))}"`)
   expect(cask).toContain('url "https://adea.dev/releases/adea/v1.2.3/Adea-v1.2.3-macos-arm64.dmg"')
   expect(JSON.parse(readFileSync(join(out, 'channels.json'), 'utf8')).schema).toBe(
-    'adea-channel-stage/v1'
+    'framework/channel-stage/v1'
   )
 })
 
@@ -530,8 +530,8 @@ test('the command line checks, lists, stages and refuses unknown commands', asyn
 })
 
 test('the offline rehearsal reports a missing planner instead of passing', async () => {
-  const cli = join(scratch(), 'adea-release')
-  expect(await rehearse(undefined, cli)).toEqual([`release-tools planner not installed at ${cli}`])
+  const dir = join(scratch(), 'app-framework-release-tools')
+  expect(await rehearse(undefined, dir)).toEqual([`release-tools not installed at ${dir}`])
 })
 
 test.skipIf(!hasPlanner())(
@@ -619,3 +619,38 @@ test.skipIf(!hasPlanner() || !hasTool('gpg') || !hasTool('dpkg-deb'))(
   },
   120_000
 )
+
+test('preflight stages the Adea Flatpak recipe pinned to the exact Linux payload', async () => {
+  const { dir, feed, tag } = feedFixture()
+  const bytes = Buffer.from('portable linux payload')
+  const name = `Adea-${tag}-linux-x64.tar.zst`
+  writeFileSync(join(feed, tag, name), bytes)
+  const releasePath = join(feed, tag, 'release.json')
+  const release = JSON.parse(readFileSync(releasePath, 'utf8'))
+  release.assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
+  writeFileSync(releasePath, JSON.stringify(release))
+  const out = join(dir, 'preflight')
+  const summary = await stage({ tag, out, phase: 'preflight', feed }, {})
+  expect(summary.channels.find((row) => row.id === 'flatpak')?.status).toBe('staged')
+  const manifest = JSON.parse(readFileSync(join(out, 'flatpak', 'dev.adea.desktop.json'), 'utf8'))
+  expect(manifest['app-id']).toBe('dev.adea.desktop')
+  expect(manifest.command).toBe('adea')
+  expect(manifest['finish-args']).toContain('--socket=wayland')
+  expect(manifest['finish-args']).toContain('--env=ADEA_LINUX_PACKAGE_FORMAT=flatpak')
+  const app = manifest.modules.at(-1)
+  expect(app.name).toBe('adea')
+  expect(app.sources[0]).toEqual({
+    type: 'archive',
+    url: `https://adea.dev/releases/adea/${tag}/${name}`,
+    sha256: sha256(bytes),
+    'strip-components': 0,
+  })
+  expect(app['build-commands']).toContain(
+    'install -Dm644 dev.adea.desktop.metainfo.xml /app/share/metainfo/dev.adea.desktop.metainfo.xml'
+  )
+  for (const file of ['adea-flatpak', 'private-xwayland.c', 'dev.adea.desktop.desktop'])
+    expect(existsSync(join(out, 'flatpak', file))).toBe(true)
+  expect(readFileSync(join(out, 'flatpak', 'dev.adea.desktop.metainfo.xml'), 'utf8')).toContain(
+    '<release version="1.2.3" type="development"/>'
+  )
+})

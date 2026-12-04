@@ -306,6 +306,12 @@ rollout state:
 | `apps/desktop/release-policy/apt-repository.json`   | Debian package identity for `adea-release stage-apt-repository`                                                                                   |
 | `apps/desktop/release-policy/channel-rollout.json`  | Per channel: state (`live`, `staged`, `deferred`), track, the copyable setup, install, upgrade and uninstall commands, and what it still waits on |
 
+`scripts/package-channels.ts` is a thin entry point over the shared Framework rollout,
+`adea-release channel-rollout` in `@adea-ai/app-framework-release-tools` (app-framework#12), which
+Cortana uses with its own policy files. `channel-rollout.json` (`framework/channel-rollout/v1`) also
+names the other policy files, the protected-tag source, the environment variable names and the tap
+commit identity. The Flatpak recipe lives in `apps/desktop/release-policy/flatpak/recipe.json`.
+
 `bun scripts/package-channels.ts check` refuses drift between these files and
 `apps/desktop/release-config.json` (asset names, package names, tracks, the Pacman repository).
 `bun scripts/package-channels.ts stage <tag> <new-dir> --phase published-stable [--receipts <dir>]`
