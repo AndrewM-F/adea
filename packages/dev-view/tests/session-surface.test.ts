@@ -9,7 +9,7 @@ import {
 } from '../src/session-surface'
 
 describe('Dev session surface preference', () => {
-  test('sessions open as terminals until Settings or a flip says otherwise', () => {
+  test('sessions show the Agent TUI until Agent view or a move says otherwise', () => {
     expect(sessionSurfaceFor(defaultSessionSurfacePreferences, 'session-a')).toBe('terminal')
     expect(sessionSurfaceFor(defaultSessionSurfacePreferences, undefined)).toBe('terminal')
     const chat = withDefaultSessionSurface(defaultSessionSurfacePreferences, 'chat')
@@ -24,11 +24,17 @@ describe('Dev session surface preference', () => {
     expect(back.sessions).toEqual({})
   })
 
-  test('changing the default drops flips that now match it', () => {
+  test('setting Agent view brings every moved session back to it', () => {
     const flipped = withSessionSurface(defaultSessionSurfacePreferences, 'session-a', 'chat')
     const chat = withDefaultSessionSurface(flipped, 'chat')
     expect(chat.sessions).toEqual({})
     expect(sessionSurfaceFor(chat, 'session-a')).toBe('chat')
+    // Chat UI with one session moved to its TUI: choosing Agent TUI and then Chat UI again
+    // leaves no session behind on the TUI.
+    const moved = withSessionSurface(chat, 'session-b', 'terminal')
+    const tui = withDefaultSessionSurface(moved, 'terminal')
+    expect(tui.sessions).toEqual({})
+    expect(sessionSurfaceFor(withDefaultSessionSurface(tui, 'chat'), 'session-b')).toBe('chat')
   })
 
   test('remembers at most 200 flips, dropping the oldest first', () => {

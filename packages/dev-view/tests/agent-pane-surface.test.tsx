@@ -1,7 +1,8 @@
 // Dec 4 (Andrew): chat is a view of an agent session, shown in the agent's own pane rather than
-// over the whole center, so it splits, tiles and multiplexes like a terminal. The agent pane's
-// header switches between the harness CLI and chat; chat covers only that pane, and the terminal
-// under it stays mounted (hidden), so the PTY never resizes and switching back is instant.
+// over the whole center, so it splits, tiles and multiplexes like a terminal. Appearance › Agent
+// view (Agent TUI | Chat UI) decides what it shows; the pane header carries no switch of its own.
+// Chat covers only that pane, and the terminal under it stays mounted (hidden), so the PTY never
+// resizes and switching back is instant.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -18,8 +19,7 @@ afterAll(async () => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function mountActions(surface: 'terminal' | 'chat' | undefined) {
-  const changes: string[] = []
+function mountActions() {
   const host = document.createElement('div')
   document.body.append(host)
   const dispose = render(
@@ -31,8 +31,6 @@ function mountActions(surface: 'terminal' | 'chat' | undefined) {
         canFloat
         canZoom
         canSplit
-        {...(surface ? { surface } : {})}
-        onSurfaceChange={(next) => void changes.push(next)}
         onSplit={() => undefined}
         onFloat={() => undefined}
         onZoom={() => undefined}
@@ -43,9 +41,6 @@ function mountActions(surface: 'terminal' | 'chat' | undefined) {
   )
   return {
     host,
-    changes,
-    option: (value: string) =>
-      host.querySelector<HTMLButtonElement>(`[data-pane-surface-option="${value}"]`),
     done: () => {
       dispose()
       host.remove()
@@ -53,32 +48,21 @@ function mountActions(surface: 'terminal' | 'chat' | undefined) {
   }
 }
 
-test('only the agent pane shows the CLI / Chat switch', () => {
-  const plain = mountActions(undefined)
-  expect(plain.host.querySelector('[data-pane-surface]')).toBeNull()
-  plain.done()
-
-  const agent = mountActions('terminal')
-  expect(agent.host.querySelector('[data-pane-surface]')?.getAttribute('data-pane-surface')).toBe(
-    'terminal'
+test('no pane carries a CLI / Chat switch: Appearance › Agent view decides', () => {
+  const pane = mountActions()
+  expect(pane.host.querySelector('[data-pane-surface]')).toBeNull()
+  expect(pane.host.querySelector('[aria-label="Show the agent as"]')).toBeNull()
+  const labels = [...pane.host.querySelectorAll('button')].map((button) =>
+    button.getAttribute('aria-label')
   )
-  expect(agent.option('terminal')?.textContent).toContain('CLI')
-  expect(agent.option('chat')?.textContent).toContain('Chat')
-  agent.done()
-})
-
-test('choosing Chat on the agent pane asks for chat, and CLI asks back', async () => {
-  const agent = mountActions('terminal')
-  agent.option('chat')!.click()
-  await flush()
-  expect(agent.changes).toEqual(['chat'])
-  agent.done()
-
-  const chat = mountActions('chat')
-  chat.option('terminal')!.click()
-  await flush()
-  expect(chat.changes).toEqual(['terminal'])
-  chat.done()
+  expect(labels).toEqual([
+    'Split right',
+    'Split down',
+    'Float terminal pane',
+    'Zoom terminal pane',
+    'Close terminal pane',
+  ])
+  pane.done()
 })
 
 test('chat covers only its pane and keeps the terminal under it mounted', async () => {

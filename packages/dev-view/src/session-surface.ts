@@ -3,18 +3,23 @@ import { createRoot } from 'solid-js'
 import { createCurrentSignal } from './current-signal'
 
 /**
- * How Dev view shows an agent session: the harness CLI in its terminal, or the
+ * How Dev view shows an agent session: the harness's own TUI in its terminal, or the
  * same session's structured transcript as a chat. Both read one canonical
- * RuntimeSession, so flipping is a presentation choice and never forks the
- * conversation. A device preference: each machine keeps its own.
+ * RuntimeSession, so the choice is presentation and never forks the conversation.
+ * A device preference: each machine keeps its own.
+ *
+ * Appearance › Global "Agent view" (Agent TUI | Chat UI) sets `defaultSurface` for every
+ * session; the panes carry no switch of their own (Andrew, Dec 4). A session leaves it only
+ * through an explicit move inside chat (Show terminal, Continue in CLI) or as a shell-first
+ * session (⌘T); changing Agent view brings every session back to it.
  */
 export type SessionSurface = 'terminal' | 'chat'
 
 export type SessionSurfacePreferencesV1 = Readonly<{
   version: 1
-  /** The Settings choice new and unflipped sessions open in. */
+  /** Appearance › Agent view: what every session shows unless it was moved. */
   defaultSurface: SessionSurface
-  /** Sessions flipped from their pane, keyed by runtime session id. */
+  /** Sessions moved off Agent view (Show terminal, Continue in CLI), keyed by runtime session id. */
   sessions: Readonly<Record<string, SessionSurface>>
 }>
 
@@ -52,7 +57,7 @@ export function parseSessionSurfacePreferences(raw: string | null): SessionSurfa
   }
 }
 
-/** The surface a session opens in: its own flip, else the Settings default. */
+/** The surface a session shows: its own move, else Agent view. */
 export function sessionSurfaceFor(
   preferences: SessionSurfacePreferencesV1,
   runtimeSessionId: string | undefined
@@ -79,18 +84,12 @@ export function withSessionSurface(
   }
 }
 
-/** Change the Settings default. Sessions flipped to the new default stop being exceptions. */
+/** Set Agent view. Every session follows it from then on: the moved ones come back too. */
 export function withDefaultSessionSurface(
-  preferences: SessionSurfacePreferencesV1,
+  _preferences: SessionSurfacePreferencesV1,
   surface: SessionSurface
 ): SessionSurfacePreferencesV1 {
-  return {
-    version: 1,
-    defaultSurface: surface,
-    sessions: Object.fromEntries(
-      Object.entries(preferences.sessions).filter(([, value]) => value !== surface)
-    ),
-  }
+  return { version: 1, defaultSurface: surface, sessions: {} }
 }
 
 function readStorage(): Storage | undefined {

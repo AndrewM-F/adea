@@ -65,6 +65,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       ['session tabs', 'horizontal', 'vertical', 'sessions', 'dev tabs', 'sidebar'],
       { flash: false },
     ],
+    [
+      'Agent view',
+      ['agent tui', 'chat ui', 'cli', 'chat', 'terminal', 'session ui', 'open sessions as'],
+      { flash: false },
+    ],
   ],
   workspaces: [
     ['Workspaces', ['switch workspace', 'create workspace', 'new workspace', 'your workspaces']],
@@ -127,7 +132,6 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git']],
   ],
   agents: [
-    ['Open sessions as', ['terminal', 'chat', 'session ui', 'dev view']],
     [
       'Name conversations from',
       ['thread name', 'title', 'rename', 'conversation title', 'chat name'],

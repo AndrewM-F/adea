@@ -49,12 +49,7 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
-import {
-  sessionSurfaceFor,
-  sessionSurfacePreferences,
-  setSessionSurface,
-  type SessionSurface,
-} from './session-surface'
+import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
 import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from './shortcuts'
@@ -1412,6 +1407,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         void untrack(() => startTerminal('device-default', leafId))
         return
       }
+      // Agent view is Chat UI: the session's chat starts the harness with its first message, so
+      // no CLI starts underneath it.
+      if (untrack(sessionSurface) === 'chat') return
       // The launch reads the layout and selection as it starts, like a click would.
       void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
     }
@@ -1528,14 +1526,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   /**
    * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
-   * header ("Terminal" and a close button) has nothing to name or close, so it is hidden, unless
-   * it is the agent pane: its header holds the CLI / Chat switch.
+   * header ("Terminal" and a close button) has nothing to name or close, so it is hidden.
    */
   const centerShowsNoTerminal = () => {
     const leaves = listLeaves(layout().center)
     const only = leaves.length === 1 ? leaves[0] : undefined
     if (!only || only.pane !== 'terminal' || sessionSurface() === 'chat') return false
-    if (agentLeafId() === only.id) return false
     if (fixtureFillsTerminals()) return false
     return (
       isTerminalPlaceholderLeaf(only) ||
@@ -1902,11 +1898,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         startedAt: Date.now(),
       })
     if (options?.created && sessionId) {
-      // New session opens straight into a terminal running the default harness, never the chat
-      // launch page in between, whatever Session UI is set to; the pane's flip still shows chat.
-      if (props.renderSessionChat) setSessionSurface(sessionId, 'terminal')
-      if (shellTabRequestedAt && Date.now() - shellTabRequestedAt < FIRST_TERMINAL_WAIT_MS)
+      // A new session follows Appearance › Agent view: on Agent TUI it opens straight into a
+      // terminal running the default harness; on Chat UI it opens as chat, ready for the first
+      // message. A shell tab (⌘T) is no agent: it stays a terminal whatever Agent view says.
+      if (shellTabRequestedAt && Date.now() - shellTabRequestedAt < FIRST_TERMINAL_WAIT_MS) {
         shellFirstSessions.add(sessionId)
+        if (props.renderSessionChat && sessionSurfacePreferences().defaultSurface === 'chat')
+          setSessionSurface(sessionId, 'terminal')
+      }
       shellTabRequestedAt = 0
       setFirstTerminalFor(sessionId)
     }
@@ -2431,16 +2430,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
     setAnnouncement('Agent shown as CLI')
   }
-  const setAgentPaneSurface = (leafId: string, surface: SessionSurface) => {
-    const sessionId = selectedSession()
-    if (!sessionId || agentLeafId() !== leafId || sessionSurface() === surface) return
-    setSessionSurface(sessionId, surface)
-    updateLayout((state) => focusPane(state, leafId))
-    setAnnouncement(surface === 'chat' ? 'Agent shown as chat' : 'Agent shown as CLI')
-  }
   const paneActionHandlers: DevPaneActionHandlers = {
-    surface: (leafId) => (agentLeafId() === leafId ? sessionSurface() : undefined),
-    setSurface: setAgentPaneSurface,
     floatingLeafId: () => floatingLeaf()?.id,
     zoomedLeafId: () => zoomedLeaf()?.id,
     canFloat: () => paneCount() > 1,
