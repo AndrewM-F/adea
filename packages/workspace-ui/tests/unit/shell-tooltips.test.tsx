@@ -54,7 +54,7 @@ async function tipFor(control: HTMLElement): Promise<string | null> {
   return text
 }
 
-function mountShell(paneOpen: boolean) {
+function mountShell(paneOpen: boolean, sidebarToggleKeys?: () => readonly string[]) {
   const [open, setOpen] = createSignal(paneOpen)
   dispose = render(() => {
     const slots = globalWorkspaceRailSlots({
@@ -83,6 +83,7 @@ function mountShell(paneOpen: boolean) {
           footer={slots.footer}
           onSearch={() => {}}
           searchKeys={['⌘', 'K']}
+          sidebarToggleKeys={sidebarToggleKeys?.()}
           title="Workspace"
           content={<p />}
           pane={{ open: open(), onOpenChange: setOpen, id: 'pane', label: 'sidebar' }}
@@ -156,4 +157,26 @@ test("a rail row's tip draws the person's current keys, and none once the shortc
   expect(setShortcutChord('app.rail-1', null).ok).toBe(true)
   flush()
   expect(await tipFor(homeRow())).toBe('Home')
+})
+
+/** The top bar's sidebar toggle. */
+const toggle = () => document.querySelector<HTMLElement>('[aria-label$=" sidebar"]')!
+
+test("the sidebar toggle's tip draws the person's chord for it, and none once it is off", async () => {
+  mountShell(false, () => shortcutTooltip('app.sidebar') ?? [])
+  for (let tries = 0; tries < 50 && !document.querySelector('[aria-label$=" sidebar"]'); tries++)
+    await wait(10)
+  const keys = shortcutTooltip('app.sidebar')!
+  expect(keys.at(-1)).toBe('B')
+  expect(await tipFor(toggle())).toBe(`Expand sidebar${keys.join('')}`)
+  expect(toggle().getAttribute('aria-keyshortcuts')).toBeTruthy()
+  expect(setShortcutChord('app.sidebar', { key: 'e', mod: true, shift: true }).ok).toBe(true)
+  flush()
+  const moved = shortcutTooltip('app.sidebar')!
+  expect(moved.at(-1)).toBe('E')
+  expect(await tipFor(toggle())).toBe(`Expand sidebar${moved.join('')}`)
+  expect(setShortcutChord('app.sidebar', null).ok).toBe(true)
+  flush()
+  expect(await tipFor(toggle())).toBe('Expand sidebar')
+  expect(toggle().hasAttribute('aria-keyshortcuts')).toBe(false)
 })

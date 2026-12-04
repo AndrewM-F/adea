@@ -3,6 +3,7 @@
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
 import { createKeptViewMode } from '../lib/kept-view-mode'
+import { sidebarToggleChord } from './app-chord'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
   createEffect,
@@ -2577,6 +2578,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     appChordRevision()
     return shortcuts()?.chordCaps(id, platformModifierKey()) ?? fallback
   }
+  // The sidebar toggle's tip draws the person's chord for it, and none while it is off.
+  const sidebarChord = () => {
+    appChordRevision()
+    return sidebarToggleChord(shortcuts(), platformModifierKey())
+  }
   // The framework's account menu and the application dialogs it opens: About,
   // the Help Center, Settings (with Adea's sections) and Updates.
   const applicationUtilities = (
@@ -2813,6 +2819,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       onSearch={openSearch}
       searchLabel="Search workspace"
       searchKeys={appChordCaps('app.search', [platformModifierKey(), 'K'])}
+      sidebarToggleKeys={sidebarChord().keys}
+      sidebarToggleKeyshortcuts={sidebarChord().keyshortcuts}
       draggable={props.platform === 'desktop'}
       macosInset={macosInset()}
       pane={framePane()}
