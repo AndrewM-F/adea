@@ -25,7 +25,6 @@ import {
 } from '@adea-ai/ui/lib/themes'
 import { verifyRegistryArtifacts } from '../../../packages/workspace-ui/src/marketplace-catalog'
 import { approveBrowser } from './helpers/approved-browser'
-import { MARK_UNREAD } from './support/chords'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const modifierKey = (page: Page) =>
@@ -2780,7 +2779,18 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
   const unreadRequest = page.waitForRequest((request) =>
     request.url().includes('/read-state/channels/channel-product')
   )
-  await page.keyboard.press(MARK_UNREAD)
+  // Playwright's emulated browser can report a different platform than the test host.
+  // Use the same browser platform detection as the app's shortcut registry.
+  const platform = await page.evaluate(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+    return nav.userAgentData?.platform || nav.platform || ''
+  })
+  const unreadChord = /mac|iphone|ipad|ipod/i.test(platform)
+    ? 'Meta+Shift+u'
+    : /win/i.test(platform)
+      ? 'Control+Shift+u'
+      : 'Alt+Shift+u'
+  await page.keyboard.press(unreadChord)
   expect((await unreadRequest).postDataJSON()).toEqual({ action: 'unread' })
 })
 
