@@ -46,12 +46,7 @@ import { ProfileSettings } from './profile-settings'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import {
-  sessionSurfacePreferences,
-  setDefaultSessionSurface,
-} from '@adea-ai/dev-view/session-surface'
 
 // Lazy: Source control (and the dev-view GitButler client) loads only when its section opens.
 const SourceControlPanel = lazy(() =>
@@ -468,18 +463,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'agents'}>
         <Section title="Sessions">
-          <SettingsRow label="Open sessions as" help="Open sessions as a terminal or a chat.">
-            <ToggleGroup
-              aria-label="Session UI"
-              value={sessionSurfacePreferences().defaultSurface}
-              onChange={(value: string | null) => {
-                if (value === 'terminal' || value === 'chat') setDefaultSessionSurface(value)
-              }}
-            >
-              <ToggleGroupItem value="terminal">Terminal</ToggleGroupItem>
-              <ToggleGroupItem value="chat">Chat</ToggleGroupItem>
-            </ToggleGroup>
-          </SettingsRow>
           <ThreadNamingSetting />
           <LaunchSelectionSetting />
           <ChatTimesSetting />

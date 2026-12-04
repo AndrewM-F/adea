@@ -395,12 +395,23 @@ test.describe('appearance', () => {
     }
 
     // The text (font) settings close the editor's own option list (owner-requested order). The
-    // one row after the shared font group is the app's own Tabs row, which the editor appends.
+    // rows after the shared font group are the app's own, which the editor appends: Tabs, then
+    // Agent view (Agent TUI, the default, or Chat UI; Dec 4, Andrew).
     const stack = editor(panel).locator(':scope > div.divide-y')
     const afterFonts = stack.locator(':scope > .global-appearance-font-settings ~ *')
-    await expect(afterFonts).toHaveCount(1)
-    await expect(afterFonts).toContainText('Tabs')
-    await expect(afterFonts.getByRole('group', { name: 'Tabs' })).toBeVisible()
+    await expect(afterFonts).toHaveCount(2)
+    await expect(afterFonts.nth(0)).toContainText('Tabs')
+    await expect(afterFonts.nth(0).getByRole('group', { name: 'Tabs' })).toBeVisible()
+    await expect(afterFonts.nth(1)).toContainText('Agent view')
+    const agentView = afterFonts.nth(1).getByRole('group', { name: 'Agent view' })
+    await expect(agentView.getByRole('button', { name: 'Agent TUI' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await expect(agentView.getByRole('button', { name: 'Chat UI' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
   })
 
   test('the glass control switches the resolved surface', async ({ page }) => {
