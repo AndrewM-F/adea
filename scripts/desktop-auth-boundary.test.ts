@@ -323,7 +323,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     // disabled entry for it.
     expect(rail).not.toContain('Notifications (coming soon)')
     expect(topBar).toContain('{props.notifications}')
-    expect(notifications).toContain('aria-label="Notifications"')
+    expect(notifications).toContain('aria-label={notificationsName(count())}')
+    expect(notifications).toContain(": 'Notifications'")
     // The bootstrap program lives in the lifecycle programs module; the route only runs it.
     const bootstrapPrograms = await readFile(
       join(root, 'apps/web/src/server/workspace-lifecycle-programs.ts'),

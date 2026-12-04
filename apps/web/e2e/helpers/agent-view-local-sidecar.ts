@@ -37,6 +37,9 @@ writeFileSync(join(dir, 'wrapper.js'), wrapper)
 const seed = randomBytes(32)
 const identity = derivePiDeviceIdentity(seed)
 const pairing = deriveLocalPiDevicePairing(seed, identity)
+// Every state the host passed through, printed with HOST_NOT_READY so a lane that never gets a
+// ready host says whether it ran, exited, or found its store held.
+const states: string[] = []
 const host = startPiHost({
   bundle: {
     path: join(dir, 'wrapper.js'),
@@ -46,7 +49,7 @@ const host = startPiHost({
   port: hostPort,
   pairing,
   identity,
-  onState: () => {},
+  onState: (state) => states.push(state),
 })
 const running = {
   workspaceId,
@@ -120,7 +123,7 @@ Bun.serve({
 for (let tries = 0; tries < 120 && !host.ready(); tries += 1)
   await new Promise((resolve) => setTimeout(resolve, 500))
 if (!host.ready()) {
-  console.error('HOST_NOT_READY')
+  console.error(`HOST_NOT_READY states=${states.join(',') || 'none'}`)
   stop()
   process.exit(1)
 }
