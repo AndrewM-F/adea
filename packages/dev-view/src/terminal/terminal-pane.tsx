@@ -223,6 +223,12 @@ export type TerminalPaneProps = {
   initialCommand?: string
   onInitialCommandSent?: () => void
   /**
+   * The host is starting a harness here by typing it at the shell's first prompt. Read once: the
+   * pane stays blank (as it was while attaching) through the shell's start and the typed command
+   * line, clears them away as the harness's command starts, and fades the harness in.
+   */
+  launchingHarness?: boolean
+  /**
    * Attaches the pane to its terminal again with a fresh stream, typing `command` once it opens.
    * Absent where the pane cannot attach again (the fixture terminal).
    */
@@ -262,6 +268,10 @@ const appearance = () => toolbarPreferences().appearance
 const PTY_RESIZE_SETTLE_MS = 100
 /** How often a fit held while the view is hidden checks whether it shows again. */
 const HIDDEN_FIT_POLL_MS = 200
+/** The longest a launching harness keeps the pane blank: past it the shell shows as it is. */
+export const HARNESS_LAUNCH_COVER_MAX_MS = 8000
+/** How long a launching harness's terminal may go without a shell event before it is shown. */
+export const HARNESS_LAUNCH_SHELL_WAIT_MS = 1500
 
 /**
  * The connection state while not open, as a spinner's accessible name: the pane draws no loading
@@ -327,6 +337,28 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
   const [altScreen, setAltScreen] = createSignal(false)
+  // A harness typed at the first prompt shows from its own first frame, never the prompt and the
+  // command line before it: a raw prompt with a folder and a session id flashed in and out.
+  const [launching, setLaunching] = createSignal(untrack(() => props.launchingHarness === true))
+  const launchCover = untrack(launching)
+    ? setTimeout(() => setLaunching(false), HARNESS_LAUNCH_COVER_MAX_MS)
+    : undefined
+  // A harness the host runs as the program (no wrapper shell around it) never reports a prompt or
+  // a command start: with no shell event by now, there is no prompt to hide.
+  let shellEventSeen = false
+  const launchProgramCheck = untrack(launching)
+    ? setTimeout(() => {
+        if (!shellEventSeen) setLaunching(false)
+      }, HARNESS_LAUNCH_SHELL_WAIT_MS)
+    : undefined
+  onCleanup(() => {
+    clearTimeout(launchCover)
+    clearTimeout(launchProgramCheck)
+  })
+  // A full-screen harness takes the alternate screen: the prompt is not on it.
+  createEffect(altScreen, (on) => {
+    if (on) setLaunching(false)
+  })
   const [localHistory, setLocalHistory] = createSignal<readonly string[]>(
     untrack(() => props.commandHistory ?? [])
   )
@@ -543,6 +575,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     const event = parseShellEvent(data)
     if (!event) return true
     const sequence = transport.snapshot().nextOutputSeq
+    shellEventSeen = true
+    if (event.kind === 'C' && untrack(launching)) {
+      // The harness's command starts: the shell's start and the typed line go before it draws.
+      terminal.clear()
+      setLaunching(false)
+    }
     if (event.kind === 'C') {
       recordObservation(
         { kind: 'preexec', command: event.command, at: new Date().toISOString(), sequence },
@@ -1477,6 +1515,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       }}
       onKeyDown={onSectionKeyDown}
       data-terminal-view={view()}
+      data-launching={launching() ? '' : undefined}
+      aria-busy={launching() ? 'true' : undefined}
       data-block-density={appearance().blockDensity}
       data-alt-screen={altScreen() ? 'true' : undefined}
       // Copy is the platform shortcut (no button): these expose its state to tests and tools.
