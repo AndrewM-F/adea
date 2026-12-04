@@ -4,9 +4,9 @@ import {
   extractTablesRelationalConfig,
   type RelationalSchemaConfig,
 } from 'drizzle-orm'
-import { PgDialect } from 'drizzle-orm/pg-core'
+import { PgDialect, type PgTransactionConfig } from 'drizzle-orm/pg-core'
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import { PostgresJsSession } from 'drizzle-orm/postgres-js/session'
+import { PostgresJsSession, PostgresJsTransaction } from 'drizzle-orm/postgres-js/session'
 import postgres, { type Sql } from 'postgres'
 
 import { readDatabaseUrl } from './config'
@@ -111,6 +111,66 @@ function preparedStatementView(client: Sql): Sql {
 }
 
 /**
+ * The transaction modes of `config` as one `BEGIN` clause, or undefined when there are none. The
+ * words are drizzle's own (`PgTransaction.getTransactionConfigSQL`), and Postgres.js keeps only
+ * letters and spaces of a `begin` mode, so nothing a caller passes can reach the statement.
+ */
+export function beginTransactionMode(config: PgTransactionConfig | undefined): string | undefined {
+  if (!config) return undefined
+  const modes: string[] = []
+  if (config.isolationLevel) modes.push(`isolation level ${config.isolationLevel}`)
+  if (config.accessMode) modes.push(config.accessMode)
+  if (typeof config.deferrable === 'boolean')
+    modes.push(config.deferrable ? 'deferrable' : 'not deferrable')
+  return modes.length ? modes.join(' ') : undefined
+}
+
+type SessionInternals = Readonly<{
+  client: Sql
+  dialect: PgDialect
+  schema: AppRelationalSchema | undefined
+  options: ConstructorParameters<typeof PostgresJsSession>[3]
+}>
+
+/**
+ * drizzle opens a configured transaction as `BEGIN` and then `SET TRANSACTION <modes>`: two
+ * statements before the first read. Every read snapshot (`inReadSnapshot`) is such a transaction,
+ * and every statement counts against the Hyperdrive daily query quota, so this session sends the
+ * modes on the `BEGIN` itself (`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`), which
+ * PostgreSQL applies identically. An unconfigured transaction and savepoints are drizzle's own.
+ */
+class SingleStatementBeginSession extends PostgresJsSession<
+  Sql,
+  AppSchema,
+  AppRelationalSchema['schema']
+> {
+  override transaction<T>(
+    transaction: (
+      tx: PostgresJsTransaction<AppSchema, AppRelationalSchema['schema']>
+    ) => Promise<T>,
+    config?: PgTransactionConfig
+  ): Promise<T> {
+    const mode = beginTransactionMode(config)
+    if (mode === undefined) return super.transaction(transaction, config)
+    const { client, dialect, schema: relational, options } = this as unknown as SessionInternals
+    return client.begin(mode, async (scope) => {
+      const session = new SingleStatementBeginSession(
+        scope as unknown as Sql,
+        dialect,
+        relational,
+        options
+      )
+      const tx = new PostgresJsTransaction<AppSchema, AppRelationalSchema['schema']>(
+        dialect,
+        session as never,
+        relational
+      )
+      return transaction(tx)
+    }) as Promise<T>
+  }
+}
+
+/**
  * Builds the same database object as `drizzle(client, { schema })` from drizzle-orm 0.45.4
  * (`postgres-js/driver.js`, `construct`) with the schema config shared instead of re-derived. The
  * parser and serializer setup below is that function's, verbatim; the test in
@@ -131,7 +191,7 @@ function constructDatabase(client: Sql, prepareStatements: boolean) {
 
   const dialect = new PgDialect({ casing: undefined })
   const relational = sharedRelationalSchema()
-  const session = new PostgresJsSession(
+  const session = new SingleStatementBeginSession(
     prepareStatements ? preparedStatementView(client) : client,
     dialect,
     relational,

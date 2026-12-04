@@ -316,7 +316,11 @@ describe('idle poll backoff', () => {
   test('each run of empty polls adds one base interval, up to the ceiling', () => {
     expect(idlePollDelay(STREAM_IDLE_POLLS_PER_STEP)).toBe(2 * STREAM_POLL_MS)
     expect(idlePollDelay(3 * STREAM_IDLE_POLLS_PER_STEP)).toBe(4 * STREAM_POLL_MS)
-    expect(idlePollDelay(4 * STREAM_IDLE_POLLS_PER_STEP)).toBe(STREAM_IDLE_POLL_MAX_MS)
+    const stepsToCeiling = STREAM_IDLE_POLL_MAX_MS / STREAM_POLL_MS - 1
+    expect(idlePollDelay((stepsToCeiling - 1) * STREAM_IDLE_POLLS_PER_STEP)).toBeLessThan(
+      STREAM_IDLE_POLL_MAX_MS
+    )
+    expect(idlePollDelay(stepsToCeiling * STREAM_IDLE_POLLS_PER_STEP)).toBe(STREAM_IDLE_POLL_MAX_MS)
     expect(idlePollDelay(10_000)).toBe(STREAM_IDLE_POLL_MAX_MS)
   })
 

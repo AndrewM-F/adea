@@ -105,6 +105,8 @@ mock.module('../../src/server/event-cursor', () => ({
 
 const { captureWaitUntil } = await import('../../src/server/background-task')
 const { decodeWorkspaceEventCursor } = await import('../../src/server/event-cursor')
+const { STREAM_IDLE_POLL_MAX_MS, STREAM_IDLE_POLLS_PER_STEP } =
+  await import('../../src/server/workspace-event-stream')
 const route =
   (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/events')) as unknown as {
     Route: {
@@ -240,10 +242,11 @@ describe('idle stream query load', () => {
     const idleMs = 29 * 60 * 1_000
     await advance(idleMs)
 
-    // Before this change the catch-up read ran every second: 1,740 reads in 29 minutes.
+    // Before the backoff the catch-up read ran every second: 1,740 reads in 29 minutes. At the
+    // idle ceiling it is one read per ceiling interval, plus the ramp up to it.
     const previous = idleMs / 1_000
-    expect(ctl.log.poll).toBeGreaterThan(300)
-    expect(ctl.log.poll).toBeLessThan(previous * 0.25)
+    expect(ctl.log.poll).toBeGreaterThan(Math.floor(idleMs / STREAM_IDLE_POLL_MAX_MS))
+    expect(ctl.log.poll).toBeLessThan(previous * 0.15)
 
     // One principal read and one authorization per 30 seconds, as before.
     expect(ctl.log.principal - 1).toBe(Math.floor(idleMs / 30_000))
@@ -266,19 +269,24 @@ describe('idle stream query load', () => {
     ctl.head = 1
     const appendedAt = Date.now()
     let deliveredAt: number | undefined
-    for (let waited = 0; waited < 8_000 && deliveredAt === undefined; waited += STEP_MS) {
+    for (
+      let waited = 0;
+      waited < STREAM_IDLE_POLL_MAX_MS + 3_000 && deliveredAt === undefined;
+      waited += STEP_MS
+    ) {
       await advance(STEP_MS)
       if (sequences(stream.text()).includes(1)) deliveredAt = Date.now()
     }
     expect(deliveredAt).toBeDefined()
-    expect(deliveredAt! - appendedAt).toBeLessThanOrEqual(5_000 + 2 * STEP_MS)
+    expect(deliveredAt! - appendedAt).toBeLessThanOrEqual(STREAM_IDLE_POLL_MAX_MS + 2 * STEP_MS)
     expect(ctl.log.poll).toBeGreaterThan(pollsBefore)
 
-    // Back at the base cadence: ten seconds later there have been about ten polls.
+    // Back at the base cadence: the next empty polls come a second apart again, where the
+    // stream had backed off to the ceiling before the delivery.
     const afterDelivery = ctl.log.poll
-    await advance(10_000)
-    expect(ctl.log.poll - afterDelivery).toBeGreaterThanOrEqual(7)
-    expect(ctl.log.poll - afterDelivery).toBeLessThanOrEqual(11)
+    await advance(STREAM_IDLE_POLLS_PER_STEP * 1_000 + STEP_MS)
+    expect(ctl.log.poll - afterDelivery).toBeGreaterThanOrEqual(STREAM_IDLE_POLLS_PER_STEP)
+    expect(ctl.log.poll - afterDelivery).toBeLessThanOrEqual(STREAM_IDLE_POLLS_PER_STEP + 1)
   })
 
   test('a backlog of more than one page drains in one burst, not one page per poll interval', async () => {
@@ -289,7 +297,11 @@ describe('idle stream query load', () => {
     const appendedAt = Date.now()
     let firstAt: number | undefined
     let drainedAt: number | undefined
-    for (let waited = 0; waited < 12_000 && drainedAt === undefined; waited += STEP_MS) {
+    for (
+      let waited = 0;
+      waited < STREAM_IDLE_POLL_MAX_MS + 7_000 && drainedAt === undefined;
+      waited += STEP_MS
+    ) {
       await advance(STEP_MS)
       const seen = sequences(stream.text())
       if (firstAt === undefined && seen.length > 0) firstAt = Date.now()
@@ -297,9 +309,9 @@ describe('idle stream query load', () => {
     }
     expect(drainedAt).toBeDefined()
     // Pages of 200, 200 and 50 come from consecutive reads at the same wake. Paced one page per
-    // interval they would span two idle intervals (10 s); here they span at most one step.
+    // interval they would span two idle intervals; here they span at most one step.
     expect(drainedAt! - firstAt!).toBeLessThanOrEqual(STEP_MS)
-    expect(drainedAt! - appendedAt).toBeLessThanOrEqual(5_000 + 2 * STEP_MS)
+    expect(drainedAt! - appendedAt).toBeLessThanOrEqual(STREAM_IDLE_POLL_MAX_MS + 2 * STEP_MS)
     expect(sequences(stream.text())).toEqual(Array.from({ length: 450 }, (_, index) => index + 1))
     expect(ctl.log.mark).toBe(3)
   })

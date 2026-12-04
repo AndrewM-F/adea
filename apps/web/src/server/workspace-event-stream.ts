@@ -156,10 +156,14 @@ export const STREAM_RETRY_MS = 1_000
 export const STREAM_HEARTBEAT_MS = 15_000
 /** Catch-up poll interval while a stream is active (it just opened or just delivered). */
 export const STREAM_POLL_MS = 1_000
-/** Longest catch-up poll interval an idle stream backs off to. */
-export const STREAM_IDLE_POLL_MAX_MS = 5_000
+/**
+ * Longest catch-up poll interval an idle stream backs off to. Every poll is a database statement
+ * through Hyperdrive, whose Workers Free quota (100,000 queries a day) is shared by the whole
+ * account, so an open but idle client must not cost a read every few seconds all day.
+ */
+export const STREAM_IDLE_POLL_MAX_MS = 10_000
 /** Consecutive empty polls that each add one base interval to an idle stream's delay. */
-export const STREAM_IDLE_POLLS_PER_STEP = 5
+export const STREAM_IDLE_POLLS_PER_STEP = 2
 /** How often the stream revalidates that the subscriber is still a member. */
 export const STREAM_REAUTHORIZE_MS = 30_000
 /**
@@ -175,11 +179,12 @@ export const STREAM_CONNECTION_LIMIT = 8
 /**
  * Delay before the next catch-up poll. An active stream polls every `baseMs`; each
  * `pollsPerStep` consecutive empty polls add one more `baseMs`, up to `maxMs`, and any
- * delivered event resets the count. With the defaults an idle stream reaches the 5-second
- * ceiling after 50 seconds of empty polling (5 polls each at 1, 2, 3 and 4 seconds), so an
- * idle subscriber costs 720 poll reads an hour instead of 3,600, while a conversation that
- * is moving stays at one second. This bounds the wait before the next poll, not the time
- * to deliver: the read, classification and cursor signing come on top of it.
+ * delivered event resets the count. With the defaults an idle stream reaches the 10-second
+ * ceiling after 90 seconds of empty polling (2 polls each at 1 through 9 seconds), so an
+ * idle subscriber costs 360 poll reads an hour (it was 720 at a 5-second ceiling, and 3,600
+ * at a fixed second), while a conversation that is moving stays at one second. This bounds
+ * the wait before the next poll, not the time to deliver: the read, classification and
+ * cursor signing come on top of it.
  */
 export function idlePollDelay(
   emptyPolls: number,

@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres, { type Sql } from 'postgres'
 
 import {
+  beginTransactionMode,
   createDatabase,
   databaseConnectionOptions,
   prepareDatabaseMetadata,
@@ -346,6 +347,49 @@ describe('prepared statements on the drizzle path', () => {
     } finally {
       await close()
     }
+  })
+
+  test('a configured transaction sends its modes on BEGIN, not as a second statement', async () => {
+    const { client, db } = createDatabase(HOSTED)
+    const scope = postgres(HOSTED, databaseConnectionOptions())
+    const scoped: Statement[] = []
+    record(scope, scoped)
+    const begins: unknown[][] = []
+    ;(client as { begin: unknown }).begin = (...args: unknown[]) => {
+      begins.push(args.slice(0, -1))
+      return (args.at(-1) as (sql: Sql) => unknown)(scope)
+    }
+    try {
+      await db.transaction(
+        async (tx) => {
+          await tx.execute(sql`select 1`)
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' }
+      )
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select 2`)
+      })
+      expect(begins).toEqual([['isolation level repeatable read read only'], []])
+      // No `set transaction`: the only statements are the two reads, both prepared.
+      expect(scoped.map((statement) => statement.sql)).toEqual(['select 1', 'select 2'])
+      for (const statement of scoped) expect(statement.prepared).toBe(true)
+    } finally {
+      await client.end({ timeout: 0 })
+      await scope.end({ timeout: 0 })
+    }
+  })
+
+  test("transaction modes are drizzle's words, or nothing", () => {
+    expect(beginTransactionMode(undefined)).toBeUndefined()
+    expect(beginTransactionMode({})).toBeUndefined()
+    expect(
+      beginTransactionMode({
+        isolationLevel: 'serializable',
+        accessMode: 'read write',
+        deferrable: true,
+      })
+    ).toBe('isolation level serializable read write deferrable')
+    expect(beginTransactionMode({ deferrable: false })).toBe('not deferrable')
   })
 
   test('a declared transaction-pooled origin stays unprepared on every path', async () => {
