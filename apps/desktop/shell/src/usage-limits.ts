@@ -92,6 +92,7 @@ type UsageLimitsKeyStore = Readonly<{
   get(provider: UsageLimitProvider): string | undefined
   set(provider: UsageLimitProvider, value: string): void
   delete(provider: UsageLimitProvider): void
+  flushed?(): Promise<void>
 }>
 
 export type UsageLimitsInput = Readonly<{
@@ -1012,6 +1013,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       if (trimmed.length > 8192) throw new Error('key too long')
       if (trimmed) input.keys.set(provider, trimmed)
       else input.keys.delete(provider)
+      await input.keys.flushed?.()
     }
     const stored = readStored()
     writeFile(statePath, {

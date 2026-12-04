@@ -454,9 +454,10 @@ export async function createSecretServiceVaultKeyStore(options: {
  */
 export async function createBunSecretsVaultKeyStore(options?: {
   /**
-   * The macOS `security` slot. On Linux there is no legacy store: the Secret Service (through
-   * Bun.secrets) is the only home of the keys (`createSecretServiceVaultKeyStore`), and nothing is
-   * seeded anywhere else. Every other platform still resolves the system store, which refuses them.
+   * The macOS `security` slot. On Linux and Windows there is no legacy store: the Secret Service or
+   * Credential Manager (through Bun.secrets) is the only home of the keys
+   * (`createSecretServiceVaultKeyStore`), and nothing is seeded anywhere else. Every other platform
+   * still resolves the system store, which refuses them.
    */
   legacyStore?: VaultKeyStore
   secrets?: BunSecretsApi
@@ -467,7 +468,9 @@ export async function createBunSecretsVaultKeyStore(options?: {
   const runtime = currentBunRuntime()
   const secrets = options?.secrets ?? (process.platform === 'darwin' ? undefined : runtime?.secrets)
   const runtimeVersion = options?.runtimeVersion ?? runtime?.version
-  if (!options?.legacyStore && process.platform === 'linux') {
+  // Linux (Secret Service) and Windows (Credential Manager) keep the keys only in the OS store
+  // through Bun.secrets; macOS keeps its `security` slot beside it.
+  if (!options?.legacyStore && (process.platform === 'linux' || process.platform === 'win32')) {
     if (!secrets || (runtimeVersion !== undefined && !supportsBunSecrets(runtimeVersion))) {
       // No Secret Service API in this runtime and no other store: fail closed. A key held only in
       // memory or in a file would be replaced on the next start and strand the sealed vault.
