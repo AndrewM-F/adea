@@ -20,9 +20,11 @@ function filesUnder(directory: string): string[] {
 const stylesheetRoots = ['apps/web/src', 'packages/dev-view/src', 'packages/ui/src/styles']
 const tokenLayer = new Set(['theme.css', 'appearance-font-settings.css'])
 
-// Two utilities are the only sanctioned colour-mix users: the shimmer
-// highlight and the sign-in grid hairline.
-const colorMixAllowed = new Set(['base.css', 'auth-shell.css'])
+// The sanctioned colour-mix users: the shimmer highlight, the sign-in grid
+// hairline, and the terminal's command-block frames. xterm draws decorations
+// above its WebGL text canvas, so a frame needs a see-through tint of a status
+// token; the opaque `*-subtle` surfaces hide the output.
+const colorMixAllowed = new Set(['base.css', 'auth-shell.css', 'terminal-pane.css'])
 
 // Auth and onboarding headlines scale fluidly past the 3xl step.
 const displayType = /^(calc\()?clamp\(/
