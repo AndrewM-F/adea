@@ -1390,6 +1390,9 @@ windows-runner-probe:
 review-chat-visual-build:
   extends: e2e-build
   needs: []
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - bun install --frozen-lockfile
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_IID == "991"'
     - when: never
@@ -1397,6 +1400,13 @@ review-chat-visual-build:
 review-chat-visual-capture:
   extends: e2e
   parallel: 1
+  before_script:
+    - !reference [.adea-linux-tmp, script]
+    - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
+    - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
+    - mise install --yes node bun
+    - eval "$(mise env -s bash)"
+    - bun install --frozen-lockfile
   needs:
     - job: review-chat-visual-build
       artifacts: true
