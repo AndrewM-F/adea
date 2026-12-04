@@ -25,7 +25,6 @@ import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/noti
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   FolderTree,
-  MessageSquareText,
   TerminalSquare,
   GitBranch,
   PanelRightClose,
@@ -50,7 +49,12 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
-import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
+import {
+  sessionSurfaceFor,
+  sessionSurfacePreferences,
+  setSessionSurface,
+  type SessionSurface,
+} from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
 import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
@@ -79,6 +83,7 @@ import {
 } from './layout/operations'
 import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
+import { AgentPaneSurface } from './layout/agent-pane-surface'
 import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
@@ -858,9 +863,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     props.renderSessionChat && selectedSession()
       ? sessionSurfaceFor(sessionSurfacePreferences(), selectedSession())
       : 'terminal'
-  // Chat is a view over the session, not a pane: it covers the whole center while the
-  // session's terminals stay mounted (hidden) behind it, so flipping back is instant and
-  // never closes or restarts a terminal.
+  // Chat is a view of the session's agent, shown in the agent's own pane (see `agentLeafId`):
+  // the other panes stay beside it, so chat splits, tiles, floats and zooms like a terminal. The
+  // agent's terminal stays mounted (hidden) under it, so flipping back is instant and never
+  // closes, restarts or resizes the terminal.
   const chatTarget = createMemo<DevSessionChatTarget | undefined>(
     () => {
       const scope = activeScope()
@@ -904,13 +910,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     )
     const receiver = findInsertTextReceiver(center, [chat, focused])
     return receiver ? dispatchInsertText(receiver, agentPathMention(relativePath)) : false
-  }
-  const flipSessionSurface = () => {
-    const sessionId = selectedSession()
-    if (!sessionId) return
-    const next = sessionSurface() === 'chat' ? 'terminal' : 'chat'
-    setSessionSurface(sessionId, next)
-    setAnnouncement(next === 'chat' ? 'Session shown as chat' : 'Session shown as terminal')
   }
   const selectedProjectLabel = createMemo(() => {
     const projectId = selectedProject()
@@ -1511,7 +1510,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       setAnnouncement('Opening a terminal is not available in this session.')
       return false
     }
-    if (chatShown()) setSessionSurface(sessionId, 'terminal')
     return true
   }
   const newTerminalFromShortcut = (direction?: 'row' | 'column', initialCommand?: string) => {
@@ -1521,12 +1519,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   /**
    * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
-   * header ("Terminal" and a close button) has nothing to name or close, so it is hidden.
+   * header ("Terminal" and a close button) has nothing to name or close, so it is hidden, unless
+   * it is the agent pane: its header holds the CLI / Chat switch.
    */
   const centerShowsNoTerminal = () => {
     const leaves = listLeaves(layout().center)
     const only = leaves.length === 1 ? leaves[0] : undefined
     if (!only || only.pane !== 'terminal' || sessionSurface() === 'chat') return false
+    if (agentLeafId() === only.id) return false
     if (fixtureFillsTerminals()) return false
     return (
       isTerminalPlaceholderLeaf(only) ||
@@ -1554,13 +1554,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    *  leaf holds every open file as a tab; a plain open lands in the preview tab. */
   const openFileInEditorLeaf = (request: FilesOpenRequest) => {
     const { pin, line, column, side, ...file } = request
-    // The editor is a pane, and chat covers the panes: opening a file shows them again, or the
-    // editor would open out of sight. The terminals underneath were never unmounted.
-    const sessionId = selectedSession()
-    if (chatShown() && sessionId) {
-      setSessionSurface(sessionId, 'terminal')
-      setAnnouncement('Session shown as terminal')
-    }
     // A file opened to the side is kept, so the next plain open does not replace it.
     const tabOptions = {
       ...(pin !== undefined || side === true ? { pin: pin === true || side === true } : {}),
@@ -1783,7 +1776,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         toggleFloatPane: () => toggleFloatPane(layout().focusedLeafId),
         toggleZoomPane: () => toggleZoomPane(layout().focusedLeafId),
         closeFocusedPane: () => {
-          if (chatShown() || centerShowsNoTerminal()) return
+          if (centerShowsNoTerminal()) return
           if (isLastTerminalPane(layout().focusedLeafId)) {
             setAnnouncement(LAST_TERMINAL_CLOSE_HINT)
             return
@@ -1797,13 +1790,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           })
         },
         reopenClosedPane: () => {
-          if (chatShown() || layout().closed.length === 0) return
+          if (layout().closed.length === 0) return
           updateLayout(undoClosePane)
           focusPaneElement(layout().focusedLeafId, { typing: true })
           setAnnouncement('Pane reopened')
         },
         focusNeighborPane: (step) => {
-          if (chatShown()) return
           const state = layout()
           const leaves = listLeaves(state.center)
           if (leaves.length < 2) return
@@ -2123,7 +2115,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
 
   /** Splits the focused pane to the side the button or chord names (Split right, Split down). */
   const splitFocusedPane = (direction: 'row' | 'column') => {
-    if (chatShown()) return
     if (splitPaneDisabled(countLeaves(layout().center), selectedProject())) {
       if (selectedProject()) setAnnouncement('Close a pane to split again.')
       return
@@ -2302,7 +2293,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
   const paneCount = () => countLeaves(layout().center)
   const toggleFloatPane = (leafId: string) => {
-    if (chatShown()) return
     if (floatingLeaf()?.id === leafId) {
       setFloatingLeafId(undefined)
       setAnnouncement('Pane docked')
@@ -2319,7 +2309,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     focusPaneElement(leafId, { typing: true })
   }
   const toggleZoomPane = (leafId: string) => {
-    if (chatShown()) return
     if (zoomedLeaf()?.id === leafId) {
       setZoomedLeafId(undefined)
       setAnnouncement('Pane restored')
@@ -2348,7 +2337,34 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         section.toggleAttribute('data-zoomed', section.dataset.paneId === zoomed)
     }
   )
+  /**
+   * The agent pane: the pane whose terminal runs the session's harness (its primary terminal),
+   * else the session's empty or unbound terminal pane, else its first terminal pane. Chat shows
+   * in this pane, and its header switches between the CLI and chat.
+   */
+  const agentLeafId = createMemo(() => {
+    if (!props.renderSessionChat || !selectedSession()) return undefined
+    const terminals = listLeaves(layout().center).filter((leaf) => leaf.pane === 'terminal')
+    const primary = selectedSessionRecord()?.terminalId
+    return (
+      (primary !== undefined
+        ? terminals.find((leaf) => paneTerminalId(leaf) === primary)
+        : undefined) ??
+      terminals.find(isTerminalPlaceholderLeaf) ??
+      terminals.find((leaf) => leaf.resourceId === undefined) ??
+      terminals[0]
+    )?.id
+  })
+  const setAgentPaneSurface = (leafId: string, surface: SessionSurface) => {
+    const sessionId = selectedSession()
+    if (!sessionId || agentLeafId() !== leafId || sessionSurface() === surface) return
+    setSessionSurface(sessionId, surface)
+    updateLayout((state) => focusPane(state, leafId))
+    setAnnouncement(surface === 'chat' ? 'Agent shown as chat' : 'Agent shown as CLI')
+  }
   const paneActionHandlers: DevPaneActionHandlers = {
+    surface: (leafId) => (agentLeafId() === leafId ? sessionSurface() : undefined),
+    setSurface: setAgentPaneSurface,
     floatingLeafId: () => floatingLeaf()?.id,
     zoomedLeafId: () => zoomedLeaf()?.id,
     canFloat: () => paneCount() > 1,
@@ -2378,31 +2394,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const devPaneActions = () => (
     <>
       {leftUtilityToggleControl()}
-      <Show when={props.renderSessionChat}>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-session-surface={sessionSurface()}
-          tooltip={
-            sessionSurface() === 'chat' ? 'Show session as terminal' : 'Show session as chat'
-          }
-          aria-label={
-            sessionSurface() === 'chat' ? 'Show session as terminal' : 'Show session as chat'
-          }
-          disabled={!selectedSession()}
-          onClick={flipSessionSurface}
-        >
-          <Show
-            when={sessionSurface() === 'chat'}
-            fallback={<MessageSquareText aria-hidden="true" />}
-          >
-            <TerminalSquare aria-hidden="true" />
-          </Show>
-        </ActionButton>
-      </Show>
-      {/* Splitting, closing and reopening panes are terminal-view tools; chat has no panes. */}
-      <Show when={!chatShown()}>
+      <>
         {/* Split, float, zoom and close are on each pane's own header (PaneActions). */}
         <ActionButton
           type="button"
@@ -2476,7 +2468,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         >
           <Undo2 aria-hidden="true" />
         </ActionButton>
-      </Show>
+      </>
     </>
   )
 
@@ -2621,23 +2613,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   fallback={
                     <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
                       <>
-                        <Show when={chatTarget()} keyed>
-                          {(target) => (
-                            <div class="dev-center-chat" data-dev-center-chat="">
-                              {props.renderSessionChat?.(target)}
-                            </div>
-                          )}
-                        </Show>
-                        {/* Covered, not unmounted or resized: the terminals keep their size, stream and
-                    scrollback while chat is in front, so the PTY never sees a resize. */}
                         <div
                           ref={(element) => {
                             centerPanes = element
                           }}
                           class="dev-center-panes"
-                          data-covered={chatShown() ? '' : undefined}
-                          inert={chatShown() || undefined}
-                          aria-hidden={chatShown() ? 'true' : undefined}
                         >
                           <Loading
                             fallback={
@@ -2665,7 +2645,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                     </Loading>
                                   )
 
-                                return renderRuntimeTerminalLeaf(leaf)
+                                return (
+                                  <AgentPaneSurface
+                                    chat={agentLeafId() === leaf.id ? chatTarget() : undefined}
+                                    renderChat={(target) => props.renderSessionChat?.(target)}
+                                  >
+                                    {renderRuntimeTerminalLeaf(leaf)}
+                                  </AgentPaneSurface>
+                                )
                               }}
                               renderEditorLeaf={(leaf) => {
                                 // Only "is anything open here" re-runs this; the deck follows its tabs
