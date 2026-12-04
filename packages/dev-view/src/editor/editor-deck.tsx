@@ -9,6 +9,10 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { X } from '@lucide/solid'
+import {
+  PANE_FOCUS_TARGET,
+  rememberPaneFocus,
+} from '@adea-ai/ui/components/layout/split-layout/pane-focus'
 import { For, Show, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -39,6 +43,36 @@ function fileName(relativePath: string): string {
   return relativePath.slice(relativePath.lastIndexOf('/') + 1)
 }
 
+/**
+ * Hover focus (Settings > Input) sends the keys back to the element a pane last had focus in, else
+ * its first focus target. Every open file keeps its editor mounted, hidden while another tab is
+ * shown, and a hidden editor cannot take focus: a file just opened from the sidebar would stay
+ * out of reach of hover until it was clicked. Before the pane's own `pointermove` handler runs,
+ * this points the pane at the shown file's editor, unless focus last sat in the shown file
+ * already (its find field, say).
+ */
+function keepHoverFocusOnShownFile(root: HTMLElement): void {
+  let last: Element | undefined
+  const onFocusIn = (event: FocusEvent) => {
+    if (event.target instanceof Element) last = event.target
+  }
+  const onPointerMove = () => {
+    const pane = root.closest<HTMLElement>('[data-pane-id]')
+    if (!pane || pane.contains(pane.ownerDocument.activeElement)) return
+    const shown = root.querySelector<HTMLElement>('[role="tabpanel"][data-selected]')
+    if (!shown) return
+    if (last?.isConnected && shown.contains(last)) return
+    // Until its editor loads, the shown file's panel takes the keys if it can be focused.
+    const target =
+      shown.querySelector<HTMLElement>(PANE_FOCUS_TARGET) ??
+      (shown.hasAttribute('tabindex') ? shown : undefined)
+    if (target) rememberPaneFocus(pane, target)
+  }
+  // The listeners go with the element when the deck unmounts.
+  root.addEventListener('focusin', onFocusIn)
+  root.addEventListener('pointermove', onPointerMove, { capture: true })
+}
+
 export function EditorDeck(props: EditorDeckProps): JSX.Element {
   // Keys are strings, so <For> keeps each editor mounted while its tab's flags change.
   const keys = createMemo(() => props.state.tabs.map((tab) => tab.key), {
@@ -62,6 +96,7 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
 
   return (
     <Tabs
+      ref={keepHoverFocusOnShownFile}
       class="h-full overflow-hidden"
       aria-label="Editor"
       value={tabValue(props.state.activeKey ?? '')}
