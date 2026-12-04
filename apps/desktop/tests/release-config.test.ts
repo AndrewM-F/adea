@@ -73,6 +73,9 @@ test('builds each platform with the renderer installer qualification expects', (
       'allow-insecure-localhost': false,
       'remote-debugging-port': false,
       'no-startup-window': true,
+      'disable-features':
+        'AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay,SpareRendererForSitePerProcess',
+      'disable-component-update': true,
     },
   })
   // The window, its storage carry-over and the updater use the running platform's renderer,
