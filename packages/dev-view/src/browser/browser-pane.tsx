@@ -126,6 +126,7 @@ import {
   AnnotationBatchBar,
   BrowserCaptureMenu,
   SendTargetPicker,
+  chordText,
   chordTooltip,
   createSendToChat,
   type CaptureMode,
@@ -1660,6 +1661,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 disabled={Boolean(annotateReason())}
                 title={annotateReason()}
                 onSelect={toggleAnnotateMode}
+                shortcut={chordText('dev.browser-annotate')}
               >
                 <SquarePen aria-hidden="true" />
                 {annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}

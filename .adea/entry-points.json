@@ -128,6 +128,7 @@
         "./files-preferences": "client",
         "./chat/model/thread-title": "client",
         "./shortcuts": "client",
+        "./shortcut-tooltip": "client",
         "./session-surface": "client",
         "./archived-sessions": "client",
         "./path-picker": "client",

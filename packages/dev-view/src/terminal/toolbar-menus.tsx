@@ -119,11 +119,12 @@ export function LaunchMenu(
     harnesses() === undefined
       ? []
       : preferredHarnesses().filter((entry) => !installed().has(entry.id))
-  // The chord as the person has it bound, in the platform's own symbols.
+  // The chord as the person has it bound, in the platform's own symbols. A terminal from this menu
+  // opens beside the focused pane, which is what Split right does.
   const newTerminalKeys = () => {
     open()
     const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
-    const entry = effectiveShortcuts().find((candidate) => candidate.id === 'dev.new-terminal')
+    const entry = effectiveShortcuts().find((candidate) => candidate.id === 'dev.split-right')
     const row = entry ? shortcutRows([entry], mac ? '⌘' : 'Ctrl')[0] : undefined
     if (!row) return ''
     return mac ? row.keys.map((key) => (key === 'Alt' ? '⌥' : key)).join('') : row.keys.join('+')

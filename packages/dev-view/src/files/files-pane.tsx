@@ -82,6 +82,7 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { AGENT_PATH_DRAG_TYPE, agentPathMention } from '../insert-text'
+import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 
 /**
  * The host's way to open a file outside the app (desktop only). `openerFor` names the editor to
@@ -1581,6 +1582,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           variant="ghost"
           size="icon-sm"
           tooltip="Quick open"
+          tooltipShortcut={shortcutTooltip('dev.quick-open')}
+          aria-keyshortcuts={shortcutAria('dev.quick-open')}
           data-quick-open-opener=""
           aria-label="Quick open files"
           onClick={() => openQuickOpen()}

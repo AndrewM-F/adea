@@ -10,6 +10,7 @@
 // In a project with more than one folder, New session is a split button: the + starts at once in
 // the folder used last, and the chevron beside it opens "Start in", every folder of the project.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -190,6 +191,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                     variant="ghost"
                     size="icon-xs"
                     tooltip="Close session"
+                    tooltipShortcut={shortcutTooltip('dev.close-session')}
                     aria-label={`Close ${tab().label}`}
                     data-dev-session-tab-close={tab().id}
                     onClick={() => props.onClose(tab().id)}
@@ -213,6 +215,8 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
               variant="ghost"
               size="icon-xs"
               tooltip="New session"
+              tooltipShortcut={shortcutTooltip('dev.new-session')}
+              aria-keyshortcuts={shortcutAria('dev.new-session')}
               aria-label={props.projectName ? `New session in ${props.projectName}` : 'New session'}
               data-dev-session-tab-new=""
               onClick={() => onNew()()}

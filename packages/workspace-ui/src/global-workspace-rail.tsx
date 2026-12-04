@@ -1,5 +1,6 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
+import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
@@ -68,6 +69,18 @@ function railReorderHint(): string | undefined {
   if (!up || !down) return undefined
   if (up === 'Alt+ArrowUp' && down === 'Alt+ArrowDown') return RAIL_REORDER_HINT
   return `Press ${up} or ${down} to move this view.`
+}
+
+/**
+ * The Go to rail view chord for the row at `position` (1 is the first row, Home when the rail has
+ * it), drawn in the row's hover tip. Nothing past the ninth row or while the chord is off.
+ */
+function railGoShortcut(position: number): { shortcut?: string; keyshortcuts?: string } {
+  if (position < 1 || position > 9) return {}
+  const keys = shortcutTooltip(`app.rail-${position}`)
+  return keys
+    ? { shortcut: keys.join(' '), keyshortcuts: shortcutAria(`app.rail-${position}`) }
+    : {}
 }
 
 /** Alt+Arrow moves the focused rail view; every other chord keeps its default. */
@@ -177,6 +190,8 @@ export function globalWorkspaceRailSlots(props: {
                 aria-pressed={props.homeActive ? 'true' : undefined}
                 label="Home"
                 aria-label="Home"
+                shortcut={railGoShortcut(1).shortcut}
+                keyshortcuts={railGoShortcut(1).keyshortcuts}
                 onClick={() => openHome()()}
               >
                 <Home aria-hidden="true" />
@@ -184,7 +199,8 @@ export function globalWorkspaceRailSlots(props: {
             )}
           </Show>
           <For each={props.views}>
-            {(view) => {
+            {(view, index) => {
+              const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
               const Icon = VIEW_ICONS[view] ?? Map
               const active = () => !props.libraryActive && !props.homeActive && props.view === view
               const onIntent = () => {
@@ -227,6 +243,8 @@ export function globalWorkspaceRailSlots(props: {
                     aria-pressed={active() ? 'true' : undefined}
                     label={VIEW_LABELS[view] ?? view}
                     aria-label={VIEW_LABELS[view] ?? view}
+                    shortcut={railGoShortcut(railPosition()).shortcut}
+                    keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
                     aria-description={
                       [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
                         .filter(Boolean)

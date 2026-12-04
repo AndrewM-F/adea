@@ -31,7 +31,7 @@ import { staticIcon } from './static-icon'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { shortcutText } from '@adea-ai/dev-view/shortcuts'
 import { fuzzyMatcher } from './workspace-text-match'
 import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
 import type { PrivateContentResolver } from './platform'
@@ -317,7 +317,9 @@ export function WorkspaceSearchDialog(props: {
         id: 'mark-all-read',
         kind: 'action' as const,
         label: 'Mark all conversations read',
-        secondary: `Marks every conversation read · ${platformModifierKey()}+Shift+A`,
+        secondary: shortcutText('agent.mark-all-read')
+          ? `Marks every conversation read · ${shortcutText('agent.mark-all-read')}`
+          : 'Marks every conversation read',
         workspaceId: props.workspaceId,
       },
       {

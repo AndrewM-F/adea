@@ -114,6 +114,7 @@ import { useRelayApprovals, useSpendAlert } from '@adea-ai/workspace-ui/relay-ap
 import { relaySessionAccess, useRelayAccess } from '@adea-ai/workspace-ui/relay-access'
 import {
   ApplicationUtilities,
+  type ApplicationCommands,
   createMediaQuery,
   detectShortcutPlatform,
   settingsShortcutLabel,
@@ -2528,6 +2529,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The shortcut registry is Dev's module, loaded past the Dev boundary; until it arrives (and
   // while no chord moved) the labels are the framework's defaults.
   const [shortcuts, setShortcuts] = createSignal<typeof import('@adea-ai/dev-view/shortcuts')>()
+  // The framework's commands for its dialogs (Help for the Help chord).
+  let appCommands: ApplicationCommands | undefined
   const [appChordRevision, setAppChordRevision] = createSignal(0)
   onSettled(() => {
     let stop: (() => void) | undefined
@@ -2539,9 +2542,31 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       const stopListening = module.subscribeShortcuts(() =>
         setAppChordRevision((count) => count + 1)
       )
+      // Adea's own app-wide chords: the Help Center, and Go to rail view 1–9 (Home, then the
+      // rail's views in their order), as a tiling desktop goes to workspace N.
+      const onAppChord = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.repeat) return
+        if (module.matchShortcut(event, 'app.help')) {
+          event.preventDefault()
+          appCommands?.openHelp()
+          return
+        }
+        for (let position = 1; position <= 9; position++) {
+          if (!module.matchShortcut(event, `app.rail-${position}`)) continue
+          event.preventDefault()
+          if (position === 1) openHome()
+          else {
+            const railView = orderedViews()[position - 2]
+            if (railView) changeApp(railView)
+          }
+          return
+        }
+      }
+      window.addEventListener('keydown', onAppChord)
       stop = () => {
         stopForwarding()
         stopListening()
+        window.removeEventListener('keydown', onAppChord)
       }
     })
     return () => {
@@ -2578,6 +2603,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       openExternal={openExternal}
       primaryItem={{ id: 'mobile', label: 'Get ADEA mobile', disabled: true }}
       onFeedback={openFeedback}
+      commands={(commands) => {
+        appCommands = commands
+      }}
       {...(props.account.onOpenUpdates
         ? {
             onUpdates: (opener: HTMLButtonElement | undefined) => {

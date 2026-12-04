@@ -7,6 +7,7 @@ import {
   type ShortcutEntry,
 } from './shortcuts'
 import { routePaneKey } from './terminal/pane-keys'
+import type { PaneDirection } from './layout/directional'
 
 /**
  * Centrally registered Dev keyboard shortcuts. Every handler is registered on
@@ -25,9 +26,12 @@ export type DevShortcutActions = {
    * while the Worktrees switch is off (GitButler mode).
    */
   newWorktree(): void
-  /** Opens a terminal running the default shell, in the empty pane or beside the focused one. */
+  /**
+   * Opens a new session tab whose first terminal runs the default shell (⌘T, as in a terminal
+   * app). A new terminal beside the focused pane is a split (⌘D).
+   */
   newTerminal(): void
-  /** The same, running the person's default agent harness. */
+  /** A new session tab whose first terminal runs the person's default agent harness. */
   newAgentTerminal(): void
   /** Splits the focused pane: `row` puts the new pane to the right, `column` below. */
   splitFocusedPane(direction: 'row' | 'column'): void
@@ -47,6 +51,16 @@ export type DevShortcutActions = {
   focusTabAt(index: number): boolean
   /** Shows the Files pane and opens its quick-open box. */
   quickOpen(): void
+  /** Focuses the pane next to the focused one on that side. */
+  focusPaneInDirection(direction: PaneDirection): void
+  /** Moves the divider nearest the focused pane one step that way. */
+  resizePane(direction: PaneDirection): void
+  /** Gives every pane in the center an even share. */
+  equalizePanes(): void
+  /** Closes the selected session (as its tab's close button does). */
+  closeSession(): void
+  /** Opens the rename dialog for the selected session. */
+  renameSession(): void
 }
 
 export const isMacPlatform = () => shortcutPlatform() === 'mac'
@@ -68,7 +82,7 @@ const CTRL_SAFE_IN_TERMINAL = /^(?:pageup|pagedown|tab|f(?:[1-9]|1[0-2]))$/
  * Whether a chord typed in a terminal may be taken from the program running there. Control keys
  * are that program's own (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes) and so are
  * Alt keys (Alt+B and Alt+F move by word). So on a Mac only Cmd chords are taken, and elsewhere a
- * chord that holds two modifiers among Ctrl, Alt and Shift, a Super chord, Alt with a digit, or
+ * chord that holds two modifiers among Ctrl, Alt and Shift, a Super chord, Alt with a digit or an arrow, or
  * Ctrl with a key no program reads (Page Up, Tab, F1–F12).
  */
 export function terminalYieldsChord(event: ModifierEvent, mac = isMacPlatform()): boolean {
@@ -80,7 +94,10 @@ export function terminalYieldsChord(event: ModifierEvent, mac = isMacPlatform())
   if ((ctrl && (shift || alt)) || (alt && shift)) return true
   const key = typeof event.key === 'string' ? event.key.toLowerCase() : ''
   const digit = typeof event.code === 'string' ? /^Digit\d$/.test(event.code) : /^\d$/.test(key)
-  if (alt && !ctrl && digit) return true
+  // Alt with a digit goes to a tab and Alt with an arrow to the pane that way (Windows Terminal and
+  // zellij take both from the program too).
+  const arrow = /^arrow(?:up|down|left|right)$/.test(key)
+  if (alt && !ctrl && (digit || arrow)) return true
   return ctrl && !alt && CTRL_SAFE_IN_TERMINAL.test(key)
 }
 
@@ -227,6 +244,13 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
       },
       fromEditor: true,
     },
+    bind('dev.close-session', () => actions.closeSession()),
+    bind('dev.rename-session', () => actions.renameSession()),
+    bind('dev.pane-equalize', () => actions.equalizePanes()),
+    ...(['left', 'right', 'up', 'down'] as const).flatMap((direction) => [
+      bind(`dev.pane-focus-${direction}`, () => actions.focusPaneInDirection(direction)),
+      bind(`dev.pane-resize-${direction}`, () => actions.resizePane(direction)),
+    ]),
     move('dev.pane-move-right', 1, 'row'),
     move('dev.pane-move-left', -1, 'row'),
     move('dev.pane-move-down', 1, 'column'),

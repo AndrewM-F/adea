@@ -114,7 +114,7 @@ describe('shortcut registry', () => {
       matchShortcut({ key: 'ArrowUp', altKey: true, metaKey: true }, 'agent.channel-previous')
     ).toBe(false)
     expect(matchingShortcut({ key: 'ArrowUp', altKey: true, metaKey: true }, 'dev')?.id).toBe(
-      'dev.pane-move-up'
+      'dev.pane-focus-up'
     )
   })
 
@@ -141,12 +141,16 @@ describe('shortcut registry', () => {
     const rows = shortcutRows(shortcutsForView('dev'), '⌘')
     const row = (id: string) => rows.find((candidate) => candidate.id === id)?.keys
     expect(row('dev.new-terminal')).toEqual(['⌘', 'T'])
+    // ⌘T opens a tab, as in a terminal app; ⌘D is the split.
+    expect(rows.find((candidate) => candidate.id === 'dev.new-terminal')?.label).toBe('New tab')
     expect(row('dev.new-agent-terminal')).toEqual(['⌘', 'Alt', 'T'])
     expect(row('dev.split-down')).toEqual(['⌘', '⇧', 'D'])
     expect(row('dev.pane-focus')).toEqual(['⌘', '[/]'])
     expect(row('dev.tab-focus')).toEqual(['⌘', '⇧', '[/]'])
     expect(row('dev.tab-go')).toEqual(['⌘', '1–9'])
-    expect(row('dev.pane-move')).toEqual(['⌘', 'Alt', '←/→/↑/↓'])
+    expect(row('dev.pane-move')).toEqual(['⌘', '⇧', 'Alt', '←/→/↑/↓'])
+    expect(row('dev.pane-focus-direction')).toEqual(['⌘', 'Alt', '←/→/↑/↓'])
+    expect(row('dev.pane-resize')).toEqual(['⌃', '⌘', '←/→/↑/↓'])
     const agent = shortcutRows(shortcutsForView('agent'), '⌘')
     expect(agent.at(-1)).toMatchObject({ label: 'Move between channels', keys: ['Alt', '↑/↓'] })
   })

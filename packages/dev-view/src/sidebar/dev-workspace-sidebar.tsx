@@ -139,6 +139,7 @@ import {
 } from './nav-marks'
 import { onGitButlerState } from '../gitbutler/state-events'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
+import { shortcutTooltip } from '../shortcut-tooltip'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -346,6 +347,10 @@ export type DevWorkspaceSidebarProps = Readonly<{
 export type DevSessionTabsApi = Readonly<{
   selectNeighbor(step: 1 | -1): boolean
   selectAt(index: number): boolean
+  /** Closes the selected session, as its tab's close button does. */
+  closeSelected(): boolean
+  /** Opens the rename dialog for the selected session, where sessions can be renamed. */
+  renameSelected(): boolean
 }>
 
 type DialogState =
@@ -1832,6 +1837,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             variant="ghost"
             size="icon-xs"
             tooltip="New worktree"
+            tooltipShortcut={shortcutTooltip('dev.new-worktree')}
             aria-label={`New worktree in ${project.name}`}
             data-row-action="new-worktree"
           >
@@ -2345,6 +2351,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         const tab = sessionTabs()[index]
         if (!tab) return false
         selectTab(tab.id)
+        return true
+      },
+      closeSelected: () => {
+        const leafId = selectedLeafId()
+        if (!leafId) return false
+        closeTab(leafId)
+        return true
+      },
+      renameSelected: () => {
+        const leafId = selectedLeafId()
+        if (!leafId || !production()) return false
+        renameTab(leafId)
         return true
       },
     })
