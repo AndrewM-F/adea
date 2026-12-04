@@ -7,6 +7,7 @@ import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { PaneFocusSetting } from './pane-focus-setting'
 import { LoginItemSetting } from './login-item-setting'
 import { NotificationPermissionSetting } from './notification-permission-setting'
+import { CompletionSoundSetting } from './completion-sound-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
 import { PreferenceSaveOutcomeUnknown } from './preferences'
@@ -581,6 +582,13 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               </SettingsRow>
             )}
           </For>
+          <CompletionSoundSetting
+            value={preferences().completionSound}
+            onChange={(completionSound) => void save({ ...preferences(), completionSound })}
+            {...(props.services?.completionSound
+              ? { service: props.services.completionSound }
+              : {})}
+          />
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
           <Alert role="note" icon={<Bell aria-hidden="true" />}>

@@ -5,7 +5,10 @@ import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
-import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
+import {
+  defaultNotificationPreferences,
+  type CompletionSound,
+} from '@adea-ai/types/notification-preferences'
 import type {
   MigrationSnapshotSection,
   WorkspaceMemoryEntry,
@@ -172,6 +175,8 @@ export type WorkspacePreferences = Readonly<{
   notifyInput: boolean
   notifyErrors: boolean
   notificationSound: boolean
+  /** The chime for a finished turn while ADEA is in the background or on another session. */
+  completionSound: CompletionSound
   privateNotificationPreviews: boolean
   /**
    * The glass appearance setting mirrored for the native window: only
@@ -543,6 +548,8 @@ export type WorkspacePlatformServices = Readonly<{
    * the web, whose notifications are the desktop app's.
    */
   notifications?: NotificationPermissionService
+  /** Desktop-only completion sound preview and custom clip (Settings › Notifications). */
+  completionSound?: CompletionSoundService
   /**
    * Desktop-only choice of the code editor a worktree opens in; omitted on the web, which cannot
    * open a folder on the machine.
@@ -784,6 +791,21 @@ export type NotificationPermissionService = Readonly<{
   openSettings(): Promise<unknown>
   /** Sends one test notification the way the app sends every other one. */
   sendTest(): Promise<NotificationTestResult>
+}>
+
+/** What choosing a custom completion sound did; the shell keeps the copy, never the path. */
+export type CustomCompletionSoundChoice =
+  | Readonly<{ chosen: true; customName: string }>
+  | Readonly<{
+      chosen: false
+      reason: 'cancelled' | 'unsupported_format' | 'too_large' | 'player_unavailable'
+    }>
+
+export type CompletionSoundService = Readonly<{
+  preview(sound: CompletionSound): Promise<Readonly<{ played: boolean }>>
+  /** The custom clip's file name, or null when none was added. */
+  status(): Promise<Readonly<{ customName: string | null }>>
+  chooseCustom(): Promise<CustomCompletionSoundChoice>
 }>
 
 /** Asks the desktop shell to show an app icon colourway in the Dock. */

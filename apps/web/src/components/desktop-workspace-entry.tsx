@@ -58,6 +58,7 @@ import { createDesktopVoice } from '../lib/desktop-voice'
 import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import {
   desktopAppIconService,
+  desktopCompletionSoundService,
   desktopLoginItemService,
   desktopNotificationPermissionService,
   desktopCapabilityProvider,
@@ -1052,6 +1053,7 @@ function DesktopWorkspace(props: {
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
     notifications: desktopNotificationPermissionService,
+    completionSound: desktopCompletionSoundService,
     defaultEditor: desktopDefaultEditorService,
     defaultTerminal: desktopDefaultTerminalService,
     serviceClis: desktopServiceClisService,

@@ -1,24 +1,39 @@
-/** The notification settings shared by workspace preferences and the native shell. */
-export type NotificationPreferenceValues = Readonly<{
-  notifyFinished: boolean
-  notifyApprovals: boolean
-  notifyInput: boolean
-  notifyErrors: boolean
-  notificationSound: boolean
-}>
+/**
+ * The chime played when a turn finishes while ADEA is in the background or the session is not the
+ * one on screen. `custom` plays the file the person added in Settings; `off` plays nothing.
+ */
+export const completionSounds = ['off', 'chime', 'bell', 'pop', 'custom'] as const
+export type CompletionSound = (typeof completionSounds)[number]
 
-/** Missing or malformed notification switches default to on. */
+export function isCompletionSound(value: unknown): value is CompletionSound {
+  return typeof value === 'string' && (completionSounds as readonly string[]).includes(value)
+}
+
+type NotificationSwitch =
+  | 'notifyFinished'
+  | 'notifyApprovals'
+  | 'notifyInput'
+  | 'notifyErrors'
+  | 'notificationSound'
+
+/** The notification settings shared by workspace preferences and the native shell. */
+export type NotificationPreferenceValues = Readonly<
+  Record<NotificationSwitch, boolean> & { completionSound: CompletionSound }
+>
+
+/** Missing or malformed notification switches default to on, and the completion sound to the chime. */
 export const defaultNotificationPreferences: NotificationPreferenceValues = Object.freeze({
   notifyFinished: true,
   notifyApprovals: true,
   notifyInput: true,
   notifyErrors: true,
   notificationSound: true,
+  completionSound: 'chime',
 })
 
 function readPreference(
   candidate: Partial<Record<keyof NotificationPreferenceValues, unknown>>,
-  key: keyof NotificationPreferenceValues
+  key: NotificationSwitch
 ): boolean {
   const value = candidate[key]
   return typeof value === 'boolean' ? value : defaultNotificationPreferences[key]
@@ -35,5 +50,8 @@ export function normalizeNotificationPreferences(value: unknown): NotificationPr
     notifyInput: readPreference(candidate, 'notifyInput'),
     notifyErrors: readPreference(candidate, 'notifyErrors'),
     notificationSound: readPreference(candidate, 'notificationSound'),
+    completionSound: isCompletionSound(candidate.completionSound)
+      ? candidate.completionSound
+      : defaultNotificationPreferences.completionSound,
   })
 }
