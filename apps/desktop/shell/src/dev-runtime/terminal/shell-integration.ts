@@ -477,6 +477,11 @@ export type ShellIntegration = Readonly<{
   keyFor(terminalId: string): string
   /** Removes the terminal's key file once its terminal is gone. */
   forget(terminalId: string): void
+  /**
+   * Whether this terminal was launched with the wrapper (its key file is still there), so a host
+   * that never saw its first report (an app restart) knows the shell is wrapped.
+   */
+  launched?(terminalId: string): boolean
 }>
 
 function writeOwnerOnly(path: string, contents: string): void {
@@ -530,6 +535,9 @@ export function createShellIntegration(runtimeRoot: string): ShellIntegration {
     keyFor,
     forget(terminalId) {
       rmSync(keyPath(terminalId), { force: true })
+    },
+    launched(terminalId) {
+      return existsSync(keyPath(terminalId))
     },
     launch({ terminalId, shellPath, kind, promptMode, env = {} }) {
       if (!integratedShell(kind)) return null

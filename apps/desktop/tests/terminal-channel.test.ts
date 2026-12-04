@@ -662,6 +662,37 @@ describe('terminal runtime over the m10 gate', () => {
     expect(replayed).toContain(`\x1b]6974;P;${WORKTREE_ROOT}\x07\x1b]6974;W;.\x07`)
   })
 
+  // Live Dev View 2026-12-04: after the app's host restarted, four idle terminals had no command
+  // input. The wrapper reports its shell and prompt mode once, at start, and only this host's
+  // memory held it. A terminal the wrapper launched is now seeded from Core's record on attach.
+  test('a wrapped shell whose first report this host never saw is seeded on attach', async () => {
+    const launched = new Set<string>()
+    const harness = await makeHarness({
+      shellIntegration: {
+        // No launch here: the host has nothing in memory for this terminal, as after a restart.
+        launch: () => null,
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+        launched: (terminalId: string) => launched.has(terminalId),
+      } as never,
+    })
+    const plain = await harness.createTerminal()
+    const wrapped = await harness.createTerminal()
+    launched.add(wrapped)
+    const wrappedStream = harness.openStream(await readGrant(harness, wrapped))
+    const first = await until(
+      () => wrappedStream.frames.find((frame) => frame.type === 'data'),
+      'the seeded state'
+    )
+    const replayed = first.type === 'data' ? text.decode(first.bytes) : ''
+    expect(replayed).toContain('\x1b]6974;S;other;adea\x07')
+    expect(replayed).toContain(`\x1b]6974;P;${WORKTREE_ROOT}\x07`)
+    // A terminal the wrapper never launched is not claimed to be wrapped.
+    const plainStream = harness.openStream(await readGrant(harness, plain))
+    await until(() => plainStream.frames.find((frame) => frame.type === 'data'), 'first paint')
+    expect(text.decode(dataBytes(plainStream.frames))).not.toContain('\x1b]6974;S;')
+  })
+
   test('a reader resuming from a cursor is told to restart from the first paint', async () => {
     const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
