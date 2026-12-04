@@ -497,7 +497,7 @@ test('cert semantics: surfaces expose structured aria snapshots', async ({ page 
       - treeitem "main" [level=2]
       - treeitem "Running feature/example" [level=2] [selected]
       - treeitem "Runtime tools" [expanded] [level=1]
-      - treeitem "feature/runtime Needs you" [level=2]
+      - 'treeitem "feature/runtime Needs you: The agent is waiting for your reply" [level=2]'
       - treeitem "Idle docs/runtime-notes" [level=2]
   `)
 
