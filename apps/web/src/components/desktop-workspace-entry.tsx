@@ -325,7 +325,7 @@ export function DesktopWorkspaceEntry(props: {
         JSON.stringify([activeSession?.sessionId ?? null, null])
       )
       setStatus(startup ? 'guest' : 'offline')
-      setMessage(startup ? 'Working on this Mac.' : 'Working offline on this Mac.')
+      setMessage(startup ? 'Working on this computer.' : 'Working offline on this computer.')
       return true
     } catch {
       return false

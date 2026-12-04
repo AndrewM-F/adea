@@ -520,6 +520,20 @@ export function createDesktopAuthStore(options: {
   })
 }
 
+/**
+ * One shell-log line about the saved sign-in at boot, without any credential: whether a session
+ * was found, none was, or the store could not be read. A Windows sign-in that came back as a
+ * guest workspace after a relaunch left nothing in the log to tell these apart.
+ */
+export function describeSavedSignIn(load: () => unknown): string {
+  try {
+    return load() ? 'found a saved sign-in' : 'no saved sign-in'
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'unknown error'
+    return `the saved sign-in could not be read (${reason.slice(0, 120)})`
+  }
+}
+
 /** Finish pending legacy-session migration before starting synchronous identity consumers. */
 export async function prepareDesktopAuthStore(store: DesktopAuthStore): Promise<void> {
   if (!store.flushed) return

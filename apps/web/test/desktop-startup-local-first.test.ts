@@ -56,22 +56,87 @@ function restoring() {
   return { manager, network, requested, state: () => ({ loads, clears, saves, calls, stored }) }
 }
 
-test('eligible local workspace opens without reading or refreshing a saved Adea login', async () => {
+test('eligible local workspace opens before a saved Adea login is read or refreshed', async () => {
   const fixture = restoring()
+  const opened: Array<string | DesktopSession | undefined> = []
+  let loadsWhenOpened = -1
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => {
+      loadsWhenOpened = fixture.state().loads
+      opened.push('local')
+      return true
+    },
+    restore: () => fixture.manager.restore(),
+    openRestored: async (session) => {
+      opened.push(session)
+    },
+  })
+  expect(loadsWhenOpened).toBe(0)
+  expect(opened).toEqual(['local'])
+  await fixture.requested.promise
+  fixture.network.resolve(Response.json(saved))
+  await signedIn
+  expect(opened).toEqual(['local', saved])
+  expect(fixture.state().clears).toBe(0)
+})
+
+test('a relaunch with no saved login keeps the local workspace as it is', async () => {
   const opened: string[] = []
-  await openDesktopWorkspaceForStartup({
+  const { signedIn } = await openDesktopWorkspaceForStartup({
     requestIsCurrent: () => true,
     openLocal: async () => {
       opened.push('local')
       return true
     },
-    restore: () => fixture.manager.restore(),
+    restore: async () => ({ status: 'unauthenticated' }),
     openRestored: async () => {
       opened.push('cloud')
     },
   })
+  await signedIn
   expect(opened).toEqual(['local'])
-  expect(fixture.state()).toEqual({ loads: 0, clears: 0, saves: 0, calls: 0, stored: saved })
+})
+
+test('an offline or failed restore behind the local workspace changes nothing', async () => {
+  for (const restore of [
+    async () => ({ reason: 'network_unavailable' as const, status: 'offline' as const }),
+    async () => {
+      throw new Error('vault unavailable')
+    },
+  ]) {
+    let replaced = false
+    const { signedIn } = await openDesktopWorkspaceForStartup({
+      requestIsCurrent: () => true,
+      openLocal: async () => true,
+      restore,
+      openRestored: async () => {
+        replaced = true
+      },
+    })
+    await signedIn
+    expect(replaced).toBe(false)
+  }
+})
+
+test('a newer request supersedes the sign-in restored behind the local workspace', async () => {
+  const fixture = restoring()
+  const guard = createWorkspaceRequestGuard()
+  let replaced = false
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: guard.begin(),
+    openLocal: async () => true,
+    restore: () => fixture.manager.restore(),
+    openRestored: async () => {
+      replaced = true
+    },
+  })
+  await fixture.requested.promise
+  guard.invalidate()
+  fixture.network.resolve(Response.json(saved))
+  await signedIn
+  expect(replaced).toBe(false)
+  expect(fixture.state().stored).toEqual(saved)
 })
 
 test('refused paired or expired local scope retains authenticated restore, including deferred network', async () => {
