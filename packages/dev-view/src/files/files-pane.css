@@ -109,19 +109,13 @@
 }
 
 /* The branch takes the free room, so Fetch and Refresh sit at the trailing edge. */
-.dev-sc__branch,
-.dev-sc__remote {
+.dev-sc__branch {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dev-sc__remote {
-  color: var(--muted-foreground);
-  font-weight: 400;
 }
 
 /* A sentence-case status or error line in the git pane; section titles draw

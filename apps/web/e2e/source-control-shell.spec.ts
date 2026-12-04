@@ -130,9 +130,11 @@ test('the Dev git pane lays its rows out and sizes its glyphs', async ({ page })
   const pane = left.getByRole('region', { name: 'Source control' })
   await expect(pane).toBeVisible()
 
-  // The header's branch glyph is sized for the compact header (14px), not
-  // lucide's unsized 24px default.
-  const glyph = pane.locator('.dev-sc__header svg').first()
+  // The section bar names the branch, so the pane keeps no repository line of its own (the
+  // Changes header carries Refresh and More actions).
+  await expect(pane.locator('.dev-sc__header')).toHaveCount(0)
+  // The bar's branch glyph is sized for the compact bar (14px), not lucide's unsized 24px default.
+  const glyph = left.locator('.dev-sidebar-files__bar-icon').first()
   await expect(glyph).toBeVisible()
   await expect
     .poll(() => glyph.evaluate((node) => Math.round(node.getBoundingClientRect().width)))
