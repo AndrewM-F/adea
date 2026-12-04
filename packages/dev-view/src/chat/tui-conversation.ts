@@ -14,6 +14,7 @@ import {
   TUI_KEYS,
   tuiInputBytes,
   tuiReply,
+  tuiScreenText,
   tuiScreenWorking,
   tuiShowsTyped,
   type TuiKey,
@@ -170,7 +171,10 @@ export function createTuiConversation(options: {
     // A finished reply stays as it ended: later screens hold the next message being typed.
     if (!bridge || !latest || (latest.state !== 'working' && !finish)) return
     const screen = bridge.screen()
-    const reply = tuiReply(latest.before, screen, latest.text)
+    // An unsent message's turn shows the CLI's own question as its screen shows it.
+    const reply = latest.unsent
+      ? tuiScreenText(screen)
+      : tuiReply(latest.before, screen, latest.text)
     hint = tuiScreenWorking(latest.before, screen)
     if (reply !== latest.reply) lastReplyChange = now()
     if (reply !== latest.reply || finish)
@@ -238,8 +242,6 @@ export function createTuiConversation(options: {
       // Enter now would answer whatever the CLI is asking (Codex's folder trust menu picks
       // "Trust and continue"). Show what it asks instead, for the person to answer.
       const asked = bridge.screen()
-      // Nothing counted as seen, from the screen top: the reply is what is on screen now.
-      const blank: TuiScreen = { lines: [], top: asked.top, alternate: asked.alternate }
       updateTurns(key, (current) => [
         ...current.map((turn) =>
           turn.state === 'working' ? { ...turn, state: 'done' as const } : turn
@@ -247,11 +249,11 @@ export function createTuiConversation(options: {
         {
           id: `tui-${randomId()}`,
           text,
-          reply: tuiReply(blank, asked, ''),
+          reply: tuiScreenText(asked),
           state: 'done',
           unsent: true,
           sentAt: new Date(now()).toISOString(),
-          before: blank,
+          before: asked,
         },
       ])
       return

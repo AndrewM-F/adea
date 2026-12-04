@@ -256,6 +256,8 @@ test('a message the CLI never showed is not submitted: its own question shows to
   expect(cli.written).toEqual(['hello', 'hello'])
   const reply = host.querySelector('[data-chat-tui-reply]')!
   expect(reply.textContent).toContain('Trust this folder?')
+  // As the screen shows it, so the marker on the option Enter picks stays.
+  expect(reply.textContent).toContain('> 1. Trust and continue')
   host.querySelector<HTMLButtonElement>('[data-chat-tui-keys] button[aria-label="Enter"]')!.click()
   await until(() => cli.written.length === 3)
   host.querySelector<HTMLButtonElement>('[data-chat-tui-resend]')!.click()

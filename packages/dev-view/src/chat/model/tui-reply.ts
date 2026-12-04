@@ -155,6 +155,29 @@ export function tuiShowsTyped(before: TuiScreen, after: TuiScreen, typed: string
   return count(after) > count(before)
 }
 
+/**
+ * The CLI's screen as it stands, for a question it asks of its own (a menu, a trust prompt): only
+ * borders go, so its selection marker, its options and its key hints stay, muted or not. As a
+ * fenced block, so `> 1. …` reads as the screen shows it.
+ */
+export function tuiScreenText(screen: TuiScreen): string {
+  const start = screen.alternate ? 0 : screen.top
+  const lines = screen.lines
+    .slice(start)
+    .map((raw) => BOX_SIDES.exec(raw)?.[1] ?? raw)
+    .filter((line) => line.trim() === '' || !DRAWING_ONLY.test(line))
+  const indents = lines
+    .filter((line) => line.trim() !== '')
+    .map((line) => /^\s*/.exec(line)![0].length)
+  const shared = indents.length > 0 ? Math.min(...indents) : 0
+  const text = lines
+    .map((line) => line.slice(shared).trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return text === '' ? '' : '```text\n' + text.replaceAll('```', "'''") + '\n```'
+}
+
 /** The reply to `sent` as chat shows it. */
 export function tuiReply(before: TuiScreen, after: TuiScreen, sent: string): string {
   return cleanTuiReply(tuiReplyLines(before, after, sent))
