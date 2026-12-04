@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PROOF_IMAGES, collectSteps, main, prove } from './package-channel-proof'
 
 test('the proof turns step markers into steps and fails the step that was running', () => {
@@ -59,4 +63,149 @@ test('the proof command line names its channels', async () => {
   } finally {
     console.error = error
   }
+})
+
+// The full proof with stand-ins for Docker, GnuPG, dpkg-deb and the release-tools CLI, so the
+// planning, staging, signing and container steps run without a daemon or a real key.
+const FINGERPRINT = 'A'.repeat(40)
+const STUBS: Record<string, string> = {
+  docker: `#!/bin/sh
+here=$(dirname "$0")
+if [ "$1" = info ]; then [ -f "$here/docker-down" ] && exit 1; exit 0; fi
+cat >/dev/null
+if [ -f "$here/docker-fail" ]; then printf '::step install\\nE: broken\\n'; exit 1; fi
+printf '::step install\\n::step done\\n'
+`,
+  gpg: `#!/bin/sh
+here=$(dirname "$0")
+out=''
+prev=''
+for arg in "$@"; do
+  [ "$prev" = --output ] && out=$arg
+  [ "$arg" = --list-keys ] && [ ! -f "$here/gpg-nofpr" ] && echo 'fpr:::::::::${FINGERPRINT}:'
+  prev=$arg
+done
+[ -n "$out" ] && echo key > "$out"
+exit 0
+`,
+  gpgconf: '#!/bin/sh\nexit 0\n',
+  'dpkg-deb': '#!/bin/sh\nfor last; do :; done\necho deb > "$last"\n',
+  'adea-release': `#!/bin/sh
+case "$1" in
+  package-channels)
+    mkdir -p "$4/apt" "$4/rpm"
+    printf 'URIs: https://packages.adea.dev/apt\\nSigned-By: /usr/share/keyrings/adea.gpg\\n' > "$4/apt/adea-desktop.sources"
+    echo 'Name: adea' > "$4/rpm/adea.spec"
+    printf 'baseurl=https://packages.adea.dev/rpm\\ngpgkey=https://packages.adea.dev/key.asc\\ngpgcheck=1\\nrepo_gpgcheck=1\\n' > "$4/rpm/adea.repo" ;;
+  stage-apt-repository) mkdir -p "$6" ;;
+  *) exit 1 ;;
+esac
+`,
+}
+
+async function withStubs(run: (dir: { bin: string; base: string }) => Promise<void>) {
+  const base = await mkdtemp(join(tmpdir(), 'adea-channel-proof-test-'))
+  const bin = join(base, 'bin')
+  await mkdir(bin)
+  for (const [name, body] of Object.entries(STUBS)) {
+    await writeFile(join(bin, name), body)
+    await chmod(join(bin, name), 0o755)
+  }
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  const log = console.log
+  const error = console.error
+  console.log = () => {}
+  console.error = () => {}
+  try {
+    await run({ bin, base })
+  } finally {
+    process.env.PATH = path
+    console.log = log
+    console.error = error
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+test('a fixture proof plans, stages and runs every channel and writes proof.json', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const out = join(base, 'out')
+    const releaseCli = join(bin, 'adea-release')
+    expect(await main(['all', out], { releaseCli })).toBe(0)
+    const proof = JSON.parse(await readFile(join(out, 'proof.json'), 'utf8'))
+    expect(proof).toMatchObject({ mode: 'fixture', from: 'v9.0.0', to: 'v9.0.1', ok: true })
+    expect(proof.results.map((row: { image: string }) => row.image)).toEqual([
+      ...PROOF_IMAGES.apt,
+      ...PROOF_IMAGES.rpm,
+    ])
+    // Only the container logs are kept.
+    expect((await readdir(join(out, 'work'))).every((entry) => entry.endsWith('.log'))).toBe(true)
+
+    await writeFile(join(bin, 'docker-fail'), '')
+    expect(await main(['rpm', join(base, 'failing')], { releaseCli })).toBe(1)
+    const failed = JSON.parse(await readFile(join(base, 'failing/proof.json'), 'utf8'))
+    expect(failed.ok).toBe(false)
+    expect(failed.results[0].steps).toEqual([
+      { name: 'install', ok: false, detail: '::step install\nE: broken' },
+    ])
+  })
+})
+
+test('a feed proof checks each asset against its release manifest', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const feed = join(base, 'feed')
+    const tags = ['v1.0.0', 'v1.0.1']
+    for (const tag of tags) {
+      await mkdir(join(feed, tag), { recursive: true })
+      const assets = []
+      for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
+        const bytes = Buffer.from(`asset ${name}`)
+        await writeFile(join(feed, tag, name), bytes)
+        assets.push({
+          name,
+          size: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        })
+      }
+      await writeFile(
+        join(feed, tag, 'release.json'),
+        JSON.stringify({ tag, channel: 'stable', assets })
+      )
+    }
+    const releaseCli = join(bin, 'adea-release')
+    const proof = await prove({ channels: ['apt'], out: join(base, 'ok'), feed, tags, releaseCli })
+    expect(proof).toMatchObject({ mode: 'release', feed, from: 'v1.0.0', to: 'v1.0.1', ok: true })
+
+    // A tampered asset, a missing one and a manifest for another tag are each refused.
+    await writeFile(join(feed, 'v1.0.1', 'Adea-v1.0.1-linux-x64.deb'), 'tampered')
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'tampered'), feed, tags, releaseCli })
+    ).rejects.toThrow('Adea-v1.0.1-linux-x64.deb differs from the release manifest')
+    await writeFile(
+      join(feed, 'v1.0.1', 'release.json'),
+      JSON.stringify({ tag: 'v1.0.1', channel: 'stable', assets: [] })
+    )
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'missing'), feed, tags, releaseCli })
+    ).rejects.toThrow('Adea-v1.0.1-linux-x64.tar.zst is not in the v1.0.1 release')
+    await writeFile(join(feed, 'v1.0.1', 'release.json'), JSON.stringify({ tag: 'v2.0.0' }))
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'other'), feed, tags, releaseCli })
+    ).rejects.toThrow('release.json does not describe v1.0.1')
+  })
+})
+
+test('the proof needs the planner, a Docker daemon and a readable key', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const releaseCli = join(bin, 'adea-release')
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'a'), releaseCli: join(bin, 'absent') })
+    ).rejects.toThrow('release-tools planner not installed')
+    await writeFile(join(bin, 'gpg-nofpr'), '')
+    expect(await main(['apt', join(base, 'b')], { releaseCli })).toBe(1)
+    await writeFile(join(bin, 'docker-down'), '')
+    await expect(prove({ channels: ['apt'], out: join(base, 'c'), releaseCli })).rejects.toThrow(
+      'a running Docker daemon is required'
+    )
+  })
 })
