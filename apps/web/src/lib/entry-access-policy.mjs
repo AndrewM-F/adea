@@ -12,6 +12,11 @@ export async function evaluateEntryAccess({ configured, resolveEmail, isAllowed 
   } catch {
     return 'sign-in'
   }
+  return entryAccessResult(email, isAllowed)
+}
+
+/** @param {string | null | undefined} email @param {(email: string) => boolean} isAllowed */
+export function entryAccessResult(email, isAllowed) {
   if (!email) return 'sign-in'
   return isAllowed(email) ? 'allowed' : 'denied'
 }

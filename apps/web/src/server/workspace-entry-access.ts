@@ -1,7 +1,8 @@
 import 'server-only'
 
 import { createAuthServerAdapter } from '@adea-ai/auth/server'
-import { evaluateEntryAccess } from '../lib/entry-access-policy.mjs'
+import { Effect } from 'effect'
+import { entryAccessResult } from '../lib/entry-access-policy.mjs'
 import { createStartRequestContext } from './auth-request-context'
 import { createGateRequestContext, gateScope } from './gate-request-context'
 import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'
@@ -26,27 +27,42 @@ export type EntryAccessDependencies = Readonly<{
  * from whichever scope is active. Reading the session through the wrong context
  * would see no cookie and fail every signed-in visitor closed.
  */
-export function readWorkspaceEntryAccess(dependencies: EntryAccessDependencies) {
-  const { environment } = dependencies
-  return evaluateEntryAccess({
-    configured: emailAllowlistConfiguredIn(environment),
-    resolveEmail: () => readSessionEmail(dependencies),
-    isAllowed: (email) => isAllowedEmailIn(email, environment),
+export function readWorkspaceEntryAccessEffect(
+  dependencies: EntryAccessDependencies,
+  resolveEmail: () => Promise<string | null | undefined> = () => readSessionEmail(dependencies)
+): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+  return Effect.suspend(() =>
+    entryAccessEffect(emailAllowlistConfiguredIn(dependencies.environment), resolveEmail, (email) =>
+      isAllowedEmailIn(email, dependencies.environment)
+    )
+  )
+}
+
+/** Remote pages always require a session, even without an allowlist. */
+export function readRemoteEntryAccessEffect(
+  dependencies: EntryAccessDependencies,
+  resolveEmail: () => Promise<string | null | undefined> = () => readSessionEmail(dependencies)
+): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+  return Effect.suspend(() => {
+    const allowlisted = emailAllowlistConfiguredIn(dependencies.environment)
+    return entryAccessEffect(
+      true,
+      resolveEmail,
+      (email) => !allowlisted || isAllowedEmailIn(email, dependencies.environment)
+    )
   })
 }
 
-/**
- * The remote access pages always need a signed-in account, allowlist or not: they show the
- * account's own machines. The allowlist, when configured, still decides who gets in.
- */
-export function readRemoteEntryAccess(dependencies: EntryAccessDependencies) {
-  const { environment } = dependencies
-  const allowlisted = emailAllowlistConfiguredIn(environment)
-  return evaluateEntryAccess({
-    configured: true,
-    resolveEmail: () => readSessionEmail(dependencies),
-    isAllowed: (email) => !allowlisted || isAllowedEmailIn(email, environment),
-  })
+function entryAccessEffect(
+  configured: boolean,
+  resolveEmail: () => Promise<string | null | undefined>,
+  isAllowed: (email: string) => boolean
+): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+  if (!configured) return Effect.succeed('allowed')
+  return Effect.tryPromise({ try: resolveEmail, catch: () => null }).pipe(
+    Effect.catch(() => Effect.succeed(null)),
+    Effect.map((email) => entryAccessResult(email, isAllowed))
+  )
 }
 
 async function readSessionEmail(dependencies: EntryAccessDependencies) {

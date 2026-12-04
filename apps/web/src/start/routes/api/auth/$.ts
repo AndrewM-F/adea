@@ -6,7 +6,7 @@ import { RequestDatabase } from '../../../../server/effect/database'
 import { RuntimeConfig } from '../../../../server/effect/runtime-config'
 import { AuthDatabase, authDatabaseLayer } from '../../../../server/effect/auth-database'
 import { createFileRoute } from '@tanstack/solid-router'
-import { handleAuthRequest } from '@adea-ai/auth/server'
+import { authRequestEffect } from '../../../../server/effect/auth-handler'
 
 import { applicationAccountDeletion } from '../../../../server/account-deletion'
 import { durablePasswordHasher } from '../../../../server/password-hasher'
@@ -28,20 +28,14 @@ function proxy(method: RouteMethod) {
           const requestDatabase = yield* RequestDatabase
           const client = yield* requestDatabase.client
           const passwordHasher = durablePasswordHasher(workerBindings()?.PASSWORD_HASHER)
-          return yield* Effect.promise(() =>
-            handleAuthRequest(
-              method,
-              request,
-              decodeURIComponent(params['_splat'] ?? ''),
-              environment,
-              {
-                accountDeletion: applicationAccountDeletion(() => client),
-                delivery,
-                databaseConnectionString,
-                ...(passwordHasher ? { passwordHasher } : {}),
-              }
-            )
-          )
+          // Preserve validation of the router's encoded path before creating the service.
+          decodeURIComponent(params['_splat'] ?? '')
+          return yield* authRequestEffect(method, request, environment, {
+            accountDeletion: applicationAccountDeletion(() => client),
+            delivery,
+            databaseConnectionString,
+            ...(passwordHasher ? { passwordHasher } : {}),
+          })
         }).pipe(Effect.provide(Layer.mergeAll(authDatabaseLayer, authDeliveryLayer)))
       ),
       { request, mapping: (error: never): Response => error }

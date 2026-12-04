@@ -356,6 +356,22 @@ export async function handleBetterAuthRequest(
   request: Request,
   config: BetterAuthConfig
 ): Promise<Response> {
+  const originRefusal = authOriginRefusal(method, request, config)
+  if (originRefusal) return originRefusal
+  if (method === 'POST' && new URL(request.url).pathname.endsWith('/delete-user')) {
+    const refusal = await refuseDeletionWithoutPassword(request)
+    if (refusal) return withNoStore(refusal)
+  }
+
+  return withNoStore(await auth.handler(request))
+}
+
+/** Shared pure policy for the Promise and Effect request paths. */
+export function authOriginRefusal(
+  method: RouteMethod,
+  request: Request,
+  config: BetterAuthConfig
+): Response | null {
   const origin = request.headers.get('origin') ?? undefined
   if (origin || method !== 'GET') {
     try {
@@ -364,12 +380,7 @@ export async function handleBetterAuthRequest(
       return withNoStore(Response.json({ error: 'Forbidden' }, { status: 403 }))
     }
   }
-  if (method === 'POST' && new URL(request.url).pathname.endsWith('/delete-user')) {
-    const refusal = await refuseDeletionWithoutPassword(request)
-    if (refusal) return withNoStore(refusal)
-  }
-
-  return withNoStore(await auth.handler(request))
+  return null
 }
 
 /**
@@ -384,6 +395,11 @@ async function refuseDeletionWithoutPassword(request: Request): Promise<Response
   } catch {
     body = null
   }
+  return deletionBodyRefusal(body)
+}
+
+/** Shared pure deletion-body policy; callers own reading and closing request bodies. */
+export function deletionBodyRefusal(body: unknown): Response | null {
   const fields = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
   if (typeof fields['password'] === 'string' && fields['password'] !== '' && !('token' in fields))
     return null
@@ -395,7 +411,7 @@ async function refuseDeletionWithoutPassword(request: Request): Promise<Response
 
 // Auth responses carry cookies and session data; they must never be cached by a
 // browser, proxy, or CDN, including denial responses.
-function withNoStore(response: Response): Response {
+export function withNoStore(response: Response): Response {
   const headers = new Headers(response.headers)
   headers.set('cache-control', 'no-store')
   headers.set('pragma', 'no-cache')
