@@ -43,9 +43,10 @@ sign-in handoff below.
 The Electrobun command registry keeps the user session, pending authorization
 attempt, and temporary workspace credential in the operating-system credential
 store under the service `com.adea.desktop`, through
-`apps/desktop/shell/src/desktop-auth-store.ts`. macOS `/usr/bin/security` is the
-single backend; an unavailable, locked, or denied store fails closed and a file
-is never a fallback. Values written before this adapter
+`apps/desktop/shell/src/desktop-auth-store.ts`. macOS uses `/usr/bin/security`;
+Linux and Windows use the Secret Service and Credential Manager through
+Bun.secrets, under the same service and account names. An unavailable, locked,
+or denied store fails closed and a file is never a fallback. Values written before this adapter
 (`desktop-state/{session,auth-attempt,temporary-workspace}.sealed`, AES-256-GCM
 under the local `device.key`) are migrated on first read: the legacy value is
 decrypted, validated, written to the OS store, read back for exact equality, and
@@ -359,6 +360,22 @@ single-instance handoff in `main.rs`.
 > itself is declared in `electrobun.config.ts` and registered at install time by
 > the packaging lane.
 
+**Linux.** Electrobun declares URL schemes on macOS only, and Linux has no `open-url` event. The
+shell therefore registers itself at boot, per user and without root
+(`apps/desktop/shell/src/url-scheme.ts`): a hidden desktop entry
+`<XDG_DATA_HOME>/applications/dev.adea.desktop.<scheme>-<data dir hash>.url-handler.desktop` with
+`MimeType=x-scheme-handler/<scheme>`, the `[Default Applications]` line for that scheme in
+`<XDG_CONFIG_HOME>/mimeapps.list`, and a forwarder `<data dir>/open-url-handler.mjs` run by the
+app's own Bun. The forwarder hands the URL to the running shell over its owner-only instance
+socket (`single-instance.ts`, request `adea-open-url <url>`), which feeds it to the same channel
+and receiver as `open-url`; with no running shell it starts the app's launcher with the URL as
+an argument, which the boot reads. Files are rewritten only when their bytes change.
+
+**Windows.** The same forwarder is registered per user under
+`HKCU\Software\Classes\<scheme>` (`shell\open\command` runs the app's Bun with the forwarder
+and `"%1"`), and the running shell answers on a named pipe
+`\\.\pipe\adea-<data dir hash>` instead of a Unix socket.
+
 **The live development app** (`bun run desktop:live`, Adea (Dev)) registers `adea-dev://`
 instead of `adea://` and starts its sign-in with `redirect_uri=adea-dev://auth/callback`, so the
 callback returns to the app that started it even when an installed Adea, which also registers
@@ -403,6 +420,12 @@ store is the only writer in the shell process: its own save and clear drop the
 cached read at once, so the next load reads the store back, and a failed read is never kept. A write from
 another process (for example a revocation cleared by another app instance) is
 therefore seen within 30 seconds.
+
+Bun.secrets is asynchronous, so on Linux and Windows the three entries are read
+once at boot and kept in memory for that process. A save or clear changes memory
+at once and reaches the keyring in order behind it; a write the keyring refuses
+is logged with a fixed reason. A keyring that cannot be read at boot fails
+closed: every read and write throws, as an unavailable Keychain does on macOS.
 
 ## Session lifecycle
 
