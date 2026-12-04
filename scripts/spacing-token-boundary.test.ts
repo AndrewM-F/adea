@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
   BASELINE_PATH,
   compareToBaseline,
+  main,
   scanRepository,
   scanSource,
 } from './check-spacing-tokens.mjs'
@@ -39,5 +41,25 @@ describe('spacing token contract', () => {
       )
     ).toEqual([])
     expect(scanSource('/* padding: 3rem */ .a { color: red; }')).toEqual([])
+  })
+
+  test('the command fails on new literals, writes a baseline, then passes against it', async () => {
+    const scratch = await mkdtemp(join(tmpdir(), 'spacing-tokens-'))
+    try {
+      // Only one scan root exists here; the missing roots are skipped, not fatal.
+      await mkdir(join(scratch, 'packages/ui/src'), { recursive: true })
+      await writeFile(join(scratch, 'packages/ui/src/pane.css'), '.pane { padding: 0.7rem; }\n')
+      await mkdir(join(scratch, 'scripts'))
+      await writeFile(join(scratch, BASELINE_PATH), '{}\n')
+
+      expect(await main(scratch, [])).toBe(1)
+      expect(await main(scratch, ['--write-baseline'])).toBe(0)
+      expect(JSON.parse(await readFile(join(scratch, BASELINE_PATH), 'utf8'))).toEqual({
+        'packages/ui/src/pane.css': 1,
+      })
+      expect(await main(scratch, [])).toBe(0)
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
   })
 })

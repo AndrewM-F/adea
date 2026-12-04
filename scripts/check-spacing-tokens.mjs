@@ -92,29 +92,29 @@ export function compareToBaseline(counts, baseline) {
   return over
 }
 
-async function main() {
-  const root = process.cwd()
+/** Checks (or with `--write-baseline` rewrites) the baseline; resolves to the exit code. */
+export async function main(root = process.cwd(), argv = process.argv) {
   const counts = await scanRepository(root)
-  if (process.argv.includes('--write-baseline')) {
+  if (argv.includes('--write-baseline')) {
     const baseline = Object.fromEntries(
       [...counts].toSorted(([a], [b]) => a.localeCompare(b)).map(([file, f]) => [file, f.length])
     )
     await writeFile(join(root, BASELINE_PATH), `${JSON.stringify(baseline, null, 2)}\n`)
     console.log(`spacing tokens: baseline written for ${counts.size} files`)
-    return
+    return 0
   }
   const baseline = JSON.parse(await readFile(join(root, BASELINE_PATH), 'utf8'))
   const over = compareToBaseline(counts, baseline)
   if (over.length === 0) {
     console.log('spacing tokens: no new literal spacing')
-    return
+    return 0
   }
   for (const { file, allowed, found, findings } of over) {
     console.error(`${file}: ${found} literal spacing values (ceiling ${allowed})`)
     for (const finding of findings) console.error(`  ${finding}`)
   }
   console.error('Use calc(var(--spacing) * n) or a --control-padding-* / --pane-padding-* token.')
-  process.exitCode = 1
+  return 1
 }
 
-if (import.meta.main) await main()
+if (import.meta.main) process.exitCode = await main()
