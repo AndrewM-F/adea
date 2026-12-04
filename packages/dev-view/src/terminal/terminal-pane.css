@@ -563,3 +563,22 @@
 .dev-terminal-order-row > :first-child {
   flex: 1;
 }
+
+/*
+ * A harness the host is starting by typing it at the shell's first prompt: the pane stays blank
+ * through the shell's start and the typed line, then the harness fades in.
+ */
+.dev-terminal-pane > * {
+  transition: opacity 180ms ease-out;
+}
+
+.dev-terminal-pane[data-launching] > * {
+  opacity: 0;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-terminal-pane > * {
+    transition: none;
+  }
+}

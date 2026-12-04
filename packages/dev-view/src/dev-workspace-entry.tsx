@@ -59,6 +59,7 @@ import { displayBranch } from './branch-name'
 import { tildePath } from './source-control-app/model/local-clones'
 import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
+import { createKeptPanes } from './terminal/kept-panes'
 import { KeyringNotice } from './keyring-notice'
 import {
   closePane,
@@ -1279,6 +1280,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }, FIRST_TERMINAL_WAIT_MS)
     return () => clearTimeout(timer)
   })
+  /** Harness terminals just launched whose pane has not shown yet (it covers the shell's start). */
+  const [launchingHarness, setLaunchingHarness] = createCurrentSignal<ReadonlySet<string>>(
+    new Set()
+  )
+  const launchingHarnessSeen = (terminalId: string) =>
+    setLaunchingHarness((ids) => {
+      if (!ids.has(terminalId)) return ids
+      const next = new Set(ids)
+      next.delete(terminalId)
+      return next
+    })
   /**
    * Starts the default harness in a new terminal: in the pane `leafId` names, or beside the
    * focused pane when there is none to fill.
@@ -1308,6 +1320,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         setAnnouncement('The default harness is already running')
         return
       }
+      // Its pane stays blank until the harness starts drawing, not the shell's prompt before it.
+      setLaunchingHarness((ids) => new Set(ids).add(terminalId))
       const leaf: PaneLeaf = {
         kind: 'leaf',
         id: `dev-terminal-${++nextPaneId}`,
@@ -1960,6 +1974,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return 'unavailable'
     }
   }
+  // Terminal panes left by a session switch stay alive off the page, so switching back shows the
+  // same terminal at once instead of a new one that re-attaches and replays its scrollback.
+  // Only a pane whose terminal is attached and open is kept.
+  const keptPanes = createKeptPanes({
+    selectedSession,
+    keepable: (element) =>
+      element.querySelector('.dev-terminal-pane-status[data-state="open"]') !== null,
+  })
+  createEffect(
+    () => {
+      const ids = new Set<string>()
+      for (const project of projects()) for (const session of project.sessions) ids.add(session.id)
+      return ids
+    },
+    (ids) => keptPanes.retain(ids),
+    { defer: true }
+  )
   const renderRuntimeTerminalLeaf = (leaf: PaneLeaf): JSX.Element => {
     // The leaf renderer re-renders only when what the leaf shows changes, so a
     // projection reload, a rename or a capability refresh never tears down a
@@ -2026,55 +2057,73 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   />
                 </Show>
               )
-            case 'terminal':
-              return (
-                <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
-                  <RuntimeTerminalPane
-                    runtime={props.runtime}
-                    scope={current.scope}
-                    runtimeSessionId={current.runtimeSessionId}
-                    worktreeId={current.worktreeId}
-                    terminalId={current.terminalId}
-                    worktreeLabel={selectedProjectLabel()}
-                    {...(selectedProject() ? { historyKey: selectedProject() } : {})}
-                    branch={
-                      selectedBreadcrumb()?.projectId === selectedProject()
-                        ? selectedBreadcrumb()?.branch
-                        : undefined
-                    }
-                    capabilityStatus={capabilitySnapshotStatus()}
-                    canAttach={capabilities().get('dev.terminal.attach')?.granted}
-                    canInput={capabilities().get('dev.terminal.input')?.granted}
-                    canManage={capabilities().get('dev.terminal.manage')?.granted}
-                    {...(props.terminalAgentTools ? { agentTools: props.terminalAgentTools } : {})}
-                    onNewTerminal={() => newTerminalFromShortcut()}
-                    // An agent picked while this terminal is busy runs in a new one beside it.
-                    onNewAgentTerminal={(command) => newTerminalFromShortcut(undefined, command)}
-                    onEnded={noteTerminalEnded}
-                    onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
-                    onWorktreeCwd={(relativePath) =>
-                      setTerminalFolders((folders) =>
-                        folders.get(leaf.id) === relativePath && folders.has(leaf.id)
-                          ? folders
-                          : new Map(folders).set(leaf.id, relativePath)
-                      )
-                    }
-                    openExternal={props.openExternalUrl ? openTerminalLink : undefined}
-                    {...(current.terminalId !== undefined &&
-                    initialCommands().has(current.terminalId)
-                      ? {
-                          initialCommand: initialCommands().get(current.terminalId),
-                          onInitialCommandSent: () =>
-                            setInitialCommands((commands) => {
-                              const next = new Map(commands)
-                              next.delete(current.terminalId!)
-                              return next
-                            }),
-                        }
-                      : {})}
-                  />
-                </Loading>
+            case 'terminal': {
+              // A kept pane may report while off the page: what it reports about its leaf only
+              // counts while its session is the one on show (leaf ids repeat across sessions).
+              const shown = () => selectedSession() === current.runtimeSessionId
+              return keptPanes.take(
+                `${current.runtimeSessionId}:${leaf.id}:${current.terminalId ?? 'primary'}`,
+                current.runtimeSessionId,
+                () => (
+                  <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
+                    <RuntimeTerminalPane
+                      runtime={props.runtime}
+                      scope={current.scope}
+                      runtimeSessionId={current.runtimeSessionId}
+                      worktreeId={current.worktreeId}
+                      terminalId={current.terminalId}
+                      {...(current.terminalId !== undefined &&
+                      untrack(launchingHarness).has(current.terminalId)
+                        ? {
+                            launchingHarness: true,
+                            onLaunchingHarnessSeen: () => launchingHarnessSeen(current.terminalId!),
+                          }
+                        : {})}
+                      worktreeLabel={selectedProjectLabel()}
+                      {...(selectedProject() ? { historyKey: selectedProject() } : {})}
+                      branch={
+                        selectedBreadcrumb()?.projectId === selectedProject()
+                          ? selectedBreadcrumb()?.branch
+                          : undefined
+                      }
+                      capabilityStatus={capabilitySnapshotStatus()}
+                      canAttach={capabilities().get('dev.terminal.attach')?.granted}
+                      canInput={capabilities().get('dev.terminal.input')?.granted}
+                      canManage={capabilities().get('dev.terminal.manage')?.granted}
+                      {...(props.terminalAgentTools
+                        ? { agentTools: props.terminalAgentTools }
+                        : {})}
+                      onNewTerminal={() => newTerminalFromShortcut()}
+                      // An agent picked while this terminal is busy runs in a new one beside it.
+                      onNewAgentTerminal={(command) => newTerminalFromShortcut(undefined, command)}
+                      onEnded={noteTerminalEnded}
+                      onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
+                      onWorktreeCwd={(relativePath) =>
+                        shown() &&
+                        setTerminalFolders((folders) =>
+                          folders.get(leaf.id) === relativePath && folders.has(leaf.id)
+                            ? folders
+                            : new Map(folders).set(leaf.id, relativePath)
+                        )
+                      }
+                      openExternal={props.openExternalUrl ? openTerminalLink : undefined}
+                      {...(current.terminalId !== undefined &&
+                      initialCommands().has(current.terminalId)
+                        ? {
+                            initialCommand: initialCommands().get(current.terminalId),
+                            onInitialCommandSent: () =>
+                              setInitialCommands((commands) => {
+                                const next = new Map(commands)
+                                next.delete(current.terminalId!)
+                                return next
+                              }),
+                          }
+                        : {})}
+                    />
+                  </Loading>
+                )
               )
+            }
           }
         }}
       </Show>

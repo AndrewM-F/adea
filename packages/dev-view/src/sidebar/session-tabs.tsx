@@ -38,7 +38,7 @@ import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
 import { Check, ChevronDown, Pencil, Plus, X } from '@lucide/solid'
-import { For, Show } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { HarnessTile } from '../harness-mark'
@@ -96,21 +96,69 @@ export type DevSessionTabsProps = Readonly<{
   onNewIn?: (folderId: string) => void
 }>
 
+/** How long a picked tab shows selected without the host following it. */
+const PICK_HOLD_MS = 1500
+
 /** The placeholder tab's value: no session is open, the center shows its picker. */
 export const DEV_SESSION_PLACEHOLDER_TAB = 'dev-session-placeholder'
 
 export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
+  // A pick shows on its tab at once: the tab the person chose is drawn selected in this frame, and
+  // the switch itself (the panes, the selection record) runs after the browser has painted it, so
+  // a session whose panes take a moment to build never makes the click itself feel slow.
+  const [picked, setPicked] = createSignal<string>()
+  let pickFrame: number | undefined
+  let pickTimer: ReturnType<typeof setTimeout> | undefined
+  let pickSent = false
+  const cancelPick = () => {
+    if (pickFrame !== undefined) cancelAnimationFrame(pickFrame)
+    if (pickTimer !== undefined) clearTimeout(pickTimer)
+    pickFrame = undefined
+    pickTimer = undefined
+  }
+  onCleanup(cancelPick)
+  const pick = (id: string) => {
+    cancelPick()
+    pickSent = false
+    setPicked(id)
+    pickFrame = requestAnimationFrame(() => {
+      pickFrame = undefined
+      pickTimer = setTimeout(() => {
+        pickTimer = undefined
+        pickSent = true
+        props.onSelect(id)
+        // The host answers with its own selection (below); one that never comes (the pick was
+        // refused) gives the tab back to the host's selection after a moment.
+        pickTimer = setTimeout(() => {
+          pickTimer = undefined
+          setPicked(undefined)
+        }, PICK_HOLD_MS)
+      })
+    })
+  }
+  createEffect(
+    () => props.activeId,
+    () => {
+      // The host's selection moved after the pick reached it: the host's is the one to show now.
+      // A pick still waiting for its frame stands, and reaches the host next.
+      if (pickFrame !== undefined || (pickTimer !== undefined && !pickSent)) return
+      cancelPick()
+      setPicked(undefined)
+    },
+    { defer: true }
+  )
+  const activeId = () => picked() ?? props.activeId
   // With no session open the strip still shows a tab: the center's placeholder (pick a project or
   // start a terminal), first and selected, so the layout never reads as empty.
   const placeholder = () =>
-    props.activeId === undefined || !props.tabs.some((tab) => tab.id === props.activeId)
+    activeId() === undefined || !props.tabs.some((tab) => tab.id === activeId())
   const placeholderLabel = () => (props.projectName ? 'New session' : 'Select a project')
   return (
     <div class="dev-session-tabs" data-dev-session-tabs="">
       <Tabs
-        value={placeholder() ? DEV_SESSION_PLACEHOLDER_TAB : props.activeId}
+        value={placeholder() ? DEV_SESSION_PLACEHOLDER_TAB : activeId()}
         onChange={(value) => {
-          if (value !== DEV_SESSION_PLACEHOLDER_TAB) props.onSelect(value)
+          if (value !== DEV_SESSION_PLACEHOLDER_TAB && value !== activeId()) pick(value)
         }}
       >
         <TabsList
