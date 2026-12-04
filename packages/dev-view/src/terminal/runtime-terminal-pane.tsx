@@ -589,7 +589,12 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             {...(props.canManage === true && props.onNewAgentTerminal
               ? { onNewAgentTerminal: props.onNewAgentTerminal }
               : {})}
-            onConnectionClosed={() => checkEnded(ready().terminal)}
+            // The connection also closes while this pane is torn down, after the terminal it showed
+            // is gone: there is nothing left to check then, and reading it would throw in cleanup.
+            onConnectionClosed={() => {
+              const terminal = untrack(readyState)?.terminal
+              if (terminal) checkEnded(terminal)
+            }}
             ended={endedTerminal() === ready().terminal}
             onReattach={reattach}
             {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}

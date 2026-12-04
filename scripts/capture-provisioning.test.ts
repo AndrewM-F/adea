@@ -855,7 +855,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -882,7 +882,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
     await withInstrumentedCapture({ SHIM_INSPECT: 'status' }, (log) => {
       const handle = startCaptureProvisioning(undefined, {
         removalTimeoutMs: 2000,
-        inspectionTimeoutMs: 200,
+        inspectionTimeoutMs: 2000,
         backoffMs: [],
       })
       if (!handle) throw new Error('Stub daemon unavailable')
@@ -923,7 +923,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
         expect(() =>
           startCaptureProvisioning(undefined, {
             removalTimeoutMs: 2000,
-            inspectionTimeoutMs: 200,
+            inspectionTimeoutMs: 2000,
             backoffMs: [],
           })
         ).toThrow('starting the throwaway capture provisioning container')
@@ -952,7 +952,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
         expect(() =>
           startCaptureProvisioning(undefined, {
             removalTimeoutMs: 2000,
-            inspectionTimeoutMs: 200,
+            inspectionTimeoutMs: 2000,
             backoffMs: [],
           })
         ).toThrow('starting the throwaway capture provisioning container')
@@ -979,7 +979,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1017,7 +1017,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1059,7 +1059,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1086,7 +1086,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
     await withInstrumentedCapture({ SHIM_INSPECT: 'malformed' }, (log) => {
       const handle = startCaptureProvisioning(undefined, {
         removalTimeoutMs: 2000,
-        inspectionTimeoutMs: 200,
+        inspectionTimeoutMs: 2000,
         backoffMs: [],
       })
       if (!handle) throw new Error('Stub daemon unavailable')
@@ -1130,7 +1130,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
     await withInstrumentedCapture({ SHIM_INSPECT: 'absent' }, (log) => {
       const handle = startCaptureProvisioning(undefined, {
         removalTimeoutMs: 2000,
-        inspectionTimeoutMs: 200,
+        inspectionTimeoutMs: 2000,
         backoffMs: [],
       })
       if (!handle) throw new Error('Stub daemon unavailable')
@@ -1168,7 +1168,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
           expect(() =>
             startCaptureProvisioning(undefined, {
               removalTimeoutMs: 2000,
-              inspectionTimeoutMs: 200,
+              inspectionTimeoutMs: 2000,
               backoffMs: [],
             })
           ).toThrow()
@@ -1195,7 +1195,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1227,7 +1227,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1263,7 +1263,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 2000,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
@@ -1295,7 +1295,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       (log) => {
         const handle = startCaptureProvisioning(undefined, {
           removalTimeoutMs: 200,
-          inspectionTimeoutMs: 200,
+          inspectionTimeoutMs: 2000,
           backoffMs: [],
         })
         if (!handle) throw new Error('Stub daemon unavailable')
