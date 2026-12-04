@@ -173,7 +173,8 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   await dialog.locator('[data-catalog-entry-id]').filter({ hasText: 'Sample 1' }).click()
   await page.evaluate(() => window.pluginsCatalogHarness.deferNextInstall())
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Requesting…', exact: true })).toBeDisabled()
+  // While the request is out the button keeps its label beside a spinner and is disabled.
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await page.evaluate(() => window.pluginsCatalogHarness.reopen())

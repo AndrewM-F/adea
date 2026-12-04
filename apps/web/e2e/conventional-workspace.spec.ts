@@ -1271,9 +1271,11 @@ test('renders empty and populated workspace states', async ({ page }) => {
   await page.unrouteAll({ behavior: 'wait' })
   await mockWorkspace(page)
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Product', exact: true })).toBeVisible({
-    timeout: 15_000,
-  })
+  // Which conversation opens first depends on what loads first; open the project explicitly.
+  await openProjectConversation(page, 'Product')
+  // Park the pointer on empty canvas so the rail's search button paints no hover or tooltip.
+  await page.mouse.move(640, 400)
+  await expect(page.getByRole('tooltip')).toBeHidden()
   await expect(page.getByText('Private content unavailable')).toBeVisible()
   await expect(
     page.getByRole('list', { name: 'Attachments' }).getByText('launch-brief.md', { exact: true })
@@ -1753,12 +1755,15 @@ test('toggles Agent and Virtual views without losing shared selection or drafts'
   await switchWorkspace(page, 'Home')
   await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   await expect(page).toHaveURL(/scene=home/)
-  // A switch starts a fresh workspace context: the draft stays with Work.
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  // A switch starts a fresh workspace context: Agent view opens on the Agents list and no
+  // composer carries the Work draft.
+  await expect(page.getByRole('region', { name: 'Agents' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0)
 
   await switchWorkspace(page, 'Work')
   await expect(page).toHaveURL(/scene=work/)
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+  await openProjectConversation(page, 'Product')
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('')
   await page.getByRole('textbox', { name: 'Message' }).fill('Keep this connected draft.')
 
@@ -2285,6 +2290,8 @@ test('Chat does not fetch the board or the Task panel until Tasks opens', async 
       if (lazyModule(name).test(request.url())) fetched.push(name)
   })
   await page.goto('/?view=agent')
+  // The Agent view opens on the Agents list; a conversation brings its composer.
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
   expect(fetched.filter((name) => name !== 'task-board-surface')).toEqual([])
   // Opening the board downloads it, and the panel only when a task opens.
@@ -2300,6 +2307,8 @@ test('Chat does not fetch the board or the Task panel until Tasks opens', async 
 test('switching between Agent view and Kanban keeps both built', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
+  // The Agent view opens on the Agents list; a conversation brings its composer.
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const composer = page.getByRole('textbox', { name: 'Message' }).first()
@@ -2329,6 +2338,8 @@ test('switching between Agent view and Kanban keeps both built', async ({ page }
 test('Virtual view keeps its sidebar, scene and map while another view shows', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
+  // The Agent view opens on the Agents list; a conversation brings its composer.
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const scene = page.locator('.workspace-scene-viewport')
@@ -2360,6 +2371,8 @@ test('a kept view waits skipped rather than undisplayed, so showing it keeps its
 }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
+  // The Agent view opens on the Agents list; a conversation brings its composer.
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeVisible()
@@ -2704,9 +2717,8 @@ test('keeps contextual section actions visible on touch devices', async ({ brows
 test('operates unread actions and deep-linked search entirely by keyboard', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/')
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Product', exact: true })
-  ).toBeVisible({ timeout: 15_000 })
+  // Which conversation opens first depends on what loads first; open the project explicitly.
+  await openProjectConversation(page, 'Product')
 
   await page.keyboard.press('Control+k')
   const globalSearch = page.getByRole('dialog', { name: 'Search workspace' })
@@ -2826,9 +2838,7 @@ test('workspace search keeps duplicate destination labels tied to their domain i
   await page.goto('/')
   // Control+k pressed during the first paint lands before the workspace
   // installs its shortcut listener, so anchor on loaded chrome first.
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Product', exact: true })
-  ).toBeVisible({ timeout: 15_000 })
+  await openProjectConversation(page, 'Product')
   await page.keyboard.press('Control+k')
 
   const dialog = page.getByRole('dialog', { name: 'Search workspace' })
@@ -2875,7 +2885,9 @@ test('global rail opens workspace search from Virtual and Dev', async ({ page })
   const searchDialog = page.getByRole('dialog', { name: 'Search workspace' })
   await page.keyboard.press('Control+k')
   await expect(searchDialog).toBeVisible({ timeout: 20_000 })
-  await expect(page).toHaveURL(/view=agent/)
+  // The palette opens over the current view; only a result that lives in Agent view brings it
+  // forward.
+  await expect(page).toHaveURL(/view=virtual/)
   await page.keyboard.press('Escape')
   await expect(searchDialog).toBeHidden()
 
@@ -2885,12 +2897,13 @@ test('global rail opens workspace search from Virtual and Dev', async ({ page })
   })
   await page.keyboard.press('Control+k')
   await expect(searchDialog).toBeVisible({ timeout: 20_000 })
-  await expect(page).toHaveURL(/view=agent/)
+  await expect(page).toHaveURL(/view=dev/)
 })
 
 test('retains drafts across navigation and reloads at supported breakpoints', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/')
+  await openProjectConversation(page, 'Product')
   const draft = 'Evidence to preserve while I check another conversation.'
   await page.getByRole('textbox', { name: 'Message' }).fill(draft)
   await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
@@ -5030,7 +5043,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
 
   await expect
     .poll(appOrder)
-    .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
+    .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage', 'design'])
   // An enabled-only filter must not replace the canonical order with its
   // partial list. Move Dev with a keyboard-activated shared ActionButton.
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
@@ -5040,11 +5053,11 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await page.keyboard.press('Enter')
   await expect.poll(appOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
   await expect(library.getByRole('button', { name: 'Move Dev left', exact: true })).toBeFocused()
-  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 6')
+  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 7')
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
   await expect
     .poll(appOrder)
-    .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
+    .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage', 'design'])
   await expect.poll(railOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
 
   // Drag the optional, currently hidden app before Virtual. Reordering keeps
@@ -5062,7 +5075,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   })
   await expect
     .poll(appOrder)
-    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage', 'design'])
   await expect(
     library.getByRole('button', { name: 'Enable Source control', exact: true })
   ).toBeVisible()
@@ -5079,7 +5092,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await expect(library).toBeVisible()
   await expect
     .poll(appOrder)
-    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage', 'design'])
   await expect(
     library.getByRole('button', { name: 'Disable Source control', exact: true })
   ).toBeVisible()
@@ -5121,12 +5134,12 @@ test('App Library reorder actions are visible and operable on touch devices', as
     await expect(moveDevLeft).toHaveCSS('pointer-events', 'auto')
     await expect
       .poll(appOrder)
-      .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
+      .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage', 'design'])
 
     await moveDevLeft.tap()
     await expect
       .poll(appOrder)
-      .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
+      .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage', 'design'])
   } finally {
     await context.close()
   }
@@ -5846,9 +5859,7 @@ test('workspace search distinguishes encoded punctuation from literal escape-lik
     })
   )
   await page.goto('/')
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Product', exact: true })
-  ).toBeVisible({ timeout: 15_000 })
+  await openProjectConversation(page, 'Product')
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: 'Search workspace' })
   const input = dialog.getByRole('combobox', { name: 'Search workspace' })
