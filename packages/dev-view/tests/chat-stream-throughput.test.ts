@@ -23,12 +23,19 @@ const delta = (seq: number) =>
     payload: { text: 'streamed token text '.repeat(4) },
   }) as unknown as RuntimeEvent
 
-// A long session streams into a full retention window. Each frame used to be
-// decoded twice and checked against every retained event (about 0.33 ms a
-// frame, 1.3 s for these 4000); it is now about 0.04 ms.
-test('a full transcript window takes a streamed frame without rescanning it', async () => {
+const frames = Array.from(
+  { length: 6_000 },
+  (_, index) =>
+    ({
+      type: 'data',
+      sequence: String(index + 1),
+      bytes: encodeCbor(delta(index + 1)),
+    }) as DevStreamFrame
+)
+
+async function openStream() {
   let observer!: { onFrame: (frame: DevStreamFrame) => void }
-  let acks = 0
+  const counted = { acks: 0 }
   const service = {
     execute: async (command: { operation: string; requestId: string }) => ({
       ok: true,
@@ -39,7 +46,7 @@ test('a full transcript window takes a streamed frame without rescanning it', as
     streams: () => ({
       connect: (_grant: unknown, next: typeof observer) => {
         observer = next
-        return { open: true, send: () => (acks += 1), close: () => {} }
+        return { open: true, send: () => (counted.acks += 1), close: () => {} }
       },
     }),
   } as unknown as DevRuntimeService
@@ -50,21 +57,45 @@ test('a full transcript window takes a streamed frame without rescanning it', as
     generation: 1,
     resource: { kind: 'runtime_session', id: 'session-a', generation: 1 },
   })
-  const frames = Array.from(
-    { length: 6_000 },
-    (_, index) =>
-      ({
-        type: 'data',
-        sequence: String(index + 1),
-        bytes: encodeCbor(delta(index + 1)),
-      }) as DevStreamFrame
-  )
   observer.onFrame({ type: 'opened', generation: 1, nextSequence: '1' } as DevStreamFrame)
-  for (const frame of frames.slice(0, 2_000)) observer.onFrame(frame)
+  return { stream, counted, onFrame: (frame: DevStreamFrame) => observer.onFrame(frame) }
+}
+
+/** The work of taking `batch` into a stream; the batch's frames are fed in order. */
+function work(onFrame: (frame: DevStreamFrame) => void, batch: readonly DevStreamFrame[]) {
   const stop = startCpuBound()
-  for (const frame of frames.slice(2_000)) observer.onFrame(frame)
-  const elapsed = stop()
-  expect(acks).toBe(6_000)
-  expect(stream.state().events.at(-1)?.seq).toBe('6000')
-  expect(elapsed).toBeLessThan(700)
+  for (const frame of batch) onFrame(frame)
+  return stop()
+}
+
+const BATCH = 100
+const ROUNDS = 40
+
+// A long session streams into a full retention window (1,000 events). Each frame used to be decoded
+// twice and checked against every retained event, so a frame into a full window cost about eight
+// times one into a near-empty window (about 0.33 ms against 0.04 ms). The proof compares the two in
+// the same run, so a loaded runner slows both sides alike: the same frames, taken into a full window
+// and into windows of at most BATCH events, cost about the same. A rescan of the window makes the
+// full side many times dearer whatever the machine's speed. Each side keeps its cheapest batch, the
+// one least disturbed by the scheduler or a collection.
+test('a full transcript window takes a streamed frame without rescanning it', async () => {
+  // Warms the decode and accept paths so neither side pays for compilation.
+  const warm = await openStream()
+  for (const frame of frames.slice(0, 2_000)) warm.onFrame(frame)
+
+  const full = await openStream()
+  for (const frame of frames.slice(0, 2_000)) full.onFrame(frame)
+  let fullCost = Infinity
+  let smallCost = Infinity
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const from = 2_000 + round * BATCH
+    fullCost = Math.min(fullCost, work(full.onFrame, frames.slice(from, from + BATCH)))
+    const small = await openStream()
+    smallCost = Math.min(smallCost, work(small.onFrame, frames.slice(0, BATCH)))
+  }
+
+  expect(full.counted.acks).toBe(6_000)
+  expect(full.stream.state().events.at(-1)?.seq).toBe('6000')
+  expect(full.stream.state().events).toHaveLength(1_000)
+  expect(fullCost).toBeLessThan(smallCost * 3)
 })

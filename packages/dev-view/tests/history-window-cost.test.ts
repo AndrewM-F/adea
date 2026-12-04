@@ -43,15 +43,41 @@ function windowOf(session: string, count: number): RuntimeEvent[] {
 // The cost of the work itself, not the time a loaded runner keeps the process waiting for a CPU.
 const elapsed = cpuBoundMs
 
+const CALLS = 500
+const ROUNDS = 7
+
+/** The cheapest of ROUNDS readings of CALLS redactions: the one least disturbed by the scheduler. */
+function redactionCost(text: string): number {
+  let cheapest = Infinity
+  for (let round = 0; round < ROUNDS; round += 1) {
+    cheapest = Math.min(
+      cheapest,
+      elapsed(() => {
+        for (let index = 0; index < CALLS; index += 1) redactSearchText(text)
+      })
+    )
+  }
+  return cheapest
+}
+
+// The preview keeps the first 240 characters of a reply. Stopping there leaves only the redaction
+// passes over the reply (native regex scans), so 500 calls on a 60,000-character reply cost about
+// ten times as much as 500 on a text just past the limit. Walking the whole reply to cut the preview
+// reads 30 to 50 times, and splitting it into an array first about 100 times, so the bound is 20.
+// Both sides are read in the same run, so a loaded runner slows them alike; a bound in milliseconds
+// read 240 ms against 100 allowed on a loaded runner (test-suite job 18643027692).
 test('a preview is cut from the start of a long text, not from the whole text', () => {
   const long = 'word '.repeat(12_000)
+  const short = 'word '.repeat(49)
   expect(redactSearchText(long)).toBe('word '.repeat(48))
+  expect(redactSearchText(short)).toBe('word '.repeat(48))
   expect(redactSearchText('a\u0007b\u007fc', 2)).toBe('ab')
-  expect(
-    elapsed(() => {
-      for (let index = 0; index < 500; index += 1) redactSearchText(long)
-    })
-  ).toBeLessThan(100)
+  // Warms both paths so neither side pays for compilation.
+  redactionCost(short)
+  redactionCost(long)
+  const longCost = redactionCost(long)
+  const shortCost = redactionCost(short)
+  expect(longCost).toBeLessThan(shortCost * 20)
 })
 
 test('a preview still redacts matches that cross its cutoff', () => {

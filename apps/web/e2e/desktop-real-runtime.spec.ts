@@ -287,6 +287,18 @@ for (const window of MAC_WINDOWS) {
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/panes')
       await createWorktree(worktree)
 
+      // A GitHub origin, added once the session is open (starting one updates its base from
+      // origin), so Source control has a forge to name: with no origin there is none, and the
+      // pane hides its remote section instead of saying GitHub isn't connected.
+      execFileSync('git', [
+        '-C',
+        shell.repository,
+        'remote',
+        'add',
+        'origin',
+        'https://github.com/adea-e2e/repo.git',
+      ])
+
       // Files lists the project's files, not git's own bookkeeping.
       await openUtilitySidebar(page, 'left')
       await expect(page.getByText('README.md', { exact: true })).toBeVisible()
