@@ -108,11 +108,18 @@ test.describe('several conversations with one Agent', () => {
       .first()
     const conversations = page.getByRole('region', { name: 'Conversations' })
 
-    // The default lane is a separate shortcut and keeps the Agent's plain name.
+    // Open chat is the default lane: with no conversation yet it opens the empty composer already
+    // talking to the Agent, and lists nothing until a first message is sent.
     await card.getByRole('button', { name: 'Open chat' }).click()
+    await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
     await expect(
-      conversations.getByRole('button', { name: 'Topic Research Agent', exact: true })
+      page
+        .getByRole('region', { name: 'Message composer' })
+        .getByRole('button', { name: 'Talking to: Topic Research Agent' })
     ).toBeVisible()
+    await expect(conversations.getByRole('button', { name: /^Topic Research Agent/ })).toHaveCount(
+      0
+    )
 
     // Two deliberate actions, two conversations, each labelled by its topic.
     for (const topic of ['Q4 planning', 'Launch review']) {
@@ -124,8 +131,9 @@ test.describe('several conversations with one Agent', () => {
         conversations.getByRole('button', { name: `Topic Research Agent · ${topic}`, exact: true })
       ).toBeVisible()
     }
+    // The two topics stay two conversations, each listed under its own name.
     await expect(
-      conversations.getByRole('button', { name: 'Topic Research Agent', exact: true })
-    ).toBeVisible()
+      conversations.getByRole('button', { name: /^Topic Research Agent · / })
+    ).toHaveCount(2)
   })
 })

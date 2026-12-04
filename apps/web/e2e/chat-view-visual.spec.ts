@@ -73,6 +73,10 @@ for (const state of states) {
           })
         )
 
+        // The fixture's events are dated 2026-09-22T10:00Z and the turn shows how long it has been
+        // working; a real clock made that read "1744h 46m" and grow every minute. Pin the clock to
+        // the fixture's time so the screenshot is the same on every run.
+        await page.clock.setFixedTime(new Date('2026-09-22T10:00:00.000Z'))
         await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}`)
         const fixture = page.locator('[data-chat-visual-state]')
         await expect(fixture).toBeVisible({ timeout: 30_000 })
