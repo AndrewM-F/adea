@@ -48,6 +48,7 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { CornerBadge } from '@adea-ai/ui/components/ui/badge'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
@@ -2839,11 +2840,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   <Show when={rightSidebarOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>
                     <PanelRightClose aria-hidden="true" />
                   </Show>
-                  <Show when={waitingApprovals() > 0}>
-                    <span class="workspace-threads__toggle-count" aria-hidden="true">
-                      {waitingApprovals()}
-                    </span>
-                  </Show>
+                  <CornerBadge count={waitingApprovals()} />
                 </ActionButton>
               </Portal>
             )}

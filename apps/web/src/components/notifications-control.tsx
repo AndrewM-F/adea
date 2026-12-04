@@ -3,7 +3,7 @@
 // disagree. The sheet rides a lazy chunk that loads on hover, focus or the first open.
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { CornerBadge } from '@adea-ai/ui/components/ui/badge'
 import type { HomeApproval } from '@adea-ai/workspace-ui/home-view'
 import { Bell } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
@@ -12,12 +12,6 @@ import lazyComponent from './lazy-component'
 const loadNotificationsSheet = () =>
   import('@adea-ai/workspace-ui/notifications-sheet').then((module) => module.NotificationsSheet)
 const NotificationsSheet = lazyComponent(loadNotificationsSheet, { loading: () => null })
-
-/** The bell's count: the number, or 9+ past nine so the badge stays a corner mark. */
-export function notificationCountLabel(count: number): string | undefined {
-  if (!(count > 0)) return undefined
-  return count > 9 ? '9+' : String(count)
-}
 
 export function NotificationsControl(props: {
   items: readonly HomeApproval[]
@@ -75,21 +69,9 @@ export function NotificationsControl(props: {
       >
         <Bell aria-hidden="true" />
       </ActionButton>
-      <Show when={notificationCountLabel(count())}>
-        {(label) => (
-          <span
-            aria-hidden="true"
-            data-notifications-count=""
-            class="pointer-events-none absolute end-0 top-0 flex translate-x-1/3 -translate-y-1/3 items-center justify-center rtl:-translate-x-1/3"
-          >
-            {/* The count wears the accent, not the destructive fill: needing you is a prompt,
-                not a failure. */}
-            <Badge variant="default" size="sm">
-              {label()}
-            </Badge>
-          </span>
-        )}
-      </Show>
+      {/* The same corner count as the sidebar toggle. It wears the accent, not the destructive
+          fill: needing you is a prompt, not a failure. */}
+      <CornerBadge count={count()} />
       <Show when={open()}>
         <NotificationsSheet
           open
