@@ -7,12 +7,7 @@ import {
 import { onCleanup } from 'solid-js'
 
 import { suppressNativeContextMenu } from './native-context-menu'
-import {
-  createSidebarWidth,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_WIDTH_STEP,
-} from './sidebar-width'
+import { createSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_WIDTH_STEP } from './sidebar-width'
 
 export type WorkspaceSidebarProps = Omit<
   ContextualSidebarProps,
@@ -63,7 +58,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     <ContextualSidebar
       {...props}
       width={sidebarWidth.width()}
-      minimum={SIDEBAR_MIN_WIDTH}
+      minimum={sidebarWidth.minimum()}
       maximum={SIDEBAR_MAX_WIDTH}
       step={SIDEBAR_WIDTH_STEP}
       resizeLabel={props.resizeLabel ?? 'Resize workspace navigation'}

@@ -1,4 +1,10 @@
-import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
+
+import {
+  measuredSidebarMinimum,
+  observeSidebarMinimum,
+  refreshSidebarMinimum,
+} from './sidebar-minimum'
 
 /*
  * One stored width for every contextual workspace sidebar (Dev, Chat and
@@ -28,6 +34,10 @@ export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
  * Dev sidebar's Files / Source control switch, the widest fixed row a view puts in the sidebar,
  * fits in 240px, so it fits here too. The stylesheets' fallback for an unset
  * `--conventional-sidebar-width` is this value in rem (15.1875rem).
+ *
+ * This is the floor. Larger text (the Cmd/Ctrl + zoom chord) widens "Home", so the live minimum
+ * is measured from the top bar (sidebar-minimum.ts) and `sidebarMinimumWidth` raises the floor to
+ * it; see `createSidebarWidth` for how the width follows it.
  */
 export const SIDEBAR_MIN_WIDTH = 84 - 56 + 64 + 8 + 28 + 8 + 99 + 8
 export const SIDEBAR_MAX_WIDTH = 448
@@ -35,8 +45,19 @@ export const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_MIN_WIDTH
 /** The keyboard resize step, in pixels. */
 export const SIDEBAR_WIDTH_STEP = 16
 
-export function clampSidebarWidth(width: number): number {
-  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)))
+/**
+ * The narrowest sidebar right now: the floor, or wider when the current text size needs more
+ * room for "Home" in the workspace switcher.
+ */
+export function sidebarMinimumWidth(): number {
+  const measured = measuredSidebarMinimum()
+  return measured === undefined
+    ? SIDEBAR_MIN_WIDTH
+    : Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, measured))
+}
+
+export function clampSidebarWidth(width: number, minimum = SIDEBAR_MIN_WIDTH): number {
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(minimum, Math.round(width)))
 }
 
 /**
@@ -57,7 +78,10 @@ export function sidebarWidthRootFor(
 }
 
 export function applySidebarWidth(root: HTMLElement, width: number): void {
-  root.style.setProperty('--conventional-sidebar-width', `${clampSidebarWidth(width)}px`)
+  root.style.setProperty(
+    '--conventional-sidebar-width',
+    `${clampSidebarWidth(width, untrack(sidebarMinimumWidth))}px`
+  )
 }
 
 /** The persisted width, clamped; undefined when nothing usable is stored. */
@@ -82,9 +106,21 @@ export function persistSidebarWidth(width: number): void {
   }
 }
 
+/**
+ * The width the user chose (the last drag, else the stored width), before any raise to the
+ * current minimum. Shared by every view's sidebar, like the width itself.
+ */
+let chosenWidth: number | undefined
+
+function chosenSidebarWidth(): number {
+  return chosenWidth ?? readStoredSidebarWidth() ?? SIDEBAR_DEFAULT_WIDTH
+}
+
 export type SidebarWidthController = Readonly<{
   /** The current width, for the resize handle's value. */
   width: Accessor<number>
+  /** The narrowest width the handle may reach at the current text size. */
+  minimum: Accessor<number>
   /** The layout root the width variable is written to, once connected. */
   root: Accessor<HTMLElement | null>
   /** `ContextualSidebar.onSidebarElement`: tracks the inline aside. */
@@ -117,14 +153,22 @@ function documentFrame(): HTMLElement | null {
  * inline aside's measured width corrects `width` whenever the layout gave the
  * sidebar a different one (another view applied the variable first, or the
  * frame capped it).
+ *
+ * The minimum follows the text size: a zoom step that needs more room for "Home" in the workspace
+ * switcher widens a narrower sidebar to the new minimum, and a wider one keeps its width. The
+ * user's own width (the stored one, or the last drag) is what is kept and persisted, never the
+ * widened one, so zooming back out returns the sidebar to it.
  */
 export function createSidebarWidth(
   options: Readonly<{ fallbackRootSelector?: string }> = {}
 ): SidebarWidthController {
   const [sidebar, setSidebar] = createSignal<HTMLElement>()
   let latest: HTMLElement | undefined
-  const [width, setWidth] = createSignal(readStoredSidebarWidth() ?? SIDEBAR_DEFAULT_WIDTH)
+  const [width, setWidth] = createSignal(
+    untrack(() => Math.max(chosenSidebarWidth(), sidebarMinimumWidth()))
+  )
   const [rootTick, setRootTick] = createSignal(0)
+  onCleanup(observeSidebarMinimum())
   const root = createMemo(() => {
     const element = sidebar()
     void rootTick()
@@ -137,9 +181,26 @@ export function createSidebarWidth(
     if (!element) return
     const stored = readStoredSidebarWidth()
     if (stored === undefined) return
-    applySidebarWidth(element, stored)
-    setWidth(stored)
+    chosenWidth = stored
+    const applied = Math.max(stored, untrack(sidebarMinimumWidth))
+    applySidebarWidth(element, applied)
+    setWidth(applied)
   })
+
+  // A text zoom step moved the minimum: raise a narrower sidebar to it, or return a raised one
+  // toward the user's own width; a sidebar already wider than both keeps its width.
+  createEffect(
+    () => sidebarMinimumWidth(),
+    (minimum) =>
+      untrack(() => {
+        const element = root() ?? documentFrame()
+        if (!element) return
+        const applied = Math.max(chosenSidebarWidth(), minimum)
+        if (applied === width()) return
+        applySidebarWidth(element, applied)
+        setWidth(applied)
+      })
+  )
 
   // Keep the handle on the sidebar's real edge. A collapsed or detached aside
   // measures zero and is ignored; a live drag already writes the same width.
@@ -147,7 +208,7 @@ export function createSidebarWidth(
     if (!element || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
       const measured = Math.round(element.getBoundingClientRect().width)
-      if (measured < SIDEBAR_MIN_WIDTH || measured > SIDEBAR_MAX_WIDTH) return
+      if (measured < sidebarMinimumWidth() || measured > SIDEBAR_MAX_WIDTH) return
       if (measured !== width()) setWidth(measured)
     })
     observer.observe(element)
@@ -156,11 +217,14 @@ export function createSidebarWidth(
 
   return {
     width,
+    minimum: sidebarMinimumWidth,
     root,
     onSidebarElement: (element, mobile) => {
       if (mobile) return
       latest = element
       setSidebar(element)
+      // The top bar may render after the sidebar; look for its switcher again.
+      queueMicrotask(refreshSidebarMinimum)
       // Solid refs run before insertion; the root memo needs a nudge once the
       // aside is attached to observe its frame ancestor. A view that mounts
       // behind a Loading boundary attaches the aside frames later than the next
@@ -179,10 +243,11 @@ export function createSidebarWidth(
     onWidthChange: (next) => {
       const element = root() ?? documentFrame()
       if (!element) return
-      const clamped = clampSidebarWidth(next)
+      const clamped = clampSidebarWidth(next, sidebarMinimumWidth())
+      chosenWidth = clamped
       applySidebarWidth(element, clamped)
       setWidth(clamped)
     },
-    onWidthCommit: persistSidebarWidth,
+    onWidthCommit: (next) => persistSidebarWidth(clampSidebarWidth(next, sidebarMinimumWidth())),
   }
 }
