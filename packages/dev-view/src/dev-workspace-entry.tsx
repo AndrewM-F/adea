@@ -2411,7 +2411,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   /**
    * The agent pane: the pane whose terminal runs the session's harness (its primary terminal),
    * else the session's empty or unbound terminal pane, else its first terminal pane. Chat shows
-   * in this pane, and its header switches between the CLI and chat.
+   * in this pane, over its terminal, when Agent view (or the session's own move) says chat.
    */
   const agentLeafId = createMemo(() => {
     const sessionId = selectedSession()

@@ -559,6 +559,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               resizeEnabled={props.canManage === true}
               worktreeId={ready().terminal.worktreeId}
               worktreeLabel={props.worktreeLabel}
+              tuiBridgeId={ready().terminal.id}
               // The pane calls these from its effects; the terminal is read as it is now.
               onAgent={(agent) => {
                 const terminal = untrack(ready).terminal

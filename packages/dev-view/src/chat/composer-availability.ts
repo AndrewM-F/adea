@@ -16,6 +16,11 @@ export function chatComposerDisabledReason(props: {
   /** The session's harness runs as a CLI in a terminal: chat has no driver to send through. */
   runsInTerminal?: boolean
   /**
+   * Chat drives the CLI in the session's terminal itself (Chat UI for any CLI): a message is typed
+   * into it, so the session's lifecycle and transcript stream do not gate the composer.
+   */
+  drivesTerminal?: boolean
+  /**
    * The session's harness ended and chat can start it again: a message starts the same harness in
    * the same session and hands it the message, so the ended lifecycle does not lock the composer.
    */
@@ -23,6 +28,7 @@ export function chatComposerDisabledReason(props: {
 }): string | undefined {
   if (props.conversation.archived) return 'This conversation is archived.'
   if (props.runsInTerminal) return CHAT_TERMINAL_SESSION_REASON
+  if (props.drivesTerminal) return undefined
   if (props.restartsOnSend) return undefined
   if (!['active', 'ready'].includes(props.conversation.status))
     return `Chat is unavailable while the runtime is ${props.conversation.status}.`
