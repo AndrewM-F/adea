@@ -172,9 +172,19 @@ test('the first machine asks once who manages devices, every machine checked, on
   try {
     await until(() => text().includes('Who manages devices'), 'manager choice', 3_000)
     await until(() => text().includes('Laptop'), 'machine names', 3_000)
-    // A machine on an older version is named, and the choice waits for it.
-    expect(text()).toContain('Update ADEA on these machines first: Old box (v0.144.1).')
+    // A machine on an older version carries its badge, and the choice waits for it.
+    const oldTile = () => root.querySelector('[data-manager-candidate="rnr_old"]')
+    expect(oldTile()?.textContent).toContain('Update first')
+    expect(oldTile()?.textContent).toContain('linux · v0.144.1')
+    expect(root.querySelector('[data-manager-candidate="rnr_laptop"]')?.textContent).not.toContain(
+      'Update first'
+    )
+    expect(text()).toContain('Update ADEA on the marked machines, or uncheck them.')
     expect(confirm()!.disabled).toBe(true)
+    // Unchecking it lets the rest go ahead.
+    oldTile()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    await until(() => confirm()!.disabled === false, 'outdated machine unchecked', 3_000)
+    expect(text()).toContain('1 of 2 will manage devices with this one.')
     dispose()
     outdated = []
     dispose = mountPane()

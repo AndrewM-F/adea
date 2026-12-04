@@ -1,5 +1,6 @@
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { createSignal, For, onSettled, Show } from 'solid-js'
@@ -126,15 +127,23 @@ export function HomeBackupSettings(props: {
         </Button>
       </SettingsRow>
       <Show when={busy()}>
-        <Spinner size="sm" label="Working on Home backup" />
+        <EmptyDescription>
+          <Spinner size="sm" label="Working on Home backup" />
+        </EmptyDescription>
       </Show>
       <Show when={status()}>
-        {(result) => <p role={result().error ? 'alert' : 'status'}>{result().text}</p>}
+        {(result) => (
+          <EmptyDescription role={result().error ? 'alert' : 'status'}>
+            {result().text}
+          </EmptyDescription>
+        )}
       </Show>
       <Show when={restored()}>
-        <Button variant="outline" onClick={() => window.location.reload()}>
-          Reload Home
-        </Button>
+        <SettingsRow label="Home restored">
+          <Button variant="outline" onClick={() => window.location.reload()}>
+            Reload Home
+          </Button>
+        </SettingsRow>
       </Show>
       <For each={history()?.sessions}>
         {(session) => (
