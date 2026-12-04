@@ -176,3 +176,70 @@ for (const accepted of [true, false])
     dispose()
     container.remove()
   })
+
+// Live Dev View 2026-12-04: a pane kept a terminal the host no longer listed (removed, or lost
+// when its host restarted). It read "No terminal is selected for this pane." and Retry only listed
+// the terminals again, so it stayed that way. A missing terminal is read once more, then handled
+// like an exited one: a shell takes the pane, and when the workspace declines, Retry asks again.
+test('a terminal the host no longer lists is replaced, and Retry recovers it', async () => {
+  let lists = 0
+  let replaced = 0
+  let accept = false
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand) => {
+      if (command.operation === 'dev.terminal.list') {
+        lists += 1
+        return reply(command, { items: [], observedAt: '2026-12-04T00:00:00.000Z' })
+      }
+      if (command.operation === 'dev.terminal.shellProfiles') return reply(command, { items: [] })
+      return {
+        ok: false,
+        error: { code: 'runtime_node_unavailable', retryable: false, message: command.operation },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <RuntimeTerminalPane
+        runtime={runtime}
+        scope={scope}
+        runtimeSessionId={session}
+        worktreeId={worktree}
+        terminalId={terminalId}
+        capabilityStatus="ready"
+        canAttach
+        canInput
+        canManage
+        onReplace={() => {
+          replaced += 1
+          return accept
+        }}
+      />
+    ),
+    container
+  )
+  const deadline = Date.now() + 3_000
+  for (;;) {
+    if (replaced > 0 || Date.now() > deadline) break
+    await settle()
+  }
+  await settle(50)
+  // Listed twice (the second read rules out a terminal still registering), then handed over.
+  expect(lists).toBe(2)
+  expect(replaced).toBe(1)
+  expect(container.textContent ?? '').toContain('This terminal is no longer running.')
+  expect(container.textContent ?? '').not.toContain('No terminal is selected')
+  const retry = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Retry terminal'
+  )
+  expect(retry).toBeDefined()
+  accept = true
+  retry!.click()
+  await settle(50)
+  expect(replaced).toBe(2)
+  dispose()
+  container.remove()
+})

@@ -14,7 +14,8 @@ import {
   onCleanup,
   untrack,
 } from 'solid-js'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { TerminalSquare } from '@lucide/solid'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 import type { DevRuntimeService } from '../platform'
@@ -55,6 +56,11 @@ type RuntimeTerminalState =
       retryable: boolean
       /** The terminal's process has exited and no shell could take its place. */
       ended?: true
+      /**
+       * The host no longer lists the pane's terminal (it was removed, or its host restarted
+       * without it). Asking the host again cannot bring it back, so Retry starts a shell here.
+       */
+      gone?: true
     }>
   | Readonly<{
       status: 'ready'
@@ -122,6 +128,11 @@ function messageFor(reason: DevErrorCode): string {
 
 /** How long after a closed stream the terminal's record is read again, while it is not yet ended. */
 const ENDED_RECHECK_MS = [400, 1500, 5000]
+/**
+ * How long a pane waits before reading the listing again when its terminal is missing from it,
+ * so a terminal the host is still registering is not taken for one that is gone.
+ */
+const GONE_RECHECK_MS = 500
 
 export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const [state, setState] = createSignal<RuntimeTerminalState>({ status: 'loading' })
@@ -189,6 +200,15 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const retryable = () => {
     const current = state()
     return current.status === 'unavailable' && current.retryable
+  }
+  /**
+   * Retry. A terminal the host no longer lists cannot be verified again (that only read "No
+   * terminal is selected" for good): a shell takes the pane instead, when the pane can start one.
+   */
+  const retry = () => {
+    const current = untrack(state)
+    if (current.status === 'unavailable' && current.gone && untrack(replaceEnded)) return
+    setRetrySequence((sequence) => sequence + 1)
   }
 
   let mounted = true
@@ -403,12 +423,23 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       }).then((profiles) => {
         if (!controller.signal.aborted) setShellProfiles(profiles)
       })
-      void resolveSelectedTerminal({
-        execute: (command) => runtime.execute(command),
-        scope,
-        selection: { runtimeSessionId, worktreeId, terminalId },
-        signal: controller.signal,
-      })
+      const resolve = () =>
+        resolveSelectedTerminal({
+          execute: (command) => runtime.execute(command),
+          scope,
+          selection: { runtimeSessionId, worktreeId, terminalId },
+          signal: controller.signal,
+        })
+      void resolve()
+        .then(async (first) => {
+          // A terminal missing from the listing is read once more before it counts as gone.
+          if (first.status !== 'ready' && !first.ended && first.reason === 'not_found') {
+            await new Promise((settle) => setTimeout(settle, GONE_RECHECK_MS))
+            if (controller.signal.aborted) return first
+            return resolve()
+          }
+          return first
+        })
         .then((result) => {
           if (controller.signal.aborted) return
           if (result.status !== 'ready') {
@@ -419,6 +450,19 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               props.onEnded?.(terminalId)
               if (untrack(replaceEnded)) return
               setState({ ...result, message: 'This terminal has ended.', retryable: false })
+              return
+            }
+            if (result.reason === 'not_found') {
+              // The host no longer has this terminal (removed, or lost when its host restarted).
+              // Like an exited one, a shell takes the pane, or the pane closes beside others.
+              props.onEnded?.(terminalId)
+              if (untrack(replaceEnded)) return
+              setState({
+                ...result,
+                message: 'This terminal is no longer running.',
+                retryable: true,
+                gone: true,
+              })
               return
             }
             setState({
@@ -474,19 +518,18 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             </div>
           }
         >
-          <div class="dev-pane-state__line" data-state={state().status}>
-            <span role="status">{unavailableMessage()}</span>
-            <Show when={retryable()}>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setRetrySequence((sequence) => sequence + 1)}
-              >
-                Retry terminal
-              </Button>
-            </Show>
-          </div>
+          {/* The library's empty state pads and centres itself; a bare line sat against the
+              pane's edge with its Retry button jammed beside it. */}
+          <EmptyState
+            class="h-full"
+            data-state={state().status}
+            announceAs="status"
+            headingLevel={2}
+            icon={<TerminalSquare aria-hidden="true" />}
+            title="Terminal unavailable"
+            detail={unavailableMessage()}
+            {...(retryable() ? { action: retry, actionLabel: 'Retry terminal' } : {})}
+          />
         </Show>
       }
     >
