@@ -47,6 +47,25 @@
   background-color: var(--terminal-background, transparent);
 }
 
+/*
+ * xterm draws its own 14px scrollbar with a full-width square slider. Inset it to the app's
+ * 4px pill (base.css: a 10px track with a 3px clear border) in the same muted colours.
+ */
+.dev-terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  box-sizing: border-box;
+  border-block: 3px solid transparent;
+  border-inline: 5px solid transparent;
+  border-radius: 9999px;
+  background: var(--muted);
+  background-clip: padding-box;
+}
+
+.dev-terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.dev-terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--muted-foreground);
+  background-clip: padding-box;
+}
+
 /* No top bar: the connection state shows over the grid only when it needs attention. */
 .dev-terminal-pane-status {
   position: absolute;
@@ -210,13 +229,16 @@
   border-inline-start-color: var(--success, var(--primary));
 }
 
+/* xterm stacks every decoration, "bottom" layer included, above the WebGL canvas that draws the
+   text, so a frame's fill must be a tint the output shows through. The opaque `*-subtle` surfaces
+   hid a failed command's output entirely. */
 .dev-terminal-pane .dev-terminal-block-frame[data-exit='error'] {
   border-inline-start-color: var(--destructive);
-  background: var(--destructive-subtle);
+  background: color-mix(in oklch, var(--destructive) 12%, transparent);
 }
 
 .dev-terminal-pane .dev-terminal-block-frame[data-selected='true'] {
-  background: var(--primary-subtle);
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
   border-inline-start-color: var(--primary);
 }
 
