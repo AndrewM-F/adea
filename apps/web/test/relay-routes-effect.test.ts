@@ -708,6 +708,23 @@ describe('relay keyring', () => {
     expect(await snapshot(broken)).toMatchObject({ body: unavailable, status: 503 })
   })
 
+  test('reads the stored keyring once when it also names the approvers (adea#324)', async () => {
+    objectReply = () => json(200, { revision: 3, workspaceId: CP_WORKSPACE })
+    const response = await keyringRoute.GET!({
+      request: send('GET', `${path}?approvers=1`),
+      params,
+    })
+    expect(await snapshot(response)).toMatchObject({
+      body: {
+        keyring: { revision: 3, workspaceId: CP_WORKSPACE },
+        // This stub keyring is unsigned, so the anchor machine alone can approve.
+        approvers: [{ deviceId: NODE.controlPlaneRuntimeNodeRefId, name: 'Desk' }],
+      },
+      status: 200,
+    })
+    expect(callsNamed('relayObject').map(({ args }) => args[1])).toEqual(['/keyring'])
+  })
+
   test('publishes the keyring: 202 when no machine is connected, the machine answer otherwise', async () => {
     // A keyring the workspace's first paired machine signed, as every machine verifies it.
     const genesis = await generateRelaySigningKeyPair('device')
