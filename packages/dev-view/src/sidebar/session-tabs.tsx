@@ -3,6 +3,10 @@
 // and New session at the end. Each session keeps
 // its own split panes. A tab is renamed like any tab: double-click it, or Rename in its menu. A
 // session with a CLI agent running in one of its terminals shows that agent's mark on its tab.
+// A tab shows up to three tiles for its terminal panes, the focused pane's in front, and is named
+// for that pane unless the person named the session. A session that needs the person puts a dot
+// over the tiles; one at work shows three dots where the close button sits, and the close button
+// shows only while the pointer is on the tab. Hovering a tab lists its panes.
 // In a project with more than one folder, New session is a split button: the + starts at once in
 // the folder used last, and the chevron beside it opens "Start in", every folder of the project.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -20,12 +24,19 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import {
+  EntityIconStack,
+  type EntityIconStackItem,
+} from '@adea-ai/ui/components/ui/entity-icon-stack'
+import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/components/ui/hover-card'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Check, ChevronDown, Pencil, Plus, X } from '@lucide/solid'
+import { Check, ChevronDown, Pencil, Plus, SquareTerminal, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -41,6 +52,23 @@ export type DevSessionTab = Readonly<{
   detail?: string
   /** The CLI agent running in one of the session's terminals, when one is. */
   agent?: CliAgent
+  /**
+   * The session's terminal panes, the focused one first, as it last showed them. Empty for a
+   * session not shown since the app started: its tab then shows its agent's mark, or a terminal.
+   */
+  panes?: readonly DevSessionTabPane[]
+}>
+
+export type DevSessionTabPane = Readonly<{
+  /** The layout leaf. */
+  id: string
+  /** The pane's name: the one the person gave it, else its agent's, else its shell's. */
+  name: string
+  agent?: CliAgent
+  /** Where its shell is, as a person reads a path. */
+  folder?: string
+  /** What it is doing, in words: Running, Idle, Needs you. */
+  status: string
 }>
 
 export type DevSessionTabsProps = Readonly<{
@@ -94,7 +122,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
               value={DEV_SESSION_PLACEHOLDER_TAB}
               data-dev-session-tab-placeholder=""
             >
-              <span>{placeholderLabel()}</span>
+              <span data-dev-session-tab-label="">{placeholderLabel()}</span>
             </TabsTrigger>
           </Show>
           {/* Keyed by id: the host builds new tab objects on every session update, and keying by
@@ -104,68 +132,75 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
               // The close button sits inside the tab's own highlight and focus ring, the way a
               // browser tab holds its X: the trigger keeps room at its end and the button is laid
               // over that room (dev-view.css), since a button cannot nest inside the trigger.
-              <span class="dev-session-tab">
-                <ContextMenu>
-                  <ContextMenuTrigger class="contents">
-                    <TabsTrigger
-                      appearance="segmented"
-                      value={tab().id}
-                      data-dev-session-tab={tab().id}
-                      onDblClick={() => props.onRename?.(tab().id)}
-                      onPointerEnter={() => props.onIntent?.(tab().id)}
-                      onFocus={() => props.onIntent?.(tab().id)}
-                    >
-                      <LeafStatusIcon
-                        status={tab().status}
-                        class="size-3.5"
-                        detail={tab().detail}
-                        tooltip
-                      />
-                      <Show when={tab().agent}>
-                        {(agent) => (
-                          <span
-                            class="inline-flex"
-                            title={agent().name}
-                            data-dev-session-tab-agent={agent().id}
-                          >
-                            <HarnessMark
-                              harnessId={agent().id}
-                              name={agent().name}
-                              class="size-3.5"
-                            />
+              <HoverCard openDelay={500}>
+                <HoverCardTrigger
+                  as="span"
+                  tabindex={-1}
+                  data-dev-session-tab-wrap=""
+                  data-working={tab().status === 'running' ? '' : undefined}
+                >
+                  <ContextMenu>
+                    <ContextMenuTrigger class="contents">
+                      <TabsTrigger
+                        appearance="segmented"
+                        value={tab().id}
+                        data-dev-session-tab={tab().id}
+                        onDblClick={() => props.onRename?.(tab().id)}
+                        onPointerEnter={() => props.onIntent?.(tab().id)}
+                        onFocus={() => props.onIntent?.(tab().id)}
+                      >
+                        <EntityIconStack
+                          items={tiles(tab())}
+                          dot={tab().status === 'needs_you'}
+                          data-dev-session-tab-agent={tab().agent?.id}
+                        />
+                        <Show when={tab().status === 'in_review'}>
+                          <LeafStatusIcon status="in_review" class="size-3.5" />
+                        </Show>
+                        <span data-dev-session-tab-label="">{tab().label}</span>
+                        <Show when={tab().status === 'needs_you'}>
+                          <span class="sr-only">
+                            {tab().detail ? `Needs you: ${tab().detail}` : 'Needs you'}
                           </span>
+                        </Show>
+                      </TabsTrigger>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent>
+                      <Show when={props.onRename}>
+                        {(rename) => (
+                          <ContextMenuItem onSelect={() => rename()(tab().id)}>
+                            <Pencil aria-hidden="true" />
+                            Rename
+                          </ContextMenuItem>
                         )}
                       </Show>
-                      <span>{tab().label}</span>
-                    </TabsTrigger>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    <Show when={props.onRename}>
-                      {(rename) => (
-                        <ContextMenuItem onSelect={() => rename()(tab().id)}>
-                          <Pencil aria-hidden="true" />
-                          Rename
-                        </ContextMenuItem>
-                      )}
-                    </Show>
-                    <ContextMenuItem onSelect={() => props.onClose(tab().id)}>
-                      <X aria-hidden="true" />
-                      Close
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  tooltip="Close session"
-                  aria-label={`Close ${tab().label}`}
-                  data-dev-session-tab-close={tab().id}
-                  onClick={() => props.onClose(tab().id)}
-                >
-                  <X aria-hidden="true" />
-                </ActionButton>
-              </span>
+                      <ContextMenuItem onSelect={() => props.onClose(tab().id)}>
+                        <X aria-hidden="true" />
+                        Close
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
+                  <Show when={tab().status === 'running'}>
+                    <span data-dev-session-tab-working="">
+                      <Spinner variant="dots" size="xs" label="Agent working" />
+                    </span>
+                  </Show>
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip="Close session"
+                    aria-label={`Close ${tab().label}`}
+                    data-dev-session-tab-close={tab().id}
+                    onClick={() => props.onClose(tab().id)}
+                  >
+                    <X aria-hidden="true" />
+                  </ActionButton>
+                </HoverCardTrigger>
+                <HoverCardContent placement="bottom-start" class="w-72">
+                  <SessionTabPanes tab={tab()} />
+                </HoverCardContent>
+              </HoverCard>
             )}
           </For>
         </TabsList>
@@ -254,4 +289,70 @@ function StartInMenu(props: {
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/** A pane's tile glyph: its agent's mark, else a terminal. */
+function paneGlyph(agent: CliAgent | undefined): JSX.Element {
+  return agent ? (
+    <HarnessMark harnessId={agent.id} name={agent.name} />
+  ) : (
+    <SquareTerminal aria-hidden="true" />
+  )
+}
+
+/** The tab's hover card: its name, then each pane with its folder and what it is doing. */
+function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
+  return (
+    <div class="flex flex-col gap-2" data-dev-session-tab-panes="">
+      <p class="truncate text-sm font-medium">{props.tab.label}</p>
+      <Show
+        when={(props.tab.panes?.length ?? 0) > 0}
+        fallback={<p class="text-xs text-muted-foreground">{leafStatusText(props.tab)}</p>}
+      >
+        <ul class="flex flex-col gap-2">
+          <For each={props.tab.panes ?? []} keyed={(pane) => pane.id}>
+            {(pane) => (
+              <li class="flex min-w-0 items-start gap-2" data-dev-session-tab-pane={pane().id}>
+                <EntityIcon name={pane().name} size="xs" icon={paneGlyph(pane().agent)} />
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="truncate text-sm">{pane().name}</span>
+                  <Show when={pane().folder}>
+                    {(folder) => (
+                      <span class="truncate text-xs text-muted-foreground">{folder()}</span>
+                    )}
+                  </Show>
+                </span>
+                <span class="shrink-0 text-xs text-muted-foreground">{pane().status}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  )
+}
+
+function leafStatusText(tab: DevSessionTab): string {
+  if (tab.status === 'needs_you') return tab.detail ? `Needs you: ${tab.detail}` : 'Needs you'
+  if (tab.status === 'running') return 'Running'
+  if (tab.status === 'in_review') return 'In review'
+  return 'Idle'
+}
+
+/** The tab's tiles: one per pane, front first; a session not shown yet gets one for its agent. */
+function tiles(tab: DevSessionTab): EntityIconStackItem[] {
+  const panes = tab.panes ?? []
+  if (panes.length > 0)
+    return panes.map((pane) => ({
+      id: pane.id,
+      name: pane.name,
+      icon: paneGlyph(pane.agent),
+    }))
+  return [
+    {
+      id: 'session',
+      name: tab.agent?.name ?? 'Terminal',
+      icon: paneGlyph(tab.agent),
+    },
+  ]
 }

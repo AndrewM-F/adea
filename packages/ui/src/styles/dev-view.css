@@ -226,25 +226,41 @@
 
 /* A session tab holds its close button inside its highlight, like a browser tab: the trigger
    keeps a 1.5rem end gutter and the button is laid over it, so the selected tint, the hover
-   wash and the focus ring all take in the X. */
-.dev-session-tab {
+   wash and the focus ring all take in the X. The X shows only while the pointer is on the tab (or
+   keyboard focus is on the X); a session at work shows three dots in its place the rest of the time. */
+[data-dev-session-tab-wrap] {
   position: relative;
   display: flex;
   flex: none;
   align-items: center;
   min-width: 0;
 }
-.dev-session-tab [data-slot='tabs-trigger'] {
+[data-dev-session-tab-wrap] [data-slot='tabs-trigger'] {
   padding-inline-end: 1.625rem;
 }
-.dev-session-tab > [data-dev-session-tab-close] {
+[data-dev-session-tab-wrap] > [data-dev-session-tab-close],
+[data-dev-session-tab-wrap] > [data-dev-session-tab-working] {
   position: absolute;
   inset-inline-end: 0.125rem;
   top: 50%;
   translate: 0 -50%;
 }
+[data-dev-session-tab-wrap] > [data-dev-session-tab-working] {
+  display: flex;
+  justify-content: center;
+  width: 1.5rem;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+[data-dev-session-tab-wrap]:not(:hover) > [data-dev-session-tab-close]:not(:focus-visible) {
+  opacity: 0;
+}
+[data-dev-session-tab-wrap]:is(:hover, :has(> [data-dev-session-tab-close]:focus-visible))
+  > [data-dev-session-tab-working] {
+  display: none;
+}
 
-.dev-session-tabs [data-slot='tabs-trigger'] > span {
+.dev-session-tabs [data-dev-session-tab-label] {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
