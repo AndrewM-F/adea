@@ -31,8 +31,6 @@ import {
   PanelBottomClose,
   PanelRightClose,
   PanelRightOpen,
-  SquareX,
-  Undo2,
   ArrowRight,
 } from '@lucide/solid'
 import {
@@ -152,7 +150,6 @@ import {
   activeEditorPaneTab,
   dropEditorPane,
   editorPaneTabs,
-  firstUnsaved,
   focusEditorPane,
   pruneEditorPanes,
   splitEditorPane,
@@ -180,7 +177,6 @@ import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-import { shortcutTooltip } from './shortcut-tooltip'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
@@ -254,14 +250,6 @@ export type DevWorkspaceEntryProps = Readonly<{
       projectId: string
       sessionId: string | null
     }>
-  ) => void
-  /**
-   * Reports the selected project's name and checked-out branch for the host's
-   * top-bar breadcrumbs, and `undefined` while nothing is selected or once Dev
-   * unmounts. Presentation only: branch names stay on the client.
-   */
-  onBreadcrumbChange?: (
-    crumb: Readonly<{ projectId: string; projectName: string; branch?: string }> | undefined
   ) => void
   /**
    * The cloud workspace the sidebar renders (ADR 0011): workspaces, the
@@ -932,8 +920,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (!projectId) return undefined
     return projects().find((project) => project.id === projectId)?.name
   })
-  // The top bar's Workspace › Project › branch path follows the sidebar's
-  // selected leaf: its project and the branch that leaf has checked out.
+  // The sidebar's selected leaf: its project and the branch that leaf has checked out.
   const [selectedBreadcrumb, setSelectedBreadcrumb] = createCurrentSignal<
     Readonly<{ projectId: string; projectName: string; branch?: string }> | undefined
   >(undefined, {
@@ -942,13 +929,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       previous?.projectName === next?.projectName &&
       previous?.branch === next?.branch,
   })
-  createEffect(
-    () => ({ crumb: selectedBreadcrumb(), notify: props.onBreadcrumbChange }),
-    ({ crumb, notify }) => {
-      notify?.(crumb)
-    }
-  )
-  onCleanup(() => props.onBreadcrumbChange?.(undefined))
   const selectedCanonicalBinding = (): CanonicalRuntimeBinding | undefined => {
     const current = selection()
     const scope = activeScope()
@@ -2243,12 +2223,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const terminals = terminalLeafIds()
     return terminals.includes(leafId) && terminals.length <= 1
   }
-  /** The terminal pane Close all panes keeps: the focused one, or else the first. */
-  const keptTerminalLeafId = (): string | undefined => {
-    const terminals = terminalLeafIds()
-    const focused = layout().focusedLeafId
-    return terminals.includes(focused) ? focused : terminals[0]
-  }
   /** Session states that are over: an exited terminal in one is not replaced. */
   const sessionOver: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'archived'])
   /** When shells started in place of exited ones last began, so a shell that dies at once stops. */
@@ -2493,87 +2467,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       })
     },
   }
-  const devPaneActions = () => (
-    <>
-      <>
-        {/* Split, float, zoom and close are on each pane's own header (PaneActions). */}
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-close-all=""
-          tooltip="Close all panes"
-          aria-label="Close all panes"
-          disabled={countLeaves(layout().center) <= 1}
-          onClick={() =>
-            guardClose(
-              listLeaves(layout().center)
-                .map((leaf) => leaf.id)
-                .filter((leafId) => leafId !== keptTerminalLeafId()),
-              () => {
-                // The session keeps one terminal: the focused one, or the first.
-                const kept = keptTerminalLeafId()
-                const leaves = listLeaves(layout().center).filter((leaf) => leaf.id !== kept)
-                const unsaved = firstUnsaved(
-                  editorPanes(),
-                  leaves.map((leaf) => leaf.id)
-                )
-                if (unsaved) {
-                  setEditorPanes((state) =>
-                    updateEditorPane(state, unsaved.leafId, (tabs) =>
-                      activateEditorTab(tabs, unsaved.key)
-                    )
-                  )
-                  updateLayout((state) => focusPane(state, unsaved.leafId))
-                  setAnnouncement('Save or discard the open changes first')
-                  return
-                }
-                let nextFocusId = layout().focusedLeafId
-                const closes: Array<{ before: DevLayoutState; closedLeaf: PaneLeaf }> = []
-                updateLayout((state) => {
-                  let next = state
-                  for (const leaf of listLeaves(next.center).filter((item) => item.id !== kept)) {
-                    const before = next
-                    next = closePane(next, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
-                    closes.push({ before, closedLeaf: leaf })
-                  }
-                  nextFocusId = next.focusedLeafId
-                  return next
-                })
-                setTerminalCloseOutcome(undefined)
-                // Without a terminal to keep, the final close empties the center onto the
-                // placeholder; the same last-leaf terminate decision applies to it as to a
-                // single close.
-                for (const close of closes)
-                  maybeTerminateClosedTerminal(close.before, close.closedLeaf)
-                setEditorPanes((state) =>
-                  leaves.reduce((next, leaf) => dropEditorPane(next, leaf.id), state)
-                )
-                if (kept) updateLayout((state) => focusPane(state, kept))
-                focusPaneElement(kept ?? nextFocusId)
-                setAnnouncement(kept ? 'Other panes closed' : 'All panes closed')
-              }
-            )
-          }
-        >
-          <SquareX aria-hidden="true" />
-        </ActionButton>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Reopen the last closed pane in this window"
-          tooltipShortcut={shortcutTooltip('dev.reopen-pane')}
-          aria-label="Reopen closed pane"
-          disabled={layout().closed.length === 0}
-          onClick={() => updateLayout(undoClosePane)}
-        >
-          <Undo2 aria-hidden="true" />
-        </ActionButton>
-      </>
-    </>
-  )
-
   return (
     <main
       class={cn('dev-workspace', {
@@ -2581,27 +2474,34 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         'dev-workspace--right-full': !props.utilityHostOwnedByShell && rightFullWidth(),
       })}
     >
+      {/* In the shell's top bar the session tabs take the row the view's actions used to fill;
+          direct hosts keep them above the center panes. */}
       <Show
         when={props.toolbarMount}
         fallback={
-          <header class="dev-toolbar">
-            <div
-              class="dev-toolbar__actions"
-              role="toolbar"
-              aria-label="Developer workspace actions"
-            >
-              {devPaneActions()}
-              <Show when={!props.utilityHostOwnedByShell && !props.sidebarActionMount}>
+          <Show when={!props.utilityHostOwnedByShell && !props.sidebarActionMount}>
+            <header class="dev-toolbar">
+              <div
+                class="dev-toolbar__actions"
+                role="toolbar"
+                aria-label="Developer workspace actions"
+              >
                 {sidebarToggleControl()}
-              </Show>
-            </div>
-          </header>
+              </div>
+            </header>
+          </Show>
         }
       >
         {(mount) => (
-          <Portal mount={mount()}>
-            <div class="workspace-topbar__view-actions-group">{devPaneActions()}</div>
-          </Portal>
+          <Show when={devSessionTabsOn() && !fixtureMode()}>
+            <Portal mount={mount()}>
+              <div
+                class="workspace-topbar__view-actions-group dev-session-tabs-mount"
+                data-dev-topbar-tabs=""
+                ref={setSessionTabsMount}
+              />
+            </Portal>
+          </Show>
         )}
       </Show>
       {/* The right utility collapse action stays in the trailing global slot;
@@ -2697,7 +2597,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         />
 
         <div class="dev-center-column">
-          <Show when={devSessionTabsOn() && !fixtureMode()}>
+          <Show when={!props.toolbarMount && devSessionTabsOn() && !fixtureMode()}>
             <div class="dev-session-tabs-mount" ref={setSessionTabsMount} />
           </Show>
           <section

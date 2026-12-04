@@ -275,8 +275,6 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
   const landmarks = [
     'A|Skip to content',
     'BUTTON|Collapse contextual sidebar',
-    'BUTTON|Close all panes',
-    'BUTTON|Reopen closed pane',
     'BUTTON|Search workspace',
     'BUTTON|Dev view',
     'BUTTON|User settings',

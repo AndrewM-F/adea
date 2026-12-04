@@ -165,11 +165,7 @@ import {
   WorkspacePersistenceProvider,
 } from '@adea-ai/workspace-ui/use-workspace-persistence'
 import type { WorkspacePersistenceProblem } from '@adea-ai/workspace-ui/use-workspace-persistence'
-import {
-  devBreadcrumbs,
-  type DevBreadcrumbSelection,
-  type WorkspaceBreadcrumb,
-} from '@adea-ai/workspace-ui/workspace-breadcrumbs'
+import { type WorkspaceBreadcrumb } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
 import { workspaceTopBarSlots } from './workspace-top-bar'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
@@ -300,7 +296,6 @@ const DevWorkspace = lazyComponent(
           utilityHostOwnedByShell?: boolean
           deepLinkSelection?: () => { projectId?: string; sessionId?: string } | undefined
           onSelectionChange?: (selection: { projectId: string; sessionId: string | null }) => void
-          onBreadcrumbChange?: (crumb: DevBreadcrumbSelection | undefined) => void
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
           terminalAgentTools?: ComponentProps<typeof DevWorkspaceEntry>['terminalAgentTools']
@@ -351,7 +346,6 @@ const DevWorkspace = lazyComponent(
               utilityHostOwnedByShell={entryProps.utilityHostOwnedByShell}
               deepLinkSelection={entryProps.deepLinkSelection}
               onSelectionChange={entryProps.onSelectionChange}
-              onBreadcrumbChange={entryProps.onBreadcrumbChange}
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
               {...(entryProps.terminalAgentTools
@@ -1574,11 +1568,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // shared slot would be cleared by Virtual's unmount while Agent shows.
   const [agentBreadcrumbs, setAgentBreadcrumbs] =
     createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
-  const [devBreadcrumb, setDevBreadcrumb] = createSignal<DevBreadcrumbSelection>()
   const topBarBreadcrumbs = (): readonly WorkspaceBreadcrumb[] | undefined => {
     const workspace = props.activeWorkspace
     if (libraryOpen() || designerActive() || !workspace) return undefined
-    if (activeAppId() === 'dev') return devBreadcrumbs(workspace, devBreadcrumb())
+    // Dev names nothing here: its session tabs take the slot (the switcher names the workspace).
+    if (activeAppId() === 'dev') return undefined
     if (activeAppId() === 'agent') return agentBreadcrumbs()?.()
     if (activeAppId() === 'virtual') return navBreadcrumbs()?.()
     return undefined
@@ -3019,7 +3013,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                       utilityHostOwnedByShell
                                       deepLinkSelection={devDeepLinkSelection}
                                       onSelectionChange={applyDevSelection}
-                                      onBreadcrumbChange={setDevBreadcrumb}
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
                                       terminalAgentTools={terminalAgentTools()}

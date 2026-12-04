@@ -33,15 +33,6 @@
   margin-inline-start: auto;
 }
 
-/* The narrow shell has no room for a fourth pane action: below the shared
-   48rem breakpoint the close-all convenience hides, and the per-pane close
-   carries the work. */
-@media (max-width: 48rem) {
-  [data-close-all] {
-    display: none;
-  }
-}
-
 .dev-workspace__body {
   position: relative;
   display: flex;
@@ -230,6 +221,12 @@
   gap: calc(var(--spacing) * 1);
   min-width: 0;
   padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 1.5) 0;
+}
+
+/* In the shell's top bar the strip sits in the bar's own row: no inset of its own. */
+[data-dev-topbar-tabs] > .dev-session-tabs {
+  flex: 0 1 auto;
+  padding: 0;
 }
 
 .dev-session-tabs > [data-slot='tabs'] {

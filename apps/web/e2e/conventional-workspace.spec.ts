@@ -4788,14 +4788,9 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   const toolbar = page.getByLabel('ADEA toolbar')
   const navigation = toolbar.locator('.workspace-topbar__content[data-dev-actions]')
   const paneMount = toolbar.locator('.workspace-topbar__view-actions')
-  const closeAll = paneMount.locator('button[data-close-all]')
-  // The Files toggle lives on the Files section's own bar in the sidebar, not here.
-  const paneActions = [paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true })]
-  // This is the actual Dev mount contract, not a generic set of visible buttons. Splitting
-  // lives on each pane's own bar, not here. Close all deliberately hides below 48rem; its
-  // work is still available through per-pane close controls.
-  await expect(paneMount.locator('button')).toHaveCount(2)
-  await expect(closeAll).toHaveCount(1)
+  // The Dev mount holds the session tabs and no buttons: Files is on the sidebar's Files bar,
+  // pane actions on each pane's own bar, and reopening a closed pane is a chord.
+  await expect(paneMount.locator('button')).toHaveCount(0)
   const leading = [
     toolbar.getByRole('button', { name: 'Back', exact: true }),
     toolbar.getByRole('button', { name: 'Forward', exact: true }),
@@ -4813,10 +4808,8 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
     await page.evaluate(() => {
       document.documentElement.style.fontSize = '200%'
     })
-    await expect(closeAll).toBeHidden()
-    for (const action of paneActions) await expect(action).toBeVisible()
     await expect(navigation).toHaveCSS('overflow-x', 'auto')
-    for (const control of [...leading, ...paneActions, ...trailing]) {
+    for (const control of [...leading, ...trailing]) {
       await expect(control).toBeVisible()
       // Published aria-disabled actions remain focusable to expose their state.
       await control.focus()
@@ -4873,53 +4866,6 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
       )
       .toBe(true)
   }
-
-  // 320/390px legitimately wrap without horizontal overflow. This separate
-  // narrower stress case verifies the same real mount's focus-scrolling path;
-  // it is not a claim of whole-shell acceptance below the supported widths.
-  // Splitting is on the pane's own bar.
-  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
-  const closeTerminal = page.getByRole('button', { name: 'Close terminal pane', exact: true })
-  await expect(closeTerminal).toHaveCount(2)
-  await closeTerminal.last().click()
-  await expect(closeTerminal).toHaveCount(1)
-  // Closing a pane queues focus onto the surviving pane. Let that real host
-  // transition finish before testing keyboard navigation from the toolbar.
-  await expect(page.locator('section[aria-label="terminal pane"][data-focused]')).toBeFocused()
-  const reopen = paneActions[0]!
-  await expect(reopen).toBeEnabled()
-  // Reopen is the only pane action left in the top bar (Split moved onto each pane's bar, the
-  // Files toggle onto the Files section bar), so it fits whole even at 160px: Tab reaches it
-  // from the leading controls and it is fully visible and hittable.
-  await page.setViewportSize({ width: 160, height: 900 })
-  await leading[2]!.focus()
-  await expect(leading[2]!).toBeFocused()
-  for (
-    let step = 0;
-    step < 4 && !(await reopen.evaluate((el) => el === document.activeElement));
-    step++
-  )
-    await page.keyboard.press('Tab')
-  await expect(reopen).toBeFocused()
-  await expect
-    .poll(() =>
-      reopen.evaluate((element) => {
-        const rect = element.getBoundingClientRect()
-        const port = element.closest('.workspace-topbar__content')!.getBoundingClientRect()
-        return (
-          rect.left >= port.left &&
-          rect.right <= port.right &&
-          [0.05, 0.5, 0.95].every((fraction) => {
-            const hit = document.elementFromPoint(
-              rect.x + rect.width * fraction,
-              rect.y + rect.height / 2
-            )
-            return hit === element || element.contains(hit)
-          })
-        )
-      })
-    )
-    .toBe(true)
 })
 
 test('optional apps open actual task and source control views without hiding the global rail', async ({
