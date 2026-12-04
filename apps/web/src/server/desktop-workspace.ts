@@ -10,8 +10,23 @@ const DEVELOPMENT_DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
 // shell on its own fixed loopback port so it can sit beside an installed Adea.
 const LIVE_DESKTOP_ORIGIN = 'http://127.0.0.1:4799'
 
+// The parsed list for the last configured value (adea#324): a request asks for it about three
+// times, and the value only changes with a deploy. An invalid value throws and is never kept.
+let parsedOrigins:
+  | Readonly<{ configured: string | undefined; origins: readonly string[] }>
+  | undefined
+
 export function desktopTrustedOrigins(environment: NodeJS.ProcessEnv = runtimeEnvironment()) {
-  const configured = environment.DESKTOP_AUTH_TRUSTED_ORIGINS?.split(',')
+  const value = environment.DESKTOP_AUTH_TRUSTED_ORIGINS
+  if (parsedOrigins && parsedOrigins.configured === value) return parsedOrigins.origins
+  const origins = parseTrustedOrigins(value)
+  parsedOrigins = Object.freeze({ configured: value, origins })
+  return origins
+}
+
+function parseTrustedOrigins(value: string | undefined) {
+  const configured = value
+    ?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean)
   const origins = configured?.length
