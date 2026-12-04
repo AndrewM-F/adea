@@ -779,8 +779,7 @@ export type WorkspaceNavigationProps = Readonly<{
   workspaces: readonly WorkspaceSummary[]
 }>
 
-// Written as the toggle's corner badge shows the count (9+ past nine), so the visible count
-// stays part of the toggle's name.
+// The toggle's corner dot draws no number, so the toggle's name carries the count.
 const relayApprovalLabel = (count: number) =>
   `${cornerBadgeLabel(count)} ${count === 1 ? 'request' : 'requests'} waiting`
 

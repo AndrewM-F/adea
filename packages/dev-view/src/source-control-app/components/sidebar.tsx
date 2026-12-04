@@ -22,7 +22,7 @@ import {
 import { wideViewportAtLoad } from '@adea-ai/state'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -409,12 +409,14 @@ export function SourceControlSidebar(props: {
                 aria-current={shortcutActive('needs_you') ? 'page' : undefined}
                 onClick={() => props.state.select({ kind: 'shortcut', id: 'needs_you' })}
                 trailing={
-                  <Badge
-                    size="sm"
-                    variant={props.state.shortcutCounts().needsYou > 0 ? 'default' : 'secondary'}
-                  >
-                    {props.state.shortcutCounts().needsYou}
-                  </Badge>
+                  <span class="inline-flex items-center gap-1.5">
+                    <Show when={props.state.shortcutCounts().needsYou > 0}>
+                      <DotBadge />
+                    </Show>
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                      {props.state.shortcutCounts().needsYou}
+                    </span>
+                  </span>
                 }
               >
                 <Inbox aria-hidden="true" />
@@ -427,9 +429,9 @@ export function SourceControlSidebar(props: {
                 aria-current={shortcutActive('ready') ? 'page' : undefined}
                 onClick={() => props.state.select({ kind: 'shortcut', id: 'ready' })}
                 trailing={
-                  <Badge size="sm" variant="secondary">
+                  <span class="text-xs text-muted-foreground tabular-nums">
                     {props.state.shortcutCounts().ready}
-                  </Badge>
+                  </span>
                 }
               >
                 <GitMerge aria-hidden="true" />

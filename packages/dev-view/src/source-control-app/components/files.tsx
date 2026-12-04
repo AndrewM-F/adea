@@ -8,7 +8,7 @@ import { matchShortcut } from '../../shortcuts'
 import type { GitHubChangedFile, GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Badge, DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -532,9 +532,12 @@ export function FilesChanged(props: {
             <PopoverTrigger as={Button} type="button" variant="secondary" size="sm">
               Review changes
               <Show when={draft().comments.length > 0}>
-                <Badge size="sm" variant="default">
-                  {draft().comments.length}
-                </Badge>
+                <DotBadge />
+                <span class="visually-hidden">
+                  {draft().comments.length === 1
+                    ? '1 pending comment'
+                    : `${draft().comments.length} pending comments`}
+                </span>
               </Show>
             </PopoverTrigger>
             <PopoverContent hideArrow aria-label="Finish your review">

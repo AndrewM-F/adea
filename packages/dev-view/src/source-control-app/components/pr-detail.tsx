@@ -53,11 +53,7 @@ const stateBadge: Record<
 }
 
 function tabCount(count: number): JSX.Element {
-  return count > 0 ? (
-    <Badge size="sm" variant="secondary">
-      {count}
-    </Badge>
-  ) : null
+  return count > 0 ? <span class="text-xs text-muted-foreground tabular-nums">{count}</span> : null
 }
 
 // A re-read of the same pull request (a revision bump, a mutation, a new head) keeps the detail

@@ -49,7 +49,7 @@ import {
   Switch,
   untrack,
 } from 'solid-js'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -895,23 +895,23 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     <TabsList aria-label="Resources">
                       <TabsTrigger value="servers">
                         Servers &amp; apps
-                        <Badge variant="outline" size="sm">
+                        <span class="text-xs text-muted-foreground tabular-nums">
                           {rows().length}
-                        </Badge>
+                        </span>
                       </TabsTrigger>
                       <TabsTrigger value="storage">
                         Storage
                         <Show
                           when={totals().totalBytes !== undefined}
                           fallback={
-                            <Badge variant="outline" size="sm">
+                            <span class="text-xs text-muted-foreground tabular-nums">
                               {storageList().length}
-                            </Badge>
+                            </span>
                           }
                         >
-                          <Badge variant="outline" size="sm">
+                          <span class="text-xs text-muted-foreground tabular-nums">
                             {formatSize(totals().totalBytes)}
-                          </Badge>
+                          </span>
                         </Show>
                       </TabsTrigger>
                       <TabsTrigger value="janitor">Junk &amp; leftovers</TabsTrigger>
@@ -1007,9 +1007,12 @@ export function ResourcesPane(props: ResourcesPaneProps) {
             <Sparkles aria-hidden="true" />
             Clean up
             <Show when={attention().count > 0}>
-              <Badge variant="default" size="sm">
-                {attention().count}
-              </Badge>
+              <DotBadge />
+              <span class="visually-hidden">
+                {attention().count === 1
+                  ? '1 item to clean up'
+                  : `${attention().count} items to clean up`}
+              </span>
             </Show>
           </Button>
           <span class="dev-resources__row-detail">

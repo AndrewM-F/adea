@@ -27,7 +27,7 @@ import {
 } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -200,15 +200,14 @@ export function workspaceSettingsSections(options: {
             <Icon aria-hidden="true" />
             <Show when={options.machineApprovalCount?.()}>
               {(count) => (
-                <Badge
-                  aria-label={
-                    count() === 1
+                <span class="inline-flex items-center" data-slot="machine-approvals">
+                  <DotBadge />
+                  <span class="visually-hidden">
+                    {count() === 1
                       ? '1 pending machine approval'
-                      : `${count()} pending machine approvals`
-                  }
-                >
-                  {count()}
-                </Badge>
+                      : `${count()} pending machine approvals`}
+                  </span>
+                </span>
               )}
             </Show>
           </span>
