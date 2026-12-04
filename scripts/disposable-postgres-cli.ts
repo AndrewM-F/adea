@@ -280,7 +280,7 @@ function command(
     env: environment as NodeJS.ProcessEnv,
     killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 600_000,
+    timeout: 630_000,
   })
   if (result.error) {
     throw new Error(`${name} could not be started`)

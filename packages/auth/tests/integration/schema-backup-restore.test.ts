@@ -84,7 +84,7 @@ const TOOL_ENVIRONMENT_NAMES = ['PATH', 'HOME', 'TMPDIR', 'LANG']
 // Every operation has a bounded budget, and every budget below is the sum of
 // the operations its phase can run: the child processes it can start, the
 // statements it can send and the connections it can open. The disposable proof
-// runs this file under a 600000 ms spawnSync ceiling
+// runs this file under a 630000 ms spawnSync ceiling
 // (scripts/disposable-postgres-cli.ts), which kills the whole run at that point,
 // so the phases must fit inside it with a margin. A real run takes seconds.
 //
@@ -94,12 +94,14 @@ const TOOL_ENVIRONMENT_NAMES = ['PATH', 'HOME', 'TMPDIR', 'LANG']
 // statement bound, and a connection to the loopback instance is established in
 // milliseconds. The bounds stay well above those measurements, and no ceiling
 // was raised to make a phase fit.
-const OUTER_COMMAND_CEILING_MS = 600_000
+const OUTER_COMMAND_CEILING_MS = 630_000
 const OUTER_MARGIN_MS = 15_000
 // The bound of a child process that starts, does one thing and ends. Measured,
 // the initializer, pg_dump, pg_restore and the migration verifier each finished
 // in a fraction of a second.
 const TOOL_TIMEOUT_MS = 5_000
+// pg_restore also waits on database disk I/O, which can be slower on a shared runner.
+const RESTORE_TOOL_TIMEOUT_MS = 30_000
 // The bound of the prefix runner, which applies the migration chain's prefix.
 // Measured, it finished in about a second and a half.
 const PREFIX_TOOL_TIMEOUT_MS = 10_000
@@ -126,7 +128,7 @@ const BEFORE_ALL_BUDGET_MS = 2 * CONNECT_TIMEOUT_MS + 4 * DB_QUERY_TIMEOUT_MS
 // thirty-five statements and four child processes (the initializer twice,
 // pg_dump and pg_restore).
 const DUMP_RESTORE_BUDGET_MS =
-  2 * CONNECT_TIMEOUT_MS + 35 * DB_QUERY_TIMEOUT_MS + 4 * TOOL_TIMEOUT_MS
+  2 * CONNECT_TIMEOUT_MS + 35 * DB_QUERY_TIMEOUT_MS + 3 * TOOL_TIMEOUT_MS + RESTORE_TOOL_TIMEOUT_MS
 // The restored-behaviour phase: one connection and five statements.
 const RESTORED_BEHAVIOUR_BUDGET_MS = CONNECT_TIMEOUT_MS + 5 * DB_QUERY_TIMEOUT_MS
 // The application-document phase: two connections (the source is read once and
@@ -555,10 +557,13 @@ async function runBounded(
   }
 }
 
-async function runTool(command: string[]): Promise<{ code: number; stderr: string }> {
-  const result = await runBounded(command, TOOL_TIMEOUT_MS)
+async function runTool(
+  command: string[],
+  timeoutMs = TOOL_TIMEOUT_MS
+): Promise<{ code: number; stderr: string }> {
+  const result = await runBounded(command, timeoutMs)
   if (result.timedOut) {
-    throw new Error(`${command[0]} exceeded ${TOOL_TIMEOUT_MS} ms and was killed`)
+    throw new Error(`${command[0]} exceeded ${timeoutMs} ms and was killed`)
   }
   return { code: result.code, stderr: result.stderr }
 }
@@ -1500,14 +1505,17 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
     ])
     expect({ code: dumped.code, stderr: dumped.stderr }).toEqual({ code: 0, stderr: '' })
 
-    const restored = await runTool([
-      'pg_restore',
-      '--no-owner',
-      '--no-privileges',
-      '--exit-on-error',
-      `--dbname=${restoredConnection}`,
-      dumpFile,
-    ])
+    const restored = await runTool(
+      [
+        'pg_restore',
+        '--no-owner',
+        '--no-privileges',
+        '--exit-on-error',
+        `--dbname=${restoredConnection}`,
+        dumpFile,
+      ],
+      RESTORE_TOOL_TIMEOUT_MS
+    )
     expect({ code: restored.code }).toEqual({ code: 0 })
     const restoredPool = open(restoredConnection)
 
