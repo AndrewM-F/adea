@@ -5,11 +5,17 @@
 // as os.userInfo().shell), then from $SHELL. The other choices come from
 // /etc/shells and the usual package-manager locations. Nothing here reads or
 // writes a shell's startup files: detection only looks at paths.
+//
+// Windows has no account shell and no /etc/shells. There the shells are
+// PowerShell 7 (pwsh.exe), Windows PowerShell (powershell.exe) and cmd.exe
+// (%ComSpec%), found on PATH and in their standard install folders, in that
+// order of preference; a shell named by $SHELL is honoured first.
 import { createHash } from 'node:crypto'
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
+import { posix, win32 } from 'node:path'
 
-export type ShellKind = 'zsh' | 'bash' | 'fish' | 'nu' | 'pwsh' | 'other'
+export type ShellKind = 'zsh' | 'bash' | 'fish' | 'nu' | 'pwsh' | 'cmd' | 'other'
 
 export type DetectedShell = Readonly<{
   id: string
@@ -21,6 +27,8 @@ export type DetectedShell = Readonly<{
 }>
 
 export type ShellDetectionDeps = Readonly<{
+  /** The platform whose shells are looked for. Only 'win32' changes the rules; unset is POSIX. */
+  platform?: NodeJS.Platform
   /** The account's shell from the user record; undefined when it cannot be read. */
   accountShell: () => string | undefined
   env: Readonly<Record<string, string | undefined>>
@@ -60,8 +68,14 @@ const KNOWN_SHELLS = [
 /** Shells that only make sense as /bin/sh stand-ins; they stay out of the menu. */
 const MINIMAL_SHELLS = new Set(['sh', 'dash', 'ash', 'rbash', 'csh', 'tcsh', 'ksh'])
 
+/** A program path's file name, lowercased; Windows paths may use either separator. */
+function baseName(path: string): string {
+  return (path.split(/[\\/]/).pop() ?? '').toLowerCase()
+}
+
 export function shellKindOf(path: string): ShellKind {
-  const name = (path.split('/').pop() ?? '').toLowerCase()
+  const name = baseName(path)
+  if (name === 'cmd' || name === 'cmd.exe') return 'cmd'
   if (name.startsWith('zsh')) return 'zsh'
   if (name.startsWith('bash')) return 'bash'
   if (name.startsWith('fish')) return 'fish'
@@ -87,6 +101,7 @@ function absolute(path: string | undefined): string | undefined {
 
 /** The account's login shell, when it is an executable absolute path. */
 export function loginShellPath(deps: ShellDetectionDeps): string | undefined {
+  if (deps.platform === 'win32') return windowsLoginShell(deps)
   for (const candidate of [deps.accountShell(), deps.env.SHELL]) {
     const path = absolute(candidate)
     if (path && deps.isExecutable(path)) return path
@@ -109,6 +124,7 @@ function etcShells(deps: ShellDetectionDeps): string[] {
  * the login record names when it is one of them.
  */
 export function detectShells(deps: ShellDetectionDeps = nodeShellDetectionDeps()): DetectedShell[] {
+  if (deps.platform === 'win32') return detectWindowsShells(deps)
   const login = loginShellPath(deps)
   const ordered = [...(login ? [login] : []), ...etcShells(deps), ...KNOWN_SHELLS]
   const seenPaths = new Set<string>()
@@ -136,23 +152,162 @@ export function detectShells(deps: ShellDetectionDeps = nodeShellDetectionDeps()
       login: path === login,
     })
   }
-  // Two shells with the same name (system bash and Homebrew bash) say where each lives.
+  return labelByPlace(shells, posix)
+}
+
+/**
+ * The argv that starts a detected shell as an interactive terminal shell. POSIX shells start as
+ * login shells (-l); Windows shells have no login mode (powershell.exe would read -l as a command).
+ */
+export function shellArgv(
+  shell: Readonly<{ path: string; kind: ShellKind }>,
+  platform: NodeJS.Platform | undefined
+): string[] {
+  if (platform !== 'win32') return [shell.path, '-l']
+  return shell.kind === 'pwsh' ? [shell.path, '-NoLogo'] : [shell.path]
+}
+
+// ── Windows ──────────────────────────────────────────────────────────────────
+
+/** An environment variable by name, ignoring case as Windows does. */
+function windowsEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string
+): string | undefined {
+  const exact = env[name]
+  if (exact !== undefined) return exact
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env))
+    if (value !== undefined && key.toLowerCase() === lower) return value
+  return undefined
+}
+
+/** A drive-letter or UNC absolute path (never one relative to the current drive). */
+function windowsAbsolute(path: string | undefined): string | undefined {
+  const trimmed = path?.trim().replace(/^"(.*)"$/, '$1')
+  if (!trimmed || /[\0\n\r]/.test(trimmed)) return undefined
+  return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(trimmed) ? win32.normalize(trimmed) : undefined
+}
+
+/** The absolute folders on PATH, in order. */
+function windowsPathDirs(deps: ShellDetectionDeps): string[] {
+  return (windowsEnv(deps.env, 'PATH') ?? '')
+    .split(';')
+    .flatMap((entry) => windowsAbsolute(entry) ?? [])
+}
+
+/** `name` (with .exe) in the first PATH folder that has it. */
+function onWindowsPath(deps: ShellDetectionDeps, name: string): string | undefined {
+  const file = /\.exe$/i.test(name) ? name : `${name}.exe`
+  for (const dir of windowsPathDirs(deps)) {
+    const candidate = win32.join(dir, file)
+    if (deps.isExecutable(candidate)) return candidate
+  }
+  return undefined
+}
+
+/** Every place each Windows shell is looked for, most preferred first. */
+function windowsCandidates(deps: ShellDetectionDeps): string[] {
+  const env = (name: string) => windowsAbsolute(windowsEnv(deps.env, name))
+  const systemRoot = env('SystemRoot') ?? env('windir') ?? 'C:\\Windows'
+  const programFiles = [env('ProgramW6432'), env('ProgramFiles'), 'C:\\Program Files']
+  const localAppData = env('LOCALAPPDATA')
+  const candidates: Array<string | undefined> = [
+    // PowerShell 7: PATH, the MSI install folders, then the Microsoft Store alias.
+    ...windowsPathDirs(deps).map((dir) => win32.join(dir, 'pwsh.exe')),
+    ...programFiles.flatMap((root) =>
+      root
+        ? [
+            win32.join(root, 'PowerShell', '7', 'pwsh.exe'),
+            win32.join(root, 'PowerShell', '7-preview', 'pwsh.exe'),
+          ]
+        : []
+    ),
+    localAppData ? win32.join(localAppData, 'Microsoft', 'WindowsApps', 'pwsh.exe') : undefined,
+    // Windows PowerShell 5.1, part of every Windows install.
+    ...windowsPathDirs(deps).map((dir) => win32.join(dir, 'powershell.exe')),
+    win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    // cmd.exe: %ComSpec% names it.
+    env('ComSpec'),
+    win32.join(systemRoot, 'System32', 'cmd.exe'),
+  ]
+  return candidates.filter((candidate): candidate is string => candidate !== undefined)
+}
+
+/** A shell configured by name or path ($SHELL), when it can be found and run. */
+function configuredWindowsShell(deps: ShellDetectionDeps): string | undefined {
+  for (const configured of [deps.accountShell(), windowsEnv(deps.env, 'SHELL')]) {
+    const value = configured?.trim()
+    if (!value || /[\0\n\r]/.test(value)) continue
+    const fullPath = windowsAbsolute(value)
+    if (fullPath) {
+      if (deps.isExecutable(fullPath)) return fullPath
+      continue
+    }
+    // A bare program name (pwsh, cmd.exe) is looked up on PATH; a POSIX path (/usr/bin/bash from
+    // an MSYS environment) means nothing to Windows and is skipped.
+    if (/^[A-Za-z0-9_.-]+$/.test(value)) {
+      const found = onWindowsPath(deps, value)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
+function windowsLoginShell(deps: ShellDetectionDeps): string | undefined {
+  return (
+    configuredWindowsShell(deps) ?? windowsCandidates(deps).find((path) => deps.isExecutable(path))
+  )
+}
+
+function detectWindowsShells(deps: ShellDetectionDeps): DetectedShell[] {
+  const login = windowsLoginShell(deps)
+  const ordered = [...(login ? [login] : []), ...windowsCandidates(deps)]
+  const seenPaths = new Set<string>()
+  const seenTargets = new Set<string>()
+  const shells: DetectedShell[] = []
+  for (const path of ordered) {
+    // Windows paths compare without case.
+    const key = path.toLowerCase()
+    if (seenPaths.has(key)) continue
+    seenPaths.add(key)
+    if (!deps.isExecutable(path)) continue
+    let target = path
+    try {
+      target = deps.realpath(path)
+    } catch {
+      // A Store app alias cannot be resolved but still starts.
+    }
+    if (seenTargets.has(target.toLowerCase())) continue
+    seenTargets.add(target.toLowerCase())
+    shells.push({
+      id: profileIdForShell(path),
+      path,
+      kind: shellKindOf(path),
+      label: baseName(path).replace(/\.exe$/, ''),
+      login: path === login,
+    })
+  }
+  return labelByPlace(shells, win32)
+}
+
+/** Two shells with the same name (system bash and Homebrew bash) say where each lives. */
+function labelByPlace(shells: DetectedShell[], paths: typeof posix): DetectedShell[] {
   const counts = new Map<string, number>()
   for (const shell of shells) counts.set(shell.label, (counts.get(shell.label) ?? 0) + 1)
   return shells.map((shell) =>
     (counts.get(shell.label) ?? 0) > 1
-      ? {
-          ...shell,
-          label: `${shell.label} (${shell.path.slice(0, shell.path.lastIndexOf('/')) || '/'})`,
-        }
+      ? { ...shell, label: `${shell.label} (${paths.dirname(shell.path)})` }
       : shell
   )
 }
 
 export function nodeShellDetectionDeps(
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform
 ): ShellDetectionDeps {
   return {
+    platform,
     accountShell: () => {
       try {
         return userInfo().shell ?? undefined
@@ -162,6 +317,7 @@ export function nodeShellDetectionDeps(
     },
     env,
     readEtcShells: () => {
+      if (platform === 'win32') return undefined
       try {
         return readFileSync('/etc/shells', 'utf8')
       } catch {
@@ -171,10 +327,17 @@ export function nodeShellDetectionDeps(
     isExecutable: (path) => {
       try {
         if (!statSync(path).isFile()) return false
+        // Windows has no execute bit: X_OK only checks that the file exists.
         accessSync(path, constants.X_OK)
         return true
       } catch {
-        return false
+        if (platform !== 'win32') return false
+        // A Microsoft Store app alias (WindowsApps\pwsh.exe) cannot be followed by stat, but runs.
+        try {
+          return !lstatSync(path).isDirectory()
+        } catch {
+          return false
+        }
       }
     },
     realpath: (path) => realpathSync(path),

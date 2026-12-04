@@ -21,9 +21,14 @@ export function reportTerminalShell(terminalId: string, shell: string | undefine
   setShells(next)
 }
 
-/** A program path's name: `/opt/homebrew/bin/fish` is `fish`, `-zsh` (a login shell) is `zsh`. */
+/**
+ * A program path's name: `/opt/homebrew/bin/fish` is `fish`, `-zsh` (a login shell) is `zsh`,
+ * `C:\Program Files\PowerShell\7\pwsh.exe` is `pwsh`.
+ */
 export function shellBasename(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1).replace(/^-/, '')
+  const name = path
+    .slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
+    .replace(/^-/, '')
   return name.replace(/\.exe$/i, '').toLowerCase()
 }
 

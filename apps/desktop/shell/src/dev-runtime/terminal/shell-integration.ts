@@ -1,4 +1,4 @@
-// Adea's authenticated shell wrapper for zsh, bash and fish.
+// Adea's authenticated shell wrapper for zsh, bash, fish and PowerShell.
 //
 // Clean-room: written against the documented startup-file order of each shell
 // and the OSC 133/7 conventions. No donor terminal's scripts, hook names or
@@ -6,8 +6,9 @@
 //
 // The wrapper never edits a startup file. Each shell is pointed at a small
 // owner-only directory instead (zsh: ZDOTDIR, bash: --init-file, fish:
-// --init-command), and the wrapper sources the person's own files from there
-// in the order the shell itself would. After their files run it adds the
+// --init-command, PowerShell: -NoExit -Command after its profile), and the
+// wrapper sources the person's own files from there in the order the shell
+// itself would. After their files run it adds the
 // hooks, and in Adea view it clears the prompt (Adea draws its own).
 //
 // Every hook event carries the terminal's key and a counter:
@@ -41,7 +42,13 @@ export type PromptMode = 'adea' | 'shell'
 const EVENT_KINDS = ['S', 'A', 'C', 'D', 'P', 'G', 'N', 'X'] as const
 type ShellEventKind = (typeof EVENT_KINDS)[number]
 
-export function integratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 'fish' {
+/** Shells the wrapper supports. cmd.exe and the rest run without it (no blocks, no cwd reports). */
+export function integratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 'fish' | 'pwsh' {
+  return kind === 'zsh' || kind === 'bash' || kind === 'fish' || kind === 'pwsh'
+}
+
+/** Shells whose command line is POSIX-like (a harness command line can be typed at their prompt). */
+export function posixIntegratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 'fish' {
   return kind === 'zsh' || kind === 'bash' || kind === 'fish'
 }
 
@@ -425,6 +432,157 @@ set -e ADEA_PROMPT_MODE
 `
 
 /**
+ * PowerShell (pwsh 7 and Windows PowerShell 5.1, on Windows and elsewhere). The person's profile
+ * has loaded before this runs (-NoExit -Command); the wrapper keeps their prompt function and calls
+ * it in shell prompt mode. The command start (C) comes from PSReadLine's history handler, chained
+ * to the one already set; without PSReadLine the shell still reports its folder and prompts.
+ * Written without backticks or non-ASCII text so it reads the same in every PowerShell.
+ */
+const PWSH_INIT = sh`# Adea shell integration. Your own profile has already loaded unchanged.
+$global:__adea_key = ''
+try {
+ if ($env:ADEA_SHELL_KEY_FILE) { $global:__adea_key = [IO.File]::ReadAllText($env:ADEA_SHELL_KEY_FILE).Trim() }
+} catch { $global:__adea_key = '' }
+$global:__adea_mode = [string]$env:ADEA_PROMPT_MODE
+foreach ($__adea_name in @('ADEA_SHELL_KEY_FILE', 'ADEA_SHELL_HELPERS', 'ADEA_SHELL_CACHE', 'ADEA_PROMPT_MODE')) {
+ [Environment]::SetEnvironmentVariable($__adea_name, $null, 'Process')
+}
+Remove-Variable -Name __adea_name -Scope Global -ErrorAction SilentlyContinue
+if ($global:__adea_key) {
+ $global:__adea_n = 0
+ $global:__adea_running = $false
+ $global:__adea_node_path = $null
+ $global:__adea_git_path = $null
+ $global:__adea_has_git = $false
+ $global:__adea_xs = @{}
+ $global:__adea_prev_prompt = $function:prompt
+ function global:__adea_emit([string]$Kind, [string]$Payload) {
+  $global:__adea_n += 1
+  $clean = $Payload -replace '[\x00-\x1f\x7f]', ' '
+  [Console]::Write([string][char]27 + ']6973;' + $global:__adea_key + ';' + $global:__adea_n + ';' + $Kind + ';' + $clean + [string][char]7)
+ }
+ function global:__adea_branch {
+  if ($env:PATH -cne $global:__adea_git_path) {
+   $global:__adea_git_path = $env:PATH
+   $global:__adea_has_git = [bool](Get-Command git -CommandType Application -ErrorAction SilentlyContinue)
+  }
+  if (-not $global:__adea_has_git) { return '' }
+  $b = ''
+  try {
+   $b = [string](@(& git symbolic-ref --short -q HEAD 2>$null) | Select-Object -First 1)
+   if (-not $b) { $b = [string](@(& git rev-parse --short -q HEAD 2>$null) | Select-Object -First 1) }
+  } catch { $b = '' }
+  return $b
+ }
+ function global:__adea_node {
+  if ($env:PATH -ceq $global:__adea_node_path) { return }
+  $global:__adea_node_path = $env:PATH
+  $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  $version = ''
+  if ($node) {
+   try { $version = [string](@(& $node.Path --version 2>$null) | Select-Object -First 1) } catch { $version = '' }
+  }
+  __adea_emit N $version
+ }
+ # Prompt context for the toolbar chips (X events), each sent only when it changes.
+ function global:__adea_x([string]$Field, [string]$Value) {
+  $previous = $global:__adea_xs[$Field]
+  if ($null -eq $previous) { $previous = '' }
+  if ($previous -ceq $Value) { return }
+  $global:__adea_xs[$Field] = $Value
+  __adea_emit X ($Field + '=' + $Value)
+ }
+ function global:__adea_context([string]$Branch) {
+  __adea_x conda ([string]$env:CONDA_DEFAULT_ENV)
+  $venv = ''
+  if ($env:VIRTUAL_ENV) { $venv = Split-Path -Leaf $env:VIRTUAL_ENV }
+  __adea_x venv $venv
+  $ssh = ''
+  if ($env:SSH_CONNECTION) { $ssh = '1' }
+  __adea_x ssh $ssh
+  $account = [string]$env:USERNAME
+  if (-not $account) { $account = [string]$env:USER }
+  __adea_x user $account
+  $machine = [string]$env:COMPUTERNAME
+  if (-not $machine) { $machine = [Environment]::MachineName }
+  $machine = $machine.Split('.')[0]
+  __adea_x host $machine
+  if (-not $Branch) {
+   __adea_x gitstatus ''
+   __adea_x gitdiff ''
+   return
+  }
+  $locks = $env:GIT_OPTIONAL_LOCKS
+  $env:GIT_OPTIONAL_LOCKS = '0'
+  try {
+   $ab = ''
+   $n = 0
+   foreach ($line in @(& git status --porcelain=v2 --branch 2>$null)) {
+    $text = [string]$line
+    if ($text.StartsWith('# branch.ab ')) { $ab = $text.Substring(12) }
+    elseif ($text.StartsWith('#')) { }
+    elseif ($text) { $n += 1 }
+   }
+   __adea_x gitstatus ($ab + ' ' + $n)
+   $diff = (@(& git diff --shortstat HEAD 2>$null) -join ' ').Trim()
+   __adea_x gitdiff $diff
+  } catch { } finally { $env:GIT_OPTIONAL_LOCKS = $locks }
+ }
+ function global:__adea_preexec([string]$Line) {
+  $global:__adea_running = $true
+  __adea_emit C $Line
+ }
+ function global:prompt {
+  $ok = $?
+  $native = $global:LASTEXITCODE
+  if ($global:__adea_running) {
+   $global:__adea_running = $false
+   $code = 0
+   if (-not $ok) {
+    $code = 1
+    if ($native -is [int] -and $native -gt 0 -and $native -le 255) { $code = $native }
+   }
+   __adea_emit D ([string]$code)
+   # ADEA view: one blank row after the output, the space between two command blocks.
+   if ($global:__adea_mode -eq 'adea') { [Console]::Write([string][char]10) }
+  }
+  $location = $ExecutionContext.SessionState.Path.CurrentLocation
+  if ($location.Provider.Name -eq 'FileSystem') { __adea_emit P $location.ProviderPath }
+  $branch = __adea_branch
+  __adea_emit G $branch
+  __adea_node
+  __adea_context $branch
+  __adea_emit A ''
+  $global:LASTEXITCODE = $native
+  # An empty prompt would show PS>; a colour reset draws nothing.
+  if ($global:__adea_mode -eq 'adea') { return ([string][char]27 + '[0m') }
+  if ($global:__adea_prev_prompt) { return (& $global:__adea_prev_prompt) }
+  return ('PS ' + $location.Path + '> ')
+ }
+ try {
+  if (Get-Command Set-PSReadLineOption -ErrorAction SilentlyContinue) {
+   $global:__adea_prev_history = (Get-PSReadLineOption).AddToHistoryHandler
+   Set-PSReadLineOption -AddToHistoryHandler {
+    param([string]$line)
+    __adea_preexec $line
+    if ($global:__adea_prev_history) { return $global:__adea_prev_history.Invoke($line) }
+    return $true
+   }
+  }
+ } catch { }
+ $global:__adea_shell = 'pwsh'
+ if ($PSVersionTable.PSEdition -ne 'Core') { $global:__adea_shell = 'powershell' }
+ __adea_emit S ($global:__adea_shell + ';' + $global:__adea_mode)
+ Remove-Variable -Name __adea_shell -Scope Global -ErrorAction SilentlyContinue
+}
+`
+
+/** The -Command that loads the wrapper: a script block, so no execution policy is changed. */
+export function pwshLoader(scriptPath: string): string {
+  return `. ([ScriptBlock]::Create([IO.File]::ReadAllText('${scriptPath.replaceAll("'", "''")}')))`
+}
+
+/**
  * Looks up the open pull request (GitHub, gh) or merge request (GitLab, glab) for a branch, in the
  * background so a prompt never waits on the network. Writes "<time>\n<remote>\n<number>" for the
  * wrapper to read at its next prompt; nothing when the CLI is missing or not signed in.
@@ -454,6 +612,7 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
   ['zsh/.zlogin', zshFile('.zlogin')],
   ['bash/init.bash', BASH_INIT],
   ['fish/init.fish', FISH_INIT],
+  ['pwsh/init.ps1', PWSH_INIT],
   ['pr.sh', PR_LOOKUP],
 ]
 
@@ -498,7 +657,11 @@ function ownerOnlyDir(path: string): void {
  * Installs the wrapper under `<runtimeRoot>/shell-integration`, content
  * addressed so an app update never edits files a running shell may still read.
  */
-export function createShellIntegration(runtimeRoot: string): ShellIntegration {
+export function createShellIntegration(
+  runtimeRoot: string,
+  options: Readonly<{ platform?: NodeJS.Platform }> = {}
+): ShellIntegration {
+  const platform = options.platform ?? process.platform
   const root = join(runtimeRoot, 'shell-integration')
   ownerOnlyDir(root)
   const digest = createHash('sha256')
@@ -567,6 +730,20 @@ export function createShellIntegration(runtimeRoot: string): ShellIntegration {
           env: { ...common, ADEA_SHELL_LOGIN: '1' },
         }
       }
+      if (kind === 'pwsh') {
+        // pwsh reads -l (login) only as its first argument, and only outside Windows.
+        return {
+          argv: [
+            shellPath,
+            ...(platform === 'win32' ? [] : ['-l']),
+            '-NoLogo',
+            '-NoExit',
+            '-Command',
+            pwshLoader(join(dir, 'pwsh', 'init.ps1')),
+          ],
+          env: common,
+        }
+      }
       return {
         argv: [shellPath, '-l', '--init-command', `source ${join(dir, 'fish', 'init.fish')}`],
         env: common,
@@ -591,11 +768,38 @@ export type VerifiedShellEvent = Readonly<{ kind: ShellEventKind; payload: strin
  * never send one (W is not a wrapper event kind).
  */
 export function worktreeRelativeCwd(cwd: string, root: string): string {
+  if (WINDOWS_ABSOLUTE.test(root)) return windowsRelativeCwd(cwd, root)
   const base = root.length > 1 ? root.replace(/\/+$/, '') : root
   if (cwd === base || cwd === `${base}/`) return '.'
   if (!cwd.startsWith(`${base}/`)) return ''
   const relative = cwd.slice(base.length + 1).replace(/\/+$/, '')
   return relative.split('/').some((segment) => segment === '..' || segment === '') ? '' : relative
+}
+
+/** A drive-letter (C:\ or C:/) or UNC (\\server) path. */
+const WINDOWS_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/
+
+/** Whether a reported folder is absolute: a POSIX path, or a Windows drive or UNC path. */
+export function isAbsoluteCwd(path: string): boolean {
+  return path.startsWith('/') || WINDOWS_ABSOLUTE.test(path)
+}
+
+/**
+ * worktreeRelativeCwd for Windows folders: either separator, compared without case as Windows
+ * does. The result uses '/' like every relative path the renderer receives.
+ */
+function windowsRelativeCwd(cwd: string, root: string): string {
+  const normal = (path: string) => path.replaceAll('/', '\\').replace(/\\+$/, '')
+  const base = normal(root)
+  const path = normal(cwd)
+  if (!WINDOWS_ABSOLUTE.test(cwd)) return ''
+  if (path.toLowerCase() === base.toLowerCase()) return '.'
+  const prefix = `${base}\\`
+  if (!path.toLowerCase().startsWith(prefix.toLowerCase())) return ''
+  const segments = path.slice(prefix.length).split('\\')
+  return segments.some((segment) => segment === '..' || segment === '.' || segment === '')
+    ? ''
+    : segments.join('/')
 }
 
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
@@ -637,7 +841,7 @@ export function encodeShellState(
     const payload = latest.get(kind)
     if (payload === undefined) continue
     parts.push(encodeVerifiedEvent({ kind, payload }))
-    if (kind === 'P' && worktreeRoot !== undefined && payload.startsWith('/'))
+    if (kind === 'P' && worktreeRoot !== undefined && isAbsoluteCwd(payload))
       parts.push(
         encodeVerifiedEvent({ kind: 'W', payload: worktreeRelativeCwd(payload, worktreeRoot) })
       )
@@ -762,7 +966,7 @@ export function createShellEventFilter(
     const event = { kind: kind as ShellEventKind, payload }
     onEvent?.(event)
     const encoded = encodeVerifiedEvent(event)
-    if (event.kind !== 'P' || worktreeRoot === undefined || !payload.startsWith('/')) return encoded
+    if (event.kind !== 'P' || worktreeRoot === undefined || !isAbsoluteCwd(payload)) return encoded
     const relative = encodeVerifiedEvent({
       kind: 'W',
       payload: worktreeRelativeCwd(payload, worktreeRoot),
