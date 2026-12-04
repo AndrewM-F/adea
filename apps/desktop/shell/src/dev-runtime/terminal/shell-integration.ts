@@ -22,7 +22,16 @@
 //   ESC ] 6974 ; <kind> ; <payload> BEL
 // The renderer trusts 6974 only because nothing else can reach it.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 import type { ShellKind } from './shells'
@@ -623,6 +632,9 @@ export function wrapperFiles(): ReadonlyArray<readonly [string, string]> {
 
 // ── Installation and keys ────────────────────────────────────────────────────
 
+/** How old a key file with no terminal in Core must be before it is pruned. */
+const KEY_PRUNE_GRACE_MS = 60_000
+
 export type ShellIntegration = Readonly<{
   /** The launch for one terminal: argv and the env to add. Null when the shell has no wrapper. */
   launch(input: {
@@ -636,6 +648,12 @@ export type ShellIntegration = Readonly<{
   keyFor(terminalId: string): string
   /** Removes the terminal's key file once its terminal is gone. */
   forget(terminalId: string): void
+  /**
+   * Removes the key files of terminals not in `held` (the terminal ids Core still holds), left by
+   * terminals that ended while Adea was closed or before keys were removed at exit. A key written
+   * in the last minute is kept: its terminal may still be starting.
+   */
+  prune?(held: ReadonlySet<string>): void
   /**
    * Whether this terminal was launched with the wrapper (its key file is still there), so a host
    * that never saw its first report (an app restart) knows the shell is wrapped.
@@ -701,6 +719,18 @@ export function createShellIntegration(
     },
     launched(terminalId) {
       return existsSync(keyPath(terminalId))
+    },
+    prune(held) {
+      const fresh = Date.now() - KEY_PRUNE_GRACE_MS
+      for (const name of readdirSync(keysDir)) {
+        if (held.has(name)) continue
+        const path = join(keysDir, name)
+        try {
+          if (statSync(path).mtimeMs < fresh) rmSync(path, { force: true })
+        } catch {
+          /* gone meanwhile */
+        }
+      }
     },
     launch({ terminalId, shellPath, kind, promptMode, env = {} }) {
       if (!integratedShell(kind)) return null

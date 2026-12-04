@@ -2466,6 +2466,10 @@ export type MachineResourceSummary = Readonly<{
    * `resident` when every one by RSS (which counts shared pages once per
    * process), `mixed` otherwise. */
   adeaMemoryMeasure?: 'footprint' | 'resident' | 'mixed'
+  /** Live Adea terminals Herdr Core keeps for another workspace or account on this device: they
+   * keep running across a workspace switch and come back when that workspace is opened. Their
+   * processes are in `terminals`; absent when there are none. */
+  otherWorkspaceTerminals?: number
   cpuPercent?: number
   diskFreeBytes?: string
   diskTotalBytes?: string

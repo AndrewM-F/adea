@@ -766,7 +766,17 @@ export function adeaMemory(machine: MachineResourceSummary | undefined): AdeaMem
       ]
     })
   const app = rowsFor(ADEA_APP_PARTS)
-  const runs = rowsFor(ADEA_RUNS_PARTS)
+  // Shells another workspace keeps running are in Terminal programs; the row says how many, so a
+  // count above the panes on screen is explained.
+  const elsewhere = machine?.otherWorkspaceTerminals ?? 0
+  const runs = rowsFor(ADEA_RUNS_PARTS).map((row) =>
+    row.component === 'terminals' && elsewhere > 0
+      ? {
+          ...row,
+          count: `${row.count} · ${elsewhere} ${elsewhere === 1 ? 'terminal' : 'terminals'} in other workspaces`,
+        }
+      : row
+  )
   const appBytes = bytes(machine?.adeaAppBytes)
   const totalBytes = bytes(machine?.adeaResidentBytes)
   const runsBytes =

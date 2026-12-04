@@ -729,6 +729,18 @@ describe('ADEA memory by part', () => {
     expect(memory.runs.map((row) => row.label)).toEqual(['Agents', 'Terminal programs'])
   })
 
+  test('Terminal programs says how many terminals other workspaces keep running', () => {
+    const terminals = (summary: typeof machine) =>
+      adeaMemory(summary).runs.find((row) => row.component === 'terminals')?.count
+    expect(terminals(machine)).toBe('2 processes')
+    expect(terminals({ ...machine, otherWorkspaceTerminals: 1 })).toBe(
+      '2 processes · 1 terminal in other workspaces'
+    )
+    expect(terminals({ ...machine, otherWorkspaceTerminals: 5 })).toBe(
+      '2 processes · 5 terminals in other workspaces'
+    )
+  })
+
   test('resident or mixed measures say they include shared memory', () => {
     expect(adeaMemory({ ...machine, adeaMemoryMeasure: 'mixed' }).note).toBe(
       'Includes shared memory'

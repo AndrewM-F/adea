@@ -307,6 +307,19 @@ describe('classification', () => {
     expect(
       harnessFor({ executableIdentity: '/usr/local/bin/codex' }, undefined, ['Claude Code'])
     ).toBeUndefined()
+    // Claude Code's native install names only its version; the tool is the folder above.
+    const native = '/Users/a/.local/share/claude/versions/2.1.337'
+    expect(
+      harnessFor({ executableIdentity: native }, `${native} --session-id x`, ['Claude Code'])
+    ).toBe('Claude Code')
+    // A versioned runtime under a tool manager is not an agent.
+    expect(
+      harnessFor(
+        { executableIdentity: '/Users/a/.nvm/versions/node/v22.1.0/bin/node' },
+        undefined,
+        ['Claude Code']
+      )
+    ).toBeUndefined()
   })
 
   test('automation apps are recognized from proof the process carries', () => {

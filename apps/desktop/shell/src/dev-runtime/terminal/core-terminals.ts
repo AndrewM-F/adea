@@ -150,6 +150,14 @@ export type TerminalBackend = {
   onStatus(callback: (notice: TerminalStatusNotice) => void): () => void
   /** A terminal got a new process (a kept shell replaced a lost program): old-generation work must stop. */
   onGenerationChange(callback: (terminalId: string, generation: number) => void): () => void
+  /**
+   * How many Adea terminals Core keeps running for another scope: a workspace or account this
+   * device is not showing now. They are left running (switching workspaces never ends a session's
+   * shells) and come back when that workspace is opened again; this only counts them.
+   */
+  otherScopeLiveCount(): number
+  /** The Adea terminal ids Core holds for any scope, live or finished. */
+  heldTerminalIds(): ReadonlySet<string>
   dispose(): void
 }
 
@@ -184,6 +192,8 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   // Core has no size at creation; the size the client asked for is applied at attach.
   const sizes = new Map<string, Readonly<{ cols: number; rows: number }>>()
   const pids = new Map<string, number | null | undefined>()
+  /** The terminals of this scope the mirror listed at its last change. */
+  const listed = new Set<string>()
 
   function inScope(labels: Readonly<Record<string, string>>): boolean {
     return (
@@ -191,6 +201,41 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       labels[LABEL.workspace] === scope.workspaceId &&
       labels[LABEL.node] === scope.runtimeNodeId
     )
+  }
+
+  /** A terminal some Adea scope created: its 32-hex name and the scope labels. */
+  function isAdeaTerminal(record: CoreTerminal): boolean {
+    const labels = record.labels
+    return (
+      NAME_PATTERN.test(record.name ?? '') &&
+      Boolean(labels[LABEL.account] && labels[LABEL.workspace] && labels[LABEL.node])
+    )
+  }
+
+  /** Ends a Core terminal for good: restart off, Core's kill, then removed. */
+  async function endRecord(record: CoreTerminal): Promise<void> {
+    const connection = core.connection()
+    const address = record.address
+    if (record.state === 'live') {
+      // Core closes a kept terminal on an explicit kill, but a program that dies of a signal first
+      // would get a shell in its place: restart goes off before the kill.
+      if (record.keep) await connection.request('terminal.keep', { terminal: address, keep: false })
+      await connection.request('terminal.kill', { terminal: address }).catch((error: unknown) => {
+        // It finished on its own meanwhile; anything else is a kill that did not happen.
+        if (!(error instanceof CoreError && error.kind === 'finished')) throw error
+      })
+    }
+    await connection.request('terminal.rm', { terminal: address }).catch((error: unknown) => {
+      if (!(error instanceof CoreError && error.kind === 'not_found')) throw error
+    })
+  }
+
+  /** Drops what this backend keeps for a terminal Core no longer lists (removed by anyone). */
+  function forgetTerminal(terminalId: string): void {
+    generations.delete(terminalId)
+    sizes.delete(terminalId)
+    pids.delete(terminalId)
+    if (viewers.get(terminalId)?.size === 0) viewers.delete(terminalId)
   }
 
   function adopt(record: CoreTerminal): AdeaTerminal | undefined {
@@ -247,9 +292,11 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   // fresh process: the old program did not survive. Adea last saw it in memory
   // or, across an app restart, in the terminal's `adea.pid` label.
   function observeProcesses(): void {
+    const held = new Set<string>()
     for (const record of core.terminals().values()) {
       const terminal = adopt(record)
       if (!terminal) continue
+      held.add(terminal.terminalId)
       const pid = record.pid
       if (record.state !== 'live' || pid == null) continue
       const stored = Number(record.labels[LABEL.pid])
@@ -259,6 +306,15 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       else if (known == null) labelRequest(terminal, { [LABEL.pid]: String(pid) })
       pids.set(terminal.terminalId, pid)
     }
+    // Only while connected (a mirror that is resynchronizing lists nothing yet), and only for a
+    // terminal the mirror listed before: one just created may not be in it yet.
+    if (core.state().status !== 'ready') return
+    for (const terminalId of listed) {
+      if (held.has(terminalId)) continue
+      listed.delete(terminalId)
+      forgetTerminal(terminalId)
+    }
+    for (const terminalId of held) listed.add(terminalId)
   }
   const stopMirror = core.onTerminals(observeProcesses)
   observeProcesses()
@@ -458,24 +514,10 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     async end(terminalId) {
       const terminal = backend.get(terminalId)
       if (!terminal) return
-      const connection = core.connection()
-      const address = terminal.core.address
-      if (terminal.core.state === 'live') {
-        // Core closes a kept terminal on an explicit kill, but a program that dies of a signal first
-        // would get a shell in its place: restart goes off before the kill.
-        if (terminal.core.keep)
-          await connection.request('terminal.keep', { terminal: address, keep: false })
-        await connection.request('terminal.kill', { terminal: address }).catch((error: unknown) => {
-          // It finished on its own meanwhile; anything else is a kill that did not happen.
-          if (!(error instanceof CoreError && error.kind === 'finished')) throw error
-        })
-      }
-      await connection.request('terminal.rm', { terminal: address }).catch((error: unknown) => {
-        if (!(error instanceof CoreError && error.kind === 'not_found')) throw error
-      })
-      generations.delete(terminalId)
-      sizes.delete(terminalId)
-      pids.delete(terminalId)
+      await endRecord(terminal.core)
+      forgetTerminal(terminalId)
+      listed.delete(terminalId)
+      viewers.delete(terminalId)
     },
     async read(terminalId, lines) {
       const terminal = requireTerminal(terminalId)
@@ -500,6 +542,18 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     onGenerationChange: (callback) => {
       generationObservers.add(callback)
       return () => generationObservers.delete(callback)
+    },
+    otherScopeLiveCount: () => {
+      let count = 0
+      for (const record of core.terminals().values())
+        if (record.state === 'live' && isAdeaTerminal(record) && !inScope(record.labels)) count += 1
+      return count
+    },
+    heldTerminalIds: () => {
+      const ids = new Set<string>()
+      for (const record of core.terminals().values())
+        if (isAdeaTerminal(record)) ids.add(terminalIdFor(record.name as string))
+      return ids
     },
     dispose() {
       stopMirror()
