@@ -77,6 +77,7 @@ import {
   withPaneTitle,
   type DevLayoutState,
 } from './layout/operations'
+import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
@@ -1161,6 +1162,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // The center's panes container, measured when a split picks beside or below.
   let centerPanes: HTMLDivElement | undefined
   const centerWidth = () => centerPanes?.clientWidth ?? 0
+  const centerSize = () => ({ width: centerWidth(), height: centerPanes?.clientHeight ?? 0 })
   const startTerminal = async (
     shellProfileId: string,
     placeholderId?: string,
@@ -1600,16 +1602,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         leafId
       )
     )
-    // To the side splits beside the editor it came from; the first editor splits off the focus.
-    const anchor = target ?? layout().focusedLeafId
-    updateLayout((state) =>
-      splitPane(state, anchor, {
-        direction: 'row',
+    // To the side splits the editor it came from; the first editor takes the slot that gives it
+    // the biggest, most even pane (see chooseSplitPlacement). Either way the split runs along the
+    // target's longer side.
+    updateLayout((state) => {
+      const placement = chooseSplitPlacement(
+        state.center,
+        centerSize(),
+        target === undefined ? undefined : [target]
+      )
+      return splitPane(state, placement?.targetLeafId ?? target ?? state.focusedLeafId, {
+        direction: placement?.direction ?? 'row',
         placement: 'after',
         leaf: { kind: 'leaf', id: leafId, pane: 'editor' },
         splitId: `dev-split-${suffix}`,
       })
-    )
+    })
     if (moveFocus) focusPaneElement(leafId)
   }
   // The editor pane the person moves into takes the next plain open; closed panes drop their tabs.
