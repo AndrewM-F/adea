@@ -71,6 +71,7 @@ import {
   createDesktopSessionLoader,
   prepareDesktopAuthStore,
   createPlatformKeychainPort,
+  describeSavedSignIn,
 } from '../desktop-auth-store'
 import {
   createIdentityCommandSurface,
@@ -638,14 +639,14 @@ const identityVerifier = createCloudIdentityVerifier({
 // Keychain, and every identity consumer reads it back through this same loader. No session is local
 // mode; a Keychain failure fails closed.
 // macOS keeps it in the Keychain; Linux and Windows in the Secret Service / Credential Manager.
+// Keyring problems go to the shell log: a sign-in that silently fell back to a guest workspace
+// left no trace on Windows, where the console is not captured.
 const authKeychain = await createPlatformKeychainPort({
   onWriteFailure: (problem) =>
-    console.error(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
+    shellLog(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
 })
 if (authKeychain.problem) {
-  console.error(
-    `desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`
-  )
+  shellLog(`desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`)
 }
 const authStore = createDesktopAuthStore({
   dataDir: DATA_DIR,
@@ -653,12 +654,14 @@ const authStore = createDesktopAuthStore({
 })
 // Complete legacy migration before identity and Pi startup.
 await prepareDesktopAuthStore(authStore)
+shellLog(`desktop shell: ${describeSavedSignIn(() => authStore.loadUserSession())}`)
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
   readSession: loadDesktopSession,
 })
+shellLog(`desktop shell: starting with the ${identity.identityKind()} identity`)
 const presentedRuntimeSession = createPresentedRuntimeSession({
   currentScope: () => identity.currentScope(),
   resolveSession: (id) => host?.projectSession?.getSession(id),
@@ -848,7 +851,7 @@ const usageLimitKeys = await createPlatformKeychainPort({
   service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
   accounts: USAGE_LIMIT_PROVIDERS,
   onWriteFailure: (problem) =>
-    console.error(`desktop shell: the OS keyring refused a usage key write (${problem})`),
+    shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
 })
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),

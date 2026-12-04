@@ -13,6 +13,7 @@ import {
   createDesktopAuthStore,
   createDesktopSessionLoader,
   createMemoryKeychainPort,
+  describeSavedSignIn,
   prepareDesktopAuthStore,
   createSecretsKeychainPort,
   createSystemKeychainPort,
@@ -692,6 +693,24 @@ test('a failed read-back keeps the legacy session available to the next launch',
   } finally {
     rmSync(dataDir, { recursive: true, force: true })
   }
+})
+
+describe('describeSavedSignIn', () => {
+  test('says whether a sign-in was found, without the credential', () => {
+    expect(describeSavedSignIn(() => ({ credential: 'secret-value' }))).toBe(
+      'found a saved sign-in'
+    )
+    expect(describeSavedSignIn(() => null)).toBe('no saved sign-in')
+  })
+
+  test('names a store that could not be read instead of reporting a guest', () => {
+    const line = describeSavedSignIn(() => {
+      throw new Error('the OS keyring is unavailable (keyring_unknown)')
+    })
+    expect(line).toBe(
+      'the saved sign-in could not be read (the OS keyring is unavailable (keyring_unknown))'
+    )
+  })
 })
 
 test('a queued clear followed by a write persists the newer session', async () => {

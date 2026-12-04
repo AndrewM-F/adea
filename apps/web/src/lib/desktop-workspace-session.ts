@@ -221,19 +221,35 @@ export function desktopWorkspaceFailureMessage(error: unknown): string {
   return 'Couldn’t reach ADEA. Your local data is safe.'
 }
 
-/** Local startup is authoritative; a saved cloud login is not a gate or a reason
- * to replace the workspace after the person has started using it. A refused
- * local scope keeps the existing authenticated restore flow. */
+/** Local startup is authoritative: the local workspace opens first and a saved cloud login
+ * never gates it. A saved sign-in is then restored behind it, so a person who signed in stays
+ * signed in after a relaunch; only an authenticated restore upgrades the workspace, and nothing
+ * replaces it once a newer request (a sign-in, a workspace switch) has started. A refused local
+ * scope keeps the existing authenticated restore flow. The returned `signedIn` settles when that
+ * background restore does. */
 export async function openDesktopWorkspaceForStartup(options: {
   requestIsCurrent(): boolean
   openLocal(): Promise<boolean>
   restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
   openRestored(session?: DesktopSession): Promise<void>
-}): Promise<void> {
-  if (!options.requestIsCurrent()) return
+}): Promise<{ signedIn?: Promise<void> }> {
+  if (!options.requestIsCurrent()) return {}
   const opened = await options.openLocal().catch(() => false)
-  if (!options.requestIsCurrent() || opened) return
+  if (!options.requestIsCurrent()) return {}
+  if (opened) return { signedIn: restoreSignInBehindLocal(options) }
   const restored = await options.restore()
-  if (!options.requestIsCurrent()) return
+  if (!options.requestIsCurrent()) return {}
   await options.openRestored(restored.status === 'authenticated' ? restored.session : undefined)
+  return {}
+}
+
+async function restoreSignInBehindLocal(options: {
+  requestIsCurrent(): boolean
+  restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
+  openRestored(session?: DesktopSession): Promise<void>
+}): Promise<void> {
+  const restored = await options.restore().catch(() => undefined)
+  // Signed out, offline or unreadable: the local workspace stays exactly as it is.
+  if (restored?.status !== 'authenticated' || !options.requestIsCurrent()) return
+  await options.openRestored(restored.session).catch(() => undefined)
 }

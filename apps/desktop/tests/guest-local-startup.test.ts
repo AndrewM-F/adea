@@ -94,6 +94,7 @@ for (const legacy of [false, true]) {
       },
     })
     let home: Awaited<ReturnType<typeof prepareDeviceLocalWorkspace>>
+    let loadsWhenOpened = -1
     await openDesktopWorkspaceForStartup({
       requestIsCurrent: () => true,
       openLocal: async () => {
@@ -104,14 +105,16 @@ for (const legacy of [false, true]) {
           authorizeWorkspace: async () => undefined,
           storedTemporaryCredential: null,
         })
+        loadsWhenOpened = vaultLoads
         return Boolean(home)
       },
       restore: () => manager.restore(),
       openRestored: async () => {
-        throw new Error('must not replace local workspace')
+        throw new Error('must not replace local workspace before the restore settles')
       },
     })
-    expect(vaultLoads).toBe(0)
+    // The saved login is read only behind the open workspace; its refresh never settles here.
+    expect(loadsWhenOpened).toBe(0)
     const elapsed = performance.now() - start
     expect(home?.workspace.id).toBe(original.workspaceId)
     expect(reopened.currentScope()).toEqual(original)
