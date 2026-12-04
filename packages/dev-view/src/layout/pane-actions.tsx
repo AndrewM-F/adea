@@ -1,10 +1,13 @@
 /*
  * The actions at the top right of every center pane, in this order: Split Right, Split Down,
  * Float Pane, Zoom Pane, Close Pane. Each tooltip names the action and draws its chord as keys.
+ * A zoomed pane shows only Restore Pane, pressed in the accent tint the side rail gives its
+ * active destination, and Close Pane.
  */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
+import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
 import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from '../shortcuts'
@@ -39,7 +42,8 @@ function PaneAction(props: {
   return (
     <ActionButton
       type="button"
-      variant="ghost"
+      // A pressed action holds the accent's own tint, the side rail's active treatment.
+      variant={props.pressed ? 'subtle' : 'ghost'}
       size="icon-xs"
       tooltip={props.title}
       // A disabled action's chord does nothing either, so its tooltip draws no keys.
@@ -59,37 +63,39 @@ function PaneAction(props: {
 export function PaneActions(props: PaneActionsProps) {
   return (
     <span class="dev-pane-actions" role="group" aria-label={`${props.paneName} pane actions`}>
+      <Show when={!props.zoomed}>
+        <PaneAction
+          title="Split Right"
+          label="Split right"
+          shortcut="dev.split-right"
+          disabled={!props.canSplit}
+          onClick={() => props.onSplit('row')}
+        >
+          <Columns2 aria-hidden="true" />
+        </PaneAction>
+        <PaneAction
+          title="Split Down"
+          label="Split down"
+          shortcut="dev.split-down"
+          disabled={!props.canSplit}
+          onClick={() => props.onSplit('column')}
+        >
+          <Rows2 aria-hidden="true" />
+        </PaneAction>
+        <PaneAction
+          title="Float Pane"
+          label={`Float ${props.paneName} pane`}
+          shortcut="dev.float-pane"
+          pressed={props.floating}
+          disabled={!props.floating && !props.canFloat}
+          onClick={() => props.onFloat()}
+        >
+          <PictureInPicture2 aria-hidden="true" />
+        </PaneAction>
+      </Show>
       <PaneAction
-        title="Split Right"
-        label="Split right"
-        shortcut="dev.split-right"
-        disabled={!props.canSplit}
-        onClick={() => props.onSplit('row')}
-      >
-        <Columns2 aria-hidden="true" />
-      </PaneAction>
-      <PaneAction
-        title="Split Down"
-        label="Split down"
-        shortcut="dev.split-down"
-        disabled={!props.canSplit}
-        onClick={() => props.onSplit('column')}
-      >
-        <Rows2 aria-hidden="true" />
-      </PaneAction>
-      <PaneAction
-        title="Float Pane"
-        label={`Float ${props.paneName} pane`}
-        shortcut="dev.float-pane"
-        pressed={props.floating}
-        disabled={!props.floating && !props.canFloat}
-        onClick={() => props.onFloat()}
-      >
-        <PictureInPicture2 aria-hidden="true" />
-      </PaneAction>
-      <PaneAction
-        title="Zoom Pane"
-        label={`Zoom ${props.paneName} pane`}
+        title={props.zoomed ? 'Restore Pane' : 'Zoom Pane'}
+        label={props.zoomed ? `Restore ${props.paneName} pane` : `Zoom ${props.paneName} pane`}
         shortcut="dev.zoom-pane"
         pressed={props.zoomed}
         disabled={!props.zoomed && !props.canZoom}
