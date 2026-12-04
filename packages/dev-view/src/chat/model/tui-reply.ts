@@ -34,6 +34,9 @@ const KEY_HINT = /\b(?:ctrl|shift|alt|cmd|meta|opt)\+[\w-]+\s+[a-z]/i
 const COLLAPSED = /^\s*\+\s?\d+\s+[a-z]+(?:,\s*\d+\s+[a-z]+)*\s*$/i
 /** A header with a button drawn far to its right, such as `New session          +`. */
 const HEADER_BUTTON = /\S\s{8,}[+×✕⋯…]\s*$/
+/** A CLI's usage tip naming a key or a slash command, such as Codex's `└ Tip: Use ^x p …`. */
+const USAGE_TIP =
+  /^\s*(?:[└⎿]\s*)?(?:pro\s)?tip:\s.*(?:\^[a-z]|\b(?:ctrl|shift|alt|cmd|meta)\+|\s\/[a-z])/i
 /** Box sides around a line's text. */
 const BOX_SIDES = /^\s*[│┃║]\s?(.*?)\s?[│┃║]\s*$/
 
@@ -41,7 +44,7 @@ const BOX_SIDES = /^\s*[│┃║]\s?(.*?)\s?[│┃║]\s*$/
 function chromeLine(line: string): boolean {
   if (STATUS_LINE.some((pattern) => pattern.test(line))) return true
   if (KEY_HINT.test(line) && /\S\s{3,}\S/.test(line)) return true
-  return COLLAPSED.test(line) || HEADER_BUTTON.test(line)
+  return COLLAPSED.test(line) || HEADER_BUTTON.test(line) || USAGE_TIP.test(line)
 }
 
 /**
