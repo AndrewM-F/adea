@@ -41,6 +41,7 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
+import { nodeShellDetectionDeps } from '../shell/src/dev-runtime/terminal/shells'
 import { inventoryPiRunner, seedPiInventory, waitForPiReady } from './fixtures/pi-install'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -94,6 +95,14 @@ const fakeWorktreeService = {
     lifecycle: 'ready',
   }),
 } as unknown as WorktreeService
+
+/** Shell detection that names bash, found on PATH, as the account's login shell. */
+function bashLoginShell() {
+  const bash = Bun.which('bash')
+  if (!bash) throw new Error('these tests need bash on PATH')
+  const deps = nodeShellDetectionDeps({})
+  return { ...deps, accountShell: () => bash }
+}
 
 /** Boots the full composition on a real Herdr Core. */
 async function boot(
@@ -179,6 +188,10 @@ async function boot(
     worktreeService: fakeWorktreeService,
     harnessInstallRunner: pi.run,
     harnessInShell: options.harnessInShell ?? false,
+    // The login shell is this machine's bash, whatever the account record or $SHELL name: a CI
+    // container's account shell can be /bin/sh, which the wrapper does not take, and the harness
+    // would then run as the terminal's program.
+    ...(options.harnessInShell ? { shellDetection: bashLoginShell() } : {}),
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   return {
