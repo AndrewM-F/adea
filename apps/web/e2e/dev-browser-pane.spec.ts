@@ -1069,6 +1069,8 @@ test('BrowserPane ignores a cancelled annotation failure and accepts a new draft
   await dragRegion(page, surface, { x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 })
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextAnnotate())
   await annotate.getByRole('button', { name: 'Submit annotation' }).click()
+  // The click returns before the pane's command reaches the harness; reject only once it is pending.
+  await expect.poll(async () => (await annotateCommands(page)).length).toBe(1)
   await surface.press('Escape')
   await page.evaluate(
     (id) =>
@@ -1161,6 +1163,8 @@ test('BrowserPane reports a typed annotate failure without clearing the draft', 
   await dragRegion(page, surface, { x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 })
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextAnnotate())
   await annotate.getByRole('button', { name: 'Submit annotation' }).click()
+  // The click returns before the pane's command reaches the harness; reject only once it is pending.
+  await expect.poll(async () => (await annotateCommands(page)).length).toBe(1)
   await page.evaluate(
     (id) =>
       window.browserPaneHarness.rejectAnnotate(id, {
