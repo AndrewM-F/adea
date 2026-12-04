@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.148.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.147.0...v0.148.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** add a connected-machine soak sampler and verdict for adea serve ([e00eead](https://gitlab.com/adea-ai/ade/adea/commit/e00eead36bc67b92d1cf2918a156a80019d67cc4))
+* **desktop:** play a subtle sound when a turn finishes ([89d95ee](https://gitlab.com/adea-ai/ade/adea/commit/89d95ee49318d9db87f6f7e356d41224d7c333cf))
+* **dev-runtime:** hand a harness conversation between terminal and chat ([80b6e08](https://gitlab.com/adea-ai/ade/adea/commit/80b6e081e1ac9bb82c9e40d9d8528e422266218e))
+* **dev-view:** highlight the zoom button on a zoomed pane ([b57c27a](https://gitlab.com/adea-ai/ade/adea/commit/b57c27afc2a3f3074d732556e5225d25608de341))
+* **dev-view:** one-line commit box and compact history in the Source control pane ([77592bc](https://gitlab.com/adea-ai/ade/adea/commit/77592bc088e8208ffc9bf21e78f88ac6eef516c0))
+* **dev-view:** pick the split for an opened file from the current layout ([38e2383](https://gitlab.com/adea-ai/ade/adea/commit/38e238330ab4002ac51893bb5880c2db3bcc57b5))
+* **dev-view:** show chat in the agent's own pane with a CLI / Chat switch ([260e80f](https://gitlab.com/adea-ai/ade/adea/commit/260e80f4406c49cd00060c76865f99fd19e7f80c))
+* **packaging:** dry-run channel publisher and container install proofs ([6e44b72](https://gitlab.com/adea-ai/ade/adea/commit/6e44b720e93ad36169bcd6998afe46dea9a96166))
+* **scripts:** record relay latency for the [#31](https://gitlab.com/adea-ai/ade/adea/issues/31) soak and check the [#17](https://gitlab.com/adea-ai/ade/adea/issues/17) Windows CLI row ([63b48cd](https://gitlab.com/adea-ai/ade/adea/commit/63b48cd19e313e46f536aa601073498e4bb6f82b))
+* **shortcuts:** pane moves by direction, session and rail chords, tooltips, Cmd+T new tab ([725759a](https://gitlab.com/adea-ai/ade/adea/commit/725759ab14928849e601e12d3fa0b183e11bc1d2))
+
+
+### Bug Fixes
+
+* **agent-view:** open on Agents, never on a project conversation nobody opened ([12e134e](https://gitlab.com/adea-ai/ade/adea/commit/12e134ec2eb884bba26f4f8bf452ab475028c24d))
+* **deps:** update @adea-ai/ui to 0.168.3 to restore the rail hover tips ([951fdb4](https://gitlab.com/adea-ai/ade/adea/commit/951fdb4894c14e9cd5d54bae10cf83e76d561684))
+* **deps:** update adea-ai design system ([c19270d](https://gitlab.com/adea-ai/ade/adea/commit/c19270dd0086b2e231c672edfc523805edf83e36))
+* **deps:** update dependency @adea-ai/ui to v0.168.6 ([59f0db0](https://gitlab.com/adea-ai/ade/adea/commit/59f0db01c89240298ddaf176982126b183012825))
+* **desktop:** keep a desktop sign-in across relaunches ([8bbcf09](https://gitlab.com/adea-ai/ade/adea/commit/8bbcf09f388d7972f4ef5a2facff57912b7b2b0b))
+* **desktop:** preserve local work during saved sign-in restore ([bfc2c6d](https://gitlab.com/adea-ai/ade/adea/commit/bfc2c6dd59e15ebf96805a7814e72a8464f00d6d))
+* **desktop:** retry the saved sign-in's cloud open and log why it failed ([417b03c](https://gitlab.com/adea-ai/ade/adea/commit/417b03ce2a84cdee7b9bde81ca7000321c2cc957))
+* **desktop:** show offline as a toast and keep the window from scrolling ([1129f1c](https://gitlab.com/adea-ai/ade/adea/commit/1129f1cfa55ebb3ee5164d45921053afebf24836))
+* **dev-runtime:** keep the command input after the host restarts ([703a297](https://gitlab.com/adea-ai/ade/adea/commit/703a29713a556714cdc6ce415d72fa7475e085d3))
+* **dev-view:** keep a turn's work lines when its oldest line is evicted ([1b11ffe](https://gitlab.com/adea-ai/ade/adea/commit/1b11ffeda0015bd704c5dd7d5961649cbffdca7f))
+* **dev-view:** keep chat usable after the session's harness ends ([75fc086](https://gitlab.com/adea-ai/ade/adea/commit/75fc08696b89c06f7f47d07f46a471fde6b6407e))
+* **dev-view:** keep the grid unfocused when the output is clicked at the prompt ([50eadd9](https://gitlab.com/adea-ai/ade/adea/commit/50eadd960d16474bb50eddfe7a58bca922eb89d2))
+* **dev-view:** label the files sidebar's Source control switch "Git" ([b157ab9](https://gitlab.com/adea-ai/ade/adea/commit/b157ab9f6cab1f39eaae6656e5d220b0ff263794))
+* **dev-view:** no error for non-GitHub remotes in the Source control pane ([e6b5fe4](https://gitlab.com/adea-ai/ade/adea/commit/e6b5fe44940f2392f1b3261157e2e106bb252ab8))
+* **dev-view:** replace a pane's terminal when the host no longer lists it ([a012750](https://gitlab.com/adea-ai/ade/adea/commit/a012750024682a3fc4ca434d7a9adcb748d4a042))
+* **dev-view:** show a failed command's output and thin the terminal scrollbar ([d22e36b](https://gitlab.com/adea-ai/ade/adea/commit/d22e36b2f2d1ab1dd8fc975b51ce6f6b4cff8466))
+* **dev-view:** show the first harness's own reasoning default in Auto ([35e440d](https://gitlab.com/adea-ai/ade/adea/commit/35e440d717259571ab16a7ec906540f7b7ba4578))
+* **dev-view:** show the harness icon and name for agent sessions ([ad3c1c3](https://gitlab.com/adea-ai/ade/adea/commit/ad3c1c3accabb07e98257bba694c3ba32061e984))
+* **privacy:** turn vendor telemetry off for programs Adea starts on its own ([e2aa1d1](https://gitlab.com/adea-ai/ade/adea/commit/e2aa1d11f7c5e104dffe11809130167984914398))
+* **relay:** read the stored keyring once on the keyring read ([41c7184](https://gitlab.com/adea-ai/ade/adea/commit/41c718404e342ee63305520493edc286992b88e1))
+* **ui:** pad pane status lines everywhere and hold stylesheets to spacing tokens ([59472de](https://gitlab.com/adea-ai/ade/adea/commit/59472de16852b94388ad12e32b4652f9a418351e))
+* **unit:** hermetic harness-in-shell test, safe terminal pane teardown, roomier capture inspection bounds ([a3b7fc2](https://gitlab.com/adea-ai/ade/adea/commit/a3b7fc2c9d95afdb2dafd3e4080c518e0e48fe52))
+* **web:** pre-bundle the terminal search and WebGL addons in dev ([75dc8f6](https://gitlab.com/adea-ai/ade/adea/commit/75dc8f6eee6eb42be3b68cc17a6b16ef17673991))
+* **workspace-nav:** scale the sidebar minimum with the text zoom ([461bca4](https://gitlab.com/adea-ai/ade/adea/commit/461bca4ebad617ed5ee7dda773246605f8810da8))
+
+
+### Performance
+
+* **web:** one statement for desktop session and membership on workspace routes ([78bd3af](https://gitlab.com/adea-ai/ade/adea/commit/78bd3af846cd54c9e2aede7a45d1856163966192))
+
+
+### Tests
+
+* **db:** allow bounded restore time under runner load ([848853d](https://gitlab.com/adea-ai/ade/adea/commit/848853d7561dbe926665857f200944e76167fdc9))
+* **e2e:** choose unread chord for browser platform ([d4c78cb](https://gitlab.com/adea-ai/ade/adea/commit/d4c78cbb59cba8cc2f8174fa417e232c26128103))
+* **e2e:** follow the Agents-list landing and other Dec 2-4 product changes ([441e9ec](https://gitlab.com/adea-ai/ade/adea/commit/441e9ec397e97c4efb53021098c48be69931235c))
+* **e2e:** give the Agent view sidecar its keyring head file ([81832a2](https://gitlab.com/adea-ai/ade/adea/commit/81832a268fb5ac5ba68b9afeca6bfcc8c0e17ae1))
+* **e2e:** give the terminal pane harness a wrapped shell where a spec uses the command input ([b95de78](https://gitlab.com/adea-ai/ade/adea/commit/b95de788fcb66122ea9c7dca7309d2c777ccc031))
+* **e2e:** name the Needs-you worktree row in full in the cert aria snapshot ([f6210b0](https://gitlab.com/adea-ai/ade/adea/commit/f6210b0fa92904a4120c8561e977131f8a822927))
+* **e2e:** press shortcut chords for the browser's platform, not the host's ([ea80908](https://gitlab.com/adea-ai/ade/adea/commit/ea80908cbd5ddf365bfb18a941d25eb7bdaf2890))
+* **e2e:** re-cut stale Linux baselines and follow the current Agent view flows ([f70f1f5](https://gitlab.com/adea-ai/ade/adea/commit/f70f1f5732e751bc346d28f1b1af671c0388aa65))
+* **e2e:** re-cut the attention light mobile chat-view baseline ([286b354](https://gitlab.com/adea-ai/ade/adea/commit/286b3543ed6681cc2b4fd1e5b2ac68ce76daea8a))
+* **e2e:** reopen the Product conversation after the drafts reload ([f22ca2f](https://gitlab.com/adea-ai/ade/adea/commit/f22ca2f44343cad85134132eb8f87bbb7bc04562))
+* **e2e:** stabilize chat fixture and conversation expectations ([457ccb5](https://gitlab.com/adea-ai/ade/adea/commit/457ccb556418c3383461599741a7d6130b18844b))
+* **e2e:** workspace switch drops the draft under either Agent view landing ([916abd8](https://gitlab.com/adea-ai/ade/adea/commit/916abd85ef4e9b2627104cb5efa44d8141f18686))
+* **e2e:** worktree row names carry the Needs-you explanation ([ed784de](https://gitlab.com/adea-ai/ade/adea/commit/ed784de422b6206fdebd4d69b2fc28e038dbb51d))
+* **scripts:** cover the spacing token command so test:coverage holds its 80% bar ([51aa381](https://gitlab.com/adea-ai/ade/adea/commit/51aa381738ab8abd40828751a67d548e5afbef7c))
+
 ## [0.147.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.146.0...v0.147.0) (2026-12-04)
 
 
