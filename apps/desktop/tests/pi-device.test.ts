@@ -39,6 +39,7 @@ import {
   PI_HOST_BUNDLE_PIN,
   createPiDeviceManager,
   freeLoopbackPort,
+  packagedPiHostBundlePath,
   readPiHostBundlePin,
   resolvePiHostBundle,
 } from '../shell/src/pi-device/index'
@@ -2075,6 +2076,38 @@ describe('Pi device manager', () => {
           }
         : undefined
     )
+  })
+
+  test('finds the packaged Pi host beside the bundled Bun on every platform', () => {
+    const seen: string[] = []
+    const exists = (path: string) => {
+      seen.push(path)
+      return true
+    }
+    // macOS .app, Linux and Windows installs: Bun sits one level below the app root.
+    expect(
+      packagedPiHostBundlePath('/Applications/Adea.app/Contents/MacOS/bun', true, exists)
+    ).toBe(join('/Applications/Adea.app/Contents', 'Resources', 'app', 'pi-host', 'pi-host.js'))
+    expect(
+      packagedPiHostBundlePath(
+        '/home/a/.local/share/dev.adea.desktop/stable/app/bin/bun',
+        true,
+        exists
+      )
+    ).toBe(
+      join(
+        '/home/a/.local/share/dev.adea.desktop/stable/app',
+        'Resources',
+        'app',
+        'pi-host',
+        'pi-host.js'
+      )
+    )
+    // Not packaged (a repo run): never looks, never answers.
+    expect(packagedPiHostBundlePath('/usr/local/bin/bun', false, exists)).toBeUndefined()
+    expect(seen).toHaveLength(2)
+    // Packaged but the bundle is missing: no path, so the status says no_bundle truthfully.
+    expect(packagedPiHostBundlePath('/opt/adea/app/bin/bun', true, () => false)).toBeUndefined()
   })
 
   test('the pin names one workspace release and its sha256, or pins nothing', () => {
