@@ -50,6 +50,13 @@ test('a synonym finds Appearance', async ({ page }) => {
   const option = palette.getByRole('option', { name: /^Appearance/ })
   await expect(option).toBeVisible()
   await option.click()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-  await expect(page).toHaveURL(/#settings\/appearance$/)
+  // Appearance lives in the Appearance panel, not a Settings section: search opens the panel on
+  // its Global tab.
+  const appearance = page.getByRole('dialog', { name: 'Appearance' })
+  await expect(appearance).toBeVisible()
+  await expect(appearance.getByRole('tab', { name: 'Global' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
 })

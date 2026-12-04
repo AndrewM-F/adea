@@ -165,7 +165,8 @@ test.describe('approvals', () => {
     page,
   }) => {
     await mockWorkspace(page)
-    await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring`, (route) =>
+    // The trailing `*` also answers the Approvals page's approvers read (`keyring?approvers=1`).
+    await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring*`, (route) =>
       route.fulfill({ contentType: 'application/json', json: { keyring: null } })
     )
     const asked: unknown[] = []
