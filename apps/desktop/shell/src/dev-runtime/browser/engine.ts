@@ -208,6 +208,11 @@ type NavigationState = {
   hooks: Pick<LaneNavigationHooks, 'admitHop'>
   hops: { url: string; status: number }[]
   refused?: { code: 'ssrf_blocked' | 'navigation_blocked'; reason: string }
+  /**
+   * The requests of an explicit navigation's own chain: its first document request and each
+   * redirect of one of them. Anything else the main frame loads meanwhile is the page's.
+   */
+  requestIds?: Set<string>
 }
 
 type Subscriber = {
@@ -1796,8 +1801,13 @@ export function createBunWebViewLaneEngine(
       (state.rootFrameId !== undefined &&
         typeof record.frameId === 'string' &&
         record.frameId !== state.rootFrameId)
-    const navigation =
-      (subframe ? undefined : state.navigation) ?? pageNavigationFor(state, requestId, record)
+    // The explicit navigation owns only its own chain: its first document request and the
+    // redirects of it. A page that navigates itself before its load event (a sign-in or bot check
+    // that sends the browser to another URL and back) starts navigations of its own, each with a
+    // fresh gate. Folding those into the explicit chain made Cloudflare's challenge hops on
+    // claude.ai count as one redirect loop, and the third refused hop showed "claude.ai is blocked".
+    const explicit = subframe ? undefined : ownedBy(state.navigation, requestId, record)
+    const navigation = explicit ?? pageNavigationFor(state, requestId, record)
     if (!navigation) {
       try {
         await cdpIn(state, session, 'Fetch.failRequest', {
@@ -1855,6 +1865,24 @@ export function createBunWebViewLaneEngine(
         reason: messageFrom(error),
       }
     }
+  }
+
+  /** The explicit navigation when this request is its first or a redirect of its chain. */
+  function ownedBy(
+    navigation: NavigationState | undefined,
+    requestId: string,
+    record: Record<string, unknown>
+  ): NavigationState | undefined {
+    if (!navigation) return undefined
+    const chain = (navigation.requestIds ??= new Set())
+    const redirectedFrom = record.redirectedRequestId
+    const owned =
+      chain.size === 0 ||
+      chain.has(requestId) ||
+      (typeof redirectedFrom === 'string' && chain.has(redirectedFrom))
+    if (!owned) return undefined
+    chain.add(requestId)
+    return navigation
   }
 
   /**

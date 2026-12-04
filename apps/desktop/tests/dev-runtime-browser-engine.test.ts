@@ -35,6 +35,8 @@ class FakeWebView implements BrowserWebView {
   readonly options: Parameters<BrowserWebViewFactory>[0]
   private nextUrl: string | undefined
   boxModelError: Error | undefined
+  /** What the page does after its first document request and before its load event. */
+  beforeLoad: (() => Promise<void>) | undefined
 
   constructor(options: Parameters<BrowserWebViewFactory>[0]) {
     this.options = options
@@ -60,6 +62,7 @@ class FakeWebView implements BrowserWebView {
       request: { url },
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
+    await this.beforeLoad?.()
     this.url = this.nextUrl ?? url
     this.title = 'Example'
     this.dispatch('Page.loadEventFired', {})
@@ -784,6 +787,61 @@ describe('live Bun WebView/CDP browser engine', () => {
       params: { requestId: 'page-3', errorReason: 'BlockedByClient' },
     })
     expect(gates).toHaveLength(2)
+  })
+
+  test('a page that navigates itself before load gets fresh gates, so a bot check is no loop', async () => {
+    // claude.ai sends a fresh visitor to /api/challenge_redirect before the artifact page loads,
+    // and Cloudflare's check revisits that URL. Counted in the explicit navigation's chain, the
+    // third visit was refused as a redirect loop and Chromium showed "claude.ai is blocked".
+    const views: FakeWebView[] = []
+    const challenge =
+      'https://claude.ai/api/challenge_redirect?to=https%3A%2F%2Fclaude.ai%2Fartifact%2Fa'
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: (options) => {
+        const view = new FakeWebView(options)
+        view.beforeLoad = async () => {
+          // The explicit navigation's own redirect stays in its chain.
+          await view.pageRequest('https://claude.ai/artifact/a/', 'request-2', 'request-1')
+          await view.pageRequest(challenge, 'page-1')
+          await view.pageRequest(challenge, 'page-2')
+          await view.pageRequest(`${challenge}&__cf_chl_f_tk=x`, 'page-3')
+          await view.pageRequest(challenge, 'page-4', 'page-3')
+          await view.pageRequest('https://claude.ai/artifact/a', 'page-5', 'page-4')
+        }
+        views.push(view)
+        return view
+      },
+    })
+    const explicit: string[] = []
+    const gates: string[][] = []
+    const loopGuard = (seen: string[]) => (url: string) => {
+      const visits = seen.filter((entry) => entry === url).length
+      seen.push(url)
+      return visits >= 2
+        ? Promise.resolve({
+            allowed: false as const,
+            code: 'navigation_blocked' as const,
+            reason: 'redirect loop',
+          })
+        : admission(url)
+    }
+    const outcome = await engine.navigate(lane(), 'https://claude.ai/artifact/a', {
+      admitHop: loopGuard(explicit),
+      pageNavigation: () => {
+        const seen: string[] = []
+        gates.push(seen)
+        return { admitHop: loopGuard(seen) }
+      },
+    })
+    const fetchCalls = views[0]!.cdpCalls.filter((call) => call.method.startsWith('Fetch.'))
+    expect(fetchCalls.some((call) => call.method === 'Fetch.failRequest')).toBe(false)
+    expect(explicit).toEqual(['https://claude.ai/artifact/a', 'https://claude.ai/artifact/a/'])
+    expect(gates).toEqual([
+      [challenge],
+      [challenge],
+      [`${challenge}&__cf_chl_f_tk=x`, challenge, 'https://claude.ai/artifact/a'],
+    ])
+    expect(outcome.finalUrl).toBe('https://claude.ai/artifact/a/')
   })
 
   test('refuses a page-started document when the navigation offered no page gate', async () => {
