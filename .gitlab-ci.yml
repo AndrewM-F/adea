@@ -1404,8 +1404,8 @@ review-chat-visual-capture:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_IID == "991"'
     - when: never
   script:
-    - bunx playwright test --config=playwright.config.ts apps/web/e2e/chat-view-visual.spec.ts --grep '^ChatView conversation' --workers=1 --update-snapshots
-    - bunx playwright test --config=playwright.config.ts apps/web/e2e/chat-view-visual.spec.ts --grep '^ChatView conversation' --workers=1
+    - bunx playwright test --config=playwright.config.ts apps/web/e2e/chat-view-visual.spec.ts --grep 'ChatView conversation' --workers=1 --update-snapshots
+    - bunx playwright test --config=playwright.config.ts apps/web/e2e/chat-view-visual.spec.ts --grep 'ChatView conversation' --workers=1
   artifacts:
     when: always
     expire_in: 7 days
