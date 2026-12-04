@@ -44,7 +44,10 @@ export function parseShellEvent(data: string): ShellEvent | null {
       return { kind, exitCode: Number(payload) }
     }
     case 'P':
-      return payload.startsWith('/') ? { kind, cwd: payload } : null
+      // A POSIX folder, or on Windows a drive (C:\) or UNC (\\server\share) folder.
+      return payload.startsWith('/') || /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(payload)
+        ? { kind, cwd: payload }
+        : null
     case 'G':
       return { kind, branch: payload.trim() }
     case 'N':

@@ -295,6 +295,10 @@ describe('shell events and formatting', () => {
     expect(parseShellEvent('D;127')).toEqual({ kind: 'D', exitCode: 127 })
     expect(parseShellEvent('D;x')).toBeNull()
     expect(parseShellEvent('P;relative')).toBeNull()
+    // Windows folders from the PowerShell wrapper: a drive or a UNC share, never drive-relative.
+    expect(parseShellEvent('P;C:\\work\\adea')).toEqual({ kind: 'P', cwd: 'C:\\work\\adea' })
+    expect(parseShellEvent('P;\\\\nas\\share')).toEqual({ kind: 'P', cwd: '\\\\nas\\share' })
+    expect(parseShellEvent('P;C:work')).toBeNull()
     expect(parseShellEvent('S;zsh;adea')).toEqual({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
     expect(parseShellEvent('A;')).toEqual({ kind: 'A' })
     expect(parseShellEvent('Q;')).toBeNull()

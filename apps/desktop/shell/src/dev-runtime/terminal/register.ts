@@ -45,17 +45,20 @@ import {
   encodeShellState,
   initialShellState,
   integratedShell,
+  isAbsoluteCwd,
   isShellStateEvent,
+  posixIntegratedShell,
   rememberShellState,
   type PromptMode,
   type ShellIntegration,
   type VerifiedShellEvent,
 } from './shell-integration'
-import { completePath } from './path-completion'
+import { completePath, nodePathCompletionDeps } from './path-completion'
 import { readGitBranch } from './git-head'
 import {
   detectShells,
   nodeShellDetectionDeps,
+  shellArgv,
   shellKindOf,
   type ShellDetectionDeps,
 } from './shells'
@@ -301,6 +304,8 @@ export function registerTerminalRuntime(
     })
   const backend: TerminalBackend = createTerminalBackend({ core: input.core, scope: input.scope })
   const shellDetection = input.shellDetection ?? nodeShellDetectionDeps()
+  /** The platform the terminals' shells run on: Windows shells take other arguments and paths. */
+  const shellPlatform = shellDetection.platform ?? process.platform
   /** The cwd each terminal's shell last reported through the verified wrapper. */
   const terminalCwds = new Map<string, string>()
   /** Each terminal's last verified shell state events (S, P, G, N), replayed to a new viewer. */
@@ -341,7 +346,7 @@ export function registerTerminalRuntime(
   function integration(): ShellIntegration | null {
     if (shellIntegration !== undefined) return shellIntegration
     try {
-      shellIntegration = createShellIntegration(input.runtimeRoot)
+      shellIntegration = createShellIntegration(input.runtimeRoot, { platform: shellPlatform })
     } catch {
       shellIntegration = null
     }
@@ -577,7 +582,7 @@ export function registerTerminalRuntime(
       id: shell.id,
       scope: input.scope,
       label: shell.label,
-      argv: [shell.path, '-l'],
+      argv: shellArgv(shell, shellPlatform),
       envAllowlistKeys: envAllowlist,
       builtin: true,
       version: 1,
@@ -715,7 +720,7 @@ export function registerTerminalRuntime(
             ...(shell ? { shellProfileId: shell.id } : {}),
           },
           cwd,
-          argv: launch ? launch.argv : shell ? [shell.path, '-l'] : [],
+          argv: launch ? launch.argv : shell ? shellArgv(shell, shellPlatform) : [],
           ...(launch ? { env: launch.env } : {}),
           cols: body.cols as number,
           rows: body.rows as number,
@@ -847,11 +852,14 @@ export function registerTerminalRuntime(
       const cwd = terminalCwds.get(entry.terminalId) ?? entry.core.cwd
       const items = remote
         ? []
-        : completePath({
-            cwd,
-            prefix: body.prefix as string,
-            limit: (body.limit as number | undefined) ?? 50,
-          })
+        : completePath(
+            {
+              cwd,
+              prefix: body.prefix as string,
+              limit: (body.limit as number | undefined) ?? 50,
+            },
+            nodePathCompletionDeps(shellPlatform)
+          )
       return { items, observedAt: new Date(now()).toISOString() }
     },
 
@@ -953,7 +961,7 @@ export function registerTerminalRuntime(
     const shellEvents = createShellEventFilter(
       wrapper ? wrapper.keyFor(terminalId) : null,
       (event) => {
-        if (event.kind === 'P' && event.payload.startsWith('/'))
+        if (event.kind === 'P' && isAbsoluteCwd(event.payload))
           terminalCwds.set(terminalId, event.payload)
         rememberTerminalShellEvent(terminalId, event)
       },
@@ -1432,7 +1440,8 @@ export function registerTerminalRuntime(
     const wrapper = integration()
     if (!wrapper) return null
     const shell = detectShells(shellDetection).find((candidate) => candidate.login)
-    if (!shell || !integratedShell(shell.kind)) return null
+    // The harness command line is typed in POSIX shell syntax; PowerShell runs it as the program.
+    if (!shell || !posixIntegratedShell(shell.kind)) return null
     const launch = wrapper.launch({
       terminalId,
       shellPath: shell.path,

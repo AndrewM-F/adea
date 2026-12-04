@@ -231,6 +231,8 @@ describe('typed fallback shell selection', () => {
   test('unknown-kind shells are selectable but honestly marked integration-less', () => {
     expect(shellKindOf('/usr/local/bin/elvish')).toBe('unknown')
     expect(shellKindOf('/bin/bash')).toBe('bash')
+    expect(shellKindOf('C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('pwsh')
+    expect(shellKindOf('C:\\WINDOWS\\system32\\cmd.exe')).toBe('unknown')
     expect(profileIntegrationNote(profilesWithUnknown[2]!)).toContain('No shell integration')
     expect(profileIntegrationNote(profiles[0]!)).toBeUndefined()
   })

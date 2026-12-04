@@ -42,6 +42,7 @@ describe('shell name in the pane top bar', () => {
     expect(shellBasename('/opt/homebrew/bin/fish')).toBe('fish')
     expect(shellBasename('-bash')).toBe('bash')
     expect(shellBasename('C:/Program Files/PowerShell/7/pwsh.exe')).toBe('pwsh')
+    expect(shellBasename('C:\\WINDOWS\\system32\\cmd.exe')).toBe('cmd')
   })
 
   test('the profile the terminal started with names it; an older host falls back to login', () => {
