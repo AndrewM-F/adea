@@ -58,6 +58,7 @@ import {
   registerProjectSessionRuntime,
   type ProjectSessionRuntime,
 } from './project-session/register'
+import { terminalHostsAgent } from './project-session/archive-policy'
 import { registerHarnessRuntime, type HarnessRuntimeRegistration } from './harness/register'
 import type { HarnessDiscoverySource } from './discovery/types'
 import type { CheckpointRestoreAdapter } from './harness/checkpoints'
@@ -1004,7 +1005,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
           resolveSessionGeneration: (id) => projectSession?.getSession(id)?.generation,
-          onSessionInput: (id) => projectSession?.markSessionActive(id),
+          // Only a line to an agent running in that terminal is a prompt (archive-policy.ts).
+          onSessionInput: (id, terminalId) => {
+            if (terminalHostsAgent(harness?.history.list() ?? [], id, terminalId))
+              projectSession?.markSessionActive(id)
+          },
           assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
           authority: input.authority,
           gateway: input.gateway,

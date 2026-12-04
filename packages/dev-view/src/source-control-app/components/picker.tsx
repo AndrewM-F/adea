@@ -105,9 +105,9 @@ export function Picker(props: {
                 </Show>
               }
             >
-              <For each={options() ?? []}>
+              <For each={options() ?? []} keyed={(option) => option.value}>
                 {(option) => {
-                  const selected = () => props.selected.includes(option.value)
+                  const selected = () => props.selected.includes(option().value)
                   return (
                     <Button
                       type="button"
@@ -116,14 +116,14 @@ export function Picker(props: {
                       class="w-full justify-start"
                       aria-pressed={selected() ? 'true' : 'false'}
                       disabled={props.disabled}
-                      onClick={() => props.onToggle(option.value, !selected())}
+                      onClick={() => props.onToggle(option().value, !selected())}
                     >
                       <Show when={selected()} fallback={<span class="size-4" aria-hidden="true" />}>
                         <Check aria-hidden="true" />
                       </Show>
-                      <span class="dev-scm-truncate">{option.value}</span>
-                      <Show when={option.hint}>
-                        <span class="dev-scm-caption dev-scm-truncate">{option.hint}</span>
+                      <span class="dev-scm-truncate">{option().value}</span>
+                      <Show when={option().hint}>
+                        <span class="dev-scm-caption dev-scm-truncate">{option().hint}</span>
                       </Show>
                     </Button>
                   )

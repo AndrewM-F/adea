@@ -6,6 +6,13 @@ import {
   type ChatComposerPasteTokens,
 } from '@adea-ai/ui/components/conversation/atomic'
 
+/**
+ * The frame the design system's composer box sits in (`chat-composer-shell`): centred, at most
+ * 56rem wide, 1rem in from each side. A row above or under the box, such as a status banner or the
+ * footer line, takes the same frame so its edges line up with the box's at every width.
+ */
+export const CHAT_INPUT_FRAME_CLASS = 'mx-auto w-full max-w-4xl px-4'
+
 type SharedComposerProps = Omit<ChatComposerProps, 'onSubmit' | 'onValueChange'>
 
 export type ChatInputSubmission = Readonly<{
@@ -75,7 +82,13 @@ export function ChatInput(props: ChatInputProps): JSX.Element {
           <AtomicChatComposer {...shared} pasteTokens={pasteTokens()} onSubmit={props.onSubmit} />
         )}
       </Show>
-      {props.footer}
+      <Show when={props.footer}>
+        {(footer) => (
+          <div data-slot="chat-input-footer" class={CHAT_INPUT_FRAME_CLASS}>
+            {footer()}
+          </div>
+        )}
+      </Show>
     </section>
   )
 }

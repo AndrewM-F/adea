@@ -204,6 +204,10 @@ export function notificationTestOutcome(
   if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
     return { ok: false, text: 'Could not send the test.' }
   if (result.sent) return { ok: true, text: 'Test sent. Check that it appeared.' }
+  if (result.reason === 'no_notifier')
+    return { ok: false, text: 'Not sent: notify-send is not installed.' }
+  if (result.reason === 'no_service')
+    return { ok: false, text: 'Not sent: no notification service is running.' }
   return result.reason === 'not_allowed'
     ? { ok: false, text: 'Not shown: macOS has not allowed ADEA yet.' }
     : { ok: false, text: 'Not sent: notifications are off for ADEA.' }
@@ -224,7 +228,7 @@ export function notificationRowAfterTest(
   const base = presentPermission(report, hostPlatform)
   if (result === undefined) return { ...base, askedSettings: false }
   const text = notificationTestOutcome(result).text
-  if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
+  if (result === 'failed' || (!result.sent && !isPermissionRefusal(result.reason)))
     return { ...base, hint: text, askedSettings: false }
   if (result.sent) return { tone: 'ready', label: 'Granted', hint: text, askedSettings: false }
   // A grant read after the test is newer than the test's refusal: the probe stands.
@@ -235,10 +239,21 @@ export function notificationRowAfterTest(
     : { tone: 'attention', label: 'Not allowed', hint: text, askedSettings: true }
 }
 
-/** Send test's answer from the shell (`notifications_send_test`). */
+/**
+ * Send test's answer from the shell (`notifications_send_test`). `no_notifier` and `no_service`
+ * are Linux's: `notify-send` is missing, or no notification service answered it.
+ */
 export type NotificationTestOutcome =
   | Readonly<{ sent: true }>
-  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
+  | Readonly<{
+      sent: false
+      reason: 'denied' | 'unavailable' | 'not_allowed' | 'no_notifier' | 'no_service'
+    }>
+
+/** Whether a refused test is the OS's permission answer, which the badge follows. */
+function isPermissionRefusal(reason: string): boolean {
+  return reason === 'denied' || reason === 'not_allowed'
+}
 
 function relaunchAction(): PermissionAction {
   return { kind: 'relaunch', label: 'Relaunch' }

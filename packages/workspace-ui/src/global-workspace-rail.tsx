@@ -143,161 +143,172 @@ export function globalWorkspaceRailSlots(props: {
   const [dropPosition, setDropPosition] = createSignal<'after' | 'before'>()
   const [announcement, setAnnouncement] = createSignal('')
   const reorderable = () => Boolean(props.reorder) && props.views.length > 1
+  // Getters, so each slot is built where the shell reads it, inside its rail. Built here, in the
+  // caller's component, the rows were created before the rail's provider existed: every
+  // SideRailItem took itself for an expanded row and never opened its hover tip.
   return {
-    footer: (
-      <>
-        <div
-          class="global-rail__intent"
-          onPointerEnter={() => props.onPanelIntent?.('plugins')}
-          onFocusIn={() => props.onPanelIntent?.('plugins')}
-        >
-          <SideRailItem
-            as="button"
-            type="button"
-            disabled={!props.activeWorkspace}
-            label={props.activeWorkspace ? 'Plugins' : 'Plugins (select a workspace first)'}
-            aria-label="Plugins"
-            aria-description={
-              !props.activeWorkspace ? 'Select a workspace to browse plugins.' : undefined
-            }
-            onClick={props.onOpenPlugins}
+    get footer() {
+      return (
+        <>
+          <div
+            class="global-rail__intent"
+            onPointerEnter={() => props.onPanelIntent?.('plugins')}
+            onFocusIn={() => props.onPanelIntent?.('plugins')}
           >
-            <Plug aria-hidden="true" />
-          </SideRailItem>
-        </div>
-        {props.accountMenu}
-        {/* The reorder announcement sits here, outside the scrolling destinations: a modal keeps
+            <SideRailItem
+              as="button"
+              type="button"
+              disabled={!props.activeWorkspace}
+              label={props.activeWorkspace ? 'Plugins' : 'Plugins (select a workspace first)'}
+              aria-label="Plugins"
+              aria-description={
+                !props.activeWorkspace ? 'Select a workspace to browse plugins.' : undefined
+              }
+              onClick={props.onOpenPlugins}
+            >
+              <Plug aria-hidden="true" />
+            </SideRailItem>
+          </div>
+          {props.accountMenu}
+          {/* The reorder announcement sits here, outside the scrolling destinations: a modal keeps
             live regions and their containers reachable, and inside the list it left a scroller of
             inert controls in the accessibility tree while a dialog was open. */}
-        <p class="sr-only" role="status" aria-live="polite">
-          {announcement()}
-        </p>
-      </>
-    ),
-    rail: (
-      <>
-        <SideRailSection
-          label="Workspace views"
-          role="group"
-          aria-label="Workspace views"
-          data-reordering={draggingId() !== undefined ? 'true' : undefined}
-        >
-          <Show when={props.onOpenHome}>
-            {(openHome) => (
-              <SideRailItem
-                as="button"
-                type="button"
-                active={props.homeActive}
-                aria-pressed={props.homeActive ? 'true' : undefined}
-                label="Home"
-                aria-label="Home"
-                shortcut={railGoShortcut(1).shortcut}
-                keyshortcuts={railGoShortcut(1).keyshortcuts}
-                onClick={() => openHome()()}
-              >
-                <Home aria-hidden="true" />
-              </SideRailItem>
-            )}
-          </Show>
-          <For each={props.views}>
-            {(view, index) => {
-              const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
-              const Icon = VIEW_ICONS[view] ?? Map
-              const active = () => !props.libraryActive && !props.homeActive && props.view === view
-              const onIntent = () => {
-                if (view === 'virtual' || view === 'agent' || view === 'dev')
-                  props.onViewIntent?.(view)
-              }
-              const rowId = `rail-view:${view}`
-              const isNew = () => props.newViews?.includes(view) === true
-              return (
-                <div
-                  class="global-rail__intent global-rail__slot"
-                  data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
-                  data-drop-target={dropTargetId() === view ? 'true' : undefined}
-                  onPointerEnter={onIntent}
-                  onFocusIn={onIntent}
-                  onDragOver={(event) => {
-                    if (draggingId() === undefined || draggingId() === view) return
-                    event.preventDefault()
-                    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-                    setDropTargetId(view)
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    setDropPosition(event.clientY < rect.top + rect.height / 2 ? 'before' : 'after')
-                  }}
-                  onDrop={(event) => {
-                    const dragged = draggingId()
-                    if (dragged === undefined || dragged === view || !props.reorder) return
-                    event.preventDefault()
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-                    setAnnouncement(props.reorder.onDrop(dragged, view, position))
-                    setDraggingId(undefined)
-                    setDropTargetId(undefined)
-                    setDropPosition(undefined)
-                  }}
+          <p class="sr-only" role="status" aria-live="polite">
+            {announcement()}
+          </p>
+        </>
+      )
+    },
+    get rail() {
+      return (
+        <>
+          <SideRailSection
+            label="Workspace views"
+            role="group"
+            aria-label="Workspace views"
+            data-reordering={draggingId() !== undefined ? 'true' : undefined}
+          >
+            <Show when={props.onOpenHome}>
+              {(openHome) => (
+                <SideRailItem
+                  as="button"
+                  type="button"
+                  active={props.homeActive}
+                  aria-pressed={props.homeActive ? 'true' : undefined}
+                  label="Home"
+                  aria-label="Home"
+                  shortcut={railGoShortcut(1).shortcut}
+                  keyshortcuts={railGoShortcut(1).keyshortcuts}
+                  onClick={() => openHome()()}
                 >
-                  <SideRailItem
-                    as="button"
-                    type="button"
-                    active={active()}
-                    aria-pressed={active() ? 'true' : undefined}
-                    label={VIEW_LABELS[view] ?? view}
-                    aria-label={VIEW_LABELS[view] ?? view}
-                    shortcut={railGoShortcut(railPosition()).shortcut}
-                    keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
-                    aria-description={
-                      [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
-                        .filter(Boolean)
-                        .join('. ') || undefined
-                    }
-                    badge={isNew() ? <DotBadge data-slot="rail-new-dot" /> : undefined}
-                    data-new={isNew() ? 'true' : undefined}
-                    data-row-id={rowId}
-                    draggable={reorderable() ? 'true' : 'false'}
-                    onClick={() => props.onViewChange(view)}
-                    onKeyDown={(event) =>
-                      props.reorder &&
-                      railReorderKeyDown(event, rowId, (direction) =>
-                        setAnnouncement(props.reorder!.onMove(view, direction))
+                  <Home aria-hidden="true" />
+                </SideRailItem>
+              )}
+            </Show>
+            <For each={props.views}>
+              {(view, index) => {
+                const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
+                const Icon = VIEW_ICONS[view] ?? Map
+                const active = () =>
+                  !props.libraryActive && !props.homeActive && props.view === view
+                const onIntent = () => {
+                  if (view === 'virtual' || view === 'agent' || view === 'dev')
+                    props.onViewIntent?.(view)
+                }
+                const rowId = `rail-view:${view}`
+                const isNew = () => props.newViews?.includes(view) === true
+                return (
+                  <div
+                    class="global-rail__intent global-rail__slot"
+                    data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
+                    data-drop-target={dropTargetId() === view ? 'true' : undefined}
+                    onPointerEnter={onIntent}
+                    onFocusIn={onIntent}
+                    onDragOver={(event) => {
+                      if (draggingId() === undefined || draggingId() === view) return
+                      event.preventDefault()
+                      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+                      setDropTargetId(view)
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      setDropPosition(
+                        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
                       )
-                    }
-                    onDragStart={(event) => {
-                      setDraggingId(view)
-                      setDropTargetId(undefined)
-                      setDropPosition(undefined)
-                      event.dataTransfer?.setData('text/plain', VIEW_LABELS[view] ?? view)
-                      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
                     }}
-                    onDragEnd={() => {
+                    onDrop={(event) => {
+                      const dragged = draggingId()
+                      if (dragged === undefined || dragged === view || !props.reorder) return
+                      event.preventDefault()
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      const position =
+                        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                      setAnnouncement(props.reorder.onDrop(dragged, view, position))
                       setDraggingId(undefined)
                       setDropTargetId(undefined)
                       setDropPosition(undefined)
                     }}
                   >
-                    <Icon aria-hidden="true" />
-                  </SideRailItem>
-                </div>
-              )
-            }}
-          </For>
-          {/* App Library is the gateway to installed apps, not a workspace view;
+                    <SideRailItem
+                      as="button"
+                      type="button"
+                      active={active()}
+                      aria-pressed={active() ? 'true' : undefined}
+                      label={VIEW_LABELS[view] ?? view}
+                      aria-label={VIEW_LABELS[view] ?? view}
+                      shortcut={railGoShortcut(railPosition()).shortcut}
+                      keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
+                      aria-description={
+                        [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
+                          .filter(Boolean)
+                          .join('. ') || undefined
+                      }
+                      badge={isNew() ? <DotBadge data-slot="rail-new-dot" /> : undefined}
+                      data-new={isNew() ? 'true' : undefined}
+                      data-row-id={rowId}
+                      draggable={reorderable() ? 'true' : 'false'}
+                      onClick={() => props.onViewChange(view)}
+                      onKeyDown={(event) =>
+                        props.reorder &&
+                        railReorderKeyDown(event, rowId, (direction) =>
+                          setAnnouncement(props.reorder!.onMove(view, direction))
+                        )
+                      }
+                      onDragStart={(event) => {
+                        setDraggingId(view)
+                        setDropTargetId(undefined)
+                        setDropPosition(undefined)
+                        event.dataTransfer?.setData('text/plain', VIEW_LABELS[view] ?? view)
+                        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragEnd={() => {
+                        setDraggingId(undefined)
+                        setDropTargetId(undefined)
+                        setDropPosition(undefined)
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                    </SideRailItem>
+                  </div>
+                )
+              }}
+            </For>
+            {/* App Library is the gateway to installed apps, not a workspace view;
               the divider keeps the two groups apart like the search separator. */}
-          <Separator class="my-1" />
-          <SideRailItem
-            as="button"
-            type="button"
-            active={props.libraryActive}
-            aria-pressed={props.libraryActive ? 'true' : undefined}
-            label="App Library"
-            aria-label="App Library"
-            onClick={props.onOpenAppLibrary}
-          >
-            <LayoutGrid aria-hidden="true" />
-          </SideRailItem>
-        </SideRailSection>
-      </>
-    ),
+            <Separator class="my-1" />
+            <SideRailItem
+              as="button"
+              type="button"
+              active={props.libraryActive}
+              aria-pressed={props.libraryActive ? 'true' : undefined}
+              label="App Library"
+              aria-label="App Library"
+              onClick={props.onOpenAppLibrary}
+            >
+              <LayoutGrid aria-hidden="true" />
+            </SideRailItem>
+          </SideRailSection>
+        </>
+      )
+    },
   }
 }
 

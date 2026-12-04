@@ -6,6 +6,7 @@ import {
   type AppIconVariant,
 } from '@adea-ai/app-ui/lib/app-icon'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { notifyError, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { For } from 'solid-js'
@@ -55,9 +56,18 @@ export function AppIconSetting(props: {
       >
         <For each={appIconVariants}>
           {(variant) => (
-            <ToggleGroupItem value={variant} aria-label={appIconLabels[variant]} size="icon-2xl">
-              <img src={appIconSrc(variant)} alt="" class="size-10" />
-            </ToggleGroupItem>
+            // Each choice is a picture alone: its tip names it, as every icon-only control does.
+            <Tooltip>
+              <TooltipTrigger
+                as={ToggleGroupItem}
+                value={variant}
+                aria-label={appIconLabels[variant]}
+                size="icon-2xl"
+              >
+                <img src={appIconSrc(variant)} alt="" class="size-10" />
+              </TooltipTrigger>
+              <TooltipContent>{appIconLabels[variant]}</TooltipContent>
+            </Tooltip>
           )}
         </For>
       </ToggleGroup>

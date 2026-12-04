@@ -10,6 +10,8 @@ import {
   formatCost,
   formatTokens,
   formatUsageCost,
+  periodForRange,
+  periodsForRange,
   rangeFor,
   reportMatches,
   reportStale,
@@ -92,6 +94,21 @@ describe('Usage model', () => {
     // Another currency, or text that is not a plain decimal, is shown as reported.
     expect(formatUsageCost('0.5', 'EUR')).toBe('0.5 EUR')
     expect(formatUsageCost('1e-4', 'USD')).toBe('1e-4 USD')
+  })
+
+  // Dec 4 feedback: 7 days of data needs no Week or Month grouping.
+  test('a range offers only the groupings it holds more than one of', () => {
+    expect(periodsForRange(7)).toEqual(['day', 'session', 'blocks'])
+    expect(periodsForRange(14)).toEqual(['day', 'week', 'session', 'blocks'])
+    expect(periodsForRange(30)).toEqual(['day', 'week', 'session', 'blocks'])
+    expect(periodsForRange(90)).toEqual(['day', 'week', 'month', 'session', 'blocks'])
+  })
+
+  test('a grouping the range does not offer falls back to Day', () => {
+    expect(periodForRange('month', 30)).toBe('day')
+    expect(periodForRange('week', 7)).toBe('day')
+    expect(periodForRange('session', 7)).toBe('session')
+    expect(periodForRange('month', 90)).toBe('month')
   })
 
   test('a 14-day range is today and the 13 days before it', () => {

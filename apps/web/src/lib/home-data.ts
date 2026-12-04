@@ -178,10 +178,23 @@ function resetText(at: string | undefined, now: number): string | undefined {
   return `resets in ${Math.round(hours / 24)} days`
 }
 
+/** How old a reading is, for the tooltip: "read 3 h ago". */
+function readAgo(at: string | undefined, now: number): string | undefined {
+  if (!at) return undefined
+  const ms = now - Date.parse(at)
+  if (!Number.isFinite(ms)) return undefined
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  if (minutes < 60) return `read ${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  return hours < 48 ? `read ${hours} h ago` : `read ${Math.round(hours / 24)} days ago`
+}
+
 /**
  * Usage left per connected subscription: one entry per provider, showing its tightest window
  * ("Claude · week" when the week has less left than the 5-hour session). Every window is in the
- * tooltip. Accounts that are off, signed out or failing are left out (Settings › Providers says why).
+ * tooltip. A subscription whose latest read failed keeps its last good figures, with their age in
+ * the tooltip; accounts that are off, signed out or never read are left out (Settings › Providers
+ * says why).
  */
 export function limitUsage(
   accounts: readonly UsageLimitAccount[] | undefined,
@@ -189,7 +202,8 @@ export function limitUsage(
 ): HomeUsage[] {
   const rows: HomeUsage[] = []
   for (const account of accounts ?? []) {
-    if (!account.connected || account.state !== 'ok' || account.windows.length === 0) continue
+    if (!account.connected || account.windows.length === 0) continue
+    if (account.state !== 'ok' && !account.stale) continue
     const tightest = account.windows.reduce((low, window) =>
       window.usedPercent > low.usedPercent ? window : low
     )
@@ -207,7 +221,13 @@ export function limitUsage(
       id: `limit:${account.provider}`,
       label: `${account.label} · ${tightest.label}`,
       percentLeft: Math.round(100 - tightest.usedPercent),
-      resets: [account.plan, ...details].filter(Boolean).join(' · '),
+      resets: [
+        account.plan,
+        ...details,
+        account.stale ? readAgo(account.fetchedAt, now) : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     })
   }
   return rows

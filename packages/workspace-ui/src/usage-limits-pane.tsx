@@ -1,9 +1,10 @@
 /*
  * Settings › Providers › Usage limits: the subscriptions whose plan usage Home's Usage left shows.
  * The desktop shell finds each provider's own sign-in on this machine (Claude Code, Codex, the
- * Cursor app, OpenCode) but reads none of them until a row's Connect is clicked; a row then turns its
- * provider on or off, and Cursor and OpenCode take a pasted key when no sign-in is found. No
- * credential reaches this pane.
+ * Cursor app, OpenCode). Codex's and Claude Code's sign-in files are read with no click; the macOS
+ * Keychain, Cursor and OpenCode wait for a row's Connect. A row then turns its provider on or off,
+ * and Cursor and OpenCode take a pasted key when no sign-in is found. No credential reaches this
+ * pane.
  *
  * Providers above it may know a provider is connected when this host has nothing to read: a Claude
  * Code or Codex sign-in an isolated profile may not read, or an OpenCode Go key kept in the Pi host's
@@ -78,10 +79,14 @@ export function usageLimitSummary(
 ): string {
   if (connectedOnly(account, elsewhere)) return 'No usage limits read'
   const plan = account.plan ? `${account.plan} · ` : ''
-  if (account.state === 'ok' && account.windows.length > 0)
-    return `${plan}${account.windows
-      .map((window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`)
-      .join(' · ')}`
+  // A failed read keeps the last good figures, followed by why the latest read failed.
+  if ((account.state === 'ok' || account.stale) && account.windows.length > 0)
+    return `${plan}${[
+      ...account.windows.map(
+        (window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`
+      ),
+      ...(account.stale && account.message ? [account.message] : []),
+    ].join(' · ')}`
   if (account.state === 'off')
     return account.needsConsent ? account.source : `${account.source} · Off`
   return `${plan}${account.message ?? account.source}`
@@ -187,7 +192,7 @@ export function UsageLimitsPane(props: {
                     >
                       {usageLimitSummary(account, props.connectedElsewhere)}
                     </span>
-                    <Show when={account.state === 'ok' && account.windows[0]}>
+                    <Show when={(account.state === 'ok' || account.stale) && account.windows[0]}>
                       {(window) => (
                         <Progress
                           class="max-w-56"

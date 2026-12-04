@@ -14,15 +14,25 @@
 // Adea never refreshes or rewrites another tool's sign-in. An expired one offers a button that asks
 // the tool itself to renew it: Claude Code refreshes its own token on its next request (a one-line
 // `claude -p` on Haiku), and when that cannot work the tool's own browser sign-in opens
-// (`claude auth login`, `codex login`). Nothing is read until the person clicks Connect on a row: a
-// sign-in found here is never read just because it exists, and each provider can be turned off
-// again. Results (never credentials) are cached in memory and on disk so Home draws at once after a
-// restart.
+// (`claude auth login`, `codex login`). Adea does not spend the refresh token itself: it is
+// single-use, so doing so would sign the tool out. Instead every read takes the sign-in afresh from
+// where the tool keeps it, so a token the tool rotated is picked up on the next read.
+//
+// A sign-in kept in a plain file the tool owns (Codex's `auth.json`, Claude Code's
+// `.credentials.json` on Linux and Windows) is read once Home asks, with no click, since reading it
+// prompts nothing; each row can be turned off in Settings, and that choice is kept. The macOS
+// Keychain item waits for one Connect click (it may prompt), which is remembered across restarts
+// and updates. Results (never credentials) are cached in memory and on disk so Home draws at once
+// after a restart, and the last good reading stays on Home, with its age, while a later read fails:
+// an expired token waiting for its tool to renew it, a network error (retried with backoff), or a
+// Keychain read refused for a moment.
 //
 // An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's: an
 // acceptance or certification run beside the real install) never touches the machine's real
 // sign-ins: not the Keychain, not another tool's files, not an environment key, and it never runs
-// another tool's sign-in. Only a key or cookie pasted into that profile is used.
+// another tool's sign-in. Only a key or cookie pasted into that profile is used. The Adea (Dev)
+// developer app keeps its own data directory but is the developer's own app on their own machine,
+// so it reads them like the default install (`readsHostSignIns` in desktop-profile.ts).
 import {
   closeSync,
   existsSync,
@@ -82,7 +92,10 @@ type UsageLimitAccount = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  /** When `windows` were read. */
   fetchedAt?: string
+  /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */
+  stale?: boolean
 }>
 
 type UsageLimitRenew = 'renew' | 'sign_in'
@@ -151,6 +164,10 @@ export type UsageLimitsHost = Readonly<{
 }>
 
 const CACHE_MS = 2 * 60_000
+/** The longest wait between retries of a provider that keeps failing. */
+const MAX_RETRY_MS = 30 * 60_000
+/** How long the last good reading stays on Home while reads fail. */
+const KEEP_GOOD_MS = 7 * 24 * 60 * 60_000
 const REQUEST_TIMEOUT_MS = 10_000
 const CLAUDE_KEYCHAIN = 'Claude Code-credentials'
 /** Long enough for one short Haiku answer on a slow network. */
@@ -397,7 +414,40 @@ type Stored = {
   connected?: Partial<Record<UsageLimitProvider, boolean>>
 }
 
-type Cached = { reading: Reading; fetchedAt: number }
+type Good = { reading: Reading; fetchedAt: number }
+type Cached = {
+  reading: Reading
+  fetchedAt: number
+  /** Failed reads in a row (`error` only), for the retry backoff. */
+  failures?: number
+  /** The last `ok` reading, while the latest is not. */
+  good?: Good
+}
+
+/** When a reading is due again: soon after a success, backing off while a provider keeps failing. */
+function nextReadAt(entry: Readonly<Cached>): number {
+  const failures = entry.reading.state === 'error' ? (entry.failures ?? 1) : 0
+  const wait = failures > 0 ? Math.min(CACHE_MS * 2 ** (failures - 1), MAX_RETRY_MS) : CACHE_MS
+  return entry.fetchedAt + wait
+}
+
+/** The reading that comes after `previous`: keeps the last good one and counts failures. */
+function nextCached(previous: Readonly<Cached> | undefined, reading: Reading, at: number): Cached {
+  if (reading.state === 'ok') return { reading, fetchedAt: at }
+  const good: Good | undefined =
+    previous?.reading.state === 'ok'
+      ? { reading: previous.reading, fetchedAt: previous.fetchedAt }
+      : previous?.good
+  return {
+    reading,
+    fetchedAt: at,
+    ...(reading.state === 'error' ? { failures: (previous?.failures ?? 0) + 1 } : {}),
+    ...(good ? { good } : {}),
+  }
+}
+
+const isReading = (value: unknown): value is Reading =>
+  isObject(value) && typeof value.state === 'string' && Array.isArray(value.windows)
 
 function defaultSqliteItem(path: string, key: string): string | undefined {
   try {
@@ -540,11 +590,20 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const stored = readJsonFile(cachePath)
     for (const provider of USAGE_LIMIT_PROVIDERS) {
       const entry = stored?.[provider]
-      if (!isObject(entry) || !isObject(entry.reading)) continue
+      if (!isObject(entry) || !isReading(entry.reading)) continue
       const fetchedAt = numberOf(entry.fetchedAt)
-      const reading = entry.reading as Reading
-      if (fetchedAt !== undefined && Array.isArray(reading.windows))
-        cache.set(provider, { reading, fetchedAt })
+      if (fetchedAt === undefined) continue
+      const failures = numberOf(entry.failures)
+      const good =
+        isObject(entry.good) && isReading(entry.good.reading)
+          ? { reading: entry.good.reading, fetchedAt: numberOf(entry.good.fetchedAt) }
+          : undefined
+      cache.set(provider, {
+        reading: entry.reading,
+        fetchedAt,
+        ...(failures ? { failures } : {}),
+        ...(good?.fetchedAt !== undefined ? { good: { ...good, fetchedAt: good.fetchedAt } } : {}),
+      })
     }
   }
 
@@ -641,15 +700,27 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const openCodeKey = (): string | undefined => openCodeKeys()[0]
 
   /**
-   * Off until the person turns it on. Another tool's sign-in (a Keychain item, a token file, a
-   * cookie database, an environment key) is never read just because it was found: a row waits for
-   * Connect, so nothing is read or sent to a provider without a click (docs/privacy.md). A key
-   * pasted into this pane is that click.
+   * A sign-in read with no click: the token file Codex keeps, and Claude Code's credentials file
+   * (Linux and Windows). Reading either prompts nothing and sends it only to its own provider, so
+   * Home shows these as soon as they exist (docs/privacy.md). The macOS Keychain item, Cursor's
+   * cookie database and an OpenCode key wait for Connect.
+   */
+  function readsWithoutConsent(provider: UsageLimitProvider): boolean {
+    if (!hostSignIns) return false
+    if (provider === 'codex') return existsSync(codexAuth())
+    if (provider === 'claude') return !usesKeychain() && existsSync(claudeFile())
+    return false
+  }
+
+  /**
+   * The person's own choice when they made one, and it is kept (`<data>/usage/limits.json`, which
+   * survives restarts and updates). Otherwise on for a pasted key and for a sign-in that needs no
+   * consent, and off for the rest until Connect.
    */
   function isConnected(provider: UsageLimitProvider, stored: Stored): boolean {
     const choice = stored.connected?.[provider]
     if (choice !== undefined) return choice
-    return storedKey(provider) !== undefined
+    return storedKey(provider) !== undefined || readsWithoutConsent(provider)
   }
 
   // ----- requests -----
@@ -831,23 +902,26 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
     const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
     const account = typeof tokens?.account_id === 'string' ? tokens.account_id : undefined
-    const fromLogs = (message: string): Reading => {
+    // The newest session log's limits, else why ChatGPT could not be read. Only a refused token
+    // reads as expired: a server or network failure is retried and keeps the last good figures.
+    const fromLogs = (otherwise: Reading): Reading => {
       const windows = codexFromLogs()
       return windows.length > 0
         ? { state: 'ok', message: 'From your last Codex session', windows }
-        : { state: token ? 'expired' : 'missing', message, windows: [] }
+        : otherwise
     }
-    if (!token) return fromLogs('Sign in to Codex with ChatGPT')
+    if (!token)
+      return fromLogs({ state: 'missing', message: 'Sign in to Codex with ChatGPT', windows: [] })
     try {
       const reply = await getJson('https://chatgpt.com/backend-api/wham/usage', {
         Authorization: `Bearer ${token}`,
         ...(account ? { 'ChatGPT-Account-Id': account } : {}),
       })
-      if (reply.body === undefined) return fromLogs('Sign-in expired')
+      if (reply.body === undefined) return fromLogs(failure(reply.status, 'Sign-in expired'))
       const reading = parseCodexUsage(reply.body, now())
-      return reading.windows.length > 0 ? reading : { ...fromLogs(''), ...pick(reading) }
+      return reading.windows.length > 0 ? reading : { ...fromLogs(reading), ...pick(reading) }
     } catch {
-      return fromLogs("Couldn't reach ChatGPT")
+      return fromLogs({ state: 'error', message: "Couldn't reach ChatGPT", windows: [] })
     }
   }
 
@@ -936,10 +1010,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         windows: [],
       }))
       .then((reading) => {
-        const entry = { reading, fetchedAt: now() }
-        // Keep the last good windows when a read fails for a moment.
-        const previous = cache.get(provider)
-        if (reading.state === 'error' && previous?.reading.state === 'ok') return previous
+        // The last good windows stay beside a failed read, and a failing provider backs off.
+        const entry = nextCached(cache.get(provider), reading, now())
         cache.set(provider, entry)
         persistCache()
         return entry
@@ -961,7 +1033,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           source: sourceLabel(provider),
           detected: found,
           connected,
-          needsConsent: stored.connected?.[provider] !== true && storedKey(provider) === undefined,
+          needsConsent:
+            stored.connected?.[provider] !== true &&
+            storedKey(provider) === undefined &&
+            !readsWithoutConsent(provider),
           acceptsKey: provider === 'cursor' || provider === 'opencode',
           hasKey: storedKey(provider) !== undefined,
         }
@@ -975,20 +1050,27 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           }
         if (!connected) return { ...base, state: 'off', windows: [] }
         let entry = cache.get(provider)
-        const stale = !entry || now() - entry.fetchedAt >= CACHE_MS
-        if (stale) {
+        if (!entry || now() >= nextReadAt(entry)) {
           const job = fetchProvider(provider)
-          // Stale but present: answer now and let the next read pick up the new figures.
+          // Due but present: answer now and let the next read pick up the new figures.
           if (!entry || options?.refresh) entry = await job
         }
+        const { reading } = entry
+        // A failed read keeps showing the last good windows, with when they were read.
+        const good =
+          reading.state !== 'ok' && entry.good && now() - entry.good.fetchedAt < KEEP_GOOD_MS
+            ? entry.good
+            : undefined
+        const plan = reading.plan ?? good?.reading.plan
         return {
           ...base,
-          state: entry!.reading.state,
-          ...renewOffer(provider, entry!.reading.state),
-          ...(entry!.reading.plan ? { plan: entry!.reading.plan } : {}),
-          ...(entry!.reading.message ? { message: entry!.reading.message } : {}),
-          windows: entry!.reading.windows,
-          fetchedAt: new Date(entry!.fetchedAt).toISOString(),
+          state: reading.state,
+          ...renewOffer(provider, reading.state),
+          ...(plan ? { plan } : {}),
+          ...(reading.message ? { message: reading.message } : {}),
+          windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
+          fetchedAt: new Date((good ?? entry).fetchedAt).toISOString(),
+          ...(good ? { stale: true } : {}),
         }
       })
     )
@@ -1082,6 +1164,13 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   return { read, connect, renew }
+}
+
+/** A window that reset since it was read says nothing used since: it shows as unused. */
+function resetPassed(windows: readonly UsageLimitWindow[], now: number): UsageLimitWindow[] {
+  return windows.map((window) =>
+    window.resetsAt && Date.parse(window.resetsAt) < now ? { ...window, usedPercent: 0 } : window
+  )
 }
 
 /** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */

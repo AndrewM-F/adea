@@ -85,7 +85,7 @@ async function makeHarness(
     shell?: (paths: { dir: string; flag: string; log: string }) => string
     now?: () => number
     scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
-    onSessionInput?: (runtimeSessionId: string) => void
+    onSessionInput?: (runtimeSessionId: string, terminalId: string) => void
     /** The shell wrapper; none by default, so terminals run the script bare. */
     shellIntegration?: Parameters<typeof registerTerminalRuntime>[0]['shellIntegration']
     /** Which runtime sessions are Dev sessions; none unless given. */
@@ -922,11 +922,11 @@ describe('terminal runtime over the m10 gate', () => {
     expect(stream.closes.join(' ')).toContain('stale_generation')
   })
 
-  test('a submitted line is session activity; typing that is never submitted is not', async () => {
-    const active: string[] = []
+  test('every submitted line of text is told with its terminal; typing never submitted is not', async () => {
+    const active: [string, string][] = []
     const harness = await makeHarness({
       shell: RECORD_INPUT,
-      onSessionInput: (id) => active.push(id),
+      onSessionInput: (id, terminal) => active.push([id, terminal]),
     })
     const terminalId = await harness.createTerminal()
     await until(() => existsSync(harness.log), 'the recording shell')
@@ -938,13 +938,19 @@ describe('terminal runtime over the m10 gate', () => {
     )
     expect(active).toEqual([])
     stream.send({ type: 'input', sequence: '2', generation: 1, bytes: encoder.encode('\r') })
-    stream.send({ type: 'input', sequence: '3', generation: 1, bytes: encoder.encode('pwd\r') })
+    // Enter alone, and Enter after an arrow key (a TUI menu), submit no text.
+    stream.send({ type: 'input', sequence: '3', generation: 1, bytes: encoder.encode('\r') })
+    stream.send({ type: 'input', sequence: '4', generation: 1, bytes: encoder.encode('\x1b[B\r') })
+    stream.send({ type: 'input', sequence: '5', generation: 1, bytes: encoder.encode('pwd\r') })
     await until(
-      () => readFileSync(harness.log, 'utf8') === 'ls -l\rpwd\r' || undefined,
+      () => readFileSync(harness.log, 'utf8') === 'ls -l\r\r\x1b[B\rpwd\r' || undefined,
       'the submitted lines to arrive'
     )
-    // Reported once per writer: the first submitted line is enough.
-    expect(active).toEqual([runtimeSessionId])
+    // What runs in the terminal decides whether a line was a prompt, so each one is told.
+    expect(active).toEqual([
+      [runtimeSessionId, terminalId],
+      [runtimeSessionId, terminalId],
+    ])
   })
 
   test('terminal search reads the screen and scrollback Core keeps', async () => {

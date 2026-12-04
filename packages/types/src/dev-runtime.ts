@@ -1037,10 +1037,11 @@ export type LocalRuntimeSession = Readonly<{
   /** When an archived session was archived, from its latest archive record (list replies only). */
   archivedAt?: string
   /**
-   * Whether the session has had activity: a line submitted in one of its terminals, a prompt
-   * delivered to its agent, or an agent turn. A host that tracks it creates a session with `false`
-   * and sets `true` once; absent means unknown (a session from an older host). A session closed
-   * while `false` is deleted, not archived: there is nothing in it to keep.
+   * Whether an agent was prompted in the session: a prompt delivered to its agent, an agent turn,
+   * or a line typed to an agent running in one of its terminals (lines in a plain shell do not
+   * count). A host that tracks it creates a session with `false` and sets `true` once; absent means
+   * unknown (a session from an older host). A session closed while `false` is deleted, not
+   * archived, and an archived one is cleared when the archive list loads: nothing in it to keep.
    */
   hasActivity?: boolean
   /**

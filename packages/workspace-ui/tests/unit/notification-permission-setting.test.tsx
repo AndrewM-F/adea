@@ -92,6 +92,10 @@ describe('notification permission wording', () => {
       'Not asked yet'
     )
     expect(notificationStatusText(notAsked, 'failed')).toBe('Not asked yet')
+    // Linux's refusals are not a permission answer; they leave the status as read.
+    expect(notificationStatusText(notAsked, { sent: false, reason: 'no_service' })).toBe(
+      'Not asked yet'
+    )
     // A grant read after a refused test is newer than it.
     expect(
       notificationStatusText(
@@ -107,6 +111,8 @@ describe('notification permission wording', () => {
       [{ sent: false, reason: 'denied' }, 'Not sent: notifications are off.'],
       [{ sent: false, reason: 'not_allowed' }, 'Not shown: macOS has not allowed ADEA yet.'],
       [{ sent: false, reason: 'unavailable' }, 'Could not send.'],
+      [{ sent: false, reason: 'no_notifier' }, 'Not sent: notify-send is not installed.'],
+      [{ sent: false, reason: 'no_service' }, 'Not sent: no notification service is running.'],
       ['failed', 'Could not send.'],
     ]
     for (const [result, text] of results) expect(notificationTestText(result)).toBe(text)

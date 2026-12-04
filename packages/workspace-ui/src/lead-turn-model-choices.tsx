@@ -70,9 +70,13 @@ export function LeadTurnModelChoices(props: {
 function useLeadModelInventory(props: { client: AgentHqApiClient; workspaceId: string }) {
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
-  const currentInventory = () => (inventory.isFetching ? undefined : settledData(inventory))
+  // A read again (a reconnect, the machine coming back, a stale read on mount) keeps the last
+  // answer on show until the new one lands. Blanking it for the read unmounted the Reasoning pill
+  // and disabled the model pill under an open menu, which closed it the moment it was clicked.
+  // What runs is still checked when the turn is prepared, never against this list.
+  const currentInventory = () => settledData(inventory)
   const currentDefaults = () => {
-    const page = defaults.isFetching ? undefined : settledData(defaults)
+    const page = settledData(defaults)
     return page?.availability === 'available' ? page.defaults : undefined
   }
   /** The model the workspace default names for a role, when it is ready on this target. */
@@ -82,6 +86,7 @@ function useLeadModelInventory(props: { client: AgentHqApiClient; workspaceId: s
   /** Both reads answered, so a missing default model is a fact rather than a pending read. */
   const settled = () =>
     Boolean(currentInventory()) &&
+    !inventory.isFetching &&
     !defaults.isFetching &&
     settledData(defaults)?.availability === 'available'
   return { inventory, currentInventory, defaultModel, defaultLevel, settled }
@@ -303,10 +308,10 @@ function LeadTurnModelChoicesForClient(props: {
                 }
               />
             </DropdownMenuRadioItem>
-            <For each={payers()}>
+            <For each={payers()} keyed={(payer) => payer.fundingSource}>
               {(payer) => (
-                <DropdownMenuRadioItem closeOnSelect value={payer.fundingSource}>
-                  <OptionText name={payer.label} detail={payer.detail} />
+                <DropdownMenuRadioItem closeOnSelect value={payer().fundingSource}>
+                  <OptionText name={payer().label} detail={payer().detail} />
                 </DropdownMenuRadioItem>
               )}
             </For>

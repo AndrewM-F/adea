@@ -837,7 +837,7 @@ function NeedsYouCard(props: {
       </HoverCardTrigger>
       <HoverCardContent class="w-64">
         <div class="flex flex-col gap-1">
-          <For each={props.leaves}>
+          <For each={props.leaves} keyed={(leaf) => leaf.id}>
             {(leaf) => (
               <Button
                 type="button"
@@ -845,15 +845,15 @@ function NeedsYouCard(props: {
                 size="sm"
                 class="h-auto w-full items-start justify-start text-start"
                 data-slot="workspace-nav-needs-you-item"
-                onClick={() => props.onOpen(leaf)}
+                onClick={() => props.onOpen(leaf())}
               >
                 <CircleAlert aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 text-warning" />
                 <span class="flex min-w-0 flex-col">
                   <span class="truncate">
-                    <Text variant="label">{props.label(leaf)}</Text>
+                    <Text variant="label">{props.label(leaf())}</Text>
                   </span>
                   <Text variant="caption" tone="muted">
-                    {leaf.statusDetail ?? leafStatusLabel[leaf.status]}
+                    {leaf().statusDetail ?? leafStatusLabel[leaf().status]}
                   </Text>
                 </span>
               </Button>

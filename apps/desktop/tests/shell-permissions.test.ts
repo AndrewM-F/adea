@@ -17,10 +17,13 @@ import {
   type HostCommandRunner,
 } from '../shell/src/desktop-permissions'
 import { createCommandSurface } from '../shell/src/commands'
-import { CFunction, FFIType, JSCallback, read, type Pointer } from 'bun:ffi'
+import { CFunction, FFIType, JSCallback, ptr, read, type Pointer } from 'bun:ffi'
 import {
+  FOREGROUND_PRESENTATION_OPTIONS,
+  compileForegroundPresenter,
   compileNotificationSettingsHelper,
   createNativeMacPermissions,
+  installForegroundNotificationPresenter,
   microphoneAuthorizationFrom,
   notificationAnswerFrom,
   notificationAuthorizationFrom,
@@ -673,6 +676,49 @@ describe('in-process permission answers (the Adea process asks for itself)', () 
       }
     }
   )
+
+  // Dec 4: a granted Send test showed nothing. Electrobun 2.0.5 posts through
+  // UNUserNotificationCenter and sets no delegate, so macOS hides the banner of every notification
+  // the frontmost app posts; the presenter's willPresent answers with banner, list and sound.
+  test.skipIf(process.platform === 'win32')(
+    'the compiled foreground presenter answers willPresent with banner, list and sound',
+    () => {
+      const library = compileForegroundPresenter()
+      try {
+        const answered: [number, number][] = []
+        const handlerInvoke = new JSCallback(
+          (block: number, options: number | bigint) => {
+            answered.push([Number(block), Number(options)])
+          },
+          { args: [FFIType.ptr, FFIType.u64], returns: FFIType.void }
+        )
+        // struct Block_layout { void *isa; int flags; int reserved; void *invoke; void *descriptor; }
+        const handler = Buffer.alloc(32)
+        handler.writeBigUInt64LE(BigInt(handlerInvoke.ptr!), 16)
+        const imp = new CFunction({
+          ptr: library.symbols.adea_will_present_imp()!,
+          // (self, _cmd, center, notification, completionHandler)
+          args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+          returns: FFIType.void,
+        })
+        imp(0x1 as unknown as Pointer, 0x2 as unknown as Pointer, null, null, ptr(handler))
+        expect(answered).toEqual([[Number(ptr(handler)), FOREGROUND_PRESENTATION_OPTIONS]])
+        // UNNotificationPresentationOptionSound | Alert | List | Banner.
+        expect(FOREGROUND_PRESENTATION_OPTIONS).toBe(0b11110)
+        // No handler: nothing to call, and nothing crashes.
+        imp(null, null, null, null, null)
+        expect(answered).toHaveLength(1)
+        handlerInvoke.close()
+      } finally {
+        library.close()
+      }
+    }
+  )
+
+  test('the foreground presenter installs only on macOS', () => {
+    expect(installForegroundNotificationPresenter('linux')).toBe(false)
+    expect(installForegroundNotificationPresenter('win32')).toBe(false)
+  })
 
   test('maps AVAuthorizationStatus values by name and refuses unknown ones', () => {
     expect([0, 1, 2, 3].map((value) => microphoneAuthorizationFrom(value))).toEqual([

@@ -95,6 +95,7 @@ import {
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
 import { requestNativeAskpassNotification } from '../notifications/askpass-notifications'
+import { installForegroundNotificationPresenter } from '../mac-permissions-native'
 import {
   createCompletionSoundPlayer,
   deliverRunNotification,
@@ -144,7 +145,7 @@ import {
   assertProfileDataDir,
   desktopDataDir,
   isolatedCredentialServiceName,
-  isolatedDesktopProfile,
+  readsHostSignIns,
 } from '../desktop-profile'
 import { createUsageLimitsHost, USAGE_LIMIT_PROVIDERS } from '../usage-limits'
 import { createAppCoreHost } from '../herdr-core'
@@ -867,8 +868,9 @@ const usageLimitKeys = await createPlatformKeychainPort({
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),
   // An isolated profile (a named profile or its own data directory) never reads the real install's
-  // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it.
-  hostSignIns: !isolatedDesktopProfile(ACTIVE_DESKTOP_PROFILE),
+  // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
+  // developer app is the developer's own app, so it reads them like the default install.
+  hostSignIns: readsHostSignIns(ACTIVE_DESKTOP_PROFILE),
   keys: {
     get: (provider) => usageLimitKeys.get(provider),
     set: (provider, value) => usageLimitKeys.set(provider, value),
@@ -1150,6 +1152,10 @@ const streamRelayCommands: Record<string, (args?: Record<string, unknown>) => un
       streamId: String(args?.streamId ?? ''),
     }),
 }
+
+// macOS drops the banner of a notification ADEA posts while it is in front unless the center's
+// delegate asks for it; whether to notify at all stays the publishers' call below.
+installForegroundNotificationPresenter()
 
 // The Dev Runtime host composition: registers every production provider
 // (grant authorities, project/session projection, browser/device lanes,

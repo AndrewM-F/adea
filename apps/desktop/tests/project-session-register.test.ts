@@ -545,6 +545,63 @@ describe('project/session authority store', () => {
     }
   })
 
+  // Andrew, Dec 4: "Be strict on what we save." The archive list holds only sessions an agent was
+  // prompted in; an empty one archived by any path is deleted when the list loads.
+  test('the archive list clears archived sessions no agent was prompted in, for good', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const published: { kind: string; runtimeSessionId: string }[] = []
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        publish: (_event, payload) =>
+          published.push(payload as { kind: string; runtimeSessionId: string }),
+      })
+      runtime.upsertProject(project)
+      const prompted = { ...session, id: '00000000-0000-4000-8000-000000000041', hasActivity: true }
+      const empty = { ...session, id: '00000000-0000-4000-8000-000000000042', hasActivity: false }
+      const live = { ...session, id: '00000000-0000-4000-8000-000000000043', hasActivity: false }
+      // `session` has no record at all (an older host): it is kept.
+      for (const entry of [session, prompted, empty, live]) runtime.upsertSession(entry)
+      const archive = provider(runtime, 'dev.session.archive')
+      for (const entry of [session, prompted, empty])
+        archive(command({ runtimeSessionId: entry.id, expectedGeneration: entry.generation }))
+      published.length = 0
+
+      const listed = provider(runtime, 'dev.session.list')(command({ archived: true })) as {
+        items: RuntimeSession[]
+      }
+      expect(listed.items.map((entry) => entry.id)).toEqual([session.id, prompted.id])
+      expectCode(
+        () => provider(runtime, 'dev.session.get')(command({ runtimeSessionId: empty.id })),
+        'not_found'
+      )
+      expect(runtime.archiveRecords().map((entry) => entry.runtimeSessionId)).toEqual([
+        session.id,
+        prompted.id,
+      ])
+      expect(published).toEqual([
+        expect.objectContaining({ kind: 'session.deleted', runtimeSessionId: empty.id }),
+      ])
+      // A live session is never touched: only closing it decides.
+      expect(runtime.getSession(live.id)?.archived).toBe(false)
+      // A second load has nothing left to clear.
+      provider(runtime, 'dev.session.list')(command({ archived: true }))
+      expect(published).toHaveLength(1)
+
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      expect(restarted.getSession(empty.id)).toBeUndefined()
+      expect(restarted.getSession(prompted.id)?.archived).toBe(true)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('dev.session.create replays one canonical session for the same key across restart', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

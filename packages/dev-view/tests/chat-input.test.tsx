@@ -7,7 +7,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const { ChatInput } = await import('../src/chat/chat-input')
+const { CHAT_INPUT_FRAME_CLASS, ChatInput } = await import('../src/chat/chat-input')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -46,7 +46,13 @@ test('a plain input is a named region with the toolbar slots, sending the typed 
   expect(region.querySelector('[data-slot="paste-token-mirror"]')).toBeNull()
   expect(region.querySelector('[data-testid="start"]')).not.toBeNull()
   expect(region.querySelector('[data-testid="end"]')).not.toBeNull()
-  expect(region.lastElementChild?.getAttribute('data-testid')).toBe('footer')
+  // The footer line sits under the box in the box's own frame, so its edges match the input's.
+  const footer = region.lastElementChild
+  expect(footer?.getAttribute('data-slot')).toBe('chat-input-footer')
+  expect(footer?.className).toBe(CHAT_INPUT_FRAME_CLASS)
+  expect(footer?.firstElementChild?.getAttribute('data-testid')).toBe('footer')
+  const box = region.querySelector('[data-slot="chat-composer"]')
+  for (const token of CHAT_INPUT_FRAME_CLASS.split(' ')) expect(box?.classList).toContain(token)
   region.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click()
   await Promise.resolve()
   expect(sent).toEqual(['send:Plan the launch:0'])

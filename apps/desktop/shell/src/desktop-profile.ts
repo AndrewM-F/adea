@@ -177,11 +177,29 @@ export function isolatedDesktopDataDir(
  * directory other than the default install's. Such a run must never read the real install's
  * sign-ins to other tools (usage-limits.ts).
  */
-export function isolatedDesktopProfile(
+function isolatedDesktopProfile(
   profile: string | null,
   env: Readonly<Record<string, string | undefined>> = process.env
 ): boolean {
   return profile !== null || isolatedDesktopDataDir(env) !== null
+}
+
+/** The variable the Adea (Dev) developer app's launcher sets (`apps/desktop/scripts/live.mjs`). */
+const DEVELOPER_APP_ENV = 'ADEA_DEVELOPER_APP'
+
+/**
+ * Whether this process may read the sign-ins other tools keep on this machine (usage-limits.ts):
+ * the default install, and the Adea (Dev) developer app. The developer app has its own data
+ * directory, so `isolatedDesktopProfile` counts it as isolated, but it is the developer's everyday
+ * app on their own machine, not a run beside it. A named profile, or any other data directory (an
+ * acceptance or certification run), never reads them.
+ */
+export function readsHostSignIns(
+  profile: string | null,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (!isolatedDesktopProfile(profile, env)) return true
+  return profile === null && env[DEVELOPER_APP_ENV] === '1'
 }
 
 /** `d<hex>`: the suffix an isolated data directory adds to the names it owns. */

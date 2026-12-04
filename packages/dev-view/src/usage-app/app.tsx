@@ -64,6 +64,8 @@ import {
   USAGE_PERIODS,
   USAGE_RANGES,
   PERIOD_GRANULARITY,
+  periodForRange,
+  periodsForRange,
   agentColor,
   agentName,
   agentOrder,
@@ -171,7 +173,11 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
       // Preferences are a convenience; a blocked store keeps the defaults.
     }
   }
-  const [period, setPeriod] = createSignal<UsagePeriod>('day')
+  const [chosenPeriod, setPeriod] = createSignal<UsagePeriod>('day')
+  // Only the groupings the range holds more than one of are offered (7 days: no Week or Month).
+  // A choice the new range does not offer falls back to Day, and comes back with a longer range.
+  const periods = createMemo(() => periodsForRange(preferences().rangeDays))
+  const period = createMemo(() => periodForRange(chosenPeriod(), preferences().rangeDays))
   const [measure, setMeasure] = createSignal<'cost' | 'tokens'>('cost')
   const [refreshToken, setRefreshToken] = createSignal(0)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
@@ -267,8 +273,11 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     },
     (current) => {
       if (!current) return
-      for (const granularity of ['weekly', 'monthly'] as const)
-        void loadReport({ ...current, granularity }).catch(() => undefined)
+      for (const offered of periods())
+        if (offered === 'week' || offered === 'month')
+          void loadReport({ ...current, granularity: PERIOD_GRANULARITY[offered] }).catch(
+            () => undefined
+          )
     }
   )
   const reportError = () => report.error ?? daily.error
@@ -355,19 +364,21 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <p class="dev-usage__subtitle">Estimated tokens and cost for agents on this Mac.</p>
             </div>
             <div class="dev-usage__controls">
-              <ToggleGroup
-                aria-label="Group by"
-                value={period()}
-                onChange={(value: string | null) => value && setPeriod(value as UsagePeriod)}
-              >
-                <For each={USAGE_PERIODS}>
-                  {(entry) => (
-                    <ToggleGroupItem value={entry.id} aria-label={entry.label}>
-                      {entry.label}
-                    </ToggleGroupItem>
-                  )}
-                </For>
-              </ToggleGroup>
+              <Show when={periods().length > 1}>
+                <ToggleGroup
+                  aria-label="Group by"
+                  value={period()}
+                  onChange={(value: string | null) => value && setPeriod(value as UsagePeriod)}
+                >
+                  <For each={USAGE_PERIODS.filter((entry) => periods().includes(entry.id))}>
+                    {(entry) => (
+                      <ToggleGroupItem value={entry.id} aria-label={entry.label}>
+                        {entry.label}
+                      </ToggleGroupItem>
+                    )}
+                  </For>
+                </ToggleGroup>
+              </Show>
               <NativeSelect
                 aria-label="Date range"
                 value={String(preferences().rangeDays)}

@@ -321,11 +321,12 @@ export function archiveSession(
 }
 
 /**
- * Close a session from its tab or its row. A session with activity (a line submitted in its
- * terminal, a prompt to its agent, an agent turn) is archived, so the archive shelf can restore it.
- * One without any holds nothing worth keeping: its idle terminals are ended and it is deleted, so
- * opening a tab and closing it again leaves no trace in the archive. Activity is read from the
- * runtime at close time, never from the list's copy, which can predate the session's first command.
+ * Close a session from its tab or its row. A session an agent was prompted in (a message in Chat,
+ * a line typed to an agent in its terminal, an agent turn) is archived, so the archive shelf can
+ * restore it. Any other (a plain shell, a tab opened and closed, an agent launched and never
+ * prompted) holds nothing worth keeping: its idle terminals are ended and it is deleted, so it
+ * leaves no trace in the archive. The host's `hasActivity` is read at close time, never from the
+ * list's copy, which can predate the session's first prompt.
  */
 export async function closeSession(
   runtime: Execute,
@@ -342,8 +343,8 @@ export async function closeSession(
     read.ok && typeof read.value?.generation === 'number'
       ? { id: session.id, generation: read.value.generation }
       : session
-  // Only a host that tracks activity says `false`; a session it cannot vouch for is kept.
-  const unused = read.ok && read.value?.hasActivity === false && read.value?.archived !== true
+  // Only a host that tracks prompts says `false`; a session it cannot vouch for is kept.
+  const unused = read.ok && !worthArchiving(read.value) && read.value?.archived !== true
   if (unused) await endSessionTerminals(runtime, scope, session.id)
   const archived = await archiveSession(runtime, scope, current)
   if (!archived.ok) return archived
@@ -353,8 +354,20 @@ export async function closeSession(
     body: { runtimeSessionId: current.id, expectedGeneration: current.generation ?? 1 },
     resource: sessionResource(current),
   })
-  // A refused delete leaves the session archived, which is still closed.
-  return { ok: true, value: deleted.ok ? 'deleted' : 'archived' }
+  // A refused delete leaves the session archived, which is still closed. Not found: the host
+  // already cleared it (an archive list that loaded in between purges empty sessions).
+  return {
+    ok: true,
+    value: deleted.ok || deleted.code === 'not_found' ? 'deleted' : 'archived',
+  }
+}
+
+/**
+ * Whether a session read from the host is worth an archive entry: an agent was prompted in it, or
+ * the host cannot say (`hasActivity` absent, an older host). Only an explicit `false` is empty.
+ */
+export function worthArchiving(session: Readonly<{ hasActivity?: unknown }> | undefined): boolean {
+  return session?.hasActivity !== false
 }
 
 /** Ends a session's live terminals (best effort): a deleted session leaves no shell running. */

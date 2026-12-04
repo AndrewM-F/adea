@@ -309,14 +309,14 @@ function StartInMenu(props: {
       <DropdownMenuContent hideArrow>
         <DropdownMenuGroup>
           <DropdownMenuLabel>Start in</DropdownMenuLabel>
-          <For each={props.folders}>
+          <For each={props.folders} keyed={(folder) => folder.value}>
             {(folder) => (
               <DropdownMenuItem
-                data-dev-session-start-folder={folder.value}
-                data-checked={folder.checked ? '' : undefined}
-                onSelect={() => props.onPick(folder.value)}
+                data-dev-session-start-folder={folder().value}
+                data-checked={folder().checked ? '' : undefined}
+                onSelect={() => props.onPick(folder().value)}
               >
-                <Show when={folder.host}>
+                <Show when={folder().host}>
                   {(host) => (
                     <span
                       class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
@@ -326,11 +326,11 @@ function StartInMenu(props: {
                     </span>
                   )}
                 </Show>
-                <span class="truncate">{folder.label}</span>
-                <Show when={folder.detail}>
-                  <span class="ps-2 text-muted-foreground">{folder.detail}</span>
+                <span class="truncate">{folder().label}</span>
+                <Show when={folder().detail}>
+                  <span class="ps-2 text-muted-foreground">{folder().detail}</span>
                 </Show>
-                <Show when={folder.checked}>
+                <Show when={folder().checked}>
                   <Check class="ms-auto size-4" aria-hidden="true" />
                   <span class="sr-only">(last used)</span>
                 </Show>

@@ -20,6 +20,10 @@
 // returned, so its invoke function is a few lines of C compiled in process by Bun's own compiler
 // (`cc`, the one that builds every JSCallback): it reads `authorizationStatus` on macOS's thread
 // and leaves the number for the shell to collect.
+//
+// The same center shows no banner for a notification posted while ADEA is the frontmost app
+// unless its delegate says to. Electrobun 2.0.5 sets none, so the shell installs one
+// (`installForegroundNotificationPresenter`) whose one method is C for the same reason.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -137,6 +141,52 @@ export function compileNotificationSettingsHelper() {
         adea_settings_reset: { args: [], returns: FFIType.void },
         adea_settings_answer: { args: [], returns: FFIType.i64 },
       },
+    })
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+/**
+ * `UNNotificationPresentationOption` bits for a notification that arrives while ADEA is in front:
+ * sound (2), alert (4, the pre-macOS 11 name for a banner), list (8) and banner (16).
+ */
+export const FOREGROUND_PRESENTATION_OPTIONS = 2 | 4 | 8 | 16
+
+/**
+ * `-userNotificationCenter:willPresentNotification:withCompletionHandler:`. Without a delegate
+ * that answers it, macOS shows no banner for a notification posted while the app is frontmost,
+ * which Send test always is: it only lands in Notification Center. The handler is a block; its
+ * invoke function is called with the options on whatever thread macOS chose, so this is C.
+ */
+const FOREGROUND_PRESENTER_SOURCE = `
+struct adea_block {
+  void *isa;
+  int flags;
+  int reserved;
+  void *invoke;
+  void *descriptor;
+};
+typedef void (*adea_present_t)(struct adea_block *, unsigned long);
+
+static void adea_will_present(void *self, void *cmd, void *center, void *notification,
+                              struct adea_block *handler) {
+  if (handler && handler->invoke)
+    ((adea_present_t)handler->invoke)(handler, ${FOREGROUND_PRESENTATION_OPTIONS}UL);
+}
+
+void *adea_will_present_imp(void) { return (void *)adea_will_present; }
+`
+
+/** The compiled foreground presenter. Its code lives as long as the returned library. */
+export function compileForegroundPresenter() {
+  const folder = mkdtempSync(join(tmpdir(), 'adea-notification-presenter-'))
+  try {
+    const source = join(folder, 'presenter.c')
+    writeFileSync(source, FOREGROUND_PRESENTER_SOURCE, { mode: 0o600 })
+    return cc({
+      source,
+      symbols: { adea_will_present_imp: { args: [], returns: FFIType.ptr } },
     })
   } finally {
     rmSync(folder, { recursive: true, force: true })
@@ -460,4 +510,103 @@ export function createNativeMacPermissions(
       })
     },
   })
+}
+
+/** Kept for the process: the presenter's code, its class's strings and its one instance. */
+const foregroundPresenterKeep: unknown[] = []
+let foregroundPresenterInstalled: boolean | undefined
+
+function installForegroundPresenterOnce(): boolean {
+  const system = dlopen(LIBSYSTEM, {
+    dlopen: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.ptr },
+  }).symbols
+  need(system.dlopen(cString(USER_NOTIFICATIONS), RTLD_NOW), 'UserNotifications')
+  const runtime = dlopen(LIBOBJC, {
+    objc_getClass: { args: [FFIType.ptr], returns: FFIType.ptr },
+    objc_getProtocol: { args: [FFIType.ptr], returns: FFIType.ptr },
+    objc_allocateClassPair: { args: [FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.ptr },
+    objc_registerClassPair: { args: [FFIType.ptr], returns: FFIType.void },
+    class_addMethod: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.bool,
+    },
+    class_addProtocol: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.bool },
+    sel_registerName: { args: [FFIType.ptr], returns: FFIType.ptr },
+  }).symbols
+  const message = dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  }).symbols
+  const messageWithObject = dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.void },
+  }).symbols
+  const text = (value: string) => {
+    const buffer = Buffer.from(`${value}\0`, 'utf8')
+    foregroundPresenterKeep.push(buffer)
+    return ptr(buffer)
+  }
+  const selector = (name: string) => need(runtime.sel_registerName(text(name)), name)
+  // `currentNotificationCenter` aborts a process with no bundle (a shell run from source).
+  const bundleClass = need(runtime.objc_getClass(text('NSBundle')), 'NSBundle')
+  const bundle = pointer(message.objc_msgSend(bundleClass, selector('mainBundle')))
+  if (!bundle || !pointer(message.objc_msgSend(bundle, selector('bundleIdentifier'))))
+    throw new Error('mac permissions: this process has no bundle identifier')
+  const centerClass = need(
+    runtime.objc_getClass(text('UNUserNotificationCenter')),
+    'UNUserNotificationCenter'
+  )
+  const center = need(
+    message.objc_msgSend(centerClass, selector('currentNotificationCenter')),
+    'the notification center'
+  )
+  // A delegate someone else set (a later Electrobun handles clicks there) is left alone.
+  if (pointer(message.objc_msgSend(center, selector('delegate')))) return true
+  const name = 'AdeaForegroundNotificationPresenter'
+  let presenterClass = pointer(runtime.objc_getClass(text(name)))
+  if (!presenterClass) {
+    const library = compileForegroundPresenter()
+    foregroundPresenterKeep.push(library)
+    const superclass = need(runtime.objc_getClass(text('NSObject')), 'NSObject')
+    const created = need(
+      runtime.objc_allocateClassPair(superclass, text(name), 0),
+      'the presenter class'
+    )
+    const added = runtime.class_addMethod(
+      created,
+      selector('userNotificationCenter:willPresentNotification:withCompletionHandler:'),
+      need(library.symbols.adea_will_present_imp(), 'the presenter method'),
+      text('v@:@@@?')
+    )
+    if (!added) throw new Error('mac permissions: the presenter method could not be added')
+    const protocol = pointer(runtime.objc_getProtocol(text('UNUserNotificationCenterDelegate')))
+    if (protocol) runtime.class_addProtocol(created, protocol)
+    runtime.objc_registerClassPair(created)
+    presenterClass = created
+  }
+  const allocated = need(message.objc_msgSend(presenterClass, selector('alloc')), 'alloc')
+  // The center holds its delegate weakly: this instance is never released.
+  const presenter = need(message.objc_msgSend(allocated, selector('init')), 'the presenter')
+  foregroundPresenterKeep.push(presenter)
+  messageWithObject.objc_msgSend(center, selector('setDelegate:'), presenter)
+  return true
+}
+
+/**
+ * Makes macOS show ADEA's notifications while ADEA is in front, the way it does when ADEA is not:
+ * Electrobun posts through UNUserNotificationCenter without a delegate, and a center without one
+ * drops the banner of every notification posted by the frontmost app. Whether to notify at all
+ * stays the shell's call (harness-run-notifications.ts). Installs once; false where it cannot
+ * (not macOS, no bundle, a framework that does not load).
+ */
+export function installForegroundNotificationPresenter(
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform !== 'darwin') return false
+  if (foregroundPresenterInstalled === undefined) {
+    try {
+      foregroundPresenterInstalled = installForegroundPresenterOnce()
+    } catch {
+      foregroundPresenterInstalled = false
+    }
+  }
+  return foregroundPresenterInstalled
 }

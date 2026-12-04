@@ -279,6 +279,31 @@ describe('subscription usage on Home', () => {
     ])
   })
 
+  test('a subscription whose latest read failed keeps its last figures, with their age', () => {
+    const rows = limitUsage(
+      [
+        account({
+          state: 'expired',
+          stale: true,
+          message: 'Sign-in expired',
+          fetchedAt: new Date(NOW - 3 * 3_600_000).toISOString(),
+          windows: [{ id: 'week', label: 'Week', usedPercent: 40 }],
+        }),
+        // Failing with nothing read before: still left out.
+        account({ provider: 'codex', label: 'ChatGPT', state: 'error' }),
+      ],
+      NOW
+    )
+    expect(rows).toEqual([
+      {
+        id: 'limit:claude',
+        label: 'Claude · Week',
+        percentLeft: 60,
+        resets: 'Week 60% left · read 3 h ago',
+      },
+    ])
+  })
+
   test('connected subscriptions fill the widget; none leaves its Connect state', () => {
     const limits = [account({ windows: [{ id: '5h', label: '5-hour', usedPercent: 50 }] })]
     expect(homeData({ limits }).usage).toHaveLength(1)

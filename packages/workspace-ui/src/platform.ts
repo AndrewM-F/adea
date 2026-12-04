@@ -758,7 +758,10 @@ export type UsageLimitAccount = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  /** When `windows` were read. */
   fetchedAt?: string
+  /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */
+  stale?: boolean
 }>
 
 export type UsageLimitsService = Readonly<{
@@ -814,8 +817,14 @@ export type NotificationPermissionStatus = Readonly<{
 
 export type NotificationTestResult =
   | Readonly<{ sent: true }>
-  /** `not_allowed`: macOS neither showed it nor asked (an app it will not let ask stays unasked). */
-  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
+  /**
+   * `not_allowed`: macOS neither showed it nor asked (an app it will not let ask stays unasked).
+   * `no_notifier` and `no_service` are Linux's: `notify-send` is missing, or nothing answered it.
+   */
+  | Readonly<{
+      sent: false
+      reason: 'denied' | 'unavailable' | 'not_allowed' | 'no_notifier' | 'no_service'
+    }>
 
 export type NotificationPermissionService = Readonly<{
   status(): Promise<NotificationPermissionStatus>

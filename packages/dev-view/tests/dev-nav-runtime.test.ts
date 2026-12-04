@@ -45,7 +45,7 @@ function runtime(respond: (command: DevCommand) => unknown) {
           requestId: command.requestId,
           ok: false,
           error: {
-            code: 'invalid_state',
+            code: (value as Error & { code?: string }).code ?? 'invalid_state',
             retryable: false,
             message: value.message,
             observedAt: '2026-10-06T00:00:00.000Z',
@@ -530,6 +530,42 @@ describe('closing a session', () => {
       'dev.session.get',
       'dev.session.archive',
     ])
+  })
+
+  // Andrew, Dec 4: "Be strict on what we save." Only an agent prompt keeps a session; the host's
+  // `hasActivity` says whether one was sent (shell lines no longer count).
+  test('the predicate: only an explicit no-prompt record is empty', async () => {
+    const { worthArchiving } = await import('../src/sidebar/dev-nav-actions')
+    expect(worthArchiving({ hasActivity: true })).toBe(true)
+    expect(worthArchiving({ hasActivity: false })).toBe(false)
+    expect(worthArchiving({})).toBe(true)
+    expect(worthArchiving(undefined)).toBe(true)
+  })
+
+  test('an empty session the archive list already cleared counts as deleted', async () => {
+    const { closeSession } = await import('../src/sidebar/dev-nav-actions')
+    const service = runtime((command) => {
+      if (command.operation === 'dev.session.get') return { generation: 1, hasActivity: false }
+      if (command.operation === 'dev.terminal.list') return { items: [] }
+      if (command.operation === 'dev.session.delete')
+        return Object.assign(new Error('runtime session not found'), { code: 'not_found' })
+      return {}
+    })
+    expect(await closeSession(service, scope, { id: 's1', generation: 1 })).toEqual({
+      ok: true,
+      value: 'deleted',
+    })
+    // Any other refused delete leaves it archived, which is still closed.
+    const refused = runtime((command) => {
+      if (command.operation === 'dev.session.get') return { generation: 1, hasActivity: false }
+      if (command.operation === 'dev.terminal.list') return { items: [] }
+      if (command.operation === 'dev.session.delete') return new Error('busy')
+      return {}
+    })
+    expect(await closeSession(refused, scope, { id: 's1', generation: 1 })).toEqual({
+      ok: true,
+      value: 'archived',
+    })
   })
 
   test('a session that cannot be read is archived, never deleted', async () => {

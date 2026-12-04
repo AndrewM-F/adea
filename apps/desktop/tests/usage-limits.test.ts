@@ -161,6 +161,7 @@ describe('the host', () => {
       platform?: NodeJS.Platform
       findCli?: (provider: 'claude' | 'codex') => string | undefined
       runCli?: (argv: readonly string[]) => Promise<number>
+      now?: () => number
     } = {}
   ) {
     const home = tempDir()
@@ -180,7 +181,7 @@ describe('the host', () => {
         platform: options.platform ?? 'linux',
         env: {},
         fetch,
-        now: () => NOW,
+        now: options.now ?? (() => NOW),
         keys: {
           get: (provider) => keys.get(provider),
           set: (provider, value) => void keys.set(provider, value),
@@ -224,14 +225,14 @@ describe('the host', () => {
     expect(requests).toHaveLength(0)
   })
 
-  test('a sign-in found here is not read until Connect', async () => {
+  test('a key or cookie database found here is not read until Connect', async () => {
     const { home, host, requests } = setup()
-    write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 'codex-token' } })
     write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
       opencode: { type: 'api', key: 'oc-key' },
     })
+    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
     const accounts = await host().read()
-    for (const provider of ['codex', 'opencode'] as const)
+    for (const provider of ['cursor', 'opencode'] as const)
       expect(accounts.find((account) => account.provider === provider)).toMatchObject({
         detected: true,
         connected: false,
@@ -239,6 +240,70 @@ describe('the host', () => {
         state: 'off',
       })
     expect(requests).toHaveLength(0)
+  })
+
+  test('Codex and Claude Code sign-in files are read with no Connect, and turning one off is kept', async () => {
+    const { home, host, requests, replies } = setup()
+    write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 'codex-token' } })
+    write(join(home, '.claude', '.credentials.json'), {
+      claudeAiOauth: { accessToken: 'claude-token', expiresAt: NOW + 3_600_000 },
+    })
+    replies.set('chatgpt.com', {
+      status: 200,
+      body: { rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } } },
+    })
+    replies.set('api.anthropic.com', { status: 200, body: { five_hour: { utilization: 30 } } })
+    const accounts = await host().read()
+    for (const provider of ['claude', 'codex'] as const)
+      expect(accounts.find((account) => account.provider === provider)).toMatchObject({
+        detected: true,
+        connected: true,
+        needsConsent: false,
+        state: 'ok',
+      })
+    expect(requests.map((request) => new URL(request.url).hostname).toSorted()).toEqual([
+      'api.anthropic.com',
+      'api.anthropic.com',
+      'chatgpt.com',
+    ])
+    // Off is the person's choice, and a restart keeps it.
+    await host().connect('codex', false)
+    const restarted = await host().read()
+    expect(restarted.find((account) => account.provider === 'codex')).toMatchObject({
+      connected: false,
+      state: 'off',
+    })
+  })
+
+  test('an isolated profile reads no sign-in file, even with no Connect', async () => {
+    const home = tempDir()
+    write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 'codex-token' } })
+    const requests: string[] = []
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      hostSignIns: false,
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      fetch: async (url) => {
+        requests.push(url)
+        return { status: 500, json: async () => ({}) }
+      },
+    })
+    const codex = (await host.read()).find((account) => account.provider === 'codex')!
+    expect(codex).toMatchObject({ detected: false, connected: false, state: 'missing' })
+    expect(requests).toHaveLength(0)
+  })
+
+  test('the Keychain Connect is remembered across restarts', async () => {
+    const { host, replies, keychainReads } = setup({ platform: 'darwin' })
+    replies.set('api.anthropic.com', { status: 200, body: { five_hour: { utilization: 50 } } })
+    await host().connect('claude', true)
+    // A new process (a restart or an update) reads it again without asking.
+    const claude = (await host().read()).find((account) => account.provider === 'claude')!
+    expect(claude).toMatchObject({ connected: true, needsConsent: false, state: 'ok' })
+    expect(keychainReads()).toBe(1)
   })
 
   test('Codex and OpenCode sign-ins are read after Connect, with their own credentials', async () => {
@@ -418,6 +483,84 @@ describe('the host', () => {
       ['/bin/codex', 'login'],
     ])
     await expect(limits.renew('cursor')).rejects.toThrow()
+  })
+
+  test('an expired Claude token keeps the last reading on Home until Claude Code renews it', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at })
+    const credentials = (token: string, expiresAt: number) =>
+      write(join(ctx.home, '.claude', '.credentials.json'), {
+        claudeAiOauth: { accessToken: token, expiresAt, subscriptionType: 'pro' },
+      })
+    credentials('first', NOW + 60_000)
+    ctx.replies.set('api.anthropic.com', {
+      status: 200,
+      body: {
+        five_hour: { utilization: 40, resets_at: new Date(NOW + 3_600_000).toISOString() },
+        seven_day: { utilization: 10, resets_at: new Date(NOW + 86_400_000).toISOString() },
+      },
+    })
+    const limits = ctx.host()
+    expect((await limits.read()).find((a) => a.provider === 'claude')!.state).toBe('ok')
+
+    // Hours later the token has expired and Claude Code has not run: the figures stay, marked.
+    at = NOW + 2 * 3_600_000
+    const sent = ctx.requests.length
+    const stale = (await limits.read({ refresh: true })).find((a) => a.provider === 'claude')!
+    expect(stale).toMatchObject({
+      state: 'expired',
+      stale: true,
+      plan: 'Pro',
+      fetchedAt: new Date(NOW).toISOString(),
+    })
+    // The 5-hour window reset since: nothing used is known since then.
+    expect(stale.windows.map((window) => window.usedPercent)).toEqual([0, 10])
+    // An expired token is never sent.
+    expect(ctx.requests).toHaveLength(sent)
+    // A restart still has them.
+    expect((await ctx.host().read()).find((a) => a.provider === 'claude')!.stale).toBe(true)
+
+    // Claude Code rotates its own sign-in; the next due read takes the new token.
+    credentials('second', at + 8 * 3_600_000)
+    at += 2 * 60_000
+    await limits.read()
+    const fresh = (await limits.read({ refresh: true })).find((a) => a.provider === 'claude')!
+    expect(fresh).toMatchObject({ state: 'ok', fetchedAt: new Date(at).toISOString() })
+    expect(fresh.stale).toBeUndefined()
+    expect(ctx.requests.at(-1)!.headers.Authorization).toBe('Bearer second')
+  })
+
+  test('a failing provider keeps its last reading and is retried with growing waits', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at })
+    write(join(ctx.home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
+    ctx.replies.set('chatgpt.com', {
+      status: 200,
+      body: { rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000 } } },
+    })
+    const limits = ctx.host()
+    await limits.read()
+    ctx.replies.set('chatgpt.com', { status: 503 })
+    const attempts: number[] = []
+    // Poll every 30 seconds for an hour, as Home does, while ChatGPT keeps failing.
+    for (let step = 1; step <= 120; step += 1) {
+      at = NOW + step * 30_000
+      const before = ctx.requests.length
+      await limits.read()
+      // Let a background read settle before the next poll.
+      await Bun.sleep(0)
+      if (ctx.requests.length > before) attempts.push((at - NOW) / 60_000)
+    }
+    // 2 minutes after the good read, then 2, 4, 8, 16 and 30 minutes apart.
+    expect(attempts).toEqual([2, 4, 8, 16, 32])
+    const codex = (await limits.read()).find((a) => a.provider === 'codex')!
+    expect(codex).toMatchObject({
+      state: 'error',
+      message: 'The provider answered 503',
+      stale: true,
+      fetchedAt: new Date(NOW).toISOString(),
+    })
+    expect(codex.windows[0]!.usedPercent).toBe(25)
   })
 
   test('a turned-off provider is not read, and results are cached across restarts', async () => {

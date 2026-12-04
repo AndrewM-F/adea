@@ -88,3 +88,21 @@ describe('app icon setting', () => {
     expect(kept.applies).toEqual(['violet'])
   })
 })
+
+describe('app icon choices', () => {
+  test('each picture-only choice names itself in a tip on hover', async () => {
+    const { container } = mount({ save: async () => true })
+    const option = container.querySelector<HTMLButtonElement>('button[aria-label="Violet"]')!
+    // Still a choice in the group, not a plain button.
+    expect(option.getAttribute('aria-pressed')).toBe('false')
+    expect(
+      container.querySelector('button[aria-label="White"]')!.getAttribute('aria-pressed')
+    ).toBe('true')
+    option.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+    option.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+    await waitFor(
+      () => document.querySelector('[role="tooltip"]:not([hidden])')?.textContent === 'Violet',
+      'the Violet tip'
+    )
+  })
+})

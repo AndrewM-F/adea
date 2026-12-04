@@ -81,6 +81,7 @@ export function GroupLeadTurnRun(props: {
         {(turn) => (
           <Loading fallback={<LoadingIndicator label="Loading this turn" />}>
             <LeadTurnControls
+              class="mx-5"
               client={props.client}
               workspaceId={props.workspaceId}
               channelId={props.channelId}

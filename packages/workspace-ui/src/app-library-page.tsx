@@ -347,11 +347,13 @@ export function AppLibraryPage(props: {
       </div>
       <footer class="workspace-app-library__footer">
         <p>Drag to reorder.</p>
-        <p class="visually-hidden" role="status" aria-live="polite">
-          {announcement()}
+        <p class="workspace-app-library__footer-note">
+          Plugins, skills and connectors live in Plugins.
         </p>
-        <p>Plugins, skills and connectors live in Plugins.</p>
       </footer>
+      <p class="visually-hidden" role="status" aria-live="polite">
+        {announcement()}
+      </p>
     </main>
   )
 }

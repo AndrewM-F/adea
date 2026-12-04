@@ -252,26 +252,26 @@ export function NavMenuItems(
     </props.Item>
   )
   return (
-    <For each={props.items}>
+    <For each={props.items} keyed={(item) => item.id}>
       {(item) => (
         <>
-          <Show when={item.separatorBefore}>
+          <Show when={item().separatorBefore}>
             <props.Separator />
           </Show>
           <Show
-            when={item.choices && item.choices.length > 0 ? item.choices : undefined}
+            when={item().choices?.length ? item().choices : undefined}
             fallback={
               <props.Item
-                variant={item.destructive ? 'destructive' : 'default'}
-                data-menu-item-id={item.id}
-                disabled={item.disabled}
-                onSelect={() => select(item.id)}
+                variant={item().destructive ? 'destructive' : 'default'}
+                data-menu-item-id={item().id}
+                disabled={item().disabled}
+                onSelect={() => select(item().id)}
                 onKeyDown={pressOnKey}
               >
-                <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
-                {item.label}
-                <Show when={item.hint}>
-                  <span class="ms-auto ps-4 text-2xs text-muted-foreground">{item.hint}</span>
+                <Dynamic component={NAV_MENU_ICONS[item().id]} aria-hidden="true" />
+                {item().label}
+                <Show when={item().hint}>
+                  <span class="ms-auto ps-4 text-2xs text-muted-foreground">{item().hint}</span>
                 </Show>
               </props.Item>
             }
@@ -279,15 +279,15 @@ export function NavMenuItems(
             {(choices) => {
               const { Sub, SubTrigger, SubContent } = props
               if (!Sub || !SubTrigger || !SubContent)
-                return <For each={choices()}>{(choice) => choiceItem(item, choice)}</For>
+                return <For each={choices()}>{(choice) => choiceItem(item(), choice)}</For>
               return (
                 <Sub>
-                  <SubTrigger data-menu-item-id={item.id}>
-                    <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
-                    {item.label}
+                  <SubTrigger data-menu-item-id={item().id}>
+                    <Dynamic component={NAV_MENU_ICONS[item().id]} aria-hidden="true" />
+                    {item().label}
                   </SubTrigger>
                   <SubContent>
-                    <For each={choices()}>{(choice) => choiceItem(item, choice)}</For>
+                    <For each={choices()}>{(choice) => choiceItem(item(), choice)}</For>
                   </SubContent>
                 </Sub>
               )
