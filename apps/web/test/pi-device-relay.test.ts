@@ -960,6 +960,65 @@ test('a queued command whose machine dropped before answering stays queued and i
   })
 })
 
+test('a queued command still reads as queued to its session while its machine runs it', async () => {
+  const stored = new Map<string, unknown>()
+  let at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const read = (principal: string) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(
+        `https://pi-device-relay.invalid/queued?principal=${principal}&command=cmd_running0`,
+        { method: 'GET' }
+      ),
+      accept
+    )
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'r'.repeat(32), envelope: queuedEnvelope('cmd_running0', at) },
+    })
+  ).toMatchObject({})
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const delivering = hub.deliverQueued(runtimeNodeRefId)
+  await sentAtLeast(socket, 1)
+  // The machine is running it: the session that polls now must not read it as gone (a 404 made
+  // the browser forget the command, so its answer was collected only after a reload).
+  expect(await (await read('user:alice')).json()).toMatchObject({
+    state: 'queued',
+    deviceId: runtimeNodeRefId,
+  })
+  // Still only for its sender, and it is not queued a second time meanwhile.
+  expect((await read('user:mallory')).status).toBe(404)
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 's'.repeat(32), envelope: queuedEnvelope('cmd_running0', at) },
+    })
+  ).toBe('RELAY_QUEUE_FULL')
+  // It cannot be withdrawn once it is out.
+  expect(await hub.withdraw('user:alice', 'cmd_running0')).toBe(false)
+  await answerFrames(hub, socket, 1, () => 200)
+  expect(await delivering).toBe(1)
+  expect(await (await read('user:alice')).json()).toMatchObject({ state: 'answered', status: 200 })
+  expect([...stored.keys()].filter((key) => key.startsWith('flight:'))).toEqual([])
+
+  // A marker left behind by a relay object that restarted mid-run does not read as queued forever.
+  stored.set('flight:cmd_orphan00', {
+    deviceId: runtimeNodeRefId,
+    principalId: 'user:alice',
+    expiresAt: at + 600_000,
+    sentAt: at,
+  })
+  expect(await hub.queuedResult('user:alice', 'cmd_orphan00')).toMatchObject({ state: 'queued' })
+  at += 1_000 + 60_000
+  expect(await hub.queuedResult('user:alice', 'cmd_orphan00')).toBeUndefined()
+  expect(stored.has('flight:cmd_orphan00')).toBe(false)
+})
+
 test('a queued command the machine could not take yet (its host was not ready) stays queued', async () => {
   const stored = new Map<string, unknown>()
   const at = Date.parse('2026-10-31T12:00:00.000Z')
