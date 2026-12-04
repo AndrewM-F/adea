@@ -90,13 +90,14 @@ test('no account: add a provider from the list, and its models are ready to choo
 
 /**
  * Opens the Octy direct conversation as a person does: from the Agents roster the first time,
- * and from the Conversations list once it exists.
+ * and from the Conversations list once it exists. The list names it after Octy and its first
+ * message ('hello octy', sent by the first conversation flow below).
  */
 async function openOctyConversation(page: Page, existing = true) {
   if (existing) {
     await page
       .getByRole('navigation', { name: 'Conversations' })
-      .getByRole('button', { name: 'Octy', exact: true })
+      .getByRole('button', { name: 'Octy · hello octy', exact: true })
       .click()
   } else {
     await page.getByText('Start with an Agent').first().click()
