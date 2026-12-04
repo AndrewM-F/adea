@@ -57,6 +57,21 @@ describe('desktop workspace HTTP boundary', () => {
     ).toThrow('Desktop auth trusted origins are invalid')
   })
 
+  test('parses the configured origins once per value, and never keeps an invalid one (adea#324)', () => {
+    const configured = { DESKTOP_AUTH_TRUSTED_ORIGINS: SHELL_ORIGIN, NODE_ENV: 'production' }
+    const first = desktopTrustedOrigins(configured)
+    expect(desktopTrustedOrigins({ ...configured })).toBe(first)
+    const other = desktopTrustedOrigins({ NODE_ENV: 'production' })
+    expect(other).not.toBe(first)
+    expect(() =>
+      desktopTrustedOrigins({ DESKTOP_AUTH_TRUSTED_ORIGINS: 'app://localhost' })
+    ).toThrow('Desktop auth trusted origins are invalid')
+    expect(() =>
+      desktopTrustedOrigins({ DESKTOP_AUTH_TRUSTED_ORIGINS: 'app://localhost' })
+    ).toThrow('Desktop auth trusted origins are invalid')
+    expect(desktopTrustedOrigins(configured)).toEqual(first)
+  })
+
   test('recognizes only an explicitly marked request from a trusted packaged origin', () => {
     expect(trustedDesktopWorkspaceRequest(request(SHELL_ORIGIN), trustedOrigins)).toBe(true)
     expect(
