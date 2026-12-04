@@ -1468,6 +1468,8 @@ test('the active workspace accent themes the app and a workspace without one kee
 test('the artifact detail keeps the surface header composition', async ({ page }) => {
   await mockWorkspace(page)
   await page.goto('/?view=agent')
+  // The Agent view opens on the Agents list; a conversation brings its composer.
+  await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   const composer = page.locator('textarea[id^="composer-"]')
   await expect(composer).toBeVisible()
   // Artifacts are found through workspace search; conversation search reads opened messages only.
