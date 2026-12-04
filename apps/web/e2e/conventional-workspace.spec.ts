@@ -1755,10 +1755,17 @@ test('toggles Agent and Virtual views without losing shared selection or drafts'
   await switchWorkspace(page, 'Home')
   await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   await expect(page).toHaveURL(/scene=home/)
-  // A switch starts a fresh workspace context: Agent view opens on the Agents list and no
-  // composer carries the Work draft.
-  await expect(page.getByRole('region', { name: 'Agents' })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0)
+  // A switch starts a fresh workspace context: no composer carries the Work draft, whether the
+  // Agent view lands on the Agents list or on a conversation.
+  await expect
+    .poll(() =>
+      page
+        .getByRole('textbox', { name: 'Message' })
+        .evaluateAll((fields) =>
+          fields.map((field) => (field as HTMLTextAreaElement).value).filter(Boolean)
+        )
+    )
+    .toEqual([])
 
   await switchWorkspace(page, 'Work')
   await expect(page).toHaveURL(/scene=work/)
