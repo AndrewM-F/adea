@@ -6,9 +6,18 @@
 // loopback HTTP. Environment: ADEA_PI_HOST_BUNDLE, SIDECAR_PORT, PI_HOST_PORT, WORKSPACE_ID,
 // MODEL_API_KEY. It prints `READY` once the host answers.
 import { createHash, randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { fakeModelProviderSource } from '../../../desktop/tests/support/fake-model-provider'
 import { createLocalAgent } from '../../../desktop/shell/src/local-agent/service'
@@ -28,7 +37,31 @@ const hostPort = Number(required('PI_HOST_PORT'))
 const workspaceId = required('WORKSPACE_ID')
 const apiKey = required('MODEL_API_KEY')
 
-const dir = mkdtempSync(join(tmpdir(), 'agent-view-local-'))
+/**
+ * Whether the Pi host will trust a store under `base`: it refuses one with an ancestor that is
+ * neither root's nor ours, or that others can write without the sticky bit
+ * (PI_HOST_STORE_OWNERSHIP_DIRECTORY_NOT_TRUSTED). A CI job's TMPDIR can be such a directory.
+ */
+function trustedBase(base: string): boolean {
+  const uid = process.getuid?.()
+  if (uid === undefined) return true
+  try {
+    let path = realpathSync(base)
+    for (;;) {
+      const info = lstatSync(path)
+      const shared = (info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0
+      if (!info.isDirectory() || (info.uid !== 0 && info.uid !== uid) || shared) return false
+      if (dirname(path) === path) return true
+      path = dirname(path)
+    }
+  } catch {
+    return false
+  }
+}
+
+const base = [tmpdir(), homedir(), '/tmp'].find(trustedBase) ?? tmpdir()
+// mkdtemp makes the directory 0700 and ours, as the host requires of the store's own directory.
+const dir = mkdtempSync(join(base, 'agent-view-local-'))
 copyFileSync(bundle, join(dir, 'pi-host.js'))
 writeFileSync(join(dir, 'fake.js'), fakeModelProviderSource(apiKey))
 const wrapper = "import './fake.js'\nawait import('./pi-host.js')\n"
