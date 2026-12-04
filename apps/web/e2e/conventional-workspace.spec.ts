@@ -2917,6 +2917,8 @@ test('retains drafts across navigation and reloads at supported breakpoints', as
   await openProjectConversation(page, 'Product')
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(draft)
   await page.reload()
+  // A reload opens on the Agents list (7020781e3); the draft waits in the project conversation.
+  await openProjectConversation(page, 'Product')
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(draft)
 
   for (const width of [320, 768, 1024, 1440]) {
