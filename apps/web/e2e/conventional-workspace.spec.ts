@@ -1728,7 +1728,7 @@ test('toggles Agent and Virtual views without losing shared selection or drafts'
     'Meta+K Control+K'
   )
   // Notifications lives in the top bar now, not on the global rail.
-  await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Notifications(,|$)/ })).toBeVisible()
   await expect(
     globalNavigation.getByRole('button', { name: 'Notifications (coming soon)' })
   ).toHaveCount(0)
@@ -4436,7 +4436,7 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
   const contextToggle = toolbar.getByRole('button', {
     name: /^(Expand|Collapse) contextual sidebar$/,
   })
-  const notifications = toolbar.getByRole('button', { name: 'Notifications', exact: true })
+  const notifications = toolbar.getByRole('button', { name: /^Notifications(,|$)/ })
   const utilityToggle = toolbar.getByRole('button', {
     name: /^(Expand|Collapse) threads$/,
   })
@@ -4658,7 +4658,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
     toolbar.locator('[data-slot="workspace-switcher"]'),
     toolbar.getByRole('button', { name: 'Runtime resources', exact: true }),
     toolbar.getByRole('button', { name: 'Appearance settings', exact: true }),
-    toolbar.getByRole('button', { name: 'Notifications', exact: true }),
+    toolbar.getByRole('button', { name: /^Notifications(,|$)/ }),
     toolbar.getByRole('button', { name: /^(Expand|Collapse) threads$/ }),
   ]
 
@@ -4713,7 +4713,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
       }
     }
     await expectWorkspaceSwitcherChrome(controls[3]!)
-    await expect(toolbar.getByRole('button', { name: 'Notifications', exact: true })).toBeEnabled()
+    await expect(toolbar.getByRole('button', { name: /^Notifications(,|$)/ })).toBeEnabled()
     await expect
       .poll(
         () =>
@@ -4783,7 +4783,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   const trailing = [
     toolbar.getByRole('button', { name: 'Runtime resources', exact: true }),
     toolbar.getByRole('button', { name: 'Appearance settings', exact: true }),
-    toolbar.getByRole('button', { name: 'Notifications', exact: true }),
+    toolbar.getByRole('button', { name: /^Notifications(,|$)/ }),
     toolbar.getByRole('button', { name: /^(Expand|Collapse) utility sidebar$/ }),
   ]
   for (const width of [320, 390]) {

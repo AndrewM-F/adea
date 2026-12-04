@@ -40,7 +40,7 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
   }
   // The bell opens the notifications sheet (Home's Needs you) and closes it again; it never opens
   // Settings.
-  const notifications = page.getByRole('button', { name: 'Notifications', exact: true })
+  const notifications = page.getByRole('button', { name: /^Notifications(,|$)/ })
   await expect(notifications).toBeEnabled()
   await notifications.hover()
   await expect(page.getByRole('tooltip')).toHaveText('Open notifications')

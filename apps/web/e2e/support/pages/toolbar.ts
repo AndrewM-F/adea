@@ -43,7 +43,7 @@ export class Toolbar {
     return this.root.getByRole('button', { name: 'Appearance settings', exact: true })
   }
   get notifications() {
-    return this.root.getByRole('button', { name: 'Notifications', exact: true })
+    return this.root.getByRole('button', { name: /^Notifications(,|$)/ })
   }
 
   /** The switcher, once it names `workspace` as the current one. */

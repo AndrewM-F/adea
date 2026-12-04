@@ -48,7 +48,7 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { CornerBadge } from '@adea-ai/ui/components/ui/badge'
+import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
@@ -778,8 +778,10 @@ export type WorkspaceNavigationProps = Readonly<{
   workspaces: readonly WorkspaceSummary[]
 }>
 
+// Written as the toggle's corner badge shows the count (9+ past nine), so the visible count
+// stays part of the toggle's name.
 const relayApprovalLabel = (count: number) =>
-  count === 1 ? '1 request waiting' : `${count} requests waiting`
+  `${cornerBadgeLabel(count)} ${count === 1 ? 'request' : 'requests'} waiting`
 
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 /**
