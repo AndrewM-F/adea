@@ -82,23 +82,42 @@ const model = {
   runState: async () => 'starting' as const,
 }
 
-/** A CLI in a terminal: it echoes what is typed and answers on Enter, like a line-mode REPL. */
-function fakeCli(answer: (line: string) => string) {
-  const lines = ['aider v1', '> ']
+/**
+ * A CLI in a terminal: it echoes what is typed and answers on Enter, like a line-mode REPL. With
+ * `dropFirst`, it loses the first thing typed, as a CLI that is still starting does. With `menu`,
+ * it first asks its own question, which takes keys only and drops typed text until Enter answers.
+ */
+function fakeCli(
+  answer: (line: string) => string,
+  options: { dropFirst?: boolean; menu?: boolean } = {}
+) {
+  const lines = options.menu
+    ? ['Trust this folder?', '> 1. Trust and continue', '  2. Back']
+    : ['aider v1', '> ']
+  let asking = options.menu ?? false
   const listeners = new Set<() => void>()
   const written: string[] = []
   let typed = ''
+  let drop = options.dropFirst ?? false
   const draw = () => {
     for (const listener of listeners) listener()
   }
   const bridge = {
     write: (text: string) => {
       written.push(text)
-      if (text === '\r') {
-        lines[lines.length - 1] = `> ${typed}`
+      if (asking) {
+        if (text === '\r') {
+          asking = false
+          lines.splice(0, lines.length, 'aider v1', '> ')
+        }
+      } else if (text === '\r') {
         lines.push(answer(typed), '> ')
         typed = ''
-      } else if (!text.startsWith('\x1b')) typed += text
+      } else if (drop) drop = false
+      else if (!text.startsWith('\x1b')) {
+        typed += text
+        lines[lines.length - 1] = `> ${typed}`
+      }
       draw()
       return true
     },
@@ -204,6 +223,46 @@ test('a first message left by a chat launch is typed in once the CLI has drawn a
   expect(cli.written).toEqual(['first question', '\r'])
   await until(() => (host.textContent ?? '').includes('Answer to first question'))
 })
+
+test('a message a starting CLI dropped is typed again before Enter', async () => {
+  const cli = fakeCli((line) => `Got ${line}`, { dropFirst: true })
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  const textarea = host.querySelector('textarea')!
+  textarea.value = 'are you there'
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+  await until(() => cli.written.includes('\r'), 4_000)
+  expect(cli.written).toEqual(['are you there', 'are you there', '\r'])
+  await until(() => (host.textContent ?? '').includes('Got are you there'))
+}, 10_000)
+
+test('a message the CLI never showed is not submitted: its own question shows to answer', async () => {
+  const cli = fakeCli((line) => `Got ${line}`, { menu: true })
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  const textarea = host.querySelector('textarea')!
+  textarea.value = 'hello'
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+  await until(() => host.querySelector('[data-chat-tui-unsent]') !== null, 5_000)
+  // Enter would have answered the CLI's menu for the person.
+  expect(cli.written).toEqual(['hello', 'hello'])
+  const reply = host.querySelector('[data-chat-tui-reply]')!
+  expect(reply.textContent).toContain('Trust this folder?')
+  host.querySelector<HTMLButtonElement>('[data-chat-tui-keys] button[aria-label="Enter"]')!.click()
+  await until(() => cli.written.length === 3)
+  host.querySelector<HTMLButtonElement>('[data-chat-tui-resend]')!.click()
+  await until(() => (host.textContent ?? '').includes('Got hello'), 5_000)
+  expect(cli.written.slice(3)).toEqual(['hello', '\r'])
+  expect(host.querySelector('[data-chat-tui-unsent]')).toBeNull()
+}, 10_000)
 
 test('without its terminal mounted here, chat still points at the terminal', async () => {
   const host = mount()

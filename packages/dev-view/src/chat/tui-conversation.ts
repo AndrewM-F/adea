@@ -8,8 +8,16 @@
 import { createEffect, createRoot, onCleanup, untrack, type Accessor } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
-import type { TuiBridge, TuiScreen } from '../terminal/tui-bridge'
-import { TUI_KEYS, tuiInputBytes, tuiReply, tuiScreenWorking, type TuiKey } from './model/tui-reply'
+import type { TuiBridge } from '../terminal/tui-bridge'
+import type { TuiScreen } from '../terminal/tui-screen'
+import {
+  TUI_KEYS,
+  tuiInputBytes,
+  tuiReply,
+  tuiScreenWorking,
+  tuiShowsTyped,
+  type TuiKey,
+} from './model/tui-reply'
 
 export type TuiTurn = Readonly<{
   id: string
@@ -18,6 +26,11 @@ export type TuiTurn = Readonly<{
   /** The CLI's reply so far, read off its screen. */
   reply: string
   state: 'working' | 'done'
+  /**
+   * The message never showed in the CLI, so Enter was not pressed: the CLI is busy with its own
+   * question (a menu, a trust prompt), which the reply shows for the keys to answer.
+   */
+  unsent?: boolean
   sentAt: string
   /** The screen as it stood when the message was sent: the reply is what changed since. */
   before: TuiScreen
@@ -30,15 +43,33 @@ export const TUI_REPLY_SETTLED_MS = 4_000
 /** How long a message waits for the CLI to draw anything before chat stops saying it works. */
 export const TUI_FIRST_OUTPUT_MS = 15_000
 /** A CLI that just started is ready for its first message once its screen holds this long. */
-export const TUI_READY_QUIET_MS = 800
+export const TUI_READY_QUIET_MS = 1_500
 /** A CLI whose start chat did not see draw is taken as ready after this long. */
 export const TUI_READY_SILENT_MS = 3_000
 /** The longest a first message waits for its CLI to start drawing. */
 export const TUI_READY_MAX_MS = 20_000
 /** Between the message and its Enter, so a CLI does not read the Enter as part of a paste. */
 const SUBMIT_DELAY_MS = 40
+/**
+ * How long a typed message gets to show on screen before it is typed again, once: a CLI that is
+ * still starting can drop what was typed (seen with Codex and OpenCode on a first message).
+ */
+export const TUI_ECHO_WAIT_MS = 1_500
+const ECHO_POLL_MS = 50
 const READ_COALESCE_MS = 80
 const TICK_MS = 250
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Whether `check` holds within `ms`, polling. */
+async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
+  const until = Date.now() + ms
+  while (!check()) {
+    if (Date.now() >= until) return false
+    await delay(ECHO_POLL_MS)
+  }
+  return true
+}
 
 const store = createRoot(() => {
   const [turns, setTurns] = createCurrentSignal<ReadonlyMap<string, readonly TuiTurn[]>>(
@@ -102,6 +133,8 @@ export type TuiConversation = Readonly<{
   stop: () => void
   /** Presses a key in the CLI (its menus and prompts). */
   press: (key: TuiKey) => void
+  /** Sends an unsent message again (once the CLI's own question is answered). */
+  resend: (turnId: string) => Promise<void>
 }>
 
 /**
@@ -134,7 +167,8 @@ export function createTuiConversation(options: {
     const key = untrack(options.sessionKey)
     const bridge = untrack(options.bridge)
     const latest = untrack(() => tuiTurns(key)).at(-1)
-    if (!bridge || !latest) return
+    // A finished reply stays as it ended: later screens hold the next message being typed.
+    if (!bridge || !latest || (latest.state !== 'working' && !finish)) return
     const screen = bridge.screen()
     const reply = tuiReply(latest.before, screen, latest.text)
     hint = tuiScreenWorking(latest.before, screen)
@@ -193,12 +227,39 @@ export function createTuiConversation(options: {
     if (!bridge) throw new Error('The terminal this session runs in is not open.')
     const key = untrack(options.sessionKey)
     const before = bridge.screen()
-    const bytes = tuiInputBytes(text, bridge.bracketedPaste())
-    if (!bridge.write(bytes.body)) throw new Error('The terminal did not take the message.')
-    await new Promise((resolve) => setTimeout(resolve, SUBMIT_DELAY_MS))
+    const typeIn = async () => {
+      // Asked each time: a CLI that was still starting may turn bracketed paste on meanwhile.
+      const bytes = tuiInputBytes(text, bridge.bracketedPaste())
+      if (!bridge.write(bytes.body)) throw new Error('The terminal did not take the message.')
+      return waitFor(() => tuiShowsTyped(before, bridge.screen(), text), TUI_ECHO_WAIT_MS)
+    }
+    const shown = (await typeIn()) || (await typeIn())
+    if (!shown) {
+      // Enter now would answer whatever the CLI is asking (Codex's folder trust menu picks
+      // "Trust and continue"). Show what it asks instead, for the person to answer.
+      const asked = bridge.screen()
+      // Nothing counted as seen, from the screen top: the reply is what is on screen now.
+      const blank: TuiScreen = { lines: [], top: asked.top, alternate: asked.alternate }
+      updateTurns(key, (current) => [
+        ...current.map((turn) =>
+          turn.state === 'working' ? { ...turn, state: 'done' as const } : turn
+        ),
+        {
+          id: `tui-${randomId()}`,
+          text,
+          reply: tuiReply(blank, asked, ''),
+          state: 'done',
+          unsent: true,
+          sentAt: new Date(now()).toISOString(),
+          before: blank,
+        },
+      ])
+      return
+    }
+    await delay(SUBMIT_DELAY_MS)
     // Before the Enter: a CLI can answer before the write returns.
     restartWatch()
-    bridge.write(bytes.submit)
+    bridge.write(tuiInputBytes(text, false).submit)
     updateTurns(key, (current) => [
       // A newer message ends the reply before it where it stands.
       ...current.map((turn) =>
@@ -248,5 +309,14 @@ export function createTuiConversation(options: {
     }
   )
 
-  return { turns, working, send, stop: () => press('escape'), press }
+  /** Sends an unsent message again, in place of its turn. */
+  const resend = async (turnId: string) => {
+    const key = untrack(options.sessionKey)
+    const turn = untrack(turns).find((candidate) => candidate.id === turnId)
+    if (!turn?.unsent) return
+    updateTurns(key, (current) => current.filter((candidate) => candidate.id !== turnId))
+    await send(turn.text)
+  }
+
+  return { turns, working, send, resend, stop: () => press('escape'), press }
 }

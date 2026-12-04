@@ -8,15 +8,7 @@
 import { createRoot } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
-
-/** The terminal's text, one entry per logical line (rows a long line wrapped onto are joined). */
-export type TuiScreen = Readonly<{
-  lines: readonly string[]
-  /** The index in `lines` of the first line on screen; scrollback sits above it. */
-  top: number
-  /** The program drew on the alternate screen (a full-screen TUI): there is no scrollback. */
-  alternate: boolean
-}>
+import type { TuiScreen } from './tui-screen'
 
 export type TuiBridge = Readonly<{
   /** Writes bytes to the program as typed input. False when the terminal refused them. */
@@ -51,40 +43,4 @@ export function registerTuiBridge(terminalId: string, bridge: TuiBridge): () => 
 /** The bridge of the mounted pane showing `terminalId`, if one is mounted. Reactive. */
 export function tuiBridge(terminalId: string | undefined): TuiBridge | undefined {
   return terminalId ? registry.bridges().get(terminalId) : undefined
-}
-
-/** The part of xterm's buffer API the screen read uses. */
-export type TuiBufferSource = Readonly<{
-  buffer: {
-    readonly active: {
-      readonly type: 'normal' | 'alternate'
-      readonly baseY: number
-      readonly length: number
-      getLine(
-        y: number
-      ): { readonly isWrapped: boolean; translateToString(trimRight?: boolean): string } | undefined
-    }
-  }
-}>
-
-/** Reads the active buffer as logical lines, so a reply does not break where the screen wrapped. */
-export function readTuiScreen(source: TuiBufferSource): TuiScreen {
-  const buffer = source.buffer.active
-  const lines: string[] = []
-  let top = 0
-  for (let y = 0; y < buffer.length; y++) {
-    const line = buffer.getLine(y)
-    if (!line) continue
-    // Untrimmed, so a space at the wrap point survives the join; each line is trimmed once joined.
-    const text = line.translateToString(false)
-    const joins = line.isWrapped && lines.length > 0
-    if (y === buffer.baseY) top = joins ? lines.length - 1 : lines.length
-    if (joins) lines[lines.length - 1] += text
-    else lines.push(text)
-  }
-  return {
-    lines: lines.map((line) => line.trimEnd()),
-    top,
-    alternate: buffer.type === 'alternate',
-  }
 }

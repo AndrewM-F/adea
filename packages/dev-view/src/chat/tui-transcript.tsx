@@ -6,13 +6,14 @@
  */
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { ArrowDown, ArrowUp, CornerDownLeft } from '@lucide/solid'
+import { ArrowDown, ArrowUp, CornerDownLeft, RotateCcw } from '@lucide/solid'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   Message,
+  MessageAction,
   MessageActions,
   MessageContent,
   MessageCopyAction,
@@ -29,6 +30,7 @@ export function TuiTranscript(props: {
   resetKey: string
   turns: readonly TuiTurn[]
   onPress?: (key: TuiKey) => void
+  onResend?: (turnId: string) => void
 }): JSX.Element {
   return (
     <MessageScroller
@@ -49,6 +51,7 @@ export function TuiTranscript(props: {
               turn={turn()}
               last={index() === props.turns.length - 1}
               onPress={props.onPress}
+              onResend={props.onResend}
             />
           )}
         </For>
@@ -61,6 +64,7 @@ function TuiTurnView(props: {
   turn: TuiTurn
   last: boolean
   onPress?: (key: TuiKey) => void
+  onResend?: (turnId: string) => void
 }): JSX.Element {
   const working = () => props.turn.state === 'working'
   return (
@@ -72,6 +76,10 @@ function TuiTurnView(props: {
         data-entry-id={props.turn.id}
       >
         <Bubble>{props.turn.text}</Bubble>
+        {/* The CLI was asking its own question, so the message was not sent: the reply shows it. */}
+        <Show when={props.turn.unsent}>
+          <MessageFooter data-chat-tui-unsent="">Not sent</MessageFooter>
+        </Show>
       </Message>
       <Message
         role="assistant"
@@ -93,6 +101,17 @@ function TuiTurnView(props: {
           {(press) => (
             <MessageFooter>
               <MessageActions data-chat-tui-keys="">
+                <Show when={props.turn.unsent && props.onResend}>
+                  {(resend) => (
+                    <MessageAction
+                      label="Send again"
+                      data-chat-tui-resend=""
+                      onClick={() => resend()(props.turn.id)}
+                    >
+                      <RotateCcw />
+                    </MessageAction>
+                  )}
+                </Show>
                 <Show when={!working() && props.turn.reply}>
                   <MessageCopyAction text={props.turn.reply} />
                 </Show>
