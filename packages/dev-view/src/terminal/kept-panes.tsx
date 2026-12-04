@@ -85,10 +85,13 @@ export function createKeptPanes(options: {
       entries.set(key, entry)
     } else {
       const made = runWithOwner(owner, () =>
-        // One element around the pane, so what is kept and moved is always a node.
+        // One element around the pane, so what is kept and moved is always a node. It is a real
+        // box that fills the pane's host (dev-view.css `.dev-kept-pane`), never `display:
+        // contents`: the host's fill rule would then miss the pane, which sized itself to its
+        // content, and a terminal fitted to that width kept it (a narrow strip in a wide pane).
         createRoot((dispose) => ({
           nodes: (
-            <div class="contents" data-kept-pane="">
+            <div class="dev-kept-pane" data-kept-pane="">
               {render()}
             </div>
           ) as HTMLElement,
