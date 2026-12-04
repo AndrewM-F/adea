@@ -19,6 +19,7 @@ import type {
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
+  ArrowUp,
   ChevronRight,
   Copy,
   Download,
@@ -113,7 +114,6 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 
 export type SourceControlPaneProps = Readonly<{
   runtime: DevRuntimeService
@@ -147,9 +147,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     emptyStatusCache(0)
   )
   const status = (): GitStatusReply | undefined => statusCache().value
-  const [history, setHistory] = createSignal<
-    readonly { sha: string; subject: string; authorName: string }[]
-  >([])
+  const [history, setHistory] = createSignal<readonly HistoryCommit[]>([])
+  // Relative times are read against the moment the page loaded, so they never tick mid-read.
+  const [historyNow, setHistoryNow] = createSignal(Date.now())
   const [message, setMessage] = createSignal('')
   const [notice, setNotice] = createSignal<string | undefined>()
   // The row whose Discard is waiting on the confirmation dialog.
@@ -400,10 +400,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     if (!context || !activeScope) return
     const isLatest = historyRead.begin()
     try {
-      const page = await exec<{
-        items: readonly { sha: string; subject: string; authorName: string }[]
-      }>(context, activeScope, 'dev.git.history', { worktreeId: context.worktreeId, limit: 20 })
+      const page = await exec<{ items: readonly HistoryCommit[] }>(
+        context,
+        activeScope,
+        'dev.git.history',
+        { worktreeId: context.worktreeId, limit: 20 }
+      )
       if (!isLatest() || !sameWorktree(context)) return
+      setHistoryNow(Date.now())
       setHistory(page.items)
     } catch (reply) {
       if (!isLatest() || !sameWorktree(context)) return
@@ -596,45 +600,48 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         </ActionButton>
       </div>
       <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
+        {/* One line: a longer message scrolls inside the field. Enter or the submit shortcut
+            commits. */}
         <div class="dev-sc__commit">
-          <Textarea
-            variant="code"
-            rows={3}
+          <Input
+            type="text"
+            size="sm"
+            class="min-w-0 flex-1"
             aria-label="Commit message"
             placeholder="Commit message"
             value={message()}
             onInput={(event) => setMessage(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (!matchShortcut(event, 'focus.submit')) return
+              const submit =
+                matchShortcut(event, 'focus.submit') ||
+                (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+              if (!submit) return
               event.preventDefault()
               if (canCommit()) void run('commit', commitStaged)
             }}
           />
-          <div class="dev-sc__commit-actions">
+          <ActionButton
+            type="button"
+            size="sm"
+            tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
+            disabled={!canCommit()}
+            onClick={() => void run('commit', commitStaged)}
+          >
+            Commit
+          </ActionButton>
+          <Show when={remote.available()}>
             <ActionButton
               type="button"
-              size="sm"
-              class="min-w-0 flex-1"
-              tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
-              disabled={!canCommit()}
-              onClick={() => void run('commit', commitStaged)}
+              variant={remote.pushArmed() ? 'default' : 'outline'}
+              size="icon-sm"
+              aria-label={remote.pushArmed() ? 'Confirm push' : 'Push'}
+              tooltip={remote.pushHint()}
+              disabled={!remote.canPush()}
+              onClick={() => void remote.push()}
             >
-              Commit
+              <ArrowUp aria-hidden="true" />
             </ActionButton>
-            <Show when={remote.available()}>
-              <ActionButton
-                type="button"
-                variant="outline"
-                size="sm"
-                class="min-w-0 flex-1"
-                tooltip={remote.pushHint()}
-                disabled={!remote.canPush()}
-                onClick={() => void remote.push()}
-              >
-                {remote.pushArmed() ? 'Confirm push' : 'Push'}
-              </ActionButton>
-            </Show>
-          </div>
+          </Show>
         </div>
         <Show when={notice()}>
           {(shown) => (
@@ -728,13 +735,16 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             </ActionButton>
           </SectionHead>
           <Show when={sections().history}>
-            <ul class="dev-sc__rows" aria-label="Recent commits">
+            <ul class="dev-sc__history" aria-label="Recent commits">
               <For each={history()}>
-                {(commit) => (
-                  <li class="dev-sc__row dev-sc__row--plain" title={commit.sha}>
-                    <span class="dev-sc__row-name">{commit.subject}</span>
-                    <span class="dev-sc__row-dir">{commit.authorName}</span>
-                  </li>
+                {(commit, index) => (
+                  <HistoryRow
+                    commit={commit}
+                    head={index() === 0}
+                    first={index() === 0}
+                    last={index() === history().length - 1}
+                    now={historyNow()}
+                  />
                 )}
               </For>
             </ul>
@@ -1474,4 +1484,103 @@ function describeError(reply: unknown): string {
     return githubNotConnectedNotice
   // The message only: a raw error code means nothing to a person reading the pane.
   return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
+}
+
+type HistoryCommit = Readonly<{
+  sha: string
+  parents?: readonly string[]
+  authorName: string
+  authoredAt?: string
+  subject: string
+}>
+
+/** "4m", "3h", "2d", "5w", then a short date: the History column stays narrow. */
+function compactAge(iso: string | undefined, now: number): string {
+  const then = iso === undefined ? Number.NaN : Date.parse(iso)
+  if (Number.isNaN(then)) return ''
+  const minutes = Math.max(0, Math.floor((now - then) / 60_000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}d`
+  if (days < 60) return `${Math.floor(days / 7)}w`
+  return new Date(then).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+/** The author's first letter for the avatar: "A. Mahoney-Fernandes" is "A". */
+function authorInitial(name: string): string {
+  const letter = /[\p{L}\p{N}]/u.exec(name)?.[0]
+  return letter === undefined ? '?' : letter.toUpperCase()
+}
+
+/** A stable hue per author, so one person's commits read as one colour down the list. */
+function authorTone(name: string): number {
+  let hash = 0
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return hash % 4
+}
+
+/**
+ * One commit, one 26px row: a graph lane (HEAD filled, merges hollow), the author's avatar, the
+ * subject, and a relative time that becomes the short hash on hover. The full subject,
+ * author, date and hash are in the row's tooltip.
+ */
+function HistoryRow(props: {
+  commit: HistoryCommit
+  head: boolean
+  first: boolean
+  last: boolean
+  now: number
+}): JSX.Element {
+  const short = () => props.commit.sha.slice(0, 7)
+  const merge = () => (props.commit.parents?.length ?? 0) > 1
+  const when = () => {
+    const at = props.commit.authoredAt
+    if (at === undefined || Number.isNaN(Date.parse(at))) return ''
+    return new Date(at).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  }
+  const details = () =>
+    [props.commit.subject, [props.commit.authorName, when(), short()].filter(Boolean).join(' · ')]
+      .filter(Boolean)
+      .join('\n')
+  return (
+    <li class="dev-sc__commit-row" title={details()} data-sha={props.commit.sha}>
+      <span
+        class={cn('dev-sc__lane', {
+          'dev-sc__lane--up': !props.first,
+          'dev-sc__lane--down': !props.last,
+        })}
+        aria-hidden="true"
+      >
+        <span
+          class={cn('dev-sc__lane-dot', {
+            'dev-sc__lane-dot--head': props.head,
+            'dev-sc__lane-dot--merge': merge() && !props.head,
+          })}
+        />
+      </span>
+      <span
+        class="dev-sc__avatar"
+        data-tone={authorTone(props.commit.authorName)}
+        aria-hidden="true"
+      >
+        {authorInitial(props.commit.authorName)}
+      </span>
+      <span class="dev-sc__commit-subject">{props.commit.subject}</span>
+      <span class="sr-only">{`, ${props.commit.authorName}${when() ? `, ${when()}` : ''}`}</span>
+      <span class="dev-sc__commit-age" aria-hidden="true">
+        {compactAge(props.commit.authoredAt, props.now)}
+      </span>
+      <span class="dev-sc__commit-sha" aria-hidden="true">
+        {short()}
+      </span>
+    </li>
+  )
 }
