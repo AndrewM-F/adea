@@ -287,13 +287,15 @@ export function ConventionalWorkspaceShell(props: {
   createEffect(newConversationRequests, () => {
     if (takeNewConversationRequest()) openNewConversation()
   })
-  // Agent view's conversation page shows only an open conversation: with none selected (or the
-  // selected one gone), it shows the Agents page.
+  // Agent view's conversation page shows only a conversation the person opened: with none
+  // selected, the selected one gone, or only a project conversation the workspace picked on its own
+  // (launch, restore, workspace switch), it shows the Agents page.
   const stranded = () =>
     conversationStranded({
       surface: chatSurface(),
       newConversation: newConversation(),
       selectedChannelId: selectedChannelId(),
+      openedChannelId: controller.openedChannelId,
       channelsLoaded: controller.channelsLoaded,
       channels: controller.channels,
     })

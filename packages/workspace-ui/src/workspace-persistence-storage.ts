@@ -87,7 +87,7 @@ const NULLABLE_ID_FIELDS = [
 ] as const
 
 const EMPTY_PERSISTED_STATE: PersistedWorkspaceState = {
-  activeSurface: 'conversation',
+  activeSurface: 'agents',
   collapsedProjectIds: [],
   drafts: {},
   selectedAgentId: null,
