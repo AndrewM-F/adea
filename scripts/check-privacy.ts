@@ -175,6 +175,127 @@ export function checkSource(
   return findings
 }
 
+/** Where the desktop shell starts child processes (#319). */
+const CHILD_PROCESS_ROOT = 'apps/desktop/shell/src/'
+const STARTS_CHILD = /from 'node:child_process'|\bBun\.spawn(Sync)?\(/
+const USES_OPT_OUT = /\bwithTelemetryOptOut\(/
+
+/**
+ * Desktop files that start a child process without `withTelemetryOptOut`
+ * (apps/desktop/shell/src/telemetry-opt-out.ts), each with the reason it needs none. Any other
+ * file that starts one must pass the opt-out: a third-party program Adea runs on its own must not
+ * send its vendor telemetry. A new file lands here only with a reason a reviewer can check.
+ */
+export const CHILD_PROCESS_EXEMPT: Readonly<Record<string, string>> = {
+  // Operating-system tools: none sends telemetry.
+  'apps/desktop/shell/src/app-bundle-icon.ts': 'sips and plutil',
+  'apps/desktop/shell/src/app-relaunch.ts': 'relaunches Adea itself',
+  'apps/desktop/shell/src/bun/index.ts': 'pgrep, open and lsof',
+  'apps/desktop/shell/src/cli/secret-store.ts': 'secret-tool (libsecret)',
+  'apps/desktop/shell/src/cli/service.ts': 'launchctl, systemctl or schtasks',
+  'apps/desktop/shell/src/cli/update.ts': 'tar, to unpack the downloaded adea CLI',
+  'apps/desktop/shell/src/commands.ts': 'open or xdg-open',
+  'apps/desktop/shell/src/desktop-permissions.ts': 'open and osascript permission probes',
+  'apps/desktop/shell/src/dev-pull.ts': 'git, in development builds only',
+  'apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts': 'security and secret-tool',
+  'apps/desktop/shell/src/dev-runtime/browser/lane-cookie-cipher.ts': 'PowerShell DPAPI',
+  'apps/desktop/shell/src/dev-runtime/browser/register.ts':
+    'xcrun simctl and adb availability probes',
+  'apps/desktop/shell/src/dev-runtime/devices/engine.ts':
+    'xcrun simctl, adb and emulator, for a device the person starts',
+  'apps/desktop/shell/src/dev-runtime/discovery/source.ts': 'security (whether a sign-in exists)',
+  'apps/desktop/shell/src/dev-runtime/files/path-find.ts': 'ripgrep',
+  'apps/desktop/shell/src/dev-runtime/files/register.ts': 'ripgrep',
+  'apps/desktop/shell/src/dev-runtime/git/register.ts': 'git',
+  'apps/desktop/shell/src/dev-runtime/resources/capped-command.ts': 'ps, lsof and similar',
+  'apps/desktop/shell/src/dev-runtime/resources/sample-processes.ts': 'ps',
+  'apps/desktop/shell/src/dev-runtime/skills/preview.ts': 'git',
+  'apps/desktop/shell/src/dev-runtime/terminal/launch-credential-windows.ts':
+    'a PowerShell pipe helper',
+  'apps/desktop/shell/src/dev-runtime/terminal/launch-credential.ts': 'mkfifo',
+  'apps/desktop/shell/src/dev-runtime/vault.ts': 'security',
+  'apps/desktop/shell/src/dev-runtime/worktrees/git-run.ts': 'git',
+  'apps/desktop/shell/src/device-sync-settings.ts': 'opens a folder with the OS opener',
+  'apps/desktop/shell/src/folder-picker.ts': 'osascript folder picker',
+  'apps/desktop/shell/src/gitbutler/host.ts': 'open -a GitButler, when the person clicks Open',
+  'apps/desktop/shell/src/herdr-core/askpass.ts': 'the ssh askpass helper',
+  'apps/desktop/shell/src/pi-device/direct-listener.ts': 'tailscale ip, read locally',
+  'apps/desktop/shell/src/shell-exit.ts': 'ps',
+  'apps/desktop/shell/src/supervision/capture.ts': 'ps or PowerShell process queries',
+  'apps/desktop/shell/src/system-theme.ts': 'gsettings',
+  'apps/desktop/shell/src/url-scheme.ts': 'xdg-mime and reg',
+  'apps/desktop/shell/src/windows-owner-acl.ts': 'icacls',
+  // Adea's own programs: they send no telemetry (docs/privacy.md).
+  'apps/desktop/shell/src/cortana-add-on/host.ts': 'Cortana',
+  'apps/desktop/shell/src/dev-runtime/browser/chrome-pipe.ts':
+    'headless Chrome, with background networking turned off by its flags',
+  'apps/desktop/shell/src/dev-runtime/browser/webview-host.ts': "Adea's webview host",
+  'apps/desktop/shell/src/herdr-core/machines.ts': 'Herdr Core and ssh',
+  'apps/desktop/shell/src/herdr-core/transport.ts': 'Herdr Core',
+  'apps/desktop/shell/src/pi-device/host.ts': 'the Pi host',
+  'apps/desktop/shell/src/pi-device/legacy-host.ts': 'the Pi host',
+  'apps/desktop/shell/src/supervision/process-adapter.ts': "Adea's supervised components",
+  // What the person starts runs under the person's own settings, as in their own terminal.
+  'apps/desktop/shell/src/dev-runtime/discovery/login-path.ts': "the person's login shell",
+  'apps/desktop/shell/src/dev-runtime/harness/acp-stdio-driver.ts':
+    "a harness session the person starts (Goose's opt-out is its childEnv)",
+  'apps/desktop/shell/src/dev-runtime/harness/claude-stream-driver.ts':
+    'a Claude session the person starts',
+  'apps/desktop/shell/src/dev-runtime/worktrees/bootstrap.ts':
+    "the project's own setup commands for a new worktree",
+}
+
+/**
+ * Every desktop file that starts a child process passes the telemetry opt-out or is listed in
+ * `exempt` with its reason, and every listed file still starts one and does not also pass it.
+ */
+export function checkChildProcesses(
+  sources: readonly { file: string; text: string }[],
+  exempt: Readonly<Record<string, string>> = CHILD_PROCESS_EXEMPT
+): Finding[] {
+  const findings: Finding[] = []
+  const seen = new Set<string>()
+  for (const { file, text } of sources) {
+    if (!file.startsWith(CHILD_PROCESS_ROOT)) continue
+    const starts = STARTS_CHILD.test(text)
+    const listed = Object.hasOwn(exempt, file)
+    if (listed) seen.add(file)
+    if (!starts) {
+      if (listed)
+        findings.push({
+          file,
+          line: 1,
+          message: 'starts no child process; drop it from CHILD_PROCESS_EXEMPT',
+        })
+      continue
+    }
+    const passes = USES_OPT_OUT.test(text)
+    if (passes && listed)
+      findings.push({
+        file,
+        line: 1,
+        message: 'passes the opt-out; drop it from CHILD_PROCESS_EXEMPT',
+      })
+    if (!passes && !listed) {
+      const line = text.split('\n').findIndex((entry) => STARTS_CHILD.test(entry)) + 1
+      findings.push({
+        file,
+        line: Math.max(1, line),
+        message:
+          'starts a child process without withTelemetryOptOut; pass it, or list this file in CHILD_PROCESS_EXEMPT with the reason',
+      })
+    }
+  }
+  for (const file of Object.keys(exempt))
+    if (!seen.has(file))
+      findings.push({
+        file: 'scripts/check-privacy.ts',
+        line: 1,
+        message: `${file} is not shipped desktop source`,
+      })
+  return findings
+}
+
 /** The Worker deploy configs, as the deploy reads them. */
 export type WorkerConfig = { file: string; config: unknown }
 
@@ -285,6 +406,7 @@ export async function main(): Promise<number> {
   const findings = [
     ...checkDependencies(manifests),
     ...checkSource(sources, page),
+    ...checkChildProcesses(sources),
     ...checkWorkerLogging(await workerConfigs()),
   ]
   for (const reader of page.readers)

@@ -587,7 +587,7 @@
     "dev.gitbutler.setPreferences": {
       "capabilities": ["dev.resources.configure"],
       "resource": null,
-      "body": "{ consent: 'skipped'|'accepted' }",
+      "body": "{ consent?: 'skipped'|'accepted'; metrics?: 'off'|'kept' }",
       "reply": "GitButlerState"
     },
     "dev.gitbutler.status": {

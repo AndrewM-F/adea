@@ -41,6 +41,7 @@ import { dirname, join } from 'node:path'
 import { harnessFamilySpec } from './dev-runtime/discovery/families'
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
+import { withTelemetryOptOut } from './telemetry-opt-out'
 
 /** How much of a Codex rollout file one backwards read takes. */
 const CODEX_ROLLOUT_CHUNK_BYTES = 256 * 1024
@@ -506,7 +507,10 @@ async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promis
       stderr: 'ignore',
       timeout: timeoutMs,
       // A GUI launch has no shell PATH: the tool's own folder carries its runtime.
-      env: { ...env, PATH: [dirname(program), env.PATH].filter(Boolean).join(':') },
+      env: withTelemetryOptOut({
+        ...env,
+        PATH: [dirname(program), env.PATH].filter(Boolean).join(':'),
+      }),
     })
     return await proc.exited
   } catch {

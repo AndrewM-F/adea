@@ -16,6 +16,7 @@ import { isLaunchableModelId } from '../harness/launch-options'
 import type { DiscoveryEnv } from './probe'
 import type { HarnessModelSource } from './families'
 import type { HarnessCandidate } from './types'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 const LISTING_TIMEOUT_MS = 15_000
 // Codex's catalog carries each model's instructions and runs near 750 KB.
@@ -36,7 +37,10 @@ const spawnModelListing: ModelListingRunner = (executable, argv, env) =>
   new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(executable, [...argv], { stdio: ['ignore', 'pipe', 'pipe'], env })
+      child = spawn(executable, [...argv], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: withTelemetryOptOut(env),
+      })
     } catch {
       resolve(null)
       return
@@ -225,7 +229,11 @@ const spawnAcpModelProbe: AcpModelProbe = (executable, argv, env) =>
     }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(executable, [...argv], { stdio: ['pipe', 'pipe', 'ignore'], env, cwd })
+      child = spawn(executable, [...argv], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        env: withTelemetryOptOut(env),
+        cwd,
+      })
     } catch {
       rmSync(cwd, { recursive: true, force: true })
       resolve(null)

@@ -3,6 +3,8 @@
 // JSON reply is decoded strictly against the shapes captured from `but` 0.23.2
 // (./fixtures/but-0.23.2-*.json); a shape change is a typed `but_bad_json` error, never a guess.
 import { spawn } from 'node:child_process'
+import { homedir } from 'node:os'
+import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 const BUT_CALL_TIMEOUT_MS = 30_000
 
@@ -41,7 +43,7 @@ const runBut: ButRun = (binary, args, options) =>
     try {
       child = spawn(binary, [...args], {
         cwd: options.cwd,
-        env: { ...process.env, ...options.env, NO_COLOR: '1' },
+        env: withTelemetryOptOut({ ...process.env, ...options.env, NO_COLOR: '1' }),
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: false,
       })
@@ -311,6 +313,12 @@ export type ButCli = Readonly<{
   ): Promise<ButCommitResult>
   /** Opens the GitButler app on `repo` (`but gui <repo>`). */
   openGui(repo: string): Promise<void>
+  /**
+   * Turns GitButler's usage metrics off (`but config metrics disable`). The setting lives in
+   * GitButler's own settings file, so it also applies to the GitButler app. Adea calls this only
+   * after the person picks Turn off (#319).
+   */
+  disableMetrics(): Promise<void>
 }>
 
 export function createButCli(
@@ -368,6 +376,10 @@ export function createButCli(
     },
     openGui: async (repo) => {
       await call(repo, ['gui', repo])
+    },
+    disableMetrics: async () => {
+      // Needs no repository; the home folder keeps it out of any project.
+      await call(homedir(), ['config', 'metrics', 'disable'])
     },
   }
 }

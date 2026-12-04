@@ -26,6 +26,7 @@ import { stripVTControlCharacters } from 'node:util'
 
 import type { DevError, HarnessUpdatePlan } from '../../../../../../packages/types/src/dev-runtime'
 import { compareVersions, interpreterDirs, prependPath } from '../discovery/probe'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 export type HarnessUpdateSpec = Readonly<{
   /** The npm package that ships this harness, when it has one. */
@@ -388,7 +389,7 @@ export function runHarnessUpdate(
     const child = spawn(program, args, {
       // stdout is noise; stderr is where a manager says why it could not finish.
       stdio: ['ignore', 'ignore', 'pipe'],
-      env: {
+      env: withTelemetryOptOut({
         ...env,
         // A GUI launch has no shell PATH: the program's own directory carries its runtime, and
         // the system folders carry the shell tools a manager calls.
@@ -404,7 +405,7 @@ export function runHarnessUpdate(
         CI: '1',
         NONINTERACTIVE: '1',
         HOMEBREW_NO_ENV_HINTS: '1',
-      },
+      }),
     })
     // Classify a bounded tail; no subprocess text crosses the runtime boundary.
     let stderr = ''

@@ -27,6 +27,7 @@ import {
 } from '../../../../../../packages/types/src/harness-catalog'
 import type { DevScope } from '../authority'
 import { prependPath } from '../discovery/probe'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 /** An installer downloads the harness and maybe its runtime; ten minutes covers a slow link. */
 const INSTALL_TIMEOUT_MS = 10 * 60_000
@@ -172,7 +173,12 @@ export function runInstallerCommand(
     const decoder = new TextDecoder()
     try {
       proc = Bun.spawn([program!, ...args], {
-        env: { ...env, ...command.env, PATH: path, TERM: env.TERM ?? 'xterm-256color' },
+        env: withTelemetryOptOut({
+          ...env,
+          ...command.env,
+          PATH: path,
+          TERM: env.TERM ?? 'xterm-256color',
+        }),
         terminal: {
           cols: 120,
           rows: 40,
@@ -209,7 +215,7 @@ function runPiped(
   return new Promise((resolve, reject) => {
     const child = spawn(program!, args, {
       stdio: ['pipe', 'ignore', 'ignore'],
-      env: { ...env, ...command.env },
+      env: withTelemetryOptOut({ ...env, ...command.env }),
     })
     // Answers any question the script reads from standard input.
     child.stdin?.end('y\r\ny\r\ny\r\n')

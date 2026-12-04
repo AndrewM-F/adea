@@ -86,6 +86,7 @@ function fakeCli(uncommitted: () => string[]): {
       return { branch, commitId: 'c0ffee', changeId: null }
     },
     openGui: async () => {},
+    disableMetrics: async () => {},
   }
   return { cli, commits }
 }
