@@ -123,13 +123,15 @@ type SessionRunRelaunch = Readonly<{
 }>
 
 /**
- * A structured run (its harness ran as its own process, over ACP or a stream, not in a terminal)
- * that ended: its process exited or crashed, it was stopped, or it was live when an earlier app
- * process quit. A terminal run's end is the terminal's to show ("This terminal has ended."), so it
- * is not one of these.
+ * A run that ended: its process exited or crashed, it was stopped, or it was live when an earlier
+ * app process quit. A run that ran in a terminal counts too (its CLI exited, `/exit` or a crash):
+ * chat is a view of the session, not of one run, so it offers to start the harness again either
+ * way instead of going dead on "Chat is unavailable while the runtime is completed."
  */
 export type SessionEndedRun = Readonly<{
   harnessRunId: string
+  /** The run ran as the program of a terminal (`attachTerminal`), not as a structured run. */
+  terminal?: true
   /** What the host saw end it, in its own words, when the end fact says. */
   detail?: string
   /** The same harness and profile, when the window still holds the run's `run.created`. */
@@ -137,9 +139,8 @@ export type SessionEndedRun = Readonly<{
 }>
 
 /**
- * The session's newest run in this generation when it is a structured run that has ended, else
- * undefined (no run yet, a live run, or one that ran in a terminal). The newest `run.created`
- * names the run, as in `sessionRunEnded`.
+ * The session's newest run in this generation when it has ended, else undefined (no run yet, or a
+ * live run). The newest `run.created` names the run, as in `sessionRunEnded`.
  */
 export function sessionEndedRun(
   events: readonly RuntimeEvent[],
@@ -181,7 +182,7 @@ export function sessionEndedRun(
     }
   }
   const run = created ?? latest
-  if (!run || terminal.has(run.harnessRunId)) return undefined
+  if (!run) return undefined
   const end = ended.get(run.harnessRunId)
   if (!end) return undefined
   const facts = created?.harnessRunId === run.harnessRunId ? created.payload : undefined
@@ -199,6 +200,7 @@ export function sessionEndedRun(
       : undefined
   return {
     harnessRunId: run.harnessRunId,
+    ...(terminal.has(run.harnessRunId) ? { terminal: true as const } : {}),
     ...(end.detail !== undefined ? { detail: end.detail } : {}),
     ...(relaunch ? { relaunch } : {}),
   }

@@ -571,10 +571,29 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     status() === 'stale_generation'
   // The composer's tray for the open session generation; set where the composer is built.
   let currentAttachments: AttachmentsBinding | undefined
+  // Chat is a view of the session, not of one run: once the session's harness has ended (a CLI
+  // that exited in its terminal leaves the lifecycle `completed`), a message starts the same
+  // harness again in this session and hands it the message, instead of a dead composer.
+  const restartLaunch = createMemo(() => {
+    const run = endedRun()
+    if (!run || conversation().archived || props.onSend || !props.model?.launch) return undefined
+    return sessionRunRelaunchInput(run)
+  })
   const send = async (text: string) => {
     if (props.onSend) return props.onSend(text)
     const tray = currentAttachments
     const attachmentIds = tray?.stored() ?? []
+    const relaunch = restartLaunch()
+    if (relaunch && props.model?.launch) {
+      setRestartError(undefined)
+      // Only text rides the launch; files go through the session's queue once the harness runs.
+      const launched = await props.model.launch(
+        sessionId(),
+        attachmentIds.length === 0 ? { ...relaunch, initialPrompt: text } : relaunch
+      )
+      props.onRestarted?.(launched)
+      if (attachmentIds.length === 0) return
+    }
     await props.model?.send(
       conversation().runtimeSessionId,
       text,
@@ -810,20 +829,32 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 title="This session's harness has ended."
                 description={restartError() ?? run().detail}
                 action={
-                  <Show when={canRestart()}>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={restarting()}
-                      onClick={() => void restart()}
-                    >
-                      <Show when={restarting()}>
-                        <Spinner size="sm" label={false} />
-                      </Show>
-                      Start again
-                    </Button>
-                  </Show>
+                  <>
+                    <Show when={run().terminal && props.onJumpToTerminal}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => props.onJumpToTerminal?.()}
+                      >
+                        Show terminal
+                      </Button>
+                    </Show>
+                    <Show when={canRestart()}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={restarting()}
+                        onClick={() => void restart()}
+                      >
+                        <Show when={restarting()}>
+                          <Spinner size="sm" label={false} />
+                        </Show>
+                        Start again
+                      </Button>
+                    </Show>
+                  </>
                 }
               />
             )}
@@ -918,6 +949,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   connected={connected()}
                   awaitingApproval={props.awaitingApproval}
                   runsInTerminal={runsInTerminal()}
+                  restartsOnSend={restartLaunch() !== undefined}
                   busy={busy()}
                   onSend={props.onSend || props.model ? send : undefined}
                   onSteer={props.onSteer}
