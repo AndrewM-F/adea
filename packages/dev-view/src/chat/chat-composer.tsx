@@ -134,7 +134,12 @@ function autoPins(
     ...customization,
     harnessId: undefined,
     modelId: undefined,
-    effortId: undefined,
+    // Auto sends no level, so the harness runs at its own default: the first harness offered, whose
+    // levels `effortOptions` lists, not the generic middle level.
+    effortId: defaultEffortLevel(
+      customization.harnessOptions?.[0]?.id,
+      (customization.effortOptions ?? []).map((option) => option.id)
+    ),
     runtimeDefinitionId: undefined,
     onHarnessChange: thenChange(customization.onHarnessChange),
     onModelChange: thenChange(customization.onModelChange),
