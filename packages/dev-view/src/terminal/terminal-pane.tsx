@@ -867,6 +867,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       return true
     }
     if (action === 'copy-selection') {
+      // In the command input with nothing selected in the grid, copy is the input's own.
+      if (event.target === commandInputElement && !terminal.hasSelection()) return false
       event.preventDefault()
       void copySelection()
       return true
@@ -1197,22 +1199,34 @@ export function TerminalPane(props: TerminalPaneProps) {
     })
     element.addEventListener('mousemove', onSurfaceMouseMove)
     // ADEA view: at the prompt the grid takes no typing. The command input above the toolbar is
-    // the only input, so focus that lands on the grid's blank prompt line moves there. A drag that
-    // selects text keeps the grid focused so the selection can be copied.
+    // the only input, so the grid never keeps focus there: a click in the output (xterm focuses
+    // its textarea on mousedown) hands focus straight back to the input, in the same task, so the
+    // grid never paints a focused cursor. A drag still selects text (xterm's selection does not
+    // need focus) and the pane copies it from the input (`copy-selection`).
+    // Focus the pane gives the grid itself (a command starting, a program taking the keys) is
+    // checked once its state has settled, as before.
     let pointerDown = false
     const toCommandInput = () => {
-      if (!promptTakesInput() || terminal.hasSelection()) return
-      queueMicrotask(() => commandInputElement?.focus())
+      if (!promptTakesInput() || !commandInputElement) return
+      commandInputElement.focus({ preventScroll: true })
+      // The grid painted its cursor for the moment it held focus: draw that row again unfocused.
+      const row = terminal.buffer.active.cursorY
+      terminal.refresh(row, row)
     }
-    element.addEventListener('pointerdown', () => {
-      pointerDown = true
-    })
+    element.addEventListener(
+      'pointerdown',
+      () => {
+        pointerDown = true
+      },
+      { capture: true }
+    )
     element.addEventListener('pointerup', () => {
       pointerDown = false
-      toCommandInput()
+      if (surface()?.ownerDocument.activeElement === terminal.textarea) toCommandInput()
     })
     terminal.textarea?.addEventListener('focus', () => {
-      if (!pointerDown) toCommandInput()
+      if (pointerDown) toCommandInput()
+      else queueMicrotask(toCommandInput)
     })
     // Moving onto the block's own actions keeps them open.
     element.addEventListener('mouseleave', (event) => {

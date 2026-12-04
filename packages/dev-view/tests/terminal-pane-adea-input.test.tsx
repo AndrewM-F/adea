@@ -275,3 +275,51 @@ test('ADEA view: the host harness running in the wrapper shell keeps the grid fo
   dispose()
   container.remove()
 })
+
+// Live Dev View 2026-12-04: a click (and a held mouse button) in the output of a shell at its
+// prompt gave the grid focus until the button came up, so its cursor showed and blinked beside
+// the command input. Focus a press gives the grid goes back to the input in the same task.
+test('ADEA view: a press in the output never leaves the grid focused at the prompt', async () => {
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => <TerminalPane connect={connect} fromSequence="0" heartbeatMode="server_only" />,
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+  handlers!.onFrame({
+    type: 'data',
+    sequence: '0',
+    bytes: encoder.encode(event('S', 'zsh;adea') + event('A', '')),
+  } as DevStreamFrame)
+  await until(
+    () => document.activeElement?.getAttribute('aria-label') === 'Command input',
+    'the command input to take the keys'
+  )
+  const grid = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  const surface = container.querySelector<HTMLElement>('[data-terminal-surface]')!
+  // The button goes down and xterm focuses its textarea, as it does on mousedown.
+  surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  grid.focus()
+  // Still held: the input has focus already, not after the button comes up.
+  expect(focused(grid)).toBe('Command input')
+  surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  await settle()
+  expect(focused(grid)).toBe('Command input')
+  dispose()
+  container.remove()
+})
