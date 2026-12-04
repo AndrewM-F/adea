@@ -32,8 +32,10 @@ import {
   PanelRightOpen,
   SquareX,
   Undo2,
+  ArrowRight,
 } from '@lucide/solid'
 import {
+  For,
   Loading,
   Show,
   createEffect,
@@ -153,18 +155,13 @@ import {
 } from './sidebar/dev-workspace-sidebar'
 import { filesSection, filesSectionWorktreeId, setFilesSection } from './sidebar/files-section'
 import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@adea-ai/ui/components/ui/alert-dialog'
+import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
+import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { runningTerminalCommand } from './terminal/running-agents'
+import { runningTerminalAgent, runningTerminalCommand } from './terminal/running-agents'
+import { HarnessMark } from './harness-mark'
+import type { CliAgent } from './terminal/agents'
+import { reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -425,6 +422,13 @@ const loadSessionRunTerminal = () => import('./terminal/session-run-terminal')
  * Moves focus to a pane. `typing` is for keyboard moves: the pane's terminal takes the keys, so
  * the next thing typed goes to its program instead of nowhere.
  */
+/** The pane's close button, which the close's ask points at; else the pane itself. */
+function closeAnchor(leafId: string): Element | undefined {
+  if (typeof document === 'undefined') return undefined
+  const pane = document.querySelector(`[data-pane-id="${CSS.escape(leafId)}"]`)
+  return pane?.querySelector('[data-pane-action="dev.close-pane"]') ?? pane ?? undefined
+}
+
 function focusPaneElement(leafId: string, options: { typing?: boolean } = {}) {
   requestAnimationFrame(() => {
     const target = [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].find(
@@ -611,6 +615,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const compactSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   const utilityPreferences = utilityOwner.utilityPreferences
   const [layout, setLayout] = createCurrentSignal<DevLayoutState>(initialLayout())
+  /**
+   * The session the layout on screen belongs to. A session switch shows the new session before its
+   * saved layout is read, and the panes on screen until then are still the old session's.
+   */
+  const [layoutSessionId, setLayoutSessionId] = createCurrentSignal<string>()
   const firstUnboundTerminalLeafId = createMemo(
     () =>
       listLeaves(layout().center).find(
@@ -1039,6 +1048,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const before = layout()
     const next = update(before)
     setLayout(next)
+    setLayoutSessionId(selectedSession() || undefined)
     endTerminalsLeftBehind(before, next)
     schedulePreferences(next)
     return next
@@ -1664,7 +1674,37 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         ...restored,
         focusedLeafId: saved.focusTargetId ?? restored.focusedLeafId,
       })
+      setLayoutSessionId(saved.runtimeSessionId || undefined)
       workspaceStore.getState().setDevFocusMode(saved.focusMode)
+    }
+  )
+
+  // The session tabs show each session's terminal panes, the focused one first.
+  createEffect(
+    () => {
+      const sessionId = layoutSessionId()
+      if (!sessionId || sessionId !== selectedSession()) return undefined
+      const state = layout()
+      const folders = terminalFolders()
+      const unbound = firstUnboundTerminalLeafId()
+      const primary = selectedSessionRecord()?.terminalId
+      const panes = listLeaves(state.center).flatMap((leaf): SessionPane[] => {
+        if (leaf.pane !== 'terminal' || isTerminalPlaceholderLeaf(leaf)) return []
+        const terminalId = leaf.resourceId ?? (leaf.id === unbound ? primary : undefined)
+        const folder = folders.get(leaf.id)
+        return [
+          {
+            leafId: leaf.id,
+            ...(terminalId !== undefined ? { terminalId } : {}),
+            ...(leaf.title !== undefined ? { title: leaf.title } : {}),
+            ...(folder !== undefined ? { folder } : {}),
+          },
+        ]
+      })
+      return { sessionId, panes, focused: state.focusedLeafId }
+    },
+    (report) => {
+      if (report) reportSessionPanes(report.sessionId, report.panes, report.focused)
     }
   )
 
@@ -2115,12 +2155,29 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * Closing a terminal pane ends its terminal and whatever runs in it (an agent, a server). When
    * one of the panes is running something, the close asks first; an idle prompt closes at once.
    */
-  const [pendingClose, setPendingClose] =
-    createCurrentSignal<Readonly<{ running: string; count: number; run: () => void }>>()
-  const runningInLeaf = (leafId: string): string | undefined => {
+  type RunningPane = Readonly<{ leafId: string; running: string; agent?: CliAgent }>
+  const [pendingClose, setPendingClose] = createCurrentSignal<
+    Readonly<{
+      panes: readonly RunningPane[]
+      /** The close button the ask points at: the first running pane's, else its pane. */
+      anchor: Element | undefined
+      run: () => void
+    }>
+  >()
+  const runningInLeaf = (leafId: string): RunningPane | undefined => {
     const leaf = listLeaves(layout().center).find((candidate) => candidate.id === leafId)
     if (leaf?.pane !== 'terminal') return undefined
-    return runningTerminalCommand(leaf.resourceId ?? selectedSessionRecord()?.terminalId)
+    const terminalId = leaf.resourceId ?? selectedSessionRecord()?.terminalId
+    const running = runningTerminalCommand(terminalId)
+    if (!running) return undefined
+    const agent = runningTerminalAgent(terminalId)
+    return { leafId, running, ...(agent ? { agent } : {}) }
+  }
+  /** Shows the running pane the close asks about, and drops the close. */
+  const showRunningPane = (leafId: string) => {
+    setPendingClose(undefined)
+    updateLayout((state) => focusPane(state, leafId))
+    focusPaneElement(leafId)
   }
   /**
    * A session keeps at least one terminal: its last terminal pane has no close (button, ⌘W, Close
@@ -2172,7 +2229,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const guardClose = (leafIds: readonly string[], run: () => void) => {
     const running = leafIds.flatMap((leafId) => runningInLeaf(leafId) ?? [])
     if (running.length === 0) return run()
-    setPendingClose({ running: running[0]!, count: running.length, run })
+    setPendingClose({ panes: running, anchor: closeAnchor(running[0]!.leafId), run })
   }
   const closeLeaf = (leafId: string): string => {
     const stateBefore = layout()
@@ -2734,42 +2791,82 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           </Loading>
         )}
       </Show>
-      <AlertDialog
-        open={pendingClose() !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setPendingClose(undefined)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {pendingClose()?.count === 1 ? 'Close pane?' : 'Close panes?'}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingClose()?.count === 1
-                ? `${pendingClose()?.running} is still running. Closing ends it.`
-                : `${pendingClose()?.count} terminals are still running. Closing ends them.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel as={Button} type="button" variant="outline">
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              as={Button}
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                const pending = pendingClose()
-                setPendingClose(undefined)
-                pending?.run()
-              }}
-            >
-              Close
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* Closing a pane that runs something asks first, in a small card at its close button
+          rather than a dialog over the whole view. */}
+      <Show when={pendingClose()} keyed>
+        {(pending) => (
+          <Popover
+            open
+            onOpenChange={(open) => {
+              if (!open) setPendingClose(undefined)
+            }}
+            {...(pending.anchor ? { anchor: pending.anchor } : {})}
+            placement="bottom-end"
+          >
+            <PopoverContent class="w-72" data-dev-close-confirm="">
+              <div class="flex flex-col gap-3">
+                <PopoverTitle>
+                  {pending.panes.length === 1
+                    ? 'Did you mean to close this pane?'
+                    : 'Did you mean to close these panes?'}
+                </PopoverTitle>
+                <ul class="flex flex-col gap-1">
+                  <For each={pending.panes}>
+                    {(pane) => (
+                      <li class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                        <EntityIcon
+                          name={pane.agent?.name ?? 'Terminal'}
+                          size="xs"
+                          tone="bare"
+                          icon={
+                            pane.agent ? (
+                              <HarnessMark harnessId={pane.agent.id} name={pane.agent.name} />
+                            ) : (
+                              <TerminalSquare aria-hidden="true" />
+                            )
+                          }
+                        />
+                        <span class="min-w-0 truncate">{`${pane.running} is still running`}</span>
+                        <ActionButton
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          tooltip="Show pane"
+                          aria-label={`Show ${pane.running}`}
+                          onClick={() => showRunningPane(pane.leafId)}
+                        >
+                          <ArrowRight aria-hidden="true" />
+                        </ActionButton>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <div class="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPendingClose(undefined)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => {
+                      setPendingClose(undefined)
+                      pending.run()
+                    }}
+                  >
+                    {pending.panes.length === 1 ? 'Close Pane' : 'Close Panes'}
+                  </Button>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+      </Show>
     </main>
   )
 }

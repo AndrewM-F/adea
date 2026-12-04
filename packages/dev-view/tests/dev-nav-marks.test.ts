@@ -52,6 +52,7 @@ describe('dev sidebar pins and unread marks', () => {
     )
     expect(readDevNavMarks('w1', undefined)).toEqual(emptyDevNavMarks)
     expect(normalizeDevNavMarks({ pinnedLeaves: ['a', 7, 'a', ''] }).pinnedLeaves).toEqual(['a'])
+    expect(normalizeDevNavMarks({ renamedLeaves: ['s', 's'] }).renamedLeaves).toEqual(['s'])
   })
 
   test('setting a mark twice or clearing an absent one keeps the same value', () => {
@@ -68,6 +69,7 @@ describe('dev sidebar pins and unread marks', () => {
       pinnedProjects: ['p2'],
       pinnedLeaves: ['b'],
       unreadLeaves: ['a', 'c'],
+      renamedLeaves: [],
     }
     const projects = applyDevNavMarks(tree, marks).workspaces[0]!.projects!
     expect(projects[1]!.pinned).toBe(true)

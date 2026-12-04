@@ -1,8 +1,9 @@
 import type { NavLeaf, NavProject, NavTree } from '@adea-ai/workspace-nav/model'
 
 /*
- * What a person marked in the Dev sidebar on this device: pinned projects, pinned sessions and
- * manual unread marks. They are a way of arranging one's own list, so they stay in this browser
+ * What a person marked in the Dev sidebar on this device: pinned projects, pinned sessions,
+ * manual unread marks, and sessions they named themselves (whose tab then keeps that name instead
+ * of following the focused pane). They are a way of arranging one's own list, so they stay in this browser
  * profile (per workspace) and never reach the runtime or the account.
  */
 
@@ -14,12 +15,14 @@ export type DevNavMarks = Readonly<{
   pinnedProjects: readonly string[]
   pinnedLeaves: readonly string[]
   unreadLeaves: readonly string[]
+  renamedLeaves: readonly string[]
 }>
 
 export const emptyDevNavMarks: DevNavMarks = Object.freeze({
   pinnedProjects: [],
   pinnedLeaves: [],
   unreadLeaves: [],
+  renamedLeaves: [],
 })
 
 type MarkList = keyof DevNavMarks
@@ -39,6 +42,7 @@ export function normalizeDevNavMarks(value: unknown): DevNavMarks {
     pinnedProjects: idList(candidate.pinnedProjects),
     pinnedLeaves: idList(candidate.pinnedLeaves),
     unreadLeaves: idList(candidate.unreadLeaves),
+    renamedLeaves: idList(candidate.renamedLeaves),
   }
 }
 

@@ -42,6 +42,7 @@ import {
 } from '@adea-ai/workspace-nav/adapters'
 import { DEFAULT_PROJECT_ICON_KEY } from '@adea-ai/workspace-nav/project-identity-fields'
 import {
+  leafStatusLabel,
   stabilizeNavTree,
   type NavHost,
   type NavLeaf,
@@ -111,7 +112,7 @@ import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
-import { DevSessionTabs, type DevSessionTab } from './session-tabs'
+import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
 import {
   chosenStartFolder,
   folderName,
@@ -120,7 +121,13 @@ import {
   writeNewSessionFolder,
   type DevStartFolder,
 } from './start-folders'
-import { runningSessionAgent } from '../terminal/running-agents'
+import {
+  runningSessionAgent,
+  runningTerminalAgent,
+  runningTerminalCommand,
+} from '../terminal/running-agents'
+import { terminalShellName } from '../terminal/terminal-shells'
+import { sessionPanes } from '../layout/session-panes'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
   applyDevNavMarks,
@@ -375,6 +382,8 @@ type DialogState =
       kind: 'rename-session'
       session: DevNavSessionRef
       label: string
+      /** The session's leaf, whose tab keeps a name the person gives it. */
+      leafId: string
     }>
   | Readonly<{ kind: 'archive-sessions'; projectId: string; name: string }>
   | Readonly<{
@@ -483,6 +492,13 @@ function MachineRowIcon(props: { host: NavHost | undefined }) {
       <HostKindIcon kind={props.host?.kind} off={props.host?.off} />
     </span>
   )
+}
+
+/** A pane's folder as a person reads it: the checkout's path joined with the shell's, `~` for home. */
+function paneFolder(root: string | undefined, relative: string | undefined): string | undefined {
+  if (!root) return relative || undefined
+  const path = relative ? `${root.replace(/[\\/]+$/, '')}/${relative}` : root
+  return path.replace(/^(?:\/Users|\/home)\/[^/]+(?=\/|$)/, '~')
 }
 
 export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
@@ -1121,7 +1137,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (isSessionLeafId(leaf.id)) {
       const session = target?.sessions[0]
       if (!session) fail(`${label} is not listed by the runtime yet.`)
-      else if (id === 'rename') setDialog({ kind: 'rename-session', session, label })
+      else if (id === 'rename')
+        setDialog({ kind: 'rename-session', session, label, leafId: leaf.id })
       else if (id === 'archive') {
         // Archiving only takes the session off the list, and the archive shelf restores it, so
         // it needs no confirmation. A session with no activity is deleted instead (closeSession).
@@ -2230,18 +2247,38 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
     if (!project) return []
+    const renamed = new Set(marks().renamedLeaves)
     return sessionLeavesOf(project).map((leaf) => {
-      const agent = runningSessionAgent(
-        source()
-          .targets.get(leaf.id)
-          ?.sessions.map((session) => session.id) ?? []
-      )
+      const target = source().targets.get(leaf.id)
+      const runtimeSessionIds = target?.sessions.map((session) => session.id) ?? []
+      const agent = runningSessionAgent(runtimeSessionIds)
+      const root = target?.worktree?.canonicalRoot
+      // Each terminal pane the session shows, the focused one first: its program's name (the
+      // agent, else the shell) unless the person named the pane, its folder and what it is doing.
+      const panes = (sessionPanes(runtimeSessionIds) ?? []).map((pane): DevSessionTabPane => {
+        const paneAgent = runningTerminalAgent(pane.terminalId)
+        const folder = paneFolder(root, pane.folder)
+        return {
+          id: pane.leafId,
+          name: pane.title ?? paneAgent?.name ?? terminalShellName(pane.terminalId) ?? 'Terminal',
+          ...(paneAgent ? { agent: paneAgent } : {}),
+          ...(folder ? { folder } : {}),
+          status: paneAgent
+            ? leafStatusLabel[leaf.status]
+            : runningTerminalCommand(pane.terminalId)
+              ? 'Running'
+              : 'Idle',
+        }
+      })
+      const label = leafLabel(leaf, project)
       return {
         id: leaf.id,
-        label: leafLabel(leaf, project),
+        // The tab is named for its focused pane, unless the person named the session.
+        label: renamed.has(leaf.id) ? label : (panes[0]?.name ?? label),
         status: leaf.status,
         ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
         ...(agent ? { agent } : {}),
+        panes,
       }
     })
   })
@@ -2557,11 +2594,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevNameDialog
                   title={`Rename ${state.label}`}
-                  description="Shown wherever this session is listed."
+                  description="Leave blank to name the tab after its focused pane."
                   label="Session name"
-                  initialValue={state.session.title}
+                  initialValue={
+                    marks().renamedLeaves.includes(state.leafId) ? state.session.title : ''
+                  }
                   confirmLabel="Rename"
+                  allowEmpty
                   onSubmit={async (name) => {
+                    // Blank: the tab follows its focused pane again; the session keeps its name.
+                    if (name.trim() === '') {
+                      updateMarks((current) =>
+                        setDevNavMark(current, 'renamedLeaves', state.leafId, false)
+                      )
+                      return undefined
+                    }
                     const scope = props.scope
                     if (!scope) return 'Dev Runtime is unavailable.'
                     const actions = await loadActions()
@@ -2572,6 +2619,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       name
                     )
                     if (!result.ok) return result.message
+                    updateMarks((current) =>
+                      setDevNavMark(current, 'renamedLeaves', state.leafId, true)
+                    )
                     await props.onBindingsChanged()
                     return undefined
                   }}
