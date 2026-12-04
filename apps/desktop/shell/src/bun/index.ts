@@ -159,7 +159,7 @@ import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
-import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
+import { createPiDeviceManager, packagedPiHostBundlePath, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
 import {
@@ -1453,10 +1453,10 @@ const piDevice = createPiDeviceManager({
   credentialStore,
   bundle: resolvePiHostBundle(
     process.env,
-    packagedManifest.appBundle
-      ? // Where electrobun.config.ts ships the staged bundle, under `Resources/app`.
-        join(dirname(process.execPath), '..', 'Resources', 'app', 'pi-host', 'pi-host.js')
-      : undefined,
+    packagedPiHostBundlePath(
+      process.execPath,
+      packagedManifest.appBundle !== null || isReleaseDesktopBuild(CLIENT_ROOT)
+    ),
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
   readSession: loadDesktopSession,
