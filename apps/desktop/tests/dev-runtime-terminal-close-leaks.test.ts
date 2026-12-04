@@ -1,0 +1,354 @@
+// Closing a pane or a tab ends what runs in it; quitting or restarting Adea does not. Andrew's Dev
+// profile (Dec 4) showed 21 terminal processes for 6 panes: closing a pane killed its shell but
+// left the terminal in Core, and shells of the signed-out workspace kept running with nothing
+// saying so. Now `dev.terminal.terminate` (a pane's close) removes the terminal from Core with
+// restart off, and a launch drops ended terminals no session knows and removes wrapper keys of
+// terminals Core no longer holds. Another workspace's shells keep running across a launch (a
+// workspace switch never ends sessions) and are counted for Resources.
+// Real host, real Herdr Core, real git folders.
+import { describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { DevCommand, Scope } from '../../../packages/types/src/dev-runtime'
+import { createOwnerApprovalVerifier } from '../shell/src/dev-runtime/authority'
+import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
+import {
+  createDesktopIdentityAuthority,
+  type DesktopIdentityVerifier,
+} from '../shell/src/dev-runtime/channel/identity'
+import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
+import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { createDevRuntimeHost } from '../shell/src/dev-runtime'
+import { channelExecutor, commandFor, okValue } from './fixtures/dev-runtime-commands'
+import type { CoreHost } from '../shell/src/herdr-core'
+import { startTestCore, testShellDetection, type TestCore } from './fixtures/real-core'
+
+const SHELL_HOST = '127.0.0.1'
+const SHELL_ORIGIN = `http://${SHELL_HOST}:4792`
+
+const SCOPE: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+const SESSION = {
+  credential: 'c'.repeat(43),
+  sessionId: 'sess-close-leaks-000000000-1',
+  expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+}
+
+const verifier: DesktopIdentityVerifier = {
+  async verifySession() {
+    return [SCOPE.workspaceId]
+  },
+  async verifyNodeEligibility() {
+    return
+  },
+}
+
+/** A stand-in program that records the folder it started in, then stays up like a shell. */
+function recordingProgram(directory: string, name: string): { path: string; started: string } {
+  const path = join(directory, `${name}.sh`)
+  const started = join(directory, `${name}.started`)
+  writeFileSync(path, `#!/bin/sh\npwd >> '${started}'\nexec sleep 600\n`, { mode: 0o755 })
+  chmodSync(path, 0o755)
+  return { path, started }
+}
+
+/** The host as bun/index.ts composes it, on a real Core, with a recording login shell. */
+async function boot() {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-close-leaks-')))
+  const stateDir = join(dataDir, 'desktop-state')
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  writeFileSync(join(stateDir, 'device.key'), randomBytes(32), { mode: 0o600 })
+  const programs = join(dataDir, 'programs')
+  mkdirSync(programs)
+  const shell = recordingProgram(programs, 'login-shell')
+  // Its own Core, so every terminal in it is one this test started.
+  const core: TestCore = await startTestCore()
+  mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
+
+  let current: CoreHost = core.host
+  /** One app run: a host over the data folder, on its own connection to the same Core. */
+  async function launch(coreHost: CoreHost) {
+    current = coreHost
+    const identity = createDesktopIdentityAuthority({
+      dataDir,
+      verifier,
+      readSession: () => SESSION,
+    })
+    const authority = createChannelAuthority({
+      shellHost: SHELL_HOST,
+      shellOrigin: SHELL_ORIGIN,
+      authorizeCommand: async (command) => {
+        identity.assertCommandScope(command.scope)
+        await identity.ensureNodeEligible()
+      },
+    })
+    const gateway = createChannelGateway({
+      authority,
+      invoke: async () => ({ ok: true, value: null }),
+      shellOrigin: SHELL_ORIGIN,
+    })
+    await identity.bind({ session: SESSION, claimed: SCOPE })
+    const host = createDevRuntimeHost({
+      authority,
+      gateway,
+      dataDir,
+      scope: identity.currentScope(),
+      identity,
+      approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
+      runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
+      credentialStore: createInMemoryVaultKeyStore(),
+      runLsof: () => Promise.resolve(''),
+      resolveDns: () => Promise.resolve([]),
+      core: coreHost,
+      shellDetection: testShellDetection(shell.path),
+    })
+    const execute = channelExecutor(authority)
+    return { host, execute, run: async (command: DevCommand) => okValue(await execute(command)) }
+  }
+
+  const first = await launch(core.host)
+  return {
+    dataDir,
+    core,
+    shell,
+    ...first,
+    launch,
+    /** Core's record of a terminal, by the Adea terminal id (its Core name). */
+    coreRecord: (terminalId: string) =>
+      [...current.terminals().values()].find(
+        (entry) => entry.name === terminalId.replaceAll('-', '')
+      ),
+    async dispose() {
+      first.host.dispose()
+      await core.stop()
+      rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
+
+type App = Awaited<ReturnType<typeof boot>>
+type Listed = { id: string; projectId: string; repoId: string }
+
+function gitFolder(parent: string, name: string): string {
+  const folder = join(parent, name)
+  mkdirSync(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(folder, 'README.md'), 'keep me\n')
+  git('add', '.')
+  git('commit', '-qm', 'initial')
+  return folder
+}
+
+async function waitFor<T>(read: () => T | undefined, what: string, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = read()
+    if (value !== undefined) return value
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+/** Add project: authorize the folder, import it, and wait for its auto-adopted primary checkout. */
+async function addProject(app: App, name: string) {
+  const folder = gitFolder(app.dataDir, name)
+  const bookmark = app.host.roots.authorize({ scope: SCOPE, absolutePath: folder })
+  const projectId = randomUUID()
+  await app.run(commandFor('dev.project.import', SCOPE, { projectId, rootBookmarkId: bookmark.id }))
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const items = (await app.run(commandFor('dev.worktree.list', SCOPE, { projectId })))
+      .items as Listed[]
+    if (items[0]) return { folder, projectId, primary: items[0] }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('the imported project never got its primary checkout')
+}
+
+async function newSession(app: App, projectId: string, primary: Listed) {
+  return (await app.run(
+    commandFor('dev.session.create', SCOPE, {
+      projectId,
+      repoId: primary.repoId,
+      worktreeId: primary.id,
+    })
+  )) as unknown as { id: string; generation: number }
+}
+
+function livePid(app: App, terminalId: string): Promise<number> {
+  return waitFor(() => {
+    const record = app.coreRecord(terminalId)
+    return record?.state === 'live' && record.pid != null ? record.pid : undefined
+  }, `terminal ${terminalId} to run`)
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Longer than Core's grace delay before it gives a lost kept terminal a fresh shell. */
+const OUTLAST_RESTART_MS = 3_000
+
+async function openShell(app: App, session: { id: string }, primary: Listed) {
+  const created = okValue(
+    await app.execute(
+      commandFor('dev.terminal.create', SCOPE, {
+        runtimeSessionId: session.id,
+        worktreeId: primary.id,
+        cols: 80,
+        rows: 24,
+      })
+    )
+  ) as { id: string }
+  return { terminalId: created.id, pid: await livePid(app, created.id) }
+}
+
+/** A terminal started straight in Core with Adea's labels, as another scope or an older Adea would. */
+async function coreTerminal(
+  app: App,
+  options: { scope: Scope; runtimeSessionId: string; argv: string[]; keep: boolean }
+): Promise<string> {
+  const terminalId = randomUUID()
+  await app.core.host.connection().request('terminal.run', {
+    argv: options.argv,
+    name: terminalId.replaceAll('-', ''),
+    cwd: app.dataDir,
+    keep: options.keep,
+    labels: {
+      'adea.account': options.scope.accountId,
+      'adea.workspace': options.scope.workspaceId,
+      'adea.node': options.scope.runtimeNodeId,
+      'adea.session': options.runtimeSessionId,
+      'adea.worktree': randomUUID(),
+      'adea.process': randomUUID(),
+      'adea.generation': '1',
+    },
+  })
+  return terminalId
+}
+
+function terminate(app: App, terminalId: string, generation: number) {
+  return app.execute(
+    commandFor(
+      'dev.terminal.terminate',
+      SCOPE,
+      { terminalId, expectedGeneration: generation, confirmationId: `close-${terminalId}-1` },
+      { resource: { kind: 'terminal', id: terminalId, generation } }
+    )
+  )
+}
+
+const keysDir = (app: App) =>
+  join(app.dataDir, 'dev-runtime', 'runtime', 'shell-integration', 'keys')
+
+describe('Closing a pane or tab ends what runs in it', () => {
+  test("closing a pane ends its kept shell and removes the terminal; another pane's shell runs on", async () => {
+    const app = await boot()
+    try {
+      const project = await addProject(app, 'app')
+      const session = await newSession(app, project.projectId, project.primary)
+      const closed = await openShell(app, session, project.primary)
+      const other = await openShell(app, session, project.primary)
+      expect(app.coreRecord(closed.terminalId)?.keep).toBe(true)
+
+      const reply = okValue(await terminate(app, closed.terminalId, 1)) as { state: string }
+
+      expect(reply.state).toBe('exited')
+      expect(processAlive(closed.pid)).toBe(false)
+      await waitFor(
+        () => (app.coreRecord(closed.terminalId) === undefined ? true : undefined),
+        'the closed terminal to be removed from Core'
+      )
+      // Restart was off: no fresh shell takes its place.
+      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      expect(app.coreRecord(closed.terminalId)).toBeUndefined()
+      expect(processAlive(other.pid)).toBe(true)
+    } finally {
+      await app.dispose()
+    }
+  }, 60_000)
+
+  test("a launch drops ended terminals no session knows; its own and other workspaces' shells stay", async () => {
+    const app = await boot()
+    let second: Awaited<ReturnType<App['launch']>> | undefined
+    try {
+      const project = await addProject(app, 'app')
+      const session = await newSession(app, project.projectId, project.primary)
+      const own = await openShell(app, session, project.primary)
+      // A shell of the workspace this device used before signing in, restart on.
+      const signedOut: Scope = { ...SCOPE, workspaceId: '00000000-0000-4000-8000-0000000000f2' }
+      const foreign = await coreTerminal(app, {
+        scope: signedOut,
+        runtimeSessionId: randomUUID(),
+        argv: ['/bin/sh', '-c', 'exec sleep 600'],
+        keep: true,
+      })
+      const foreignPid = await waitFor(() => {
+        const record = app.coreRecord(foreign)
+        return record?.state === 'live' && record.pid != null ? record.pid : undefined
+      }, 'the foreign shell to run')
+      // An ended terminal of a session that no longer exists, left by an older Adea.
+      const stale = await coreTerminal(app, {
+        scope: SCOPE,
+        runtimeSessionId: randomUUID(),
+        argv: ['/bin/sh', '-c', 'exit 0'],
+        keep: false,
+      })
+      await waitFor(
+        () => (app.coreRecord(stale)?.state === 'finished' ? true : undefined),
+        'the stale terminal to finish'
+      )
+      // A wrapper key of a terminal long gone, and one written just now.
+      mkdirSync(keysDir(app), { recursive: true })
+      const oldKey = join(keysDir(app), randomUUID())
+      const newKey = join(keysDir(app), randomUUID())
+      writeFileSync(oldKey, 'k\n')
+      writeFileSync(newKey, 'k\n')
+      const hourAgo = new Date(Date.now() - 60 * 60_000)
+      utimesSync(oldKey, hourAgo, hourAgo)
+      app.host.dispose()
+
+      second = await app.launch(app.core.openAnotherHost())
+
+      await waitFor(
+        () => (app.coreRecord(stale) === undefined ? true : undefined),
+        'the stale terminal to be removed from Core'
+      )
+      await waitFor(() => (existsSync(oldKey) ? undefined : true), 'the old key to be pruned')
+      expect(existsSync(newKey)).toBe(true)
+      // Quitting and relaunching never ends this scope's own live shell, nor another workspace's:
+      // that one is counted so Resources can say it is running.
+      expect(processAlive(own.pid)).toBe(true)
+      expect(app.coreRecord(own.terminalId)).toMatchObject({ state: 'live', pid: own.pid })
+      expect(processAlive(foreignPid)).toBe(true)
+      expect(app.coreRecord(foreign)).toMatchObject({ state: 'live', keep: true })
+      expect(second.host.terminal?.otherScopeTerminals()).toBe(1)
+    } finally {
+      second?.host.dispose()
+      await app.dispose()
+    }
+  }, 60_000)
+})

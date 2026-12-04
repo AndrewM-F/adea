@@ -215,6 +215,11 @@ export type TerminalRuntimeRegistration = {
    */
   endTerminals(terminalIds: readonly string[], reason: string): Promise<void>
   /**
+   * How many terminals Core keeps running for another workspace or account on this device. They
+   * stay up across a workspace switch; Resources shows the count so they are not invisible.
+   */
+  otherScopeTerminals(): number
+  /**
    * A viewer for a paired machine's request (adea#315, dev-runtime/peer/): this machine's own
    * terminal, attached the way a read stream attaches (Core repaints the screen first, and the
    * shell wrapper's private sequences are filtered out exactly as for a local pane). Writes take
@@ -515,14 +520,31 @@ export function registerTerminalRuntime(
     watching.watcher.dispose()
     watching.detach()
   }
-  backend.onExit((notice) => {
+  /**
+   * Lets go of everything this host keeps for a terminal that is over: its streams close with
+   * `reason`, its harness watcher stops, and its input authority, folder, shell state and wrapper
+   * key are dropped. A finished terminal never runs again (a kept shell's replacement is a new
+   * generation, not an exit), so none of it is needed after.
+   */
+  function releaseTerminal(terminalId: string, reason: string): void {
     for (const state of readSessions.values()) {
-      if (state.terminalId === notice.terminalId)
-        stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
+      if (state.terminalId === terminalId)
+        stopReadSession(state, { close: { code: 'normal', reason } })
     }
-    closeWriteSessions(notice.terminalId, 'terminal exited')
+    closeWriteSessions(terminalId, reason)
     // A shell that ended with its harness still in it ends the harness with it.
-    stopHarnessWatcher(notice.terminalId)
+    stopHarnessWatcher(terminalId)
+    inputAuthorities.delete(terminalId)
+    terminalCwds.delete(terminalId)
+    terminalShellState.delete(terminalId)
+    try {
+      integration()?.forget(terminalId)
+    } catch {
+      /* a key file that cannot be removed is pruned at the next start */
+    }
+  }
+  backend.onExit((notice) => {
+    releaseTerminal(notice.terminalId, 'terminal exited')
     notifyExit(notice)
   })
 
@@ -870,18 +892,25 @@ export function registerTerminalRuntime(
       }
       return currentRecord(command)
     },
+    // Ends the terminal for good, as closing its pane or tab means: restart off, the program and
+    // everything below it ended, and the terminal removed from Core, so neither a kept shell nor a
+    // finished record is left behind. The reply is the terminal as it ended.
     'dev.terminal.terminate': async (command) => {
       const body = devOperationDecoders['dev.terminal.terminate'].request(command.body)
-      requireEntry(command)
+      const entry = requireEntry(command)
+      if (body.terminalId !== entry.terminalId) {
+        throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
+      }
       if (typeof body.confirmationId !== 'string' || body.confirmationId.length < 6) {
         throw devError('invalid_state', 'terminate requires an explicit confirmation id')
       }
       try {
-        await backend.kill(body.terminalId as string)
+        await backend.end(entry.terminalId)
       } catch (error) {
         throw coreFailure(error)
       }
-      return currentRecord(command)
+      releaseTerminal(entry.terminalId, 'terminal terminated')
+      return recordFor({ ...entry, core: { ...entry.core, state: 'finished' } })
     },
     // Searches the screen and the scrollback Core retains for the terminal.
     // Files and folders that complete the word being typed, from the shell's verified cwd.
@@ -1476,7 +1505,7 @@ export function registerTerminalRuntime(
     } catch (error) {
       credential?.discard()
       // A terminal created before the credential failed to arrive must not linger.
-      await backend.kill(terminalId).catch(() => undefined)
+      await backend.end(terminalId).catch(() => undefined)
       const failure = coreFailure(error)
       return { ok: false, code: failure.code, message: failure.message }
     }
@@ -1575,7 +1604,7 @@ export function registerTerminalRuntime(
         .catch(() => undefined)
       return { ok: true, terminalId, terminalGeneration: generation }
     } catch (error) {
-      await backend.kill(terminalId).catch(() => undefined)
+      await backend.end(terminalId).catch(() => undefined)
       const failure = coreFailure(error)
       return { ok: false, code: failure.code, message: failure.message }
     }
@@ -1643,25 +1672,28 @@ export function registerTerminalRuntime(
   async function endTerminals(terminalIds: readonly string[], reason: string): Promise<void> {
     await Promise.all(
       terminalIds.map(async (terminalId) => {
-        for (const state of readSessions.values()) {
-          if (state.terminalId === terminalId)
-            stopReadSession(state, { close: { code: 'normal', reason } })
-        }
-        closeWriteSessions(terminalId, reason)
-        inputAuthorities.delete(terminalId)
-        terminalCwds.delete(terminalId)
-        terminalShellState.delete(terminalId)
-        stopHarnessWatcher(terminalId)
+        releaseTerminal(terminalId, reason)
         await backend.end(terminalId).catch(() => undefined)
       })
     )
   }
+
+  let disposed = false
+  // Once Core answers at start, wrapper keys of terminals Core no longer holds (in any scope) are
+  // removed. Terminals themselves are never ended here: a quit, a restart or a workspace switch
+  // keeps every session's shells running.
+  void input.core.ready
+    .then(() => {
+      if (!disposed) integration()?.prune?.(backend.heldTerminalIds())
+    })
+    .catch(() => undefined)
 
   return {
     commands: Object.keys(handlers) as DevOperation[],
     deliverPrompt,
     terminals,
     endTerminals,
+    otherScopeTerminals: () => backend.otherScopeLiveCount(),
     spawnHarnessTerminal,
     onTerminalExited,
     onTerminalStatus,
@@ -1672,6 +1704,7 @@ export function registerTerminalRuntime(
     peerMaySee,
     isDevSession,
     dispose() {
+      disposed = true
       for (const state of readSessions.values()) {
         stopReadSession(state, {
           close: { code: 'normal', reason: 'terminal runtime detached' },

@@ -989,7 +989,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // their own adapter).
   /** Ends the terminals `which` picks, their harness runs first as cancelled. */
   async function endSessionTerminals(
-    which: (entry: Readonly<{ runtimeSessionId: string }>) => boolean
+    which: (entry: Readonly<{ runtimeSessionId: string; state: string }>) => boolean
   ): Promise<void> {
     if (!terminal) return
     const ending = terminal
@@ -1148,13 +1148,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     : undefined
   // A session archived while Herdr Core was unreachable, or by an Adea from before archiving ended
   // its terminals, still has programs running in Core with no pane or tab left to stop them. They
-  // end once Core is up; a live session's terminals, and any terminal no session here knows, stay.
+  // end once Core is up, and so does the record of an ended terminal whose session is archived or
+  // gone (an Adea from before closing a pane removed its terminal left one behind). A live
+  // session's terminals, and a running one no session here knows, stay.
   if (terminal && projectSession && input.core) {
     void input.core.ready
       .then(() =>
-        endSessionTerminals(
-          (entry) => projectSession.getSession(entry.runtimeSessionId)?.archived === true
-        )
+        endSessionTerminals((entry) => {
+          const session = projectSession.getSession(entry.runtimeSessionId)
+          if (session?.archived === true) return true
+          return entry.state === 'exited' && session === undefined
+        })
       )
       .catch(() => undefined)
   }
@@ -1529,6 +1533,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               ?.listWorktrees({ scope: input.scope! })
               .map((worktree) => ({ id: worktree.id, root: worktree.canonicalRoot })) ?? [],
           ...(input.machineStats ? { machineStats: input.machineStats } : {}),
+          otherWorkspaceTerminals: () => terminal?.otherScopeTerminals(),
         })
       : undefined
     const foreignStop =

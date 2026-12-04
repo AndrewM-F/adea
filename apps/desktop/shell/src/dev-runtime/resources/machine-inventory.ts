@@ -225,16 +225,27 @@ function displayLabel(executableIdentity: string): string {
   return bounded(name, LABEL_MAX)
 }
 
+/** A versioned install, `<tool>/versions/<version>`: Claude Code's native binary is
+ * `~/.local/share/claude/versions/2.1.337`, whose basename names no tool. */
+const VERSIONED_INSTALL = /(?:^|[/\\])([^/\\]+)[/\\]versions[/\\]v?\d[^/\\]*$/
+
+/** The names a path can be known by: its basename, and the tool of a versioned install. */
+function executableNames(path: string): string[] {
+  const tool = VERSIONED_INSTALL.exec(path)?.[1]
+  return tool ? [basename(path), tool] : [basename(path)]
+}
+
 /** Matches a process against the enabled harness executables. A shim such as
- * `node /opt/homebrew/bin/claude` matches on its first script argument. */
+ * `node /opt/homebrew/bin/claude` matches on its first script argument, and a versioned
+ * install such as `~/.local/share/claude/versions/2.1.337` on its tool's folder. */
 export function harnessFor(
   row: Pick<ProcessListingRow, 'executableIdentity'>,
   args: string | undefined,
   enabled: readonly string[]
 ): string | undefined {
-  const names = new Set<string>([basename(row.executableIdentity)])
+  const names = new Set<string>(executableNames(row.executableIdentity))
   const argv = (args ?? '').split(/\s+/).filter(Boolean)
-  for (const token of argv.slice(0, 2)) names.add(basename(token))
+  for (const token of argv.slice(0, 2)) for (const name of executableNames(token)) names.add(name)
   for (const harness of enabled) {
     const executables = HARNESS_EXECUTABLES[harness]
     if (executables?.some((name) => names.has(name))) return harness
@@ -383,6 +394,8 @@ export type MachineInventoryInput = Readonly<{
   /** Per-process physical footprint (macOS `proc_pid_rusage`). Absent, or undefined for a PID,
    * means that process is measured by its resident bytes. Defaults to the macOS reader. */
   footprint?: FootprintReader | null
+  /** Live Adea terminals Herdr Core keeps for another workspace or account on this device. */
+  otherWorkspaceTerminals?: () => number | undefined
   now?: () => number
 }>
 
@@ -776,6 +789,12 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
     for (const id of generations.keys()) if (!next.has(id)) generations.delete(id)
     latest = next
 
+    let otherWorkspaceTerminals: number | undefined
+    try {
+      otherWorkspaceTerminals = input.otherWorkspaceTerminals?.()
+    } catch {
+      otherWorkspaceTerminals = undefined
+    }
     records.sort((left, right) => {
       const ports = Number(right.listeningPorts.length > 0) - Number(left.listeningPorts.length > 0)
       if (ports !== 0) return ports
@@ -789,6 +808,9 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
         adeaAppBytes: String(adeaMemory.appBytes),
         adeaComponents: adeaMemory.components,
         adeaMemoryMeasure,
+        ...(otherWorkspaceTerminals !== undefined && otherWorkspaceTerminals > 0
+          ? { otherWorkspaceTerminals }
+          : {}),
       },
     }
   }
