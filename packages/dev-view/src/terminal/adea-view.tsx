@@ -38,8 +38,6 @@ import {
   Laptop,
   Layers,
   MessageSquareText,
-  Mic,
-  MicOff,
   Package,
   Plus,
   Share2,
@@ -62,6 +60,7 @@ import {
 } from './completions'
 import type { CliAgent } from './agents'
 import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
+import { SourceDictationButton, type DictationSource } from '../dictation'
 import { isImeComposing } from './pane-keys'
 import { agentToolbarSide, toolbarPreferences, type AgentToolbarItem } from './toolbar-preferences'
 import { displayPath, folderName, formatDuration, type BlockSnapshot } from './command-blocks'
@@ -478,17 +477,9 @@ function Elapsed(props: { since: number }): JSX.Element {
 
 /**
  * One toolbar's dictation, as the host's voice client drives it (the framework's `createDictation`
- * has this shape): `start` asks for the microphone when needed and resolves with the final text.
+ * has this shape): the shared dictation button's source.
  */
-export type TerminalDictation = Readonly<{
-  state: () => 'idle' | 'starting' | 'listening' | 'stopping'
-  /** A short message for the last failure; cleared when a dictation starts. */
-  error: () => string | undefined
-  start(): Promise<string | undefined>
-  /** Finishes listening and keeps what was said. */
-  stop(): Promise<void>
-  cancel(): Promise<void>
-}>
+export type TerminalDictation = DictationSource
 
 /** What the host lends the agent toolbar: speech to text and a native file picker. */
 export type TerminalAgentTools = Readonly<{
@@ -618,15 +609,6 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const [composing, setComposing] = createSignal(false)
   const now = createToolbarClock()
   const dictation = props.tools?.dictation?.()
-  const voice = () => dictation?.state() ?? 'idle'
-
-  async function toggleVoice(): Promise<void> {
-    if (!dictation) return
-    if (voice() === 'listening') return void dictation.stop()
-    if (voice() !== 'idle') return
-    const text = (await dictation.start())?.trim()
-    if (text) props.onInsert(text)
-  }
 
   async function attachFiles(): Promise<void> {
     const paths = await props.tools?.pickFiles?.().catch(() => [] as readonly string[])
@@ -678,28 +660,17 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
           </Show>
         )
       case 'voice':
+        // The shared dictation button: what it hears is typed into the agent's input, never sent.
         return (
           <Show when={dictation}>
-            <ActionButton
-              type="button"
-              variant={voice() === 'listening' ? 'secondary' : 'outline'}
-              size="icon-sm"
-              tooltip={
-                voice() === 'listening'
-                  ? 'Stop listening'
-                  : (dictation?.error() ?? 'Voice input: speak to the agent')
-              }
-              busy={voice() === 'starting' || voice() === 'stopping'}
-              busyLabel={voice() === 'starting' ? 'Starting voice input' : 'Finishing voice input'}
-              aria-label={voice() === 'listening' ? 'Stop voice input' : 'Voice input'}
-              aria-pressed={voice() === 'listening' ? 'true' : 'false'}
-              data-state={voice()}
-              onClick={() => void toggleVoice()}
-            >
-              <Show when={voice() === 'listening'} fallback={<Mic aria-hidden="true" />}>
-                <MicOff aria-hidden="true" />
-              </Show>
-            </ActionButton>
+            {(source) => (
+              <SourceDictationButton
+                source={source()}
+                variant="outline"
+                size="icon-sm"
+                onDictated={(heard) => props.onInsert(heard)}
+              />
+            )}
           </Show>
         )
       case 'cwd':

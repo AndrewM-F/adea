@@ -124,7 +124,8 @@
     "adea/require-action-button-tooltip": "error",
     "adea/no-interactive-wrappers": "error",
     "adea/settings-rows-children": "error",
-    "adea/icon-button-size": "error"
+    "adea/icon-button-size": "error",
+    "adea/shortcut-in-tooltip": "error"
   },
   "overrides": [
     {

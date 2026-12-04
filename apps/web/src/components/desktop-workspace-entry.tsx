@@ -55,6 +55,7 @@ import {
 import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
 import { createDesktopVoice } from '../lib/desktop-voice'
+import { createVoiceDictation } from '@adea-ai/workspace-ui/voice-dictation'
 import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import {
   desktopAppIconService,
@@ -1012,6 +1013,8 @@ function DesktopWorkspace(props: {
     onSignIn: props.onBeginSignIn,
     temporary: !signedIn(),
     workspaceId: props.activeWorkspace.id,
+    // The Chat UI composer dictates with the same button and voice client as the Agent composer.
+    dictation: () => createVoiceDictation(voice),
   })
   // Offered only while the Cortana add-on runs for this workspace.
   const cortanaMemoryProposals = useDesktopCortanaMemoryProposals()
