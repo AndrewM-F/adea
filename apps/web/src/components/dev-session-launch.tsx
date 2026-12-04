@@ -20,7 +20,11 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat'
+import {
+  queueTuiPrompt,
+  type ChatConversation,
+  type ChatConversationModel,
+} from '@adea-ai/dev-view/chat'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { defaultEffortLevel, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
@@ -131,6 +135,11 @@ export function DevSessionLaunch(
     branch?: string
     onLaunched(conversation: ChatConversation): void
     onShowTerminal(): void
+    /**
+     * Chat shows over the terminal a CLI starts in (the agent pane), so it types a first message
+     * into a CLI with no structured driver itself and shows the reply as a chat turn.
+     */
+    typesIntoTerminal?: boolean
   }>
 ): JSX.Element {
   const [selection, setSelection] = createSignal<LaunchSelection>(launchSelectionMemory().last)
@@ -183,11 +192,15 @@ export function DevSessionLaunch(
     if (!chosen) throw new Error('No harness ready. Check Settings › Agents.')
     const level = effort()
     const text = prompt().trim()
+    // A CLI that runs in the terminal under this chat gets its first message from chat once it is
+    // up (Chat UI for any CLI), so the message and its reply read as a turn here.
+    const typed = props.typesIntoTerminal === true && !chosen.installation.acp && text !== ''
     // The composer keeps the draft and shows a rejection as its own error.
     const launched = await props.model.launch(props.conversation.runtimeSessionId, {
-      ...deviceLaunchInput(current, chosen, text, crypto.randomUUID()),
+      ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID()),
       ...(level ? { effort: level } : {}),
     })
+    if (typed) queueTuiPrompt(launched.runtimeSessionId, text)
     props.onLaunched(launched)
   }
 

@@ -64,6 +64,9 @@ import {
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
 import { keepEqual } from '../source-control-app/model/keep-equal'
+import { tuiBridge } from '../terminal/tui-bridge'
+import { createTuiConversation } from './tui-conversation'
+import { TuiTranscript } from './tui-transcript'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
 import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -333,6 +336,16 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     { equals: (left, right) => left?.harnessRunId === right?.harnessRunId }
   )
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
+  // Chat UI for any CLI: the terminal the run lives in stays mounted under this chat, so chat types
+  // into it and reads the replies off its screen, whether or not the harness has a structured
+  // driver. Without that terminal mounted (another window shows it) chat points at the terminal.
+  const terminalBridge = createMemo(() => tuiBridge(terminalRun()?.terminalId))
+  const wrapsTerminal = createMemo(() => terminalBridge() !== undefined && !conversation().archived)
+  const tui = createTuiConversation({
+    runtimeSessionId: sessionId,
+    sessionKey: () => `${sessionId()}:${terminalRun()?.terminalId ?? ''}`,
+    bridge: terminalBridge,
+  })
   // Continue in chat: the terminal run stops and the same harness reopens its conversation here.
   const [handingOff, setHandingOff] = createSignal(false)
   const [handoffError, setHandoffError] = createSignal<string | undefined>()
@@ -662,6 +675,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     return sessionRunRelaunchInput(run)
   })
   const send = async (text: string) => {
+    if (wrapsTerminal()) return tui.send(text)
     if (props.onSend) return props.onSend(text)
     const tray = currentAttachments
     const attachmentIds = tray?.stored() ?? []
@@ -686,6 +700,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   }
   let fallbackPasteBlockId = 0
   const stop = async () => {
+    if (wrapsTerminal()) return tui.stop()
     if (props.onStop) return props.onStop()
     if (props.model) await props.model.cancel(conversation().runtimeSessionId)
   }
@@ -864,21 +879,51 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             />
           }
           actions={
-            <Show when={canContinueInCli()}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-chat-continue-in-cli=""
-                disabled={handingOff() || restarting()}
-                onClick={() => void continueInCli()}
-              >
-                <Show when={handingOff()}>
-                  <Spinner size="sm" label={false} />
+            <>
+              <Show when={wrapsTerminal()}>
+                <Show when={props.onJumpToTerminal}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-chat-show-terminal=""
+                    onClick={() => props.onJumpToTerminal?.()}
+                  >
+                    Show terminal
+                  </Button>
                 </Show>
-                Continue in CLI
-              </Button>
-            </Show>
+                <Show when={canContinueInChat()}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-chat-continue-in-chat=""
+                    disabled={handingOff()}
+                    onClick={() => void continueInChat()}
+                  >
+                    <Show when={handingOff()}>
+                      <Spinner size="sm" label={false} />
+                    </Show>
+                    Continue in chat
+                  </Button>
+                </Show>
+              </Show>
+              <Show when={canContinueInCli()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-chat-continue-in-cli=""
+                  disabled={handingOff() || restarting()}
+                  onClick={() => void continueInCli()}
+                >
+                  <Show when={handingOff()}>
+                    <Spinner size="sm" label={false} />
+                  </Show>
+                  Continue in CLI
+                </Button>
+              </Show>
+            </>
           }
         />
       }
@@ -913,7 +958,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               />
             )}
           </Show>
-          <Show when={runsInTerminal()}>
+          <Show when={runsInTerminal() && !wrapsTerminal()}>
             <ChatNotice
               tone="info"
               live="polite"
@@ -1071,19 +1116,21 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   </Suggestions>
                 </Show>
                 <ChatComposer
-                  followUps={followUps}
-                  attachments={attachments}
+                  followUps={wrapsTerminal() ? undefined : followUps}
+                  attachments={wrapsTerminal() ? undefined : attachments}
                   conversation={conversation()}
                   usage={usage()}
                   authority={props.authority}
                   connected={connected()}
                   awaitingApproval={props.awaitingApproval}
-                  runsInTerminal={runsInTerminal()}
+                  runsInTerminal={runsInTerminal() && !wrapsTerminal()}
+                  drivesTerminal={wrapsTerminal()}
                   restartsOnSend={restartLaunch() !== undefined}
-                  busy={busy()}
-                  onSend={props.onSend || props.model ? send : undefined}
-                  onSteer={props.onSteer}
-                  onStop={props.onStop || props.model ? stop : undefined}
+                  busy={wrapsTerminal() ? tui.working() : busy()}
+                  onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}
+                  // A CLI takes a message while it works: it queues or acts on it itself.
+                  onSteer={wrapsTerminal() ? send : props.onSteer}
+                  onStop={wrapsTerminal() || props.onStop || props.model ? stop : undefined}
                   onDraftChange={changeDraft}
                   decisionRequest={props.decisionRequest}
                   decisionConsumer={props.decisionConsumer}
@@ -1131,29 +1178,36 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               })
             : undefined
           return (
-            <ChatTranscript
-              events={transcript().events}
-              resetKey={scopeKey}
-              projection={projection()}
-              transcript={transcript()}
-              running={responding()}
-              detail={detail()}
-              awaitingApproval={props.awaitingApproval}
-              onResolveApproval={resolveApproval()}
-              onResolveQuestion={props.onResolveQuestion}
-              onRestoreCheckpoint={
-                restoreCheckpoint
-                  ? (checkpoint) => restoreCheckpoint(checkpoint.checkpointEventId)
-                  : undefined
+            <Show
+              when={!wrapsTerminal()}
+              fallback={
+                <TuiTranscript resetKey={scopeKey} turns={tui.turns()} onPress={tui.press} />
               }
-              hasOlder={history().hasOlder}
-              loadingOlder={history().loading}
-              onLoadOlder={historyControl.load}
-              readingPosition={props.readingPosition}
-              onReadingPositionChange={(position) =>
-                props.onReadingPositionChange?.(readingIdentity, position)
-              }
-            />
+            >
+              <ChatTranscript
+                events={transcript().events}
+                resetKey={scopeKey}
+                projection={projection()}
+                transcript={transcript()}
+                running={responding()}
+                detail={detail()}
+                awaitingApproval={props.awaitingApproval}
+                onResolveApproval={resolveApproval()}
+                onResolveQuestion={props.onResolveQuestion}
+                onRestoreCheckpoint={
+                  restoreCheckpoint
+                    ? (checkpoint) => restoreCheckpoint(checkpoint.checkpointEventId)
+                    : undefined
+                }
+                hasOlder={history().hasOlder}
+                loadingOlder={history().loading}
+                onLoadOlder={historyControl.load}
+                readingPosition={props.readingPosition}
+                onReadingPositionChange={(position) =>
+                  props.onReadingPositionChange?.(readingIdentity, position)
+                }
+              />
+            </Show>
           )
         }}
       </For>

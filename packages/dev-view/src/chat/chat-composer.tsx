@@ -73,6 +73,8 @@ export type ChatComposerProps = Readonly<{
   awaitingApproval?: boolean
   /** The session's harness runs in its terminal, so the composer has nothing to send through. */
   runsInTerminal?: boolean
+  /** Chat types into the CLI in the session's terminal itself (Chat UI for any CLI). */
+  drivesTerminal?: boolean
   /** The session's harness ended and a message starts it again (see `chatComposerDisabledReason`). */
   restartsOnSend?: boolean
   busy?: boolean
@@ -340,6 +342,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       connected: connected(),
       awaitingApproval: props.awaitingApproval ?? false,
       runsInTerminal: props.runsInTerminal ?? false,
+      drivesTerminal: props.drivesTerminal ?? false,
       restartsOnSend: props.restartsOnSend ?? false,
     })
   const disabled = () => disabledReason() !== undefined || sending()

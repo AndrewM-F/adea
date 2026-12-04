@@ -78,6 +78,7 @@ import type { LaunchableHarness } from './harness-launch'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
+import { readTuiScreen, registerTuiBridge } from './tui-bridge'
 import {
   blockMarkdown,
   createBlockTracker,
@@ -241,6 +242,11 @@ export type TerminalPaneProps = {
    */
   onWorktreeCwd?: (relativePath: string | undefined) => void
   onClose?: () => void
+  /**
+   * The terminal's id, to offer this pane's terminal to Chat UI (tui-bridge): chat over an agent
+   * pane types into the CLI here and reads its replies off this screen.
+   */
+  tuiBridgeId?: string
 }
 
 /** Keys that would edit the shell's own (hidden) line in ADEA view; the command input takes them. */
@@ -551,6 +557,21 @@ export function TerminalPane(props: TerminalPaneProps) {
       terminal.writeln('\r\n[adea: input queue full — backpressure]')
     },
   })
+
+  // Chat UI over this terminal's agent types into it and reads its screen (tui-bridge).
+  const tuiBridgeId = untrack(() => props.tuiBridgeId)
+  if (tuiBridgeId)
+    onCleanup(
+      registerTuiBridge(tuiBridgeId, {
+        write: (text) => transport.write(ENCODER.encode(text)),
+        bracketedPaste: () => terminal.modes.bracketedPasteMode,
+        screen: () => readTuiScreen(terminal),
+        onChange: (listener) => {
+          const parsed = terminal.onWriteParsed(listener)
+          return () => parsed.dispose()
+        },
+      })
+    )
 
   function recordObservation(observation: ShellObservation, sequence: string): void {
     const at = new Date().toISOString()

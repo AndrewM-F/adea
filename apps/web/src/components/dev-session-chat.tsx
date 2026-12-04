@@ -636,6 +636,7 @@ export function DevSessionChat(
                   projectName={props.target.projectName}
                   branch={props.target.branch}
                   onShowTerminal={props.onShowTerminal}
+                  typesIntoTerminal={props.target.showAgentTerminal !== undefined}
                   onLaunched={(launched) => {
                     if (!lifecycle.isCurrent(request)) return
                     if (launched.runtimeSessionId !== active().runtimeSessionId) return

@@ -1,0 +1,153 @@
+/*
+ * The conversation Chat UI has with an agent CLI running in a terminal (tui-conversation): your
+ * messages, and the CLI's replies as read off its screen. The newest reply carries the keys a CLI's
+ * menus and prompts take (pick an option, confirm, back out), so a question the CLI asks is answered
+ * here as well; Show terminal is always there for anything else.
+ */
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { ArrowDown, ArrowUp, CornerDownLeft } from '@lucide/solid'
+import { Bubble } from '@adea-ai/ui/components/ui/bubble'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import {
+  Message,
+  MessageActions,
+  MessageContent,
+  MessageCopyAction,
+  MessageFooter,
+  MessageText,
+} from '@adea-ai/ui/components/ui/message'
+import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
+import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
+
+import type { TuiKey } from './model/tui-reply'
+import type { TuiTurn } from './tui-conversation'
+
+export function TuiTranscript(props: {
+  resetKey: string
+  turns: readonly TuiTurn[]
+  onPress?: (key: TuiKey) => void
+}): JSX.Element {
+  return (
+    <MessageScroller
+      data-dev-chat-stream=""
+      data-chat-tui=""
+      aria-label="Conversation transcript"
+      resetKey={props.resetKey}
+    >
+      <Show
+        when={props.turns.length > 0}
+        fallback={<ChatEmpty title="No messages yet." description="Replies show up here." />}
+      >
+        {/* Keyed by id: each screen read makes a new turn object, and keying by object would
+            remount the reply on every read. */}
+        <For each={props.turns} keyed={(turn) => turn.id}>
+          {(turn, index) => (
+            <TuiTurnView
+              turn={turn()}
+              last={index() === props.turns.length - 1}
+              onPress={props.onPress}
+            />
+          )}
+        </For>
+      </Show>
+    </MessageScroller>
+  )
+}
+
+function TuiTurnView(props: {
+  turn: TuiTurn
+  last: boolean
+  onPress?: (key: TuiKey) => void
+}): JSX.Element {
+  const working = () => props.turn.state === 'working'
+  return (
+    <>
+      <Message
+        role="user"
+        label="You"
+        anchorId={`${props.turn.id}:user`}
+        data-entry-id={props.turn.id}
+      >
+        <Bubble>{props.turn.text}</Bubble>
+      </Message>
+      <Message
+        role="assistant"
+        label="Assistant"
+        anchorId={`${props.turn.id}:reply`}
+        streaming={working()}
+        data-chat-tui-reply=""
+        data-state={props.turn.state}
+      >
+        <MessageContent>
+          <Show when={props.turn.reply}>
+            <MessageText text={props.turn.reply} streaming={working()} />
+          </Show>
+          <Show when={working() && !props.turn.reply}>
+            <Spinner size="sm" label="Working" />
+          </Show>
+        </MessageContent>
+        <Show when={props.last && props.onPress}>
+          {(press) => (
+            <MessageFooter>
+              <MessageActions data-chat-tui-keys="">
+                <Show when={!working() && props.turn.reply}>
+                  <MessageCopyAction text={props.turn.reply} />
+                </Show>
+                <ActionButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Up"
+                  tooltip="Up: move in the CLI's menu"
+                  onClick={() => press()('up')}
+                >
+                  <ArrowUp />
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Down"
+                  tooltip="Down: move in the CLI's menu"
+                  onClick={() => press()('down')}
+                >
+                  <ArrowDown />
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Enter"
+                  tooltip="Enter: choose or confirm in the CLI"
+                  onClick={() => press()('enter')}
+                >
+                  <CornerDownLeft />
+                </ActionButton>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Escape"
+                  title="Escape"
+                  onClick={() => press()('escape')}
+                >
+                  Esc
+                </Button>
+              </MessageActions>
+            </MessageFooter>
+          )}
+        </Show>
+        <Show when={!props.last && props.turn.reply}>
+          <MessageFooter>
+            <MessageActions>
+              <MessageCopyAction text={props.turn.reply} />
+            </MessageActions>
+          </MessageFooter>
+        </Show>
+      </Message>
+    </>
+  )
+}

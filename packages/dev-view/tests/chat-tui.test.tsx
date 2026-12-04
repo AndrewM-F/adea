@@ -1,0 +1,212 @@
+// Chat UI for any agent CLI (Andrew, Dec 4): "It displays any agent TUI in our optimized clean chat
+// interface. This needs to work with any harness CLI." A session whose CLI runs in a terminal with
+// no structured driver used to show "This session runs in the terminal." with Send disabled. With
+// the terminal mounted under the chat, chat types into the CLI and shows its reply as a turn.
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
+const { ChatView } = await import('../src/chat/chat-view')
+const { transcriptWindow } = await import('../src/chat/model/transcript')
+const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
+const { queueTuiPrompt, resetTuiTurns } = await import('../src/chat/tui-conversation')
+
+afterAll(() => GlobalRegistrator.unregister())
+
+const event = (seq: number, kind: string, payload: Record<string, unknown> = {}): RuntimeEvent =>
+  ({
+    schemaVersion: 1,
+    eventId: `event-${seq}`,
+    runtimeSessionId: 'session-a',
+    generation: 2,
+    seq: String(seq),
+    occurredAt: '2026-12-04T00:00:00Z',
+    receivedAt: '2026-12-04T00:00:00Z',
+    source: 'host',
+    sourceEventId: `source-${seq}`,
+    confidence: 'authoritative',
+    classification: 'workspace_metadata',
+    kind,
+    harnessRunId: 'run-a',
+    payload: { harnessRunId: 'run-a', ...payload },
+  }) as unknown as RuntimeEvent
+
+const terminalLaunch = [
+  event(1, 'run.created', { terminalId: 'terminal-a', terminalGeneration: 1 }),
+  event(2, 'run.starting', {
+    executableLabel: 'aider',
+    transport: 'pty_process',
+    terminalId: 'terminal-a',
+    terminalGeneration: 1,
+  }),
+  event(3, 'session.starting'),
+]
+const identity = { runtimeSessionId: 'session-a', generation: 2 }
+
+const conversation = {
+  runtimeSessionId: 'session-a',
+  scope: { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' },
+  projectId: 'project-a',
+  repoId: 'repo-a',
+  worktreeId: 'worktree-a',
+  title: 'A conversation',
+  status: 'preparing',
+  archived: false,
+  projection: 'structured',
+  generation: 2,
+  version: 2,
+  activeHarnessRunId: 'run-a',
+  draft: '',
+  draftBlocks: [],
+  events: terminalLaunch,
+  retention: { maxEvents: 1_000, complete: true },
+}
+
+const model = {
+  openTranscript: async () => ({
+    state: () => transcriptWindow(terminalLaunch, { ...identity, fromSequence: '1', limit: 1_000 }),
+    subscribe: () => () => {},
+    deliveredThrough: () => undefined,
+    loadOlder: async () => {},
+    hasOlder: () => false,
+    close: () => {},
+  }),
+  send: async () => {
+    throw new Error('chat must type into the CLI, not send through the runtime')
+  },
+  cancel: async () => {},
+  runState: async () => 'starting' as const,
+}
+
+/** A CLI in a terminal: it echoes what is typed and answers on Enter, like a line-mode REPL. */
+function fakeCli(answer: (line: string) => string) {
+  const lines = ['aider v1', '> ']
+  const listeners = new Set<() => void>()
+  const written: string[] = []
+  let typed = ''
+  const draw = () => {
+    for (const listener of listeners) listener()
+  }
+  const bridge = {
+    write: (text: string) => {
+      written.push(text)
+      if (text === '\r') {
+        lines[lines.length - 1] = `> ${typed}`
+        lines.push(answer(typed), '> ')
+        typed = ''
+      } else if (!text.startsWith('\x1b')) typed += text
+      draw()
+      return true
+    },
+    bracketedPaste: () => false,
+    screen: () => ({ lines: [...lines], top: 0, alternate: false }),
+    onChange: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return { bridge, written, draw }
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function until(check: () => boolean, ms = 5_000) {
+  const start = Date.now()
+  while (!check()) {
+    if (Date.now() - start > ms) throw new Error('timed out')
+    await wait(20)
+    flush()
+  }
+}
+
+let cleanup: (() => void)[] = []
+afterEach(() => {
+  for (const step of cleanup.splice(0)) step()
+  resetTuiTurns()
+})
+
+function mount() {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatView
+        conversation={conversation as never}
+        model={model as never}
+        onJumpToTerminal={() => {}}
+      />
+    ),
+    host
+  )
+  cleanup.push(() => {
+    dispose()
+    host.remove()
+  })
+  return host
+}
+
+test('chat types into a CLI with no driver and shows its reply as a turn', async () => {
+  const cli = fakeCli((line) => `You said: ${line}`)
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  expect(host.textContent).not.toContain('This session runs in the terminal.')
+
+  const textarea = host.querySelector('textarea')!
+  expect(textarea.disabled).toBe(false)
+  textarea.value = 'hello there'
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+
+  await until(() => cli.written.includes('\r'))
+  expect(cli.written).toEqual(['hello there', '\r'])
+  await until(() =>
+    (host.querySelector('[data-chat-tui-reply]')?.textContent ?? '').includes('You said')
+  )
+  const reply = host.querySelector('[data-chat-tui-reply]')!
+  expect(reply.textContent).toContain('You said: hello there')
+  expect(reply.textContent).not.toContain('aider v1')
+  // The screen goes still: the CLI is done with this message.
+  await until(() => reply.getAttribute('data-state') === 'done', 4_000)
+})
+
+test('the keys under the newest reply go to the CLI', async () => {
+  const cli = fakeCli(() => '1. Yes  2. No')
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  const textarea = host.querySelector('textarea')!
+  textarea.value = 'delete it'
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+  await until(() => host.querySelector('[data-chat-tui-keys]') !== null)
+  host.querySelector<HTMLButtonElement>('[data-chat-tui-keys] button[aria-label="Down"]')!.click()
+  host.querySelector<HTMLButtonElement>('[data-chat-tui-keys] button[aria-label="Escape"]')!.click()
+  expect(cli.written.slice(-2)).toEqual(['\x1b[B', '\x1b'])
+})
+
+test('a first message left by a chat launch is typed in once the CLI has drawn and gone still', async () => {
+  const cli = fakeCli((line) => `Answer to ${line}`)
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  queueTuiPrompt('session-a', 'first question')
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  cli.draw()
+  await until(() => cli.written.includes('\r'), 4_000)
+  expect(cli.written).toEqual(['first question', '\r'])
+  await until(() => (host.textContent ?? '').includes('Answer to first question'))
+})
+
+test('without its terminal mounted here, chat still points at the terminal', async () => {
+  const host = mount()
+  await until(() => (host.textContent ?? '').includes('This session runs in the terminal.'))
+  expect(host.querySelector('[data-chat-tui]')).toBeNull()
+})
