@@ -11,13 +11,16 @@ import {
 
 import {
   createDesktopAuthStore,
+  createDesktopSessionLoader,
   createMemoryKeychainPort,
+  prepareDesktopAuthStore,
   createSecretsKeychainPort,
   createSystemKeychainPort,
   DESKTOP_AUTH_ACCOUNTS,
   DESKTOP_AUTH_SERVICE,
   type DesktopAuthKeychainPort,
 } from '../shell/src/desktop-auth-store'
+import { createCommandSurface } from '../shell/src/commands'
 import { KeychainAccessError, type BunSecretsApi } from '../shell/src/dev-runtime/vault'
 
 const SESSION_ID = '11111111-1111-4111-8111-111111111111'
@@ -474,4 +477,240 @@ describe('desktop auth store on Linux and Windows: the keyring through Bun.secre
     ])
     expect(() => port.get('claude')).toThrow(/not declared/)
   })
+})
+
+describe('async keyring durability', () => {
+  test('failed migration keeps the only legacy session', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-durable-'))
+    try {
+      mkdirSync(join(dataDir, 'desktop-state'))
+      const deviceKey = randomBytes(32)
+      writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+      const path = writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+      const { api } = fakeSecrets({}, { set: new Error('locked') })
+      const port = await createSecretsKeychainPort({ secrets: api })
+      const store = createDesktopAuthStore({ dataDir, port })
+      expect(() => store.loadUserSession()).toThrow(/operation pending/)
+      await expect(port.flushed()).rejects.toThrow(/credential store unavailable/)
+      expect(existsSync(path)).toBe(true)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+  test('failed deletion is reported and the next boot sees the retained credential', async () => {
+    const { api, items } = fakeSecrets({
+      [`${DESKTOP_AUTH_SERVICE}/${DESKTOP_AUTH_ACCOUNTS.userSession}`]: JSON.stringify(SESSION),
+    })
+    const failing = {
+      ...api,
+      delete: async () => {
+        throw new Error('locked')
+      },
+    }
+    const port = await createSecretsKeychainPort({ secrets: failing })
+    port.delete(DESKTOP_AUTH_ACCOUNTS.userSession)
+    await expect(port.flushed()).rejects.toThrow(/credential store unavailable/)
+    expect(items.size).toBe(1)
+    const next = await createSecretsKeychainPort({ secrets: api })
+    expect(next.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBe(JSON.stringify(SESSION))
+  })
+})
+
+test('sign out reports keyring refusal to the renderer', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-delete-command-'))
+  try {
+    const { api } = fakeSecrets({
+      [`${DESKTOP_AUTH_SERVICE}/${DESKTOP_AUTH_ACCOUNTS.userSession}`]: JSON.stringify(SESSION),
+    })
+    const failing = {
+      ...api,
+      delete: async () => {
+        throw new Error('locked')
+      },
+    }
+    const port = await createSecretsKeychainPort({ secrets: failing })
+    const store = createDesktopAuthStore({ dataDir, port })
+    const invoke = createCommandSurface(dataDir, { authStore: store })
+    const result = await invoke('desktop_user_session_clear')
+    expect(result.ok).toBe(false)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('migration retains the sealed value when durable read-back disagrees', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-readback-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    const path = writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api } = fakeSecrets()
+    const port = await createSecretsKeychainPort({ secrets: { ...api, set: async () => {} } })
+    const store = createDesktopAuthStore({ dataDir, port })
+    expect(() => store.loadUserSession()).toThrow(/operation pending/)
+    await expect(port.flushed()).rejects.toThrow(/credential store unavailable/)
+    expect(existsSync(path)).toBe(true)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('concurrent migration and sign-out cannot resurrect the session', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-race-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    const path = writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api, items } = fakeSecrets()
+    const port = await createSecretsKeychainPort({ secrets: api })
+    const store = createDesktopAuthStore({ dataDir, port })
+    expect(() => store.loadUserSession()).toThrow(/operation pending/)
+    store.clearUserSession()
+    await port.flushed()
+    expect(existsSync(path)).toBe(false)
+    expect(items.size).toBe(0)
+    const restarted = await createSecretsKeychainPort({ secrets: api })
+    expect(restarted.get(DESKTOP_AUTH_ACCOUNTS.userSession)).toBeUndefined()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('the real session loader fails closed until legacy migration is verified', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-loader-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api } = fakeSecrets()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const port = await createSecretsKeychainPort({
+      secrets: {
+        ...api,
+        set: async (args) => {
+          await gate
+          await api.set(args)
+        },
+      },
+    })
+    const load = createDesktopSessionLoader(createDesktopAuthStore({ dataDir, port }))
+    expect(() => load()).toThrow(/operation pending/)
+    expect(() => load()).toThrow(/operation pending/)
+    release()
+    await port.flushed()
+    expect(load()).toEqual(SESSION)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('failed startup migration leaves legacy session recoverable on restart', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-restart-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    const path = writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api } = fakeSecrets()
+    const failed = await createSecretsKeychainPort({
+      secrets: {
+        ...api,
+        set: async () => {
+          throw new Error('locked')
+        },
+      },
+    })
+    const first = createDesktopAuthStore({ dataDir, port: failed })
+    await prepareDesktopAuthStore(first)
+    expect(() => createDesktopSessionLoader(first)()).toThrow(/credential store unavailable/)
+    expect(existsSync(path)).toBe(true)
+    const next = await createSecretsKeychainPort({ secrets: api })
+    const restarted = createDesktopAuthStore({ dataDir, port: next })
+    await prepareDesktopAuthStore(restarted)
+    expect(createDesktopSessionLoader(restarted)()).toEqual(SESSION)
+    expect(existsSync(path)).toBe(false)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('session load waits for durable legacy migration before replying', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-load-command-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api } = fakeSecrets()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const port = await createSecretsKeychainPort({
+      secrets: {
+        ...api,
+        set: async (args) => {
+          await gate
+          await api.set(args)
+        },
+      },
+    })
+    const invoke = createCommandSurface(dataDir, {
+      authStore: createDesktopAuthStore({ dataDir, port }),
+    })
+    const reply = Promise.resolve(invoke('desktop_user_session_load'))
+    release()
+    expect(await reply).toEqual({ ok: true, value: SESSION })
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('a failed read-back keeps the legacy session available to the next launch', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-mismatch-restart-'))
+  try {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    const deviceKey = randomBytes(32)
+    writeFileSync(join(dataDir, 'desktop-state', 'device.key'), deviceKey)
+    const path = writeLegacy(dataDir, 'session.sealed', deviceKey, SESSION)
+    const { api } = fakeSecrets()
+    const mismatch = await createSecretsKeychainPort({ secrets: { ...api, set: async () => {} } })
+    const first = createDesktopAuthStore({ dataDir, port: mismatch })
+    await prepareDesktopAuthStore(first)
+    expect(() => createDesktopSessionLoader(first)()).toThrow(/credential store unavailable/)
+    expect(existsSync(path)).toBe(true)
+    const next = await createSecretsKeychainPort({ secrets: api })
+    const restarted = createDesktopAuthStore({ dataDir, port: next })
+    await prepareDesktopAuthStore(restarted)
+    expect(createDesktopSessionLoader(restarted)()).toEqual(SESSION)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('a queued clear followed by a write persists the newer session', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-clear-write-'))
+  try {
+    const { api } = fakeSecrets({
+      [`${DESKTOP_AUTH_SERVICE}/${DESKTOP_AUTH_ACCOUNTS.userSession}`]: JSON.stringify(SESSION),
+    })
+    const port = await createSecretsKeychainPort({ secrets: api })
+    const store = createDesktopAuthStore({ dataDir, port })
+    const newer = { ...SESSION, credential: 'z'.repeat(43) }
+    store.clearUserSession()
+    store.saveUserSession(newer)
+    await port.flushed()
+    const next = await createSecretsKeychainPort({ secrets: api })
+    expect(createDesktopSessionLoader(createDesktopAuthStore({ dataDir, port: next }))()).toEqual(
+      newer
+    )
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
 })

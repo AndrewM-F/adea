@@ -11,8 +11,9 @@
 // A started host is available only while its GET /ready answers 200 (host.ts). Until then, and
 // whenever it stops answering, the status says so and the relay and the local key calls refuse
 // with pi_device_unavailable rather than reaching the host or falling back to the cloud.
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   piRelayKeyFingerprint,
@@ -1107,6 +1108,24 @@ const loadPiDeviceSync: typeof startPiDeviceSync = (input) => {
     syncNow: async () =>
       (await handle?.syncNow?.()) ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
   }
+}
+
+/**
+ * Where a packaged app ships its staged Pi host bundle (electrobun.config.ts copies it under
+ * `Resources/app`), relative to the app's bundled Bun: `Contents/MacOS/bun` on macOS,
+ * `app/bin/bun(.exe)` on Linux and Windows, so `../Resources/app` from either. Undefined when the
+ * shell is not packaged (no macOS bundle found and not a release build) or the file is missing, so
+ * a repo run never picks up a stray bundle. Before this, only a macOS `.app` counted as packaged
+ * and the installed Windows and Linux apps never started their Pi host (`no_bundle`).
+ */
+export function packagedPiHostBundlePath(
+  execPath: string,
+  packaged: boolean,
+  exists: (path: string) => boolean = existsSync
+): string | undefined {
+  if (!packaged) return undefined
+  const path = join(dirname(execPath), '..', 'Resources', 'app', 'pi-host', 'pi-host.js')
+  return exists(path) ? path : undefined
 }
 
 /** The bundle this run uses: the pinned packaged component, or in a development build only, a

@@ -64,6 +64,10 @@ const CONTENT_KEYS_KEY = 'content-key-wraps'
 const PRESENCE_KEY = 'machine-presence'
 const QUEUE_PREFIX = 'queue:'
 const RESULT_PREFIX = 'result:'
+/** A queued command that is out to its machine now, by command id, until its answer is kept. */
+const FLIGHT_PREFIX = 'flight:'
+/** How long past the answer wait a marker still stands, while its command goes back in the queue. */
+const FLIGHT_GRACE_MS = 60_000
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 const DEVICE_ID = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
 const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
@@ -80,6 +84,15 @@ type QueuedCommand = Readonly<{
   principalId: string
   commandId: string
   expiresAt: number
+}>
+
+/** A queued command out to its machine now: it still reads as queued to its session. */
+type FlightCommand = Readonly<{
+  deviceId: string
+  principalId: string
+  expiresAt: number
+  /** When it went out; a marker well past the relay's answer wait is stale (the object restarted). */
+  sentAt: number
 }>
 
 /** A machine's sealed answer to a queued command, kept for the session that sent it. */
@@ -467,6 +480,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       queued.length >= PI_DEVICE_RELAY_QUEUE_LIMIT ||
       bytes + input.frame.envelope.length > PI_DEVICE_RELAY_QUEUE_BYTES ||
       (await this.#waiting(commandId)) !== undefined ||
+      (await this.#flight(commandId)) !== undefined ||
       (await this.#result(commandId)) !== undefined
     )
       return 'RELAY_QUEUE_FULL'
@@ -503,11 +517,12 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
 
   /**
    * Hands a machine that just connected the commands queued for it, one at a time in order. Each
-   * leaves the queue while it is out, and goes back in its place when no answer came, so a dropped
-   * socket never loses its result; the machine's replay store answers a resent copy without
-   * running it again. Its sealed answer waits for the sending session for 24 hours. Only one
-   * delivery runs per machine: a second call waits for the first and then delivers whatever was
-   * kept since, so two quick reconnects never send one command twice or out of order.
+   * leaves the queue while it is out (its session still reads it as queued), and goes back in its
+   * place when no answer came, so a dropped socket never loses its result; the machine's replay
+   * store answers a resent copy without running it again. Its sealed answer waits for the sending
+   * session for 24 hours. Only one delivery runs per machine: a second call waits for the first and
+   * then delivers whatever was kept since, so two quick reconnects never send one command twice or
+   * out of order.
    */
   deliverQueued(deviceId: string): Promise<number> {
     return this.#serial(deviceId, () => this.#drain(deviceId))
@@ -536,6 +551,17 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const [key, entry] = next
       const socket = this.current(deviceId)
       if (!socket) break
+      // While it is out, the command still reads as queued to its session: without this marker a
+      // session that asked during the machine's run found nothing, read the command as expired and
+      // forgot it, so the answer was never collected until a reload (Dec 3 VPS run, adea#31).
+      const flight = `${FLIGHT_PREFIX}${entry.commandId}`
+      const marker: FlightCommand = {
+        deviceId,
+        principalId: entry.principalId,
+        expiresAt: entry.expiresAt,
+        sentAt: this.now(),
+      }
+      await storage.put(flight, marker)
       await storage.delete(key)
       const answer = await this.#send(socket, {
         type: 'envelope',
@@ -549,6 +575,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         // sends it again in its turn; the machine's replay store answers a copy of one that ran
         // instead of running it twice.
         if (this.now() < entry.expiresAt) await storage.put(key, entry)
+        await storage.delete(flight)
         break
       }
       delivered += 1
@@ -560,6 +587,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         expiresAt: this.now() + PI_DEVICE_RELAY_RESULT_TTL_MS,
       }
       await storage.put(`${RESULT_PREFIX}${entry.commandId}`, result)
+      await storage.delete(flight)
     }
     return delivered
   }
@@ -584,11 +612,21 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       }
     }
     const waiting = await this.#waiting(commandId)
-    if (!waiting || waiting.entry.principalId !== principalId) return undefined
+    if (waiting) {
+      if (waiting.entry.principalId !== principalId) return undefined
+      return {
+        state: 'queued',
+        deviceId: waiting.deviceId,
+        expiresAt: new Date(waiting.entry.expiresAt).toISOString(),
+      }
+    }
+    // Out to its machine now: its answer is kept here in a moment, or it goes back in the queue.
+    const flight = await this.#flight(commandId)
+    if (!flight || flight.principalId !== principalId) return undefined
     return {
       state: 'queued',
-      deviceId: waiting.deviceId,
-      expiresAt: new Date(waiting.entry.expiresAt).toISOString(),
+      deviceId: flight.deviceId,
+      expiresAt: new Date(flight.expiresAt).toISOString(),
     }
   }
 
@@ -616,6 +654,19 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       return { key, entry, deviceId: key.slice(QUEUE_PREFIX.length).split(':')[0]! }
     }
     return undefined
+  }
+
+  /** A queued command out to its machine now; a marker left by an object that restarted is dropped. */
+  async #flight(commandId: string): Promise<FlightCommand | undefined> {
+    const storage = this.state.storage
+    const key = `${FLIGHT_PREFIX}${commandId}`
+    const flight = (await storage?.get(key)) as FlightCommand | undefined
+    if (!flight) return undefined
+    if (!(this.now() < flight.sentAt + this.timeoutMs + FLIGHT_GRACE_MS)) {
+      await storage?.delete(key)
+      return undefined
+    }
+    return flight
   }
 
   async #result(commandId: string): Promise<QueuedResult | undefined> {

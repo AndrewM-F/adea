@@ -5,8 +5,16 @@
 // while the user was signed in: a valid Keychain session with no legacy file is seen, an absent
 // session is local mode, and a Keychain failure fails closed. No legacy file is ever written.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,6 +22,8 @@ import {
   createDesktopAuthStore,
   createDesktopSessionLoader,
   createMemoryKeychainPort,
+  createSecretsKeychainPort,
+  prepareDesktopAuthStore,
   DESKTOP_AUTH_ACCOUNTS,
   type DesktopAuthKeychainPort,
 } from '../shell/src/desktop-auth-store'
@@ -135,6 +145,48 @@ describe('the Pi device manager reads the Keychain session', () => {
     })
     return { instance, started, pairingCalls }
   }
+
+  test('slow legacy migration completes before Pi starts with the signed-in session', async () => {
+    const dir = dataDir()
+    const state = join(dir, 'desktop-state')
+    mkdirSync(state)
+    const key = randomBytes(32)
+    writeFileSync(join(state, 'device.key'), key)
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', key, iv)
+    const sealed = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
+    writeFileSync(
+      join(state, 'session.sealed'),
+      Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64')
+    )
+    const items = new Map<string, string>()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const port = await createSecretsKeychainPort({
+      secrets: {
+        get: async ({ name }) => items.get(name) ?? null,
+        set: async ({ name, value }) => {
+          await gate
+          items.set(name, value)
+        },
+        delete: async ({ name }) => items.delete(name),
+      },
+    })
+    const store = createDesktopAuthStore({ dataDir: dir, port })
+    const boot = prepareDesktopAuthStore(store)
+    expect(() => createDesktopSessionLoader(store)()).toThrow(/operation pending/)
+    release()
+    await boot
+    const { instance, pairingCalls } = manager(dir, port)
+    try {
+      await instance.reconcile()
+      expect(pairingCalls).toContain(`Desktop ${SESSION.credential}`)
+    } finally {
+      await instance.stop()
+    }
+  })
 
   test('a valid Keychain session with no legacy file pairs to the signed-in workspace', async () => {
     const dir = dataDir()
