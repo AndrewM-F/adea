@@ -550,6 +550,6 @@ test('cert 1.3.1/2.1.1: splitter geometry and pane regions are exposed and opera
   const movedPane = page.locator('[data-pane-id]').first()
   await movedPane.click()
   const movedPaneId = await movedPane.getAttribute('data-pane-id')
-  await page.keyboard.press(paneMove('Right'))
+  await page.keyboard.press(await paneMove(page, 'Right'))
   await expect(page.locator(`[data-pane-id="${movedPaneId}"]`)).toBeFocused()
 })
