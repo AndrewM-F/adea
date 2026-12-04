@@ -399,8 +399,20 @@ export function createStdioAcpDriver(
       const agentCapabilities = ((initialized['result'] as Json)['agentCapabilities'] ?? {}) as Json
       const promptCapabilities = (agentCapabilities['promptCapabilities'] ?? {}) as Json
       const takesImages = promptCapabilities['image'] === true
+      // The Design app's MCP servers, to a harness that takes Streamable HTTP servers; any other
+      // gets none, as before. The harness connects to and signs in to each one itself.
+      const mcpCapabilities = (agentCapabilities['mcpCapabilities'] ?? {}) as Json
+      const mcpServers =
+        mcpCapabilities['http'] === true
+          ? (input.mcpServers ?? []).map((server) => ({
+              type: 'http',
+              name: server.name,
+              url: server.url,
+              headers: [],
+            }))
+          : []
       const created = await Promise.race([
-        request(connection, 'session/new', { cwd: input.cwd, mcpServers: [] }),
+        request(connection, 'session/new', { cwd: input.cwd, mcpServers }),
         timeout,
       ])
       const sessionId = ((created['result'] ?? {}) as Json)['sessionId']

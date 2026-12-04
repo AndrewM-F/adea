@@ -286,6 +286,18 @@
       "body": "{ harnessId: 'claude-code'|'codex'|'opencode'|'pi'; profileId: string|null; expectedVersion: integer(0..2147483647) }",
       "reply": "WorkspaceConnections"
     },
+    "dev.design.save": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{ canvases: DesignCanvas[]<=64; connections: DesignConnection[]<=16 }",
+      "reply": "DesignState"
+    },
+    "dev.design.state": {
+      "capabilities": ["dev.resources.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "DesignState"
+    },
     "dev.device.attach": {
       "capabilities": ["dev.device.read"],
       "resource": "device_session:required",

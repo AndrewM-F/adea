@@ -402,6 +402,26 @@ const SourceControlView = lazyComponent(
     ),
   { loading: () => <WorkspaceEntryLoading /> }
 )
+// The Design app (canvases in the built-in browser, design MCP servers for agents): its own lazy
+// chunk, which carries the browser pane with it.
+const DesignView = lazyComponent(
+  () =>
+    Promise.all([
+      import('@adea-ai/dev-view/design-app'),
+      import('@adea-ai/dev-view/platform'),
+    ]).then(([{ DesignApp }, { createUnavailableDevRuntimeService: createDesignRuntime }]) => {
+      return (entryProps: {
+        runtime?: WorkspacePlatformServices['devRuntime']
+        openExternal?: (url: string) => void
+      }) => (
+        <DesignApp
+          runtime={entryProps.runtime ?? createDesignRuntime({ reason: 'channel_unauthenticated' })}
+          openExternal={entryProps.openExternal}
+        />
+      )
+    }),
+  { loading: () => <WorkspaceEntryLoading /> }
+)
 // The Usage app (ccusage estimates across every agent on this Mac): its own lazy chunk.
 const UsageView = lazyComponent(
   () =>
@@ -1754,7 +1774,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         view: destination.view,
         roomDesigner: undefined,
         characterDesigner: undefined,
-        app: id === 'kanban' || id === 'source-control' || id === 'usage' ? id : undefined,
+        app:
+          id === 'kanban' || id === 'source-control' || id === 'usage' || id === 'design'
+            ? id
+            : undefined,
       } as never,
       hash: '',
       replace,
@@ -2946,7 +2969,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                         <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
                           {(mount) => (
                             <Show
-                              when={activeAppId() === 'source-control' || activeAppId() === 'usage'}
+                              when={
+                                activeAppId() === 'source-control' ||
+                                activeAppId() === 'usage' ||
+                                activeAppId() === 'design'
+                              }
                               fallback={
                                 <Show
                                   when={props.remoteDevActive?.()}
@@ -2983,12 +3010,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                               <Show
                                 when={activeAppId() === 'usage'}
                                 fallback={
-                                  <SourceControlView
-                                    runtime={utilityRuntime}
-                                    toolbarMount={mount()}
-                                    onOpenDev={() => changeApp('dev')}
-                                    onOpenGitHosting={() => openSettings('workspace-connections')}
-                                  />
+                                  <Show
+                                    when={activeAppId() === 'design'}
+                                    fallback={
+                                      <SourceControlView
+                                        runtime={utilityRuntime}
+                                        toolbarMount={mount()}
+                                        onOpenDev={() => changeApp('dev')}
+                                        onOpenGitHosting={() =>
+                                          openSettings('workspace-connections')
+                                        }
+                                      />
+                                    }
+                                  >
+                                    <DesignView
+                                      runtime={utilityRuntime}
+                                      openExternal={openExternal}
+                                    />
+                                  </Show>
                                 }
                               >
                                 <UsageView

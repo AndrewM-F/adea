@@ -54,6 +54,12 @@
       "development": "./src/usage-app/index.ts",
       "import": "./dist/usage-app/index.js"
     },
+    "./design-app": {
+      "types": "./dist/design-app/index.d.ts",
+      "solid": "./src/design-app/index.ts",
+      "development": "./src/design-app/index.ts",
+      "import": "./dist/design-app/index.js"
+    },
     "./home-sources": {
       "types": "./dist/home-sources.d.ts",
       "solid": "./src/home-sources.ts",
