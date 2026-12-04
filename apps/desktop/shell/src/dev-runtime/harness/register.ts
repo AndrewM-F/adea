@@ -84,7 +84,14 @@ import {
 } from './events'
 import { transcriptEvent, transcriptPromptText } from './transcript-content'
 import { createConversationCheckpointRuntime, type CheckpointRestoreAdapter } from './checkpoints'
-import { checkLaunchOptions, harnessLaunchArgs } from './launch-options'
+import {
+  assignsHarnessConversationId,
+  checkLaunchOptions,
+  harnessConversationArgs,
+  harnessLaunchArgs,
+  isHarnessConversationId,
+  resumesHarnessConversation,
+} from './launch-options'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
@@ -844,6 +851,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     generation: number
     terminalId?: string
     terminalGeneration?: number
+    nativeConversationId?: string
+    resumedFrom?: string
     diagnostics?: readonly HarnessRunDiagnostic[]
   }): HarnessRun {
     if (!Number.isSafeInteger(params.agentProfileVersion) || params.agentProfileVersion < 1) {
@@ -866,6 +875,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ...(params.terminalId !== undefined && params.terminalGeneration !== undefined
         ? { terminalId: params.terminalId, terminalGeneration: params.terminalGeneration }
         : {}),
+      ...(params.nativeConversationId !== undefined
+        ? { nativeConversationId: params.nativeConversationId }
+        : {}),
+      ...(params.resumedFrom !== undefined ? { resumedFrom: params.resumedFrom } : {}),
       state: params.state,
       generation: params.generation,
       startedAt: at,
@@ -1713,6 +1726,67 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return root
   }
 
+  /**
+   * The conversation a launch reopens (`resumeFromHarnessRunId`): an ENDED run of this session, on
+   * the same harness family, that recorded the harness's own conversation id, on a harness that can
+   * reopen it over the transport this launch uses. Anything else refuses before anything starts.
+   */
+  function conversationToResume(
+    session: RuntimeSession,
+    installation: ResolvedHarnessInstallation,
+    priorRunId: string,
+    terminal: boolean
+  ): { priorRunId: string; conversationId: string } {
+    const prior = runs.get(priorRunId)
+    if (!prior) throw devError('not_found', 'harness run not found')
+    if (prior.runtimeSessionId !== session.id)
+      throw devError('identity_mismatch', 'harness run belongs to another runtime session')
+    if (RUN_ACTIVE_STATES.includes(prior.state))
+      throw devError(
+        'invalid_state',
+        'the earlier run is still active; end it before reopening its conversation'
+      )
+    // Cancelling a terminal run signals nothing: its harness may still be running there.
+    if (
+      prior.terminalId !== undefined &&
+      input.terminalAlive?.(prior.terminalId, prior.terminalGeneration) === true
+    )
+      throw devError(
+        'invalid_state',
+        "the earlier run's terminal is still running; close it before reopening its conversation"
+      )
+    const priorFamily =
+      prior.installationId === installation.id
+        ? installation.family
+        : resolveInstallation(prior.installationId)?.installation.family
+    if (priorFamily === undefined || priorFamily !== installation.family)
+      throw devError(
+        'invalid_state',
+        'the earlier run used another harness; its conversation reopens only in the same one'
+      )
+    const name = harnessFamilySpec(installation.family ?? '')?.displayName ?? 'this harness'
+    if (!installation.capabilities.includes('resume') || !resumesHarnessConversation(priorFamily))
+      throw devError('capability_unavailable', `${name} cannot reopen an earlier conversation`)
+    if (!terminal && installation.acpAvailability !== 'available')
+      throw devError(
+        'capability_unavailable',
+        `${name} has no structured connection here, so its conversation can reopen only in a terminal`
+      )
+    // A live connection holds its own conversation; two processes never share one.
+    if (lane.readyFor(session.id))
+      throw devError(
+        'invalid_state',
+        'close the structured connection before reopening a conversation'
+      )
+    const conversationId = prior.nativeConversationId
+    if (conversationId === undefined || !isHarnessConversationId(conversationId))
+      throw devError(
+        'capability_unavailable',
+        `the earlier ${name} run did not record its conversation, so it cannot be reopened`
+      )
+    return { priorRunId: prior.id, conversationId }
+  }
+
   /** The shared launch transaction body for launchHarness/launchDefault:
    * idempotent on a live identical run, fenced to one active run, and
    * emitting the canonical created/starting facts. With the `attachTerminal`
@@ -1732,11 +1806,20 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     effort?: string
     initialPrompt?: string
     attachTerminal?: boolean
+    /** An ended run of this session whose conversation the new run reopens. */
+    resumeFromHarnessRunId?: string
   }): Promise<HarnessRun> {
     let active = activeRunFor(params.session.id)
     // A run whose terminal is gone is not a live run to hand back: the caller would be told the
     // harness started and shown a pane on a terminal that no longer exists. End it and start fresh.
     if (active && retireRunWithoutTerminal(active, params.session)) active = undefined
+    // Reopening a conversation is never answered with a live run that holds another one.
+    if (active && params.resumeFromHarnessRunId !== undefined) {
+      throw devError(
+        'invalid_state',
+        'a harness run is still active for this session; end it before reopening a conversation'
+      )
+    }
     if (
       active &&
       active.installationId === params.installationId &&
@@ -1762,6 +1845,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const optionsVerdict = checkLaunchOptions(installation.family, options)
     if (!optionsVerdict.ok) throw devError('invalid_state', optionsVerdict.message)
     const attachTerminal = params.attachTerminal
+    const resume =
+      params.resumeFromHarnessRunId === undefined
+        ? undefined
+        : conversationToResume(
+            params.session,
+            installation,
+            params.resumeFromHarnessRunId,
+            attachTerminal === true
+          )
     const { account, injectAccount } = admitLaunch(installation, attachTerminal === true)
     if (injectAccount && lane.readyFor(params.session.id)) {
       throw devError(
@@ -1795,6 +1887,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           installation,
           ...(cwd ? { cwd } : {}),
           ...options,
+          ...(resume ? { resumeConversationId: resume.conversationId } : {}),
           ...nativeSettingsFor(installation.id),
           ...designMcpFor(),
         })
@@ -1826,6 +1919,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // never renderer input. The terminal runtime owns the process: this
     // register only binds the terminal identity and OBSERVES its exit.
     let spawned: { terminalId: string; terminalGeneration: number } | undefined
+    // The conversation a terminal harness holds: the one it reopens, or a new one under an id the
+    // host assigns, for a CLI that takes one. Without either the run records no conversation.
+    const terminalConversation =
+      attachTerminal !== true
+        ? undefined
+        : resume
+          ? { kind: 'resume' as const, id: resume.conversationId }
+          : assignsHarnessConversationId(installation.family)
+            ? { kind: 'assign' as const, id: randomUUID() }
+            : undefined
     if (attachTerminal) {
       if (!input.spawnHarnessTerminal) {
         throw devError(
@@ -1849,7 +1952,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
-        args: [...isolation.args, ...harnessLaunchArgs(installation.family, options)],
+        args: [
+          ...isolation.args,
+          ...harnessLaunchArgs(installation.family, options),
+          ...(terminalConversation
+            ? harnessConversationArgs(installation.family, terminalConversation)
+            : []),
+        ],
         ...(Object.keys(isolation.env).length > 0 ? { env: isolation.env } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
@@ -1880,6 +1989,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         'the structured transport changed while the harness was starting'
       )
     }
+    const nativeConversationId = deliveryConnection
+      ? lane.conversationIdFor(deliveryConnection.id)
+      : terminalConversation?.id
     // ADR 0012: the session's OWN workspace memory, compiled before the run
     // record exists so a bounded overflow is recorded with the run from birth.
     const memory = compileLaunchMemory(params.session)
@@ -1893,6 +2005,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ...(spawned
         ? { terminalId: spawned.terminalId, terminalGeneration: spawned.terminalGeneration }
         : {}),
+      ...(nativeConversationId !== undefined && isHarnessConversationId(nativeConversationId)
+        ? { nativeConversationId }
+        : {}),
+      ...(resume ? { resumedFrom: resume.priorRunId } : {}),
       ...(memory.preamble?.diagnostic ? { diagnostics: [memory.preamble.diagnostic] } : {}),
       state: 'starting',
       generation: 1,
@@ -1920,6 +2036,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(spawned
           ? { terminalId: run.terminalId, terminalGeneration: run.terminalGeneration }
           : {}),
+        ...(run.resumedFrom !== undefined ? { resumedFrom: run.resumedFrom } : {}),
         // Account provenance: which binding the launch resolved — the
         // profile id, never the secret.
         ...(account
@@ -2507,6 +2624,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
         ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
         ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
+        ...(typeof body.resumeFromHarnessRunId === 'string'
+          ? { resumeFromHarnessRunId: body.resumeFromHarnessRunId }
+          : {}),
       })
     },
     'dev.session.launchDefault': async (command) => {

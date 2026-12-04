@@ -587,6 +587,10 @@ type HarnessRun = {
   /** Present when launched with the attachTerminal intent (#400). */
   terminalId?: string
   terminalGeneration?: number
+  /** The harness's own conversation id (Claude Code session UUID, Pi session id, OpenCode ses_ id). */
+  nativeConversationId?: string
+  /** The run whose conversation this run resumed (launchHarness `resumeFromHarnessRunId`). */
+  resumedFrom?: string
   state: HarnessRunState
   generation: number
   startedAt?: string
@@ -7009,6 +7013,27 @@ the spawn and the process; the harness register only binds and observes:
   stays the terminal runtime's confirmed `dev.terminal.terminate` decision.
   Each applied observation appends the canonical `run.*`/`session.*` events
   and mirrors the gate's observed-status publication.
+
+### Conversation handoff (resumeFromHarnessRunId)
+
+A run records the harness's own conversation id as `nativeConversationId`
+when the host knows it: Claude Code and Pi terminal launches take a
+host-assigned UUID (`--session-id`), the Claude stream driver does the same,
+and an ACP connection reports the id its `session/new` returned (OpenCode,
+Pi through pi-acp). A fresh OpenCode terminal and Codex record none.
+
+`dev.session.launchHarness` accepts an optional `resumeFromHarnessRunId`: an
+ended run of the same runtime session, on the same harness family, whose
+conversation the new run reopens, in a terminal (`attachTerminal`: Claude
+`--resume <id>`, Pi `--session-id <id>`, OpenCode `--session <id>`) or on the
+structured lane (Claude stream `--resume <id>`; ACP `session/resume` where
+the harness offers it, else `session/load`). The new run records
+`resumedFrom`, and its `run.created` payload carries it. The launch refuses
+before anything starts: `not_found`/`identity_mismatch` for a run that is not
+this session's, `invalid_state` while that run or any run is active, while its
+terminal still runs, or while a structured connection is open, and
+`capability_unavailable` when the family cannot reopen a conversation over
+that transport or the earlier run recorded no conversation id.
 
 ### Initial prompt delivery
 

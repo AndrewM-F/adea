@@ -577,6 +577,13 @@ export function createChatConversationModel(
         retryable: false,
         message: `Runtime session ${runtimeSessionId} was not found.`,
       })
+    // Only `dev.session.launchHarness` reopens a conversation; it reopens in the same harness.
+    if (input.resumeFromHarnessRunId !== undefined && input.harnessInstallationId === undefined)
+      throw new ChatRuntimeError({
+        code: 'invalid_state',
+        retryable: false,
+        message: 'Reopening a conversation needs the harness that held it.',
+      })
     let modelId = input.modelId
     if (modelId === undefined && input.harnessDefaultModel !== true && options.initialModel) {
       const decision = await options.initialModel()

@@ -64,6 +64,8 @@ type AcpHandshake = Readonly<{
   sessionOperations: readonly string[]
   history: AcpHistoryCapability
   processIdentity: string
+  /** The harness's own id for the conversation this connection holds, when it has one. */
+  conversationId?: string
 }>
 
 export type ResolvedHarnessInstallation = Readonly<{
@@ -229,6 +231,8 @@ export type AcpLaneDriver = Readonly<{
      * HTTP servers, and as `--mcp-config` to Claude Code. Absent: Adea passes none.
      */
     mcpServers?: readonly DesignMcpServer[]
+    /** Reopen this earlier conversation (the harness's own id) instead of starting a new one. */
+    resumeConversationId?: string
     /**
      * Called at most once, after a successful spawn, when the harness process exits or its stdio
      * closes without the host closing it (it crashed or was killed). `detail` says what was seen,
@@ -296,6 +300,8 @@ type StoredAcpConnection = Readonly<{
   state: AcpConnectionState
   closeReason?: string
   processIdentity?: string
+  /** The harness's own conversation id (handshake); host-side only, never on the wire. */
+  conversationId?: string
   observedAt: string
   generation: number
 }>
@@ -334,12 +340,16 @@ type AcpLaneConnectInput = {
   nativeSettings?: boolean
   /** The Design app's MCP servers for this launch (see the driver's `spawn`). */
   mcpServers?: readonly DesignMcpServer[]
+  /** Reopen this earlier conversation (the harness's own id) instead of starting a new one. */
+  resumeConversationId?: string
 }
 
 export type AcpLane = Readonly<{
   list(filter?: { runtimeSessionId?: string; state?: AcpConnectionState }): readonly AcpConnection[]
   readyFor(runtimeSessionId: string): AcpConnection | undefined
   connect(input: AcpLaneConnectInput): Promise<AcpConnection>
+  /** The harness's own id for the conversation a connection holds, when its handshake named one. */
+  conversationIdFor(acpConnectionId: string): string | undefined
   close(input: { acpConnectionId: string; expectedGeneration: number }): Promise<AcpConnection>
   /**
    * Closes every connection the store still holds as live from an earlier app process: this
@@ -469,6 +479,9 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       ...(connectInput.effort !== undefined ? { effort: connectInput.effort } : {}),
       ...(connectInput.nativeSettings === true ? { nativeSettings: true } : {}),
       ...(connectInput.mcpServers?.length ? { mcpServers: connectInput.mcpServers } : {}),
+      ...(connectInput.resumeConversationId !== undefined
+        ? { resumeConversationId: connectInput.resumeConversationId }
+        : {}),
       onExit: (detail) => harnessEnded(connectionId, detail),
     })
     if (!spawned.ok) {
@@ -569,6 +582,9 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       history: handshake.history,
       state: 'ready',
       processIdentity: handshake.processIdentity,
+      ...(handshake.conversationId !== undefined
+        ? { conversationId: handshake.conversationId }
+        : {}),
       observedAt,
       generation: 1,
     }
@@ -905,6 +921,8 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     list,
     readyFor,
     connect,
+    conversationIdFor: (acpConnectionId: string) =>
+      load().find((record) => record.id === acpConnectionId)?.conversationId,
     close,
     retireStale,
     deliverPrompt,

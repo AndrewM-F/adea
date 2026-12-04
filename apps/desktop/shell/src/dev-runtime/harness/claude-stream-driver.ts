@@ -24,9 +24,11 @@
 // folder. Elsewhere it loads only the person's user settings (`--setting-sources user`): print mode
 // skips Claude's workspace trust dialog, so the project's `.mcp.json` servers and settings hooks
 // would otherwise start in a folder nobody trusted (adea-ai/adea#293).
+import { randomUUID } from 'node:crypto'
+
 import { ACP_PROMPT_IMAGE, awaitHarnessExit, watchHarnessEnd, type AcpLaneDriver } from './acp-lane'
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
-import { harnessLaunchArgs } from './launch-options'
+import { harnessConversationArgs, harnessLaunchArgs } from './launch-options'
 
 type Json = Record<string, unknown>
 
@@ -60,6 +62,8 @@ type ClaudeLaunch = Readonly<{
   workspaceTrusted?: boolean
   /** The Design app's MCP servers (Streamable HTTP), passed with `--mcp-config`. */
   mcpServers?: readonly Readonly<{ name: string; url: string }>[]
+  /** The conversation: a new one under this id (`--session-id`), or an earlier one (`--resume`). */
+  conversation?: Readonly<{ kind: 'assign' | 'resume'; id: string }>
 }>
 
 /**
@@ -92,6 +96,7 @@ export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): stri
     ...claudeSettingsArgs(launch),
     ...claudeMcpArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),
+    ...(launch.conversation ? harnessConversationArgs('claude-code', launch.conversation) : []),
   ]
 }
 
@@ -265,10 +270,17 @@ export function createClaudeStreamDriver(
           message: 'the session has no worktree to run in',
         }
       const env = environment()
+      // Claude takes the id of a new conversation, so the host knows it from the start; a resumed
+      // one keeps its id.
+      const conversation =
+        input.resumeConversationId !== undefined
+          ? { kind: 'resume' as const, id: input.resumeConversationId }
+          : { kind: 'assign' as const, id: randomUUID() }
       let child: ReturnType<typeof Bun.spawn>
       try {
         child = Bun.spawn(
           argvFor(input.installation.executableIdentity, {
+            conversation,
             ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
             ...(input.effort !== undefined ? { effort: input.effort } : {}),
             ...(input.nativeSettings === true
@@ -318,6 +330,7 @@ export function createClaudeStreamDriver(
           sessionOperations: ['session.new', 'session.prompt'],
           history: 'unavailable',
           processIdentity: `pid:${child.pid}`,
+          conversationId: conversation.id,
         },
       }
     },

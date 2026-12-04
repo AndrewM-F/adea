@@ -1684,7 +1684,7 @@
     "dev.session.launchHarness": {
       "capabilities": ["dev.session.manage"],
       "resource": "runtime_session:required",
-      "body": "{ runtimeSessionId: string; expectedGeneration: integer; harnessInstallationId: string; agentProfileId: string; agentProfileVersion: integer; modelId?: string; effort?: string(1..16); initialPrompt?: string(1..65536); attachTerminal?: boolean }",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer; harnessInstallationId: string; agentProfileId: string; agentProfileVersion: integer; modelId?: string; effort?: string(1..16); initialPrompt?: string(1..65536); attachTerminal?: boolean; resumeFromHarnessRunId?: string(1..256) }",
       "reply": "HarnessRun"
     },
     "dev.session.list": {

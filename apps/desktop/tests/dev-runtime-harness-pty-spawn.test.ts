@@ -374,6 +374,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
         terminalId: string
         terminalGeneration: number
         state: string
+        nativeConversationId: string
       }
       // The run was born bound to the terminal: the harness process IS the
       // process of a real Core terminal.
@@ -385,7 +386,13 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       // authorized worktree root — never renderer input, never a shell.
       expect(shell.coreTerminals()).toHaveLength(1)
       const spawned = shell.coreTerminals()[0]!
-      expect(spawned.argv).toEqual([shell.piExecutable])
+      // Pi takes the id of its new conversation (`--session-id`), so the run records it.
+      expect(launched.nativeConversationId).toMatch(/^[0-9a-f-]{36}$/)
+      expect(spawned.argv).toEqual([
+        shell.piExecutable,
+        '--session-id',
+        launched.nativeConversationId,
+      ])
       expect(realpathSync(spawned.cwd)).toBe(realpathSync(WORKTREE_ROOT))
 
       // The run's terminal is a first-class terminal on the session.
@@ -733,7 +740,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
             effort: 'high',
           })
         )
-      ) as unknown as { modelId?: string; effort?: string }
+      ) as unknown as { modelId?: string; effort?: string; nativeConversationId?: string }
       expect(launched).toMatchObject({ modelId: 'openai/gpt-5', effort: 'high' })
       expect(shell.coreTerminals()[0]!.argv).toEqual([
         executable,
@@ -741,6 +748,8 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
         'openai/gpt-5',
         '--thinking',
         'high',
+        '--session-id',
+        launched.nativeConversationId!,
       ])
       // The run's creation fact records what it was launched with.
       const created = runEventsOf(shell, session.id).find((event) => event.kind === 'run.created')
