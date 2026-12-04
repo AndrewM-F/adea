@@ -11,6 +11,7 @@ import type {
 import {
   ModelSetupError,
   migratedDefaults,
+  providerLeadMissing,
   refusalReason,
   providerSetupNeeded,
   registrationKey,
@@ -476,6 +477,30 @@ const modelConnection = (
     ],
   }) as ApiModelConnection
 
+describe('providerLeadMissing', () => {
+  const openai = { provider: 'openai' }
+
+  test('a ready connection with no lead model leaves the lead to choose', () => {
+    // A setup that registered the connection but stopped before choosing the lead.
+    expect(providerLeadMissing(openai, [modelConnection('new')], null)).toBe(true)
+    expect(providerLeadMissing(openai, [modelConnection('new')], { revision: 2 })).toBe(true)
+    // The setup itself is finished: the predicate for an unfinished setup stays false.
+    expect(providerSetupNeeded(openai, [modelConnection('new')], null)).toBe(false)
+  })
+
+  test('a lead already chosen, or nothing ready to choose, leaves nothing', () => {
+    expect(
+      providerLeadMissing(openai, [modelConnection('new')], { revision: 1, lead: choice('x') })
+    ).toBe(false)
+    expect(
+      providerLeadMissing(openai, [modelConnection('new', 'READINESS_UNAVAILABLE')], null)
+    ).toBe(false)
+    expect(
+      providerLeadMissing(openai, [modelConnection('x', 'READY', 'active', 'anthropic')], null)
+    ).toBe(false)
+  })
+})
+
 describe('providerSetupNeeded', () => {
   const openai = { provider: 'openai' }
 
@@ -512,16 +537,6 @@ describe('providerSetupNeeded', () => {
         { revision: 1, lead: choice('old') }
       )
     ).toBe(true)
-  })
-
-  test('a ready connection with no lead model needs setup, so Octy gets a model to run on', () => {
-    // A setup that registered the connection but stopped before choosing the lead.
-    expect(providerSetupNeeded(openai, [modelConnection('new')], null)).toBe(true)
-    expect(providerSetupNeeded(openai, [modelConnection('new')], { revision: 2 })).toBe(true)
-    // Nothing ready to choose: setup could not give the lead a model either.
-    expect(
-      providerSetupNeeded(openai, [modelConnection('new', 'READINESS_UNAVAILABLE')], null)
-    ).toBe(false)
   })
 
   test('a finished setup needs nothing, whatever other readiness reasons say', () => {

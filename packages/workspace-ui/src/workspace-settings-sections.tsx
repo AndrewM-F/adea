@@ -234,12 +234,17 @@ export function workspaceSettingsSections(options: {
       }
     return {
       ...base,
-      render: () => (
-        <>
-          <Show when={describe(section)}>{(text) => <Text tone="muted">{text()}</Text>}</Show>
-          {options.render(section)}
-        </>
-      ),
+      render: () => {
+        // The panel is made when the section renders, as for every other section; only the
+        // description above it follows the workspace name.
+        const panel = options.render(section)
+        return (
+          <>
+            <Show when={describe(section)}>{(text) => <Text tone="muted">{text()}</Text>}</Show>
+            {panel}
+          </>
+        )
+      },
     }
   })
 }

@@ -70,6 +70,7 @@ import {
 import type { UsageLimitsService, WorkspaceConnectionsService } from './platform'
 import {
   ModelSetupError,
+  providerLeadMissing,
   providerSetupNeeded,
   setUpProviderModels,
   type ModelSetupPort,
@@ -454,7 +455,11 @@ function ProvidersContent(props: {
     if (unset().has(key.credentialId)) return true
     const inventory = settledData(models)
     if (!inventory || inventory.availability !== 'available' || !inventory.canManage) return false
-    return providerSetupNeeded(key, inventory.connections, settledData(defaults)?.defaults)
+    const saved = settledData(defaults)?.defaults
+    return (
+      providerSetupNeeded(key, inventory.connections, saved) ||
+      providerLeadMissing(key, inventory.connections, saved)
+    )
   }
 
   /**

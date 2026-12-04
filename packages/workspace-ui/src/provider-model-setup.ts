@@ -125,10 +125,7 @@ export function migratedDefaults(
  * - an active connection of the provider belongs to an earlier revision of the key (the machine
  *   reports CREDENTIAL_REVISION_CHANGED), so a replacement did not finish registering, moving
  *   defaults or revoking the old connection;
- * - a saved default names a connection of the provider that is no longer active;
- * - the workspace has no lead model while the provider has a ready one: a setup that registered
- *   the connection but stopped before choosing the lead (or ran before setup chose one) left Octy
- *   with nothing to run on, and Set up models finishes it.
+ * - a saved default names a connection of the provider that is no longer active.
  *
  * Other readiness reasons (an unreachable provider, a quota) are not setup problems.
  */
@@ -146,14 +143,31 @@ export function providerSetupNeeded(
     )
   )
     return true
-  if (!saved?.lead && active.some((item) => item.models.some((model) => model.readiness.ready)))
-    return true
   const activeRefs = new Set(active.map((item) => item.connectionRef))
   const ownRefs = new Set(own.map((item) => item.connectionRef))
   return ROLES.some((role) => {
     const ref = saved?.[role]?.connectionRef
     return ref !== undefined && ownRefs.has(ref) && !activeRefs.has(ref)
   })
+}
+
+/**
+ * Whether the workspace has no lead model while this provider has a ready one: a setup that
+ * registered the connection but stopped before choosing the lead (or ran before setup chose one)
+ * left Octy with nothing to run on. Providers offers Set up models for it, which chooses the lead.
+ */
+export function providerLeadMissing(
+  key: Pick<ApiProviderKey, 'provider'>,
+  connections: readonly ApiModelConnection[],
+  saved: ApiWorkspaceModelDefaults | null | undefined
+): boolean {
+  if (saved?.lead) return false
+  return connections.some(
+    (item) =>
+      item.provider === key.provider &&
+      item.status === 'active' &&
+      item.models.some((model) => model.readiness.ready)
+  )
 }
 
 /** The machine refused a registration's replay: the connection it names was revoked. */

@@ -201,8 +201,11 @@ export function HarnessInstallDialog(
         <Show
           when={!props.refreshing}
           fallback={
-            <div class="flex justify-center py-6">
-              <Spinner label="Refreshing harness availability" />
+            // The status names itself in its text, so it is read out (and found) by what it says,
+            // whichever element of the spinner carries the role.
+            <div role="status" class="flex justify-center py-6">
+              <Spinner label={false} />
+              <span class="visually-hidden">Refreshing harness availability</span>
             </div>
           }
         >
