@@ -87,6 +87,13 @@ async function resolution(page: Page): Promise<unknown> {
   return raw ? JSON.parse(raw) : undefined
 }
 
+/** Opens a line's disclosure unless the detail already opened it (a failure opens by itself). */
+async function openLine(line: Locator) {
+  const toggle = line.getByRole('button').first()
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
 async function overflowsHorizontally(locator: Locator): Promise<boolean> {
   return locator.evaluate((element) => element.scrollWidth > element.clientWidth + 1)
 }
@@ -276,7 +283,8 @@ test.describe('summaries and citations: truth, preservation and untrusted text',
   test('untrusted summary and source text is inert, redacted and bounded', async ({ page }) => {
     const errors = trackPageErrors(page)
     await openCanvas(page, 'grounded-hostile')
-    await reasoning(page).getByRole('button').first().click()
+    // Dev chat's default detail (detailed) opens reasoning by itself; open it only if it is not.
+    await openLine(reasoning(page))
     await method(page).getByRole('button').first().click()
     const answer = entry(page, 'chat-visual-hostile-answer')
     await answer.getByRole('button', { name: /Used 2 sources/ }).click()
@@ -358,11 +366,13 @@ test.describe('summaries and citations: truth, preservation and untrusted text',
   }) => {
     await openCanvas(page, 'grounded')
     const toggle = reasoning(page).getByRole('button').first()
+    // Dev chat's default detail (detailed) shows reasoning open; the keys fold and reopen it.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await toggle.focus()
     await page.keyboard.press('Enter')
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await page.keyboard.press('Space')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
 
     const badge = page.locator('[data-slot="inline-citation"]').first()
     await badge.focus()
@@ -825,13 +835,12 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
     await expect(block).toContainText('<div onclick="steal()">kept as text</div>')
   })
 
-  test('an event kind this build does not know stays visible, by its wire name', async ({
-    page,
-  }) => {
+  test('an event kind this build does not know stays visible, named in words', async ({ page }) => {
     await openCanvas(page, 'hostile')
     const unknown = page.locator('[data-kind="wat.is.this"]')
     await expect(unknown).toBeVisible()
-    await expect(unknown).toContainText('wat.is.this')
+    // The wire name is never shown; its words are (lifecycleKindWords).
+    await expect(unknown).toContainText('Wat is this')
   })
 
   test('long tokens wrap instead of widening the page', async ({ page }) => {
@@ -959,7 +968,8 @@ test.describe('tool and subagent calls', () => {
     await expect(page.locator('[data-call-phase]')).toHaveCount(5)
     await expect(agent.locator('[data-call-phase]')).toHaveCount(2)
     const read = agent.locator('[data-entry-id="call-read-start"]')
-    await expect(read).toContainText('read_file')
+    // A step is titled from its name and input (work-log workTitle), not the tool's wire name.
+    await expect(read).toContainText('Read packages/db/migrations/0055.sql')
     await expect(read).toContainText('<1s')
     await read.getByRole('button').first().click()
     await expect(read).toContainText('0055.sql')
@@ -1325,7 +1335,8 @@ test.describe('structured results', () => {
     // Counts are the producer's: three passed were reported, one test is listed.
     const tests = call(page, 'res-tests')
     await expect(tests).toHaveAttribute('data-status', 'error')
-    await tests.getByRole('button').first().click()
+    // A failed result opens by itself at Dev chat's default detail (detailed).
+    await openLine(tests)
     await expect(tests).toContainText('3 passed (1 listed)')
     await expect(tests).toContainText('expected journal entry 0054 to be unchanged')
     await expect(tests).toContainText('packages/db/src/journal.ts:41:9')
@@ -1442,7 +1453,7 @@ test.describe('structured results', () => {
     }) => {
       await openCanvas(page, 'results-edge')
       const tests = call(page, 'edge-tests')
-      await tests.getByRole('button').first().click()
+      await openLine(tests)
       const suites = tests.locator('[data-suite-status]')
       await expect(suites).toContainText('auth suite: failed')
       await expect(suites).toContainText('ui suite: not finished')
