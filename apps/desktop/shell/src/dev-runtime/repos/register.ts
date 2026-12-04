@@ -186,7 +186,12 @@ export function registerRepoRuntime(input: {
       if (short.length > 0) defaultRef = `refs/heads/${short}`
     }
     if (defaultRef === undefined) {
-      const fallback = await readGit(canonicalRoot, ['config', '--get', 'init.defaultBranch'])
+      const fallback = await readGit(canonicalRoot, [
+        'config',
+        '--local',
+        '--get',
+        'init.defaultBranch',
+      ])
       if (fallback?.exitCode === 0 && fallback.stdout.trim().length > 0)
         defaultRef = `refs/heads/${fallback.stdout.trim()}`
     }
