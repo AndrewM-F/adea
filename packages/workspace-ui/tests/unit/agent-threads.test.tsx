@@ -765,13 +765,13 @@ test('a hidden view does not poll its threads, and reads them at once when shown
       root
     )
     await until(() => reads === 1 && running().length === 1, 'the first read and its poll')
-    expect(running()).toEqual([15_000])
+    expect(running()).toEqual([30_000])
     setActive(false)
     await until(() => running().length === 0, 'the poll stopped')
     expect(reads).toBe(1)
     setActive(true)
     await until(() => reads === 2 && running().length === 1, 'the read on showing')
-    expect(running()).toEqual([15_000])
+    expect(running()).toEqual([30_000])
   } finally {
     globalThis.setInterval = realSetInterval
     globalThis.clearInterval = realClearInterval

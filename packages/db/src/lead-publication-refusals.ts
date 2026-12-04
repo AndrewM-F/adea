@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import type { AgentHqDatabase } from './connection'
+import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { withAuthorizedLeadTurn, withHistoricalLeadTurn } from './lead-turns'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadPublicationRefusals } from './schema/lead-publication-refusals'
@@ -112,23 +112,63 @@ export function readLeadPublicationRefusals(
   intentId: string,
   reader: UserPrincipalRef
 ) {
-  return withHistoricalLeadTurn(database, workspaceId, intentId, reader, 'read', async (tx) => {
-    const rows = await tx
-      .select({
-        subject: leadPublicationRefusals.subject,
-        code: leadPublicationRefusals.code,
-        reasonCode: leadPublicationRefusals.reasonCode,
-        refusalId: leadPublicationRefusals.refusalId,
-        refusedAt: leadPublicationRefusals.refusedAt,
-      })
-      .from(leadPublicationRefusals)
-      .where(eq(leadPublicationRefusals.intentId, intentId))
-    return rows.map((row) => ({
+  return withHistoricalLeadTurn(
+    database,
+    workspaceId,
+    intentId,
+    reader,
+    'read',
+    async (tx) => (await retainedLeadPublicationRefusals(tx, [intentId])).get(intentId) ?? []
+  )
+}
+
+const refusalColumns = {
+  intentId: leadPublicationRefusals.intentId,
+  subject: leadPublicationRefusals.subject,
+  code: leadPublicationRefusals.code,
+  reasonCode: leadPublicationRefusals.reasonCode,
+  refusalId: leadPublicationRefusals.refusalId,
+  refusedAt: leadPublicationRefusals.refusedAt,
+}
+
+/**
+ * The retained refusals of turns the caller has already proven readable in `tx`, by intent, in one
+ * read. Only a reader that holds that proof (`readLeadPublicationRefusals`, or the set form of the
+ * recent-turns read) may call it: it authorizes nothing itself.
+ */
+export async function retainedLeadPublicationRefusals(
+  tx: AgentHqTransaction,
+  intentIds: readonly string[]
+) {
+  const byIntent = new Map<
+    string,
+    Array<{
+      subject: string
+      code: RetainedPublicationRefusal['code']
+      reasonCode: string
+      refusalId: string
+      refusedAt?: string
+    }>
+  >()
+  if (intentIds.length === 0) return byIntent
+  const rows = await tx
+    .select(refusalColumns)
+    .from(leadPublicationRefusals)
+    .where(
+      intentIds.length === 1
+        ? eq(leadPublicationRefusals.intentId, intentIds[0]!)
+        : inArray(leadPublicationRefusals.intentId, [...intentIds])
+    )
+  for (const row of rows) {
+    const list = byIntent.get(row.intentId) ?? []
+    list.push({
       subject: row.subject,
       code: row.code as RetainedPublicationRefusal['code'],
       reasonCode: row.reasonCode,
       refusalId: row.refusalId,
       ...(row.refusedAt ? { refusedAt: row.refusedAt } : {}),
-    }))
-  })
+    })
+    byIntent.set(row.intentId, list)
+  }
+  return byIntent
 }

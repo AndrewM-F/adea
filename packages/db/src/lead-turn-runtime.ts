@@ -1,6 +1,6 @@
 import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { createHash } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type {
   GroupCompletedJob,
   GroupPublicationDecision,
@@ -14,7 +14,12 @@ import { bindAddressedTurnResponse } from './addressed-turn-response-binding'
 import { createRuntimeResultMessage } from './conversations'
 import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-model-selections'
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
-import { withAuthorizedLeadTurn, withHistoricalLeadTurn } from './lead-turns'
+import {
+  withAuthorizedLeadTurn,
+  withHistoricalLeadTurn,
+  withRecentLeadTurnsForChannel,
+} from './lead-turns'
+import { retainedLeadPublicationRefusals } from './lead-publication-refusals'
 import { decideGroupPublication } from './group-participation-policy'
 import {
   admissionForParticipant,
@@ -23,6 +28,7 @@ import {
 } from './group-participation-store'
 import { addressedAgentTurns } from './schema/addressed-agent-turns'
 import { channels } from './schema/conversations'
+import { workspaces } from './schema'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadTurnIntents } from './schema/lead-turns'
 
@@ -126,17 +132,13 @@ function assertBinding(row: Row, value: LeadTurnRuntimeBinding) {
  */
 export type LeadTurnAuthorityPurpose = 'cancel' | 'effect' | 'read'
 
-export function resolveLeadTurnAuthority(
-  database: AgentHqDatabase,
+/** The authority a lead turn's intent grants a reader once its access is proven. */
+function leadTurnAuthority(
   workspaceId: string,
-  intentId: string,
-  principal: UserPrincipalRef,
-  purpose: LeadTurnAuthorityPurpose = 'read'
+  intent: typeof leadTurnIntents.$inferSelect,
+  controlPlaneWorkspaceId: string
 ) {
-  const authority = (
-    intent: typeof leadTurnIntents.$inferSelect,
-    controlPlaneWorkspaceId: string
-  ) => ({
+  return {
     intentId: intent.id,
     messageId: intent.messageId,
     workspaceId,
@@ -161,7 +163,20 @@ export function resolveLeadTurnAuthority(
       intent.requestedFundingSource === null
         ? null
         : parseRequestedPayer({ fundingSource: intent.requestedFundingSource })!.fundingSource,
-  })
+  }
+}
+
+export function resolveLeadTurnAuthority(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef,
+  purpose: LeadTurnAuthorityPurpose = 'read'
+) {
+  const authority = (
+    intent: typeof leadTurnIntents.$inferSelect,
+    controlPlaneWorkspaceId: string
+  ) => leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(
         database,
@@ -218,6 +233,67 @@ export function readLeadTurnRuntime(
         readStoredRuntime(tx, intent)
       )
 }
+/**
+ * A channel's most recent lead turns as display reads them, newest first: for each turn the
+ * authority `resolveLeadTurnAuthority(..., 'read')` returns, the stored runtime
+ * `readLeadTurnRuntime(..., 'read')` returns, and the retained publication refusals. Every turn
+ * passes the same historical read proof as those single reads, made once for the whole list under
+ * one channel lock in one transaction, so a list of N turns costs a fixed handful of statements
+ * instead of three proven transactions per turn. A refused turn refuses the list, as before.
+ */
+export function readRecentLeadTurnRecords(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number,
+  options: Readonly<{ allowOwnDirectWithoutLead: boolean }> = { allowOwnDirectWithoutLead: true }
+) {
+  return withRecentLeadTurnsForChannel(
+    database,
+    workspaceId,
+    channelId,
+    principal,
+    limit,
+    options.allowOwnDirectWithoutLead,
+    async (tx, receipts) => {
+      const ids = receipts.map((receipt) => receipt.intentId)
+      if (ids.length === 0) return []
+      const intents = new Map(
+        (
+          await tx
+            .select()
+            .from(leadTurnIntents)
+            .where(
+              and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, ids))
+            )
+        ).map((intent) => [intent.id, intent])
+      )
+      const runtime = new Map(
+        (await tx.select().from(leadTurnRuntime).where(inArray(leadTurnRuntime.intentId, ids))).map(
+          (row) => [row.intentId, row]
+        )
+      )
+      const refusals = await retainedLeadPublicationRefusals(tx, ids)
+      const [workspace] = await tx
+        .select({ id: workspaces.controlPlaneWorkspaceId })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+      if (!workspace) throw new Error('Lead turn unavailable')
+      return ids.map((intentId) => {
+        const intent = intents.get(intentId)
+        if (!intent || intent.channelId !== channelId) throw new Error('Lead turn unavailable')
+        const row = runtime.get(intentId)
+        return {
+          authority: leadTurnAuthority(workspaceId, intent, workspace.id),
+          runtime: row ? summary(row, intent.messageId) : undefined,
+          refusals: refusals.get(intentId) ?? [],
+        }
+      })
+    }
+  )
+}
+
 function childAllowanceColumns(value: LeadTurnChildAllowance | undefined) {
   if (value === undefined)
     return {

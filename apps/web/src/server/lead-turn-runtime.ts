@@ -355,6 +355,19 @@ export function createLeadTurnRuntime(
   ): Promise<ApiLeadTurnStatus> {
     const authority = held ? checkedHeld(scope, held) : await store.authorize(scope, 'read')
     const stored = await storedRecord(scope, held?.purpose ?? 'read', held)
+    return project(authority, stored, reasonCode, readinessReason)
+  }
+  /**
+   * The status a reader sees for an authority and its stored runtime row, both read under that
+   * reader's proof. Pure: it reads nothing, so a caller that read many turns under one proof
+   * projects each without reading it again.
+   */
+  function project(
+    authority: LeadRuntimeAuthority,
+    stored: LeadRuntimeStored | undefined,
+    reasonCode?: LeadTurnReasonCode,
+    readinessReason?: string
+  ): ApiLeadTurnStatus {
     return {
       schemaVersion: 'adea-lead-turn/v1',
       intentId: authority.intentId,
@@ -426,6 +439,9 @@ export function createLeadTurnRuntime(
   }
   return {
     snapshot: (scope: LeadRuntimeScope) => projection(scope),
+    /** `snapshot` for a turn whose authority and stored row the caller already read for `read`. */
+    project: (authority: LeadRuntimeAuthority, stored: LeadRuntimeStored | undefined) =>
+      project(authority, stored),
     async prepare(scope: LeadRuntimeScope) {
       const authority = await store.authorize(scope, 'effect')
       const held = holdAuthority(scope, 'effect', authority)

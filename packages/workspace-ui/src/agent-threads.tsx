@@ -39,6 +39,7 @@ import { useLeadChildren } from './lead-children'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
+import { visibleInterval } from './visible-interval'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
@@ -96,6 +97,8 @@ const overlaid = () => {
 const turnStateLabel = (turn: ApiLeadTurnStatus) => turn.state.replaceAll('_', ' ')
 /** The read lists the channel's recent turns; older ones beyond it stay in the transcript. */
 const RECENT_TURNS = 20
+/** How often an open Threads panel with no running turn re-reads the conversation's turns. */
+const THREADS_IDLE_POLL_MS = 30_000
 
 /** A dot for a thread's tab: live while it runs, quiet once it ends. */
 function threadTone(state: string): StatusTone {
@@ -278,15 +281,16 @@ export function AgentThreads(props: {
       throw new Error(questionAnswerErrorMessage(error), { cause: error })
     }
   }
-  // A turn that is running is read every 5 seconds. An idle panel is read every 15, so a turn
+  // A turn that is running is read every 5 seconds. An idle panel is read every 30, so a turn
   // started from the composer (which this panel is not told about) still shows up on its own.
-  // A view kept mounted behind another one does not poll; showing it again reads at once.
+  // A view kept mounted behind another one does not poll, and neither does a hidden window
+  // (each read is a dozen database statements against the hosted daily query quota); showing
+  // either again reads at once.
   const active = useViewActive()
-  const pollMs = createMemo(() => (active() ? (live() ? 5_000 : 15_000) : undefined))
+  const pollMs = createMemo(() => (active() ? (live() ? 5_000 : THREADS_IDLE_POLL_MS) : undefined))
   createEffect(pollMs, (ms) => {
     if (ms === undefined) return
-    const timer = setInterval(() => void refresh(), ms)
-    return () => clearInterval(timer)
+    return visibleInterval(() => void refresh(), ms)
   })
   // A new conversation (or client) starts over from loading; the same one shown again after
   // being kept hidden re-reads in place.

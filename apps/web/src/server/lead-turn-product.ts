@@ -1,9 +1,8 @@
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
-  getLatestLeadTurnForChannel,
   readLeadPublicationRefusals,
-  listRecentLeadTurnsForChannel,
+  readRecentLeadTurnRecords,
   getLatestLeadTurnForTarget,
   resolveLeadTurnAuthority,
   readLeadTurnRuntime,
@@ -110,18 +109,22 @@ export function createLeadTurnProduct(
   const readObservedTarget = async (
     workspaceId: string,
     intentId: string,
-    userId: string
+    userId: string,
+    proven?: LeadRuntimeAuthority
   ): Promise<{ sessionId: string; taskId: string } | undefined> => {
     const adapter = dependencies.adapter
     if (!adapter?.lookup) return undefined
     try {
-      const authority = await resolveLeadTurnAuthority(
-        database,
-        workspaceId,
-        intentId,
-        principal({ userId }),
-        'read'
-      )
+      // A list read already proved this reader's authority for the turn in its own transaction.
+      const authority =
+        proven ??
+        (await resolveLeadTurnAuthority(
+          database,
+          workspaceId,
+          intentId,
+          principal({ userId }),
+          'read'
+        ))
       const value = (await adapter.lookup(authority)) as
         | {
             schemaVersion?: unknown
@@ -158,17 +161,23 @@ export function createLeadTurnProduct(
       return undefined
     }
   }
+  type RefusalRows = Awaited<ReturnType<typeof readLeadPublicationRefusals>>
   const withRefusals = async (
     snapshot: ApiLeadTurnStatus | null,
     scope: { workspaceId: string; intentId: string; userId: string }
   ): Promise<ApiLeadTurnStatus | null> => {
     if (!snapshot) return snapshot
-    const rows = await readLeadPublicationRefusals(
-      database,
-      scope.workspaceId,
-      scope.intentId,
-      principal(scope)
+    return withRefusalRows(
+      snapshot,
+      await readLeadPublicationRefusals(
+        database,
+        scope.workspaceId,
+        scope.intentId,
+        principal(scope)
+      )
     )
+  }
+  const withRefusalRows = (snapshot: ApiLeadTurnStatus, rows: RefusalRows): ApiLeadTurnStatus => {
     const lead = rows.find(
       (row) => row.subject === 'lead' && row.code === 'PI_LEAD_PUBLICATION_REFUSED'
     )
@@ -212,6 +221,43 @@ export function createLeadTurnProduct(
     const observedTarget = await readObservedTarget(workspaceId, intentId, userId)
     if (!observedTarget) return snapshot
     return { ...snapshot, observedTarget }
+  }
+  /**
+   * A channel's most recent turns, each as `status` reads it for display: one proven transaction
+   * reads every turn's authority, stored runtime and refusals (`readRecentLeadTurnRecords`), and
+   * each is projected from that. It used to prove each turn three more times, in a transaction
+   * apiece, which made a 20-turn list cost hundreds of statements per poll.
+   */
+  const recentTurns = async (
+    workspaceId: string,
+    channelId: string,
+    userId: string,
+    limit: number,
+    allowOwnDirectWithoutLead: boolean
+  ) => {
+    const records = await readRecentLeadTurnRecords(
+      database,
+      workspaceId,
+      channelId,
+      principal({ userId }),
+      limit,
+      { allowOwnDirectWithoutLead }
+    )
+    return Promise.all(
+      records.map(async (record) => {
+        const snapshot = withRefusalRows(
+          service.project(record.authority, record.runtime),
+          record.refusals
+        )
+        const observedTarget = await readObservedTarget(
+          workspaceId,
+          record.authority.intentId,
+          userId,
+          record.authority
+        )
+        return observedTarget ? { ...snapshot, observedTarget } : snapshot
+      })
+    )
   }
   return {
     ...service,
@@ -337,39 +383,12 @@ export function createLeadTurnProduct(
       }
     },
     async latest(workspaceId: string, channelId: string, userId: string) {
-      const receipt = await getLatestLeadTurnForChannel(database, workspaceId, channelId, {
-        kind: 'user',
-        userId,
-      })
-      if (!receipt) return null
-      const scope = { workspaceId, intentId: receipt.intentId, userId }
-      return withObservedTarget(
-        await service.snapshot(scope),
-        workspaceId,
-        receipt.intentId,
-        userId
-      )
+      const [turn] = await recentTurns(workspaceId, channelId, userId, 1, false)
+      return turn ?? null
     },
     /** A channel's most recent turns, newest first, each as `latest` reads it. */
     async recent(workspaceId: string, channelId: string, userId: string, limit: number) {
-      const receipts = await listRecentLeadTurnsForChannel(
-        database,
-        workspaceId,
-        channelId,
-        { kind: 'user', userId },
-        limit
-      )
-      const turns = []
-      for (const { intentId } of receipts)
-        turns.push(
-          withObservedTarget(
-            await service.snapshot({ workspaceId, intentId, userId }),
-            workspaceId,
-            intentId,
-            userId
-          )
-        )
-      return Promise.all(turns)
+      return recentTurns(workspaceId, channelId, userId, limit, true)
     },
     async latestForTarget(
       workspaceId: string,

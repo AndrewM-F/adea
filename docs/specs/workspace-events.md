@@ -191,10 +191,11 @@ execution's configuration or current compatibility.
   is incremental even for a single large chunk.
 - **Liveness.** Heartbeats every 15 seconds, `retry: 1000` guidance, bounded
   catch-up reads (a lost wake-up loses no event) every second while the stream is
-  active, backing off one second per five empty reads to a five-second ceiling when
-  idle (the ceiling is reached after 50 seconds of empty reads) and returning to one
+  active, backing off one second per two empty reads to a ten-second ceiling when
+  idle (the ceiling is reached after 90 seconds of empty reads) and returning to one
   second on the next delivery, so the scheduled wait before the next read of an idle
-  stream is at most five seconds. That bounds the poll delay, not total delivery
+  stream is at most ten seconds. Each read is a database statement against the
+  Hyperdrive daily query quota, which is why an idle stream backs off this far. That bounds the poll delay, not total delivery
   latency, which adds the read, classification and cursor signing on top of it. A full
   page is followed by an immediate read. Heartbeat, reauthorization and lifetime
   deadlines are tracked independently of the read interval, and
@@ -376,9 +377,11 @@ desktop sessions share one path, and the cursor travels explicitly.
   group under `['workspaces', workspaceId, 'runtime-nodes']`. They do not imply
   execution acceptance or change canonical Message/history availability.
 - Reconnects back off 1s→30s with jitter, reset after a stable connection, and
-  never faster than the server asks. Hidden browser documents cancel the stream
-  and pending retry; visibility resumes one stream from the retained signed
-  cursor. Pausing changes no authorization or replay decision. A stale cursor
+  never faster than the server asks. Hidden browser documents, and visible ones
+  nobody has used (no pointer, key, wheel, touch or focus input) for ten minutes,
+  cancel the stream and pending retry; visibility or the next input resumes one
+  stream from the retained signed cursor, so an always-open but unattended window
+  holds no stream polling the hosted database. Pausing changes no authorization or replay decision. A stale cursor
   still receives the server's ordinary resync response.
 - One subscription is mounted in the workspace navigation shell — above view
   switching — only while the workspace is hosted. Device-local Home has no

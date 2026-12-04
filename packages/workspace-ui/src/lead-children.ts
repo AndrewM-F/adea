@@ -5,6 +5,7 @@ import {
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
 import { leadChildrenUnsettled, leadChildSharedRead, readLeadChildren } from './lead-child-reads'
+import { visibleInterval } from './visible-interval'
 
 /**
  * The child jobs of one dispatched lead turn, re-read every 5 seconds while the lead is live and,
@@ -85,8 +86,8 @@ export function useLeadChildren(input: {
       return
     }
     polled = true
-    const timer = setInterval(() => void refresh(), 5_000)
-    return () => clearInterval(timer)
+    // A hidden or unattended window skips its ticks and reads once when it is back.
+    return visibleInterval(() => void refresh(), 5_000)
   })
   const cancel = async (delegationId: string, role: string) => {
     const workspaceId = input.workspaceId()

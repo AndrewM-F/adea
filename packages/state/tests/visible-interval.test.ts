@@ -96,3 +96,36 @@ test('works without a document (server render, Bun tests)', async () => {
   expect(ticks).toBeGreaterThanOrEqual(2)
   stop()
 })
+
+test('an open page nobody has used for ten minutes stops polling until input returns', async () => {
+  const { IDLE_AFTER_MS, pageAttended } = await import('../src/visible-interval')
+  installDocument()
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    // Input marks the page used now.
+    globalThis.dispatchEvent(new Event('keydown'))
+    let ticks = 0
+    const stop = visibleInterval(() => ticks++, 5)
+    await wait(30)
+    expect(pageAttended()).toBe(true)
+    const attended = ticks
+    expect(attended).toBeGreaterThanOrEqual(1)
+
+    now += IDLE_AFTER_MS
+    expect(pageAttended()).toBe(false)
+    await wait(30)
+    expect(ticks).toBe(attended)
+
+    // The first input after the idle spell reads at once, and the cadence resumes.
+    globalThis.dispatchEvent(new Event('pointerdown'))
+    expect(pageAttended()).toBe(true)
+    expect(ticks).toBe(attended + 1)
+    await wait(30)
+    expect(ticks).toBeGreaterThan(attended + 1)
+    stop()
+  } finally {
+    Date.now = realNow
+  }
+})

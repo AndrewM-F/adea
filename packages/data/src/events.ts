@@ -1,5 +1,6 @@
 import { type ChannelReadStateSummary, MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
+import { onAttentionChange, pageAttended } from '@adea-ai/state/visible-interval'
 import { addressedTurnQueryKeys } from './addressed-turns'
 import { readsRetiredWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
@@ -70,7 +71,10 @@ export type WorkspaceEventSubscriptionOptions = Readonly<{
   selfUserId?: () => string | null | undefined
   /** Clear transient conversation UI after a sequence-only audience-change frame. */
   onAudienceChanged?: () => void
-  /** Browser visibility; injectable so pause/resume is deterministic in tests. */
+  /**
+   * Whether the page is attended (visible, and used recently); injectable so pause/resume is
+   * deterministic in tests.
+   */
   visibility?: Readonly<{ isVisible(): boolean; subscribe(listener: () => void): () => void }>
 }>
 
@@ -529,13 +533,12 @@ export function createWorkspaceEventSubscription(
   let inFlight = false
   let reconnectRequested = false
   let revoked = false
-  const visibilityDocument = typeof document === 'undefined' ? undefined : document
+  // The stream runs while the page is attended: shown, and used in the last ten minutes. A hidden
+  // or idle window drops it (every open stream polls the hosted database), and the person's return
+  // reconnects from the stored cursor, replaying what was missed.
   const visibility = options.visibility ?? {
-    isVisible: () => visibilityDocument?.visibilityState !== 'hidden',
-    subscribe(listener: () => void) {
-      visibilityDocument?.addEventListener('visibilitychange', listener)
-      return () => visibilityDocument?.removeEventListener('visibilitychange', listener)
-    },
+    isVisible: pageAttended,
+    subscribe: onAttentionChange,
   }
   let paused = !visibility.isVisible()
 

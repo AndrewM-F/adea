@@ -1380,6 +1380,36 @@ export async function listRecentLeadTurnsForChannel(
   return recentLeadTurnsForChannel(database, workspaceId, channelId, principal, limit, true)
 }
 
+type RecentLeadTurnReceipt = ReturnType<typeof receipt>
+
+/**
+ * The most recent lead turns in a channel the member can read, newest first, with `operation` run
+ * in the same transaction once every listed turn has passed the set proof. A display read of the
+ * whole list costs one transaction this way, where reading each turn on its own repeated the
+ * channel lock and the proof once per turn and per read (adea Hyperdrive query budget).
+ * `allowOwnDirectWithoutLead` is the threads list's empty answer for an own direct conversation
+ * with a non-lead Agent; the latest-turn read keeps the refusal.
+ */
+export async function withRecentLeadTurnsForChannel<T>(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number,
+  allowOwnDirectWithoutLead: boolean,
+  operation: (tx: AgentHqTransaction, receipts: readonly RecentLeadTurnReceipt[]) => Promise<T>
+): Promise<T> {
+  return recentLeadTurnsForChannel(
+    database,
+    workspaceId,
+    channelId,
+    principal,
+    limit,
+    allowOwnDirectWithoutLead,
+    operation
+  )
+}
+
 async function recentLeadTurnsForChannel(
   database: Database,
   workspaceId: string,
@@ -1387,9 +1417,29 @@ async function recentLeadTurnsForChannel(
   principal: UserPrincipalRef,
   limit: number,
   allowOwnDirectWithoutLead: boolean
-) {
+): Promise<RecentLeadTurnReceipt[]>
+async function recentLeadTurnsForChannel<T>(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number,
+  allowOwnDirectWithoutLead: boolean,
+  operation: (tx: AgentHqTransaction, receipts: readonly RecentLeadTurnReceipt[]) => Promise<T>
+): Promise<T>
+async function recentLeadTurnsForChannel<T>(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number,
+  allowOwnDirectWithoutLead: boolean,
+  operation?: (tx: AgentHqTransaction, receipts: readonly RecentLeadTurnReceipt[]) => Promise<T>
+): Promise<T | RecentLeadTurnReceipt[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
+  const finish = (tx: AgentHqTransaction, receipts: RecentLeadTurnReceipt[]) =>
+    operation ? operation(tx, receipts) : Promise.resolve(receipts)
   return database.transaction(async (tx) => {
     let access: Awaited<ReturnType<typeof lockHistoricalChannel>>
     try {
@@ -1401,7 +1451,7 @@ async function recentLeadTurnsForChannel(
         allowOwnDirectWithoutLead &&
         (await isOwnDirectConversationWithoutLead(tx, workspaceId, channelId, principal))
       )
-        return []
+        return finish(tx, [])
       throw error
     }
     // A group lists only turns whose trigger the reader may see, before the limit applies, so
@@ -1430,11 +1480,12 @@ async function recentLeadTurnsForChannel(
       recent.map(({ id }) => id),
       access
     )
-    return recent.map(({ id }) => {
+    const receipts = recent.map(({ id }) => {
       const outcome = outcomes.get(id)!
       if (!outcome.ok) throw outcome.error
       return outcome.receipt
     })
+    return finish(tx, receipts)
   })
 }
 

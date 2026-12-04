@@ -530,6 +530,7 @@ export {
   recoverLeadTurnRuntimeBinding,
   requestLeadTurnCancellation,
   publishLeadTurnResult,
+  readRecentLeadTurnRecords,
   type LeadTurnAcceptedSelection,
   type LeadTurnRuntimeBinding,
   type LeadTurnObservedState,

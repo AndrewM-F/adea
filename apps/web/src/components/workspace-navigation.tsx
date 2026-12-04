@@ -38,6 +38,7 @@ import {
 } from '@adea-ai/data'
 import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -224,6 +225,13 @@ import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+
+/**
+ * How often an attended window re-reads lead approvals across its active conversations. Each read
+ * is one hosted request per conversation, so it runs once a minute and never while the window is
+ * hidden or unused: an open window must not spend the hosted database's daily query quota.
+ */
+const HOME_LEAD_APPROVALS_POLL_MS = 60_000
 
 /**
  * A greeting name: the label's first word, unless the label is an email address. Only a signed-in
@@ -1930,8 +1938,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // a pending, refetching or failed read never suspends the shell around Home.
   //
   // Needs you is also the top bar's notifications, so its sources (lead approvals and the
-  // sessions waiting on the person) are read while Home is closed too: every 30 s while Home or
-  // the notifications sheet is open, every 60 s otherwise, and without the pull requests.
+  // sessions waiting on the person) are read while Home is closed too: the shell's sessions every
+  // 30 s while Home or the notifications sheet is open and every 60 s otherwise (without the pull
+  // requests), the hosted lead approvals every 60 s, and neither while the window is unattended.
   const homeWorkspaceId = () => (homeOpen() ? props.activeWorkspace?.id : undefined)
   const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
   const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
@@ -1942,30 +1951,44 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // its skeletons even when Needs you was already read for the notifications.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
   createEffect(
-    // The workspace, channels, ownership and whether Home shows restart the reads, as the first
-    // read uses them.
+    // The workspace, channels and ownership restart the approvals read, as it uses them. A changed
+    // conversation list (every message event refetches it) reads them again at once, so the
+    // minute-long poll only catches a turn that started waiting with no message.
     () =>
       props.activeWorkspace?.id
-        ? [
-            props.activeWorkspace.id,
-            settledData(homeChannels),
-            viewerOwnsWorkspace(),
-            homeOpen(),
-            notificationsOpen(),
-          ]
+        ? [props.activeWorkspace.id, settledData(homeChannels), viewerOwnsWorkspace()]
+        : undefined,
+    (watched) => {
+      if (!watched) return
+      let cancelled = false
+      const read = () => {
+        const workspaceId = props.activeWorkspace?.id
+        const channels = settledData(homeChannels)
+        // Only the owner decides lead approvals; others see them in the conversation.
+        if (workspaceId && channels && viewerOwnsWorkspace())
+          return readHomeLeadApprovals(props.client, workspaceId, channels)
+            .then((found) => !cancelled && setHomeLead(found))
+            .catch(() => undefined)
+      }
+      void read()
+      const stop = visibleInterval(read, HOME_LEAD_APPROVALS_POLL_MS)
+      return () => {
+        cancelled = true
+        stop()
+      }
+    }
+  )
+  createEffect(
+    // The workspace and whether Home or the notifications show restart the shell's snapshot read.
+    () =>
+      props.activeWorkspace?.id
+        ? [props.activeWorkspace.id, homeOpen(), notificationsOpen()]
         : undefined,
     (watched) => {
       if (!watched) return
       const full = homeOpen()
       let cancelled = false
       const read = async () => {
-        const workspaceId = props.activeWorkspace?.id
-        const channels = settledData(homeChannels)
-        // Only the owner decides lead approvals; others see them in the conversation.
-        if (workspaceId && channels && viewerOwnsWorkspace())
-          void readHomeLeadApprovals(props.client, workspaceId, channels)
-            .then((found) => !cancelled && setHomeLead(found))
-            .catch(() => undefined)
         try {
           const snapshot = await readHomeDev(utilityRuntime, { attentionOnly: !full })
           if (cancelled) return
@@ -1987,10 +2010,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         }
       }
       void read()
-      const timer = setInterval(() => void read(), full || notificationsOpen() ? 30_000 : 60_000)
+      const stop = visibleInterval(read, full || notificationsOpen() ? 30_000 : 60_000)
       return () => {
         cancelled = true
-        clearInterval(timer)
+        stop()
       }
     }
   )
