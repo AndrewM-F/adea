@@ -84,6 +84,7 @@ import {
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
   createStartupRestoreHandoff,
+  openRestoredWithRetry,
   watchStartupWorkspaceActivity,
   transitionDesktopWorkspaceIdentity,
   loadTemporaryWorkspaceCredential,
@@ -424,6 +425,10 @@ export function DesktopWorkspaceEntry(props: {
             : 'Sign in before closing to save this workspace.'
       )
     } catch (error) {
+      // The fallbacks below hide the cause, so it is the one thing written down.
+      console.warn(
+        `desktop workspace: the workspace did not open (${error instanceof Error ? error.message : 'unknown error'})`
+      )
       if (!requestIsCurrent()) return
       if (
         await openDeviceLocalWorkspace(
@@ -472,7 +477,15 @@ export function DesktopWorkspaceEntry(props: {
       openLocal: () =>
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
       restore: () => runtime.sessionManager.restore(),
-      openRestored: handoff.openRestored,
+      openRestored: (restored) =>
+        restored
+          ? openRestoredWithRetry({
+              open: () => handoff.openRestored(restored),
+              stillLocal: () => workspaceState()?.deviceLocal === true && !pendingRestoredSession(),
+              isCurrent: () =>
+                !disposed && !authCallbackObserved && session()?.sessionId === restored.sessionId,
+            })
+          : handoff.openRestored(restored),
     })
 
     async function receiveCallback() {

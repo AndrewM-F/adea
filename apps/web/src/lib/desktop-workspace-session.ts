@@ -88,6 +88,29 @@ export function createStartupRestoreHandoff(options: {
   }
 }
 
+/**
+ * Opens a saved sign-in's cloud workspace behind the local startup workspace, and tries again a
+ * couple of times when the open fell back to local (a transient failure, such as the page reloading
+ * mid-launch). Stops as soon as the cloud workspace is open, the restore was deferred because the
+ * person is working locally, or the request is no longer current (signed out, a newer sign-in).
+ */
+export async function openRestoredWithRetry(options: {
+  open(): Promise<void>
+  stillLocal(): boolean
+  isCurrent(): boolean
+  delaysMs?: readonly number[]
+  wait?(ms: number): Promise<void>
+}): Promise<void> {
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  await options.open()
+  for (const delay of options.delaysMs ?? [2_000, 6_000]) {
+    if (!options.isCurrent() || !options.stillLocal()) return
+    await wait(delay)
+    if (!options.isCurrent() || !options.stillLocal()) return
+    await options.open()
+  }
+}
+
 /** Observe edits before target handlers can consume paste, drop, or other input events. */
 export function watchStartupWorkspaceActivity(target: EventTarget, record: () => void): () => void {
   const events = [
