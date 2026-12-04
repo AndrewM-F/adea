@@ -344,7 +344,7 @@ export async function readHarnessModels(options: {
     return readAcpModels(
       options.executable,
       source.argv,
-      { ...childEnv, LANG: 'C' },
+      { ...childEnv, ...source.env, LANG: 'C' },
       options.acpProbe ?? spawnAcpModelProbe,
       (options.now ?? Date.now)()
     )

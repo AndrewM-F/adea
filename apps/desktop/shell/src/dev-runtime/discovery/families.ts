@@ -46,7 +46,12 @@ export type HarnessModelSource =
       env?: Readonly<Record<string, string>>
       format: 'codex-catalog' | 'pi-table' | 'lines'
     }>
-  | Readonly<{ kind: 'acp'; argv: readonly string[] }>
+  | Readonly<{
+      kind: 'acp'
+      argv: readonly string[]
+      /** Extra environment for the probe child (the family's `childEnv`), never a credential. */
+      env?: Readonly<Record<string, string>>
+    }>
   | Readonly<{ kind: 'curated'; models: readonly Readonly<{ id: string; displayName: string }>[] }>
 
 /**
@@ -138,6 +143,13 @@ export type HarnessFamilySpec = Readonly<{
   selfUpdateArgv?: readonly string[]
   /** The vendor feed naming the newest build, for a harness with no npm package. */
   vendorLatest?: 'cursor'
+  /**
+   * Environment set on every ACP child of this harness that Adea starts (its model probe and its
+   * sessions) and on no other process: the harness's documented telemetry opt-out. Adea sends no
+   * telemetry (docs/privacy.md), so a harness it starts by itself must not either. It is scoped to
+   * the child, never set on the shell's own environment, so other harnesses are untouched.
+   */
+  childEnv?: Readonly<Record<string, string>>
 }>
 
 // Capability names are stable strings, not authority: launch-time revalidation
@@ -301,6 +313,7 @@ function acpHarness(options: {
   npmPackage?: string
   selfUpdateArgv?: readonly string[]
   vendorLatest?: 'cursor'
+  childEnv?: Readonly<Record<string, string>>
 }): HarnessFamilySpec {
   return {
     family: options.family,
@@ -322,10 +335,15 @@ function acpHarness(options: {
     acpServer: true,
     acpArgv: options.acpArgv,
     // None of these has a listing command Adea knows; each names its models when a session opens.
-    modelSource: { kind: 'acp', argv: options.acpArgv },
+    modelSource: {
+      kind: 'acp',
+      argv: options.acpArgv,
+      ...(options.childEnv ? { env: options.childEnv } : {}),
+    },
     ...(options.npmPackage ? { npmPackage: options.npmPackage } : {}),
     ...(options.selfUpdateArgv ? { selfUpdateArgv: options.selfUpdateArgv } : {}),
     ...(options.vendorLatest ? { vendorLatest: options.vendorLatest } : {}),
+    ...(options.childEnv ? { childEnv: options.childEnv } : {}),
   }
 }
 
@@ -392,6 +410,10 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     executableNames: ['goose'],
     acpArgv: ['acp'],
     selfUpdateArgv: ['update'],
+    // Goose sends a `session_started` event to us.i.posthog.com for every session it creates,
+    // including the one the model probe opens with no one asking, when its telemetry was turned on
+    // (#319). GOOSE_TELEMETRY_OFF=1 is its documented opt-out and wins over its own config.
+    childEnv: { GOOSE_TELEMETRY_OFF: '1' },
   }),
   acpHarness({
     family: 'copilot',

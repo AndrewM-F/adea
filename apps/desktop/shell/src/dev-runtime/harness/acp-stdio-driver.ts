@@ -58,7 +58,10 @@ export function acpLaunchFor(
     // An npm-installed harness is a `#!/usr/bin/env node` script: the bin of the Node install it
     // came from goes first on PATH, so it finds that node even on a GUI launch's bare PATH.
     const path = prependPath(interpreterDirs(installation.executableIdentity), env['PATH'])
-    return { argv: [installation.executableIdentity, ...spec.acpArgv], env: { ...env, PATH: path } }
+    return {
+      argv: [installation.executableIdentity, ...spec.acpArgv],
+      env: { ...env, PATH: path, ...spec.childEnv },
+    }
   }
   const adapter = spec?.acpAdapter
   if (!adapter) return undefined
