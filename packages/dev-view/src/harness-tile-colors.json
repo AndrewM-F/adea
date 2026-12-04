@@ -1,0 +1,18 @@
+{
+  "default": { "background": "#1c1c1e", "mark": "#ffffff" },
+  "shell": { "background": "#2a2a2c", "mark": "#4ade80" },
+  "harnesses": {
+    "claude-code": { "background": "#d97757", "mark": "#ffffff" },
+    "codex": { "background": "#0d0d0d", "mark": "#ffffff" },
+    "opencode": { "background": "#131010", "mark": "#f1ecec" },
+    "pi": { "background": "#18181b", "mark": "#ffffff" },
+    "gemini": { "background": "#1a73e8", "mark": "#ffffff" },
+    "qwen": { "background": "#615ced", "mark": "#ffffff" },
+    "kiro": { "background": "#9046ff", "mark": "#ffffff" },
+    "kilo": { "background": "#f8f676", "mark": "#1a1a1a" },
+    "crush": { "background": "#6b50ff", "mark": "#ffffff" },
+    "amp": { "background": "#f34e3f", "mark": "#ffffff" },
+    "copilot": { "background": "#0d1117", "mark": "#ffffff" },
+    "cursor": { "background": "#0b0b0b", "mark": "#ffffff" }
+  }
+}

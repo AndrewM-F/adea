@@ -220,8 +220,13 @@
   display: none;
 }
 
+/* Session tabs get room to breathe: a floor wide enough for the tiles and a short name, and
+   more padding before the tiles. */
 .dev-session-tabs [data-slot='tabs-trigger'] {
-  max-width: 14rem;
+  min-width: 9rem;
+  max-width: 16rem;
+  gap: calc(var(--spacing) * 2);
+  padding-inline-start: calc(var(--spacing) * 2.5);
 }
 
 /* A session tab holds its close button inside its highlight, like a browser tab: the trigger
@@ -236,12 +241,13 @@
   min-width: 0;
 }
 [data-dev-session-tab-wrap] [data-slot='tabs-trigger'] {
-  padding-inline-end: calc(var(--spacing) * 6.5);
+  justify-content: flex-start;
+  padding-inline-end: calc(var(--spacing) * 7.5);
 }
 [data-dev-session-tab-wrap] > [data-dev-session-tab-close],
 [data-dev-session-tab-wrap] > [data-dev-session-tab-working] {
   position: absolute;
-  inset-inline-end: calc(var(--spacing) * 0.5);
+  inset-inline-end: calc(var(--spacing) * 1);
   top: 50%;
   translate: 0 -50%;
 }

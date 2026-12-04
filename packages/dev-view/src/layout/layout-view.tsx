@@ -12,6 +12,8 @@ import type { JSX } from '@solidjs/web'
 import { Files, Pencil, TerminalSquare } from '@lucide/solid'
 import { Show, createMemo } from 'solid-js'
 
+import { HarnessMark } from '../harness-mark'
+import type { CliAgent } from '../terminal/agents'
 import { countLeaves, paneTitle, type DevLayoutState } from './operations'
 import { FloatingPane } from './floating-pane'
 import { PaneActions } from './pane-actions'
@@ -35,6 +37,11 @@ export type DevLayoutViewProps = Readonly<{
   onRenamePane?(leafId: string): void
   /** A dimmed word after the pane's title: the shell a terminal pane runs (zsh, bash…). */
   paneDetail?(leaf: PaneLeaf): string | undefined
+  /**
+   * The CLI agent a terminal pane runs (Pi, Claude Code…): the pane's title shows its mark and
+   * name in place of the terminal's, and the shell's name drops out.
+   */
+  paneAgent?(leaf: PaneLeaf): CliAgent | undefined
   onResize(splitId: string, ratio: number): void
   onMoveTo(
     leafId: string,
@@ -122,15 +129,21 @@ export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor'
 function paneLabel(
   leaf: Accessor<PaneLeaf>,
   onRename?: (leafId: string) => void,
-  detail?: (leaf: PaneLeaf) => string | undefined
+  detail?: (leaf: PaneLeaf) => string | undefined,
+  agentOf?: (leaf: PaneLeaf) => CliAgent | undefined
 ) {
+  const agent = () => (leaf().pane === 'terminal' ? agentOf?.(leaf()) : undefined)
+  // A pane the person named keeps its name; otherwise an agent's pane is named for the agent.
+  const title = () => leaf().title ?? agent()?.name ?? paneTitle(leaf())
   const label = (
-    <span class="dev-center-pane-label" title={paneTitle(leaf())}>
+    <span class="dev-center-pane-label" title={title()} data-pane-agent={agent()?.id}>
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
-        <TerminalSquare aria-hidden="true" />
+        <Show when={agent()} fallback={<TerminalSquare aria-hidden="true" />}>
+          {(running) => <HarnessMark harnessId={running().id} name={running().name} />}
+        </Show>
       </Show>
-      <span class="truncate">{paneTitle(leaf())}</span>
-      <Show when={detail?.(leaf())}>
+      <span class="truncate">{title()}</span>
+      <Show when={agent() ? undefined : detail?.(leaf())}>
         {(shell) => (
           <span class="dev-center-pane-detail" data-pane-shell="">
             {shell()}
@@ -195,7 +208,9 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
         labelForSeparator={() => 'Resize workspace panes'}
         paneTabIndex={0}
-        renderPaneLabel={(leaf) => paneLabel(leaf, props.onRenamePane, props.paneDetail)}
+        renderPaneLabel={(leaf) =>
+          paneLabel(leaf, props.onRenamePane, props.paneDetail, props.paneAgent)
+        }
         renderLeaf={(leaf) => (
           <PaneContent
             leaf={leaf}
@@ -228,7 +243,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
               leaf={leaf}
               label={`${paneName(leaf()).toLowerCase()} pane`}
               focused={props.state.focusedLeafId === id}
-              title={paneLabel(leaf, props.onRenamePane, props.paneDetail)}
+              title={paneLabel(leaf, props.onRenamePane, props.paneDetail, props.paneAgent)}
               actions={props.paneActions ? actionsFor(leaf) : undefined}
               onFocus={() => props.onFocus(id)}
             >

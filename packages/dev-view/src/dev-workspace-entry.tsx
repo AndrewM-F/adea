@@ -2172,6 +2172,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       run: () => void
     }>
   >()
+  /** The terminal a terminal pane shows: its own, else (the first unbound pane) the session's. */
+  const paneTerminalId = (leaf: PaneLeaf): string | undefined =>
+    leaf.resourceId ??
+    (firstUnboundTerminalLeafId() === leaf.id ? selectedSessionRecord()?.terminalId : undefined)
   const runningInLeaf = (leafId: string): RunningPane | undefined => {
     const leaf = listLeaves(layout().center).find((candidate) => candidate.id === leafId)
     if (leaf?.pane !== 'terminal') return undefined
@@ -2696,12 +2700,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                               onRenamePane={setRenamingPaneId}
                               paneDetail={(leaf) =>
                                 leaf.pane === 'terminal'
-                                  ? terminalShellName(
-                                      leaf.resourceId ??
-                                        (firstUnboundTerminalLeafId() === leaf.id
-                                          ? selectedSessionRecord()?.terminalId
-                                          : undefined)
-                                    )
+                                  ? terminalShellName(paneTerminalId(leaf))
+                                  : undefined
+                              }
+                              paneAgent={(leaf) =>
+                                leaf.pane === 'terminal'
+                                  ? runningTerminalAgent(paneTerminalId(leaf))
                                   : undefined
                               }
                               onFocus={(leafId) =>

@@ -36,11 +36,11 @@ import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Check, ChevronDown, Pencil, Plus, SquareTerminal, X } from '@lucide/solid'
+import { Check, ChevronDown, Pencil, Plus, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import { HarnessMark } from '../harness-mark'
+import { HarnessTile } from '../harness-mark'
 import type { CliAgent } from '../terminal/agents'
 
 export type DevSessionTab = Readonly<{
@@ -291,15 +291,6 @@ function StartInMenu(props: {
   )
 }
 
-/** A pane's tile glyph: its agent's mark, else a terminal. */
-function paneGlyph(agent: CliAgent | undefined): JSX.Element {
-  return agent ? (
-    <HarnessMark harnessId={agent.id} name={agent.name} />
-  ) : (
-    <SquareTerminal aria-hidden="true" />
-  )
-}
-
 /** The tab's hover card: its name, then each pane with its folder and what it is doing. */
 function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
   return (
@@ -313,7 +304,7 @@ function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
           <For each={props.tab.panes ?? []} keyed={(pane) => pane.id}>
             {(pane) => (
               <li class="flex min-w-0 items-start gap-2" data-dev-session-tab-pane={pane().id}>
-                <EntityIcon name={pane().name} size="xs" icon={paneGlyph(pane().agent)} />
+                <EntityIcon name={pane().name} size="xs" icon={paneTile(pane().agent)} />
                 <span class="flex min-w-0 flex-1 flex-col">
                   <span class="truncate text-sm">{pane().name}</span>
                   <Show when={pane().folder}>
@@ -339,6 +330,11 @@ function leafStatusText(tab: DevSessionTab): string {
   return 'Idle'
 }
 
+/** A pane's full-colour tile on its tab: its agent's app icon, else a terminal's. */
+function paneTile(agent: CliAgent | undefined): JSX.Element {
+  return <HarnessTile {...(agent ? { harnessId: agent.id, name: agent.name } : {})} />
+}
+
 /** The tab's tiles: one per pane, front first; a session not shown yet gets one for its agent. */
 function tiles(tab: DevSessionTab): EntityIconStackItem[] {
   const panes = tab.panes ?? []
@@ -346,13 +342,13 @@ function tiles(tab: DevSessionTab): EntityIconStackItem[] {
     return panes.map((pane) => ({
       id: pane.id,
       name: pane.name,
-      icon: paneGlyph(pane.agent),
+      icon: paneTile(pane.agent),
     }))
   return [
     {
       id: 'session',
       name: tab.agent?.name ?? 'Terminal',
-      icon: paneGlyph(tab.agent),
+      icon: paneTile(tab.agent),
     },
   ]
 }
