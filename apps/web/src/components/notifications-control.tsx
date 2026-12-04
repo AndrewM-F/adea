@@ -3,7 +3,7 @@
 // disagree. The sheet rides a lazy chunk that loads on hover, focus or the first open.
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { CornerBadge } from '@adea-ai/ui/components/ui/badge'
+import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
 import type { HomeApproval } from '@adea-ai/workspace-ui/home-view'
 import { Bell } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
@@ -12,6 +12,15 @@ import lazyComponent from './lazy-component'
 const loadNotificationsSheet = () =>
   import('@adea-ai/workspace-ui/notifications-sheet').then((module) => module.NotificationsSheet)
 const NotificationsSheet = lazyComponent(loadNotificationsSheet, { loading: () => null })
+
+/**
+ * The bell's accessible name. With a count it carries the badge's text as shown (`9+` past
+ * nine), so the visible count stays part of the name.
+ */
+function notificationsName(count: number): string {
+  const label = cornerBadgeLabel(count)
+  return label ? `Notifications, ${label} ${count === 1 ? 'needs' : 'need'} you` : 'Notifications'
+}
 
 export function NotificationsControl(props: {
   items: readonly HomeApproval[]
@@ -55,10 +64,7 @@ export function NotificationsControl(props: {
         data-expanded={open() ? '' : undefined}
         tooltip={open() ? 'Close notifications' : 'Open notifications'}
         tooltipIcon={<Bell aria-hidden="true" />}
-        aria-label="Notifications"
-        aria-description={
-          count() > 0 ? `${count()} ${count() === 1 ? 'needs' : 'need'} you` : undefined
-        }
+        aria-label={notificationsName(count())}
         aria-pressed={open() ? 'true' : 'false'}
         aria-expanded={open() ? 'true' : 'false'}
         onClick={toggle}
