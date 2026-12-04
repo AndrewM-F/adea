@@ -785,8 +785,9 @@ test.describe('terminal pane (real xterm surface)', () => {
     await expect(menu.getByText('New terminal with')).toHaveCount(0)
     const row = menu.getByRole('menuitem', { name: 'New terminal' })
     await expect(row).toContainText('Terminal')
-    // Per-OS defaults: ⌘T on macOS, Ctrl+⇧+T elsewhere (Ctrl+T stays with the shell).
-    await expect(row).toContainText(/(⌘|Ctrl\+⇧\+)T/)
+    // The row opens a terminal beside the focused pane, so it names Split right: ⌘D on macOS,
+    // Ctrl+⇧+D elsewhere (Ctrl+D stays with the shell).
+    await expect(row).toContainText(/(⌘|Ctrl\+⇧\+)D/)
     await row.click()
     expect((await report(page)).newTerminals).toEqual(['default'])
     expect(consoleErrors).toEqual([])
