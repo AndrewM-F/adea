@@ -73,8 +73,11 @@ test('builds each platform with the renderer installer qualification expects', (
       'allow-insecure-localhost': false,
       'remote-debugging-port': false,
       'no-startup-window': true,
+      'disable-features':
+        'AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay,SpareRendererForSitePerProcess',
     },
   })
+  expect(shellConfig.build.linux.chromiumFlags).not.toHaveProperty('disable-component-update')
   // The window, its storage carry-over and the updater use the running platform's renderer,
   // never a fixed one.
   expect(desktopRendererFor('darwin')).toBe('native')

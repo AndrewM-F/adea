@@ -704,6 +704,63 @@ describe('an ACP harness process that ends on its own', () => {
   }, 60_000)
 })
 
+describe('an archived session', () => {
+  test('ends its structured harness process and cancels its run', async () => {
+    const { dataDir, root, driver, pids } = folders()
+    const { host, channel } = await boot(dataDir, driver, root)
+    try {
+      const session = await createSession(host, channel)
+      const connection = await connect(channel, session.id)
+      expect(connection.state).toBe('ready')
+      const run = await launch(channel, session.id, 'Refactor the parser')
+      await waitFor(() => pids().length === 1)
+      await waitFor(async () => (await runsOf(channel, session.id))[0]?.state === 'working')
+      const pid = pids()[0]!
+
+      const current = await currentSession(channel, session.id)
+      okValue(
+        await channel.execute(
+          commandFor(
+            'dev.session.archive',
+            SCOPE_A,
+            { runtimeSessionId: current.id, expectedGeneration: current.generation },
+            { resource: sessionResource(current) }
+          )
+        )
+      )
+
+      // The harness process is gone, not left idle until the app quits.
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch {
+          return true
+        }
+      })
+      const ended = (await runsOf(channel, session.id)).find((entry) => entry.id === run.id)!
+      expect(ended.state).toBe('cancelled')
+      const [closed] = (await connectionsOf(channel, session.id)).filter(
+        (entry) => entry.id === connection.id
+      )
+      expect(closed?.state).toBe('closed')
+      const kinds = host.harness!.events.read(session.id).map((event) => event.kind)
+      expect(kinds).toContain('run.cancelled')
+      expect(kinds).not.toContain('run.disconnected')
+    } finally {
+      for (const pid of pids()) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }
+      host.dispose()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
 describe('the stdio ACP driver', () => {
   test('a harness whose output closes while it keeps running is stopped and reported ended; an owner close is not', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-acp-stdout-'))

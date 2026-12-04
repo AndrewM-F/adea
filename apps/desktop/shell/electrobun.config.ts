@@ -18,6 +18,16 @@ if (!isReleaseVersion(version)) throw new Error('Invalid desktop release version
 // bundled it keeps Chromium's security-relaxing flags off.
 const renderer = desktopRendererBuild()
 
+// Features turned off in the Linux window's CEF: CEF's own defaults (as on a 0.146.0 renderer's
+// command line) plus the spare renderer. See the Linux `chromiumFlags` below.
+const CEF_DISABLED_FEATURES = [
+  'AutofillActorMode',
+  'GlicActorUi',
+  'KillOnInvalidNavigationHeaders',
+  'LensOverlay',
+  'SpareRendererForSitePerProcess',
+] as const
+
 // The developer app (`bun run desktop:live`, the framework's developer app) is its own
 // app: named Adea (Dev), its own identifier (so macOS keeps it apart from an installed
 // Adea), and the violet colourway as its icon (staged by scripts/live.mjs). The
@@ -115,6 +125,14 @@ export default {
         // this switch on the handed-over command line it opens nothing; the second shell shows
         // the running window instead (src/single-instance.ts).
         'no-startup-window': true,
+        // Chromium keeps a spare renderer process warm for the next cross-site navigation. Adea's
+        // window loads one page and never navigates across sites, so the spare (about 25 MB PSS)
+        // only ever sat idle. Electrobun applies this switch after CEF writes its own
+        // `disable-features` list and replaces it, so CEF's four are repeated here; check them
+        // against a renderer's command line (`--disable-features=`) when CEF is updated.
+        'disable-features': CEF_DISABLED_FEATURES.join(','),
+        // Keep Chromium's component updater enabled so certificate revocation and
+        // transparency metadata continue to receive security updates.
       },
     },
     win: {

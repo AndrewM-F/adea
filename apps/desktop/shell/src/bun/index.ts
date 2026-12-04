@@ -1,3 +1,5 @@
+// First: drops the launcher's CEF preload from what every child process inherits (Linux).
+import '../child-environment'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -1098,6 +1100,10 @@ const fileStreamRelay = createFileStreamRelay({
   listening: (channelIdentity) =>
     gateway.isListening(FILE_STREAM_RELAY_EVENT, channelIdentity.channelId),
 })
+// The relay sweeps abandoned streams only when another opens or frames, so a page that went away
+// left its streams (each a Core viewer receiving all output, and a heartbeat) until then. A
+// minute's sweep reclaims them once their grace runs out.
+setInterval(() => fileStreamRelay.sweep(), 60_000).unref?.()
 
 /** Relay commands present the channel identity the bridge holds (public
  *  binding values); every relay operation re-proves it against the session

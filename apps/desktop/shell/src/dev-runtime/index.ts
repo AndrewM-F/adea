@@ -706,10 +706,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             await endTerminals(ending, PROJECT_REMOVED)
           }
         },
-        // An archived session (a closed session tab) keeps nothing running: its shells and
-        // harnesses end, their runs first as cancelled, as for a removed project.
-        releaseSessionTerminals: (runtimeSessionId) =>
-          endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
+        // An archived session (a closed session tab) keeps nothing running: its shells, terminal
+        // harnesses and structured (stream-json / ACP) harness processes end, their runs first as
+        // cancelled, as for a removed project.
+        releaseSessionTerminals: async (runtimeSessionId) => {
+          await Promise.all([
+            endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
+            harness?.endSessionLanes(runtimeSessionId, SESSION_ARCHIVED),
+          ])
+        },
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),

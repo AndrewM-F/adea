@@ -9,6 +9,8 @@ import {
   NO_SYSTEM_THEME,
   SYSTEM_THEME_CHANGED_EVENT,
   appearanceFromColorScheme,
+  colorSchemeMonitor,
+  dconfUserDir,
   createSystemThemeHost,
   modeFromColorsToml,
   omarchyCurrentDirs,
@@ -300,5 +302,28 @@ describe('the host', () => {
     host.dispose()
     expect(published.at(-1)?.name).toBe('catppuccin-latte')
     expect(published.at(-1)?.appearance).toBe('light')
+  })
+
+  test('watches the dconf folder instead of keeping a gsettings child', async () => {
+    const root = home()
+    const dir = dconfUserDir({}, root)
+    expect(dir).toBe(join(root, '.config', 'dconf'))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'user'), 'one')
+    const changes: number[] = []
+    const stop = colorSchemeMonitor(
+      {},
+      root
+    )((): void => {
+      changes.push(Date.now())
+    })
+    expect(stop).toBeFunction()
+    // dconf writes a temporary file and renames it over `user`.
+    writeFileSync(join(dir, 'user.tmp'), 'two')
+    renameSync(join(dir, 'user.tmp'), join(dir, 'user'))
+    const deadline = Date.now() + 3000
+    while (changes.length === 0 && Date.now() < deadline) await Bun.sleep(20)
+    stop?.()
+    expect(changes.length).toBeGreaterThan(0)
   })
 })
