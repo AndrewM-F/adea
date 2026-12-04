@@ -80,6 +80,14 @@ import {
   revokeDepartedMembers,
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
+import {
+  createRelayRecoveryKey,
+  relayRecoveryKeyStatus,
+  useRelayRecoveryKey,
+  type RelayRecoveryKeyCreation,
+  type RelayRecoveryKeyStatus,
+  type RelayRecoveryKeyUse,
+} from './relay-recovery-key'
 import { pinRelayPrimary } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
@@ -323,6 +331,15 @@ export function createPiDeviceManager(
   ): Promise<
     Readonly<{ changed: boolean }> | 'not_manager' | 'refused' | 'outdated' | 'not_running'
   >
+  /**
+   * Whether the workspace has a recovery key, and whether this machine can make one
+   * (relay-recovery-key.ts). Null when no keyring can be read.
+   */
+  recoveryKeyStatus(workspaceId: string): Promise<RelayRecoveryKeyStatus | null>
+  /** On a manager machine of the owner: a new recovery key's code, to show once. */
+  createRecoveryKey(workspaceId: string): Promise<RelayRecoveryKeyCreation | 'not_running'>
+  /** On a machine waiting for approval: approves it with the recovery key its person typed. */
+  useRecoveryKey(workspaceId: string, code: string): Promise<RelayRecoveryKeyUse | 'not_running'>
   /** The latest time the running host reported its spend reaching the alert line, if it has. */
   spendAlert(): PiHostSpendAlert | undefined
   /**
@@ -369,6 +386,8 @@ export function createPiDeviceManager(
         pairedAt: number
         pendingEnrollment?: () => PiDevicePendingEnrollment | undefined
         retryEnrollment?: () => Promise<boolean>
+        /** Reads the keyring again now, ending a pending enrollment once it lists this machine. */
+        checkEnrollment?: () => Promise<boolean>
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
         stop(): Promise<boolean>
       }
@@ -834,6 +853,7 @@ export function createPiDeviceManager(
             }
           : undefined,
       retryEnrollment: () => enrollTick(true),
+      checkEnrollment: () => enrollTick(),
       sync: undefined,
       stop() {
         if (shutdown) return shutdown
@@ -1058,6 +1078,25 @@ export function createPiDeviceManager(
       return revokeRelaySessionKey({ ...input, senderKeyId: member.senderKeyId }).catch(
         () => 'refused' as const
       )
+    },
+    async recoveryKeyStatus(workspaceId) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return null
+      return relayRecoveryKeyStatus(input).catch(() => null)
+    },
+    async createRecoveryKey(workspaceId) {
+      const input = running?.local.workspaceId === workspaceId ? running.keyringInput : undefined
+      if (!input) return 'not_running'
+      return createRelayRecoveryKey(input).catch(() => 'refused' as const)
+    },
+    async useRecoveryKey(workspaceId, code) {
+      const entry = running?.local.workspaceId === workspaceId ? running : undefined
+      const input = entry?.keyringInput
+      if (!entry || !input) return 'not_running'
+      const used = await useRelayRecoveryKey({ ...input, code }).catch(() => 'refused' as const)
+      // The enrollment poll sees the new keyring and stops asking.
+      if (used === 'approved' || used === 'manager') void entry.checkEnrollment?.()
+      return used
     },
     retryEnrollment(workspaceId) {
       if (

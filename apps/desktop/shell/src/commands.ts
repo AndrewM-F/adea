@@ -437,7 +437,12 @@ export function createCommandSurface(
             expiresAt: string
             denied?: true
             deviceId?: string
-            approvers?: readonly Readonly<{ deviceId: string; name: string }>[]
+            approvers?: readonly Readonly<{
+              deviceId: string
+              name: string
+              online?: boolean
+              lastSeenAt?: string
+            }>[]
           }>
         | undefined
       retryEnrollment?(workspaceId: string): Promise<boolean>
@@ -452,6 +457,12 @@ export function createCommandSurface(
       managerChoice?(workspaceId: string): Promise<unknown>
       /** The answer to that question (`relay_choose_managers`): `done` or why it was not. */
       chooseManagers?(workspaceId: string, deviceIds: readonly string[]): Promise<string>
+      /** Whether the workspace has a recovery key (`relay_recovery_key_status`). */
+      recoveryKeyStatus?(workspaceId: string): Promise<unknown>
+      /** On a manager machine: a new recovery key, `{ code }` or why not (`relay_recovery_key_create`). */
+      createRecoveryKey?(workspaceId: string): Promise<unknown>
+      /** On a waiting machine: approves it with a recovery key (`relay_recovery_key_use`). */
+      useRecoveryKey?(workspaceId: string, code: string): Promise<string>
     }>
     /**
      * This app window's own relay session (`relay_self_session`): a machine that manages the
@@ -1309,6 +1320,25 @@ export function createCommandSurface(
         options?.relayApprovals?.chooseManagers?.(workspaceId, deviceIds as string[]) ??
         'not_running'
       )
+    },
+    // The recovery key (adea#322): a manager of the keyring kept only as a code its person saved,
+    // which approves a waiting machine of theirs when none of their approving machines is online.
+    relay_recovery_key_status: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_recovery_key_invalid')
+      return options?.relayApprovals?.recoveryKeyStatus?.(workspaceId) ?? null
+    },
+    relay_recovery_key_create: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_recovery_key_invalid')
+      return options?.relayApprovals?.createRecoveryKey?.(workspaceId) ?? 'not_running'
+    },
+    relay_recovery_key_use: (args) => {
+      const workspaceId = args?.workspaceId
+      const code = args?.code
+      if (typeof workspaceId !== 'string' || typeof code !== 'string' || code.length > 128)
+        throw new Error('relay_recovery_key_invalid')
+      return options?.relayApprovals?.useRecoveryKey?.(workspaceId, code) ?? 'not_running'
     },
     relay_device_revoke: (args) => {
       const workspaceId = args?.workspaceId

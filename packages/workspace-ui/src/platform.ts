@@ -74,9 +74,30 @@ export type RelayPendingEnrollment = Readonly<{
   expiresAt: string
   denied?: true
   deviceId?: string
-  /** The devices that can approve it now, by name; absent from an older desktop. */
-  approvers?: readonly Readonly<{ deviceId: string; name: string }>[]
+  /**
+   * The devices that can approve it now, by name, with whether each is online (absent from an
+   * older Adea); the list is absent from an older desktop.
+   */
+  approvers?: readonly Readonly<{
+    deviceId: string
+    name: string
+    online?: boolean
+    lastSeenAt?: string
+  }>[]
 }>
+
+/** Whether the workspace has a recovery key, and whether this machine can make (or replace) it. */
+export type RelayRecoveryKeyStatus = Readonly<{
+  present: boolean
+  createdAt?: string
+  canCreate: boolean
+}>
+
+/**
+ * A new recovery key's code, shown once; or why none was made: `not_manager`, `not_owner`,
+ * `outdated` (a machine must update first), `too_many_managers`, `refused`, `not_running`.
+ */
+export type RelayRecoveryKeyCreation = Readonly<{ code: string }> | string
 
 /**
  * Why a change to who manages the workspace's devices was not made, or `done`: `not_manager` (this
@@ -122,6 +143,16 @@ export type RelayApprovalService = Readonly<{
     workspaceId: string,
     deviceIds: readonly string[]
   ): Promise<RelayDeviceChangeResult>
+  /** Whether the workspace has a recovery key; null when this machine cannot say. */
+  recoveryKeyStatus?(workspaceId: string): Promise<RelayRecoveryKeyStatus | null>
+  /** On a manager machine of the owner: makes a recovery key and returns its code once. */
+  createRecoveryKey?(workspaceId: string): Promise<RelayRecoveryKeyCreation>
+  /**
+   * On a machine waiting for approval: approves it with the recovery key its person typed.
+   * `approved` (or `manager`), else why not: `invalid`, `no_match`, `not_owner`, `unavailable`,
+   * `refused`, `not_running`.
+   */
+  useRecoveryKey?(workspaceId: string, code: string): Promise<string>
 }>
 
 /**

@@ -27,7 +27,8 @@ import {
 } from './runtime-inventory-model'
 import { HarnessMark, harnessDisplayName } from './harness-mark'
 import { lastSeenCopy, machineSelection } from './machine-selection'
-import { piRelayApproversLine } from '@adea-ai/types/pi-device-relay'
+import { piRelayApproversLine, piRelayApproversOffline } from '@adea-ai/types/pi-device-relay'
+import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { RelaySessionPanel } from './relay-session-panel'
 import type {
@@ -59,6 +60,10 @@ export default function RuntimeNodesPane(props: {
   revokeDevice?: RelayApprovalService['revokeDevice']
   managerChoice?: RelayApprovalService['managerChoice']
   chooseManagers?: RelayApprovalService['chooseManagers']
+  /** Desktop-only: the recovery key (adea#322). */
+  recoveryKeyStatus?: RelayApprovalService['recoveryKeyStatus']
+  createRecoveryKey?: RelayApprovalService['createRecoveryKey']
+  useRecoveryKey?: RelayApprovalService['useRecoveryKey']
   /**
    * The desktop app approves its own relay session when the machine it runs on manages the
    * workspace (the platform's selfRelaySession), so the approval section stays hidden once that
@@ -100,6 +105,9 @@ export default function RuntimeNodesPane(props: {
             revokeDevice={props.revokeDevice}
             managerChoice={props.managerChoice}
             chooseManagers={props.chooseManagers}
+            recoveryKeyStatus={props.recoveryKeyStatus}
+            createRecoveryKey={props.createRecoveryKey}
+            useRecoveryKey={props.useRecoveryKey}
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
             workspaceId={current.workspaceId}
           />
@@ -196,6 +204,9 @@ function RuntimeNodesContent(props: {
   revokeDevice?: RelayApprovalService['revokeDevice']
   managerChoice?: RelayApprovalService['managerChoice']
   chooseManagers?: RelayApprovalService['chooseManagers']
+  recoveryKeyStatus?: RelayApprovalService['recoveryKeyStatus']
+  createRecoveryKey?: RelayApprovalService['createRecoveryKey']
+  useRecoveryKey?: RelayApprovalService['useRecoveryKey']
   selfApprovesRelaySession: boolean
   workspaceId: string
 }) {
@@ -611,7 +622,9 @@ function RuntimeNodesContent(props: {
               description={
                 pending().denied || enrollmentExpired()
                   ? undefined
-                  : `Match this code there. ${piRelayApproversLine(pending().approvers ?? [])}`
+                  : `Match this code there. ${piRelayApproversLine(pending().approvers ?? [], {
+                      recovery: props.useRecoveryKey ? 'Or use your recovery key.' : false,
+                    })}`
               }
             >
               <Show when={pending().denied && props.retryEnrollment}>
@@ -643,7 +656,33 @@ function RuntimeNodesContent(props: {
             <Show when={pending().denied && retryFailed()}>
               <EmptyDescription role="alert">Couldn’t ask again. Try retrying.</EmptyDescription>
             </Show>
+            <Show when={props.useRecoveryKey !== undefined}>
+              <UseRecoveryKey
+                workspaceId={props.workspaceId}
+                use={(workspaceId, code) => props.useRecoveryKey!(workspaceId, code)}
+                open={piRelayApproversOffline(pending().approvers ?? [])}
+                onApproved={() => {
+                  void refreshEnrollment?.()
+                  void nodes.refetch()
+                }}
+              />
+            </Show>
           </SettingsSection>
+        )}
+      </Show>
+      <Show
+        when={
+          !enrollment() && props.recoveryKeyStatus && props.createRecoveryKey
+            ? { status: props.recoveryKeyStatus, create: props.createRecoveryKey }
+            : null
+        }
+      >
+        {(recovery) => (
+          <RecoveryKeySection
+            workspaceId={props.workspaceId}
+            status={recovery().status}
+            create={recovery().create}
+          />
         )}
       </Show>
       <RelaySessionPanel

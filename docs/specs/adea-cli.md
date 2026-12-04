@@ -223,6 +223,13 @@ or stolen, set the workspace up again from another machine.
   Settings › Machines, which of their other live, full-access machines manage beside it (all checked,
   one Confirm; `relay_manager_choice`, `relay_choose_managers`); otherwise only an explicit "Make
   manager" does.
+- A recovery key approves a new machine of the owner's when none of their approving machines is
+  online (adea#322). It is one more keyring manager, a device whose id starts with `recovery-key.`,
+  whose keys come from a 32-character code a manager machine shows once in Settings › Machines
+  (`relay_recovery_key_create`; a new key revokes the old one). A waiting machine types it
+  (`relay_recovery_key_use`): the recovery key signs the revision that adds that machine as a device
+  and manager, and wraps it the content key. It needs the code and the owner's sign-in, and is never
+  listed as a machine. A waiting machine says when every approver is offline, from relay presence.
 - The first second manager makes the keyring version 2, which releases before
   `KEYRING_V2_MINIMUM_SOFTWARE_VERSION` cannot read. It waits, answering `outdated` and listing the
   machines to update, until every live machine Adea lists runs that release or newer.

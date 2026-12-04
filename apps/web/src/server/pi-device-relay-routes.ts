@@ -15,6 +15,7 @@ import {
 import {
   isPiRelaySenderKeyId,
   isPiRelayDeviceDenialSignature,
+  parsePiDeviceRelayPresence,
   parsePiRelaySessionApproval,
   verifyPiRelayDeviceDenial,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
@@ -507,8 +508,22 @@ async function workspaceApprovers(
   fields: Readonly<Record<string, unknown>> | null
 ) {
   const nodes = await listRuntimeNodesForUser(access.database, workspaceId)
-  const { keyring, anchor } = await verifiedKeyringAndAnchor(access, nodes, fields)
-  return relayApprovers(nodes, keyring, anchor)
+  const [{ keyring, anchor }, presence] = await Promise.all([
+    verifiedKeyringAndAnchor(access, nodes, fields),
+    relayPresence(access),
+  ])
+  return relayApprovers(nodes, keyring, anchor, presence)
+}
+
+/** The relay's presence list, or undefined when it cannot say (the approvers then carry none). */
+async function relayPresence(access: RelayAccess) {
+  try {
+    const listed = await relayObject(access.namespace, access.workspaceId, '/presence')
+    if (listed.status !== 200) return undefined
+    return parsePiDeviceRelayPresence(await listed.json()) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether the signed-in member manages the workspace, as the keyring owner does. */
