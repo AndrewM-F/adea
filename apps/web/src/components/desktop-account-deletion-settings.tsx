@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   SettingsRow,
@@ -111,14 +112,14 @@ export function DesktopAccountDeletionSettings(props: {
           </div>
         </SettingsRow>
       </Show>
-      <p
-        class="text-muted-foreground text-sm"
+      <EmptyDescription
         role="status"
         aria-live="polite"
+        class="empty:hidden"
         data-desktop-account-deletion-notice
       >
         {notice()}
-      </p>
+      </EmptyDescription>
     </SettingsGroup>
   )
 }

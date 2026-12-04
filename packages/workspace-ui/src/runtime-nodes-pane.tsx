@@ -12,6 +12,7 @@ import {
 } from '@adea-ai/ui/components/ui/collapsible'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Item } from '@adea-ai/ui/components/ui/item'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import {
   connectionFreshness,
@@ -124,13 +125,21 @@ export const GENESIS_REVOKE_WARNING =
   'trusts it until it gets the list. If this machine was lost or stolen, set the workspace up ' +
   'again from another machine.'
 
+/** What the manager choice shows about one of the person's machines. */
+type ManagerCandidateMachine = Readonly<{
+  name: string
+  /** "linux · v0.142.0 · online", or null when the machine is not in the inventory. */
+  detail: string | null
+}>
+
 /**
  * The first machine's one question: which of the person's other machines manage devices beside it.
- * Every machine is checked; one Confirm answers. Machines on an older version must update first.
+ * Every machine is checked; one Confirm answers. Machines on an older version must update first,
+ * or be unchecked. Each machine is one outlined tile in a two-column grid, its update badge inline.
  */
 function ManagerChoiceSection(props: {
   choice: RelayManagerChoice
-  names: ReadonlyMap<string, string>
+  machines: ReadonlyMap<string, ManagerCandidateMachine>
   choose: (deviceIds: readonly string[]) => Promise<string>
 }) {
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>(
@@ -138,8 +147,34 @@ function ManagerChoiceSection(props: {
   )
   const [saving, setSaving] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
-  const name = (deviceId: string) => props.names.get(deviceId) ?? 'Another machine'
-  const blocked = () => props.choice.outdated.length > 0 && chosen().size > 0
+  const outdated = createMemo(
+    () => new Map(props.choice.outdated.map((device) => [device.deviceId, device] as const))
+  )
+  const machine = (deviceId: string) => props.machines.get(deviceId)
+  const name = (deviceId: string) =>
+    machine(deviceId)?.name ?? outdated().get(deviceId)?.displayName ?? 'Another machine'
+  const detail = (deviceId: string) => {
+    const known = machine(deviceId)?.detail
+    if (known) return known
+    const version = outdated().get(deviceId)?.softwareVersion
+    return version ? `v${version}` : null
+  }
+  const blocking = () => [...chosen()].filter((deviceId) => outdated().has(deviceId))
+  const blocked = () =>
+    // An outdated machine the list does not offer still blocks, as before.
+    chosen().size > 0 &&
+    (blocking().length > 0 ||
+      props.choice.outdated.some(
+        (device) =>
+          !props.choice.candidates.some((candidate) => candidate.deviceId === device.deviceId)
+      ))
+  const summary = () => {
+    if (blocked()) return 'Update ADEA on the marked machines, or uncheck them.'
+    const count = chosen().size
+    const total = props.choice.candidates.length
+    if (count === 0) return 'Only this machine will manage devices.'
+    return `${count} of ${total} will manage devices with this one.`
+  }
   async function confirm() {
     if (saving() || blocked()) return
     setSaving(true)
@@ -156,35 +191,39 @@ function ManagerChoiceSection(props: {
     <SettingsSection
       title="Who manages devices"
       help="Managers approve and remove machines and sessions. Choose which of your machines can do this besides this one."
+      bodyLayout="content"
+      data-manager-choice
     >
-      <For each={props.choice.candidates}>
-        {(candidate) => (
-          <Checkbox
-            class="items-center"
-            checked={chosen().has(candidate.deviceId)}
-            disabled={saving()}
-            onChange={() => {
-              const next = new Set(chosen())
-              if (!next.delete(candidate.deviceId)) next.add(candidate.deviceId)
-              setChosen(next)
-            }}
-            label={name(candidate.deviceId)}
-          />
-        )}
-      </For>
-      <Show when={props.choice.outdated.length > 0}>
-        <EmptyDescription role="alert">
-          Update ADEA on these machines first:{' '}
-          {props.choice.outdated
-            .map(
-              (device) =>
-                `${device.displayName ?? name(device.deviceId)}${device.softwareVersion ? ` (v${device.softwareVersion})` : ''}`
-            )
-            .join(', ')}
-          .
-        </EmptyDescription>
-      </Show>
-      <div class="flex gap-2">
+      <div class="grid gap-2 sm:grid-cols-2" role="list" aria-label="Your machines">
+        <For each={props.choice.candidates}>
+          {(candidate) => (
+            <Item
+              role="listitem"
+              variant="outline"
+              data-manager-candidate={candidate.deviceId}
+              trailing={
+                outdated().has(candidate.deviceId) ? (
+                  <Badge variant="warning">Update first</Badge>
+                ) : undefined
+              }
+            >
+              <Checkbox
+                checked={chosen().has(candidate.deviceId)}
+                disabled={saving()}
+                onChange={() => {
+                  const next = new Set(chosen())
+                  if (!next.delete(candidate.deviceId)) next.add(candidate.deviceId)
+                  setChosen(next)
+                }}
+                label={name(candidate.deviceId)}
+                description={detail(candidate.deviceId) ?? undefined}
+              />
+            </Item>
+          )}
+        </For>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <EmptyDescription role={blocked() ? 'alert' : 'status'}>{summary()}</EmptyDescription>
         <Button size="sm" disabled={saving() || blocked()} onClick={() => void confirm()}>
           Confirm
         </Button>
@@ -402,7 +441,9 @@ function RuntimeNodesContent(props: {
         }
       >
         <Show when={nodes.isFetching}>
-          <LoadingIndicator label="Loading" />
+          <EmptyDescription>
+            <LoadingIndicator label="Loading" />
+          </EmptyDescription>
         </Show>
         <Show when={nodes.isError}>
           <EmptyDescription role="status">
@@ -588,13 +629,26 @@ function RuntimeNodesContent(props: {
         {(choice) => (
           <ManagerChoiceSection
             choice={choice()}
-            names={
+            machines={
               new Map(
-                (inventory()?.nodes ?? []).flatMap((node) =>
-                  node.controlPlaneRuntimeNodeRefId
-                    ? [[node.controlPlaneRuntimeNodeRefId, node.displayName] as const]
-                    : []
-                )
+                (inventory()?.nodes ?? []).flatMap((node) => {
+                  const deviceId = node.controlPlaneRuntimeNodeRefId
+                  if (!deviceId) return []
+                  const relay = relayMachinesByNode().get(node.id)
+                  const seen =
+                    relay?.state === 'online'
+                      ? 'online'
+                      : lastSeenCopy(relay?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
+                  return [
+                    [
+                      deviceId,
+                      {
+                        name: node.displayName,
+                        detail: `${node.platform} · v${node.softwareVersion} · ${seen}`,
+                      },
+                    ] as const,
+                  ]
+                })
               )
             }
             choose={async (deviceIds) => {

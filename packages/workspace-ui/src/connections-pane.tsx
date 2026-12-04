@@ -166,7 +166,14 @@ export function ConnectionsPane(props: {
                 : 'Device connections'
           }
         >
-          <Show when={state().kind !== 'loading'} fallback={<LoadingIndicator label="Loading" />}>
+          <Show
+            when={state().kind !== 'loading'}
+            fallback={
+              <EmptyDescription>
+                <LoadingIndicator label="Loading" />
+              </EmptyDescription>
+            }
+          >
             <SettingsRow label="Status">
               <span role="status" class="text-sm text-muted-foreground">
                 {(state() as { text: string }).text}

@@ -570,7 +570,14 @@ function ProvidersContent(props: {
         <Show
           when={page()}
           fallback={
-            <Show when={!keys.isPending} fallback={<LoadingIndicator label="Loading providers" />}>
+            <Show
+              when={!keys.isPending}
+              fallback={
+                <EmptyDescription>
+                  <LoadingIndicator label="Loading providers" />
+                </EmptyDescription>
+              }
+            >
               <div data-slot="pi-host-row" class="flex items-center justify-between gap-3 p-4">
                 <EmptyDescription role="status">
                   {providerKeysLoadNotice(keys.error)}
