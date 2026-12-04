@@ -353,6 +353,17 @@ function sameData(left: unknown, right: unknown): boolean {
   return true
 }
 
+/**
+ * Whether two snapshots of a project draw the same project row: everything but its leaves, which
+ * the rows under it draw. A row's own controls are rebuilt only when this changes.
+ */
+export function sameProjectRow(left: NavProject, right: NavProject): boolean {
+  if (left === right) return true
+  const { leaves: _left, ...leftRow } = left
+  const { leaves: _right, ...rightRow } = right
+  return sameData(leftRow, rightRow)
+}
+
 function stabilizeLeaves(previous: NavProject, next: NavProject): NavProject {
   const priorLeaves = new Map(previous.leaves.map((leaf) => [leaf.id, leaf]))
   return {
