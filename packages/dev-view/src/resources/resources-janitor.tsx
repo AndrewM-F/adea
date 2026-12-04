@@ -49,6 +49,7 @@ import {
   janitorAgeLabel,
   janitorDisposalLabel,
   janitorFolderDraft,
+  JANITOR_DISPOSAL_LABELS,
   janitorItemTitle,
   janitorMeasureIds,
   janitorSections,
@@ -92,6 +93,39 @@ function ItemBadges(props: { item: JanitorItem }) {
         </Badge>
       </Show>
     </>
+  )
+}
+
+/** True when a row has anything to show under its path: a worktree's state,
+ * or a disposal other than the plain Trash move. */
+function janitorRowBadges(item: JanitorItem): boolean {
+  return (
+    janitorWorktreeWarnings(item).length > 0 ||
+    janitorWorktreeIsClean(item) ||
+    janitorDisposalLabel(item) !== JANITOR_DISPOSAL_LABELS.trash
+  )
+}
+
+/**
+ * A long path cut in the middle: the folders before the last one give way to
+ * an ellipsis, the last folder stays readable, and the full path is the
+ * tooltip. The text content is still the whole path, for search and copy.
+ */
+function MiddlePath(props: { path: string; suffix?: string }) {
+  const split = () => {
+    const path = props.path
+    // The slash stays with the last folder, so the tail never reads as a bare name.
+    const cut = path.lastIndexOf('/', path.length - 2)
+    return cut > 0 ? [path.slice(0, cut), path.slice(cut)] : ['', path]
+  }
+  return (
+    <span class="dev-resources__middle-path dev-resources__code" title={props.path}>
+      <span class="dev-resources__middle-path-head">{split()[0]}</span>
+      <span class="dev-resources__middle-path-tail">{split()[1]}</span>
+      <Show when={props.suffix}>
+        {(suffix) => <span class="dev-resources__row-detail"> · {suffix()}</span>}
+      </Show>
+    </span>
   )
 }
 
@@ -141,19 +175,25 @@ function SectionRows(props: {
       <ul class="dev-resources__list">
         <For each={preview().visible}>
           {(item) => (
-            <li class="dev-resources__check-row">
+            <li class="dev-resources__check-row dev-resources__janitor-row">
               <Checkbox
+                class="min-w-0"
+                descriptionClass="min-w-0"
                 checked={props.selected.has(item.id)}
                 disabled={props.busy || (props.full && !props.selected.has(item.id))}
                 label={janitorItemTitle(item)}
                 description={
-                  item.state === 'measured' || item.state === 'stale'
-                    ? item.pathLabel
-                    : `${item.pathLabel} · measuring`
+                  <MiddlePath
+                    path={item.pathLabel}
+                    {...(item.state === 'measured' || item.state === 'stale'
+                      ? {}
+                      : { suffix: 'measuring' })}
+                  />
                 }
                 onChange={(value: boolean) => props.onToggle(item.id, value)}
               />
-              <span class="dev-resources__janitor-meta">
+              <span class="dev-resources__janitor-side">
+                <span class="dev-resources__server-memory">{formatSize(itemBytes(item))}</span>
                 <Show when={item.modifiedAt}>
                   {(modified) => (
                     <span class="dev-resources__row-detail">
@@ -161,12 +201,19 @@ function SectionRows(props: {
                     </span>
                   )}
                 </Show>
-                <span class="dev-resources__server-memory">{formatSize(itemBytes(item))}</span>
-                <ItemBadges item={item} />
-                <Badge variant={item.disposal === 'trash' ? 'outline' : 'warning'} size="sm">
-                  {janitorDisposalLabel(item)}
-                </Badge>
               </span>
+              <Show when={janitorRowBadges(item)}>
+                <span class="dev-resources__janitor-meta">
+                  <ItemBadges item={item} />
+                  {/* A plain Trash move is what the tab says every item does;
+                      only a different disposal is named on the row. */}
+                  <Show when={janitorDisposalLabel(item) !== JANITOR_DISPOSAL_LABELS.trash}>
+                    <Badge variant={item.disposal === 'trash' ? 'outline' : 'warning'} size="sm">
+                      {janitorDisposalLabel(item)}
+                    </Badge>
+                  </Show>
+                </span>
+              </Show>
             </li>
           )}
         </For>
@@ -346,7 +393,7 @@ export function JanitorTab(props: {
   const atRisk = () => planned().filter((item) => janitorWorktreeWarnings(item).length > 0).length
 
   return (
-    <div class="dev-resources__tab">
+    <div class="dev-resources__tab dev-resources__tab--janitor">
       <p class="dev-resources__note">Select items to move to the Trash.</p>
 
       <Show

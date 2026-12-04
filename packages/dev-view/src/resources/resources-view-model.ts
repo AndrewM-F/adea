@@ -840,7 +840,10 @@ export function storageRows(
       const buildBytes = bytes(record?.buildBytes)
       const badges: StorageRow['badges'][number][] = []
       if (worktree.kind === 'primary') badges.push({ label: 'Primary', tone: 'neutral' })
-      if (worktree.provenance === 'external') badges.push({ label: 'External', tone: 'neutral' })
+      // A project's own checkout is always the person's; External names an adopted worktree.
+      if (worktree.kind !== 'primary' && worktree.provenance === 'external') {
+        badges.push({ label: 'External', tone: 'neutral' })
+      }
       if (worktree.archived) badges.push({ label: 'Archived', tone: 'neutral' })
       const lifecycle = LIFECYCLE_BADGES[worktree.lifecycle]
       if (lifecycle) badges.push(lifecycle)
@@ -859,27 +862,44 @@ export function storageRows(
 }
 
 export type StorageTotals = Readonly<{
+  /** Source in the worktrees ADEA created. */
   sourceBytes?: number
+  /** Dependencies and builds in the worktrees ADEA created. */
   buildBytes?: number
   retainedBytes?: number
+  /** ADEA's own footprint: its worktrees plus retained data. */
   totalBytes?: number
+  /** The person's own checkouts (a project's primary folder, adopted
+   * worktrees). Listed so they can be found, never counted as ADEA's: their
+   * `node_modules` and build output were made by the person's own tools. */
+  checkoutBytes?: number
   /** Some worktree has not finished measuring. */
   partial: boolean
 }>
+
+/** A worktree ADEA made for the person, so its disk use is ADEA's to claim. */
+export function isAdeaWorktree(worktree: Worktree): boolean {
+  return worktree.kind === 'managed' && worktree.provenance === 'adea'
+}
 
 export function storageTotals(
   rows: readonly StorageRow[],
   retained: readonly RetainedDataRecord[]
 ): StorageTotals {
-  const sourceBytes = sum(rows.map((row) => row.sourceBytes))
-  const buildBytes = sum(rows.map((row) => row.buildBytes))
+  const own = rows.filter((row) => isAdeaWorktree(row.worktree))
+  const sourceBytes = sum(own.map((row) => row.sourceBytes))
+  const buildBytes = sum(own.map((row) => row.buildBytes))
   const retainedBytes = sum(retained.map((record) => bytes(record.byteLength)))
   const totalBytes = sum([sourceBytes, buildBytes, retainedBytes])
+  const checkoutBytes = sum(
+    rows.filter((row) => !isAdeaWorktree(row.worktree)).map((row) => row.totalBytes)
+  )
   return {
     ...(sourceBytes !== undefined ? { sourceBytes } : {}),
     ...(buildBytes !== undefined ? { buildBytes } : {}),
     ...(retainedBytes !== undefined ? { retainedBytes } : {}),
     ...(totalBytes !== undefined ? { totalBytes } : {}),
+    ...(checkoutBytes !== undefined ? { checkoutBytes } : {}),
     partial: rows.some((row) => row.state !== 'measured'),
   }
 }

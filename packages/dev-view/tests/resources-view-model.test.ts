@@ -353,6 +353,36 @@ describe('storage rows', () => {
   })
 })
 
+describe('storage attribution', () => {
+  test('a project checkout and adopted worktrees are the person’s, not ADEA’s', () => {
+    const rows = storageRows(
+      [
+        worktree('made'),
+        worktree('primary', { kind: 'primary', provenance: 'external' }),
+        worktree('adopted', { kind: 'external', provenance: 'external' }),
+      ],
+      [
+        { worktreeId: 'made', state: 'measured', sourceBytes: '10', buildBytes: '20' },
+        {
+          worktreeId: 'primary',
+          state: 'measured',
+          sourceBytes: String(GiB),
+          buildBytes: String(30 * GiB),
+        },
+        { worktreeId: 'adopted', state: 'measured', sourceBytes: '5', buildBytes: '5' },
+      ]
+    )
+    const totals = storageTotals(rows, [])
+    expect(totals).toMatchObject({
+      sourceBytes: 10,
+      buildBytes: 20,
+      totalBytes: 30,
+      checkoutBytes: 31 * GiB + 10,
+      partial: false,
+    })
+  })
+})
+
 describe('clean-up candidates', () => {
   test('pre-selects orphaned Adea servers and archived Adea worktrees only', () => {
     const groups = serverGroups({

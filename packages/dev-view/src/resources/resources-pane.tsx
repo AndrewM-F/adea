@@ -26,6 +26,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
 import {
+  ChevronDown,
   Cpu,
   HardDrive,
   Network,
@@ -59,6 +60,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@adea-ai/ui/components/ui/collapsible'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -144,6 +150,23 @@ type View =
 type Page<T> = { items?: readonly T[] }
 
 const MAX_CPU_POINTS = 30
+
+/** A headline size with its unit set smaller beside the number (`50.8` `GB`). */
+function HeroSize(props: { bytes: number | undefined }) {
+  const parts = () => {
+    const text = formatSize(props.bytes)
+    const space = text.lastIndexOf(' ')
+    return space > 0 ? [text.slice(0, space), text.slice(space + 1)] : [text, '']
+  }
+  return (
+    <span class="dev-resources__hero-value">
+      {parts()[0]}
+      <Show when={parts()[1]}>
+        {(unit) => <span class="dev-resources__hero-unit">{unit()}</span>}
+      </Show>
+    </span>
+  )
+}
 
 /** One line per part of ADEA's memory: its name, how many processes (muted),
  * and its size at the end. */
@@ -703,50 +726,27 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                   )}
                 </Match>
                 <Match when={true}>
+                  {/* The machine's memory leads: it is what decides whether the
+                      machine is struggling. ADEA's share follows as one row that
+                      opens to the per-part detail (collapsed by default). */}
                   <div class="dev-resources__hero">
-                    <div class="dev-resources__hero-line">
-                      <span
-                        class="dev-resources__hero-value"
-                        {...(adea().note ? { title: adea().note } : {})}
-                      >
-                        {formatSize(adea().appBytes ?? memory().adeaBytes)}
-                      </span>
-                      <span class="dev-resources__row-detail">used by ADEA</span>
-                      <Show when={adea().runsBytes}>
-                        {(runs) => (
-                          <span class="dev-resources__row-detail">
-                            + {formatSize(runs())} for what ADEA runs
-                          </span>
-                        )}
-                      </Show>
-                      <span class="dev-resources__spacer" />
-                      <Show when={memory().totalBytes !== undefined}>
+                    <Show
+                      when={memory().totalBytes !== undefined && memory().usedBytes !== undefined}
+                      fallback={
+                        <div class="dev-resources__hero-line">
+                          <HeroSize bytes={memory().adeaBytes} />
+                          <span class="dev-resources__row-detail">memory used by ADEA</span>
+                        </div>
+                      }
+                    >
+                      <div class="dev-resources__hero-line">
+                        <HeroSize bytes={memory().usedBytes} />
                         <span class="dev-resources__row-detail">
-                          Machine memory {formatSize(memory().usedBytes)} of{' '}
-                          {formatSize(memory().totalBytes)}
+                          of {formatSize(memory().totalBytes)} memory in use
                         </span>
-                      </Show>
-                    </div>
-                    <Show when={adea().app.length > 0 || adea().runs.length > 0}>
-                      <div class="dev-resources__adea-memory" aria-label="ADEA memory by part">
-                        <AdeaMemoryRows
-                          rows={adea().app}
-                          {...(adea().note ? { note: adea().note } : {})}
-                        />
-                        <Show when={adea().runs.length > 0}>
-                          <Text as="h3" variant="overline">
-                            What ADEA runs
-                          </Text>
-                          <AdeaMemoryRows
-                            rows={adea().runs}
-                            {...(adea().note ? { note: adea().note } : {})}
-                          />
-                        </Show>
                       </div>
-                    </Show>
-                    <Show when={memory().totalBytes !== undefined}>
                       <SegmentBar
-                        label={`Memory: ADEA ${formatSize(memory().adeaBytes)}, elsewhere ${formatSize(memory().elsewhereBytes)}, other apps ${formatSize(memory().otherBytes)}, free ${formatSize(memory().freeBytes)}`}
+                        label={`Memory: ADEA ${formatSize(memory().adeaBytes)}, dev tools ${formatSize(memory().elsewhereBytes)}, other apps ${formatSize(memory().otherBytes)}, free ${formatSize(memory().freeBytes)}`}
                         parts={[
                           { value: memory().adeaBytes, tone: 'adea' },
                           { value: memory().elsewhereBytes, tone: 'elsewhere' },
@@ -762,9 +762,12 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                             {formatSize(memory().adeaBytes)}
                           </span>
                         </span>
-                        <span class="dev-resources__legend-item">
+                        <span
+                          class="dev-resources__legend-item"
+                          title="Servers and developer tools in Servers & apps that ADEA didn’t start"
+                        >
                           <Swatch tone="elsewhere" />
-                          Listed elsewhere{' '}
+                          Dev tools{' '}
                           <span class="dev-resources__legend-value">
                             {formatSize(memory().elsewhereBytes)}
                           </span>
@@ -785,6 +788,50 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         </span>
                       </div>
                     </Show>
+                    <div class="dev-resources__adea-usage">
+                      <Collapsible>
+                        <CollapsibleTrigger
+                          disabled={adea().app.length === 0 && adea().runs.length === 0}
+                          aria-label="ADEA memory by part"
+                        >
+                          <Swatch tone="adea" />
+                          <span class="dev-resources__adea-name">ADEA</span>
+                          <span
+                            class="dev-resources__adea-value"
+                            {...(adea().note ? { title: adea().note } : {})}
+                          >
+                            {formatSize(memory().adeaBytes ?? adea().appBytes)}
+                          </span>
+                          <span class="dev-resources__row-detail dev-resources__truncate">
+                            <Show when={adea().appBytes !== undefined}>
+                              {formatSize(adea().appBytes)} app
+                            </Show>
+                            <Show when={adea().runsBytes}>
+                              {(runs) => <> · {formatSize(runs())} for what it runs</>}
+                            </Show>
+                          </span>
+                          <span class="dev-resources__spacer" />
+                          <ChevronDown class="dev-resources__chevron" aria-hidden="true" />
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <div class="dev-resources__adea-memory">
+                            <AdeaMemoryRows
+                              rows={adea().app}
+                              {...(adea().note ? { note: adea().note } : {})}
+                            />
+                            <Show when={adea().runs.length > 0}>
+                              <Text as="h3" variant="overline">
+                                What ADEA runs
+                              </Text>
+                              <AdeaMemoryRows
+                                rows={adea().runs}
+                                {...(adea().note ? { note: adea().note } : {})}
+                              />
+                            </Show>
+                          </div>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </div>
                   </div>
 
                   <div class="dev-resources__tiles">
@@ -892,7 +939,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     value={tab()}
                     onChange={(value) => setTab(value as 'servers' | 'storage' | 'usage')}
                   >
-                    <TabsList aria-label="Resources">
+                    <TabsList aria-label="Resources" scrollable>
                       <TabsTrigger value="servers">
                         Servers &amp; apps
                         <span class="text-xs text-muted-foreground tabular-nums">

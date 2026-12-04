@@ -1,5 +1,8 @@
 /*
- * Storage tab: what Adea keeps on disk. Worktrees are measured lazily by the
+ * Storage tab: what Adea keeps on disk. Only the worktrees ADEA created count
+ * as ADEA's; a project's own checkout (and adopted worktrees) are the
+ * person's, so their dependencies and builds are listed apart and never added
+ * to ADEA's total. Worktrees are measured lazily by the
  * host (a walk that is still running or ran out of budget says so), split
  * into source and dependency/build bytes; retained data is the read-only
  * breakdown the owning slices report. Unmeasured sizes render as unknown,
@@ -13,7 +16,12 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 
 import { SegmentBar, Swatch } from './resources-charts'
 import { retainedGroups } from './resources-model'
-import { formatSize, type StorageRow, type StorageTotals } from './resources-view-model'
+import {
+  formatSize,
+  isAdeaWorktree,
+  type StorageRow,
+  type StorageTotals,
+} from './resources-view-model'
 import type { RetainedDataRecord } from '@adea-ai/types/dev-runtime'
 
 const RETAINED_LABELS: Record<RetainedDataRecord['kind'], string> = {
@@ -40,6 +48,77 @@ const BADGE_VARIANTS = {
   danger: 'destructive',
   info: 'info',
 } as const
+
+function WorktreeGroup(props: {
+  label: string
+  detail: string
+  rows: readonly StorageRow[]
+  available: boolean
+  empty: string
+}) {
+  return (
+    <section class="dev-resources__group" aria-label={props.label}>
+      <div class="dev-resources__group-header">
+        <Text as="h3" variant="overline">
+          {props.label}
+        </Text>
+        <span class="dev-resources__row-detail">{props.detail}</span>
+        <span class="dev-resources__spacer" />
+        <span class="dev-resources__row-detail">{props.rows.length}</span>
+      </div>
+      <Show
+        when={props.available}
+        fallback={
+          <p class="dev-resources__note">Worktree sizes are not available on this runtime.</p>
+        }
+      >
+        <Show
+          when={props.rows.length > 0}
+          fallback={<p class="dev-resources__note">{props.empty}</p>}
+        >
+          <ul class="dev-resources__list">
+            <For each={props.rows}>
+              {(row) => (
+                <li class="dev-resources__storage-row">
+                  <span class="dev-resources__row-main">
+                    <span class="dev-resources__row-title">
+                      <span class="dev-resources__code dev-resources__truncate">{row.title}</span>
+                    </span>
+                    <span class="dev-resources__row-detail">
+                      <Show
+                        when={row.state === 'measured' || row.state === 'stale'}
+                        fallback={
+                          row.state === 'measuring' ? (
+                            <Spinner size="xs" label={STATE_LABELS.measuring} />
+                          ) : (
+                            STATE_LABELS[row.state]
+                          )
+                        }
+                      >
+                        {formatSize(row.sourceBytes)} source · {formatSize(row.buildBytes)} builds
+                        <Show when={row.state === 'stale'}> · {STATE_LABELS.stale}</Show>
+                      </Show>
+                    </span>
+                  </span>
+                  <span class="dev-resources__badges">
+                    <For each={row.badges}>
+                      {(badge) => (
+                        <Badge variant={BADGE_VARIANTS[badge.tone]} size="sm">
+                          {badge.label}
+                        </Badge>
+                      )}
+                    </For>
+                  </span>
+                  <span class="dev-resources__server-memory">{formatSize(row.totalBytes)}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </Show>
+    </section>
+  )
+}
 
 export function StorageTab(props: {
   rows: readonly StorageRow[]
@@ -87,69 +166,35 @@ export function StorageTab(props: {
             </span>
           </span>
         </div>
+        <Show when={props.totals.checkoutBytes}>
+          {(checkouts) => (
+            <p class="dev-resources__note">
+              Your own checkouts hold another {formatSize(checkouts())}, mostly their own
+              dependencies and builds. They’re yours, so they aren’t counted here.
+            </p>
+          )}
+        </Show>
         <Show when={props.totals.partial && props.rows.length > 0}>
           <p class="dev-resources__note">Some worktrees are still being measured.</p>
         </Show>
       </div>
 
-      <section class="dev-resources__group" aria-label="Worktrees">
-        <div class="dev-resources__group-header">
-          <Text as="h3" variant="overline">
-            Worktrees
-          </Text>
-          <span class="dev-resources__row-detail">{props.rows.length}</span>
-        </div>
-        <Show
-          when={props.available}
-          fallback={
-            <p class="dev-resources__note">Worktree sizes are not available on this runtime.</p>
-          }
-        >
-          <Show
-            when={props.rows.length > 0}
-            fallback={<p class="dev-resources__note">No worktrees in this workspace.</p>}
-          >
-            <ul class="dev-resources__list">
-              <For each={props.rows}>
-                {(row) => (
-                  <li class="dev-resources__storage-row">
-                    <span class="dev-resources__row-main">
-                      <span class="dev-resources__row-title">
-                        <span class="dev-resources__code dev-resources__truncate">{row.title}</span>
-                      </span>
-                      <span class="dev-resources__row-detail">
-                        <Show
-                          when={row.state === 'measured' || row.state === 'stale'}
-                          fallback={
-                            row.state === 'measuring' ? (
-                              <Spinner size="xs" label={STATE_LABELS.measuring} />
-                            ) : (
-                              STATE_LABELS[row.state]
-                            )
-                          }
-                        >
-                          {formatSize(row.sourceBytes)} source · {formatSize(row.buildBytes)} builds
-                          <Show when={row.state === 'stale'}> · {STATE_LABELS.stale}</Show>
-                        </Show>
-                      </span>
-                    </span>
-                    <span class="dev-resources__badges">
-                      <For each={row.badges}>
-                        {(badge) => (
-                          <Badge variant={BADGE_VARIANTS[badge.tone]} size="sm">
-                            {badge.label}
-                          </Badge>
-                        )}
-                      </For>
-                    </span>
-                    <span class="dev-resources__server-memory">{formatSize(row.totalBytes)}</span>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-        </Show>
-      </section>
+      <WorktreeGroup
+        label="ADEA worktrees"
+        detail="Made by ADEA"
+        rows={props.rows.filter((row) => isAdeaWorktree(row.worktree))}
+        available={props.available}
+        empty="ADEA hasn’t made any worktrees here."
+      />
+      <Show when={props.rows.some((row) => !isAdeaWorktree(row.worktree))}>
+        <WorktreeGroup
+          label="Your checkouts"
+          detail="Your own folders · not counted as ADEA’s"
+          rows={props.rows.filter((row) => !isAdeaWorktree(row.worktree))}
+          available={props.available}
+          empty=""
+        />
+      </Show>
 
       <section class="dev-resources__group" aria-label="Retained data">
         <div class="dev-resources__group-header">
