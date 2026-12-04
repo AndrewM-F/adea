@@ -54,6 +54,16 @@ test('a preview is cut from the start of a long text, not from the whole text', 
   ).toBeLessThan(100)
 })
 
+test('a preview still redacts matches that cross its cutoff', () => {
+  const prefix = 'a '.repeat(119)
+  const tail = ' '.repeat(100)
+  expect(redactSearchText(prefix + 'secret-unitFixture1234' + tail)).toBe(prefix + '[s')
+  expect(redactSearchText(prefix + 'C:\\Users\\unit-fixture' + tail)).toBe(prefix + '[p')
+  expect(redactSearchText(prefix + '/home/unit-fixture' + tail)).toBe(prefix + '[p')
+  const bearer = prefix + 'Bearer' + tail + 'unitFixture1234'
+  expect(redactSearchText(bearer, 260)).toBe(prefix + 'Bearer [secret redacte')
+})
+
 test('rebuilding the prompt list of an unchanged window does not redact it again', () => {
   const events = windowOf('session-1', 1_000)
   const first = buildHistoryTurns(events)
