@@ -18,11 +18,13 @@ import {
   writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 
 import {
   BOOTSTRAP_OUTPUT_CAP_BYTES,
   createBootstrapRunner,
+  resolveBootstrapCwd,
+  stepExecutableName,
   workflowDigest,
   type BootstrapApproval,
   type BootstrapWorkflow,
@@ -845,4 +847,33 @@ describe('dependency-template cache', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 120_000)
+})
+
+// #323: once a Windows folder binds, its worktrees live under `C:\…`; a step's cwd must not read
+// as an escape there, and a Windows shell path must still be recognised as a shell.
+describe('bootstrap paths on Windows', () => {
+  test('a step cwd under a Windows worktree stays inside it', () => {
+    const root = 'C:\\Users\\me\\AppData\\Adea\\worktrees\\adea-signin'
+    expect(resolveBootstrapCwd(root, '', win32)).toBe(root)
+    expect(resolveBootstrapCwd(root, 'packages\\web', win32)).toBe(`${root}\\packages\\web`)
+    expect(resolveBootstrapCwd(root, 'packages/web', win32)).toBe(`${root}\\packages\\web`)
+    expect(() => resolveBootstrapCwd(root, '..\\other', win32)).toThrow(
+      expect.objectContaining({ code: 'path_escape' })
+    )
+    expect(() => resolveBootstrapCwd(root, '..\\adea-signin-evil', win32)).toThrow(
+      expect.objectContaining({ code: 'path_escape' })
+    )
+    // POSIX keeps its rules.
+    expect(resolveBootstrapCwd('/w/repo', 'web', posix)).toBe('/w/repo/web')
+    expect(() => resolveBootstrapCwd('/w/repo', '../repo-evil', posix)).toThrow(
+      expect.objectContaining({ code: 'path_escape' })
+    )
+  })
+
+  test('a Windows shell path names the shell', () => {
+    expect(stepExecutableName('C:\\Program Files\\Git\\bin\\bash.exe')).toBe('bash')
+    expect(stepExecutableName('C:/msys64/usr/bin/SH.EXE')).toBe('sh')
+    expect(stepExecutableName('/bin/zsh')).toBe('zsh')
+    expect(stepExecutableName('bun')).toBe('bun')
+  })
 })
