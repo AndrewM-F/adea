@@ -47,7 +47,7 @@ test('the summary names the plan and what each window has left, or why there is 
         ],
       })
     )
-  ).toBe('Max · 5-hour 75% left · Week 40% left')
+  ).toBe('Max · Week 40% left · 5-hour 75% left')
   expect(
     usageLimitSummary(account({ state: 'expired', message: 'Open Claude Code to renew' }))
   ).toBe('Open Claude Code to renew')
@@ -63,6 +63,33 @@ test('the summary names the plan and what each window has left, or why there is 
       })
     )
   ).toBe('Pro · Week 70% left · Sign-in expired')
+})
+
+test('the row bar shows the same tightest window Home shows, and the line leads with it', async () => {
+  const chatgpt = account({
+    provider: 'codex',
+    label: 'ChatGPT',
+    source: 'Codex sign-in',
+    connected: true,
+    needsConsent: false,
+    state: 'ok',
+    plan: 'Plus',
+    windows: [
+      { id: '5-hour', label: '5-hour', usedPercent: 52 },
+      { id: 'week', label: 'Week', usedPercent: 99 },
+    ],
+  })
+  expect(usageLimitSummary(chatgpt)).toBe('Plus · Week 1% left · 5-hour 48% left')
+  dispose = render(
+    () => (
+      <UsageLimitsPane service={{ read: async () => [chatgpt], connect: async () => [chatgpt] }} />
+    ),
+    document.body
+  )
+  await settle()
+  const bar = document.querySelector('[aria-label="ChatGPT Week left"]')
+  expect(bar).not.toBeNull()
+  expect(document.querySelector('[aria-label="ChatGPT 5-hour left"]')).toBeNull()
 })
 
 const buttons = () => [...document.querySelectorAll('button')]

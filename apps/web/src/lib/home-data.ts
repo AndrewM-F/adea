@@ -35,10 +35,11 @@ export async function answerHomeDevApproval(
 }
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
-import type {
-  RelayApprovalRequest,
-  SpendAlertNotice,
-  UsageLimitAccount,
+import {
+  tightestUsageWindow,
+  type RelayApprovalRequest,
+  type SpendAlertNotice,
+  type UsageLimitAccount,
 } from '@adea-ai/workspace-ui/platform'
 import {
   isLeadApprovalId,
@@ -204,9 +205,8 @@ export function limitUsage(
   for (const account of accounts ?? []) {
     if (!account.connected || account.windows.length === 0) continue
     if (account.state !== 'ok' && !account.stale) continue
-    const tightest = account.windows.reduce((low, window) =>
-      window.usedPercent > low.usedPercent ? window : low
-    )
+    const tightest = tightestUsageWindow(account.windows)
+    if (!tightest) continue
     const details = account.windows.map((window) =>
       [
         `${window.label} ${Math.round(100 - window.usedPercent)}% left`,
