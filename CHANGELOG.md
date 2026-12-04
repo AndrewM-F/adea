@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.150.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.149.0...v0.150.0) (2026-12-04)
+
+
+### Features
+
+* **appearance:** Agent view setting (Agent TUI | Chat UI), no CLI / Chat switch on panes ([2685061](https://gitlab.com/adea-ai/ade/adea/commit/26850615f54efac1c2c838eca6e1c7cdea175658))
+* **chat:** Chat UI drives any agent CLI through its terminal ([6ad65d3](https://gitlab.com/adea-ai/ade/adea/commit/6ad65d3e97d0c60d51bcd6075e7e1979bcfab873))
+* **dev:** session tabs take the top bar row ([97abbb5](https://gitlab.com/adea-ai/ade/adea/commit/97abbb5617492d29840c98a460f3f355843a0592))
+
+
+### Bug Fixes
+
+* **chat:** Chat UI reads real CLIs cleanly and never answers a CLI's menu for you ([9d852c0](https://gitlab.com/adea-ai/ade/adea/commit/9d852c0c2f54c21bc3e94a85bb27096cb19c2e35))
+* **chat:** show a CLI's own question as its screen shows it ([82dc0dc](https://gitlab.com/adea-ai/ade/adea/commit/82dc0dc17070fb5dc66263493037075a02a0c057))
+* Dec 4 app feedback (window drag, notifications, archive, usage, dropdowns, tooltips, layout) ([f580b73](https://gitlab.com/adea-ai/ade/adea/commit/f580b73d18c398095e795e1c7a12a365b96790b3))
+* **design:** open Claude Design canvases in the system browser ([cdb2a3e](https://gitlab.com/adea-ai/ade/adea/commit/cdb2a3e1f49cf6044f622f1247b3d5a1e0f3e4f5))
+* **desktop:** accept Windows drive and UNC paths when authorizing a project root ([50b318d](https://gitlab.com/adea-ai/ade/adea/commit/50b318d3ca95eeb25a82525de8507a7433d31dc4)), refs [#323](https://gitlab.com/adea-ai/ade/adea/issues/323)
+* **desktop:** use Windows-aware paths for bootstrap cwd and the native folder dialog ([829c801](https://gitlab.com/adea-ai/ade/adea/commit/829c801da4de7ce647b84bc9e6f291e230339443))
+* **dev-view:** terminal panes fill their pane again after the kept-pane wrapper ([6ad978c](https://gitlab.com/adea-ai/ade/adea/commit/6ad978c918914933940e7a343ceac8e30c749686))
+* **dev:** drop the Git pane's repository row; Files bar names the workspace folder ([41acbbd](https://gitlab.com/adea-ai/ade/adea/commit/41acbbdb5cecce31aa37ad7f74e928cca68e6bd3))
+* **git:** normalize diff prefixes for hunk operations ([023ece1](https://gitlab.com/adea-ai/ade/adea/commit/023ece11acc9b79c5ffe119a4b63ef7e3ad9ae9e))
+* **relay:** keep every keyring revision and seed the Pi host keyring head (CP190-F45, CP190-F46) ([10f53bf](https://gitlab.com/adea-ai/ade/adea/commit/10f53bfb5040bf1a922ca8d9a260c0ebbc334cbb))
+* **repos:** read default branch from local config ([3416745](https://gitlab.com/adea-ai/ade/adea/commit/34167459e8a86decea131816f7498e259525327b))
+* **terminal:** remove ADEA_ variables in the PowerShell wrapper ([1996160](https://gitlab.com/adea-ai/ade/adea/commit/1996160a79394738d3a09135b601d2918996f633))
+* **terminal:** start a Windows shell in session terminals ([da98663](https://gitlab.com/adea-ai/ade/adea/commit/da98663369331070f598884bf0a8cb6b196bd58f))
+* **ui:** one icon-button size per context across the app ([96b450d](https://gitlab.com/adea-ai/ade/adea/commit/96b450db5aa677a9406a74c6674cffecc19b94f9))
+
+
+### Performance
+
+* **dev:** instant session tab switches; new tabs start the harness without a prompt flash ([72f52c3](https://gitlab.com/adea-ai/ade/adea/commit/72f52c346bb9b6c6163a0e1e3b8e38e35003dff0))
+
+
+### Tests
+
+* **dev-view:** expect the system copy cursor on terminal chips ([df1a508](https://gitlab.com/adea-ai/ade/adea/commit/df1a5089e4b9eb1c8a7ea8994c78e63913da2ada))
+* **scripts:** fix failing scripts tests on main ([e4f2a43](https://gitlab.com/adea-ai/ade/adea/commit/e4f2a4399ce80efe2cdb4ba056d73b39eae6236e))
+
+
+### CI
+
+* include ci-templates d1300d07 for the macOS job TMPDIR fix ([59bd65c](https://gitlab.com/adea-ai/ade/adea/commit/59bd65cd9e78d4b2914fadb42aa25f27f80582a6))
+* **release:** pin aws-cli in mise for the Linux release lane ([6eaf1d6](https://gitlab.com/adea-ai/ade/adea/commit/6eaf1d6fb82623eddc58cd1b930f6294afcea47b))
+* **release:** pin the release helper to a21c89e ([1361db4](https://gitlab.com/adea-ai/ade/adea/commit/1361db49023933f3a111c51ae44e4d3e90deee31))
+
+
+### Maintenance
+
+* **auth:** own request and entry access with Effect ([7e0a90e](https://gitlab.com/adea-ai/ade/adea/commit/7e0a90e40e344cb3d07ad3f72557184fbc7f3019))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.16.0 ([a0f5b1c](https://gitlab.com/adea-ai/ade/adea/commit/a0f5b1cbc729c131a7bb55a5de23c6dfe3fcf29b))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.3.22 ([458dbb1](https://gitlab.com/adea-ai/ade/adea/commit/458dbb11154653b7532bb0d25c282b8fa86d37e4))
+
 ## [0.149.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.148.0...v0.149.0) (2026-12-04)
 
 
