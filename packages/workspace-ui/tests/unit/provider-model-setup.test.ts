@@ -11,6 +11,7 @@ import type {
 import {
   ModelSetupError,
   migratedDefaults,
+  refusalReason,
   providerSetupNeeded,
   registrationKey,
   setUpProviderModels,
@@ -374,6 +375,57 @@ describe('provider model setup', () => {
     const result = await setUpProviderModels(port, key('openai', 2))
     expect(result).toMatchObject({ kind: 'ready', kept: 1 })
   })
+
+  test("a refusal keeps the machine's reason, so the notice can say why", async () => {
+    const { port } = machine()
+    const refused = Object.assign(new Error('Model metadata is unavailable'), {
+      code: 'PROVIDER_POLICY_DENIED',
+    })
+    const failure = await setUpProviderModels(
+      { ...port, register: async () => Promise.reject(refused) },
+      key('openai')
+    ).catch((error) => error)
+    expect(failure).toMatchObject({ stage: 'register', reason: 'PROVIDER_POLICY_DENIED' })
+    expect(refusalReason(refused)).toBe('PROVIDER_POLICY_DENIED')
+    expect(refusalReason(new Error('SELECTION_CHANGED'))).toBeUndefined()
+    expect(refusalReason(Object.assign(new Error('x'), { code: 'READY' }))).toBeUndefined()
+  })
+
+  test('a missed inventory read after registering is read again, and the lead is chosen', async () => {
+    const { state, port } = machine()
+    let reads = 0
+    const result = await setUpProviderModels(
+      {
+        ...port,
+        inventory: async () => {
+          reads += 1
+          if (reads === 2) throw new Error('inventory unavailable')
+          return port.inventory()
+        },
+      },
+      key('openai')
+    )
+    expect(result).toMatchObject({ kind: 'ready', leadModel: 'gpt-5.5' })
+    expect(state.defaults.lead?.providerModel).toBe('gpt-5.5')
+  })
+
+  test('a lead pick that fails after registering says the connection exists', async () => {
+    const { state, port } = machine()
+    let reads = 0
+    const failure = await setUpProviderModels(
+      {
+        ...port,
+        inventory: async () => {
+          reads += 1
+          if (reads > 1) throw new Error('inventory unavailable')
+          return port.inventory()
+        },
+      },
+      key('openai')
+    ).catch((error) => error)
+    expect(failure).toMatchObject({ stage: 'inventory' })
+    expect(failure.connection?.connectionRef).toBe(state.connections[0]!.connectionRef)
+  })
 })
 
 const choice = (connectionRef: string, providerModel = 'm'): ApiModelChoice => ({
@@ -460,6 +512,16 @@ describe('providerSetupNeeded', () => {
         { revision: 1, lead: choice('old') }
       )
     ).toBe(true)
+  })
+
+  test('a ready connection with no lead model needs setup, so Octy gets a model to run on', () => {
+    // A setup that registered the connection but stopped before choosing the lead.
+    expect(providerSetupNeeded(openai, [modelConnection('new')], null)).toBe(true)
+    expect(providerSetupNeeded(openai, [modelConnection('new')], { revision: 2 })).toBe(true)
+    // Nothing ready to choose: setup could not give the lead a model either.
+    expect(
+      providerSetupNeeded(openai, [modelConnection('new', 'READINESS_UNAVAILABLE')], null)
+    ).toBe(false)
   })
 
   test('a finished setup needs nothing, whatever other readiness reasons say', () => {

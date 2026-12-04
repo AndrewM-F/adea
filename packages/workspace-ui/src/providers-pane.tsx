@@ -130,12 +130,41 @@ function replacedNotice(name: string, result: ReadyResult): string {
 /** Said after a setup that left the workspace with no lead model to choose from several. */
 const CHOOSE_LEAD = 'Choose a model for the lead in Agent models.'
 
-/** How far a failed setup got, and how to finish it. */
+/**
+ * Why the machine refused, in the person's terms, when it said. READINESS_UNAVAILABLE is also what
+ * any unreadable answer becomes, so it says nothing more than the retry does.
+ */
+function refusalText(name: string, reason: ModelSetupError['reason']): string | undefined {
+  switch (reason) {
+    case 'PROVIDER_POLICY_DENIED':
+      return `${name} did not accept the key. Check it, then replace it on its row.`
+    case 'QUOTA_EXHAUSTED':
+      return `${name} says the key has no quota left.`
+    case 'CREDENTIAL_MISSING':
+    case 'CREDENTIAL_EXPIRED':
+    case 'CREDENTIAL_REVOKED':
+    case 'CREDENTIAL_REVISION_CHANGED':
+      return 'The saved key changed or is gone. Add it again.'
+    case 'MODEL_UNAVAILABLE':
+    case 'INCOMPATIBLE_HARNESS':
+    case 'INCOMPATIBLE_LOCATION':
+    case 'AUTH_MODE_UNSUPPORTED':
+      return `None of ${name}'s models can run Octy on this machine.`
+    default:
+      return undefined
+  }
+}
+
+/** How far a failed setup got, why, and how to finish it. */
 function modelSetupNotice(name: string, error: unknown): string {
   const retry = 'Use Set up models on its row to try again.'
-  if (error instanceof ModelSetupError && error.stage === 'defaults')
-    return `${name} models are registered, but the default models could not be updated. ${retry}`
-  return `The ${name} key is saved, but its models could not be set up. ${retry}`
+  const setup = error instanceof ModelSetupError ? error : undefined
+  const why = refusalText(name, setup?.reason)
+  const tail = why ? `${why} ${retry}` : retry
+  // Registered already: only the lead choice or the defaults are left to finish.
+  if (setup?.connection)
+    return `${name} models are registered, but the default models could not be updated. ${tail}`
+  return `The ${name} key is saved, but its models could not be set up. ${tail}`
 }
 type Step = 'choose' | 'sign-in' | 'api-key'
 
@@ -306,6 +335,14 @@ function ProvidersContent(props: {
       })
       return true
     } catch (error) {
+      // The notice keeps to the person's terms; the log keeps where it stopped and the machine's
+      // reason code (never the key), so a failure can be traced from the app's log.
+      console.warn('ADEA: model setup failed', {
+        provider: key.provider,
+        stage: error instanceof ModelSetupError ? error.stage : 'unknown',
+        reason: error instanceof ModelSetupError ? (error.reason ?? 'none') : 'none',
+        registered: error instanceof ModelSetupError && error.connection !== undefined,
+      })
       markWorkspaceLeadChanged(props.workspaceId)
       markUnset(key.credentialId, true)
       setNotice({ tone: 'alert', text: modelSetupNotice(name, error) })
