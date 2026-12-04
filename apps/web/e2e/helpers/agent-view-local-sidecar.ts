@@ -46,6 +46,9 @@ const host = startPiHost({
     sha256: createHash('sha256').update(wrapper).digest('hex'),
   },
   dataDir: join(dir, 'data'),
+  // The pinned host refuses a keyring until it knows the head the desktop accepted, as the shell
+  // hands it (pi-device/index.ts).
+  keyringHeadFile: join(dir, 'desktop-keyring-head.json'),
   port: hostPort,
   pairing,
   identity,
