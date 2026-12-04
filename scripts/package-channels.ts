@@ -9,6 +9,10 @@
 //   bun scripts/package-channels.ts commands
 //   bun scripts/package-channels.ts stage <tag> <new-output-dir> [--phase preflight|published-stable]
 //       [--feed <https base or local directory>] [--receipts <directory>]
+//   bun scripts/package-channels.ts publish <stage-output-dir> [--execute]
+//       Dry run by default: writes <stage-output-dir>/publish-plan.json with what every channel
+//       would push, where, and which gates are still closed. --execute publishes only the open
+//       Homebrew channel (through publish-tap); the others keep their own publishers.
 //   bun scripts/package-channels.ts publish-tap <stage-output-dir>
 //   bun scripts/package-channels.ts rehearse [<new-output-dir>]
 //       Offline: plans every channel in package-channels.json from synthetic Daily and Stable
@@ -624,6 +628,123 @@ export async function rehearse(out?: string, cli = releaseCli): Promise<string[]
   }
 }
 
+// Where each channel's files go once it is live, and the credential that publication needs.
+const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string }> = {
+  homebrew: { publisher: 'publish-tap: commit to the Adea tap', credential: 'HOMEBREW_TAP_TOKEN' },
+  winget: { publisher: 'reviewed pull request to microsoft/winget-pkgs (never from CI)' },
+  apt: {
+    publisher: 'release feed upload under the APT repository',
+    credential: 'ADEA_PACKAGING_GPG_KEY_B64',
+  },
+  pacman: {
+    publisher: 'release lane: publish_pacman_repo in scripts/desktop-release.sh',
+    credential: 'ADEA_PACKAGING_GPG_KEY_B64',
+  },
+  aur: {
+    publisher: 'release lane: publish_arch in scripts/desktop-release.sh',
+    credential: 'AUR_SSH_PRIVATE_KEY_B64',
+  },
+  rpm: {
+    publisher: 'release feed upload of the built, signed RPM and repodata',
+    credential: 'ADEA_PACKAGING_GPG_KEY_B64',
+  },
+  flatpak: {
+    publisher: 'flatpak-builder export to the Adea Flatpak repository',
+    credential: 'ADEA_PACKAGING_GPG_KEY_B64',
+  },
+}
+
+type PublishFile = { path: string; size: number; sha256: string }
+export type PublishRow = {
+  id: ChannelId
+  state: State
+  track: string
+  repository: string
+  publisher: string
+  source: 'stage' | 'plan' | 'none'
+  files: PublishFile[]
+  action: 'would-publish' | 'blocked'
+  blockedBy: string[]
+}
+
+async function describeFiles(dir: string, names: string[]) {
+  const files: PublishFile[] = []
+  for (const path of names) {
+    const full = join(dir, path)
+    files.push({ path, size: (await lstat(full)).size, sha256: await sha256File(full) })
+  }
+  return files
+}
+
+/**
+ * The dry-run publisher: for every channel, what a publication of this stage would push and where,
+ * with each file's size and SHA-256, and every gate still closed (channel not live, nothing staged,
+ * no opt-in, no credential). It reads only the stage directory and the policies, sends nothing, and
+ * writes `<stage-dir>/publish-plan.json`. Files the planner rendered but nothing signed or built yet
+ * are listed with source `plan`; only `stage` files can be published.
+ */
+export async function publishPlan(
+  stageDir: string,
+  env: Record<string, string | undefined> = process.env,
+  rollout?: Rollout
+) {
+  rollout ??= (await loadPolicies()).rollout
+  const summary = await json<{ tag: string; phase: string; channels: Outcome[] }>(
+    join(stageDir, 'channels.json')
+  )
+  const plan = await readPlan(join(stageDir, 'plan'))
+  const rows: PublishRow[] = []
+  for (const channel of rollout.channels) {
+    const staged = summary.channels.find((row) => row.id === channel.id)
+    const planned = plan?.channels[channel.id]
+    const destination = DESTINATIONS[channel.id]
+    let source: PublishRow['source'] = 'none'
+    let files: PublishFile[] = []
+    if (staged?.status === 'staged' && staged.files?.length) {
+      source = 'stage'
+      files = await describeFiles(join(stageDir, channel.id), staged.files)
+    } else if (planned?.status === 'planned' && planned.files?.length) {
+      source = 'plan'
+      files = await describeFiles(join(stageDir, 'plan', channel.id), planned.files)
+    }
+    const blockedBy: string[] = []
+    if (channel.state !== 'live')
+      blockedBy.push(`channel is ${channel.state}: ${channel.waitingOn.join('; ')}`)
+    if (source !== 'stage')
+      blockedBy.push(
+        staged?.reason
+          ? `not staged: ${staged.reason}`
+          : `not staged (${staged?.status ?? 'absent'})`
+      )
+    if (channel.id === 'winget') blockedBy.push('published only by a reviewed catalog pull request')
+    if (channel.id === 'pacman' || channel.id === 'aur')
+      blockedBy.push('published by the release lane, not this script')
+    if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
+    if (destination.credential && !env[destination.credential])
+      blockedBy.push(`${destination.credential} is not set`)
+    rows.push({
+      id: channel.id,
+      state: channel.state,
+      track: channel.track,
+      repository: channel.repository,
+      publisher: destination.publisher,
+      source,
+      files,
+      action: blockedBy.length ? 'blocked' : 'would-publish',
+      blockedBy,
+    })
+  }
+  const result = {
+    schema: 'adea-channel-publish-plan/v1',
+    tag: summary.tag,
+    phase: summary.phase,
+    dryRun: true,
+    channels: rows,
+  }
+  await writeFile(join(stageDir, 'publish-plan.json'), `${JSON.stringify(result, null, 2)}\n`)
+  return result
+}
+
 /** Pushes a staged cask to the Adea tap. Live channel, explicit opt-in and token required. */
 export async function publishTap(
   stageDir: string,
@@ -722,12 +843,31 @@ export async function main(argv: readonly string[]): Promise<number> {
       if (!problems.length) console.log('PASS: every package channel plans from Daily and Stable')
       return problems.length ? 1 : 0
     }
+    if (command === 'publish' && args[0]) {
+      const stageDir = resolve(args[0])
+      const plan = await publishPlan(stageDir)
+      for (const row of plan.channels)
+        console.log(
+          `${row.id}: ${row.action} (${row.source}, ${row.files.length} files)${
+            row.blockedBy.length ? `: ${row.blockedBy.join('; ')}` : ''
+          }`
+        )
+      if (!args.includes('--execute')) {
+        console.log('dry run: nothing published (pass --execute to publish open channels)')
+        return 0
+      }
+      // Homebrew is the one channel this script publishes; the rest stay with their publishers.
+      const homebrew = plan.channels.find((row) => row.id === 'homebrew')
+      if (homebrew?.action === 'would-publish')
+        console.log(JSON.stringify(await publishTap(stageDir)))
+      return 0
+    }
     if (command === 'publish-tap' && args[0]) {
       console.log(JSON.stringify(await publishTap(resolve(args[0]))))
       return 0
     }
     console.error(
-      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish-tap <stage-dir> | rehearse [<out>]'
+      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish <stage-dir> [--execute] | publish-tap <stage-dir> | rehearse [<out>]'
     )
     return 2
   } catch (error) {

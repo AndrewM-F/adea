@@ -69,7 +69,7 @@
         "Linux x64 .deb in the release (adea#290)",
         "APT repository signing key (GPG) in the release context",
         "apt/ key family served from the release feed Worker",
-        "Ubuntu and Debian install, upgrade and removal receipt"
+        "Ubuntu and Debian install, upgrade and removal receipt from a real release (scripts/package-channel-proof.ts apt --feed)"
       ]
     },
     {
@@ -133,9 +133,9 @@
       "uninstall": "sudo dnf remove adea",
       "updates": "manager",
       "waitingOn": [
-        "x86_64 RPM builder from the same payload (app-framework#12)",
+        "release-lane rpmbuild and createrepo_c from the planned adea.spec (the build is proved in a Fedora container by scripts/package-channel-proof.ts rpm)",
         "RPM repository signing key",
-        "Fedora install, upgrade and removal receipt"
+        "Fedora install, upgrade and removal receipt from a real release (scripts/package-channel-proof.ts rpm --feed)"
       ]
     },
     {

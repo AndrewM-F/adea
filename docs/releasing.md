@@ -318,17 +318,43 @@ checks its size and SHA-256 against the manifest, and stages:
 - APT: the signed `dists/stable` repository, only with `ADEA_PACKAGING_GPG_KEY_B64` and
   `ADEA_PACKAGING_KEY_FINGERPRINT` (the Pacman packaging key).
 - Pacman and AUR stay in the release lane (`publish_pacman_repo`, `publish_arch` in
-  `scripts/desktop-release.sh`). DNF and Flatpak are deferred until app-framework#12 ships their
-  builders and their native proofs pass; the AppImage stays the fallback.
+  `scripts/desktop-release.sh`). DNF and Flatpak stay deferred: the planner renders the RPM spec,
+  the `.repo` file and the Flatpak manifest, but the release lane does not build or sign them yet
+  and no real release has passed their native proofs. The AppImage stays the fallback.
 - When the installed release-tools has `adea-release package-channels`, it also writes the
   framework plan to `<new-dir>/plan/`, and `channels.json` records the planner's result for each
   channel.
 
 A channel without its input is reported as skipped, not failed, and `<new-dir>/channels.json`
-records every outcome. Staging publishes nothing. `publish-tap <new-dir>` pushes the cask to the
-Adea tap only when the Homebrew channel is `live`, `ADEA_CHANNELS_PUBLISH=1` and
-`HOMEBREW_TAP_TOKEN` is set. WinGet goes to the community catalog by a reviewed pull request
-to microsoft/winget-pkgs, not from CI.
+records every outcome. Staging publishes nothing.
+
+`bun scripts/package-channels.ts publish <new-dir>` is the dry-run publisher. For every channel it
+writes `<new-dir>/publish-plan.json` (`adea-channel-publish-plan/v1`): where the channel publishes,
+each file with its size and SHA-256, whether the file is `stage` output (built and signed) or only
+`plan` output (rendered by the planner, not yet built or signed), and every gate still closed: the
+channel is not `live`, nothing is staged, `ADEA_CHANNELS_PUBLISH` is not `1`, or the channel's
+credential is missing. A channel with no closed gate is `would-publish`. It sends nothing.
+`publish <new-dir> --execute` publishes only an open Homebrew channel, through `publish-tap`;
+`publish-tap <new-dir>` pushes the cask to the Adea tap only when the Homebrew channel is `live`,
+`ADEA_CHANNELS_PUBLISH=1` and `HOMEBREW_TAP_TOKEN` is set. WinGet goes to the community catalog by
+a reviewed pull request to microsoft/winget-pkgs, not from CI, and Pacman and the AUR stay with the
+release lane.
+
+`bun scripts/package-channel-proof.ts <apt|rpm|all> <new-dir>` proves the Linux repository
+channels end to end in throwaway containers (Debian 12 and Ubuntu 24.04 for APT, Fedora 41 for
+DNF; images from public mirrors, not Docker Hub). It plans two releases with the installed planner,
+builds each repository from the plan as a release would (`stage-apt-repository`; `rpmbuild` on the
+planned spec, `rpmsign`, `createrepo_c` and a signed `repomd.xml`), signs with a key made for that
+run, and uses the rendered `.sources` and `.repo` files with only their URLs pointed at the local
+repository. Each image must refuse an unsigned repository (APT) or an unsigned package (DNF),
+install the first version with signature checks on, upgrade to the second and remove it. Without
+`--feed` it builds two synthetic releases from a fixture payload, which proves the generators,
+signing and manager flows but is not a release receipt; `--feed <url|dir> --from <tag> --to <tag>`
+proves two real releases' exact `.deb` and `.tar.zst`, checked against each manifest. `--ca <pem>`
+adds a CA the containers trust, for a TLS-inspecting proxy. It writes `<new-dir>/proof.json`
+(`adea-package-channel-proof/v1`) and one log per image, and needs a Docker daemon. DNF on Fedora
+41 only warns when a repository has no `repomd.xml.asc`, so the package signature is the check
+that holds there.
 
 `bun scripts/package-channels.ts rehearse [<new-dir>]` runs the installed planner offline on
 synthetic Daily and Stable manifests (no feed, key or token). It passes only when every channel in
