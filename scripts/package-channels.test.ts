@@ -11,6 +11,7 @@ import {
   liveCommands,
   loadPolicies,
   main,
+  publishPlan,
   publishTap,
   rehearse,
   stage,
@@ -425,6 +426,70 @@ test('the tap publisher commits the staged cask once and leaves an unchanged tap
   expect(await publishTap(stageDir, env, rollout)).toEqual({ status: 'unchanged' })
   rollout.channels.find((row) => row.id === 'homebrew')!.repository = join(dir, 'missing.git')
   await expect(publishTap(stageDir, env, rollout)).rejects.toThrow('could not clone the tap')
+})
+
+test('the dry-run publisher lists every channel with its files and leaves closed gates closed', async () => {
+  const { rollout, stageDir } = await liveTap()
+  // The planner rendered the RPM spec, but nothing built or signed it, so it is plan only.
+  const spec = join(stageDir, 'plan/rpm/adea.spec')
+  mkdirSync(dirname(spec), { recursive: true })
+  writeFileSync(spec, 'Name: adea\n')
+  writeFileSync(
+    join(stageDir, 'plan/package-channels.json'),
+    JSON.stringify({ channels: { rpm: { status: 'planned', files: ['adea.spec'] } } })
+  )
+  const closed = await publishPlan(stageDir, {}, rollout)
+  expect(closed.schema).toBe('adea-channel-publish-plan/v1')
+  expect(closed.dryRun).toBe(true)
+  expect(closed.channels.map((row) => row.id)).toEqual([...CHANNEL_IDS])
+  expect(closed.channels.every((row) => row.action === 'blocked')).toBe(true)
+  const homebrew = closed.channels.find((row) => row.id === 'homebrew')!
+  expect(homebrew.source).toBe('stage')
+  expect(homebrew.files).toEqual([
+    {
+      path: 'Casks/adea.rb',
+      size: readFileSync(join(stageDir, 'homebrew/Casks/adea.rb')).length,
+      sha256: sha256(readFileSync(join(stageDir, 'homebrew/Casks/adea.rb'))),
+    },
+  ])
+  expect(homebrew.blockedBy).toEqual([
+    'ADEA_CHANNELS_PUBLISH is not 1',
+    'HOMEBREW_TAP_TOKEN is not set',
+  ])
+  const rpm = closed.channels.find((row) => row.id === 'rpm')!
+  expect(rpm.source).toBe('plan')
+  expect(rpm.files.map((file) => file.path)).toEqual(['adea.spec'])
+  expect(rpm.blockedBy[0]).toStartWith('channel is deferred: ')
+  expect(rpm.blockedBy).toContain('not staged (absent)')
+  const winget = closed.channels.find((row) => row.id === 'winget')!
+  expect(winget.blockedBy).toContain('published only by a reviewed catalog pull request')
+  expect(JSON.parse(readFileSync(join(stageDir, 'publish-plan.json'), 'utf8'))).toEqual(closed)
+  const open = await publishPlan(
+    stageDir,
+    { ADEA_CHANNELS_PUBLISH: '1', HOMEBREW_TAP_TOKEN: 'x' },
+    rollout
+  )
+  const opened = Object.fromEntries(open.channels.map((row) => [row.id, row.action]))
+  expect(opened).toMatchObject({ homebrew: 'would-publish', winget: 'blocked', rpm: 'blocked' })
+})
+
+test('the publish command is a dry run unless asked to execute', async () => {
+  const { dir, remote, rollout, stageDir } = await liveTap()
+  const logs: string[] = []
+  const log = console.log
+  console.log = (...args: unknown[]) => void logs.push(args.join(' '))
+  try {
+    // The shipped policy has no live channel, so even --execute pushes nothing.
+    expect(await main(['publish', stageDir, '--execute'])).toBe(0)
+    expect(logs.some((line) => line.startsWith('homebrew: blocked (stage, 1 files)'))).toBe(true)
+    expect(git(dir, 'ls-remote', remote)).toBe('')
+    expect(await main(['publish', stageDir])).toBe(0)
+    expect(logs.at(-1)).toBe('dry run: nothing published (pass --execute to publish open channels)')
+    expect(existsSync(join(stageDir, 'publish-plan.json'))).toBe(true)
+  } finally {
+    console.log = log
+  }
+  expect(rollout.channels.find((row) => row.id === 'homebrew')?.state).toBe('live')
 })
 
 test('the command line checks, lists, stages and refuses unknown commands', async () => {
