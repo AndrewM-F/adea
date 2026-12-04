@@ -4,9 +4,12 @@
 // what only Adea knows the bundle must carry.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { zstdDecompressSync } from 'node:zlib'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
 import * as frameworkDesktopHook from '@adea-ai/app-framework/desktop-build-hook'
 import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
@@ -73,8 +76,32 @@ export const LINUX_INSTANCE_LOCK_GUARD = 'if (!__adeaLinuxInstanceLock(identifie
 // Git for Windows supplies GNU tar, which otherwise treats a D: path as a remote host.
 const archiveEnv = tarEnv(process.env)
 
+// tar --zstd runs the `zstd` program, which Windows (and the Windows build host) does not have:
+// release:inspect stopped there with "zstd: Cannot exec". Without it, each archive is decompressed
+// once in process into a temporary .tar that tar then reads directly.
+let zstdProgram
+const plainArchives = new Map()
+let plainDirectory
+function readableArchive(archive) {
+  zstdProgram ??= spawnSync('zstd', ['--version'], { encoding: 'utf8' }).status === 0
+  if (zstdProgram) return { flags: ['--zstd'], path: archive }
+  let plain = plainArchives.get(archive)
+  if (!plain) {
+    if (!plainDirectory) {
+      plainDirectory = mkdtempSync(join(tmpdir(), 'adea-payload-'))
+      process.once('exit', () => rmSync(plainDirectory, { recursive: true, force: true }))
+    }
+    plain = join(plainDirectory, `${plainArchives.size}.tar`)
+    writeFileSync(plain, zstdDecompressSync(readFileSync(archive)))
+    plainArchives.set(archive, plain)
+  }
+  return { flags: [], path: plain }
+}
+
+/** Runs tar on an app archive; args[1] is always the archive (-tf, -tvf or -xOf <archive>). */
 function tar(args, encoding = 'utf8', maxBuffer = 512 * 1024 * 1024) {
-  const result = spawnSync('tar', ['--zstd', ...args], {
+  const { flags, path } = readableArchive(args[1])
+  const result = spawnSync('tar', [...flags, args[0], path, ...args.slice(2)], {
     env: archiveEnv,
     encoding,
     maxBuffer,
