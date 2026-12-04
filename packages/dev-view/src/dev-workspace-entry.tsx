@@ -27,6 +27,7 @@ import {
   FolderTree,
   TerminalSquare,
   GitBranch,
+  PanelBottomClose,
   PanelRightClose,
   PanelRightOpen,
   SquareX,
@@ -57,7 +58,9 @@ import {
 } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
-import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
+import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from './shortcuts'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { resolveWorktreeContext } from './files/worktree-context'
 import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
 import { KeyringNotice } from './keyring-notice'
@@ -1874,6 +1877,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         renameSession: () => {
           sessionTabs?.renameSelected()
         },
+        toggleFiles: () => setFilesSection({ open: !filesSection().open }),
+        showGit: () => {
+          setFilesSection({ open: true, pane: 'source_control' })
+          showPane('source_control')
+        },
       },
     })
     return () => controller.dispose()
@@ -2147,26 +2155,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         <Show when={open()} fallback={<PanelRightOpen aria-hidden="true" />}>
           <PanelRightClose aria-hidden="true" />
         </Show>
-      </ActionButton>
-    )
-  }
-
-  const leftUtilityToggleControl = () => {
-    // Captures filesPane from the component scope.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const open = () => Boolean(filesPane())
-    return (
-      <ActionButton
-        type="button"
-        variant="toolbar"
-        size="icon-sm"
-        data-expanded={open() ? '' : undefined}
-        tooltip={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
-        aria-label={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
-        aria-expanded={open() ? 'true' : 'false'}
-        onClick={() => setFilesSection({ open: !open() })}
-      >
-        <FolderTree aria-hidden="true" />
       </ActionButton>
     )
   }
@@ -2504,7 +2492,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   const devPaneActions = () => (
     <>
-      {leftUtilityToggleControl()}
       <>
         {/* Split, float, zoom and close are on each pane's own header (PaneActions). */}
         <ActionButton
@@ -2646,6 +2633,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               </Text>
             ) : undefined
           }
+          filesCollapsedBar={
+            <Show when={!filesPane() && panesOfSide('left').some((item) => item.pane === 'files')}>
+              <FilesSectionBar expanded={false} onToggle={() => setFilesSection({ open: true })} />
+            </Show>
+          }
           filesPanel={
             <Show when={filesPane()}>
               <FileSourceControlSlot
@@ -2665,6 +2657,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   showPane(pane)
                 }}
                 onOpenFile={openFileInEditorLeaf}
+                onCollapse={() => setFilesSection({ open: false })}
                 recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
                 registerQuickOpen={registerQuickOpen}
                 onAddToAgent={addPathToAgent}
@@ -3012,6 +3005,55 @@ function PaneProviderState(props: {
   )
 }
 
+/**
+ * The Files section's bar. Expanded, it heads the section with the branch Files and Git act on
+ * and an accent Collapse control; collapsed, it is all that stays of the section, at the sidebar's
+ * foot, reading "Files" with the control that opens it again. Same height as the Files / Git
+ * switch, so the sidebar does not jump.
+ */
+function FilesSectionBar(props: {
+  expanded: boolean
+  label?: string | undefined
+  onToggle(): void
+}) {
+  const action = () => (props.expanded ? 'Collapse files' : 'Expand files')
+  return (
+    <div class="dev-sidebar-files__bar" data-expanded={props.expanded ? '' : undefined}>
+      <Show when={props.expanded}>
+        <GitBranch class="dev-sidebar-files__bar-icon" aria-hidden="true" />
+      </Show>
+      <span class="dev-sidebar-files__bar-label" title={props.label}>
+        {props.expanded ? (props.label ?? 'Files') : 'Files'}
+      </span>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        tooltip={action()}
+        tooltipShortcut={chordCaps('dev.files-toggle', platformModifierKey())}
+        aria-keyshortcuts={ariaKeyshortcuts('dev.files-toggle')}
+        aria-label={action()}
+        aria-expanded={props.expanded ? 'true' : 'false'}
+        aria-controls={props.expanded ? 'dev-utility-panel-left' : undefined}
+        onClick={(event) => {
+          const hadFocus = document.activeElement === event.currentTarget
+          props.onToggle()
+          // The bar swaps between the section's head and the sidebar's foot; keep focus on its
+          // control so the keyboard can flip it straight back.
+          if (hadFocus)
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLElement>('.dev-sidebar-files__bar > button')?.focus()
+            )
+        }}
+      >
+        <Show when={props.expanded} fallback={<FolderTree aria-hidden="true" />}>
+          <PanelBottomClose aria-hidden="true" />
+        </Show>
+      </ActionButton>
+    </div>
+  )
+}
+
 function FileSourceControlSlot(props: {
   panes: readonly DevUtilityPreference[]
   visiblePane: DevUtilityPreference | undefined
@@ -3040,6 +3082,8 @@ function FileSourceControlSlot(props: {
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
   onOpenFile(file: FilesOpenRequest): void
+  /** Minimizes the section to its bar at the sidebar's foot. */
+  onCollapse(): void
   /** Files opened recently in the session's worktree, newest first. */
   recentPaths: readonly string[]
   registerQuickOpen(open: () => void): () => void
@@ -3053,6 +3097,26 @@ function FileSourceControlSlot(props: {
   const isFileSourceControlSlot = () =>
     props.panes.some((item) => item.pane === 'files') &&
     props.panes.some((item) => item.pane === 'source_control')
+  // The section bar names the branch Files and Git act on; an approved SSH folder names itself.
+  const [branch, setBranch] = createCurrentSignal<string>()
+  let branchRead = 0
+  createEffect(
+    () => [props.scope, props.sessionWorktreeId, runtimeReady()] as const,
+    ([scope, worktreeId, ready]) => {
+      const read = ++branchRead
+      setBranch(undefined)
+      if (!scope || !ready) return
+      void resolveWorktreeContext(props.runtime, scope, worktreeId)
+        .then((context) => {
+          if (read === branchRead) setBranch(context?.branchLabel)
+        })
+        .catch(() => undefined)
+    }
+  )
+  const barLabel = () => {
+    const folder = props.location
+    return folder ? `${folder.machine}: ${folder.root.label}` : branch()
+  }
   const paneBody = (pane: DevUtilityPane) => {
     const folder = props.location
     const scope = props.scope
@@ -3108,6 +3172,7 @@ function FileSourceControlSlot(props: {
           runtime={props.runtime}
           runtimeSessionId={props.runtimeSessionId}
           worktreeId={props.sessionWorktreeId}
+          branchLine={false}
         />
       ) : (
         <PaneProviderState
@@ -3126,13 +3191,14 @@ function FileSourceControlSlot(props: {
     )
   }
   // Files / Source control sits under Projects in the sidebar, with the switch along its foot. The
-  // sidebar's divider sizes it; the toolbar's Files control closes it.
+  // sidebar's divider sizes it; the bar along its head minimizes it to the sidebar's foot.
   return (
     <section
       id="dev-utility-panel-left"
       aria-label={visibleItem()?.title ?? 'Files'}
       class="dev-sidebar-files"
     >
+      <FilesSectionBar expanded label={barLabel()} onToggle={() => props.onCollapse()} />
       <div class="dev-utility-panel__content">
         <Loading fallback={<LoadingIndicator label="Loading pane" />}>
           {paneBody(shownPane()!)}

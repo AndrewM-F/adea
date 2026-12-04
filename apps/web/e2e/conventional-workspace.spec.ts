@@ -4789,14 +4789,12 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   const navigation = toolbar.locator('.workspace-topbar__content[data-dev-actions]')
   const paneMount = toolbar.locator('.workspace-topbar__view-actions')
   const closeAll = paneMount.locator('button[data-close-all]')
-  const paneActions = [
-    paneMount.getByRole('button', { name: /^(Expand|Collapse) left utility sidebar$/ }),
-    paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true }),
-  ]
+  // The Files toggle lives on the Files section's own bar in the sidebar, not here.
+  const paneActions = [paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true })]
   // This is the actual Dev mount contract, not a generic set of visible buttons. Splitting
   // lives on each pane's own bar, not here. Close all deliberately hides below 48rem; its
   // work is still available through per-pane close controls.
-  await expect(paneMount.locator('button')).toHaveCount(3)
+  await expect(paneMount.locator('button')).toHaveCount(2)
   await expect(closeAll).toHaveCount(1)
   const leading = [
     toolbar.getByRole('button', { name: 'Back', exact: true }),
@@ -4888,30 +4886,21 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   // Closing a pane queues focus onto the surviving pane. Let that real host
   // transition finish before testing keyboard navigation from the toolbar.
   await expect(page.locator('section[aria-label="terminal pane"][data-focused]')).toBeFocused()
-  const reopen = paneActions[1]!
+  const reopen = paneActions[0]!
   await expect(reopen).toBeEnabled()
-  // The pane actions fit a 224px window since Split moved onto each pane's bar, so the
-  // overflow this exercises needs a narrower one.
+  // Reopen is the only pane action left in the top bar (Split moved onto each pane's bar, the
+  // Files toggle onto the Files section bar), so it fits whole even at 160px: Tab reaches it
+  // from the leading controls and it is fully visible and hittable.
   await page.setViewportSize({ width: 160, height: 900 })
-  await expect
-    .poll(() => navigation.evaluate((element) => element.scrollWidth > element.clientWidth))
-    .toBe(true)
-  await paneActions[0]!.focus()
-  await expect(paneActions[0]!).toBeFocused()
-  await navigation.evaluate((element) => {
-    element.scrollLeft = 0
-  })
-  expect(
-    await reopen.evaluate((element) => {
-      const rect = element.getBoundingClientRect()
-      const port = element.closest('.workspace-topbar__content')!.getBoundingClientRect()
-      return rect.right > port.right
-    }),
-    'Enabled Reopen starts clipped in a real overflow case'
-  ).toBe(true)
-  await page.keyboard.press('Tab')
+  await leading[2]!.focus()
+  await expect(leading[2]!).toBeFocused()
+  for (
+    let step = 0;
+    step < 4 && !(await reopen.evaluate((el) => el === document.activeElement));
+    step++
+  )
+    await page.keyboard.press('Tab')
   await expect(reopen).toBeFocused()
-  await expect.poll(() => navigation.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
   await expect
     .poll(() =>
       reopen.evaluate((element) => {

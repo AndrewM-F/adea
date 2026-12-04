@@ -281,6 +281,8 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * divider drags and the split is kept); without it Projects fills the sidebar.
    */
   filesPanel?: JSX.Element
+  /** What stays of the Files section while it is minimized: its bar, at the sidebar's foot. */
+  filesCollapsedBar?: JSX.Element
   /**
    * Select a session (or only a project when the leaf has none). `created` marks a session the
    * sidebar just started, which opens its first terminal straight away.
@@ -511,6 +513,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // inline panel and the mobile sheet move one instance (the tree keeps its
   // expanded folders and scroll across the crossing).
   const filesPanel = children(() => props.filesPanel)
+  const filesCollapsedBar = children(() => props.filesCollapsedBar)
   // One stored width with the Chat and Virtual navigation. The variable must
   // reach the workspace frame (the Dev top bar's section alignment reads it
   // there); hosts without a frame fall back to the dev workspace root.
@@ -2425,6 +2428,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               <SidebarSplit
                 bottomId="dev-sidebar-files"
                 bottom={filesPanel() ? filesPanel() : undefined}
+                collapsed={filesCollapsedBar() ? filesCollapsedBar() : undefined}
                 top={
                   <WorkspaceNav
                     label={props.navigationLabel ?? 'Workspaces'}

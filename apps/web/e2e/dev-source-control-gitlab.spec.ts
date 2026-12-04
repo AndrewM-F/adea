@@ -39,8 +39,8 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
   page,
 }) => {
   const pane = await mountPane(page)
-  await expect(pane.getByRole('button', { name: 'Merge request' })).toBeVisible()
-  await expect(pane.getByRole('button', { name: 'Pull request' })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Merge request', exact: true })).toBeVisible()
+  await expect(pane.getByRole('button', { name: 'Pull request', exact: true })).toHaveCount(0)
   await expect(pane.getByRole('alert')).toHaveCount(0)
 
   await pane.getByRole('button', { name: 'Create draft MR' }).click()
@@ -67,8 +67,8 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
 
 test('Push on a GitLab remote is a plain git push bound to the worktree', async ({ page }) => {
   const pane = await mountPane(page)
-  await expect(pane.getByRole('button', { name: 'Merge request' })).toBeVisible()
-  await pane.getByRole('button', { name: 'Push', exact: true }).click()
+  await expect(pane.getByRole('button', { name: 'Merge request', exact: true })).toBeVisible()
+  await pane.getByRole('button', { name: 'Publish Branch', exact: true }).click()
   await pane.getByRole('button', { name: 'Confirm push' }).click()
   await expect(pane.getByText('Pushed fix/gitlab-merge-requests.')).toBeVisible()
   const pushes = (await calls(page)).filter((call) => call.operation.startsWith('dev.git.push'))
@@ -87,8 +87,8 @@ test('Push on a GitLab remote is a plain git push bound to the worktree', async 
 
 test('a remote neither forge claims keeps Push and shows no error', async ({ page }) => {
   const pane = await mountPane(page, '?forge=elsewhere')
-  await expect(pane.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
-  await expect(pane.getByRole('button', { name: 'Merge request' })).toHaveCount(0)
-  await expect(pane.getByRole('button', { name: 'Pull request' })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Publish Branch', exact: true })).toBeVisible()
+  await expect(pane.getByRole('button', { name: 'Merge request', exact: true })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Pull request', exact: true })).toHaveCount(0)
   await expect(pane.getByRole('alert')).toHaveCount(0)
 })

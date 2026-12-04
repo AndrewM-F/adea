@@ -20,11 +20,15 @@ import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   ArrowUp,
+  Check,
   ChevronRight,
+  CloudUpload,
   Copy,
   Download,
+  Ellipsis,
   FileDiff,
   GitBranch,
+  GitPullRequestCreate,
   Minus,
   Plus,
   RefreshCw,
@@ -115,6 +119,16 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
 
 export type SourceControlPaneProps = Readonly<{
   runtime: DevRuntimeService
@@ -126,6 +140,11 @@ export type SourceControlPaneProps = Readonly<{
    * worktree it resolved to.
    */
   worktreeId?: string
+  /**
+   * The pane's own branch line. The Dev sidebar's Files section names the branch in its bar, so it
+   * turns this off and the line keeps only the remote with Fetch and Refresh.
+   */
+  branchLine?: boolean
 }>
 
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
@@ -379,6 +398,19 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
+  /** VS Code's Commit All: stage every change, then commit with the message. */
+  async function commitAll(): Promise<void> {
+    if (message().trim().length === 0) {
+      setNotice('A commit message is required.')
+      return
+    }
+    const unstaged = rows()
+      .filter((row) => row.check !== 'checked')
+      .map((row) => row.path)
+    if (unstaged.length > 0) await stagePaths(unstaged)
+    await commitStaged()
+  }
+
   async function fetch(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
@@ -559,6 +591,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return current ? branchLabel(current) : 'no repository state'
   }
   const hunkDirection = () => (diffMode() === 'staged' ? ('unstage' as const) : ('stage' as const))
+  const commitPlaceholder = () => {
+    const ref = status()?.headRef
+    return ref ? `Message (Enter to commit on "${truncateUntrusted(ref, 60)}")` : 'Commit message'
+  }
   const commitShortcut = chordCaps('focus.submit', isMacPlatform() ? '⌘' : 'Ctrl').join(
     isMacPlatform() ? '' : '+'
   )
@@ -573,11 +609,21 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
 
   return (
     <section class="dev-sc" aria-label="Source control">
+      {/* Fetch and Refresh on their own line, under the branch (or the section bar's branch). */}
       <div class="dev-sc__header">
-        <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
-        <strong class="dev-sc__branch" title={headerLabel()}>
-          {headerLabel()}
-        </strong>
+        <Show
+          when={props.branchLine !== false}
+          fallback={
+            <span class="dev-sc__remote" title={remote.repository()?.fullName}>
+              {remote.repository() ? truncateUntrusted(remote.repository()!.fullName) : ''}
+            </span>
+          }
+        >
+          <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
+          <strong class="dev-sc__branch" title={headerLabel()}>
+            {headerLabel()}
+          </strong>
+        </Show>
         <ActionButton
           type="button"
           variant="ghost"
@@ -601,49 +647,6 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         </ActionButton>
       </div>
       <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
-        {/* One line: a longer message scrolls inside the field. Enter or the submit shortcut
-            commits. */}
-        <div class="dev-sc__commit">
-          <Input
-            type="text"
-            size="sm"
-            class="min-w-0 flex-1"
-            aria-label="Commit message"
-            placeholder="Commit message"
-            value={message()}
-            onInput={(event) => setMessage(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              const submit =
-                matchShortcut(event, 'focus.submit') ||
-                (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
-              if (!submit) return
-              event.preventDefault()
-              if (canCommit()) void run('commit', commitStaged)
-            }}
-          />
-          <ActionButton
-            type="button"
-            size="sm"
-            tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
-            disabled={!canCommit()}
-            onClick={() => void run('commit', commitStaged)}
-          >
-            Commit
-          </ActionButton>
-          <Show when={remote.pushAvailable()}>
-            <ActionButton
-              type="button"
-              variant={remote.pushArmed() ? 'default' : 'outline'}
-              size="icon-sm"
-              aria-label={remote.pushArmed() ? 'Confirm push' : 'Push'}
-              tooltip={remote.pushHint()}
-              disabled={!remote.canPush()}
-              onClick={() => void remote.push()}
-            >
-              <ArrowUp aria-hidden="true" />
-            </ActionButton>
-          </Show>
-        </div>
         <Show when={notice()}>
           {(shown) => (
             <p class="dev-sc__notice" role="alert">
@@ -652,29 +655,127 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           )}
         </Show>
         <div class="dev-sc__scroll">
+          {/* VS Code's Source Control order: the Changes header carries Commit, Create pull
+              request, Refresh and More actions; the one-line message and Publish sit inside. */}
           <SectionHead
             label="Changes"
             count={rows().length}
             open={sections().changes}
             onToggle={() => toggleSection('changes')}
           >
-            <Show when={rows().length > 0}>
-              <Checkbox
-                aria-label={listCheck() === 'checked' ? 'Unstage all changes' : 'Stage all changes'}
-                checked={listCheck() === 'checked'}
-                indeterminate={listCheck() === 'indeterminate'}
-                disabled={busy() === 'stage'}
-                onChange={() => void toggleAll()}
-              />
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Commit"
+              tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
+              disabled={!canCommit()}
+              onClick={() => void run('commit', commitStaged)}
+            >
+              <Check aria-hidden="true" />
+            </ActionButton>
+            <Show when={remote.available()}>
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={remote.words().createLong}
+                tooltip={remote.words().createLong}
+                disabled={!remote.canCreate()}
+                onClick={() => void remote.createDraftPullRequest()}
+              >
+                <GitPullRequestCreate aria-hidden="true" />
+              </ActionButton>
             </Show>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Refresh changes"
+              tooltip="Refresh"
+              onClick={() => void refresh()}
+            >
+              <RefreshCw aria-hidden="true" />
+            </ActionButton>
+            <GitMoreActions
+              canPush={remote.pushAvailable() && remote.canPush()}
+              canCommit={canCommit()}
+              hasChanges={rows().length > 0}
+              allStaged={listCheck() === 'checked'}
+              onFetch={() => void run('fetch', fetch)}
+              onPush={() => void remote.push()}
+              onCommit={() => void run('commit', commitStaged)}
+              onCommitAll={() => void run('commit', commitAll)}
+              onStageAll={() => void run('stage', () => stagePaths(rows().map((row) => row.path)))}
+              onUnstageAll={() =>
+                void run('stage', () => unstagePaths(rows().map((row) => row.path)))
+              }
+              onRefresh={() => void refresh()}
+            />
           </SectionHead>
           <Show when={sections().changes}>
+            {/* One line: a longer message scrolls inside the field. Enter or the submit shortcut
+                commits. */}
+            <div class="dev-sc__commit">
+              <Input
+                type="text"
+                size="sm"
+                class="min-w-0 flex-1"
+                aria-label="Commit message"
+                placeholder={commitPlaceholder()}
+                value={message()}
+                onInput={(event) => setMessage(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  const submit =
+                    matchShortcut(event, 'focus.submit') ||
+                    (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+                  if (!submit) return
+                  event.preventDefault()
+                  if (canCommit()) void run('commit', commitStaged)
+                }}
+              />
+            </div>
+            <Show when={remote.pushAvailable()}>
+              <div class="dev-sc__publish">
+                <ActionButton
+                  type="button"
+                  variant={remote.pushArmed() ? 'default' : 'secondary'}
+                  size="sm"
+                  class="w-full"
+                  tooltip={remote.pushHint()}
+                  disabled={!remote.canPush()}
+                  onClick={() => void remote.push()}
+                >
+                  <Show when={remote.pushArmed()} fallback={<CloudUpload aria-hidden="true" />}>
+                    <ArrowUp aria-hidden="true" />
+                  </Show>
+                  {/* A branch with an open pull or merge request is on the remote already. */}
+                  {remote.pushArmed()
+                    ? 'Confirm push'
+                    : remote.pullRequest()
+                      ? 'Push'
+                      : 'Publish Branch'}
+                </ActionButton>
+              </div>
+            </Show>
             <Show
               when={rows().length > 0}
               fallback={
                 <p class="dev-sc__empty">{status() ? 'No changes' : 'Status unavailable'}</p>
               }
             >
+              <div class="dev-sc__stage-all">
+                <Checkbox
+                  aria-label={
+                    listCheck() === 'checked' ? 'Unstage all changes' : 'Stage all changes'
+                  }
+                  checked={listCheck() === 'checked'}
+                  indeterminate={listCheck() === 'indeterminate'}
+                  disabled={busy() === 'stage'}
+                  onChange={() => void toggleAll()}
+                />
+                <span>{listCheck() === 'checked' ? 'All staged' : 'Stage all'}</span>
+              </div>
               <ul
                 class="dev-sc__rows"
                 aria-label="Changed files"
@@ -1392,6 +1493,10 @@ function createRemote(input: {
     // Push needs only a remote: GitHub, GitLab or any other host once the repository is read.
     pushAvailable: () => props.worktree?.repoId !== undefined && remoteKnown(),
     words,
+    canCreate: () => {
+      const ref = props.status?.headRef
+      return pullRequest() === undefined && ref !== undefined && prBase().trim() !== ref
+    },
     notice: remoteNotice,
     repository,
     pullRequest,
@@ -1418,6 +1523,82 @@ function createRemote(input: {
     loadChecks,
     updateBranch,
   }
+}
+
+/**
+ * The Changes header's More actions, in VS Code's order: the sync actions first, then the Commit,
+ * Changes and Pull, Push submenus. Only actions this runtime can carry out are listed.
+ */
+function GitMoreActions(props: {
+  canPush: boolean
+  canCommit: boolean
+  hasChanges: boolean
+  allStaged: boolean
+  onFetch(): void
+  onPush(): void
+  onCommit(): void
+  onCommitAll(): void
+  onStageAll(): void
+  onUnstageAll(): void
+  onRefresh(): void
+}): JSX.Element {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        as={ActionButton}
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="More actions"
+        tooltip="More actions"
+      >
+        <Ellipsis aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent class="min-w-52">
+        <DropdownMenuItem disabled={!props.canPush} onSelect={() => props.onPush()}>
+          Push
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => props.onFetch()}>Fetch</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Commit</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem disabled={!props.canCommit} onSelect={() => props.onCommit()}>
+              Commit Staged
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!props.hasChanges} onSelect={() => props.onCommitAll()}>
+              Commit All
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Changes</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem
+              disabled={!props.hasChanges || props.allStaged}
+              onSelect={() => props.onStageAll()}
+            >
+              Stage All Changes
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!props.hasChanges} onSelect={() => props.onUnstageAll()}>
+              Unstage All Changes
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Pull, Push</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem disabled={!props.canPush} onSelect={() => props.onPush()}>
+              Push
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => props.onFetch()}>Fetch</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => props.onRefresh()}>Refresh</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Element {
@@ -1559,6 +1740,7 @@ const remoteWords = {
     section: 'Pull request',
     noun: 'pull request',
     create: 'Create draft PR',
+    createLong: 'Create draft pull request',
     update: 'Update branch',
     confirmUpdate: 'Confirm update',
   },
@@ -1566,6 +1748,7 @@ const remoteWords = {
     section: 'Merge request',
     noun: 'merge request',
     create: 'Create draft MR',
+    createLong: 'Create draft merge request',
     update: 'Rebase branch',
     confirmUpdate: 'Confirm rebase',
   },

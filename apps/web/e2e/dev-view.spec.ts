@@ -138,10 +138,15 @@ function devToolbarControl(page: Page, name: string) {
   return page.locator('.workspace-topbar__view-actions').getByRole('button', { name, exact: true })
 }
 
+/** The Files section's bar toggle: its head when open, the sidebar's foot when minimized. */
+function devFilesControl(page: Page, name: 'Collapse files' | 'Expand files') {
+  return page
+    .getByRole('complementary', { name: 'Workspace navigation' })
+    .getByRole('button', { name, exact: true })
+}
+
 function devLeftUtilityToggle(page: Page) {
-  return devToolbarControl(page, 'Collapse left utility sidebar').or(
-    devToolbarControl(page, 'Expand left utility sidebar')
-  )
+  return devFilesControl(page, 'Collapse files').or(devFilesControl(page, 'Expand files'))
 }
 
 async function toggleDevLeftUtility(page: Page) {
@@ -234,7 +239,8 @@ async function requireBounds(locator: Locator, name: string) {
 async function expectDevToolbarHost(page: Page, width: number) {
   const host = page.locator('.workspace-topbar__view-actions')
   await expect(host).toBeVisible()
-  await expect(devLeftUtilityToggle(page)).toBeVisible()
+  // The Files toggle sits on the Files section's bar in the sidebar, not in the top bar.
+  await expect(devToolbarControl(page, 'Collapse files')).toHaveCount(0)
   // Split, float, zoom and close are on each pane's header now, not in the top bar.
   await expect(devToolbarControl(page, 'Split right')).toHaveCount(0)
   await expect(devToolbarControl(page, 'Reopen closed pane')).toBeVisible()
@@ -660,22 +666,20 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
 
   // Both slots stay independent: collapsing the left side never hides the
   // right side and the reverse holds after reopening.
-  const leftUtilityToggle = devToolbarControl(page, 'Collapse left utility sidebar').or(
-    devToolbarControl(page, 'Expand left utility sidebar')
-  )
-  const collapseLeftUtility = devToolbarControl(page, 'Collapse left utility sidebar')
+  const leftUtilityToggle = devLeftUtilityToggle(page)
+  const collapseLeftUtility = devFilesControl(page, 'Collapse files')
   await expect(collapseLeftUtility).toHaveAttribute('aria-expanded', 'true')
   await collapseLeftUtility.click()
   expect(pageErrors).toEqual([])
   await expect(leftUtilities).toBeHidden()
-  const expandLeftUtility = devToolbarControl(page, 'Expand left utility sidebar')
+  const expandLeftUtility = devFilesControl(page, 'Expand files')
   await expect(expandLeftUtility).toHaveAttribute('aria-expanded', 'false')
   await expect(leftUtilityToggle).toBeFocused()
   await expect(rightUtilities).toBeVisible()
   await expect(historyUtility).toHaveAttribute('aria-current', 'page')
   await expandLeftUtility.click()
   await expect(leftUtilities).toBeVisible()
-  const reopenedLeftUtility = devToolbarControl(page, 'Collapse left utility sidebar')
+  const reopenedLeftUtility = devFilesControl(page, 'Collapse files')
   await expect(reopenedLeftUtility).toHaveAttribute('aria-expanded', 'true')
   await expect(leftUtilityToggle).toBeFocused()
   await expect(leftUtilities).toHaveAccessibleName('Files')
@@ -713,7 +717,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(page).toHaveURL(/view=agent/)
   await expect(page).toHaveURL(/sentinel=keep/)
   await expect(page.getByRole('button', { name: 'Split right', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Collapse left utility sidebar' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Collapse files' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Dev view' }).click()
   await expect(page).toHaveURL(/view=dev/)
   await expect(historyUtility).toHaveAttribute('aria-current', 'page')
@@ -883,9 +887,9 @@ test('the utility selector reveals its pane and the sidebar fills the workspace 
 
   // The Files section starts open on Files.
   await expect(leftUtilities).toHaveAccessibleName('Files')
-  await devToolbarControl(page, 'Collapse left utility sidebar').click()
+  await devFilesControl(page, 'Collapse files').click()
   await expect(leftUtilities).toBeHidden()
-  await devToolbarControl(page, 'Expand left utility sidebar').click()
+  await devFilesControl(page, 'Expand files').click()
   const sourceControlButton = leftUtilities
     .getByRole('group', { name: 'Files and Source Control' })
     .getByRole('button', { name: 'Source control' })

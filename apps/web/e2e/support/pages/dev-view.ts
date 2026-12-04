@@ -34,8 +34,9 @@ export class DevView {
   get reopenClosedPane() {
     return this.actions.getByRole('button', { name: 'Reopen closed pane', exact: true })
   }
+  /** The Files section's bar toggle: its head when open, the sidebar's foot when minimized. */
   get leftUtilityToggle() {
-    return this.actions.getByRole('button', { name: /^(Collapse|Expand) left utility sidebar$/ })
+    return this.sidebar.getByRole('button', { name: /^(Collapse|Expand) files$/ })
   }
   pane(kind: string): Locator {
     return this.panes.getByRole('region', { name: `${kind} pane` })

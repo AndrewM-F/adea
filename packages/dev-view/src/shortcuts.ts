@@ -270,6 +270,15 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
   },
   // Ctrl+P is the shell's previous-history, so Open a file never acts from a terminal.
   { id: 'dev.quick-open', label: 'Open a file', scope: 'dev', keys: 'mod+p', terminal: 'never' },
+  // VS Code's Explorer and Source Control chords. Ctrl+Shift+E/G stay with a terminal there.
+  {
+    id: 'dev.files-toggle',
+    label: 'Show or hide Files',
+    scope: 'dev',
+    keys: 'mod+shift+x',
+    terminal: 'never',
+  },
+  { id: 'dev.git-show', label: 'Show Git', scope: 'dev', keys: 'ctrl+shift+g', terminal: 'never' },
   {
     id: 'dev.terminal-search',
     label: 'Find in the terminal',
