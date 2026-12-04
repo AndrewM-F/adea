@@ -1289,6 +1289,87 @@ test('the relay never stores a lower keyring or a second one at a revision it ho
   expect(stored.get('sender-keyring')).toBe(keyring(6))
 })
 
+// CP190-F46: the relay keeps every revision, so a machine that skipped some walks each one.
+test('the relay keeps each keyring revision and serves the ones after a revision in order', async () => {
+  const stored = new Map<string, unknown>()
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => 0)
+  // A keyring stored before revisions were kept is kept once a newer one replaces it.
+  stored.set('sender-keyring', keyringText(3))
+  for (const revision of [4, 5, 6]) await hub.publishKeyring(keyringText(revision), revision)
+  expect(await hub.storedKeyringRevisions(3)).toEqual([keyringText(4), keyringText(5)])
+  expect(await hub.storedKeyringRevisions(2)).toEqual([3, 4, 5].map((r) => keyringText(r)))
+  expect(await hub.storedKeyringRevisions(5)).toEqual([])
+  expect(await hub.storedKeyringRevision(6)).toBe(keyringText(6))
+  // A revision the relay never kept ends the walk there.
+  expect(await hub.storedKeyringRevisions(0)).toEqual([])
+  const read = (after: string) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/keyring/revisions?after=${after}`),
+      accept
+    )
+  expect(await (await read('4')).json()).toEqual({ keyrings: [keyringText(5)] })
+  expect((await read('-1')).status).toBe(400)
+  expect((await read('x')).status).toBe(400)
+})
+
+test('a machine that must walk from an older keyring is handed each kept revision, then the newest', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = { ...state(), storage: memoryStorage(stored) }
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
+  for (const revision of [4, 5, 6, 7]) await hub.publishKeyring(keyringText(revision), revision)
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, 3_600_000)
+  const taken = hub.sendStoredKeyring(socket)
+  // The machine holds revision 4: it refuses a jump to 7 and takes each step after 4 in turn.
+  const handed: number[] = []
+  for (let index = 0; index < 4; index += 1) {
+    await sentAtLeast(socket, index + 1)
+    const sent = JSON.parse(socket.sent[index]!)
+    const revision = JSON.parse(sent.keyring).revision as number
+    handed.push(revision)
+    const walk = index === 0
+    hub.message(
+      socket,
+      JSON.stringify({
+        type: 'response',
+        id: sent.id,
+        status: walk ? 409 : 200,
+        body: JSON.stringify(
+          walk ? { code: 'RELAY_KEYRING_PATH_REQUIRED', revision: 4 } : { revision }
+        ),
+      })
+    )
+  }
+  expect(await taken).toBe(true)
+  expect(handed).toEqual([7, 5, 6, 7])
+
+  // A step the machine refuses (a fork) ends the walk with that refusal.
+  const refusing = new FakeSocket()
+  hub.connect(refusing, runtimeNodeRefId, 3_600_000)
+  const refused = hub.sendStoredKeyring(refusing)
+  for (let index = 0; index < 2; index += 1) {
+    await sentAtLeast(refusing, index + 1)
+    const sent = JSON.parse(refusing.sent[index]!)
+    hub.message(
+      refusing,
+      JSON.stringify({
+        type: 'response',
+        id: sent.id,
+        status: index === 0 ? 409 : 400,
+        body: JSON.stringify(
+          index === 0
+            ? { code: 'RELAY_KEYRING_PATH_REQUIRED', revision: 4 }
+            : { code: 'RELAY_KEYRING_INVALID' }
+        ),
+      })
+    )
+  }
+  expect(await refused).toBe(false)
+  await Bun.sleep(5)
+  expect(refusing.sent).toHaveLength(2)
+})
+
 test('under a version 2 keyring a new content key version is kept only when named', async () => {
   const stored = new Map<string, unknown>()
   const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => 0)

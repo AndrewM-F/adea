@@ -71,6 +71,7 @@ import {
   storedRelayKeyring,
   verifiedRelayKeyring,
   keyringHeadPath,
+  seedPairingKeyringHead,
   type KeyringInput,
   type RelayManagerCandidate,
   type RelayOutdatedDevice,
@@ -623,6 +624,12 @@ export function createPiDeviceManager(
       'pi-relay',
       `${pairing.controlPlaneWorkspaceId}.keyring.json`
     )
+    // The host's first relay keyring extends the head this machine paired with (CP190-F45).
+    try {
+      seedPairingKeyringHead(keyringStatePath, pairing)
+    } catch {
+      // Not written: the host still refuses a keyring older than one it or this desktop accepted.
+    }
     const host = startHost({
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),

@@ -30,6 +30,7 @@ import {
   relaySigningKeyPairFromSeed,
   signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
+  verifyAuthorizedSenderKeyringPath,
   type AuthorizedSenderKey,
   type AuthorizedSenderKeyring,
   type AuthorizedSenderKeyringBody,
@@ -987,15 +988,51 @@ export async function verifiedRelayKeyring(
   return newest
 }
 
-async function readRelayKeyring(input: KeyringInput, requestId?: string) {
+async function readRelayKeyring(input: KeyringInput, requestId?: string, after?: number) {
   const url = new URL(`${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`)
   if (requestId) url.searchParams.set('approvalRequest', requestId)
+  if (after !== undefined) url.searchParams.set('after', String(after))
   const response = await cloudFetch(input.fetchImpl)(url.toString(), {
     method: 'GET',
     headers: desktopHeaders(input),
   })
   if (!response.ok) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
-  return (await response.json().catch(() => null)) as { keyring?: unknown; denial?: unknown } | null
+  return (await response.json().catch(() => null)) as {
+    keyring?: unknown
+    denial?: unknown
+    revisions?: unknown
+  } | null
+}
+
+/**
+ * From when a version 2 keyring this device holds obliges Adea to hand over every revision after
+ * it (CP190-F46, as control-plane's pi-host `PI_HOST_KEYRING_PATH_REQUIRED_FROM`). The relay keeps
+ * every revision published since then, so a keyring held from before still takes a jump along the
+ * manager chain, as before.
+ */
+export const KEYRING_PATH_REQUIRED_FROM = '2026-12-07T00:00:00.000Z'
+
+/** The revision to walk from to reach `candidate`, or undefined when it may be verified as is. */
+export function keyringPathFrom(
+  trusted: AuthorizedSenderKeyring | undefined,
+  head: KeyringHead | undefined,
+  candidate: unknown
+): number | undefined {
+  if (trusted?.keyringVersion !== 2) return undefined
+  if (!(Date.parse(trusted.issuedAt) >= Date.parse(KEYRING_PATH_REQUIRED_FROM))) return undefined
+  const revision = revisionOf(candidate)
+  if ((candidate as { keyringVersion?: unknown } | null)?.keyringVersion !== 2) return undefined
+  if (revision === undefined) return undefined
+  const from = Math.max(trusted.revision, head?.revision ?? 0)
+  return revision > from + 1 ? from : undefined
+}
+
+function revisionOf(keyring: unknown): number | undefined {
+  const revision =
+    keyring !== null && typeof keyring === 'object'
+      ? (keyring as { revision?: unknown }).revision
+      : undefined
+  return typeof revision === 'number' && Number.isSafeInteger(revision) ? revision : undefined
 }
 
 async function verifyRelayKeyringAnswer(
@@ -1004,13 +1041,44 @@ async function verifyRelayKeyringAnswer(
   trusted?: AuthorizedSenderKeyring
 ) {
   const head = acceptedHead(input.statePath, input.pairing)
-  return verifyAuthorizedSenderKeyring({
-    keyring,
+  const base = {
     pinned: await pinnedGenesisKey(input.pairing),
     workspaceId: input.pairing.controlPlaneWorkspaceId,
     ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
-    ...(trusted === undefined ? {} : { trusted }),
     ...(head === undefined ? {} : { head }),
+  }
+  const from = keyringPathFrom(trusted, head, keyring)
+  if (from === undefined)
+    return verifyAuthorizedSenderKeyring({
+      ...base,
+      keyring,
+      ...(trusted === undefined ? {} : { trusted }),
+    })
+  // More than one revision on: walk the revisions in between, a page at a time, so every step's
+  // `previousKeyringDigest` link is checked (CP190-F46). A gap Adea does not fill is refused.
+  const target = revisionOf(keyring)!
+  let held: AuthorizedSenderKeyring | undefined = trusted
+  let at = from
+  while (target > at + 1) {
+    const page = (await readRelayKeyring(input, undefined, at))?.revisions
+    const steps = (Array.isArray(page) ? page : []).filter((step) => {
+      const revision = revisionOf(step)
+      return revision !== undefined && revision > at && revision < target
+    })
+    if (steps.length === 0) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+    held = await verifyAuthorizedSenderKeyringPath({
+      ...base,
+      keyring: steps.at(-1),
+      intermediates: steps.slice(0, -1),
+      ...(held === undefined ? {} : { trusted: held }),
+    })
+    at = held.revision
+  }
+  return verifyAuthorizedSenderKeyringPath({
+    ...base,
+    keyring,
+    intermediates: [],
+    ...(held === undefined ? {} : { trusted: held }),
   })
 }
 
@@ -1038,6 +1106,23 @@ export function acceptedHead(statePath: string, pairing: PiDevicePairing): Keyri
 /** Where the head of the newest accepted keyring is kept. */
 export function keyringHeadPath(path: string): string {
   return `${path}.head.json`
+}
+
+/**
+ * Writes the head Adea handed this machine when it paired (`pairing.relay.keyringHead`) as the
+ * head this machine accepted, when it has accepted no keyring yet, before the Pi host starts
+ * (CP190-F45). The host reads that file (`PI_HOST_RELAY_KEYRING_HEAD_FILE`), so its first relay
+ * keyring must extend the head this machine already trusts (acceptedHead), not any genuine keyring
+ * the relay hands it: an old one from before a key was revoked is refused. Nothing changes for the
+ * desktop, whose acceptedHead already answers that head. True when it wrote the head.
+ */
+export function seedPairingKeyringHead(statePath: string, pairing: PiDevicePairing): boolean {
+  const head = pairing.relay.keyringHead
+  const path = keyringHeadPath(statePath)
+  if (head === undefined || existsSync(path)) return false
+  if (existsSync(statePath) || existsSync(keyringBackupPath(statePath))) return false
+  writeFileDurably(path, `${JSON.stringify(head)}\n`)
+  return true
 }
 
 /** The genesis key this machine pinned when it paired (relay-pin.ts), as the protocol takes it. */
