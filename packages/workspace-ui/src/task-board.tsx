@@ -261,9 +261,9 @@ export function TaskBoard(props: Props) {
           <Heading as="h1" size="card" id="task-board-title">
             Kanban
           </Heading>
-          <Badge variant="subtle" size="sm" aria-label={taskCountLabel()}>
+          <span class="text-xs text-muted-foreground tabular-nums" aria-label={taskCountLabel()}>
             {props.tasks.length}
-          </Badge>
+          </span>
         </div>
         <InputGroup class="w-full max-w-72">
           <InputGroupAddon>

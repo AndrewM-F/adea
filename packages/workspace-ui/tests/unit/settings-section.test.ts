@@ -153,7 +153,7 @@ describe('workspace settings sections', () => {
   })
 })
 
-test('the Machines navigation badge follows the waiting approval count', () => {
+test('the Machines navigation dot follows the waiting approval count', () => {
   const [count, setCount] = createSignal(0)
   const root = document.createElement('div')
   document.body.append(root)
@@ -167,15 +167,16 @@ test('the Machines navigation badge follows the waiting approval count', () => {
     root
   )
   try {
-    expect(root.querySelector('[data-slot="badge"]')).toBeNull()
+    expect(root.querySelector('[data-slot="machine-approvals"]')).toBeNull()
     setCount(2)
     flush()
-    expect(root.querySelector('[data-slot="badge"]')?.getAttribute('aria-label')).toBe(
-      '2 pending machine approvals'
-    )
+    const mark = root.querySelector('[data-slot="machine-approvals"]')
+    // The dot, never a number; the count is said in words.
+    expect(mark?.querySelector('[data-slot="dot-badge"]')?.textContent).toBe('')
+    expect(mark?.querySelector('.visually-hidden')?.textContent).toBe('2 pending machine approvals')
     setCount(0)
     flush()
-    expect(root.querySelector('[data-slot="badge"]')).toBeNull()
+    expect(root.querySelector('[data-slot="machine-approvals"]')).toBeNull()
   } finally {
     dispose()
     root.remove()

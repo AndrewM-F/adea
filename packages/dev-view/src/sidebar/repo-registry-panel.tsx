@@ -379,9 +379,9 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
       >
         <Text variant="overline">Repositories</Text>
         <Show when={state().rows.length > 0}>
-          <Badge class="ms-auto" size="sm" variant="secondary">
+          <span class="ms-auto text-xs text-muted-foreground tabular-nums">
             {state().rows.length}
-          </Badge>
+          </span>
         </Show>
       </CollapsibleTrigger>
       <CollapsibleContent>

@@ -4,6 +4,7 @@ import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-toolti
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import {
   Bot,
   ChartColumn,
@@ -250,15 +251,7 @@ export function globalWorkspaceRailSlots(props: {
                         .filter(Boolean)
                         .join('. ') || undefined
                     }
-                    badge={
-                      isNew() ? (
-                        <span
-                          data-slot="rail-new-dot"
-                          aria-hidden="true"
-                          class="size-2 rounded-full bg-primary"
-                        />
-                      ) : undefined
-                    }
+                    badge={isNew() ? <DotBadge data-slot="rail-new-dot" /> : undefined}
                     data-new={isNew() ? 'true' : undefined}
                     data-row-id={rowId}
                     draggable={reorderable() ? 'true' : 'false'}

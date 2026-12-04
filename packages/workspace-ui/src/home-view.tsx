@@ -3,7 +3,7 @@ import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRow } from '@adea-ai/ui/components/composites/list-row'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -496,12 +496,12 @@ function Widget(props: {
           <span class="text-xs text-muted-foreground tabular-nums">+{props.hidden}</span>
         </Show>
         <Show when={props.count}>
-          <Show
-            when={props.urgent}
-            fallback={<span class="px-1 text-sm font-semibold tabular-nums">{props.count}</span>}
-          >
-            <Badge>{props.count}</Badge>
-          </Show>
+          <span class="inline-flex items-center gap-1.5 px-1">
+            <Show when={props.urgent}>
+              <DotBadge />
+            </Show>
+            <span class="text-sm font-semibold tabular-nums">{props.count}</span>
+          </span>
         </Show>
         <Show when={props.drag}>
           {(drag) => (

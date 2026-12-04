@@ -14,8 +14,7 @@ const loadNotificationsSheet = () =>
 const NotificationsSheet = lazyComponent(loadNotificationsSheet, { loading: () => null })
 
 /**
- * The bell's accessible name. With a count it carries the badge's text as shown (`9+` past
- * nine), so the visible count stays part of the name.
+ * The bell's accessible name. The corner dot draws no number, so the name carries the count.
  */
 function notificationsName(count: number): string {
   const label = cornerBadgeLabel(count)
@@ -75,7 +74,7 @@ export function NotificationsControl(props: {
       >
         <Bell aria-hidden="true" />
       </ActionButton>
-      {/* The same corner count as the sidebar toggle. It wears the accent, not the destructive
+      {/* The same corner dot as the sidebar toggle. It wears the accent, not the destructive
           fill: needing you is a prompt, not a failure. */}
       <CornerBadge count={count()} />
       <Show when={open()}>

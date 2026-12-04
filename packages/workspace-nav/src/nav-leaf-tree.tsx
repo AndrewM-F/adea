@@ -1,6 +1,6 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Tree, TreeRow, type TreeItemDescriptor } from '@adea-ai/ui/components/composites/tree'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/components/ui/hover-card'
 import {
@@ -755,22 +755,20 @@ function PinMark(props: { pinned?: boolean }) {
 }
 
 /**
- * The leaf's unread count (or a dot for a manual mark). The row's name stays
- * the leaf label; the count is announced as words.
+ * The leaf's unread mark: the app's accent dot, for a count or a manual mark
+ * alike. The row's name stays the leaf label; the count is announced as words.
  */
 function LeafUnread(props: { leaf: NavLeaf }) {
   const unread = () => props.leaf.unread
   const visible = () => (unread()?.count ?? 0) > 0 || Boolean(unread()?.marked)
   return (
     <Show when={visible()}>
-      <Badge variant="secondary" size="sm" data-slot="workspace-nav-unread">
-        <span aria-hidden="true">
-          {(unread()?.count ?? 0) > 99 ? '99+' : unread()?.count || '•'}
-        </span>
+      <span class="inline-flex shrink-0 items-center" data-slot="workspace-nav-unread">
+        <DotBadge />
         <span class="visually-hidden">
           {(unread()?.count ?? 0) > 0 ? `${unread()!.count} unread` : 'Marked unread'}
         </span>
-      </Badge>
+      </span>
     </Show>
   )
 }

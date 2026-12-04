@@ -441,9 +441,9 @@ export function ProjectInbox(props: {
                         <Heading as="h2" size="subsection" id={`dev-scm-group-${group.id}`}>
                           {group.label}
                         </Heading>
-                        <Badge size="sm" variant="secondary">
+                        <span class="text-xs text-muted-foreground tabular-nums">
                           {group.items.length}
-                        </Badge>
+                        </span>
                         <span class="dev-scm-caption">{group.hint}</span>
                       </div>
                       <div class="dev-scm-rows">
