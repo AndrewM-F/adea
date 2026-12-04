@@ -134,4 +134,6 @@ export type ConversationModelOptions = Readonly<{
   randomId?: () => string
   /** Cloud project names keyed by project id, read at each projection. */
   projectNames?: () => ReadonlyMap<string, string> | undefined
+  /** How long `handoffToChat` waits for the terminal run to end, and how often it asks. */
+  handoffWait?: Readonly<{ timeoutMs?: number; intervalMs?: number }>
 }>

@@ -7035,6 +7035,16 @@ terminal still runs, or while a structured connection is open, and
 `capability_unavailable` when the family cannot reopen a conversation over
 that transport or the earlier run recorded no conversation id.
 
+Dev view chat uses it in two places. Start again, or a message sent after the
+harness ended, relaunches with the ended run's id (`relaunch`). Continue in
+chat, on a session whose agent runs in a terminal, cancels that run, ends its
+terminal with `dev.terminal.terminate`, polls `dev.harness.runs` and
+`dev.terminal.list` (5 s at most) until neither is live, then launches the
+same installation, profile, model and level on the structured lane with the
+run's id (`handoffToChat`). When the host refuses the resume with
+`capability_unavailable` or `not_found`, chat launches once more without it
+and the harness starts a fresh conversation. Any other refusal stands.
+
 ### Initial prompt delivery
 
 `dev.session.launchHarness` and `dev.session.launchDefault` accept an optional
