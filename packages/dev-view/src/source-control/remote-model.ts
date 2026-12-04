@@ -115,3 +115,8 @@ export function truncateUntrusted(text: string, budget = 200): string {
  *  GitHub CLI. Local source control (stage, commit, history) never needs it. */
 export const githubNotConnectedNotice =
   'GitHub isn’t connected. Install the GitHub CLI (gh) and run gh auth login to push or open PRs.'
+
+/** The GitLab twin: merge requests need a signed-in GitLab CLI. Push is a plain `git push` and
+ *  never needs it. */
+export const gitlabNotConnectedNotice =
+  'GitLab isn’t connected. Install the GitLab CLI (glab) and run glab auth login to open merge requests.'

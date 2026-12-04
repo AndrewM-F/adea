@@ -536,6 +536,18 @@
       "body": "{ worktreeId: string; direction: 'stage'|'unstage'; hunks: DiffHunk[]<=200 }",
       "reply": "MutationPlan"
     },
+    "dev.git.pushCommit": {
+      "capabilities": ["dev.git.write"],
+      "resource": "worktree:required",
+      "body": "{ planId: string; planDigest: sha256 }",
+      "reply": "GitPushResult"
+    },
+    "dev.git.pushPlan": {
+      "capabilities": ["dev.git.write"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string; ref: string; expectedLocalSha: sha; remoteName?: string }",
+      "reply": "MutationPlan"
+    },
     "dev.git.restoreCommit": {
       "capabilities": ["dev.git.write"],
       "resource": "worktree:required",
