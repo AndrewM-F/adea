@@ -23,7 +23,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { root } from './package-channels'
 
 const policyDir = join(root, 'apps/desktop/release-policy')
-const releaseCli = join(root, 'apps/desktop/node_modules/.bin/adea-release')
+const defaultReleaseCli = join(root, 'apps/desktop/node_modules/.bin/adea-release')
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
 export const PROOF_IMAGES = {
@@ -165,12 +165,12 @@ async function feedReleases(work: string, feed: string, tags: string[]): Promise
 
 const plans = new Map<string, Promise<{ out: string; track: string }>>()
 /** Plans one release once per run with the installed planner; the APT suite follows its track. */
-const plan = (work: string, release: Release) => {
+const plan = (work: string, release: Release, releaseCli: string) => {
   const key = join(work, release.tag)
-  if (!plans.has(key)) plans.set(key, planOnce(work, release))
+  if (!plans.has(key)) plans.set(key, planOnce(work, release, releaseCli))
   return plans.get(key)!
 }
-async function planOnce(work: string, release: Release) {
+async function planOnce(work: string, release: Release, releaseCli: string) {
   const manifest = JSON.parse(await readFile(release.manifest, 'utf8')) as Manifest
   const policy = JSON.parse(await readFile(join(policyDir, 'package-channels.json'), 'utf8'))
   const track = manifest.channel === 'stable' ? 'stable' : 'daily'
@@ -243,13 +243,14 @@ async function proveApt(
   releases: Release[],
   key: { home: string; fpr: string },
   fixture: boolean,
-  ca: string | undefined
+  ca: string | undefined,
+  releaseCli: string
 ) {
   const results: ProofResult[] = []
   const repos: string[] = []
   let sources = ''
   for (const release of releases) {
-    const { out, track } = await plan(work, release)
+    const { out, track } = await plan(work, release, releaseCli)
     sources = await readFile(join(out, 'apt/adea-desktop.sources'), 'utf8')
     const aptPolicy = JSON.parse(await readFile(join(policyDir, 'apt-repository.json'), 'utf8'))
     const debName = `Adea-${release.tag}-linux-x64.deb`
@@ -323,14 +324,15 @@ async function proveRpm(
   releases: Release[],
   key: { home: string; fpr: string },
   fixture: boolean,
-  ca: string | undefined
+  ca: string | undefined,
+  releaseCli: string
 ) {
   const build = join(work, 'rpm-build')
   await mkdir(join(build, 'SOURCES'), { recursive: true })
   await mkdir(join(build, 'SPECS'), { recursive: true })
   let repoFile = ''
   for (const release of releases) {
-    const { out } = await plan(work, release)
+    const { out } = await plan(work, release, releaseCli)
     const tarball = `Adea-${release.tag}-linux-x64.tar.zst`
     await cp(release.files[tarball]!, join(build, 'SOURCES', tarball))
     await cp(join(out, 'rpm/adea.spec'), join(build, 'SPECS', `adea-${release.tag}.spec`))
@@ -455,9 +457,11 @@ export async function prove(
     feed?: string
     tags?: string[]
     ca?: string
+    /** The release-tools CLI; tests point it at a stand-in. */
+    releaseCli?: string
   }>
 ) {
-  const { channels, out, feed, tags, ca } = options
+  const { channels, out, feed, tags, ca, releaseCli = defaultReleaseCli } = options
   if (!isAbsolute(out)) throw new Error('Expected an absolute output directory')
   if (feed && (tags?.length !== 2 || !tags.every((tag) => TAG.test(tag))))
     throw new Error('--feed needs --from <tag> and --to <tag>')
@@ -474,8 +478,10 @@ export async function prove(
   try {
     const key = { home, fpr: proofKey(home) }
     releases = feed ? await feedReleases(work, feed, tags!) : await fixtureReleases(work)
-    if (channels.includes('apt')) results.push(...(await proveApt(work, releases, key, !feed, ca)))
-    if (channels.includes('rpm')) results.push(...(await proveRpm(work, releases, key, !feed, ca)))
+    if (channels.includes('apt'))
+      results.push(...(await proveApt(work, releases, key, !feed, ca, releaseCli)))
+    if (channels.includes('rpm'))
+      results.push(...(await proveRpm(work, releases, key, !feed, ca, releaseCli)))
   } finally {
     sh('gpgconf', ['--homedir', home, '--kill', 'all'])
     await rm(home, { recursive: true, force: true })
@@ -499,7 +505,10 @@ export async function prove(
   return proof
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export async function main(
+  argv: readonly string[],
+  testing: Readonly<{ releaseCli?: string }> = {}
+): Promise<number> {
   const [which, out, ...rest] = argv
   const option = (name: string) => {
     const at = rest.indexOf(name)
@@ -523,6 +532,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       feed,
       tags: feed ? [from ?? '', to ?? ''] : undefined,
       ca: option('--ca') && resolve(option('--ca')!),
+      ...testing,
     })
     for (const result of proof.results) {
       const failed = result.steps.find((step) => !step.ok)
