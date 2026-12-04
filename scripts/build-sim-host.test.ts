@@ -101,4 +101,6 @@ test('dedicated Worker builds for workerd and Wrangler and fails closed without 
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
-})
+  // A build, a workerd start and a Wrangler dry run (itself allowed 30 seconds): Bun's 5-second
+  // default is shorter than the work, so a loaded machine timed the case out before it finished.
+}, 60_000)

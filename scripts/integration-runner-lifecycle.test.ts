@@ -1461,6 +1461,9 @@ test('the integration lane builds the compiled spatial package before the suites
   const provisioning = calls.findIndex((call) => call.startsWith('docker compose --project-name'))
   const suites = calls.findIndex((call) => call.startsWith('bun --conditions=react-server test'))
   expect(build).toBeGreaterThan(-1)
+  // The server modules the suites import also need the compiled types package, built first.
+  expect(calls.indexOf('bun run --cwd packages/types build')).toBeGreaterThan(-1)
+  expect(build).toBeGreaterThan(calls.indexOf('bun run --cwd packages/types build'))
   // The build precedes the provisioning and the suites, so a clean checkout has the compiled
   // entry before any suite can import it. The provisioning and its cleanup are unchanged.
   expect(provisioning).toBeGreaterThan(build)
@@ -1495,10 +1498,21 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
       join(directory, 'packages/spatial'),
       join(directory, 'node_modules/@adea-ai/spatial')
     )
+    // The types package the server module imports at runtime, also with no compiled output: the
+    // lane builds it before the spatial package, so the clean checkout does not borrow the
+    // repository's own build of it. Its dependencies are the repository's installed ones.
+    cpSync(join(repositoryRoot, 'packages/types'), join(directory, 'packages/types'), {
+      recursive: true,
+      filter: (source) =>
+        !['dist', 'node_modules'].some((excluded) =>
+          source.startsWith(join(repositoryRoot, 'packages/types', excluded))
+        ),
+    })
     symlinkSync(
-      join(repositoryRoot, 'packages/types'),
-      join(directory, 'node_modules/@adea-ai/types')
+      join(repositoryRoot, 'packages/types/node_modules'),
+      join(directory, 'packages/types/node_modules')
     )
+    symlinkSync(join(directory, 'packages/types'), join(directory, 'node_modules/@adea-ai/types'))
     symlinkSync(
       join(repositoryRoot, 'node_modules/bun-types'),
       join(directory, 'node_modules/bun-types')
@@ -1522,8 +1536,20 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
     }
 
     const module = join(directory, 'apps/web/src/server/sim-launch-service.ts')
-    // Nothing is compiled yet, so the import the lane depends on cannot resolve.
+    // Nothing is compiled yet, so the imports the lane depends on cannot resolve.
+    expect(existsSync(join(directory, 'packages/types/dist/index.js'))).toBe(false)
     expect(existsSync(join(directory, 'packages/spatial/dist/sim-bridge/index.js'))).toBe(false)
+    expect(resolvesUnderLaneConditions(module, directory)).toBe(false)
+
+    // The lane builds the types package first, as it does before the spatial package.
+    const types = spawnSync('bun', ['run', '--cwd', join(directory, 'packages/types'), 'build'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 300_000,
+    })
+    expect(types.status, types.stderr).toBe(0)
+    expect(existsSync(join(directory, 'packages/types/dist/index.js'))).toBe(true)
+    // The spatial package is still not compiled, so the Sim bridge alone still cannot resolve.
     expect(resolvesUnderLaneConditions(module, directory)).toBe(false)
 
     // The lane's build prerequisite produces the compiled entry the export map names.
