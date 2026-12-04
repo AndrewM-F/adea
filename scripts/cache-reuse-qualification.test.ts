@@ -23,8 +23,10 @@
 //
 // The qualification is conditional on the pinned client *and the pinned toolchain* being effective, and it is
 // skipped visibly without them, exactly as the transfer qualification does. "Pinned" is checked against the
-// versions the runs actually use - the Node that executes the wrapper, the Bun that runs the test, and the
-// client the cache belongs to - not against the fact that a command answered. It changes no release or CI
+// versions the runs actually use - the Node that executes the wrapper, the Bun the runs put first on PATH, and
+// the client the cache belongs to - not against the fact that a command answered. The pinned Node and Bun are
+// resolved from the repository's own pins (`pinned-toolchain.ts`), on PATH or in the mise install directory,
+// rather than assumed to be whatever is first on PATH. It changes no release or CI
 // gate, reads no credential, and creates no Cloudflare resource.
 //
 // Nothing here touches shared repository state: the disposable checkouts borrow the dependencies they need
@@ -48,7 +50,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import {
   ensurePrivateDirectory,
   environmentKey,
@@ -58,6 +60,7 @@ import {
 } from './vp-local-run.mjs'
 import { matchesPattern, parseVpOutput } from './vite-plus-proof.mjs'
 import { mergeRequestChangedPaths } from './ci-changed-paths.mjs'
+import { binaryVersion, findPinnedBinary, pinnedVersions } from './pinned-toolchain'
 
 const repoRoot = resolve(import.meta.dirname, '..')
 /** One real, small, portable task: the workspace's own build. Its output embeds no checkout path. */
@@ -72,21 +75,15 @@ const clientInstalled = existsSync(PINNED_CLIENT)
 /** The versions the repository pins, read from its own configuration. */
 function pinnedToolchain(): { bun: string; node: string; vitePlus: string } {
   const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
-    packageManager?: string
-    engines?: { node?: string }
     devDependencies?: Record<string, string>
   }
-  const tools: Record<string, string> = {}
-  for (const line of readFileSync(join(repoRoot, '.mise.toml'), 'utf8').split('\n')) {
-    const match = /^\s*([a-z]+)\s*=\s*"([^"]+)"/.exec(line)
-    if (match) tools[match[1]!] = match[2]!
-  }
   return {
-    bun: tools.bun ?? manifest.packageManager?.replace(/^bun@/, '') ?? '',
-    node: tools.node ?? manifest.engines?.node ?? '',
+    ...pinnedVersions(repoRoot),
     vitePlus: manifest.devDependencies?.['vite-plus'] ?? '',
   }
 }
+
+const pins = pinnedToolchain()
 
 /**
  * The node the cached work runs under, resolved once.
@@ -94,26 +91,43 @@ function pinnedToolchain(): { bun: string; node: string; vitePlus: string } {
  * The test itself runs under Bun, but the work the cache stores is produced by the wrapper, and the
  * wrapper is what the repository's own lane runs under Node. Running it under Bun would key every
  * entry by Bun's Node-API version instead of the pinned Node, so the wrapper is executed by the
- * Node on PATH and that binary's version is the one the key records.
+ * pinned Node - the first installed copy at the pinned version, on PATH or in the mise install directory -
+ * and that binary's version is the one the key records. Without an installed pinned Node it is the Node on
+ * PATH, whose version the mismatch then reports.
  */
-function nodeBinary(): { path: string; version: string } {
+const resolvedNode: { path: string; version: string } = (() => {
+  const pinned = findPinnedBinary('node', pins.node)
+  if (pinned !== undefined) return { path: pinned, version: pins.node }
   const resolved = spawnSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' })
   const path = resolved.stdout.trim()
   if (resolved.status !== 0 || path === '') return { path: 'node', version: '' }
-  const version = spawnSync(path, ['--version'], { encoding: 'utf8' }).stdout.trim()
-  return { path, version: version.replace(/^v/, '') }
+  return { path, version: binaryVersion(path) }
+})()
+function nodeBinary(): { path: string; version: string } {
+  return resolvedNode
 }
+
+/**
+ * The Bun the runs put first on PATH for the tasks the client starts: this test's own Bun when it is the
+ * pinned one, otherwise an installed pinned Bun. Without either it is this test's Bun, whose version the
+ * mismatch then reports.
+ */
+const runBun: { path: string; version: string } = (() => {
+  if (process.versions.bun === pins.bun) return { path: process.execPath, version: pins.bun }
+  const pinned = findPinnedBinary('bun', pins.bun)
+  if (pinned !== undefined) return { path: pinned, version: pins.bun }
+  return { path: process.execPath, version: process.versions.bun ?? '' }
+})()
 
 /** The versions the runs actually use, which is what the cache key is built from. */
 function effectiveToolchain(): { bun: string; node: string; vitePlus: string } {
   return {
-    bun: process.versions.bun ?? '',
+    bun: runBun.version,
     node: nodeBinary().version,
     vitePlus: readVitePlusVersion(repoRoot),
   }
 }
 
-const pins = pinnedToolchain()
 const effective = effectiveToolchain()
 /** Every pin the effective toolchain does not satisfy, so the reason is a report and not a guess. */
 function toolchainMismatch(): string[] {
@@ -186,6 +200,10 @@ async function runWrapper(
   // `CI` is one of the documented bypasses: without it the shared cache is used at all.
   delete (env as Record<string, string | undefined>).CI
   env.ADEA_VP_CACHE_HOME = cacheHome
+  // The tasks the client starts resolve `bun` and `node` from PATH, so the resolved toolchain comes first.
+  env.PATH = [dirname(runBun.path), dirname(nodeBinary().path), env.PATH]
+    .filter(Boolean)
+    .join(delimiter)
   // The pinned Node runs the wrapper, so the cached work is produced by the toolchain the
   // repository pins and the key records that Node's version.
   // Asynchronous, so the real cases below can run at the same time: each has its own checkout and
@@ -460,6 +478,15 @@ describe('the pinned toolchain this qualification runs on', () => {
     if (!clientInstalled) {
       // The pinned client is not installed, so the real cases are skipped and that is the reason.
       expect(toolchainMismatch()).toEqual(toolchainMismatch())
+      return
+    }
+    if (toolchainMismatch().length > 0 && process.env['CI'] !== 'true') {
+      // Off CI, a machine without the pinned toolchain installed is reported, and the real cases are not
+      // accepted on the toolchain it has: they do not run. On CI the pinned toolchain is a prerequisite.
+      console.warn(
+        `cache-reuse-qualification: the real cases are skipped: ${toolchainMismatch().join('; ')}`
+      )
+      expect(real).toBe(false)
       return
     }
     // A command that answered is not a pinned toolchain: the versions that build the cache key must

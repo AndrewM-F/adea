@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { createCommandSurface } from '../apps/desktop/shell/src/commands'
+import { importAfterWorkspaceBuild } from './workspace-build-prerequisite'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+// The command surface's source imports built workspace packages, so it loads after the workspace
+// build; the cases that only read source run either way.
+const commands = await importAfterWorkspaceBuild(() => import('../apps/desktop/shell/src/commands'))
+if (commands.unbuilt) console.warn(`skipping the command surface cases: ${commands.unbuilt}`)
 const authModule = join(root, 'packages/auth/src/desktop.ts')
 const shellCommands = join(root, 'apps/desktop/shell/src/commands.ts')
 
@@ -92,13 +96,13 @@ describe('desktop shell auth commands', () => {
     expect(source.match(/clear\('auth-callback\.json'\)/g)).toHaveLength(1)
   })
 
-  test('consumes the stored callback exactly once', () => {
+  test.skipIf(!commands.module)('consumes the stored callback exactly once', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-auth-'))
     try {
       const callback = 'adea://auth/callback?code=code-123&nonce=nonce-123&state=state-123'
       mkdirSync(join(dataDir, 'desktop-state'), { recursive: true })
       writeFileSync(join(dataDir, 'desktop-state', 'auth-callback.json'), JSON.stringify(callback))
-      const invoke = createCommandSurface(dataDir)
+      const invoke = commands.module!.createCommandSurface(dataDir)
 
       expect(invoke('desktop_auth_take_callback')).toEqual({ ok: true, value: callback })
       expect(existsSync(join(dataDir, 'desktop-state', 'auth-callback.json'))).toBe(false)
@@ -109,10 +113,10 @@ describe('desktop shell auth commands', () => {
     }
   })
 
-  test('refuses unknown commands instead of evaluating them', () => {
+  test.skipIf(!commands.module)('refuses unknown commands instead of evaluating them', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-auth-'))
     try {
-      const invoke = createCommandSurface(dataDir)
+      const invoke = commands.module!.createCommandSurface(dataDir)
 
       expect(invoke('desktop_auth_surprise')).toEqual({
         error: 'unknown command: desktop_auth_surprise',
