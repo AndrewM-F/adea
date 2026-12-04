@@ -2054,6 +2054,25 @@ describe('Pi device manager', () => {
     expect(guest.instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
   })
 
+  test('the device-local host names a keyring head file, so it takes its local session keyring', async () => {
+    // pi-host 10.3.7 and later refuse every keyring when no head file is named; the local session
+    // installs one, so without the file every Agent view call failed (LOCAL_HOST_KEYRING_REFUSED).
+    const guest = manager()
+    guest.state.session = undefined
+    guest.state.workspace = undefined
+    expect(await guest.instance.reconcile()).toBe('running')
+    expect(guest.started.filter((entry) => entry.startsWith('relay'))).toEqual([])
+    const input = guest.hostInputs[0]!
+    const workspaceId = input.pairing.controlPlaneWorkspaceId
+    expect(input.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
+    expect(input.keyringHeadFile).toBe(
+      join(guest.directory, 'components', 'pi-relay', `${workspaceId}.keyring.json.head.json`)
+    )
+    // No desktop keyring backs a device-local pairing: nothing is seeded, and the host anchors its
+    // first keyring to this machine's own key.
+    expect(existsSync(input.keyringHeadFile!)).toBe(false)
+  })
+
   test('a development override names a bundle; a release build only runs the pinned one', () => {
     const environment = {
       ADEA_PI_HOST_BUNDLE: '/tmp/pi-host.js',
