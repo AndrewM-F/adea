@@ -100,6 +100,10 @@ export const Route = createRootRoute({
       actionLabel={`Open ${PRODUCT.name}`}
     />
   ),
+  // The error page below says nothing about the cause, and the router only warns "Error in route
+  // match". Log the error itself so the desktop log (which forwards the console) carries it.
+  onCatch: (error) =>
+    console.error(`[route] Unable to open the app: ${error?.stack ?? String(error)}`),
   errorComponent: () => (
     <RootStatePage
       alert
