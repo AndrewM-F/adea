@@ -23,7 +23,13 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
-import type { UsageLimitAccount, UsageLimitProvider, UsageLimitsService } from './platform'
+import {
+  tightestUsageWindow,
+  type UsageLimitAccount,
+  type UsageLimitProvider,
+  type UsageLimitWindow,
+  type UsageLimitsService,
+} from './platform'
 import { focusWithAttentionOnMount } from './focus-attention'
 import { ProviderMark } from './provider-mark'
 
@@ -72,6 +78,12 @@ function connectedOnly(
   return !account.detected && Boolean(elsewhere?.has(account.provider))
 }
 
+/** The windows with the one the bar shows (the tightest) first, the rest in their own order. */
+function leadingTightest(windows: readonly UsageLimitWindow[]): UsageLimitWindow[] {
+  const tightest = tightestUsageWindow(windows)
+  return tightest ? [tightest, ...windows.filter((window) => window !== tightest)] : [...windows]
+}
+
 /** The row's one line: plan and windows when read, else why not. */
 export function usageLimitSummary(
   account: UsageLimitAccount,
@@ -82,7 +94,7 @@ export function usageLimitSummary(
   // A failed read keeps the last good figures, followed by why the latest read failed.
   if ((account.state === 'ok' || account.stale) && account.windows.length > 0)
     return `${plan}${[
-      ...account.windows.map(
+      ...leadingTightest(account.windows).map(
         (window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`
       ),
       ...(account.stale && account.message ? [account.message] : []),
@@ -183,7 +195,7 @@ export function UsageLimitsPane(props: {
                   <div class="flex min-w-0 flex-1 flex-col gap-1">
                     <span class="truncate text-sm font-medium">{account.label}</span>
                     <span
-                      class="truncate text-sm text-muted-foreground"
+                      class="text-sm text-pretty text-muted-foreground"
                       title={
                         account.fetchedAt
                           ? `Read ${new Date(account.fetchedAt).toLocaleString()}`
@@ -192,7 +204,12 @@ export function UsageLimitsPane(props: {
                     >
                       {usageLimitSummary(account, props.connectedElsewhere)}
                     </span>
-                    <Show when={(account.state === 'ok' || account.stale) && account.windows[0]}>
+                    <Show
+                      when={
+                        (account.state === 'ok' || account.stale) &&
+                        tightestUsageWindow(account.windows)
+                      }
+                    >
                       {(window) => (
                         <Progress
                           class="max-w-56"

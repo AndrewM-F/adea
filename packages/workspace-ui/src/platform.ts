@@ -764,6 +764,19 @@ export type UsageLimitAccount = Readonly<{
   stale?: boolean
 }>
 
+/**
+ * The window a subscription is shown by, on Home and in Settings › Providers alike: the one with
+ * the least left, since that is the limit that stops you first (a week at 1% left beats a 5-hour
+ * session at 48%). Ties keep the earlier (shorter) window.
+ */
+export function tightestUsageWindow(
+  windows: readonly UsageLimitWindow[]
+): UsageLimitWindow | undefined {
+  let low: UsageLimitWindow | undefined
+  for (const window of windows) if (!low || window.usedPercent > low.usedPercent) low = window
+  return low
+}
+
 export type UsageLimitsService = Readonly<{
   read(options?: Readonly<{ refresh?: boolean }>): Promise<readonly UsageLimitAccount[]>
   /** Turns a provider on or off; a `key` string stores a pasted key, null removes it. */
