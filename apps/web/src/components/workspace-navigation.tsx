@@ -2644,6 +2644,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           return workspaceHelpShortcuts(view())
         },
         search: true,
+        // The Help Center's "Edit shortcuts" opens Settings at the keyboard section.
+        shortcutsSection: 'keyboard',
       }}
     />
   )
