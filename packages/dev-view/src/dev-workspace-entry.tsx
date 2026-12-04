@@ -61,6 +61,7 @@ import { createDevKeyboardController } from './keyboard'
 import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from './shortcuts'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { resolveWorktreeContext } from './files/worktree-context'
+import { displayBranch } from './branch-name'
 import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
 import { KeyringNotice } from './keyring-notice'
@@ -3108,7 +3109,9 @@ function FileSourceControlSlot(props: {
       if (!scope || !ready) return
       void resolveWorktreeContext(props.runtime, scope, worktreeId)
         .then((context) => {
-          if (read === branchRead) setBranch(context?.branchLabel)
+          // The worktree read names the full ref; the bar names the branch as a person reads it.
+          const ref = context?.branchLabel
+          if (read === branchRead) setBranch(ref === undefined ? undefined : displayBranch(ref))
         })
         .catch(() => undefined)
     }

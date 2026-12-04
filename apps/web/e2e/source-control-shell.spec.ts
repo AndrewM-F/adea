@@ -276,9 +276,30 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
           await expect(toggle).toHaveAttribute('aria-expanded', String(open))
           if (open) {
             await expect(sidebar).toHaveClass(/dev-sidebar--open/)
+            // At the default text size the remembered width holds. Enlarged text raises the
+            // sidebar minimum (workspace-nav/sidebar-minimum.ts) so the switcher keeps "Home"
+            // whole: a narrower remembered width widens to it, a wider one keeps its width, and
+            // the sidebar's box follows the frame's width either way.
             await expect
-              .poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width))
-              .toBe(appliedWidth)
+              .poll(() =>
+                sidebar.evaluate((element) => {
+                  const width = element.getBoundingClientRect().width
+                  const frame = element.closest('.workspace-frame')!
+                  const applied = Number.parseFloat(
+                    getComputedStyle(frame).getPropertyValue('--conventional-sidebar-width')
+                  )
+                  return { width, follows: width === applied }
+                })
+              )
+              .toEqual(
+                fontSize === '100%'
+                  ? { width: appliedWidth, follows: true }
+                  : { width: expect.any(Number), follows: true }
+              )
+            if (fontSize !== '100%')
+              expect(
+                await sidebar.evaluate((element) => element.getBoundingClientRect().width)
+              ).toBeGreaterThanOrEqual(appliedWidth)
           } else await expect(sidebar).not.toHaveClass(/dev-sidebar--open/)
           await page.evaluate(() => {
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
