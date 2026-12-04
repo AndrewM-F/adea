@@ -86,6 +86,8 @@ export function SidebarSplit(props: {
   bottom?: JSX.Element
   /** The id of the bottom section. */
   bottomId?: string
+  /** Shown under the projects while there is no bottom section (the minimized Files bar). */
+  collapsed?: JSX.Element
 }) {
   const [chosenShare, setChosenShare] = createSignal(readSidebarSplit())
   // The group lays out once the sidebar has a height: mounted while hidden or before its styles
@@ -170,6 +172,7 @@ export function SidebarSplit(props: {
           <div class="dev-sidebar-split__section" data-sidebar-section="projects">
             {props.top}
           </div>
+          {props.collapsed}
         </div>
       }
     >

@@ -297,3 +297,6 @@ export { default as GitCompareArrows } from '@lucide/solid/icons/git-compare-arr
 export { default as GitFork } from '@lucide/solid/icons/git-fork'
 export { default as Ship } from '@lucide/solid/icons/ship'
 export { default as GalleryVerticalEnd } from '@lucide/solid/icons/gallery-vertical-end'
+export { default as CloudUpload } from '@lucide/solid/icons/cloud-upload'
+export { default as GitPullRequestCreate } from '@lucide/solid/icons/git-pull-request-create'
+export { default as PanelBottomClose } from '@lucide/solid/icons/panel-bottom-close'

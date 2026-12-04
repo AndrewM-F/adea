@@ -61,6 +61,10 @@ export type DevShortcutActions = {
   closeSession(): void
   /** Opens the rename dialog for the selected session. */
   renameSession(): void
+  /** Opens the sidebar's Files section, or minimizes it to its bar. */
+  toggleFiles?(): void
+  /** Opens the sidebar's Files section on Git. */
+  showGit?(): void
 }
 
 export const isMacPlatform = () => shortcutPlatform() === 'mac'
@@ -251,6 +255,8 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
       bind(`dev.pane-focus-${direction}`, () => actions.focusPaneInDirection(direction)),
       bind(`dev.pane-resize-${direction}`, () => actions.resizePane(direction)),
     ]),
+    bind('dev.files-toggle', () => actions.toggleFiles?.()),
+    bind('dev.git-show', () => actions.showGit?.()),
     move('dev.pane-move-right', 1, 'row'),
     move('dev.pane-move-left', -1, 'row'),
     move('dev.pane-move-down', 1, 'column'),

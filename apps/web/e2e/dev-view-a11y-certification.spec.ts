@@ -108,16 +108,13 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
   // The left utility slot (Files) starts open (files-section.ts FILES_SECTION_DEFAULT), so its
   // drag strip is there from the start. Its toolbar control closes and reopens it from the
   // keyboard, and the strip goes and comes with it.
-  const leftCollapse = page.getByRole('button', {
-    name: 'Collapse left utility sidebar',
-    exact: true,
-  })
+  const leftCollapse = page.getByRole('button', { name: 'Collapse files', exact: true })
   const leftStrip = page.getByRole('separator', { name: 'Resize Projects and Files' })
   await expect(leftCollapse).toHaveAttribute('aria-expanded', 'true')
   await expect(leftStrip).toHaveCount(1)
   await leftCollapse.focus()
   await page.keyboard.press('Enter')
-  const leftExpand = page.getByRole('button', { name: 'Expand left utility sidebar', exact: true })
+  const leftExpand = page.getByRole('button', { name: 'Expand files', exact: true })
   await expect(leftExpand).toHaveAttribute('aria-expanded', 'false')
   await expect(leftStrip).toHaveCount(0)
   await leftExpand.focus()

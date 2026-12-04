@@ -109,13 +109,19 @@
 }
 
 /* The branch takes the free room, so Fetch and Refresh sit at the trailing edge. */
-.dev-sc__branch {
+.dev-sc__branch,
+.dev-sc__remote {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dev-sc__remote {
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 
 /* A sentence-case status or error line in the git pane; section titles draw
@@ -144,8 +150,24 @@
   flex: none;
   align-items: center;
   gap: var(--spacing);
-  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
-  border-block-end: 1px solid var(--border);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2) calc(var(--spacing) * 1.5);
+}
+
+/* Publish Branch (Push once the branch has a pull or merge request), full width under the
+   message, as in VS Code. */
+.dev-sc__publish {
+  display: flex;
+  flex: none;
+  padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
+}
+
+.dev-sc__stage-all {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
 }
 
 /* History: 26px rows with a graph lane, avatar, subject and age (short hash on hover). */

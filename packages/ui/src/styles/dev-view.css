@@ -469,6 +469,51 @@
   overflow: hidden;
 }
 
+/* The section's bar: expanded, it heads the section with the branch and an accent Collapse
+   control; collapsed, it is all that stays of the section, at the sidebar's foot. It matches the
+   Files / Git switch's height so the sidebar does not jump. */
+.dev-sidebar-files__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--spacing) * 1.5);
+  padding: calc(var(--spacing) * 1) calc(var(--spacing) * 1.5) calc(var(--spacing) * 1)
+    calc(var(--spacing) * 2.5);
+  border-block-end: 1px solid var(--border);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.dev-sidebar-split > .dev-sidebar-files__bar {
+  border-block-start: 1px solid var(--border);
+  border-block-end: 0;
+}
+
+.dev-sidebar-files__bar-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.dev-sidebar-files__bar-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-sidebar-files__bar:not([data-expanded]) .dev-sidebar-files__bar-label {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.dev-sidebar-files__bar[data-expanded] > button {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
 /* The Files / Source control switch runs along the section's foot. */
 .dev-sidebar-files__switch {
   display: flex;
