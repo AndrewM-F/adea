@@ -6,7 +6,9 @@ import {
 } from '@adea-ai/auth/desktop'
 import {
   createWorkspaceRequestGuard,
+  createStartupRestoreHandoff,
   openDesktopWorkspaceForStartup,
+  transitionDesktopWorkspaceIdentity,
 } from '../src/lib/desktop-workspace-session'
 
 const saved: DesktopSession = {
@@ -79,6 +81,69 @@ test('eligible local workspace opens before a saved Adea login is read or refres
   await signedIn
   expect(opened).toEqual(['local', saved])
   expect(fixture.state().clears).toBe(0)
+})
+
+test('a delayed saved sign-in does not unmount a local workspace already in use', async () => {
+  const fixture = restoring()
+  const opened: string[] = []
+  let pending: DesktopSession | undefined
+  let localActive = false
+  let localDraft = ''
+  const handoff = createStartupRestoreHandoff({
+    isLocalWorkspaceActive: () => localActive,
+    defer: (session) => {
+      pending = session
+    },
+    open: async (session) => {
+      opened.push('saved')
+      transitionDesktopWorkspaceIdentity({
+        currentSession: undefined,
+        nextSession: session,
+        workspaceIds: ['local'],
+        invalidateWorkspace: () => {},
+        retireWorkspace: () => {
+          localDraft = ''
+        },
+        setSession: () => {},
+      })
+    },
+  })
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => {
+      localActive = true
+      opened.push('local')
+      return true
+    },
+    restore: () => fixture.manager.restore(),
+    openRestored: handoff.openRestored,
+  })
+  await fixture.requested.promise
+  localDraft = 'work in progress'
+  handoff.recordActivity()
+  fixture.network.resolve(Response.json(saved))
+  await signedIn
+  expect(opened).toEqual(['local'])
+  expect(pending).toEqual(saved)
+  expect(localDraft).toBe('work in progress')
+})
+
+test('activity before local startup does not prevent restoring a saved sign-in', async () => {
+  let localActive = false
+  const opened: DesktopSession[] = []
+  const handoff = createStartupRestoreHandoff({
+    isLocalWorkspaceActive: () => localActive,
+    defer: () => {
+      throw new Error('should not defer')
+    },
+    open: async (session) => {
+      if (session) opened.push(session)
+    },
+  })
+  handoff.recordActivity()
+  localActive = true
+  await handoff.openRestored(saved)
+  expect(opened).toEqual([saved])
 })
 
 test('a relaunch with no saved login keeps the local workspace as it is', async () => {

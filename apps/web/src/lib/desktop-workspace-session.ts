@@ -67,6 +67,48 @@ export function createWorkspaceRequestGuard() {
   })
 }
 
+/** Keep a local view in place when a saved session arrives after the person started using it. */
+export function createStartupRestoreHandoff(options: {
+  isLocalWorkspaceActive(): boolean
+  defer(session: DesktopSession): void
+  open(session?: DesktopSession): Promise<void>
+}) {
+  let localWorkspaceUsed = false
+  return {
+    recordActivity() {
+      if (options.isLocalWorkspaceActive()) localWorkspaceUsed = true
+    },
+    async openRestored(session?: DesktopSession) {
+      if (session && localWorkspaceUsed && options.isLocalWorkspaceActive()) {
+        options.defer(session)
+        return
+      }
+      await options.open(session)
+    },
+  }
+}
+
+/** Observe edits before target handlers can consume paste, drop, or other input events. */
+export function watchStartupWorkspaceActivity(target: EventTarget, record: () => void): () => void {
+  const events = [
+    'pointerdown',
+    'keydown',
+    'beforeinput',
+    'input',
+    'change',
+    'compositionstart',
+    'paste',
+    'cut',
+    'drop',
+    'adea:insert-text',
+    'adea:insert-files',
+  ]
+  for (const event of events) target.addEventListener(event, record, true)
+  return () => {
+    for (const event of events) target.removeEventListener(event, record, true)
+  }
+}
+
 export async function loadTemporaryWorkspaceCredential(
   load: () => Promise<string | null>,
   timeoutMs = 1_500
