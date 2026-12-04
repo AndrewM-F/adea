@@ -1,8 +1,13 @@
 import 'server-only'
 
+import { resolveDesktopSessionWithMembershipAndScope } from '@adea-ai/db'
 import { parseWorkspaceId } from '@adea-ai/types'
 import { Effect } from 'effect'
 
+import type { DesktopSessionRead } from '../desktop-auth'
+import { desktopSessionCompanion } from '../desktop-session-companion'
+import { isUuidV1ToV8 } from '../uuid-input'
+import type { WorkspaceMembership } from '../workspace-authorization'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
 import { settledStep } from './boundary'
 import { requestDatabaseClient } from './database'
@@ -47,11 +52,19 @@ export const guardWorkspaceRoute = (request: Request) =>
     if (rejected) return yield* Effect.fail(new WorkspaceRouteGuardRefused({ response: rejected }))
   })
 
-export const resolveWorkspaceRoutePrincipal = (request: Request) =>
+export const resolveWorkspaceRoutePrincipal = (
+  request: Request,
+  desktopSessionRead?: DesktopSessionRead
+) =>
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
     const database = yield* requestDatabaseClient
-    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    const resolution = yield* settledStep(() =>
+      authority.resolvePrincipal(request, {
+        database,
+        ...(desktopSessionRead ? { desktopSessionRead } : {}),
+      })
+    )
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     return resolution
   })
@@ -61,7 +74,9 @@ export const authorizeWorkspaceRoute = (
   resolution: WorkspacePrincipalResolution,
   permission: 'workspace.read' | 'workspace.update' | 'runtime.invoke',
   workspaceId: string,
-  pathIsValid = true
+  pathIsValid = true,
+  /** The membership this request already read for the principal and workspace (adea#324). */
+  membership?: WorkspaceMembership
 ) =>
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
@@ -73,6 +88,7 @@ export const authorizeWorkspaceRoute = (
     const decision = yield* Effect.promise(() =>
       authority.authorize(resolution.principal, permission, parseWorkspaceId(workspaceId), {
         database,
+        ...(membership !== undefined ? { membership } : {}),
       })
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -91,8 +107,23 @@ export const admitWorkspaceRoute = (
   Effect.gen(function* () {
     yield* guardWorkspaceRoute(request)
     if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-    yield* authorizeWorkspaceRoute(resolution, permission, workspaceId)
+    // A desktop session is read in the same statement as the caller's membership of the workspace
+    // (adea#292, adea#324): one round trip fewer on every desktop request to these routes, which run
+    // close to the Workers Free CPU limit. A cookie session, or a path id that is not a UUID, reads
+    // the membership separately exactly as before.
+    const companion = isUuidV1ToV8(workspaceId)
+      ? desktopSessionCompanion((db, lookup) =>
+          resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+        )
+      : undefined
+    const resolution = yield* resolveWorkspaceRoutePrincipal(request, companion?.desktopSessionRead)
+    yield* authorizeWorkspaceRoute(
+      resolution,
+      permission,
+      workspaceId,
+      true,
+      companion?.for(resolution.principal)?.membership
+    )
     return resolution
   })
 
