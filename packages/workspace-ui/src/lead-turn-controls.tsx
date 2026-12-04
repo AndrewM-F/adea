@@ -90,6 +90,8 @@ export function LeadTurnControls(props: {
    * model it was sent with, so picking a model afterwards cannot rescue it.
    */
   onSendAgain?: (messageId: string) => Promise<void>
+  /** Layout classes for the card, such as its margins where it sits in a transcript. */
+  class?: string
   /**
    * Reports the message of the turn shown here, and whether that turn was refused before anything
    * ran because this computer's agent host did not answer it. The transcript then shows the message
@@ -358,7 +360,8 @@ export function LeadTurnControls(props: {
     <section
       aria-label="Workspace lead turn"
       class={cn(
-        'mx-5 mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
+        'mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
+        props.class,
         { hidden: !shown() }
       )}
     >

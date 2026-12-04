@@ -122,10 +122,12 @@ export function ComposerPill(props: ComposerPillProps): JSX.Element {
                 if (typeof value === 'string') onChange()(value)
               }}
             >
-              <For each={props.options}>
+              {/* Keyed by value: a host rebuilds its options on every live update, and rows
+                  keyed by object were torn down under the pointer while the menu was open. */}
+              <For each={props.options} keyed={(option) => option.value}>
                 {(option) => (
-                  <DropdownMenuRadioItem value={option.value} closeOnSelect>
-                    {option.label}
+                  <DropdownMenuRadioItem value={option().value} closeOnSelect>
+                    {option().label}
                   </DropdownMenuRadioItem>
                 )}
               </For>

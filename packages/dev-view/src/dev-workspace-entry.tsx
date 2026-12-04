@@ -24,11 +24,9 @@ import '@adea-ai/app-ui/dev-view.css'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
-  Folder,
   FolderTree,
   TerminalSquare,
   GitBranch,
-  PanelBottomClose,
   PanelRightClose,
   PanelRightOpen,
   ArrowRight,
@@ -52,8 +50,8 @@ import { Portal } from '@solidjs/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
-import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from './shortcuts'
-import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
+import { FilesSectionBar } from './sidebar/files-section-bar'
 import { resolveWorktreeContext } from './files/worktree-context'
 import { displayBranch } from './branch-name'
 import { tildePath } from './source-control-app/model/local-clones'
@@ -2627,6 +2625,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           registerNewSession={(open) => {
             openNewSessionPanel = open
           }}
+          sessionTabs={devSessionTabsOn() && !fixtureMode()}
           sessionTabsMount={devSessionTabsOn() ? sessionTabsMount() : undefined}
           registerSessionTabs={(api) => {
             sessionTabs = api
@@ -2943,62 +2942,6 @@ function PaneProviderState(props: {
           </Show>
         </Show>
       </p>
-    </div>
-  )
-}
-
-/**
- * The Files section's bar. Expanded, it heads the section with what the shown pane acts on (the
- * workspace folder for Files, the branch for Git) and an accent Collapse control; collapsed, it
- * is all that stays of the section, at the sidebar's foot, reading "Files" with the control that
- * opens it again. Same height as the Files / Git switch, so the sidebar does not jump.
- */
-function FilesSectionBar(props: {
-  expanded: boolean
-  label?: string | undefined
-  /** The glyph before the label: a folder for Files (and SSH folders), a branch for Git. */
-  icon?: 'folder' | 'branch'
-  onToggle(): void
-}) {
-  const action = () => (props.expanded ? 'Collapse files' : 'Expand files')
-  return (
-    <div class="dev-sidebar-files__bar" data-expanded={props.expanded ? '' : undefined}>
-      <Show when={props.expanded}>
-        <Show
-          when={props.icon === 'folder'}
-          fallback={<GitBranch class="dev-sidebar-files__bar-icon" aria-hidden="true" />}
-        >
-          <Folder class="dev-sidebar-files__bar-icon" aria-hidden="true" />
-        </Show>
-      </Show>
-      <span class="dev-sidebar-files__bar-label" title={props.label}>
-        {props.expanded ? (props.label ?? 'Files') : 'Files'}
-      </span>
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip={action()}
-        tooltipShortcut={chordCaps('dev.files-toggle', platformModifierKey())}
-        aria-keyshortcuts={ariaKeyshortcuts('dev.files-toggle')}
-        aria-label={action()}
-        aria-expanded={props.expanded ? 'true' : 'false'}
-        aria-controls={props.expanded ? 'dev-utility-panel-left' : undefined}
-        onClick={(event) => {
-          const hadFocus = document.activeElement === event.currentTarget
-          props.onToggle()
-          // The bar swaps between the section's head and the sidebar's foot; keep focus on its
-          // control so the keyboard can flip it straight back.
-          if (hadFocus)
-            requestAnimationFrame(() =>
-              document.querySelector<HTMLElement>('.dev-sidebar-files__bar > button')?.focus()
-            )
-        }}
-      >
-        <Show when={props.expanded} fallback={<FolderTree aria-hidden="true" />}>
-          <PanelBottomClose aria-hidden="true" />
-        </Show>
-      </ActionButton>
     </div>
   )
 }

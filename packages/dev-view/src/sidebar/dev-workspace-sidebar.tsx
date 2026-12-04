@@ -138,6 +138,11 @@ import {
   type DevNavMarks,
 } from './nav-marks'
 import { onGitButlerState } from '../gitbutler/state-events'
+import {
+  cachedGitButlerState,
+  knownWorktreeMode,
+  rememberGitButlerState,
+} from '../gitbutler/worktree-mode'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
 import { shortcutTooltip } from '../shortcut-tooltip'
 
@@ -333,6 +338,13 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * layout, where sessions sit under their project in the sidebar.
    */
   sessionTabsMount?: HTMLElement
+  /**
+   * The host shows session tabs (the horizontal layout). The tabs' mount is a ref the host sets
+   * after its first render; this says the layout from the first frame, so the sidebar lists only
+   * projects at once instead of drawing the vertical layout's session rows until the mount lands.
+   * Defaults to whether a mount is given.
+   */
+  sessionTabs?: boolean
   /** Registers the session tabs' keyboard moves (next, previous, go to tab N). */
   registerSessionTabs?: (api: DevSessionTabsApi) => void
   /** The selected project's main checkout, which Files shows while no session is selected. */
@@ -541,8 +553,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const [pendingLeafId, setPendingLeafId] = createSignal<string>()
   const [diffTick, setDiffTick] = createSignal(0)
   // The runtime's source-control state; undefined (fixtures, a runtime without GitButler support,
-  // or before the first read) keeps today's worktree mode.
-  const [gitButler, setGitButler] = createSignal<GitButlerState>()
+  // or before the first read) keeps today's worktree mode. A remount starts from this page's last
+  // read for the scope, so switching back into Dev draws the rows the person last saw.
+  const [gitButler, setGitButler] = createSignal<GitButlerState | undefined>(
+    untrack(() => (props.fixture ? undefined : cachedGitButlerState(props.scope)))
+  )
+  /** The first GitButler read answered (or failed: a runtime without GitButler support). */
+  const [gitButlerSettled, setGitButlerSettled] = createSignal(false)
   const [consentCard, setConsentCard] = createSignal<GitButlerState>()
   let gitButlerClient: GitButlerClient | undefined
   let gitButlerRuntime: DevRuntimeService | undefined
@@ -556,8 +573,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return gitButlerClient
   }
   const [consentClient, setConsentClient] = createSignal<GitButlerClient>()
+  /**
+   * The worktree mode, or undefined while it is not known yet: before the first GitButler read
+   * answers on a scope this device has never read. Worktree-mode controls wait for it rather than
+   * guessing "on" and flashing for people who turned worktrees off.
+   */
+  const worktreeMode = (): 'on' | 'off' | undefined => {
+    const state = gitButler()
+    if (state) return state.worktrees === false ? 'off' : 'on'
+    // A settled read with no state is a runtime without GitButler support: worktree mode.
+    if (gitButlerSettled()) return 'on'
+    return knownWorktreeMode(props.scope)
+  }
   /** Worktrees OFF: sessions share the main checkout, each on its own GitButler branch. */
-  const worktreesOff = () => gitButler()?.worktrees === false
+  const worktreesOff = () => worktreeMode() === 'off'
+  /** Worktrees ON, and known to be: the New worktree row, buttons and shortcut. */
+  const worktreesOn = () => worktreeMode() === 'on'
 
   const production = () => !props.fixture && Boolean(props.scope)
   const activeWorkspaceId = () =>
@@ -733,14 +764,23 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // ─── Runtime reads ────────────────────────────────────────────────────────
   const gitButlerRead = createLatest()
   const readGitButler = async (): Promise<GitButlerState | undefined> => {
-    if (!production() || !props.scope) return undefined
+    const scope = props.scope
+    if (!production() || !scope) return undefined
     const current = gitButlerRead.begin()
     try {
       const next = await (await loadGitButler()).status()
-      if (current()) setGitButler(next)
+      if (current()) {
+        setGitButler(next)
+        setGitButlerSettled(true)
+        rememberGitButlerState(scope, next)
+      }
       return next
     } catch {
       // A runtime without GitButler support keeps worktree mode.
+      if (current()) {
+        setGitButlerSettled(true)
+        rememberGitButlerState(scope, null)
+      }
       return undefined
     }
   }
@@ -752,6 +792,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       if (!production()) return
       gitButlerRead.invalidate()
       setGitButler(next)
+      setGitButlerSettled(true)
+      rememberGitButlerState(props.scope, next)
     })
   )
 
@@ -805,6 +847,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       setPeers([])
       setDiffs(new Map())
       setGitButler(undefined)
+      setGitButlerSettled(false)
       return
     }
     void untrack(refresh)
@@ -1063,8 +1106,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!scope) return 'Dev Runtime isn’t ready yet.'
     const actions = await loadActions()
     const failures: string[] = []
+    // Closed one by one: a session no agent was prompted in is deleted, not archived.
     for (const session of sessions) {
-      const result = await actions.archiveSession(props.runtime, scope, session)
+      const result = await actions.closeSession(props.runtime, scope, session)
       if (!result.ok) failures.push(result.message)
     }
     await props.onBindingsChanged()
@@ -1732,7 +1776,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const openNewWorktreeFromShortcut = () => {
-    if (!production() || worktreesOff()) return
+    if (!production() || !worktreesOn()) return
     openWorktreePopover('row', defaultWorktreeProject())
   }
 
@@ -2180,7 +2224,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   // ─── Horizontal layout: projects in the sidebar, sessions as tabs ─────────
-  const horizontal = () => devSessionTabsOn() && !props.fixture && Boolean(props.sessionTabsMount)
+  const horizontal = () =>
+    devSessionTabsOn() && !props.fixture && (props.sessionTabs ?? Boolean(props.sessionTabsMount))
   const allProjects = () =>
     source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
   const selectedNavProject = createMemo(() =>
@@ -2455,12 +2500,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     onCreateLeaf={(project) => newSession(project)}
                     onLeafMenuAction={leafAction}
                     projectsLeading={
-                      production() && !worktreesOff() && activeProjects().length > 0
+                      production() && worktreesOn() && activeProjects().length > 0
                         ? newWorktreeRow()
                         : undefined
                     }
                     projectActions={
-                      production() && !worktreesOff()
+                      production() && worktreesOn()
                         ? (project, actions) =>
                             source().peerProjects.has(project.id)
                               ? undefined

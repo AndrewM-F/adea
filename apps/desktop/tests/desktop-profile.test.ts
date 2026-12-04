@@ -24,6 +24,7 @@ import {
   isolatedDesktopDataDir,
   DesktopProfileError,
   parseDesktopProfile,
+  readsHostSignIns,
 } from '../shell/src/desktop-profile'
 import { DESKTOP_AUTH_SERVICE } from '../shell/src/desktop-auth-store'
 import { VAULT_KEY_SERVICE } from '../shell/src/dev-runtime/vault'
@@ -177,6 +178,23 @@ describe('an isolated data directory gets its own Herdr Core session (adea #272)
       session
     )
     expect(activeCoreSessionName(null, { HOME, ADEA_DATA_DIR: `${CERT_DIR}-2` })).not.toBe(session)
+  })
+
+  test("only the default install and the Adea (Dev) app read other tools' sign-ins", () => {
+    // The default install.
+    expect(readsHostSignIns(null, { HOME })).toBe(true)
+    // An acceptance or certification run beside it never does.
+    expect(readsHostSignIns(null, { HOME, ADEA_DATA_DIR: CERT_DIR })).toBe(false)
+    expect(readsHostSignIns('acc', { HOME })).toBe(false)
+    // The developer app keeps its own data directory but is the developer's own app.
+    const live = `${HOME}/Library/Application Support/Adea Live`
+    expect(readsHostSignIns(null, { HOME, ADEA_DATA_DIR: live, ADEA_DEVELOPER_APP: '1' })).toBe(
+      true
+    )
+    // A named profile stays isolated even inside the developer app.
+    expect(readsHostSignIns('acc', { HOME, ADEA_DATA_DIR: live, ADEA_DEVELOPER_APP: '1' })).toBe(
+      false
+    )
   })
 
   test('a profile names its own session whatever the data directory', () => {

@@ -21,8 +21,11 @@ SDK, a telemetry beacon or a credential read that this page does not list.
   and nowhere else. Where ssh cannot share one login across a dial (Windows), it is kept in memory
   for at most a minute for that dial's next ssh, never on disk. The OS notification for a waiting
   question has fixed text: no machine, host or ssh wording reaches the OS.
-- No other tool's sign-in is read before you ask. Usage limits reads Claude Code, Codex, Cursor or
-  OpenCode sign-ins only after you click Connect on that row.
+- Usage limits reads another tool's sign-in only to ask that tool's own provider how much of your
+  plan is left. Codex's sign-in file and Claude Code's credentials file (Linux and Windows) are read
+  when Home opens, with no click, since reading them prompts nothing; turn either off in Settings,
+  Providers, Usage limits, and that choice is kept. The macOS Keychain, Cursor and OpenCode sign-ins
+  are read only after you click Connect on that row, and that click is remembered.
 
 No account is needed. Without one, the app talks only to the hosts below that a feature you use
 needs.
@@ -36,13 +39,15 @@ explicit opt-in:
   the update dot on its own is off unless you opt in (see below).
 - Harness versions are read from `registry.npmjs.org` (and Cursor's from its public installer at
   `cursor.com/install`) only while Settings, Harnesses is open.
-- Usage limits reads nothing until you click Connect on a row.
+- Usage limits reads nothing until Home or Settings, Providers opens, and then only the sign-ins
+  described above.
 - `models.dev` is read only after you turn on online prices in Usage.
 
 An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's, as
 acceptance and certification runs use) never looks for or reads the machine's real Claude Code,
 Codex, Cursor or OpenCode sign-ins, even after Connect. Only a key or cookie pasted into that
-profile is used, and it never runs another tool's sign-in.
+profile is used, and it never runs another tool's sign-in. The Adea (Dev) developer app keeps its
+own data directory but is not an isolated profile: it reads them like the default install.
 
 ## Hosts Adea contacts
 
@@ -62,8 +67,8 @@ when you click it. `install` means an installer you started downloads from it. R
 | `registry.npmjs.org`                                 | fetch   | The newest version of each installed harness, by name only, while Settings, Harnesses is open. Off with the switch below.                                                                                              |
 | `models.dev`                                         | fetch   | Usage's online prices, only when you turn them on; at most once a day; nothing is sent. Off with the switch below.                                                                                                     |
 | `skills.sh`                                          | fetch   | Skills search, only when you search; sends the search words.                                                                                                                                                           |
-| `api.anthropic.com`                                  | fetch   | Usage limits for Claude, after you click Connect; sends your Claude Code sign-in to Anthropic only.                                                                                                                    |
-| `chatgpt.com`                                        | fetch   | Usage limits for Codex, after Connect; sends your Codex sign-in to OpenAI only. Codex installer (install).                                                                                                             |
+| `api.anthropic.com`                                  | fetch   | Usage limits for Claude, when Home opens (after Connect for the macOS Keychain); sends your Claude Code sign-in to Anthropic only.                                                                                     |
+| `chatgpt.com`                                        | fetch   | Usage limits for Codex, when Home opens; sends your Codex sign-in to OpenAI only. Codex installer (install).                                                                                                           |
 | `cursor.com`                                         | fetch   | Usage limits for Cursor, after Connect; sends your Cursor sign-in to Cursor only. Cursor's newest build, read from its public installer while Settings, Harnesses is open; off with the switch below. Homepage (link). |
 | `opencode.ai`                                        | fetch   | Usage limits for OpenCode Go, after Connect; sends your OpenCode key to OpenCode only. Homepage (link).                                                                                                                |
 | `duckduckgo.com`                                     | link    | The Dev view browser searches here when you type words instead of an address.                                                                                                                                          |
@@ -133,7 +138,7 @@ setting and so also applies to the GitButler app. Keep leaves it as it is.
 
 | What                                                                                  | Where in the code                                                                                                    | When                                                   |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | After Connect; never in an isolated profile            |
+| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | See Usage limits; never in an isolated profile         |
 | Browser cookies (Chrome, Firefox, Safari profiles)                                    | `apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts`                                                       | Only when you import cookies into the Dev view browser |
 | Adea's own sign-in in the system keychain                                             | `apps/desktop/shell/src/desktop-auth-store.ts`                                                                       | When you sign in to an Adea account                    |
 | Adea's own credential vault in the system keychain                                    | `apps/desktop/shell/src/dev-runtime/vault.ts`                                                                        | When a connection you saved is used                    |

@@ -1,0 +1,31 @@
+import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const css = readFileSync(join(import.meta.dir, '../src/styles/conventional-workspace.css'), 'utf8')
+const rule = (selector: string) => {
+  const start = css.indexOf(`${selector} {`)
+  expect(start).toBeGreaterThan(-1)
+  return css.slice(start, css.indexOf('}', start))
+}
+
+describe('App Library layout', () => {
+  test('the tile grid is fluid across the full page width', () => {
+    const grid = rule('.workspace-app-library__grid')
+    expect(grid).toContain('repeat(auto-fill, minmax(8.5rem, 1fr))')
+    // A width cap made the tiles wrap early on wide windows.
+    expect(grid).not.toContain('max-width')
+    expect(rule('.workspace-app-library')).not.toContain('max-width')
+  })
+
+  test('the footer holds the reorder hint and plugins note on one wrapping row', () => {
+    const footer = rule('.workspace-app-library__footer')
+    expect(footer).not.toContain('max-width')
+    expect(footer).not.toContain('flex-direction: column')
+    expect(footer).toContain('flex-wrap: wrap')
+    expect(footer).toContain('justify-content: space-between')
+    const note = rule('.workspace-app-library__footer-note')
+    expect(note).toContain('margin-inline-start: auto')
+    expect(note).toContain('text-align: end')
+  })
+})

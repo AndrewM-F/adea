@@ -514,7 +514,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
   return (
-    <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-5 pt-3">
+    <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-1 pt-3">
       <Show
         when={addressing().roster().length && addressing().canRunLead() !== false}
         fallback={

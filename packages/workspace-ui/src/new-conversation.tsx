@@ -308,14 +308,14 @@ export function NewConversationSurface(props: {
                     value={agent()?.id ?? ''}
                     onChange={(id: string) => setChosenAgentId(id)}
                   >
-                    <For each={choices()}>
+                    <For each={choices()} keyed={(choice) => choice.id}>
                       {(choice) => (
-                        <DropdownMenuRadioItem value={choice.id}>
+                        <DropdownMenuRadioItem value={choice().id}>
                           <span class="flex min-w-0 flex-col">
-                            <span class="truncate">{choice.name}</span>
-                            <Show when={choice.isWorkspaceLead || choice.roleSummary}>
+                            <span class="truncate">{choice().name}</span>
+                            <Show when={choice().isWorkspaceLead || choice().roleSummary}>
                               <span class="text-muted-foreground truncate text-xs">
-                                {choice.isWorkspaceLead ? 'Workspace lead' : choice.roleSummary}
+                                {choice().isWorkspaceLead ? 'Workspace lead' : choice().roleSummary}
                               </span>
                             </Show>
                           </span>
@@ -356,10 +356,10 @@ export function NewConversationSurface(props: {
                     <DropdownMenuLabel>Start in a project</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={chosenProjectId()} onChange={setChosenProjectId}>
                       <DropdownMenuRadioItem value={NO_PROJECT}>No project</DropdownMenuRadioItem>
-                      <For each={projectChoices()}>
+                      <For each={projectChoices()} keyed={(choice) => choice.id}>
                         {(choice) => (
-                          <DropdownMenuRadioItem value={choice.id}>
-                            <span class="truncate">{choice.name}</span>
+                          <DropdownMenuRadioItem value={choice().id}>
+                            <span class="truncate">{choice().name}</span>
                           </DropdownMenuRadioItem>
                         )}
                       </For>
@@ -388,13 +388,13 @@ export function NewConversationSurface(props: {
                           </span>
                         </span>
                       </DropdownMenuRadioItem>
-                      <For each={payers()}>
+                      <For each={payers()} keyed={(option) => option.fundingSource}>
                         {(option) => (
-                          <DropdownMenuRadioItem value={option.fundingSource}>
+                          <DropdownMenuRadioItem value={option().fundingSource}>
                             <span class="flex min-w-0 flex-col">
-                              <span>{option.label}</span>
+                              <span>{option().label}</span>
                               <span class="text-muted-foreground truncate text-xs">
-                                {option.detail}
+                                {option().detail}
                               </span>
                             </span>
                           </DropdownMenuRadioItem>

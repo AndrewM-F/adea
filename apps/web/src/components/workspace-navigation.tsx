@@ -167,6 +167,7 @@ import {
 import type { WorkspacePersistenceProblem } from '@adea-ai/workspace-ui/use-workspace-persistence'
 import { type WorkspaceBreadcrumb } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
 import { workspaceTopBarSlots } from './workspace-top-bar'
+import { installWindowDragRegions } from '../lib/window-drag-regions'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
@@ -2751,6 +2752,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     props.platform === 'desktop' &&
     typeof navigator !== 'undefined' &&
     /Mac/.test(navigator.platform)
+  // The desktop window has no title bar: the top bar is where it is grabbed and moved. Its
+  // drag regions are a stylesheet of their own (window-drag-regions.ts says why).
+  onSettled(() => (props.platform === 'desktop' ? installWindowDragRegions() : undefined))
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   // The leading toggle exists only while the open view's layout has a sidebar. A memo here, not a
   // conditional in the JSX prop: the frame reads its pane from event handlers too, and a prop

@@ -337,6 +337,8 @@ describe('Remove project, then add the same folder again', () => {
         id: string
         generation: number
       }
+      // An agent was prompted in it: only such a session keeps an archive entry (Dec 4).
+      shell.host.projectSession?.markSessionActive(session.id)
       okValue(
         await shell.execute(
           commandFor(

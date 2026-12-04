@@ -198,18 +198,18 @@ export function LaunchMenu(
                 </DropdownMenuItem>
               }
             >
-              <For each={harnesses()}>
+              <For each={harnesses()} keyed={(harness) => harness.id}>
                 {(harness) => (
                   <DropdownMenuItem
                     disabled={launch() === undefined}
-                    onSelect={() => launch()?.(harness)}
-                    aria-label={`Launch ${harness.name}`}
-                    title={harness.command}
+                    onSelect={() => launch()?.(harness())}
+                    aria-label={`Launch ${harness().name}`}
+                    title={harness().command}
                   >
-                    <HarnessMark harnessId={harness.id} name={harness.name} class="size-4" />
-                    <span class="min-w-0 flex-1 truncate">{harness.name}</span>
+                    <HarnessMark harnessId={harness().id} name={harness().name} class="size-4" />
+                    <span class="min-w-0 flex-1 truncate">{harness().name}</span>
                     <Text variant="code" tone="muted">
-                      {harness.command}
+                      {harness().command}
                     </Text>
                   </DropdownMenuItem>
                 )}
@@ -220,25 +220,25 @@ export function LaunchMenu(
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuLabel>Install</DropdownMenuLabel>
-              <For each={missing()}>
+              <For each={missing()} keyed={(entry) => entry.id}>
                 {(entry) => (
                   <DropdownMenuItem
                     closeOnSelect={false}
-                    disabled={installer.view(entry.id)?.state === 'installing'}
-                    onSelect={() => void installer.install(entry.id)}
-                    aria-label={`Install ${entry.displayName}`}
+                    disabled={installer.view(entry().id)?.state === 'installing'}
+                    onSelect={() => void installer.install(entry().id)}
+                    aria-label={`Install ${entry().displayName}`}
                   >
-                    <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-4" />
-                    <span class="min-w-0 flex-1 truncate">{entry.displayName}</span>
+                    <HarnessMark harnessId={entry().id} name={entry().displayName} class="size-4" />
+                    <span class="min-w-0 flex-1 truncate">{entry().displayName}</span>
                     <Show
-                      when={installer.view(entry.id)?.state === 'installing'}
+                      when={installer.view(entry().id)?.state === 'installing'}
                       fallback={
                         <Text variant="caption" tone="muted">
-                          {installer.view(entry.id)?.state === 'failed' ? 'Try again' : 'Install'}
+                          {installer.view(entry().id)?.state === 'failed' ? 'Try again' : 'Install'}
                         </Text>
                       }
                     >
-                      <Spinner size="sm" label={`Installing ${entry.displayName}`} />
+                      <Spinner size="sm" label={`Installing ${entry().displayName}`} />
                     </Show>
                   </DropdownMenuItem>
                 )}

@@ -6,6 +6,12 @@
 // (desktop-permissions.ts). Windows has no per-app answer the shell can trust, so it reports only
 // the one switch that turns every app's notifications off. Linux has none at all, so its state is
 // `unknown` and the renderer shows no status. The panes are fixed strings; the renderer only asks.
+//
+// Send test must show something or say why not. macOS hides the banner of a notification posted
+// by the frontmost app (Send test's always is) unless the center's delegate asks for it, so the
+// foreground presenter is installed before sending (mac-permissions-native.ts). Electrobun's Linux
+// path runs `notify-send` and ignores its exit status, so on Linux the test runs it itself and
+// reads the answer.
 import {
   createHostCommandRunner,
   type HostCommandRunner,
@@ -26,7 +32,10 @@ type NotificationPermissionStatus = Readonly<{
 
 type NotificationTestResult =
   | Readonly<{ sent: true }>
-  | Readonly<{ sent: false; reason: 'denied' | 'unavailable' | 'not_allowed' }>
+  | Readonly<{
+      sent: false
+      reason: 'denied' | 'unavailable' | 'not_allowed' | 'no_notifier' | 'no_service'
+    }>
 
 /** The one notifications pane per platform; nothing from the renderer reaches the opener. */
 export const NOTIFICATION_SETTINGS_PANES: Readonly<Partial<Record<NodeJS.Platform, string>>> =
@@ -48,6 +57,29 @@ const ANSWER_WAIT_MS = 4_000
 const ANSWER_POLL_MS = 250
 
 export const TEST_NOTIFICATION_BODY = 'This is a test notification.'
+
+/** Linux Send test: the same `notify-send` Electrobun runs, with a fixed argv. */
+export function linuxTestNotificationArgv(sound: boolean): readonly string[] {
+  return [
+    'notify-send',
+    '--app-name=ADEA',
+    ...(sound ? [] : ['--urgency=low']),
+    'ADEA',
+    TEST_NOTIFICATION_BODY,
+  ]
+}
+
+/**
+ * What `notify-send` said: no binary is a missing notifier; a non-zero exit is almost always no
+ * notification service on the session bus (GDBus ServiceUnknown), which shows nothing.
+ */
+export function linuxTestResult(
+  outcome: Readonly<{ exitCode: number | null; spawnFailed: boolean; timedOut: boolean }>
+): NotificationTestResult {
+  if (outcome.spawnFailed) return { sent: false, reason: 'no_notifier' }
+  if (outcome.exitCode === 0) return { sent: true }
+  return { sent: false, reason: outcome.timedOut ? 'unavailable' : 'no_service' }
+}
 
 /** The notifications row of a macOS permission report, as the settings row names it. */
 export function notificationStateFromMacState(
@@ -100,6 +132,11 @@ export function createNotificationPermission(input: {
   api?: NativeNotificationApi
   /** Whether the person wants the system sound (Play a sound). */
   sound?: () => boolean
+  /**
+   * macOS: lets a notification posted while ADEA is in front show its banner. Called before every
+   * test (it installs once); production passes `installForegroundNotificationPresenter`.
+   */
+  presentInForeground?: () => boolean
   run?: HostCommandRunner
   /** How long Send test waits for macOS to answer a first request (tests shorten it). */
   answerWaitMs?: number
@@ -142,7 +179,16 @@ export function createNotificationPermission(input: {
       // macOS drops a denied app's notifications without a word, so say so instead of sending.
       const before = await state()
       if (before === 'denied') return { sent: false, reason: 'denied' }
-      const request = requestNativeTestNotification(input.api, { sound: input.sound?.() ?? true })
+      const sound = input.sound?.() ?? true
+      if (platform === 'linux') return linuxTestResult(await run(linuxTestNotificationArgv(sound)))
+      if (platform === 'darwin') {
+        try {
+          input.presentInForeground?.()
+        } catch {
+          // Without it the notification still reaches Notification Center.
+        }
+      }
+      const request = requestNativeTestNotification(input.api, { sound })
       if (request.status !== 'requested') return { sent: false, reason: 'unavailable' }
       if (platform !== 'darwin' || before === 'granted') return { sent: true }
       // A first notification makes macOS ask. Only its answer says whether anything was shown: an

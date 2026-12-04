@@ -67,10 +67,12 @@ export type RegisterTerminalRuntimeInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
   /**
-   * Told when a session's terminal receives submitted input: a person's line (a chunk with Enter
-   * in it) or a delivered prompt. Typing that is never submitted does not count.
+   * Told when a session's terminal receives a submitted line of text (scanSubmittedText): a
+   * person's line or a prompt the Chat UI typed in. Typing never submitted, and Enter alone or
+   * after arrow keys (a TUI menu), do not count. The composition decides what the line was by the
+   * terminal: only a line to an agent running there is a prompt (archive-policy.ts).
    */
-  onSessionInput?: (runtimeSessionId: string) => void
+  onSessionInput?: (runtimeSessionId: string, terminalId: string) => void
   authority: ChannelAuthority
   gateway: ChannelGateway
   /** The app's Herdr Core host: the only terminal execution backend. */
@@ -287,9 +289,51 @@ function folderExists(path: string): boolean {
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
 const FIRST_PAINT_SEQUENCE = '0'
 
-/** Whether a chunk a person typed submits a line: it carries Enter (CR) or a newline. */
-function submitsLine(bytes: Uint8Array): boolean {
-  return bytes.includes(0x0d) || bytes.includes(0x0a)
+/**
+ * Reads one input chunk for a submitted line of text: Enter (CR or LF) after printable input that
+ * was not cleared (Ctrl-C, Ctrl-U). Escape sequences (arrow keys, focus reports, the bracketed
+ * paste markers) are not text, so arrowing through a menu and pressing Enter submits nothing; the
+ * text inside a bracketed paste is. `pending` carries typed text across chunks of one writer.
+ */
+export function scanSubmittedText(
+  bytes: Uint8Array,
+  pending: boolean
+): Readonly<{ pending: boolean; submitted: boolean }> {
+  let submitted = false
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index]!
+    if (byte === 0x1b) {
+      const next = bytes[index + 1]
+      if (next === 0x5b) {
+        // CSI: parameters and intermediates up to one final byte in @..~.
+        index += 2
+        while (index < bytes.length && (bytes[index]! < 0x40 || bytes[index]! > 0x7e)) index += 1
+      } else if (next === 0x5d) {
+        // OSC: up to BEL or ST (ESC \).
+        index += 2
+        while (
+          index < bytes.length &&
+          bytes[index] !== 0x07 &&
+          !(bytes[index] === 0x1b && bytes[index + 1] === 0x5c)
+        )
+          index += 1
+        if (bytes[index] === 0x1b) index += 1
+      } else if (next === 0x4f) {
+        // SS3 (application cursor keys): one more byte.
+        index += 2
+      } else {
+        index += 1
+      }
+    } else if (byte === 0x0d || byte === 0x0a) {
+      if (pending) submitted = true
+      pending = false
+    } else if (byte === 0x03 || byte === 0x15) {
+      pending = false
+    } else if (byte >= 0x20 && byte !== 0x7f) {
+      pending = true
+    }
+  }
+  return { pending, submitted }
 }
 
 export function registerTerminalRuntime(
@@ -1100,8 +1144,8 @@ export function registerTerminalRuntime(
       return
     }
     writeState.fence = admitted.fence
-    /** Whether this writer already reported submitted input; one report per stream is enough. */
-    let submitted = false
+    /** Printable input since this writer's last Enter. */
+    let typed = false
     session.onFrame = (frame) => {
       if (frame.type !== 'input') {
         session.close('incompatible', 'write streams accept only input frames')
@@ -1129,9 +1173,15 @@ export function registerTerminalRuntime(
         writeSessions.delete(grant.grantId)
         return
       }
-      if (!submitted && submitsLine(frame.bytes)) {
-        submitted = true
-        input.onSessionInput?.(entry.runtimeSessionId)
+      // Every submitted line is told: what runs in the terminal can change between two of them.
+      const scanned = scanSubmittedText(frame.bytes, typed)
+      typed = scanned.pending
+      if (scanned.submitted) {
+        try {
+          input.onSessionInput?.(entry.runtimeSessionId, terminalId)
+        } catch {
+          // Recording activity never costs the person their input.
+        }
       }
       backend.write(terminalId, frame.bytes).catch((error: unknown) => {
         try {

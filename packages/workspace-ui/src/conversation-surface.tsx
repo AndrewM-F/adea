@@ -16,6 +16,7 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
 import { Info, MailCheck, Search, UserPlus } from '@lucide/solid'
 import {
   createEffect,
@@ -1000,66 +1001,73 @@ export function ConversationSurface(props: {
           data-conversation-thread-open={props.threadRootMessageId ? 'true' : undefined}
           composer={
             <>
-              <ConversationConnectionNotice
-                state={conversationConnection({
-                  stream: workspaceEventStreamStatus(props.workspaceId),
-                  refreshFailed: messageQuery.isError,
-                  historyShown: messages().length > 0,
-                })}
-                onRetry={() => void messageQuery.refetch()}
-              />
-              <Show when={groupAddressWarning()}>
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    The message was posted, but addressing was not confirmed. Check its status
-                    before retrying.
-                  </AlertDescription>
-                </Alert>
-              </Show>
-              <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
-                <Show
-                  when={props.showWorkspaceMachinePicker ? props.machineApprovalReview : undefined}
-                >
-                  {(review) => <MachineApprovalReviewButton review={review()} />}
+              {/* The rows above the box share its frame, so their edges line up with the input's. */}
+              <div data-slot="composer-notices" class={CHAT_INPUT_FRAME_CLASS}>
+                <ConversationConnectionNotice
+                  state={conversationConnection({
+                    stream: workspaceEventStreamStatus(props.workspaceId),
+                    refreshFailed: messageQuery.isError,
+                    historyShown: messages().length > 0,
+                  })}
+                  onRetry={() => void messageQuery.refetch()}
+                />
+                <Show when={groupAddressWarning()}>
+                  <Alert variant="destructive">
+                    <AlertDescription>
+                      The message was posted, but addressing was not confirmed. Check its status
+                      before retrying.
+                    </AlertDescription>
+                  </Alert>
                 </Show>
-                <MachineStatusNotice choice={machineSelection(props.workspaceId)?.choice ?? null} />
-                <Show when={props.client} keyed>
-                  {(client) => (
+                <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
+                  <Show
+                    when={
+                      props.showWorkspaceMachinePicker ? props.machineApprovalReview : undefined
+                    }
+                  >
+                    {(review) => <MachineApprovalReviewButton review={review()} />}
+                  </Show>
+                  <MachineStatusNotice
+                    choice={machineSelection(props.workspaceId)?.choice ?? null}
+                  />
+                  <Show when={props.client} keyed>
+                    {(client) => (
+                      <Loading fallback={null}>
+                        <LeadTurnControls
+                          client={client}
+                          workspaceId={props.workspaceId}
+                          channelId={openChannelId()}
+                          audienceEpoch={audienceEpoch()}
+                          receipt={leadReceipt()}
+                          sent={leadReceipt() !== null}
+                          onTimelineChange={() => void messageQuery.refetch()}
+                          onSendRefused={sendRefused}
+                          onSendAgain={sendAgain}
+                        />
+                      </Loading>
+                    )}
+                  </Show>
+                </Show>
+                <Show when={isActiveGroup() ? openChannelId() : undefined} keyed>
+                  {(_channelId) => (
                     <Loading fallback={null}>
-                      <LeadTurnControls
-                        client={client}
-                        workspaceId={props.workspaceId}
-                        channelId={openChannelId()}
+                      <GroupAddressingController
+                        agents={props.agents}
                         audienceEpoch={audienceEpoch()}
-                        receipt={leadReceipt()}
-                        sent={leadReceipt() !== null}
-                        onTimelineChange={() => void messageQuery.refetch()}
-                        onSendRefused={sendRefused}
-                        onSendAgain={sendAgain}
+                        channel={channel()}
+                        client={props.client}
+                        currentUserId={props.currentUserId}
+                        latestSequence={latestRootSequence()}
+                        onReady={setAddressing}
+                        workspaceId={props.workspaceId}
                       />
+                      <Show when={addressing()}>
+                        {(value) => <GroupRecipientPicker addressing={value()} />}
+                      </Show>
                     </Loading>
                   )}
                 </Show>
-              </Show>
-              <Show when={isActiveGroup() ? openChannelId() : undefined} keyed>
-                {(_channelId) => (
-                  <Loading fallback={null}>
-                    <GroupAddressingController
-                      agents={props.agents}
-                      audienceEpoch={audienceEpoch()}
-                      channel={channel()}
-                      client={props.client}
-                      currentUserId={props.currentUserId}
-                      latestSequence={latestRootSequence()}
-                      onReady={setAddressing}
-                      workspaceId={props.workspaceId}
-                    />
-                    <Show when={addressing()}>
-                      {(value) => <GroupRecipientPicker addressing={value()} />}
-                    </Show>
-                  </Loading>
-                )}
-              </Show>
+              </div>
               <MessageComposer
                 agents={mentionAgents()}
                 artifacts={props.artifacts}

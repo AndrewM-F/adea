@@ -962,40 +962,9 @@
   color: var(--primary);
 }
 
-/* The bar is the window's title bar: a frameless macOS window has nowhere else
-   to grab (desktop spec, "the client uses their row"). The shared bar marks its
-   slot containers `window-no-drag` while filling the row with them, so the slots
-   are the whole bar minus a few pixels between them, and dragging the toolbar
-   moves nothing. Here each slot's own background is the drag region again, one
-   region per direct child so a slot the shared bar adds later is draggable too.
-   The desktop preload handles a press on a drag region as a native window move
-   by walking up to the nearest region, so the containers are where it has to be
-   found. */
-.workspace-frame [data-slot='shell-top-bar'] > [data-slot^='shell-top-bar-'] {
-  -webkit-app-region: drag;
-  app-region: drag;
-}
-
-/* The controls inside the bar opt back out, as the same spec says: a press on
-   the workspace switcher, an action or the right-sidebar toggle must press.
-   Roles count as controls because a Kobalte trigger can render a styled
-   non-button element. */
-.workspace-frame
-  [data-slot='shell-top-bar']
-  :is(
-    a,
-    button,
-    input,
-    select,
-    textarea,
-    [role='button'],
-    [role='combobox'],
-    [role='menuitem'],
-    [contenteditable='true']
-  ) {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
+/* The bar's window drag regions are a stylesheet of their own, added on the desktop
+   (apps/web/src/lib/window-drag-regions.ts): the macOS webview's drag mirror stops
+   at an escaped quote earlier in this bundle and never saw rules placed here. */
 
 /* The leading half keeps one width on every view and in both sidebar states:
    the rail plus the stored sidebar width, less the bar's start inset. The
@@ -1122,10 +1091,6 @@
   white-space: nowrap;
 }
 .workspace-topbar__view-actions {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-.workspace-topbar__view-actions {
   display: flex;
   align-items: center;
   gap: 0.375rem;
@@ -1212,8 +1177,6 @@
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 [data-topbar-sidebar-divider][data-orientation='vertical'] {
   height: 1.25rem;
@@ -1253,12 +1216,13 @@
   overflow-y: auto;
 }
 /* The launchpad grid (KiroCrew library pattern): icon tiles with the sidebar
-   toggle on the mark's corner, the name, and a status caption. */
+   toggle on the mark's corner, the name, and a status caption. The grid is
+   fluid across the whole page width: no width cap, so tiles only wrap when
+   the next 8.5rem column no longer fits. */
 .workspace-app-library__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
   gap: 0.25rem;
-  max-width: 56rem;
 }
 .workspace-app-library__empty {
   margin: 0;
@@ -1373,20 +1337,26 @@
   font-size: var(--text-2xs);
   line-height: 1;
 }
+/* Pinned to the bottom of the page frame: the body above is the scroll
+   canvas, so the reorder hint and plugins note stay readable at any app count
+   instead of scrolling away with the tiles. One row: the reorder hint on the
+   start edge, the plugins note on the end edge; a narrow window wraps the
+   note onto its own line, still end-aligned. */
 .workspace-app-library__footer {
   display: flex;
-  max-width: 52rem;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.375rem;
-  /* Pinned to the bottom of the page frame: the body above is the scroll
-     canvas, so the reorder hints and plugins note stay readable at any app
-     count instead of scrolling away with the tiles. */
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.375rem 1rem;
 }
 .workspace-app-library__footer p {
   margin: 0;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
+}
+.workspace-app-library__footer-note {
+  margin-inline-start: auto;
+  text-align: end;
 }
 @media (max-width: 48rem) {
   .workspace-app-library {

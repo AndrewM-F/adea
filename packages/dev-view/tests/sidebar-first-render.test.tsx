@@ -1,0 +1,194 @@
+// Switching into the Dev view must draw the person's own layout from the first frame. The
+// sidebar used to guess before its reads answered: worktree mode "on" until GitButler's status
+// came back (flashing the New worktree row and buttons for people with worktrees off), and the
+// vertical layout's session rows until the horizontal layout's tab mount ref was set.
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { DevCommand, DevReply, GitButlerState, Scope } from '@adea-ai/types/dev-runtime'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { createRoot, flush } = await import('solid-js')
+const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
+const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
+const { setDevSessionLayout } = await import('../src/layout/session-layout')
+const { forgetGitButlerStates, knownWorktreeMode, rememberGitButlerState } =
+  await import('../src/gitbutler/worktree-mode')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const SCOPE: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const PROJECT = '00000000-0000-4000-8000-0000000000a1'
+const STATE: GitButlerState = {
+  gitbutler: { state: 'missing' },
+  testedVersion: '0.23.2',
+  downloadMb: 60,
+  install: { state: 'idle' },
+  worktrees: true,
+  worktreesLocked: false,
+  consent: 'accepted',
+  sessionBranches: [],
+}
+
+const settle = async (ticks = 10) => {
+  for (let tick = 0; tick < ticks; tick += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+let dispose: (() => void) | undefined
+beforeEach(() => {
+  localStorage.clear()
+  forgetGitButlerStates()
+})
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+
+/** A runtime whose GitButler status answers only when the test says so. */
+function fakeRuntime() {
+  let answer: ((state: GitButlerState) => void) | undefined
+  const execute = (command: DevCommand): Promise<DevReply> => {
+    const base = { schemaVersion: 1 as const, operation: command.operation, requestId: '' }
+    const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
+    if (command.operation === 'dev.gitbutler.status')
+      return new Promise((resolve) => {
+        answer = (state) => resolve(ok(state))
+      })
+    if (command.operation === 'dev.worktree.list')
+      return Promise.resolve(
+        ok({
+          items: [
+            {
+              id: 'wt-main',
+              projectId: PROJECT,
+              kind: 'primary',
+              repoId: 'repo-1',
+              canonicalRoot: '/work/repo-1',
+              headRef: 'refs/heads/main',
+              generation: 1,
+              version: 1,
+            },
+          ],
+        })
+      )
+    return Promise.resolve(ok({ items: [] }))
+  }
+  return { runtime: { execute }, answer: (state: GitButlerState) => answer?.(state) }
+}
+
+function renderSidebar(
+  runtime: { execute(command: DevCommand): Promise<DevReply> },
+  options: { sessionTabs?: boolean } = {}
+) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const pendingStarts = createRoot(() => createDevPendingStarts())
+  dispose = render(
+    () => (
+      <DevWorkspaceSidebar
+        runtime={runtime as never}
+        scope={SCOPE}
+        bindings={[
+          {
+            id: PROJECT,
+            name: 'App',
+            repository: 'repo-1',
+            repoIds: ['repo-1'],
+            branch: 'main',
+            source: 'local_repo',
+            version: 1,
+            sessions: [],
+          },
+        ]}
+        bindingsLoaded
+        host={{
+          activeWorkspaceId: SCOPE.workspaceId,
+          projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+        }}
+        selectedProjectId={PROJECT}
+        selectedSessionId=""
+        compactOpen={false}
+        onOpenChange={() => undefined}
+        wideViewportAtLoad
+        pendingStarts={pendingStarts}
+        sessionTabs={options.sessionTabs}
+        onSelectSession={() => undefined}
+        onBindingsChanged={() => Promise.resolve()}
+        announce={() => undefined}
+      />
+    ),
+    container
+  )
+  flush()
+}
+
+const newWorktreeRow = () => document.querySelector('[data-slot="dev-new-worktree-row"]')
+const groupBy = () => document.querySelector('[data-slot="workspace-nav-group-by"]')
+
+describe('the Dev sidebar before its reads answer', () => {
+  test('draws no New worktree controls while the worktree mode is unknown', async () => {
+    setDevSessionLayout('vertical')
+    const { runtime, answer } = fakeRuntime()
+    renderSidebar(runtime)
+    expect(newWorktreeRow()).toBeNull()
+    await settle()
+    // Still unanswered: nothing worktree-mode is guessed.
+    expect(newWorktreeRow()).toBeNull()
+    expect(document.querySelector('[aria-label="New worktree in App"]')).toBeNull()
+
+    answer(STATE)
+    await settle()
+    expect(newWorktreeRow()).not.toBeNull()
+    // The answer is kept for the next mount.
+    expect(knownWorktreeMode(SCOPE)).toBe('on')
+  })
+
+  test('with worktrees off saved, the first render and later ones never show New worktree', async () => {
+    setDevSessionLayout('vertical')
+    rememberGitButlerState(SCOPE, { ...STATE, worktrees: false })
+    forgetGitButlerStates() // a fresh page: only the device's saved mode is left
+    expect(knownWorktreeMode(SCOPE)).toBe('off')
+    const { runtime, answer } = fakeRuntime()
+    renderSidebar(runtime)
+    expect(newWorktreeRow()).toBeNull()
+    await settle()
+    expect(newWorktreeRow()).toBeNull()
+    answer({ ...STATE, worktrees: false })
+    await settle()
+    expect(newWorktreeRow()).toBeNull()
+    expect(document.querySelector('[aria-label="New worktree in App"]')).toBeNull()
+  })
+
+  test('with worktrees on saved, New worktree is there on the first render', () => {
+    setDevSessionLayout('vertical')
+    rememberGitButlerState(SCOPE, STATE)
+    const { runtime } = fakeRuntime()
+    renderSidebar(runtime)
+    expect(newWorktreeRow()).not.toBeNull()
+  })
+
+  test('the horizontal layout lists only projects before the tabs mount exists', () => {
+    setDevSessionLayout('horizontal')
+    const { runtime } = fakeRuntime()
+    renderSidebar(runtime, { sessionTabs: true })
+    // The vertical layout's Group by control (and session rows) never draw.
+    expect(document.querySelector('[data-slot="workspace-nav-actions"]')).not.toBeNull()
+    expect(groupBy()).toBeNull()
+  })
+
+  test('the vertical layout keeps its Group by control', () => {
+    setDevSessionLayout('vertical')
+    const { runtime } = fakeRuntime()
+    renderSidebar(runtime, { sessionTabs: false })
+    expect(groupBy()).not.toBeNull()
+  })
+})

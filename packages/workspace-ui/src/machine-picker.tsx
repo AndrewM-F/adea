@@ -98,14 +98,16 @@ export function MachinePicker(props: {
               value={selected()?.value ?? ''}
               onChange={(value: unknown) => typeof value === 'string' && choose(value)}
             >
-              <For each={options()}>
+              {/* Keyed by machine: the presence read republishes the machines every 30 seconds,
+                  and rows keyed by object were rebuilt under the pointer in an open menu. */}
+              <For each={options()} keyed={(option) => option.value}>
                 {(option) => (
                   <DropdownMenuRadioItem
-                    value={option.value}
-                    disabled={option.disabled}
+                    value={option().value}
+                    disabled={option().disabled}
                     closeOnSelect
                   >
-                    {option.label}
+                    {option().label}
                   </DropdownMenuRadioItem>
                 )}
               </For>

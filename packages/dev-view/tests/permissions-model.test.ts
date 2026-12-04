@@ -183,6 +183,12 @@ describe('permissions page model', () => {
     expect(notificationTestOutcome({ sent: false, reason: 'not_allowed' }).ok).toBe(false)
     expect(notificationTestOutcome({ sent: false, reason: 'denied' }).text).toContain('off')
     expect(notificationTestOutcome('failed').text).toBe('Could not send the test.')
+    expect(notificationTestOutcome({ sent: false, reason: 'no_notifier' }).text).toBe(
+      'Not sent: notify-send is not installed.'
+    )
+    expect(notificationTestOutcome({ sent: false, reason: 'no_service' }).text).toBe(
+      'Not sent: no notification service is running.'
+    )
   })
 
   test('offers no Request or Open System Settings off macOS or with no shell connected', () => {
@@ -325,5 +331,15 @@ describe('the notifications row after Send test', () => {
     expect(untested.hint).toBe('Send a test to have macOS ask.')
     const failed = notificationRowAfterTest(notifications('not_determined'), 'failed')
     expect([failed.label, failed.hint]).toEqual(['Not requested', 'Could not send the test.'])
+    // A missing notifier is no permission answer: the badge stays the probe's.
+    const missing = notificationRowAfterTest(notifications('not_determined'), {
+      sent: false,
+      reason: 'no_notifier',
+    })
+    expect([missing.label, missing.hint, missing.askedSettings]).toEqual([
+      'Not requested',
+      'Not sent: notify-send is not installed.',
+      false,
+    ])
   })
 })

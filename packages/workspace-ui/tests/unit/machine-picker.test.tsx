@@ -150,6 +150,31 @@ test('choosing another machine from the conversation records that workspace choi
   expect(chosenMachine('conversation-choice')).toBe(laptop.deviceId)
 })
 
+test('the presence read keeps the open menu and its rows, updating them in place', async () => {
+  publishMachineSelection('presence-menu', {
+    machines: [desk, laptop],
+    choice: { machine: desk, reason: 'chosen' },
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <WorkspaceMachinePicker workspaceId="presence-menu" />, root)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await openMenu(root)
+  const menu = document.querySelector('[role="menu"]')!
+  const rows = [...menu.querySelectorAll('[role="menuitemradio"]')]
+  expect(rows).toHaveLength(2)
+  // The 30-second presence read: new machine objects, the laptop seen again and now online.
+  publishMachineSelection('presence-menu', {
+    machines: [{ ...desk }, { ...laptop, state: 'online', lastSeenAt: now.toISOString() }],
+    choice: { machine: { ...desk }, reason: 'chosen' },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(menu.isConnected).toBe(true)
+  const after = [...menu.querySelectorAll('[role="menuitemradio"]')]
+  expect(after.every((row, index) => row === rows[index])).toBe(true)
+  expect(after[1]?.textContent).toContain('Laptop · online')
+})
+
 test('a local-only workspace reads Local on the pill', async () => {
   const local: RelayMachine = {
     ...desk,

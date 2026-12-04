@@ -28,6 +28,23 @@ export const PERIOD_GRANULARITY: Record<UsagePeriod, UsageReportGranularity> = {
   blocks: 'blocks',
 }
 
+/**
+ * The groupings worth offering for a range of `days`: a calendar grouping only when the range holds
+ * more than one of its buckets (a week needs more than 7 days, a month more than 31), so 7 days
+ * groups by day alone. Sessions and 5-hour blocks are lists, not buckets, and are always offered.
+ */
+export function periodsForRange(days: number): readonly UsagePeriod[] {
+  return USAGE_PERIODS.map((entry) => entry.id).filter(
+    (id) => (id !== 'week' || days > 7) && (id !== 'month' || days > 31)
+  )
+}
+
+/** The chosen grouping when the range offers it, else the finest one it offers (Day). */
+export function periodForRange(chosen: UsagePeriod, days: number): UsagePeriod {
+  const offered = periodsForRange(days)
+  return offered.includes(chosen) ? chosen : offered[0]!
+}
+
 export const USAGE_RANGES = [
   { days: 7, label: 'Last 7 days' },
   { days: 14, label: 'Last 14 days' },

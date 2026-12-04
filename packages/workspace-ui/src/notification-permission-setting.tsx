@@ -29,7 +29,11 @@ export function notificationStatusText(
 ): string | undefined {
   if (!status) return undefined
   const refused = test !== undefined && test !== 'failed' && !test.sent
-  if (refused && test.reason !== 'unavailable' && status.state === 'not_determined')
+  if (
+    refused &&
+    (test.reason === 'denied' || test.reason === 'not_allowed') &&
+    status.state === 'not_determined'
+  )
     return 'Not allowed'
   if (test !== undefined && test !== 'failed' && test.sent && status.state !== 'granted')
     return 'Allowed'
@@ -41,6 +45,8 @@ export function notificationTestText(result: NotificationTestResult | 'failed'):
   if (result === 'failed' || (!result.sent && result.reason === 'unavailable'))
     return 'Could not send.'
   if (result.sent) return 'Sent.'
+  if (result.reason === 'no_notifier') return 'Not sent: notify-send is not installed.'
+  if (result.reason === 'no_service') return 'Not sent: no notification service is running.'
   return result.reason === 'not_allowed'
     ? 'Not shown: macOS has not allowed ADEA yet.'
     : 'Not sent: notifications are off.'

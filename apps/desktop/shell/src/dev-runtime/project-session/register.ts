@@ -38,6 +38,7 @@ import {
 } from '../projects/clone-policy'
 import type { NewProjectFolder } from '../projects/create-new'
 import type { ProjectRootRefs } from '../project-roots'
+import { worthArchiving } from './archive-policy'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -58,9 +59,10 @@ export type ProjectSessionRuntime = Readonly<{
    * scope/resource/generation bindings after resolving the record. */
   getSession(runtimeSessionId: string): LocalRuntimeSession | undefined
   /**
-   * Records that a session has had activity (a submitted line, a delivered prompt or an agent
-   * turn). Durable and one-way; it changes neither the generation nor the version, so nothing
-   * bound to either goes stale. Unknown and remote sessions are ignored.
+   * Records that an agent was prompted in a session (a delivered user prompt, an agent turn, or a
+   * line typed to an agent in one of its terminals; archive-policy.ts). Durable and one-way; it
+   * changes neither the generation nor the version, so nothing bound to either goes stale.
+   * Unknown and remote sessions are ignored.
    */
   markSessionActive(runtimeSessionId: string): void
   getRemoteSession(runtimeSessionId: string): RemoteRuntimeSession | undefined
@@ -814,6 +816,34 @@ export function registerProjectSessionRuntime(input: {
     })
   }
 
+  /**
+   * Deletes every archived local session that no agent was prompted in (`hasActivity: false`),
+   * the way `dev.session.delete` does: the session, its create journal entry and its archive
+   * records go in one write. A session with an unknown record is kept.
+   */
+  function purgeEmptyArchived(): void {
+    const empty = record.sessions.filter(
+      (entry) => entry.kind !== 'control_plane_remote' && entry.archived && !worthArchiving(entry)
+    )
+    if (empty.length === 0) return
+    const ids = new Set(empty.map((entry) => entry.id))
+    const next = {
+      ...record,
+      sessions: record.sessions.filter((entry) => !ids.has(entry.id)),
+      sessionCreates: (record.sessionCreates ?? []).filter((entry) => !ids.has(entry.sessionId)),
+      archiveRecords: record.archiveRecords.filter((entry) => !ids.has(entry.runtimeSessionId)),
+    }
+    try {
+      save(next)
+    } catch {
+      // A refused write leaves them archived; the list still answers, and the next load retries.
+      return
+    }
+    record = next
+    for (const session of empty)
+      publishSession({ ...session, version: session.version + 1 }, 'session.deleted')
+  }
+
   function publishProject(project: Project, kind: string): void {
     input.publish?.('dev.project.updated', {
       kind,
@@ -1432,6 +1462,9 @@ export function registerProjectSessionRuntime(input: {
           .get(body.runtimeSessionId)
           .then((session) => page(session ? [session] : []))
       }
+      // The archive list holds only sessions an agent was prompted in: an empty one archived by
+      // any path (a project's Archive all, a close whose delete did not land) is cleared first.
+      if (body.archived !== false) purgeEmptyArchived()
       const matching = record.sessions
         .filter((entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote')
         .filter(

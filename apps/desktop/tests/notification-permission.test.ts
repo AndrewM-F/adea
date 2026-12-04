@@ -14,6 +14,8 @@ import {
   TEST_NOTIFICATION_BODY,
   WINDOWS_TOAST_QUERY,
   createNotificationPermission,
+  linuxTestNotificationArgv,
+  linuxTestResult,
   notificationStateFromMacState,
   notificationStateFromWindowsToast,
   type NotificationPermission,
@@ -230,18 +232,101 @@ describe('notification permission service', () => {
 
   test('Send test reports unavailable when the native API is missing or throws', async () => {
     const missing = createNotificationPermission({
-      platform: 'linux',
+      platform: 'win32',
       macPermissions: macPermissions('granted'),
-      run: unusedRunner,
+      run: async () => outcome({ exitCode: 1 }),
     })
     expect(await missing.sendTest()).toEqual({ sent: false, reason: 'unavailable' })
     const throwing = createNotificationPermission({
-      platform: 'linux',
+      platform: 'win32',
       macPermissions: macPermissions('granted'),
       api: recordingApi(true).api,
-      run: unusedRunner,
+      run: async () => outcome({ exitCode: 1 }),
     })
     expect(await throwing.sendTest()).toEqual({ sent: false, reason: 'unavailable' })
+  })
+
+  // Andrew, Dec 4: "I have notifications enabled but the test notification did not work."
+  // Electrobun posts through UNUserNotificationCenter with no delegate, and macOS shows no banner
+  // for the frontmost app's notifications without one; Send test is always clicked in front.
+  test('macOS Send test asks for foreground banners before it posts', async () => {
+    const order: string[] = []
+    const service = createNotificationPermission({
+      platform: 'darwin',
+      macPermissions: macPermissions('granted'),
+      api: {
+        showNotification: () => {
+          order.push('show')
+        },
+      },
+      presentInForeground: () => {
+        order.push('present')
+        return true
+      },
+      run: unusedRunner,
+    })
+    expect(await service.sendTest()).toEqual({ sent: true })
+    expect(order).toEqual(['present', 'show'])
+  })
+
+  test('a presenter that cannot install still sends the test', async () => {
+    const { api, shown } = recordingApi()
+    const service = createNotificationPermission({
+      platform: 'darwin',
+      macPermissions: macPermissions('granted'),
+      api,
+      presentInForeground: () => {
+        throw new Error('no bundle')
+      },
+      run: unusedRunner,
+    })
+    expect(await service.sendTest()).toEqual({ sent: true })
+    expect(shown).toHaveLength(1)
+  })
+
+  test('Linux Send test runs notify-send itself and reports what it answered', async () => {
+    const { api, shown } = recordingApi()
+    const argvs: (readonly string[])[] = []
+    let next = outcome({})
+    let sound = true
+    const service = createNotificationPermission({
+      platform: 'linux',
+      macPermissions: macPermissions('granted'),
+      api,
+      sound: () => sound,
+      run: async (argv) => {
+        argvs.push(argv)
+        return next
+      },
+    })
+    expect(await service.sendTest()).toEqual({ sent: true })
+    sound = false
+    next = outcome({ spawnFailed: true, exitCode: null })
+    expect(await service.sendTest()).toEqual({ sent: false, reason: 'no_notifier' })
+    next = outcome({ exitCode: 1, stderr: 'GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown' })
+    expect(await service.sendTest()).toEqual({ sent: false, reason: 'no_service' })
+    expect(argvs).toEqual([
+      ['notify-send', '--app-name=ADEA', 'ADEA', TEST_NOTIFICATION_BODY],
+      ['notify-send', '--app-name=ADEA', '--urgency=low', 'ADEA', TEST_NOTIFICATION_BODY],
+      ['notify-send', '--app-name=ADEA', '--urgency=low', 'ADEA', TEST_NOTIFICATION_BODY],
+    ])
+    // Electrobun's own notify-send call ignores its exit status, so it is not used for the test.
+    expect(shown).toEqual([])
+  })
+
+  test('notify-send outcomes map to one reason each', () => {
+    const base = { exitCode: 0, spawnFailed: false, timedOut: false }
+    expect(linuxTestResult(base)).toEqual({ sent: true })
+    expect(linuxTestResult({ ...base, exitCode: null, spawnFailed: true })).toEqual({
+      sent: false,
+      reason: 'no_notifier',
+    })
+    expect(linuxTestResult({ ...base, exitCode: 1 })).toEqual({ sent: false, reason: 'no_service' })
+    expect(linuxTestResult({ ...base, exitCode: null, timedOut: true })).toEqual({
+      sent: false,
+      reason: 'unavailable',
+    })
+    expect(linuxTestNotificationArgv(true)).not.toContain('--urgency=low')
   })
 })
 
@@ -306,13 +391,15 @@ describe('notification permission commands', () => {
         },
       },
       async (invoke) => {
-        expect(await invoke('notifications_send_test')).toEqual({
-          ok: true,
-          value: { sent: true },
-        })
+        const answer = await invoke('notifications_send_test')
+        // Linux's test runs notify-send itself (whatever this host has), never the native API.
+        if (process.platform === 'linux') expect(answer).toMatchObject({ ok: true })
+        else expect(answer).toEqual({ ok: true, value: { sent: true } })
       }
     )
-    expect(shown.map((request) => request.body)).toEqual([TEST_NOTIFICATION_BODY])
+    expect(shown.map((request) => request.body)).toEqual(
+      process.platform === 'linux' ? [] : [TEST_NOTIFICATION_BODY]
+    )
   })
 
   test('a failure in the service degrades to an error result', async () => {

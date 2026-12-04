@@ -27,6 +27,11 @@ const counts = {
   costMicros: '1000',
 }
 const storage = { getItem: () => null, setItem: () => undefined }
+/** Saved preferences with a range of `days`. */
+const rangeStorage = (days: number) => ({
+  getItem: () => JSON.stringify({ rangeDays: days }),
+  setItem: () => undefined,
+})
 
 type Body = { granularity: string; since?: string; until?: string; onlinePrices?: boolean }
 
@@ -113,17 +118,22 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   }
 }
 
-function mount(runtime: DevRuntimeService) {
+function mount(runtime: DevRuntimeService, saved: typeof storage = storage) {
   const container = document.createElement('div')
   document.body.appendChild(container)
-  disposers.push(render(() => <UsageApp runtime={runtime} storage={storage} />, container))
+  disposers.push(render(() => <UsageApp runtime={runtime} storage={saved} />, container))
   const text = () => container.textContent ?? ''
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find(
       (candidate) =>
         candidate.textContent?.includes(label) || candidate.getAttribute('aria-label') === label
     )
-  return { text, button }
+  const pickRange = (days: number) => {
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Date range"]')!
+    select.value = String(days)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  return { text, button, pickRange }
 }
 
 describe('Usage app view (#251)', () => {
@@ -149,7 +159,7 @@ describe('Usage app view (#251)', () => {
   // report is read once per refresh round, and the other periods load behind the daily one.
   test('switching period reads nothing new and shows the period at once', async () => {
     const { runtime, reports } = fakeRuntime({})
-    const view = mount(runtime)
+    const view = mount(runtime, rangeStorage(90))
     await waitFor(() => view.text().includes('By agent'), 'the daily report')
     await waitFor(() => reports.length === 3, 'the other periods behind it')
     expect(reports.map((body) => body.granularity).toSorted()).toEqual([
@@ -163,6 +173,28 @@ describe('Usage app view (#251)', () => {
     view.button('Day')?.click()
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(reports).toHaveLength(3)
+  })
+
+  // Dec 4 feedback: the grouping tabs follow the range, so 7 days offers no Week or Month.
+  test('the grouping tabs follow the range, and a grouping it drops falls back to Day', async () => {
+    const { runtime, reports } = fakeRuntime({})
+    const view = mount(runtime, rangeStorage(90))
+    await waitFor(() => view.text().includes('By agent'), 'the daily report')
+    view.button('Month')?.click()
+    await waitFor(() => reports.some((body) => body.granularity === 'monthly'), 'the month')
+
+    view.pickRange(7)
+    await waitFor(() => view.button('Week') === undefined, 'no Week tab')
+    expect(view.button('Month')).toBeUndefined()
+    expect(view.button('Day')?.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => view.text().includes('By agent'), 'the daily report for 7 days')
+    // Only the daily report is read for 7 days: no week or month behind it.
+    const sevenDays = reports.filter((body) => body.since === reports.at(-1)!.since)
+    expect(sevenDays.map((body) => body.granularity)).toEqual(['daily'])
+
+    view.pickRange(30)
+    await waitFor(() => view.button('Week') !== undefined, 'the Week tab')
+    expect(view.button('Month')).toBeUndefined()
   })
 
   test('"Usage is unavailable" can be retried', async () => {

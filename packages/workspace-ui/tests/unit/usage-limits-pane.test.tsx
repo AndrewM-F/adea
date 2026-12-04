@@ -51,6 +51,18 @@ test('the summary names the plan and what each window has left, or why there is 
   expect(
     usageLimitSummary(account({ state: 'expired', message: 'Open Claude Code to renew' }))
   ).toBe('Open Claude Code to renew')
+  // A failed read keeps the last figures, then says why.
+  expect(
+    usageLimitSummary(
+      account({
+        state: 'expired',
+        stale: true,
+        plan: 'Pro',
+        message: 'Sign-in expired',
+        windows: [{ id: 'week', label: 'Week', usedPercent: 30 }],
+      })
+    )
+  ).toBe('Pro · Week 70% left · Sign-in expired')
 })
 
 const buttons = () => [...document.querySelectorAll('button')]

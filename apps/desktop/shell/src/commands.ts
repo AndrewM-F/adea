@@ -43,6 +43,7 @@ import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { desktopRendererFor } from './desktop-renderer'
 import { saveRendererStorageSnapshot } from './renderer-storage-carryover'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
+import { installForegroundNotificationPresenter } from './mac-permissions-native'
 import {
   createNotificationPermission,
   type NotificationPermission,
@@ -596,6 +597,7 @@ export function createCommandSurface(
       macPermissions,
       ...(options?.notificationApi ? { api: options.notificationApi } : {}),
       sound: () => readNotificationPreferences(dataDir).sound,
+      presentInForeground: () => installForegroundNotificationPresenter(),
     })
 
   const keyFile = join(stateDir, 'device.key')
