@@ -138,19 +138,144 @@
   padding: 0.25rem 0.5rem;
 }
 
+/* Message, Commit and Push on one line; a long message scrolls inside its field. */
 .dev-sc__commit {
   display: flex;
   flex: none;
-  flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.5rem;
+  align-items: center;
+  gap: var(--spacing);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
   border-block-end: 1px solid var(--border);
 }
 
-.dev-sc__commit-actions {
+/* History: 26px rows with a graph lane, avatar, subject and age (short hash on hover). */
+.dev-sc__history {
+  margin: 0;
+  padding: 0 0 calc(var(--spacing) * 0.5);
+  list-style: none;
+}
+
+.dev-sc__commit-row {
   display: flex;
   min-width: 0;
-  gap: 0.375rem;
+  height: 1.625rem;
+  align-items: center;
+  gap: calc(var(--spacing) * 1.5);
+  padding-inline: var(--spacing) calc(var(--spacing) * 2);
+  font-size: var(--text-xs);
+}
+
+.dev-sc__commit-row:hover {
+  background: var(--accent);
+}
+
+.dev-sc__lane {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: 0.875rem;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.dev-sc__lane--up::before,
+.dev-sc__lane--down::after {
+  position: absolute;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  height: 50%;
+  background: var(--border);
+  content: '';
+}
+
+.dev-sc__lane--up::before {
+  top: 0;
+}
+
+.dev-sc__lane--down::after {
+  bottom: 0;
+}
+
+.dev-sc__lane-dot {
+  position: relative;
+  z-index: 1;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+
+.dev-sc__lane-dot--head {
+  width: 8px;
+  height: 8px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-subtle);
+}
+
+.dev-sc__lane-dot--merge {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--muted-foreground);
+  background: var(--background);
+}
+
+.dev-sc__avatar {
+  display: inline-flex;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--primary-subtle);
+  color: var(--foreground);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dev-sc__avatar[data-tone='1'] {
+  background: var(--success-subtle);
+}
+
+.dev-sc__avatar[data-tone='2'] {
+  background: var(--warning-subtle);
+}
+
+.dev-sc__avatar[data-tone='3'] {
+  background: var(--info-subtle);
+}
+
+.dev-sc__commit-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-sc__commit-age,
+.dev-sc__commit-sha {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-sc__commit-sha {
+  display: none;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+}
+
+.dev-sc__commit-row:hover > .dev-sc__commit-age {
+  display: none;
+}
+
+.dev-sc__commit-row:hover > .dev-sc__commit-sha {
+  display: inline;
 }
 
 /* One scroller for Changes, Pull request and History; their headers stay in view. */
