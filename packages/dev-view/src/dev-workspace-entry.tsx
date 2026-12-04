@@ -3063,11 +3063,13 @@ function FileSourceControlSlot(props: {
               size="sm"
               class="min-w-0 flex-1"
               aria-label="Source control"
+              title="Git (source control)"
               aria-pressed={props.visiblePane?.pane === 'source_control' ? 'true' : 'false'}
               onClick={() => props.onShow('source_control')}
             >
               <GitBranch aria-hidden="true" />
-              <span class="dev-utility__selector-label">Source control</span>
+              {/* "Git" fits the narrowest sidebar; the accessible name stays "Source control". */}
+              <span class="dev-utility__selector-label">Git</span>
             </Button>
           </div>
         </Show>
