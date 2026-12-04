@@ -16,6 +16,7 @@ import {
 import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { CompletionSound } from '@adea-ai/types/notification-preferences'
 import type { ChatNotification, ChatNotificationKind } from '@adea-ai/dev-view/chat/notifications'
 
@@ -189,8 +190,13 @@ export function createCompletionSoundPlayer(input: {
   const spawn: Spawn =
     input.spawn ??
     (async (argv) => {
-      const process = Bun.spawn([...argv], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
-      return (await process.exited) === 0
+      const child = Bun.spawn([...argv], {
+        env: withTelemetryOptOut(process.env),
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+      return (await child.exited) === 0
     })
   const now = input.now ?? Date.now
   const soundsDir = join(input.dataDir, 'desktop-state', 'sounds')
