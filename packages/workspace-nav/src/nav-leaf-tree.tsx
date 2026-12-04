@@ -15,7 +15,7 @@ import {
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Archive, CircleAlert, House, Pin, Plus } from '@lucide/solid'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onSettled, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
@@ -26,6 +26,7 @@ import {
   navTimeAgo,
   leafStatusLabel,
   projectCollapsedSummary,
+  sameProjectRow,
   type LeafStatus,
   type NavGroupMode,
   type NavGrouping,
@@ -273,18 +274,25 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     if (activated) props.onSelectProject?.(activated)
   }
 
-  const leafRow = (leaf: NavLeaf, project: NavProject, placement: LeafPlacement): JSX.Element => {
-    const label = () => props.adapter.leafLabel(leaf, project)
+  // A row takes its leaf and project as accessors: the lists below key rows by id, so a leaf
+  // whose data changes (a new status, a new activity time) updates its row in place instead of
+  // remounting it, which closed an open ⋯ menu and flashed the row on every live update.
+  const leafRow = (
+    leaf: Accessor<NavLeaf>,
+    project: Accessor<NavProject>,
+    placement: LeafPlacement
+  ): JSX.Element => {
+    const label = () => props.adapter.leafLabel(leaf(), project())
     const showProject = placement !== 'project'
     // Flat groupings lead every row with its status; only the project
     // hierarchy gives the checkout its own house row.
     const isCheckoutRow = () =>
-      !showProject && leaf.kind === 'checkout' && props.adapter.showCheckoutRow
+      !showProject && leaf().kind === 'checkout' && props.adapter.showCheckoutRow
     const recentTime = () =>
-      placement === 'recent' ? navTimeAgo(leaf.lastActivityAt, now()) : undefined
+      placement === 'recent' ? navTimeAgo(leaf().lastActivityAt, now()) : undefined
     // Named for the noun, like the project menu: "Worktree options for main".
-    const menuLabel = () => `${props.adapter.leafNoun(leaf)} options for ${label().text}`
-    const menuItems = () => props.adapter.leafMenu(leaf)
+    const menuLabel = () => `${props.adapter.leafNoun(leaf())} options for ${label().text}`
+    const menuItems = () => props.adapter.leafMenu(leaf())
     const canArchive = () => menuItems().some((item) => item.id === 'archive' && !item.disabled)
     const [menuOpen, setMenuOpen] = createSignal(false)
     // The ⋯ menu mounts on first use of the row (see row-actions).
@@ -293,35 +301,35 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     // them), so each is built once here and handed over as a value.
     const leading = createMemo(
       () =>
-        props.leafLeading?.(leaf, project) ??
+        props.leafLeading?.(leaf(), project()) ??
         (isCheckoutRow() ? (
           <House aria-hidden="true" />
         ) : (
           <LeafStatusIcon
-            status={leaf.status}
-            detail={leaf.statusDetail}
+            status={leaf().status}
+            detail={leaf().statusDetail}
             tooltip={props.tooltips !== false}
           />
         ))
     )
     const trailing = (
       <>
-        <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf} />}>
-          <Show when={leaf.status === 'running' || leaf.status === 'needs_you'}>
+        <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf()} />}>
+          <Show when={leaf().status === 'running' || leaf().status === 'needs_you'}>
             <span class="flex items-center">
               <LeafStatusIcon
-                status={leaf.status}
+                status={leaf().status}
                 class="size-3.5"
-                detail={leaf.statusDetail}
+                detail={leaf().statusDetail}
                 tooltip={props.tooltips !== false}
               />
             </span>
           </Show>
         </Show>
-        <PinMark pinned={leaf.pinned} />
-        <LeafUnread leaf={leaf} />
+        <PinMark pinned={leaf().pinned} />
+        <LeafUnread leaf={leaf()} />
         {/* Which machine the folder is on; it stays while the row's actions show. */}
-        <Show when={leaf.host}>
+        <Show when={leaf().host}>
           {(host) => <FolderHostMark host={host()} tooltip={props.tooltips !== false} />}
         </Show>
         {/* A leaf with nothing to offer gets no empty menu trigger. */}
@@ -336,7 +344,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
               portalMount={props.portalMount}
               tooltips={props.tooltips}
               rowActions={actions}
-              onSelect={(id) => props.onLeafMenuAction?.(id, leaf, project)}
+              onSelect={(id) => props.onLeafMenuAction?.(id, leaf(), project())}
             />
             <Show when={canArchive()}>
               <Show
@@ -347,7 +355,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                     action="archive"
                     tooltip={props.tooltips !== false}
                     aria-label={`Archive ${label().text}`}
-                    onActivate={() => props.onLeafMenuAction?.('archive', leaf, project)}
+                    onActivate={() => props.onLeafMenuAction?.('archive', leaf(), project())}
                   >
                     <Archive aria-hidden="true" />
                   </RowActionPlaceholder>
@@ -360,7 +368,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                   aria-label={`Archive ${label().text}`}
                   data-slot="workspace-nav-archive"
                   data-row-action="archive"
-                  onClick={() => props.onLeafMenuAction?.('archive', leaf, project)}
+                  onClick={() => props.onLeafMenuAction?.('archive', leaf(), project())}
                 >
                   <Archive aria-hidden="true" />
                 </ActionButton>
@@ -374,17 +382,17 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     return (
       <TreeRow
         class={props.fileRows ? FILE_ROW_CLASS : undefined}
-        item={descriptor(leafKey(leaf.id))}
-        selected={props.selectedLeafId === leaf.id}
-        data-leaf-id={leaf.id}
-        data-leaf-kind={leaf.kind}
-        data-pinned={leaf.pinned ? '' : undefined}
-        title={props.adapter.leafSecondary(leaf)}
+        item={descriptor(leafKey(leaf().id))}
+        selected={props.selectedLeafId === leaf().id}
+        data-leaf-id={leaf().id}
+        data-leaf-kind={leaf().kind}
+        data-pinned={leaf().pinned ? '' : undefined}
+        title={props.adapter.leafSecondary(leaf())}
         onContextMenu={(event) =>
           rowContextMenu(
             event,
             menuItems(),
-            (id) => props.onLeafMenuAction?.(id, leaf, project),
+            (id) => props.onLeafMenuAction?.(id, leaf(), project()),
             () => {
               actions.mount()
               setMenuOpen(true)
@@ -394,12 +402,12 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         onDblClick={() => {
           // Renamed like a tab: a double-click opens the row's Rename, when it has one.
           if (menuItems().some((item) => item.id === 'rename' && !item.disabled))
-            props.onLeafMenuAction?.('rename', leaf, project)
+            props.onLeafMenuAction?.('rename', leaf(), project())
         }}
-        onPointerEnter={() => props.onLeafIntent?.(leaf)}
+        onPointerEnter={() => props.onLeafIntent?.(leaf())}
         onPointerOver={actions.onPointerOver}
         onFocusIn={(event: FocusEvent) => {
-          props.onLeafIntent?.(leaf)
+          props.onLeafIntent?.(leaf())
           actions.onFocusIn(event)
         }}
         onFocusOut={actions.onFocusOut}
@@ -407,7 +415,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         trailing={trailing}
       >
         <Show
-          when={leaf.secondaryLine}
+          when={leaf().secondaryLine}
           fallback={<RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />}
         >
           {(line) => (
@@ -424,7 +432,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           )}
         </Show>
         {/* A checkout row names its folder when the project has more than one. */}
-        <Show when={isCheckoutRow() && leaf.title}>
+        <Show when={isCheckoutRow() && leaf().title}>
           {(folder) => (
             <Text
               variant="caption"
@@ -438,7 +446,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         </Show>
         <Show when={showProject}>
           <Text variant="caption" tone="muted" class="ms-1.5">
-            {props.adapter.projectLabel(project).text}
+            {props.adapter.projectLabel(project()).text}
             <Show when={recentTime()}>
               {(time) => (
                 <>
@@ -478,36 +486,43 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           onSelectItem={activate}
         >
           <Show when={grouping().mode === 'project'}>
-            <For each={projectGroups()}>
+            {/* Keyed by project id: a project whose sessions changed is a new object, and keying by
+                object remounted its row and every session row under it on each live update. */}
+            <For each={projectGroups()} keyed={(group) => group.project.id}>
               {(group) => {
-                const expanded = () => isProjectExpanded(group.project.id)
+                // The project as its own row draws it: a change to one of its sessions alone keeps it.
+                const rowProject = createMemo(() => group().project, { equals: sameProjectRow })
+                const expanded = () => isProjectExpanded(group().project.id)
                 // A project with more than one folder has a checkout row for each.
                 const checkouts = () =>
                   props.adapter.showCheckoutRow
-                    ? group.leaves.filter((leaf) => leaf.kind === 'checkout')
+                    ? group().leaves.filter((leaf) => leaf.kind === 'checkout')
                     : []
                 const others = () =>
                   props.adapter.showCheckoutRow
-                    ? group.leaves.filter((leaf) => leaf.kind !== 'checkout')
-                    : group.leaves
-                const createLabel = () => props.adapter.createLeafLabel(group.project)
-                const summary = () => projectCollapsedSummary(group.project)
-                const needing = () => group.leaves.filter((leaf) => leaf.status === 'needs_you')
-                const projectLabel = () => props.adapter.projectLabel(group.project)
+                    ? group().leaves.filter((leaf) => leaf.kind !== 'checkout')
+                    : group().leaves
+                const createLabel = () => props.adapter.createLeafLabel(group().project)
+                const summary = () => projectCollapsedSummary(group().project)
+                const needing = () => group().leaves.filter((leaf) => leaf.status === 'needs_you')
+                const projectLabel = () => props.adapter.projectLabel(group().project)
                 const tooltips = () => props.tooltips !== false
                 // The project's own buttons mount on first use of the row (see row-actions).
                 const actions = createRowActions()
                 const menuItems = () =>
-                  group.project.machine || !props.onProjectMenuAction
+                  group().project.machine || !props.onProjectMenuAction
                     ? []
-                    : (props.adapter.projectRowMenu?.(group.project) ?? [])
+                    : (props.adapter.projectRowMenu?.(group().project) ?? [])
                 const [menuOpen, setMenuOpen] = createSignal(false)
                 const createName = () => `${createLabel()} in ${projectLabel().text}`
                 // Built once and handed over as values: TreeRow reads its slots twice.
                 const leading = createMemo(
                   () =>
-                    props.projectLeading?.(group.project, expanded()) ?? (
-                      <ProjectGlyph iconKey={group.project.iconKey} accent={group.project.accent} />
+                    props.projectLeading?.(group().project, expanded()) ?? (
+                      <ProjectGlyph
+                        iconKey={group().project.iconKey}
+                        accent={group().project.accent}
+                      />
                     )
                 )
                 const trailing = (
@@ -529,12 +544,12 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         <NeedsYouCard
                           summary={summary() ?? ''}
                           leaves={needing()}
-                          label={(leaf) => props.adapter.leafLabel(leaf, group.project).text}
-                          onOpen={(leaf) => props.onSelectLeaf(leaf, group.project)}
+                          label={(leaf) => props.adapter.leafLabel(leaf, group().project).text}
+                          onOpen={(leaf) => props.onSelectLeaf(leaf, group().project)}
                         />
                       </Show>
                     </Show>
-                    <PinMark pinned={group.project.pinned} />
+                    <PinMark pinned={group().project.pinned} />
                     <span class="workspace-nav-row-actions">
                       {/* More options first, then the row's own actions, then New session. */}
                       <Show when={menuItems().length > 0}>
@@ -547,16 +562,21 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                           onOpenChange={setMenuOpen}
                           rowActions={actions}
                           onSelect={(id, choice) =>
-                            props.onProjectMenuAction?.(id, group.project, choice)
+                            props.onProjectMenuAction?.(id, group().project, choice)
                           }
                         />
                       </Show>
-                      {/* Keyed: the host's actions are built once per function it passes. */}
-                      <Show when={!group.project.machine && props.projectActions} keyed>
-                        {(projectActions) => projectActions(group.project, actions)}
+                      {/* Keyed: the host's actions are built once per function it passes, and
+                          again when the project itself (not one of its sessions) changes. */}
+                      <Show when={!group().project.machine && props.projectActions} keyed>
+                        {(projectActions) => (
+                          <Show when={rowProject()} keyed>
+                            {(project) => projectActions(project, actions)}
+                          </Show>
+                        )}
                       </Show>
                       {/* New session is always the row's right-most action. */}
-                      <Show when={props.onCreateLeaf && !group.project.machine}>
+                      <Show when={props.onCreateLeaf && !group().project.machine}>
                         <Show
                           when={actions.mounted()}
                           fallback={
@@ -565,7 +585,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                               action="create"
                               tooltip={tooltips()}
                               aria-label={createName()}
-                              onActivate={() => props.onCreateLeaf?.(group.project)}
+                              onActivate={() => props.onCreateLeaf?.(group().project)}
                             >
                               <Plus aria-hidden="true" />
                             </RowActionPlaceholder>
@@ -577,7 +597,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                             tooltip={tooltips() ? createLabel() : undefined}
                             aria-label={createName()}
                             data-row-action="create"
-                            onClick={() => props.onCreateLeaf?.(group.project)}
+                            onClick={() => props.onCreateLeaf?.(group().project)}
                           >
                             <Plus aria-hidden="true" />
                           </ActionButton>
@@ -591,17 +611,18 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                   <>
                     <TreeRow
                       class={props.fileRows ? FILE_ROW_CLASS : undefined}
-                      item={descriptor(projectKey(group.project.id))}
+                      item={descriptor(projectKey(group().project.id))}
                       selected={
-                        props.projectsOnly === true && props.selectedProjectId === group.project.id
+                        props.projectsOnly === true &&
+                        props.selectedProjectId === group().project.id
                       }
-                      data-project-id={group.project.id}
-                      data-pinned={group.project.pinned ? '' : undefined}
+                      data-project-id={group().project.id}
+                      data-pinned={group().project.pinned ? '' : undefined}
                       onContextMenu={(event) =>
                         rowContextMenu(
                           event,
                           menuItems(),
-                          (id, choice) => props.onProjectMenuAction?.(id, group.project, choice),
+                          (id, choice) => props.onProjectMenuAction?.(id, group().project, choice),
                           () => {
                             actions.mount()
                             setMenuOpen(true)
@@ -624,19 +645,20 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       </Show>
                     </TreeRow>
                     <Show when={expanded()}>
-                      {/* Keyed like the other rows' <For>: a new leaf object builds a new row. */}
-                      <For each={checkouts()}>
-                        {(leaf) => leafRow(leaf, group.project, 'project')}
+                      <For each={checkouts()} keyed={(leaf) => leaf.id}>
+                        {(leaf) => leafRow(leaf, () => group().project, 'project')}
                       </For>
                       <Show when={checkouts().length > 0 && others().length > 0}>
                         <div aria-hidden="true" class="workspace-nav-divider">
                           <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
-                            {group.project.leafDividerLabel ?? 'Worktrees'}
+                            {group().project.leafDividerLabel ?? 'Worktrees'}
                           </span>
                           <span class="h-px flex-1 bg-sidebar-border" />
                         </div>
                       </Show>
-                      <For each={others()}>{(leaf) => leafRow(leaf, group.project, 'project')}</For>
+                      <For each={others()} keyed={(leaf) => leaf.id}>
+                        {(leaf) => leafRow(leaf, () => group().project, 'project')}
+                      </For>
                     </Show>
                   </>
                 )
@@ -644,28 +666,28 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             </For>
           </Show>
           <Show when={grouping().mode === 'status'}>
-            <For each={statusGroups()}>
+            <For each={statusGroups()} keyed={(group) => group.status}>
               {(group) => {
                 // Built once: TreeRow reads its `trailing` slot twice.
                 const count = (
                   <Text variant="micro" numeric>
-                    {String(group.items.length)}
+                    {String(group().items.length)}
                   </Text>
                 )
                 return (
                   <>
                     <TreeRow
-                      item={descriptor(groupKey(group.status))}
-                      data-status-group={group.status}
+                      item={descriptor(groupKey(group().status))}
+                      data-status-group={group().status}
                       trailing={count}
                     >
-                      <span class="workspace-nav-group-header">{group.label}</span>
+                      <span class="workspace-nav-group-header">{group().label}</span>
                     </TreeRow>
-                    <Show when={isGroupExpanded(group.status)}>
-                      <For each={group.items}>
+                    <Show when={isGroupExpanded(group().status)}>
+                      <For each={group().items} keyed={(entry) => entry.leaf.id}>
                         {(entry) => (
-                          <Show when={projectsById().get(entry.projectId)} keyed>
-                            {(project) => leafRow(entry.leaf, project, 'status')}
+                          <Show when={projectsById().get(entry().projectId)}>
+                            {(project) => leafRow(() => entry().leaf, project, 'status')}
                           </Show>
                         )}
                       </For>
@@ -676,10 +698,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             </For>
           </Show>
           <Show when={grouping().mode === 'recent'}>
-            <For each={recentItems()}>
+            <For each={recentItems()} keyed={(entry) => entry.leaf.id}>
               {(entry) => (
-                <Show when={projectsById().get(entry.projectId)} keyed>
-                  {(project) => leafRow(entry.leaf, project, 'recent')}
+                <Show when={projectsById().get(entry().projectId)}>
+                  {(project) => leafRow(() => entry().leaf, project, 'recent')}
                 </Show>
               )}
             </For>

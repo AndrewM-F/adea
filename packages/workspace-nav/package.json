@@ -100,12 +100,13 @@
   "dependencies": {
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.164.10",
+    "@adea-ai/ui": "0.164.11",
     "@lucide/solid": "1.81.0",
     "@solidjs/web": "2.0.4",
     "solid-js": "2.0.4"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
     "@solidjs/vite-plugin": "3.0.1",
     "vite": "^8.3.7"
   }
