@@ -104,6 +104,10 @@ export default {
     },
     linux: {
       ...renderer.linux,
+      // Hutch embeds this PNG and points the generated .desktop entry at it. The .deb and
+      // AppImage lanes add their own icon, so without this the Setup installer installed an
+      // entry with no Icon= line and the app appeared with a generic icon.
+      icon: 'resources/app-icons/white.png',
       chromiumFlags: {
         ...renderer.linux.chromiumFlags,
         // A second launch on the same CEF profile is handed to the running app by Chromium's

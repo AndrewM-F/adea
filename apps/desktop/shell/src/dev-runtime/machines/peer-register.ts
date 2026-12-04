@@ -17,16 +17,15 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
-import { decodeError } from '../../../../../../packages/types/src/dev-runtime-decoding-common'
+import { unwrapPeerAnswer } from '../../../../../../packages/types/src/peer-dev-answer'
 import {
   isPeerDevOperation,
   parsePeerHello,
   parsePeerResource,
-  type PeerDevOperation,
   type PeerDevRequest,
   type PeerHello,
 } from '../../../../../../packages/types/src/peer-dev'
-import type { DirectMachines, PeerDevAnswer } from '../../pi-device/direct-machines'
+import type { DirectMachines } from '../../pi-device/direct-machines'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 
@@ -49,68 +48,6 @@ function sameScope(left: Scope, right: Scope): boolean {
     left.workspaceId === right.workspaceId &&
     left.runtimeNodeId === right.runtimeNodeId
   )
-}
-
-/** A refusal from the hop, as the window reads it. */
-function peerRefusalError(
-  answer: Extract<PeerDevAnswer, { kind: 'refused' }>,
-  name: string
-): DevError {
-  switch (answer.reason) {
-    case 'revoked':
-      return devError('permission_denied', `${name} no longer lets this computer control it`)
-    case 'no_grant':
-      return devError('permission_denied', `Ask ${name} to let this computer control it`)
-    case 'view':
-      return devError('permission_denied', `${name} lets this computer look, not start work`)
-    case 'host_offline':
-      return devError('remote_unavailable', `Open Adea on ${name}`, true)
-    case 'busy':
-      return devError('remote_unavailable', `${name} is busy; try again in a moment`, true)
-    case 'unreachable':
-      return devError('remote_unavailable', `${name} cannot be reached`, true)
-    default:
-      return devError('invalid_state', `${name} refused the request (${answer.code})`)
-  }
-}
-
-/**
- * The value of the machine's answer, or the error it carries. A `peer.*` operation answers with
- * its own body; a Dev operation answers with the DevReply the machine's runtime produced.
- */
-function unwrapPeerAnswer(
-  answer: PeerDevAnswer,
-  operation: PeerDevOperation,
-  name: string
-): unknown {
-  if (answer.kind === 'refused') throw peerRefusalError(answer, name)
-  const body = answer.body as Record<string, unknown> | null
-  if (answer.status !== 200) {
-    const code = typeof body?.code === 'string' ? body.code : 'refused'
-    if (answer.status === 404 || code === 'not_found')
-      throw devError('not_found', `${name} has no such terminal`)
-    if (code === 'stale_generation') throw devError('stale_generation', 'the terminal was replaced')
-    if (answer.status === 429 || code === 'busy')
-      throw devError('limit_exceeded', `${name} has too many terminals open from here`, true)
-    if (answer.status === 413) throw devError('limit_exceeded', 'the request is too large')
-    if (answer.status === 503)
-      throw devError('remote_unavailable', `${name} cannot run that now`, true)
-    throw devError('invalid_state', `${name} refused the request (${code.slice(0, 64)})`)
-  }
-  if (operation.startsWith('peer.')) return answer.body
-  if (!body || typeof body !== 'object') throw devError('corrupt_state', `${name} answered badly`)
-  if (body.ok === true && 'value' in body) return body.value
-  if (body.ok === false) {
-    let error: DevError
-    try {
-      error = decodeError(body.error)
-    } catch {
-      throw devError('corrupt_state', `${name} answered badly`)
-    }
-    // A scope refusal there means this app named the wrong machine: never retried as is.
-    throw error
-  }
-  throw devError('corrupt_state', `${name} answered badly`)
 }
 
 export type PeerRuntime = Readonly<{

@@ -1939,9 +1939,15 @@ export type MachineControlLink = Readonly<{
 export type PeerMachine = Readonly<{
   machineId: string
   name: string
-  via: 'direct'
+  /**
+   * `direct`: paired with `adea serve --listen`, listed by the shell. `account`: one of the
+   * person's machines on their Adea account (id `account:` and its runtime node id), reached
+   * through the relay and listed by the window's peer router.
+   */
+  via: 'direct' | 'account'
   state: DirectMachineState
-  grant: 'live' | 'revoked' | 'unknown'
+  /** `pending`: the machine asked its person whether this app may control it, with no answer yet. */
+  grant: 'live' | 'revoked' | 'unknown' | 'pending'
   access?: 'full' | 'view'
   /** The machine's own Dev scope, from its signed answer; absent until it answered. */
   scope?: Scope
@@ -5217,9 +5223,9 @@ function namedType(name: string, value: unknown, path: string): unknown {
     )
     stringValue(item.machineId, `${path}.machineId`, 1, 64)
     stringValue(item.name, `${path}.name`, 1, 64)
-    literal(item.via, ['direct'], `${path}.via`)
+    literal(item.via, ['direct', 'account'], `${path}.via`)
     literal(item.state, ['paired', 'reachable', 'unreachable', 'revoked'], `${path}.state`)
-    literal(item.grant, ['live', 'revoked', 'unknown'], `${path}.grant`)
+    literal(item.grant, ['live', 'revoked', 'unknown', 'pending'], `${path}.grant`)
     if (item.access !== undefined) literal(item.access, ['full', 'view'], `${path}.access`)
     if (item.scope !== undefined) decodeScope(item.scope, `${path}.scope`)
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 128)

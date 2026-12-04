@@ -38,10 +38,26 @@ const READINESS_REASON = new Set([
   'PI_HOST_STORE_INSPECTION_UNAVAILABLE',
 ])
 
-function readinessSummary(states: readonly PiHostState[], reason: string | undefined): string {
+type ReadinessExit = { attempt: number; code?: number; reason?: string }
+
+function readinessReason(reason: string | undefined): string {
   const code = reason?.split(':', 1)[0] ?? ''
-  const reasonLabel = READINESS_REASON.has(code) ? code : reason ? 'unrecognized' : 'none'
-  return `states=${states.join(' → ') || 'none'}; reason=${reasonLabel}`
+  return READINESS_REASON.has(code) ? code : reason ? 'unrecognized' : 'none'
+}
+
+function readinessSummary(
+  states: readonly PiHostState[],
+  reason: string | undefined,
+  exits: readonly ReadinessExit[] = []
+): string {
+  const history = exits.slice(-4).map(({ attempt, code, reason: exitReason }) => {
+    const status =
+      typeof code === 'number' && Number.isSafeInteger(code) && code >= 0 && code <= 255
+        ? code
+        : 'unknown'
+    return `${attempt}:${status}/${readinessReason(exitReason)}`
+  })
+  return `states=${states.join(' → ') || 'none'}; reason=${readinessReason(reason)}${history.length ? `; exits=${history.join(', ')}` : ''}`
 }
 
 test('Pi host readiness summary does not include raw diagnostic detail', () => {
@@ -49,6 +65,17 @@ test('Pi host readiness summary does not include raw diagnostic detail', () => {
     readinessSummary(['running', 'store_held'], 'PI_HOST_STORE_HELD: fixture-private-marker')
   ).toBe('states=running → store_held; reason=PI_HOST_STORE_HELD')
   expect(readinessSummary([], 'fixture-private-marker')).toBe('states=none; reason=unrecognized')
+  expect(
+    readinessSummary([], undefined, [
+      { attempt: 1, code: 0 },
+      { attempt: 2, code: 7 },
+      { attempt: 3, code: 143, reason: 'PI_HOST_STORE_HELD: fixture-private-marker' },
+      { attempt: 4, code: Number.NaN, reason: 'fixture-private-marker' },
+      { attempt: 5, code: 42 },
+    ])
+  ).toBe(
+    'states=none; reason=none; exits=2:7/none, 3:143/PI_HOST_STORE_HELD, 4:unknown/unrecognized, 5:42/none'
+  )
 })
 
 live('a durable lead turn on the real Pi host, with no account', () => {
@@ -77,7 +104,9 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     const identity = derivePiDeviceIdentity(seed)
     const pairing = deriveLocalPiDevicePairing(seed, identity)
     const states: PiHostState[] = []
-    const host = startPiHost({
+    const exits: ReadinessExit[] = []
+    let attempt = 0
+    const host: ReturnType<typeof startPiHost> = startPiHost({
       bundle: {
         path: join(dir, 'wrapper.js'),
         sha256: createHash('sha256').update(wrapper).digest('hex'),
@@ -91,6 +120,11 @@ live('a durable lead turn on the real Pi host, with no account', () => {
         if (states.at(-1) === state) return
         if (states.length === 8) states.shift()
         states.push(state)
+        if (state === 'running') attempt += 1
+        if (state === 'exited') {
+          if (exits.length === 4) exits.shift()
+          exits.push({ attempt, code: host.lastExitCode?.(), reason: host.notReadyReason?.() })
+        }
       },
     })
     stop = () => host.stop()
@@ -98,7 +132,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
       await new Promise((resolve) => setTimeout(resolve, 500))
     if (!host.ready())
       throw new Error(
-        `Pi host did not become ready: ${readinessSummary(states, host.notReadyReason?.())}`
+        `Pi host did not become ready: ${readinessSummary(states, host.notReadyReason?.(), exits)}`
       )
     workspace = randomUUID()
     const running = {

@@ -18,6 +18,14 @@
 export const PEER_DEV_PATH = '/v1/direct/dev'
 /** The path a Dev request names inside its sealed `device_request`. */
 export const PEER_DEV_REQUEST_PATH = '/v1/dev/peer'
+/**
+ * The `payloadSchemaVersion` a Dev request carries when it goes to a machine through the account
+ * relay instead of its direct listener. It is in the envelope's signed header, so the machine's
+ * relay client can hand the request to its Dev Runtime without opening any other envelope, and
+ * Adea cannot turn a Pi command into a Dev request or back. A machine from before this answers
+ * 404, which the asking app reads as "update Adea there".
+ */
+export const PEER_DEV_RELAY_SCHEMA_VERSION = 2
 /** The most bytes one sealed Dev envelope may have on the wire. */
 export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 /** The most bytes one request's JSON body may have once opened. */
@@ -201,6 +209,7 @@ export function parsePeerTerminalChunk(value: unknown): PeerTerminalChunk | unde
  * come only after the envelope's signature verified, so they tell nothing to anyone else.
  */
 export type PeerDevRefusal =
+  | 'CONTROL_GRANT_PENDING'
   | 'CONTROL_GRANT_REQUIRED'
   | 'CONTROL_GRANT_REVOKED'
   | 'CONTROL_GRANT_VIEW_ONLY'

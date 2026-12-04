@@ -1416,9 +1416,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     scope: DevScope
     removed: Readonly<{ projectId: string; repoIds: readonly string[] }>
     remaining: ReadonlyArray<Readonly<{ projectId: string; repoIds: readonly string[] }>>
+    /** Only these repositories leave the project (a folder removed from it); the rest stay. */
+    only?: boolean
   }): { retiredRepoIds: string[]; retiredWorktreeIds: string[] } {
     const projectId = input.removed.projectId
     const removedRepoIds = new Set(input.removed.repoIds)
+    const only = input.only === true
     const remainingIds = new Set(input.remaining.map((project) => project.projectId))
     const retiredRepoIds = new Set<string>()
     /** repoId -> the remaining project that now holds its primary checkout. */
@@ -1429,7 +1432,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       const affected =
         sameScope(repo.scope, input.scope) &&
         repo.layout !== 'bare_managed' &&
-        (removedRepoIds.has(repo.id) || repo.projectIds.includes(projectId))
+        (removedRepoIds.has(repo.id) || (!only && repo.projectIds.includes(projectId)))
       if (!affected) {
         nextRepos.push(repo)
         continue
@@ -1472,7 +1475,11 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
         record.lifecycle !== 'cleaned' &&
         record.lifecycle !== 'quarantined'
       const repoRetired = retiredRepoIds.has(record.repoId)
-      if (!live || (!repoRetired && record.projectId !== projectId)) {
+      if (
+        !live ||
+        (only && !removedRepoIds.has(record.repoId)) ||
+        (!repoRetired && record.projectId !== projectId)
+      ) {
         nextWorktrees.push(record)
         continue
       }

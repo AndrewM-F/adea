@@ -11,14 +11,8 @@ import {
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Highlighter, ListOrdered, MonitorCog, PanelsTopLeft, WrapText } from '@lucide/solid'
-import { Show, createSignal, onCleanup } from 'solid-js'
-import {
-  followSystemTheme,
-  setFollowSystemTheme,
-  systemTheme,
-  systemThemeLabel,
-} from './system-theme'
+import { Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
+import { createSignal, onCleanup } from 'solid-js'
 
 export { TerminalAppearanceRows } from './terminal-settings'
 
@@ -28,30 +22,14 @@ const SESSION_LAYOUT_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
 
 /**
- * The app's rows closing Appearance › Global. Follow system theme shows only on a desktop that
- * reports a theme (Linux: Omarchy, or the GNOME dark/light key); on, the desktop's theme selects
- * the mode and that mode's theme as it changes. Tabs: Horizontal (the default) lists projects only
- * in the Dev sidebar and shows sessions as tabs; Vertical lists each project's sessions under it.
+ * The app's rows closing Appearance › Global. The desktop's own theme needs no row: while the
+ * appearance is left on System, the app follows it (system-theme.ts). Tabs: Horizontal (the
+ * default) lists projects only in the Dev sidebar and shows sessions as tabs; Vertical lists each
+ * project's sessions under it.
  */
 export function GlobalAppearanceRows() {
   return (
     <>
-      <Show when={systemTheme()}>
-        {(theme) => (
-          <AppearanceSettingsRow
-            title="Follow system theme"
-            icon={<MonitorCog />}
-            description={systemThemeLabel(theme())}
-          >
-            <Switch
-              checked={followSystemTheme()}
-              onChange={(checked: boolean) => setFollowSystemTheme(checked)}
-              aria-label="Follow system theme"
-              children={false}
-            />
-          </AppearanceSettingsRow>
-        )}
-      </Show>
       <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
         <ChoiceGroup
           aria-label="Tabs"

@@ -18,6 +18,7 @@ import {
 import { formatDirectPairInvite } from '../../../packages/types/src/direct-pair'
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
+  PEER_DEV_RELAY_SCHEMA_VERSION,
   PEER_DEV_IN_FLIGHT_PER_PEER,
   PEER_DEV_MAX_ENVELOPE,
   PEER_DEV_PATH,
@@ -48,6 +49,7 @@ import {
   startPeerDevBridge,
 } from '../shell/src/pi-device/peer-dev-bridge'
 import { registerPeerRuntime } from '../shell/src/dev-runtime/machines/peer-register'
+import { isPeerDevEnvelope } from '../shell/src/pi-device/relay-client'
 import { createPeerDevRuntimeHost, peerCommand } from '../shell/src/dev-runtime/peer/peer-host'
 import { createPeerTerminalPump } from '../shell/src/dev-runtime/peer/terminal-pump'
 
@@ -321,7 +323,8 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
     const seal = async (
       sender: (typeof senders)[number],
       issuedAt: Date,
-      lifetimeMs = PEER_DEV_COMMAND_LIFETIME_MS
+      lifetimeMs = PEER_DEV_COMMAND_LIFETIME_MS,
+      payloadSchemaVersion = 1
     ) =>
       sealAuthenticatedRelayCommand({
         recipient: { keyId: encryption.keyId, publicKey: encryption.publicKey },
@@ -329,7 +332,7 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
         workspaceId: WORKSPACE,
         commandId: `cmd_${crypto.randomUUID().replaceAll('-', '')}`,
         payloadType: 'device_request',
-        payloadSchemaVersion: 1,
+        payloadSchemaVersion,
         issuedAt: issuedAt.toISOString(),
         expiresAt: new Date(issuedAt.getTime() + lifetimeMs).toISOString(),
         plaintext: new TextEncoder().encode(
@@ -348,6 +351,7 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
         now: () => Date
         replay?: ReturnType<typeof createPersistentReplayStore>
         host?: PeerDevHost
+        payloadSchemaVersion?: number
       }>
     ) =>
       createDirectDevHandler({
@@ -361,8 +365,11 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
         startedAt: options.startedAt,
         now: options.now,
         ...(options.replay ? { replay: options.replay } : {}),
+        ...(options.payloadSchemaVersion !== undefined
+          ? { payloadSchemaVersion: options.payloadSchemaVersion }
+          : {}),
       })
-    return { dir, senders, seal, handler }
+    return { dir, senders, seal, grants, handler }
   }
   const sealed = async (
     setup: Awaited<ReturnType<typeof handlerSetup>>,
@@ -370,6 +377,30 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
     issuedAt: Date,
     lifetimeMs?: number
   ) => JSON.stringify(await setup.seal(setup.senders[sender]!, issuedAt, lifetimeMs))
+
+  test('the account relay route takes only envelopes that name the Dev schema version', async () => {
+    const setup = await handlerSetup(62)
+    const started = new Date('2026-12-02T10:00:00.000Z')
+    const at = new Date('2026-12-02T10:00:30.000Z')
+    const handler = setup.handler({
+      startedAt: started,
+      now: () => at,
+      payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+    })
+    const pi = JSON.stringify(await setup.seal(setup.senders[0]!, at))
+    expect(await handler(pi)).toEqual({ status: 400, body: { code: 'PEER_DEV_INVALID' } })
+    const dev = JSON.stringify(
+      await setup.seal(
+        setup.senders[0]!,
+        at,
+        PEER_DEV_COMMAND_LIFETIME_MS,
+        PEER_DEV_RELAY_SCHEMA_VERSION
+      )
+    )
+    expect(isPeerDevEnvelope(dev)).toBe(true)
+    expect(isPeerDevEnvelope(pi)).toBe(false)
+    expect((await handler(dev)).status).toBe(200)
+  })
 
   test('refuses envelopes sealed before serve started, too long-lived, or seen before a restart', async () => {
     const setup = await handlerSetup(61)

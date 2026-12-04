@@ -1,4 +1,4 @@
-// Appearance › Follow system theme, the shell side: what the shell reads from an Omarchy theme
+// Following the system theme, the shell side: what the shell reads from an Omarchy theme
 // folder and the GNOME colour-scheme key, and that a theme switch on the desktop is published.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

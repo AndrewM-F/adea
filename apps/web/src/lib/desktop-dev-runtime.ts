@@ -36,6 +36,7 @@ import {
 
 import { createDesktopStreamTransport } from './desktop-stream-transport'
 import { createPeerRouter } from './desktop-peer-router'
+import { accountPeerLink } from '@adea-ai/workspace-ui/account-peer-link'
 import { sessionNameFor } from './session-name'
 import type { DevScopeSelection } from './desktop-dev-scope'
 
@@ -361,7 +362,12 @@ export function createDesktopDevRuntimeService(
     // Commands for a machine this app controls go there; any other scope is refused (adea#315).
     const boundScope = options.scope
     const router = execute
-      ? createPeerRouter({ execute, self: () => boundScope, nameSession: sessionNameFor })
+      ? createPeerRouter({
+          execute,
+          self: () => boundScope,
+          nameSession: sessionNameFor,
+          account: () => accountPeerLink(boundScope.workspaceId),
+        })
       : undefined
     return createBoundService({
       execute: router?.execute,
@@ -383,7 +389,12 @@ export function createDesktopDevRuntimeService(
   let runtimeFault: DevErrorCode | undefined
   let keyringProblem: DevKeyringProblem | undefined
   // This app's own scope and the machines it controls (adea#315): every other scope is refused.
-  const router = createPeerRouter({ execute, self: () => shellScope, nameSession: sessionNameFor })
+  const router = createPeerRouter({
+    execute,
+    self: () => shellScope,
+    nameSession: sessionNameFor,
+    account: () => accountPeerLink(shellScope?.workspaceId),
+  })
   const routedStreams = router.streams(streams)
   // The scope projection settles after the first render of any view that reads `state()`, so
   // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.

@@ -1503,6 +1503,8 @@ const piDevice = createPiDeviceManager({
   deviceSync: () => deviceSyncSettings.target(),
   // Its harness sessions (Claude Code, Codex) join the synced session history too.
   harnessSessions: () => host?.harness,
+  // Dev work the person's other machines ask of this one through the relay (adea#315).
+  peerDevHost: () => host?.accountPeerDev,
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()

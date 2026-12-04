@@ -1,4 +1,5 @@
-// Commands for machines this app controls through a direct pairing (adea#315).
+// Commands for machines this app controls through a direct pairing or the person's Adea account
+// (adea#315).
 //
 // Dev View names a machine's records by the scope they carry. This app's own scope goes to the
 // shell as before. A scope that a controlled machine reported as its own (`dev.peer.list`, from the
@@ -6,6 +7,12 @@
 // it to that machine; the answer comes back under the operation and request id Dev View sent.
 // Any other scope is refused here with `identity_mismatch`, and a machine whose grant was revoked
 // with `permission_denied`, before anything is sent.
+//
+// The person's machines on their Adea account (`account` input, workspace-ui account-peer-link.ts)
+// are listed here, after the shell's: each is asked `peer.hello` through the relay, sealed by this
+// window's approved session, and its Dev requests go the same way instead of through the shell. A
+// machine that answers with this app's own scope (this computer) or with the scope of a machine
+// already paired directly is left out, so one machine is never listed twice.
 //
 // Terminals on a machine have no stream socket here: the attach and input grants are minted
 // locally for the machine's scope, and the "socket" polls `peer.terminal.read` (each read waits up
@@ -21,7 +28,12 @@ import type {
   PeerMachine,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import type { AccountPeerLink } from '@adea-ai/workspace-ui/account-peer-link'
+import { peerRefusalError, unwrapPeerAnswer } from '@adea-ai/types/peer-dev-answer'
 import {
+  parsePeerHello,
+  type PeerDevRequest,
+  type PeerHello,
   PEER_DEV_OPERATIONS,
   PEER_TERMINAL_MAX_READ_BYTES,
   PEER_TERMINAL_MAX_WAIT_MS,
@@ -39,6 +51,15 @@ const PEER_LIST_MIN_INTERVAL_MS = 5_000
 const PEER_GRANT_LIFETIME_MS = 5 * 60_000
 /** Reads in a row that may fail with a retryable error before the stream gives up. */
 const PEER_READ_RETRIES = 3
+/** How long an account machine's `peer.hello` answer stands before the list asks again. */
+const ACCOUNT_HELLO_TTL_MS = 30_000
+/** The prefix of an account machine's id (workspace-ui account-peer-link.ts). */
+const ACCOUNT_PEER_PREFIX = 'account:'
+
+const isAccountPeer = (machineId: unknown): machineId is string =>
+  typeof machineId === 'string' && machineId.startsWith(ACCOUNT_PEER_PREFIX)
+
+type AccountSeen = { at: number; grant: PeerMachine['grant']; hello?: PeerHello }
 
 function sameScope(left: Scope, right: Scope): boolean {
   return (
@@ -56,6 +77,17 @@ function refusal(command: DevCommand, error: DevError): DevReply {
     ok: false,
     error: { ...error, observedAt: new Date().toISOString() },
   }
+}
+
+/** A thrown DevError as it is, anything else as the machine being unreachable. */
+function asDevError(error: unknown, name: string): DevError {
+  const value = error as Partial<DevError> | null
+  if (value && typeof value.code === 'string' && typeof value.message === 'string')
+    return { code: value.code, retryable: value.retryable === true, message: value.message }
+  return peerRefusalError(
+    { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' },
+    name
+  )
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -106,6 +138,8 @@ export function createPeerRouter(input: {
   sleep?: (ms: number) => Promise<void>
   /** The name a session with none of its own shows, the same one its machine shows. */
   nameSession?: (sessionId: string) => string
+  /** The relay route to the person's account machines, while the window has one. */
+  account?: () => AccountPeerLink | undefined
 }): PeerRouter {
   const now = input.now ?? Date.now
   const sleep = input.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
@@ -118,6 +152,158 @@ export function createPeerRouter(input: {
   const channels = new Map<string, string>()
   const grants = new Map<string, { machineId: string; grant: DevStreamGrant }>()
 
+  // What each account machine said last, by machine id; and their names for refusals.
+  const accountSeen = new Map<string, AccountSeen>()
+  const accountNames = new Map<string, string>()
+
+  const accountName = (machineId: string) => accountNames.get(machineId) ?? 'That machine'
+
+  /** One Dev request to an account machine: its value, or the DevError it carries. */
+  const accountCall = async (machineId: string, request: PeerDevRequest): Promise<unknown> => {
+    const link = input.account?.()
+    const name = accountName(machineId)
+    if (!link)
+      throw {
+        code: 'remote_unavailable',
+        retryable: true,
+        message: `${name} cannot be reached`,
+      } satisfies DevError
+    const answer = await link.send(machineId, request)
+    if (answer.kind === 'refused' && answer.reason === 'revoked')
+      accountSeen.set(machineId, { at: now(), grant: 'revoked' })
+    return unwrapPeerAnswer(answer, request.operation, name)
+  }
+
+  const accountHello = async (link: AccountPeerLink, machineId: string): Promise<AccountSeen> => {
+    const last = accountSeen.get(machineId)
+    const answer = await link
+      .send(machineId, { v: 1, operation: 'peer.hello', body: {} })
+      .catch(() => undefined)
+    if (!answer || answer.kind === 'refused') {
+      if (answer?.reason === 'revoked') return { at: now(), grant: 'revoked' }
+      if (answer?.reason === 'pending') return { at: now(), grant: 'pending' }
+      // Unreachable or busy now: keep what it said last time, but ask again on the next list.
+      return {
+        at: 0,
+        grant: last?.grant ?? 'unknown',
+        ...(last?.hello ? { hello: last.hello } : {}),
+      }
+    }
+    const hello = answer.status === 200 ? parsePeerHello(answer.body) : undefined
+    return hello ? { at: now(), grant: 'live', hello } : { at: now(), grant: 'unknown' }
+  }
+
+  /** The account machines, after the machines the shell listed (which win a shared scope). */
+  const accountMachines = async (
+    self: Scope,
+    direct: readonly PeerMachine[],
+    refresh: boolean
+  ): Promise<PeerMachine[]> => {
+    const link = input.account?.()
+    if (!link) return []
+    const machines = await link.machines().catch(() => [])
+    await Promise.all(
+      machines.map(async (machine) => {
+        accountNames.set(machine.machineId, machine.name)
+        if (machine.state !== 'online') return
+        const last = accountSeen.get(machine.machineId)
+        if (!refresh && last && now() - last.at < ACCOUNT_HELLO_TTL_MS) return
+        accountSeen.set(machine.machineId, await accountHello(link, machine.machineId))
+      })
+    )
+    const taken = new Set(
+      direct.flatMap((machine) => (machine.scope ? [machine.scope.runtimeNodeId] : []))
+    )
+    const nodes = new Map<string, number>()
+    for (const machine of machines) {
+      const node = accountSeen.get(machine.machineId)?.hello?.scope.runtimeNodeId
+      if (node) nodes.set(node, (nodes.get(node) ?? 0) + 1)
+    }
+    return machines.flatMap((machine): PeerMachine[] => {
+      const seen = accountSeen.get(machine.machineId)
+      const scope = seen?.hello?.scope
+      // This computer itself, or a machine already listed through its direct pairing.
+      if (scope && (scope.runtimeNodeId === self.runtimeNodeId || taken.has(scope.runtimeNodeId)))
+        return []
+      // Two machines claiming one scope are never routed to.
+      const scopeOk = scope !== undefined && nodes.get(scope.runtimeNodeId) === 1
+      const grant: PeerMachine['grant'] =
+        seen?.grant === 'live' && !scopeOk ? 'unknown' : (seen?.grant ?? 'unknown')
+      return [
+        {
+          machineId: machine.machineId,
+          name: machine.name.slice(0, 64) || 'Machine',
+          via: 'account',
+          state: machine.state === 'online' ? 'reachable' : 'unreachable',
+          grant,
+          ...(grant === 'live' && seen?.hello
+            ? { access: seen.hello.access, scope: seen.hello.scope, label: seen.hello.label }
+            : {}),
+          ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),
+        },
+      ]
+    })
+  }
+
+  /** The shell's list of machines with the account machines added. */
+  const withAccount = async (self: Scope, reply: DevReply, refresh: boolean): Promise<DevReply> => {
+    if (!reply.ok || !input.account?.()) return reply
+    const page = reply.value as { items: PeerMachine[] }
+    const account = await accountMachines(self, page.items, refresh)
+    return account.length === 0
+      ? reply
+      : { ...reply, value: { ...page, items: [...page.items, ...account] } }
+  }
+
+  /** dev.peer.projects, sessions, worktrees and exec for an account machine, answered here. */
+  const accountPeerOperation = async (command: DevCommand): Promise<DevReply> => {
+    const body = command.body as Record<string, unknown>
+    const machineId = body.machineId as string
+    const page = {
+      ...(body.cursor !== undefined ? { cursor: body.cursor } : {}),
+      ...(body.limit !== undefined ? { limit: body.limit } : {}),
+    }
+    const byProject = body.projectId !== undefined ? { projectId: body.projectId } : {}
+    let request: PeerDevRequest | undefined
+    if (command.operation === 'dev.peer.projects')
+      request = { v: 1, operation: 'dev.project.list', body: page }
+    else if (command.operation === 'dev.peer.sessions')
+      request = { v: 1, operation: 'dev.session.list', body: { ...byProject, ...page } }
+    else if (command.operation === 'dev.peer.worktrees')
+      request = { v: 1, operation: 'dev.worktree.list', body: { ...byProject, ...page } }
+    else {
+      const operation = body.peerOperation
+      if (!Object.hasOwn(PEER_DEV_OPERATIONS, operation as string) || operation === 'peer.hello')
+        return refusal(command, {
+          code: 'unsupported_capability',
+          retryable: false,
+          message: 'that operation cannot run on another machine',
+        })
+      request = {
+        v: 1,
+        operation: operation as PeerDevRequest['operation'],
+        body: (body.body ?? {}) as Record<string, unknown>,
+        ...(body.binding ? { resource: body.binding as PeerDevRequest['resource'] } : {}),
+      }
+    }
+    try {
+      const value = await accountCall(machineId, request)
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        value:
+          command.operation === 'dev.peer.sessions' && input.nameSession
+            ? named(value, input.nameSession)
+            : value,
+        observedAt: new Date(now()).toISOString(),
+      }
+    } catch (error) {
+      return refusal(command, asDevError(error, accountName(machineId)))
+    }
+  }
+
   const learn = (items: readonly PeerMachine[]) => {
     listed = items
     listedAt = now()
@@ -129,8 +315,12 @@ export function createPeerRouter(input: {
     if (listing) return listing
     listing = (async () => {
       try {
-        const reply = await input.execute(
-          buildDevCommand({ operation: 'dev.peer.list', scope: self, body: {} })
+        const reply = await withAccount(
+          self,
+          await input.execute(
+            buildDevCommand({ operation: 'dev.peer.list', scope: self, body: {} })
+          ),
+          false
         )
         if (reply.ok) learn((reply.value as { items: PeerMachine[] }).items)
       } catch {
@@ -183,6 +373,35 @@ export function createPeerRouter(input: {
     machineId: string,
     command: Pick<DevCommand, 'operation' | 'requestId' | 'body' | 'resource'>
   ): Promise<DevReply> => {
+    if (isAccountPeer(machineId)) {
+      try {
+        const value = await accountCall(machineId, {
+          v: 1,
+          operation: command.operation as PeerDevRequest['operation'],
+          body: (command.body ?? {}) as Record<string, unknown>,
+          ...(command.resource ? { resource: command.resource as PeerDevRequest['resource'] } : {}),
+        })
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value,
+          observedAt: new Date(now()).toISOString(),
+        }
+      } catch (error) {
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: false,
+          error: {
+            ...asDevError(error, accountName(machineId)),
+            observedAt: new Date(now()).toISOString(),
+          },
+        }
+      }
+    }
     const wrapped = buildDevCommand({
       operation: 'dev.peer.exec',
       scope: self,
@@ -251,7 +470,23 @@ export function createPeerRouter(input: {
   const execute: Execute = async (command) => {
     const self = input.self()
     if (!self || sameScope(self, command.scope)) {
-      const reply = await input.execute(command)
+      // A request about an account machine is answered here, over the relay.
+      if (
+        self &&
+        (command.operation === 'dev.peer.projects' ||
+          command.operation === 'dev.peer.sessions' ||
+          command.operation === 'dev.peer.worktrees' ||
+          command.operation === 'dev.peer.exec') &&
+        isAccountPeer((command.body as { machineId?: unknown } | null)?.machineId)
+      )
+        return accountPeerOperation(command)
+      let reply = await input.execute(command)
+      if (self && command.operation === 'dev.peer.list')
+        reply = await withAccount(
+          self,
+          reply,
+          (command.body as { refresh?: unknown } | null)?.refresh === true
+        )
       if (reply.ok && command.operation === 'dev.peer.list')
         learn((reply.value as { items: PeerMachine[] }).items)
       if (reply.ok && command.operation === 'dev.peer.sessions' && input.nameSession)

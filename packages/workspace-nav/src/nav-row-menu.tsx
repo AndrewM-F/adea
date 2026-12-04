@@ -4,10 +4,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import {
   Archive,
+  Check,
   CheckCheck,
   Code,
   Copy,
@@ -24,6 +28,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   Settings,
   Share2,
   SquareTerminal,
@@ -33,14 +38,16 @@ import {
 import { flush, For, onSettled, Show, untrack, type Component } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
 
-import type { NavMenuItem, NavMenuItemId } from './adapters'
+import type { NavMenuChoice, NavMenuItem, NavMenuItemId } from './adapters'
+import { HostKindIcon } from './host-mark'
 import { RowActionPlaceholder, type RowActions } from './row-actions'
 
 type NavRowMenuProps = {
   /** The trigger's accessible name and tooltip, e.g. "Options for adea". */
   label: string
   items: readonly NavMenuItem[]
-  onSelect: (id: NavMenuItemId) => void
+  /** `choice` is the value of the submenu entry picked, for an item with choices. */
+  onSelect: (id: NavMenuItemId, choice?: string) => void
   portalMount?: HTMLElement
   /** False inside a modal sheet, where a focus tooltip would swallow Escape. */
   tooltips?: boolean
@@ -79,6 +86,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   remove: Trash2,
   'add-folder': FolderPlus,
   'remove-folder': FolderMinus,
+  'new-session-in': Plus,
 }
 
 /** A row's ⋯ menu, rendered from the adapter's menu data. */
@@ -156,6 +164,9 @@ function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
           onSelect={props.onSelect}
           Item={DropdownMenuItem}
           Separator={DropdownMenuSeparator}
+          Sub={DropdownMenuSub}
+          SubTrigger={DropdownMenuSubTrigger}
+          SubContent={DropdownMenuSubContent}
         />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -169,18 +180,77 @@ type MenuItemPart = Component<{
   onKeyDown?: (event: KeyboardEvent & { currentTarget: HTMLElement }) => void
   children?: JSX.Element
   'data-menu-item-id'?: string
+  'data-menu-choice'?: string
 }>
+
+type SubmenuParts = Readonly<{
+  Sub: Component<{ children?: JSX.Element }>
+  SubTrigger: Component<{ children?: JSX.Element; 'data-menu-item-id'?: string }>
+  SubContent: Component<{ children?: JSX.Element }>
+}>
+
+/** One submenu entry: the machine's mark, the folder's name and the machine's, checked when current. */
+function ChoiceContent(props: { choice: NavMenuChoice }) {
+  return (
+    <>
+      <Show when={props.choice.host}>
+        {(host) => (
+          <span
+            class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
+            title={host().label}
+          >
+            <HostKindIcon kind={host().kind} off={host().off} />
+          </span>
+        )}
+      </Show>
+      <span class="truncate">{props.choice.label}</span>
+      <Show when={props.choice.detail}>
+        <span class="ps-2 text-muted-foreground">{props.choice.detail}</span>
+      </Show>
+      <Show when={props.choice.checked}>
+        <Check class="ms-auto size-4" aria-hidden="true" data-menu-choice-checked="" />
+        <span class="sr-only">(current)</span>
+      </Show>
+    </>
+  )
+}
+
+/** A menu item acts on Enter and Space even when the press arrives without its default click. */
+function pressOnKey(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  event.currentTarget.click()
+}
 
 /**
  * The adapter's menu items, each led by its icon: shared by a row's ⋯ menu and its right-click
- * menu so both read the same, laid out like the Files tree's row menu.
+ * menu so both read the same, laid out like the Files tree's row menu. An item with choices opens
+ * them as a submenu; without the submenu parts its choices are listed in its place.
  */
-export function NavMenuItems(props: {
-  items: readonly NavMenuItem[]
-  onSelect: (id: NavMenuItemId) => void
-  Item: MenuItemPart
-  Separator: Component
-}) {
+export function NavMenuItems(
+  props: {
+    items: readonly NavMenuItem[]
+    onSelect: (id: NavMenuItemId, choice?: string) => void
+    Item: MenuItemPart
+    Separator: Component
+  } & Partial<SubmenuParts>
+) {
+  const select = (id: NavMenuItemId, choice?: string) => {
+    props.onSelect(id, choice)
+    // A menu action is done as its row closes; do not leave the
+    // closing panel in front of the next press.
+    flush()
+  }
+  const choiceItem = (item: NavMenuItem, choice: NavMenuChoice) => (
+    <props.Item
+      data-menu-item-id={item.id}
+      data-menu-choice={choice.value}
+      onSelect={() => select(item.id, choice.value)}
+      onKeyDown={pressOnKey}
+    >
+      <ChoiceContent choice={choice} />
+    </props.Item>
+  )
   return (
     <For each={props.items}>
       {(item) => (
@@ -188,28 +258,41 @@ export function NavMenuItems(props: {
           <Show when={item.separatorBefore}>
             <props.Separator />
           </Show>
-          <props.Item
-            variant={item.destructive ? 'destructive' : 'default'}
-            data-menu-item-id={item.id}
-            disabled={item.disabled}
-            onSelect={() => {
-              props.onSelect(item.id)
-              // A menu action is done as its row closes; do not leave the
-              // closing panel in front of the next press.
-              flush()
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return
-              event.preventDefault()
-              event.currentTarget.click()
-            }}
+          <Show
+            when={item.choices && item.choices.length > 0 ? item.choices : undefined}
+            fallback={
+              <props.Item
+                variant={item.destructive ? 'destructive' : 'default'}
+                data-menu-item-id={item.id}
+                disabled={item.disabled}
+                onSelect={() => select(item.id)}
+                onKeyDown={pressOnKey}
+              >
+                <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
+                {item.label}
+                <Show when={item.hint}>
+                  <span class="ms-auto ps-4 text-2xs text-muted-foreground">{item.hint}</span>
+                </Show>
+              </props.Item>
+            }
           >
-            <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
-            {item.label}
-            <Show when={item.hint}>
-              <span class="ms-auto ps-4 text-2xs text-muted-foreground">{item.hint}</span>
-            </Show>
-          </props.Item>
+            {(choices) => {
+              const { Sub, SubTrigger, SubContent } = props
+              if (!Sub || !SubTrigger || !SubContent)
+                return <For each={choices()}>{(choice) => choiceItem(item, choice)}</For>
+              return (
+                <Sub>
+                  <SubTrigger data-menu-item-id={item.id}>
+                    <Dynamic component={NAV_MENU_ICONS[item.id]} aria-hidden="true" />
+                    {item.label}
+                  </SubTrigger>
+                  <SubContent>
+                    <For each={choices()}>{(choice) => choiceItem(item, choice)}</For>
+                  </SubContent>
+                </Sub>
+              )
+            }}
+          </Show>
         </>
       )}
     </For>

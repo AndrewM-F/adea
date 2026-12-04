@@ -13,6 +13,7 @@ import {
   ownerOnlyFixCommand,
   parseSddlDacl,
   sddlFromIcaclsSave,
+  windowsSystemTool,
   type AclCommandRunner,
 } from '../shell/src/windows-owner-acl'
 
@@ -178,5 +179,11 @@ describe('the file secret store on Windows', () => {
     expect(() => store.set('svc', 'acct', Buffer.from('x'))).toThrow(CliSecretStoreError)
     // Refused, not repaired.
     expect(acls.get(directory)).toBe(DRIVE_DEFAULT)
+  })
+
+  test('runs whoami and icacls from System32, never a same-named tool earlier on PATH', () => {
+    // Git Bash puts GNU whoami ahead of the Windows one; it has no /user.
+    expect(windowsSystemTool('whoami', 'D:\\Win')).toBe('D:\\Win\\System32\\whoami.exe')
+    expect(windowsSystemTool('icacls', '')).toBe('C:\\Windows\\System32\\icacls.exe')
   })
 })

@@ -21,6 +21,7 @@ import type {
   DevRuntimePage,
   Project,
   ProjectFolder,
+  RuntimeSession,
   Scope,
 } from '@adea-ai/types/dev-runtime'
 
@@ -75,6 +76,7 @@ function compose(
     roots?: Root[]
     remotes?: Record<string, { name: string; url: string }[]>
     bookmarks?: Record<string, string>
+    releaseLocalRepo?: Parameters<typeof registerProjectFoldersRuntime>[0]['releaseLocalRepo']
   } = {}
 ) {
   const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
@@ -104,6 +106,7 @@ function compose(
       },
     },
     localRemotes: async (path) => options.remotes?.[path] ?? [],
+    ...(options.releaseLocalRepo ? { releaseLocalRepo: options.releaseLocalRepo } : {}),
   })
   const run = async <T>(operation: string, body: unknown): Promise<T> =>
     (await providers.get(operation)!(command(operation, body))) as T
@@ -309,10 +312,78 @@ describe('project folder operations', () => {
       expect(
         (await refusal(run('dev.project.folderAdd', { projectId, rootBookmarkId: 'nope' }))).code
       ).toBe('unauthorized_root')
-      // A folder on this computer leaves with its project.
-      expect(
-        (await refusal(run('dev.project.folderRemove', { projectId, folderId: added.id }))).code
-      ).toBe('invalid_state')
+    })
+  )
+
+  test(
+    'a folder on this computer leaves its project; the main one and one in use stay',
+    withDataDir(async (dataDir) => {
+      const released: string[] = []
+      let worktreeInUse = true
+      const { projects, run } = compose(dataDir, {
+        bookmarks: { 'bookmark-2': '/work/docs' },
+        releaseLocalRepo: ({ repoId: leaving, remaining }) => {
+          if (worktreeInUse)
+            throw {
+              code: 'invalid_state',
+              retryable: false,
+              message: 'archive the worktrees in this folder first',
+            }
+          expect(remaining).toEqual([{ projectId, repoIds: [repoId] }])
+          released.push(leaving)
+        },
+      })
+      projects.upsertProject(imported)
+      const added = await run<ProjectFolder>('dev.project.folderAdd', {
+        projectId,
+        rootBookmarkId: 'bookmark-2',
+      })
+      const list = async () =>
+        (await run<DevRuntimePage<ProjectFolder>>('dev.project.folderList', { projectId })).items
+      const main = (await list()).find((folder) => folder.repoId === repoId)!
+      const remove = (folderId: string) =>
+        run<ProjectFolder>('dev.project.folderRemove', { projectId, folderId })
+
+      expect(await refusal(remove(main.id))).toMatchObject({
+        code: 'invalid_state',
+        message: "the project's main folder leaves with the project",
+      })
+      const session: RuntimeSession = {
+        id: '00000000-0000-4000-8000-000000000040',
+        scope,
+        projectId,
+        repoId: added.repoId!,
+        worktreeId: '00000000-0000-4000-8000-000000000050',
+        displayName: 'Docs',
+        lifecycle: 'completed',
+        archived: false,
+        projection: 'structured',
+        generation: 1,
+        version: 1,
+      }
+      projects.upsertSession(session)
+      expect(await refusal(remove(added.id))).toMatchObject({
+        code: 'invalid_state',
+        message: 'archive the sessions in this folder first',
+      })
+      projects.upsertSession({ ...session, archived: true, version: 2 })
+      expect(await refusal(remove(added.id))).toMatchObject({
+        code: 'invalid_state',
+        message: 'archive the worktrees in this folder first',
+      })
+      expect(await list()).toHaveLength(2)
+
+      worktreeInUse = false
+      expect((await remove(added.id)).id).toBe(added.id)
+      expect(released).toEqual([added.repoId!])
+      expect((await list()).map((folder) => folder.id)).toEqual([main.id])
+      expect(projects.listProjects()[0]!.repoIds).toEqual([repoId])
+      // The bookmark was never revoked: the same folder can be added again.
+      const again = await run<ProjectFolder>('dev.project.folderAdd', {
+        projectId,
+        rootBookmarkId: 'bookmark-2',
+      })
+      expect(again).toMatchObject({ hostId: 'local', path: '/work/docs' })
     })
   )
 

@@ -15,6 +15,7 @@ import {
   subscribeMachineChoice,
 } from './machine-selection'
 import { createMembershipHintFlight } from './membership-hint-flight'
+import { publishAccountPeerLink } from './account-peer-link'
 import type { SelfRelaySessionService } from './platform'
 
 /**
@@ -155,6 +156,17 @@ export function createMachineConnection(options: {
       void refetchModels(workspaceId)
     })
   })
+
+  // Dev View reaches the workspace's other machines over the same relay (adea#315): their Dev
+  // Runtimes run what this window's approved session seals to them.
+  createEffect(
+    () => [options.workspaceId(), options.userId()] as const,
+    ([workspaceId, userId]) => {
+      if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
+      publishAccountPeerLink(workspaceId, options.client)
+      return () => publishAccountPeerLink(workspaceId, null)
+    }
+  )
 
   // This computer's state follows its agent host on the same presence cadence: the desktop's
   // readiness probe does the asking, and this only reads what it last saw.

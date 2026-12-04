@@ -2261,8 +2261,16 @@ auto-adopts it as import does; one root is still bound to one project. A folder
 on an SSH machine is one of that machine's approved roots
 (`machineRootId`): only the association is stored, and a root can be in one
 project. `dev.project.folderRemove` forgets a machine folder (the root stays
-approved); a folder on this computer leaves with its project for now
-(`invalid_state`). The associations and each folder's `repoIdentity` (the
+approved). A folder on this computer leaves the binding (`removeLocalRepo`:
+the binding's version advances and `dev.project.updated` is published), and
+its repository record and primary checkout record go as a removed project's
+do; the folder stays on disk and its root bookmark stays authorized, so the
+same folder can be added again. It is refused with `invalid_state` when it is
+the project's first repository ("the project's main folder leaves with the
+project"), while a session of the project not archived is bound to it
+("archive the sessions in this folder first"), or while a managed or external
+worktree of it is not archived ("archive the worktrees in this folder
+first"). The associations and each folder's `repoIdentity` (the
 canonical git remote key, `origin` then `upstream` then the first other remote,
 after T3 Code's `parseGitRemoteRepository`) live in
 `<dataDir>/dev-runtime/project-folders/folders-<scope digest>.json`, schema
@@ -2402,9 +2410,27 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   folder" picks This computer (the folder picker, then
   `dev.project.authorizeRoot` and `dev.project.folderAdd`) or Another machine
   (an approved folder there, or a path approved with `dev.machine.rootAdd`
-  first). A folder on a machine's leaf menu has "Remove from project". New
-  session on a project with no folder on this computer opens its first folder
-  on a machine.
+  first). A folder on a machine's leaf menu, and the checkout row of a
+  project's folder on this computer other than its first, has "Remove from
+  project"; it asks first ("Remove {folder} from {project}?", "The folder
+  stays on {this computer or the machine's name}. Sessions in it must be
+  archived first.", Cancel or Remove) and a refusal shows the runtime's
+  reason. The project row menu has "Remove folder" too, listing every
+  folder but the main one, so it is reached in any layout (session tabs over
+  the panes, worktrees off) whether or not the folder has a row. With more
+  than one folder here, each checkout row names its folder beside its branch. New session (the + over the tabs, the project row, ⌘N) starts at
+  once, with no picker in front of it, in the folder used last for that
+  project (`adea.dev.new-session-folder.<projectId>` in this browser's
+  storage), else the project's main checkout, else (a project with no folder
+  on this computer) its first folder on a machine. With two or more folders
+  the + has a chevron beside it that opens "Start in": every folder of the
+  project with its machine's mark, its name and the machine ("This computer"
+  for one here), the one New session uses checked; the project row menu has
+  the same list as "New session in". Picking one starts there and is
+  remembered. A folder on this computer other than the first starts on that
+  repository's checkout (worktrees off) or on a new worktree of that
+  repository (worktrees on, branched from its own checkout); a folder on a
+  machine opens as its row does.
 - **Counts** for collapsed workspaces and the "Needs you" strip add the
   desktop `dev.summary.workspaces` counts (polled by the desktop lane every
   60s while the document is visible and again when it becomes visible) to the
@@ -4896,9 +4922,33 @@ own scope, `channel_unauthorized` otherwise).
   DCS, APC, PM and SOS string, in ESC or UTF-8 C1 form, is replaced byte for byte with NUL, so
   frame sequences still count the machine's bytes. A sequence cut across reads is held until it
   can be decided, and frames stay contiguous.
+- **Account machines.** The person's other machines on their Adea account are reached through the
+  relay instead of a direct pairing. The window publishes its relay route per workspace while it
+  drives the workspace's machines over the relay (`workspace-ui/src/account-peer-link.ts`), and its
+  peer router adds those machines to `dev.peer.list` after the shell's, as `via: 'account'` with id
+  `account:{runtime node id}`, `state` `reachable` (online) or `unreachable` (offline). Each online
+  one is asked `peer.hello` (reused 30 seconds); one that answers with this app's own scope, or with
+  the scope of a machine already listed through its direct pairing, is left out, and two that claim
+  one scope are listed `unknown`. `dev.peer.projects`, `sessions`, `worktrees` and `exec` for an
+  `account:` id, and every command in such a machine's scope, are answered by the router over the
+  relay and never reach the shell. Each request is sealed by the window's approved relay session as
+  a `device_request` whose signed header names `payloadSchemaVersion`
+  `PEER_DEV_RELAY_SCHEMA_VERSION` (2) and lives at most two minutes; nothing is queued for an
+  offline machine. On the machine, the relay client (`pi-device/relay-client.ts`) runs the account
+  control gate first, then hands such an envelope to the app's Dev Runtime instead of the Pi host
+  (it does not wait for the host to be ready); a view-only grant still reaches it, and a Pi
+  command from a view grant is still refused. The app opens it with the same handler as the direct
+  listener (`direct-dev.ts`), with the account grant store, grants kept by key
+  (`key:{senderKeyId}`) and the schema version checked again once opened, and runs it in its own
+  scope (`DevRuntimeHost.accountPeerDev`). A key with no grant there makes the gate ask that
+  machine's person; until they answer, `peer.hello` is refused `CONTROL_GRANT_PENDING` and the
+  machine is listed with `grant: 'pending'`. A machine whose Adea predates this answers 404, which
+  reads as "Update Adea on {machine}". Refusals map as for direct machines
+  (`packages/types/src/peer-dev-answer.ts`, shared by both routes).
 - The Dev sidebar lists each such machine's projects as rows named "{project} on {machine}" with the
   machine's host mark, and their live sessions as leaves; a machine with no project keeps a bare
-  row. Opening a session shows its terminals in a pane titled "{session} on {machine}". New session
+  row. An account machine still waiting for its person keeps a bare row named
+  "{machine} · Approve on {machine}". Opening a session shows its terminals in a pane titled "{session} on {machine}". New session
   on such a row starts the session on the machine in the project's main checkout and opens its
   first terminal there. A `view` grant shows the terminals read-only.
 

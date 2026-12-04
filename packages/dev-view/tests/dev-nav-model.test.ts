@@ -175,6 +175,35 @@ describe('Dev NavTree builder: leaves', () => {
     expect(entry!.source).toBe('remote_only')
   })
 
+  test('with two folders here, each checkout names its folder beside its branch', () => {
+    const source = buildDevNavSource(
+      input({
+        bindings: [{ ...binding('p'), repoIds: ['repo-p', 'repo-docs'] }],
+        worktrees: [
+          worktree('wt-main', 'p', 'primary', { headRef: 'master', canonicalRoot: '/w/app' }),
+          worktree('wt-docs', 'p', 'primary', {
+            repoId: 'repo-docs',
+            headRef: 'master',
+            canonicalRoot: '/w/docs',
+          }),
+        ],
+      })
+    )
+    const [p] = activeProjects(source)
+    expect(p!.leaves.map((leaf) => [leaf.id, leaf.branchRef, leaf.title]).toSorted()).toEqual([
+      ['wt-docs', 'master', 'docs'],
+      ['wt-main', 'master', 'app'],
+    ])
+    // One folder: the checkout row stays as it was.
+    const single = buildDevNavSource(
+      input({
+        bindings: [binding('q')],
+        worktrees: [worktree('wt-q', 'q', 'primary', { headRef: 'main', canonicalRoot: '/w/q' })],
+      })
+    )
+    expect(activeProjects(single)[0]!.leaves[0]!.title).toBeUndefined()
+  })
+
   test('archived records are skipped and records of other projects stay with their project', () => {
     const source = buildDevNavSource(
       input({
@@ -888,5 +917,26 @@ describe('machines this computer controls directly (adea#315)', () => {
     const row = source.tree.workspaces[0]!.projects!.find((project) => project.id === 'peer:m1')!
     expect(row).toMatchObject({ name: 'Studio', leaves: [], machine: { connection: 'connected' } })
     expect(source.machineHosts.get('peer:m1')).toBeDefined()
+  })
+
+  test('an account machine waiting for its person keeps a row that says where to approve', () => {
+    const source = buildDevNavSource(
+      input({
+        peers: [
+          {
+            waiting: 'approval',
+            machineId: 'account:n1',
+            name: 'omarchy',
+            state: 'reachable',
+            projects: [],
+          },
+        ],
+      })
+    )
+    const row = source.tree.workspaces[0]!.projects!.find(
+      (project) => project.id === 'peer:account:n1'
+    )!
+    expect(row).toMatchObject({ name: 'omarchy · Approve on omarchy', leaves: [] })
+    expect(source.peerProjects.size).toBe(0)
   })
 })

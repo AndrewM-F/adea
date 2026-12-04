@@ -1,12 +1,18 @@
 /**
- * Appearance › Follow system theme, the renderer's half. The desktop shell reports the desktop's
+ * Following the desktop's theme, the renderer's half. The desktop shell reports the desktop's
  * theme on Linux (`system_theme_snapshot`, `system-theme-changed`): the active Omarchy theme with
- * its palette, or only dark or light from the GNOME colour-scheme key. This module keeps that
- * report and the device-local "follow" switch, and decides what following means: an Omarchy theme
- * the catalogue has is selected by id (Omarchy's Catppuccin is the catalogue's Catppuccin Mocha),
- * one it lacks is imported from its own colours, and a plain freedesktop session sets only the
- * mode. The web lane never receives a report, so the switch never shows there.
+ * its palette, or only dark or light from the GNOME colour-scheme key. There is no switch for it:
+ * while the user has not picked a mode or a theme, Adea follows what the desktop reports, and where
+ * the desktop reports nothing (macOS, Windows, the web lane) the System mode follows the OS light
+ * or dark. This module keeps the report and the device-local "following" state, and decides what
+ * following means: an Omarchy theme the catalogue has is selected by id (Omarchy's Catppuccin is
+ * the catalogue's Catppuccin Mocha), one it lacks is imported from its own colours, and a plain
+ * freedesktop session sets only the mode.
  */
+import {
+  APPEARANCE_STORAGE_KEY,
+  defaultAppearancePreferences,
+} from '@adea-ai/app-framework/appearance-preferences'
 import { themeById } from '@adea-ai/ui/lib/themes'
 import { createSignal } from 'solid-js'
 
@@ -215,16 +221,75 @@ function storage(): Storage | undefined {
   }
 }
 
-function readFollow(): boolean {
+/**
+ * Whether the stored appearance names a theme or mode the user picked: a mode other than System,
+ * or a light or dark theme other than the defaults. An unreadable document counts as a choice, so
+ * a preference the app cannot read is never followed over.
+ */
+export function hasChosenTheme(rawAppearance: string | null | undefined): boolean {
+  if (rawAppearance === null || rawAppearance === undefined) return false
   try {
-    return storage()?.getItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY) === '1'
+    const record = JSON.parse(rawAppearance) as Record<string, unknown> | null
+    if (typeof record !== 'object' || record === null) return true
+    const defaults = defaultAppearancePreferences
+    return (
+      (record.mode ?? defaults.mode) !== defaults.mode ||
+      (record.lightThemeId ?? defaults.lightThemeId) !== defaults.lightThemeId ||
+      (record.darkThemeId ?? defaults.darkThemeId) !== defaults.darkThemeId
+    )
   } catch {
-    return false
+    return true
   }
 }
 
+/**
+ * Whether Adea follows the desktop's theme, as stored: `1` yes, `0` no. With nothing stored it
+ * follows, unless the user already picked a theme or mode. That first answer is written down, so
+ * following (which sets the mode) never reads as a choice later.
+ */
+export function readFollowSystemTheme(
+  store: Pick<Storage, 'getItem' | 'setItem'> | undefined
+): boolean {
+  try {
+    const stored = store?.getItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY)
+    if (stored === '1') return true
+    if (stored === '0') return false
+    const follow = !hasChosenTheme(store?.getItem(APPEARANCE_STORAGE_KEY))
+    store?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, follow ? '1' : '0')
+    return follow
+  } catch {
+    return true
+  }
+}
+
+/** The part of the appearance selection that following sets and a user's pick changes. */
+export type FollowedSelection = Readonly<{
+  appearance: string
+  lightThemeId: string
+  darkThemeId: string
+}>
+
+/**
+ * Whether to follow after the selection changed, given the selection following last left. The
+ * same selection is no choice (undefined). Any other is the user's: picking System follows the
+ * desktop again, picking a mode or a theme stops following.
+ */
+export function followAfterSelectionChange(
+  current: FollowedSelection,
+  ours: FollowedSelection
+): boolean | undefined {
+  if (
+    current.appearance === ours.appearance &&
+    current.lightThemeId === ours.lightThemeId &&
+    current.darkThemeId === ours.darkThemeId
+  ) {
+    return undefined
+  }
+  return current.appearance === 'system' && ours.appearance !== 'system'
+}
+
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
-const [follow, setFollow] = createSignal(readFollow())
+const [follow, setFollow] = createSignal(readFollowSystemTheme(storage()))
 
 /** The desktop's theme, once the shell reported one Adea can follow. */
 export function systemTheme(): SystemThemeSnapshot | undefined {
@@ -244,15 +309,8 @@ export function followSystemTheme(): boolean {
 export function setFollowSystemTheme(next: boolean): void {
   setFollow(next)
   try {
-    if (next) storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, '1')
-    else storage()?.removeItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY)
+    storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, next ? '1' : '0')
   } catch {
-    // The switch still holds for this session.
+    // Following still holds for this session.
   }
-}
-
-/** What the Follow row says it follows: `Omarchy: Catppuccin`, or the desktop's dark or light. */
-export function systemThemeLabel(theme: SystemThemeSnapshot): string {
-  if (theme.source === 'omarchy' && theme.name) return `Omarchy: ${titleCase(theme.name)}`
-  return theme.appearance === 'light' ? 'System: Light' : 'System: Dark'
 }

@@ -79,6 +79,7 @@ import { controlGrantSources, registerControlLinksRuntime } from './machines/con
 import { registerDirectMachinesRuntime } from './machines/direct-register'
 import { registerPeerRuntime } from './machines/peer-register'
 import { createPeerDevRuntimeHost } from './peer/peer-host'
+import type { PeerDevHost } from '../pi-device/direct-dev'
 import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
 import { directPairLabel } from '../pi-device/direct-machines'
 import { controlGrantsPath, createControlGrantStore } from '../pi-device/control-grants'
@@ -128,7 +129,11 @@ import { withGitButlerSessions } from '../gitbutler/driver'
 import { registerGitButlerRuntime } from './gitbutler/register'
 import { registerSkillsRuntime } from './skills/register'
 import { createCcusageInstaller } from '../ccusage/install'
-import type { Project, RetainedDataRecord } from '../../../../../packages/types/src/dev-runtime'
+import type {
+  Project,
+  RetainedDataRecord,
+  Scope,
+} from '../../../../../packages/types/src/dev-runtime'
 import { registerWorktreeRuntime } from './worktrees/register'
 import { createNewProjectFolder } from './projects/create-new'
 import {
@@ -207,6 +212,11 @@ export type DevRuntimeHost = Readonly<{
   /** Present only when a verified scope exists at composition time. */
   cleanupPolicies?: CleanupPolicyAuthority
   usage?: UsageService
+  /**
+   * Runs Dev work the person's other machines ask of this one through the account relay
+   * (adea#315); present with a verified scope. pi-device/index.ts hands it each admitted request.
+   */
+  accountPeerDev?: PeerDevHost
   registration: DevRuntimeHostRegistration
   /**
    * Releases what this composition holds on longer-lived objects: its binding listener, its
@@ -694,6 +704,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             await endTerminals(ending, PROJECT_REMOVED)
           }
         },
+        // An archived session (a closed session tab) keeps nothing running: its shells and
+        // harnesses end, their runs first as cancelled, as for a removed project.
+        releaseSessionTerminals: (runtimeSessionId) =>
+          endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),
@@ -906,6 +920,35 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           scope: input.scope,
           store: createProjectFolderStore({ path: projectFoldersPath(input.dataDir, input.scope) }),
           projects: projectSession,
+          // A folder on this computer leaves its project only once no worktree of it is in use;
+          // then its repository and checkout records go as a removed project's do (the files and
+          // the root bookmark stay, so the folder can be added again).
+          releaseLocalRepo: ({ projectId, repoId, remaining }) => {
+            if (!worktreeService) return
+            const inUse = worktreeService
+              .listWorktrees({ scope: input.scope!, projectId, repoId, archived: false })
+              .some(
+                (record) =>
+                  record.kind !== 'primary' &&
+                  record.lifecycle !== 'cleaned' &&
+                  record.lifecycle !== 'quarantined'
+              )
+            if (inUse)
+              throw {
+                code: 'invalid_state',
+                retryable: false,
+                message: 'archive the worktrees in this folder first',
+              } satisfies DevError
+            const records = scopedRepos()
+            const retired = worktreeService.releaseProject({
+              scope: input.scope!,
+              removed: { projectId, repoIds: [repoId] },
+              remaining,
+              only: true,
+            })
+            const released = new Set(retired.retiredRepoIds)
+            void discardPreparedOf(records.filter((record) => released.has(record.id)))
+          },
           resolveRoot: (rootBookmarkId) => {
             const bookmark = roots.validate({ scope: input.scope!, bookmarkId: rootBookmarkId })
             return { canonicalRoot: bookmark.canonicalRoot }
@@ -936,6 +979,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // the launch transaction can deliver initial prompts through its guarded
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
   // their own adapter).
+  /** Ends the terminals `which` picks, their harness runs first as cancelled. */
+  async function endSessionTerminals(
+    which: (entry: Readonly<{ runtimeSessionId: string }>) => boolean
+  ): Promise<void> {
+    if (!terminal) return
+    const ending = terminal
+      .terminals()
+      .filter(which)
+      .map((entry) => entry.terminalId)
+    if (ending.length === 0) return
+    harness?.endTerminalRuns(new Set(ending), SESSION_ARCHIVED)
+    await terminal.endTerminals(ending, SESSION_ARCHIVED)
+  }
+
   const terminal =
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
@@ -956,36 +1013,36 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         })
       : undefined
 
-  // Dev work machines paired with this machine's `adea serve` ask of it (adea#315): serve opens
-  // and gates each request, then hands it here; it runs in this machine's own scope.
+  // Dev work another machine asks of this one (adea#315) runs here, in this machine's own scope.
+  // Each route has its own host, bound to the grant store that admits its requests: one revoked
+  // there loses its terminal viewers here within a second (round-2 N8).
+  const peerDevHostFor = (scope: Scope, grantsDir: string) => {
+    const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
+    return createPeerDevRuntimeHost({
+      scope,
+      dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+      label: () => directPairLabel(),
+      ...(terminal
+        ? {
+            openViewer: terminal.openPeerViewer,
+            terminals: {
+              peerMaySee: terminal.peerMaySee,
+              isDevSession: terminal.isDevSession,
+            },
+          }
+        : {}),
+      granted: (peerId) =>
+        store.list().some((grant) => grant.peerId === peerId && grant.revokedAt === undefined),
+      audit: (line) => console.info(`[peer-dev] ${line}`),
+    })
+  }
+
+  // Machines paired with this machine's `adea serve`: serve opens and gates each request, then
+  // hands it here over the loopback bridge.
   const peerBridge: PeerDevBridge | undefined =
     input.serveDataDir && input.scope && input.peerDevBridge !== false
       ? (() => {
-          const scope = input.scope!
-          const serveGrants = createControlGrantStore({
-            path: controlGrantsPath(input.serveDataDir!),
-          })
-          const host = createPeerDevRuntimeHost({
-            scope,
-            dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
-            label: () => directPairLabel(),
-            ...(terminal
-              ? {
-                  openViewer: terminal.openPeerViewer,
-                  terminals: {
-                    peerMaySee: terminal.peerMaySee,
-                    isDevSession: terminal.isDevSession,
-                  },
-                }
-              : {}),
-            // Serve keeps the grants of machines paired with it; one revoked there loses its
-            // viewers here within a second (round-2 N8).
-            granted: (peerId) =>
-              serveGrants
-                .list()
-                .some((grant) => grant.peerId === peerId && grant.revokedAt === undefined),
-            audit: (line) => console.info(`[peer-dev] ${line}`),
-          })
+          const host = peerDevHostFor(input.scope!, input.serveDataDir!)
           try {
             const bridge = startPeerDevBridge({ serveDataDir: input.serveDataDir!, host })
             return { port: bridge.port, stop: () => (host.detach(), bridge.stop()) }
@@ -995,6 +1052,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           }
         })()
       : undefined
+
+  // The person's machines on their Adea account: the relay client opens and gates each request
+  // (pi-device/index.ts) with this app's own grants, then hands it here.
+  const accountPeerDev = input.scope ? peerDevHostFor(input.scope, input.dataDir) : undefined
 
   // The shell event bus fans out to the host publisher AND the harness
   // event-log ingester, so the canonical stream carries the register's
@@ -1069,6 +1130,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           : {}),
       })
     : undefined
+  // A session archived while Herdr Core was unreachable, or by an Adea from before archiving ended
+  // its terminals, still has programs running in Core with no pane or tab left to stop them. They
+  // end once Core is up; a live session's terminals, and any terminal no session here knows, stay.
+  if (terminal && projectSession && input.core) {
+    void input.core.ready
+      .then(() =>
+        endSessionTerminals(
+          (entry) => projectSession.getSession(entry.runtimeSessionId)?.archived === true
+        )
+      )
+      .catch(() => undefined)
+  }
   const attachments =
     input.scope && projectSession && harness
       ? registerChatAttachmentRuntime({
@@ -1598,6 +1671,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(supervisionJournal ? { supervisionRecords: supervisionJournal } : {}),
     ...(cleanupPolicies ? { cleanupPolicies } : {}),
     ...(usage ? { usage } : {}),
+    ...(accountPeerDev ? { accountPeerDev } : {}),
     registration: Object.freeze({
       matrix: Object.freeze(matrix),
       providers: Object.freeze(providers),
@@ -1608,6 +1682,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       stopRevokingOnRebind()
       git?.statusWatchers.stopAll()
       peerBridge?.stop()
+      accountPeerDev?.detach()
       terminal?.dispose()
       machineRoots?.notifier?.dispose()
       machineRoots?.askpass.close()
@@ -1617,6 +1692,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
 /** Why Remove project ended a run and closed its terminal's streams. */
 const PROJECT_REMOVED = 'project removed'
+/** Why archiving a session (closing its tab) ended a run and closed its terminal's streams. */
+const SESSION_ARCHIVED = 'session archived'
 
 /** One checkout per repository kept ready in the shipped shell, so New session skips
  *  `git worktree add`. Kept here, not in `bun/index.ts`, whose digest the acceptance entry pins. */
