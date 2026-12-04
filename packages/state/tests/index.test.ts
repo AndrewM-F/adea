@@ -184,7 +184,7 @@ test('switchWorkspace starts a fresh workspace context', () => {
   current().switchWorkspace('workspace-home')
 
   expect(current()).toMatchObject({
-    activeSurface: 'conversation',
+    activeSurface: 'agents',
     cameraViewMode: 'orthographic',
     collapsedProjectIds: [],
     drafts: {},

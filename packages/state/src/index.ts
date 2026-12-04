@@ -117,7 +117,7 @@ function initialState(): WorkspaceState {
     selectedRuntimeSessionId: null,
     selectedDevPaneId: null,
     threadRootMessageId: null,
-    activeSurface: 'conversation',
+    activeSurface: 'agents',
     collapsedProjectIds: [],
     sidebarGroupBy: {},
     devFocusMode: false,
@@ -144,7 +144,7 @@ function initialState(): WorkspaceState {
     setSelectedWorkspaceId: (selectedWorkspaceId) => set({ selectedWorkspaceId }),
     switchWorkspace: (selectedWorkspaceId, options) =>
       set({
-        activeSurface: 'conversation',
+        activeSurface: 'agents',
         cameraViewMode: 'orthographic',
         collapsedProjectIds: [],
         devFocusMode: false,

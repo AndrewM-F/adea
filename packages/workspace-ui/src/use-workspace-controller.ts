@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { ChannelSummary, TaskSummary } from '@adea-ai/types'
 import {
@@ -140,6 +140,12 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   )
 
   let explicitSelection: string | null = null
+  // The conversation the person last opened (sidebar, search, link, task, Agent card, new
+  // conversation). Unlike `explicitSelection` it outlives the list refresh, so Agent view can tell
+  // a conversation the person chose from one the fallback below picked on its own.
+  const [openedChannel, setOpenedChannel] = createSignal<
+    Readonly<{ channelId: string; workspaceId: string | undefined }> | undefined
+  >(undefined)
   // The authority an explicit selection was made under. Captured by the effect and by
   // `selectChannel`, never during setup: the authority reads the bootstrap query, and an
   // async read in setup (even untracked) re-runs whatever scope instantiated the controller
@@ -197,6 +203,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const selectChannel = (channelId: string, projectId?: string) => {
     explicitSelection = channelId
     selectionScope = selectionAuthority()
+    setOpenedChannel({ channelId, workspaceId: workspaceId() })
     workspaceStore.getState().setSelectedProjectId(projectId ?? null)
     workspaceStore.getState().setSelectedChannelId(channelId)
   }
@@ -308,6 +315,11 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return updateChannel.isPending || archiveChannel.isPending
     },
     navigation,
+    /** The conversation the person opened in the current workspace, if any. */
+    get openedChannelId() {
+      const opened = openedChannel()
+      return opened && opened.workspaceId === workspaceId() ? opened.channelId : null
+    },
     get readState() {
       return settledData(readState)?.readState ?? []
     },

@@ -23,9 +23,17 @@ describe('conversation page', () => {
     surface: 'conversation' as const,
     newConversation: false,
     selectedChannelId: 'c1',
+    openedChannelId: null,
     channelsLoaded: true,
-    channels: [{ id: 'c1' }],
+    channels: [channel({ id: 'c1' })],
   }
+  const project = channel({
+    id: 'p1',
+    kind: 'project',
+    projectId: 'project-1',
+    isPrimaryProjectChannel: true,
+    title: 'adea',
+  })
 
   test('shows only with a conversation open or one being started', () => {
     expect(conversationStranded(base)).toBe(false)
@@ -41,6 +49,38 @@ describe('conversation page', () => {
   test('a selected conversation that is no longer listed counts as none once the list loads', () => {
     expect(conversationStranded({ ...base, channels: [] })).toBe(true)
     expect(conversationStranded({ ...base, channels: [], channelsLoaded: false })).toBe(false)
+    expect(
+      conversationStranded({
+        ...base,
+        channels: [channel({ id: 'c1', lifecycleState: 'archived' })],
+      })
+    ).toBe(true)
+  })
+
+  test('group conversations count as open like direct ones', () => {
+    expect(
+      conversationStranded({ ...base, channels: [channel({ id: 'c1', kind: 'group' })] })
+    ).toBe(false)
+  })
+
+  // Regression: on launch, restore or a workspace switch the workspace picks its first project's
+  // conversation on its own. Agent view does not list project conversations, so the page showed an
+  // empty "Start the adea conversation" screen with nothing selected in the sidebar.
+  test('a project conversation the workspace picked on its own shows the Agents page', () => {
+    const picked = { ...base, selectedChannelId: 'p1', channels: [project] }
+    expect(conversationStranded(picked)).toBe(true)
+    expect(conversationStranded({ ...picked, openedChannelId: 'c1' })).toBe(true)
+  })
+
+  test('a project conversation the person opened (search, link, task) stays open', () => {
+    expect(
+      conversationStranded({
+        ...base,
+        selectedChannelId: 'p1',
+        openedChannelId: 'p1',
+        channels: [project],
+      })
+    ).toBe(false)
   })
 })
 
