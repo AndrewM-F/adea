@@ -96,6 +96,7 @@ import type { TerminalStreamSocket } from './terminal/transport'
 import type { ShellObservation } from './terminal/blocks'
 import type { OpenTerminalOptions, OpenTerminalResult } from './terminal/open-terminal'
 import {
+  agentTerminalPlacement,
   createExclusiveRunner,
   launchWithin,
   isTerminalPlaceholderLeaf,
@@ -347,6 +348,12 @@ export type DevSessionChatTarget = Readonly<{
   readonly projectName?: string
   /** The branch the session's worktree has checked out, read live, when known. */
   readonly branch?: string
+  /**
+   * The session's agent moved from chat into its CLI (Continue in CLI): shows `terminalId`, the
+   * terminal its harness now runs in, in the agent's pane, and flips that pane to the CLI. With no
+   * terminal named, only flips it; the pane picks up the run's terminal as it does for any run.
+   */
+  showAgentTerminal?(terminalId?: string): void
 }>
 
 /** The read capability each utility pane depends on for its provider state. */
@@ -887,6 +894,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           const crumb = selectedBreadcrumb()
           return crumb?.projectId === projectId ? crumb.branch : undefined
         },
+        showAgentTerminal: (terminalId?: string) => showAgentTerminal(runtimeSessionId, terminalId),
       }
     },
     {
@@ -1044,6 +1052,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (!endedTerminals().has(terminalId))
       setEndedTerminals(new Set([...endedTerminals(), terminalId]))
   }
+  // The terminal each session's agent moved into from chat (Continue in CLI): its pane is the agent's.
+  const [agentTerminals, setAgentTerminals] = createCurrentSignal<ReadonlyMap<string, string>>(
+    new Map()
+  )
   // A restored layout keeps its saved pane ids; new ids are numbered above them.
   nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(layout()))
   const updateLayout = (update: (state: DevLayoutState) => DevLayoutState) => {
@@ -2389,10 +2401,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * in this pane, and its header switches between the CLI and chat.
    */
   const agentLeafId = createMemo(() => {
-    if (!props.renderSessionChat || !selectedSession()) return undefined
+    const sessionId = selectedSession()
+    if (!props.renderSessionChat || !sessionId) return undefined
     const terminals = listLeaves(layout().center).filter((leaf) => leaf.pane === 'terminal')
     const primary = selectedSessionRecord()?.terminalId
+    const handedOff = agentTerminals().get(sessionId)
     return (
+      (handedOff !== undefined
+        ? terminals.find((leaf) => paneTerminalId(leaf) === handedOff)
+        : undefined) ??
       (primary !== undefined
         ? terminals.find((leaf) => paneTerminalId(leaf) === primary)
         : undefined) ??
@@ -2401,6 +2418,54 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       terminals[0]
     )?.id
   })
+  /**
+   * Shows the terminal a session's agent moved into from chat (see `agentTerminalPlacement`) and
+   * flips the session to its CLI. That pane is the agent's pane from then on (`agentTerminals`).
+   */
+  const showAgentTerminal = (runtimeSessionId: string, terminalId?: string) => {
+    if (selectedSession() !== runtimeSessionId) return
+    let leafId: string | undefined
+    if (terminalId !== undefined) {
+      setAgentTerminals(new Map([...agentTerminals(), [runtimeSessionId, terminalId]]))
+      const placement = agentTerminalPlacement({
+        leaves: listLeaves(layout().center),
+        terminalId,
+        agentLeafId: agentLeafId(),
+        primaryTerminalId: selectedSessionRecord()?.terminalId,
+        firstUnboundLeafId: firstUnboundTerminalLeafId(),
+        ended: endedTerminals(),
+      })
+      if (placement.kind === 'shown') leafId = placement.leafId
+      else {
+        const leaf: PaneLeaf = {
+          kind: 'leaf',
+          id: `dev-terminal-${++nextPaneId}`,
+          pane: 'terminal',
+          resourceId: terminalId,
+        }
+        leafId = leaf.id
+        const replaced = placement.kind === 'replace' ? placement.leafId : undefined
+        const beside = placement.kind === 'split' ? placement.besideLeafId : undefined
+        updateLayout((state) =>
+          replaced
+            ? { ...state, center: replaceLeaf(state.center, replaced, leaf) }
+            : splitPaneFitting(
+                state,
+                beside ?? state.focusedLeafId,
+                { placement: 'after', leaf, splitId: `dev-split-${++nextPaneId}` },
+                centerWidth()
+              )
+        )
+      }
+    }
+    setSessionSurface(runtimeSessionId, 'terminal')
+    if (leafId) {
+      const shownLeafId = leafId
+      updateLayout((state) => focusPane(state, shownLeafId))
+      focusPaneElement(shownLeafId, { typing: true })
+    }
+    setAnnouncement('Agent shown as CLI')
+  }
   const setAgentPaneSurface = (leafId: string, surface: SessionSurface) => {
     const sessionId = selectedSession()
     if (!sessionId || agentLeafId() !== leafId || sessionSurface() === surface) return

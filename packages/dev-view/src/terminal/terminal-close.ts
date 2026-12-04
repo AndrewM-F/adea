@@ -105,6 +105,40 @@ export function endedTerminalLeafId(input: {
 }
 
 /**
+ * Where the terminal a session's agent moved into from chat (Continue in CLI) is shown: the pane
+ * already showing it, else the agent's pane when nothing runs there (the placeholder, an unbound
+ * pane with no primary terminal, an ended terminal), else a new pane beside the agent's, so a live
+ * terminal is never replaced (and so ended).
+ */
+export function agentTerminalPlacement(input: {
+  leaves: readonly PaneLeaf[]
+  terminalId: string
+  agentLeafId: string | undefined
+  primaryTerminalId: string | undefined
+  /** The pane an unbound terminal pane shows the primary terminal in. */
+  firstUnboundLeafId: string | undefined
+  ended: ReadonlySet<string>
+}):
+  | Readonly<{ kind: 'shown' | 'replace'; leafId: string }>
+  | Readonly<{ kind: 'split'; besideLeafId: string | undefined }> {
+  const shows = (leaf: PaneLeaf) =>
+    leaf.resourceId ?? (leaf.id === input.firstUnboundLeafId ? input.primaryTerminalId : undefined)
+  const terminals = input.leaves.filter(
+    (leaf) => leaf.pane === 'terminal' && !isTerminalPlaceholderLeaf(leaf)
+  )
+  const shown = terminals.find((leaf) => shows(leaf) === input.terminalId)
+  if (shown) return { kind: 'shown', leafId: shown.id }
+  const agent = input.leaves.find((leaf) => leaf.id === input.agentLeafId)
+  if (!agent) return { kind: 'split', besideLeafId: undefined }
+  const running = isTerminalPlaceholderLeaf(agent) ? undefined : shows(agent)
+  const empty =
+    isTerminalPlaceholderLeaf(agent) ||
+    (running === undefined && input.primaryTerminalId === undefined) ||
+    (running !== undefined && input.ended.has(running))
+  return empty ? { kind: 'replace', leafId: agent.id } : { kind: 'split', besideLeafId: agent.id }
+}
+
+/**
  * A single-flight guard: `run` starts the task unless one is already in
  * flight, and resolves `undefined` for the ignored call. The flag is set
  * synchronously, so two picks in the same tick cannot both pass.

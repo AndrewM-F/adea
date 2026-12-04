@@ -11,6 +11,7 @@ import type {
   FirstRunFacts,
   HandoffLeadAgent,
   HandoffLeadTurn,
+  TerminalHandoff,
 } from '@adea-ai/dev-view/chat'
 import {
   applyLeadTurnCancelReceipt,
@@ -698,6 +699,15 @@ export function DevSessionChat(
                   conversation={active()}
                   model={model()!}
                   onJumpToTerminal={props.onShowTerminal}
+                  // Continue in CLI: Dev view shows the terminal the agent now runs in.
+                  {...(props.target.showAgentTerminal
+                    ? {
+                        onContinuedInTerminal: (handoff: TerminalHandoff) => {
+                          if (!lifecycle.isCurrent(request)) return
+                          props.target.showAgentTerminal?.(handoff.terminalId)
+                        },
+                      }
+                    : {})}
                   // A structured run whose harness ended starts again here; chat follows the
                   // session the host now has.
                   onRestarted={(launched) => {

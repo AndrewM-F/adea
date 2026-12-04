@@ -14,6 +14,7 @@ import type {
   ChatConversation,
   ChatConversationModel,
   ConversationLaunchInput,
+  TerminalHandoff,
   TranscriptAccumulator,
 } from './model'
 import {
@@ -144,6 +145,7 @@ export type ChatViewProps = Readonly<{
         | 'launch'
         | 'relaunch'
         | 'handoffToChat'
+        | 'handoffToTerminal'
         | 'answerApproval'
       >
     >
@@ -187,6 +189,11 @@ export type ChatViewProps = Readonly<{
   onRestart?: (run: SessionEndedRun) => void | Promise<void>
   /** The model's restart launched: the conversation as the host now has it, for the parent. */
   onRestarted?: (conversation: ChatConversation) => void
+  /**
+   * Continue in CLI moved the session's agent into a terminal: the host shows that terminal in the
+   * agent's pane. Without it (or the model's `handoffToTerminal`), chat offers no Continue in CLI.
+   */
+  onContinuedInTerminal?: (handoff: TerminalHandoff) => void
   autoAttach?: boolean
   /** The model this conversation runs, when the host knows it. Without one, context figures
    *  are drawn only if the generation reported a single model. */
@@ -409,6 +416,40 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     if (model?.relaunch) return model.relaunch(sessionId(), input, run.harnessRunId)
     if (!model?.launch) throw new Error('The harness cannot be started here.')
     return model.launch(sessionId(), input)
+  }
+  // Continue in CLI: the structured run (live, or ended) stops and the same harness reopens its
+  // conversation in a new terminal, which the host shows in the agent's pane.
+  const structuredRunId = () => {
+    if (runsInTerminal()) return undefined
+    const ended = endedRun()
+    return ended
+      ? ended.terminal
+        ? undefined
+        : ended.harnessRunId
+      : conversation().activeHarnessRunId
+  }
+  const canContinueInCli = () =>
+    !conversation().archived &&
+    props.model?.handoffToTerminal !== undefined &&
+    props.onContinuedInTerminal !== undefined &&
+    structuredRunId() !== undefined
+  const continueInCli = async () => {
+    const runId = structuredRunId()
+    const model = props.model
+    if (!runId || !model?.handoffToTerminal || handingOff()) return
+    setHandingOff(true)
+    setHandoffError(undefined)
+    try {
+      const handoff = await model.handoffToTerminal(sessionId(), runId)
+      props.onRestarted?.(handoff.conversation)
+      props.onContinuedInTerminal?.(handoff)
+    } catch (error) {
+      setHandoffError(
+        error instanceof Error ? error.message : 'The conversation did not move to the CLI.'
+      )
+    } finally {
+      setHandingOff(false)
+    }
   }
   const restart = async () => {
     const run = endedRun()
@@ -822,6 +863,23 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               label={streamLabel()}
             />
           }
+          actions={
+            <Show when={canContinueInCli()}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-chat-continue-in-cli=""
+                disabled={handingOff() || restarting()}
+                onClick={() => void continueInCli()}
+              >
+                <Show when={handingOff()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Continue in CLI
+              </Button>
+            </Show>
+          }
         />
       }
       notices={
@@ -843,6 +901,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 </Button>
               }
             />
+          </Show>
+          <Show when={!runsInTerminal() && !endedRun() && handoffError()}>
+            {(message) => (
+              <ChatNotice
+                data-chat-handoff-error=""
+                tone="warning"
+                live="polite"
+                title="The conversation stayed in chat."
+                description={message()}
+              />
+            )}
           </Show>
           <Show when={runsInTerminal()}>
             <ChatNotice
