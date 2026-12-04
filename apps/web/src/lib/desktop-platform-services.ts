@@ -6,6 +6,8 @@ import type {
   AppIconService,
   CapabilityProvider,
   CapabilitySnapshot,
+  CompletionSoundService,
+  CustomCompletionSoundChoice,
   DeviceSyncService,
   DeviceSyncStatus,
   LoginItemService,
@@ -54,6 +56,13 @@ export const desktopNotificationPermissionService: NotificationPermissionService
   status: () => invoke<NotificationPermissionStatus>('notifications_status'),
   openSettings: () => invoke('notifications_open_settings'),
   sendTest: () => invoke<NotificationTestResult>('notifications_send_test'),
+})
+
+/** Settings › Notifications › Completion sound over the shell's `completion_sound_*` commands. */
+export const desktopCompletionSoundService: CompletionSoundService = Object.freeze({
+  preview: (sound) => invoke('completion_sound_preview', { sound }),
+  status: () => invoke<{ customName: string | null }>('completion_sound_status'),
+  chooseCustom: () => invoke<CustomCompletionSoundChoice>('completion_sound_choose'),
 })
 
 /**

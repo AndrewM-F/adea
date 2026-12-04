@@ -21,6 +21,7 @@ describe('notification preference projection', () => {
         notifyFinished: 'no',
         notifyErrors: true,
         notificationSound: null,
+        completionSound: 'siren',
         privateNotificationPreviews: false,
       })
     ).toEqual({
@@ -29,6 +30,7 @@ describe('notification preference projection', () => {
       notifyInput: true,
       notifyErrors: true,
       notificationSound: true,
+      completionSound: 'chime',
     })
   })
 })

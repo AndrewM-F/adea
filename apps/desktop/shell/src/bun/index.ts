@@ -95,6 +95,11 @@ import {
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
 import { requestNativeAskpassNotification } from '../notifications/askpass-notifications'
+import {
+  createCompletionSoundPlayer,
+  deliverRunNotification,
+  observedKinds,
+} from '../notifications/completion-sound'
 import { readNotificationPreferences } from '../notifications/notification-preferences'
 import { createFileStreamRelay, FILE_STREAM_RELAY_EVENT } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
@@ -779,6 +784,12 @@ const pickFiles = createFilePicker({
       allowsMultipleSelection: true,
     }),
 })
+// Settings › Notifications › Completion sound: the chime for a turn that finished while the person
+// was elsewhere, and the custom clip they can add from a file.
+const completionSoundPlayer = createCompletionSoundPlayer({
+  dataDir: DATA_DIR,
+  pickFile: () => pickFiles({}),
+})
 // Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
 // on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
 // runs.
@@ -934,6 +945,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   notificationApi: Utils,
   pickFolder,
   pickFiles,
+  completionSound: completionSoundPlayer,
   deviceSync: deviceSyncSettings,
 })
 // The M10 channel authority binds the trusted window and gates every command.
@@ -1150,10 +1162,12 @@ function composeHost(scope = identity.currentScope()): {
     readRuns: () => composedHost?.harness?.history.list() ?? [],
     focusedSessionId: () => presentedRuntimeSession.current(),
     windowFocused: () => desktopWindowFocused,
-    enabledKinds: () => readNotificationPreferences(DATA_DIR).enabledKinds,
+    enabledKinds: () => observedKinds(readNotificationPreferences(DATA_DIR)),
     request: (intent) => {
-      requestNativeChatNotification(Utils, intent, {
-        sound: readNotificationPreferences(DATA_DIR).sound,
+      deliverRunNotification(intent, readNotificationPreferences(DATA_DIR), {
+        notify: (notification, options) =>
+          void requestNativeChatNotification(Utils, notification, options),
+        playCompletion: (sound) => completionSoundPlayer.play(sound),
       })
     },
   })

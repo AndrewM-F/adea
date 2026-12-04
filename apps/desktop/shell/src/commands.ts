@@ -49,6 +49,8 @@ import {
 } from './notifications/notification-permission'
 import type { NativeNotificationApi } from './notifications/harness-run-notifications'
 import { readNotificationPreferences } from './notifications/notification-preferences'
+import type { CompletionSoundPlayer } from './notifications/completion-sound'
+import { isCompletionSound } from '@adea-ai/types/notification-preferences'
 import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -378,6 +380,12 @@ export function createCommandSurface(
      * renderer's typed path input stays the fallback.
      */
     pickFolder?: (request: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
+    /**
+     * Settings › Notifications › Completion sound (`completion_sound_preview`,
+     * `completion_sound_status`, `completion_sound_choose`). Absent, preview plays nothing and
+     * choosing a file refuses with `completion_sound_unavailable`.
+     */
+    completionSound?: CompletionSoundPlayer
     /** The native file picker behind `desktop_file_pick` (files only, several at once). */
     pickFiles?: (request: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
     /**
@@ -1220,6 +1228,19 @@ export function createCommandSurface(
     notifications_status: () => notificationPermission.status(),
     notifications_open_settings: () => notificationPermission.openSettings(),
     notifications_send_test: () => notificationPermission.sendTest(),
+    // Settings › Notifications › Completion sound. The renderer names one of the fixed choices;
+    // the shell owns the clip files and the custom copy, so no path crosses the channel.
+    completion_sound_preview: async (args) => {
+      const sound = args?.sound
+      if (!isCompletionSound(sound)) throw new Error('invalid completion sound')
+      return { played: (await options?.completionSound?.preview(sound)) ?? false }
+    },
+    completion_sound_status: () => options?.completionSound?.status() ?? { customName: null },
+    completion_sound_choose: () => {
+      if (!options?.completionSound)
+        return Promise.reject(new Error('completion_sound_unavailable'))
+      return options.completionSound.chooseCustom()
+    },
     desktop_permissions_relaunch: () => {
       if (!options?.relaunchApp) throw new Error('relaunch_unavailable')
       // Answer first: the quit that follows ends this command channel.

@@ -7,21 +7,25 @@ import { join } from 'node:path'
 
 import {
   normalizeNotificationPreferences,
+  type CompletionSound,
   type NotificationPreferenceValues,
 } from '@adea-ai/types/notification-preferences'
 import type { ChatNotificationKind } from '@adea-ai/dev-view/chat/notifications'
 
-const KIND_PREFERENCE: Readonly<Record<ChatNotificationKind, keyof NotificationPreferenceValues>> =
-  {
-    awaiting_approval: 'notifyApprovals',
-    awaiting_input: 'notifyInput',
-    completed: 'notifyFinished',
-    failed: 'notifyErrors',
-  }
+const KIND_PREFERENCE: Readonly<
+  Record<ChatNotificationKind, Exclude<keyof NotificationPreferenceValues, 'completionSound'>>
+> = {
+  awaiting_approval: 'notifyApprovals',
+  awaiting_input: 'notifyInput',
+  completed: 'notifyFinished',
+  failed: 'notifyErrors',
+}
 
 export type NotificationPreferences = Readonly<{
   enabledKinds: ReadonlySet<ChatNotificationKind>
   sound: boolean
+  /** The chime for a finished turn (completion-sound.ts); on by default. */
+  completionSound: CompletionSound
 }>
 
 export function readNotificationPreferences(dataDir: string): NotificationPreferences {
@@ -36,5 +40,9 @@ export function readNotificationPreferences(dataDir: string): NotificationPrefer
   const enabled = new Set<ChatNotificationKind>()
   for (const [kind, key] of Object.entries(KIND_PREFERENCE))
     if (preferences[key]) enabled.add(kind as ChatNotificationKind)
-  return { enabledKinds: enabled, sound: preferences.notificationSound }
+  return {
+    enabledKinds: enabled,
+    sound: preferences.notificationSound,
+    completionSound: preferences.completionSound,
+  }
 }

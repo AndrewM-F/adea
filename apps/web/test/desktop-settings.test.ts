@@ -242,6 +242,7 @@ describe('desktop workspace preferences boundary', () => {
       notifyInput: true,
       notifyErrors: true,
       notificationSound: true,
+      completionSound: 'chime',
       privateNotificationPreviews: true,
       windowSurface: 'frosted',
       worktrees: 'auto',
