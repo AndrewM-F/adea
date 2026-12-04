@@ -17,7 +17,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Bot, CreditCard, Folder } from '@lucide/solid'
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
@@ -159,6 +159,23 @@ export function NewConversationSurface(props: {
   }
   const effectiveModel = () =>
     chosenModel() ?? projectRoleModel(settledData(inventory), workspaceDefaults(), 'lead')
+  // No default the lead can run on (none saved yet, or it is not ready): start on the first ready
+  // model rather than "Default", which would send a turn refused with "Nothing ran".
+  createEffect(
+    () =>
+      isLead() &&
+      leadChoice() === DEFAULT_MODEL &&
+      settledData(inventory) &&
+      !defaults.isFetching &&
+      settledData(defaults)?.availability === 'available' &&
+      !projectRoleModel(settledData(inventory), workspaceDefaults(), 'lead') &&
+      models().length > 0
+        ? modelChoiceId(models()[0]!.choice)
+        : undefined,
+    (first) => {
+      if (first && leadChoice() === DEFAULT_MODEL) setLeadChoice(first)
+    }
+  )
   const [chosenEffort, setChosenEffort] = createSignal<ApiModelThinkingLevel>()
   const effort = () =>
     leadEffortLevel(

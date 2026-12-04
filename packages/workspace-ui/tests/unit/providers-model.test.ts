@@ -116,6 +116,11 @@ describe('Add provider', () => {
     expect(
       startingModel('groq', [connection('groq', ['llama-3.1-8b-instant'])])?.providerModel
     ).toBe('llama-3.1-8b-instant')
+    // Several models, none recommended (OpenCode Go): the first ready one, never no lead at all.
+    expect(
+      startingModel('opencode-go', [connection('opencode-go', ['deepseek-v4.1-flash', 'glm-5.3'])])
+        ?.providerModel
+    ).toBe('deepseek-v4.1-flash')
     expect(startingModel('xai', [connection('openai', ['gpt-5.5'])])).toBeUndefined()
     expect(needsLeadModel({ revision: 0 })).toBe(true)
     expect(

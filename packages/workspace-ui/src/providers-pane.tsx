@@ -75,7 +75,9 @@ import {
   type ModelSetupPort,
   type ModelSetupResult,
 } from './provider-model-setup'
+import { focusWithAttentionOnMount } from './focus-attention'
 import { pickedProviderKey, pickProviderKey } from './provider-key-choice'
+import { addProviderRequested, takeAddProviderRequest } from './provider-setup-intent'
 import {
   apiKeyProviderOptions,
   connectedKeys,
@@ -137,6 +139,14 @@ function modelSetupNotice(name: string, error: unknown): string {
 }
 type Step = 'choose' | 'sign-in' | 'api-key'
 
+/**
+ * What a subscription sign-in is used for. It runs that harness's own sessions; Octy runs on the Pi
+ * host, which takes API keys only, so a signed-in Claude or ChatGPT plan never gives Octy a model.
+ */
+function signedInUse(harnessId: string): string {
+  return `Runs ${harnessId === 'codex' ? 'Codex' : 'Claude Code'} sessions. Octy needs an API key.`
+}
+
 const HELP = 'Model providers for your agents. Keys stay on this computer.'
 
 export default function ProvidersPane(props: {
@@ -196,6 +206,16 @@ function ProvidersContent(props: {
   const [signingIn, setSigningIn] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   const [starting, setStarting] = createSignal(false)
+  // "Add provider key" elsewhere (the Agent view with no model) lands here on the Add provider step.
+  createEffect(
+    () => addProviderRequested(),
+    (requested) => {
+      if (requested && takeAddProviderRequest() && step() === undefined) {
+        setNotice(undefined)
+        setStep('choose')
+      }
+    }
+  )
   /** The Pi host holds the keys: Start asks the desktop to start it, then lists them again. */
   const startHost = async () => {
     setStarting(true)
@@ -499,7 +519,7 @@ function ProvidersContent(props: {
             <ProviderRow
               providerId={row.provider.harnessId === 'codex' ? 'openai' : 'anthropic'}
               name={row.provider.name}
-              description={row.provider.plan}
+              description={signedInUse(row.provider.harnessId)}
             >
               <Badge variant="success">Signed in</Badge>
             </ProviderRow>
@@ -664,7 +684,7 @@ function AddProviderDialog(props: {
             <ChoiceItem
               icon={<LogIn class="size-5" aria-hidden="true" />}
               title="Sign in"
-              text="Use your Claude or ChatGPT subscription"
+              text="For Claude Code and Codex sessions"
               action="Sign in"
               actionLabel="Sign in with a subscription"
               disabled={!props.canSignIn}
@@ -673,7 +693,7 @@ function AddProviderDialog(props: {
             <ChoiceItem
               icon={<KeyRound class="size-5" aria-hidden="true" />}
               title="API key"
-              text="OpenAI, Anthropic, Gemini, OpenRouter and more"
+              text="Runs Octy. OpenAI, Anthropic, Gemini, OpenRouter and more"
               action="Add key"
               actionLabel="Add an API key"
               disabled={!props.canAddKey}
@@ -747,6 +767,7 @@ function AddProviderDialog(props: {
               <Label for="provider-picker">Provider</Label>
               <NativeSelect
                 id="provider-picker"
+                wrapperClass="w-full"
                 aria-label="Provider"
                 value={provider()}
                 options={apiKeyProviderOptions(props.keys)}
@@ -783,6 +804,7 @@ function AddProviderDialog(props: {
               </div>
               <Input
                 id="provider-key"
+                ref={focusWithAttentionOnMount}
                 type="password"
                 autocomplete="new-password"
                 spellcheck={false}

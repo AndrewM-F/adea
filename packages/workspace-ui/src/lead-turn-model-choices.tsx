@@ -16,7 +16,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { CreditCard } from '@lucide/solid'
-import { createMemo, For, Show } from 'solid-js'
+import { createEffect, createMemo, For, Show } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
@@ -79,7 +79,12 @@ function useLeadModelInventory(props: { client: AgentHqApiClient; workspaceId: s
   const defaultModel = (role: Role) => projectRoleModel(currentInventory(), currentDefaults(), role)
   /** The reasoning level the workspace default names for a role, if any. */
   const defaultLevel = (role: Role) => currentDefaults()?.[role]?.thinkingLevel
-  return { inventory, currentInventory, defaultModel, defaultLevel }
+  /** Both reads answered, so a missing default model is a fact rather than a pending read. */
+  const settled = () =>
+    Boolean(currentInventory()) &&
+    !defaults.isFetching &&
+    settledData(defaults)?.availability === 'available'
+  return { inventory, currentInventory, defaultModel, defaultLevel, settled }
 }
 
 function LeadTurnModelChoicesForClient(props: {
@@ -89,7 +94,8 @@ function LeadTurnModelChoicesForClient(props: {
   onChange: (choices: LeadRequestedChoices) => void
   payerOnly?: boolean
 }) {
-  const { inventory, currentInventory, defaultModel, defaultLevel } = useLeadModelInventory(props)
+  const { inventory, currentInventory, defaultModel, defaultLevel, settled } =
+    useLeadModelInventory(props)
   // Why no model can run (the Pi host is down, no provider key yet), named in the menu with its fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
@@ -97,6 +103,22 @@ function LeadTurnModelChoicesForClient(props: {
   const preference = readCostLatencyPreference()
   const models = createMemo(() =>
     rankSelectableModels(projectSelectableModels(currentInventory()), preference)
+  )
+  // With no workspace default the lead can run on (none saved yet, as after adding a provider with
+  // many models, or the saved one is not ready), "Default" would send a turn that is refused with
+  // "Nothing ran". The pill starts on the first ready model instead, so the next message runs.
+  createEffect(
+    () =>
+      !props.payerOnly &&
+      settled() &&
+      !props.choices.lead &&
+      !defaultModel('lead') &&
+      models().length > 0
+        ? models()[0]!.choice
+        : undefined,
+    (first) => {
+      if (first && !props.choices.lead) props.onChange({ ...props.choices, lead: first })
+    }
   )
   /** Models listed on an active connection that are not ready: shown disabled with their remedy. */
   const unready = createMemo(() =>
@@ -172,7 +194,7 @@ function LeadTurnModelChoicesForClient(props: {
       id: DEFAULT,
       label: 'Default',
       provider: 'Workspace',
-      description: defaultModel(role)?.choice.providerModel ?? 'Set in workspace settings',
+      description: defaultModel(role)?.choice.providerModel ?? 'None set yet',
     },
     ...models().map((model) => ({
       id: choiceId(model.choice),

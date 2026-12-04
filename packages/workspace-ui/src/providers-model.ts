@@ -160,11 +160,10 @@ export function startingModel(
       }))
   )
   const recommended = apiKeyProvider(provider)?.recommendedModel
-  // Among several models with none recommended, any pick is a guess: the person chooses instead.
-  return (
-    ready.find((choice) => choice.providerModel === recommended) ??
-    (ready.length === 1 ? ready[0] : undefined)
-  )
+  // With none recommended the lead still starts on a ready model: a workspace left without a lead
+  // model refused every Octy message ("Nothing ran") until the person found Agent models. The
+  // person can change it there or per message in the composer.
+  return ready.find((choice) => choice.providerModel === recommended) ?? ready[0]
 }
 
 /** True when the workspace has no lead model yet, so the new provider should become it. */

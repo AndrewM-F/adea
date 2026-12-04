@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
+  LEAD_TURN_NO_MODEL_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
   LEAD_TURN_UNKNOWN_COPY,
@@ -114,6 +115,23 @@ test('a refused readiness check names its remedy and says nothing ran', () => {
     expect(value.notice?.text).toContain(expected)
     expect(value.notice?.text).not.toContain('Model connection unavailable')
   }
+})
+
+test('a turn refused for having no usable model asks for a pick and a send again', () => {
+  // 2026-12-03 Mac report: an Octy turn sent before any lead model existed kept reading "Choose an
+  // available model for this connection" after a model was picked, though the pick only applies to
+  // a message sent again.
+  const value = leadTurnPresentation(
+    observed({
+      state: 'blocked',
+      availability: 'unavailable',
+      reasonCode: 'MODEL_NOT_READY',
+      readinessReason: 'MODEL_UNAVAILABLE',
+    }),
+    true
+  )
+  expect(value.notice).toEqual({ kind: 'readiness', text: LEAD_TURN_NO_MODEL_COPY })
+  expect(LEAD_TURN_NO_MODEL_COPY).toStartWith('Nothing ran. ')
 })
 
 test('an unknown or missing readiness reason reads as unverifiable, never as provider text', () => {

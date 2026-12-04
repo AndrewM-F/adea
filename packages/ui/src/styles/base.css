@@ -234,3 +234,11 @@
     -webkit-text-fill-color: currentColor;
   }
 }
+
+/* Focus the app moved on the person's behalf (workspace-ui focus-attention.ts): the accent focus
+   ring, shown whether or not the browser matches :focus-visible for that move. */
+[data-focus-attention]:focus {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+  border-color: var(--color-ring);
+}

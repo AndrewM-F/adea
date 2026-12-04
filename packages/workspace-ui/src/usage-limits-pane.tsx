@@ -23,6 +23,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import type { UsageLimitAccount, UsageLimitProvider, UsageLimitsService } from './platform'
+import { focusWithAttentionOnMount } from './focus-attention'
 import { ProviderMark } from './provider-mark'
 
 const MARKS: Record<UsageLimitProvider, string> = {
@@ -302,6 +303,7 @@ export function UsageLimitsPane(props: {
                   <SettingsRow orientation="vertical" label={KEY_LABELS[account.provider] ?? 'Key'}>
                     <div class="flex items-center gap-2">
                       <Input
+                        ref={focusWithAttentionOnMount}
                         class="min-w-0 flex-1"
                         type="password"
                         aria-label={KEY_LABELS[account.provider] ?? 'Key'}

@@ -79,6 +79,14 @@ export const LEAD_TURN_UNKNOWN_COPY = 'Refresh to check. Don’t resend.'
 /** A start refused because the recorded model or payer changed after review. */
 export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
 
+/**
+ * The lead had no model it could run on: none was picked, the workspace has no default yet, or the
+ * pick is no longer listed. A turn keeps the model it was sent with, so picking one now only helps
+ * a message sent again.
+ */
+export const LEAD_TURN_NO_MODEL_COPY =
+  'Nothing ran. Octy had no model it could use. Pick a model, then send again.'
+
 /** A turn this computer's spend cap refused before anything ran. */
 const LEAD_TURN_SPEND_CAP_COPY = 'Nothing ran. This computer’s spend limit is reached.'
 
@@ -165,7 +173,9 @@ export function leadTurnPresentation(
         kind: 'readiness',
         text: turn.dispatchId
           ? `Model access changed during this turn. Refresh to see the outcome. ${remedy}`
-          : `Nothing ran. ${remedy}`,
+          : refusal === 'MODEL_UNAVAILABLE'
+            ? LEAD_TURN_NO_MODEL_COPY
+            : `Nothing ran. ${remedy}`,
       },
     }
   }

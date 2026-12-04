@@ -85,6 +85,12 @@ export function LeadTurnControls(props: {
   sent?: boolean
   onTimelineChange: () => void
   /**
+   * Sends the shown turn's message again as a new message, with the composer's current model pick.
+   * Offered when the turn was refused for its model before anything ran: the refused turn keeps the
+   * model it was sent with, so picking a model afterwards cannot rescue it.
+   */
+  onSendAgain?: (messageId: string) => Promise<void>
+  /**
    * Reports the message of the turn shown here, and whether that turn was refused before anything
    * ran because this computer's agent host did not answer it. The transcript then shows the message
    * "Not sent", and `retry` prepares the turn again, as Try again does (row 10 of the 2026-11-27
@@ -105,6 +111,7 @@ export function LeadTurnControls(props: {
     lastRefusal: null,
   })
   const [confirmed, setConfirmed] = createSignal(false)
+  const [sendingAgain, setSendingAgain] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
   const controller = createLeadTurnViewController({
     scope: () => ({
@@ -380,6 +387,32 @@ export function LeadTurnControls(props: {
           </Show>
         </span>
         <div class="flex shrink-0 gap-1">
+          <Show
+            when={
+              props.onSendAgain &&
+              presentation().notice?.kind === 'readiness' &&
+              !view().turn?.dispatchId
+                ? view().turn?.messageId
+                : undefined
+            }
+          >
+            {(messageId) => (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={view().busy || sendingAgain()}
+                onClick={() => {
+                  setSendingAgain(true)
+                  void props.onSendAgain!(messageId()).finally(() => setSendingAgain(false))
+                }}
+              >
+                <Show when={sendingAgain()}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+                Send again
+              </Button>
+            )}
+          </Show>
           <Show when={view().hostUnreachable && reviewable()}>
             <Button
               variant="outline"

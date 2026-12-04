@@ -54,7 +54,8 @@ export function modelSetupBlock(input: {
     return { kind: 'desktop_only', text: 'Manage providers in ADEA Desktop.' }
   if (input.keys) {
     const held = input.keys.connections.some((key) => key.status !== 'revoked')
-    if (!held) return { kind: 'no_provider', text: 'No provider key yet.', action: OPEN_PROVIDERS }
+    if (!held)
+      return { kind: 'no_provider', text: 'Octy needs a provider API key.', action: OPEN_PROVIDERS }
     if (input.inventoryLoaded)
       return {
         kind: 'no_ready_model',
