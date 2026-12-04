@@ -651,9 +651,18 @@ type Block =
   | Readonly<{ type: 'alert'; key: string; entry: ChatTurnCall }>
   | Readonly<{ type: 'fold'; key: string; fold: FoldNode }>
 
-/** Consecutive lines share one list; prose, cards, alerts and the turn's fold stand between them. */
-function blocksOf(nodes: readonly WorkNode[]): readonly Block[] {
+/**
+ * Consecutive lines share one list; prose, cards, alerts and the turn's fold stand between them.
+ * A list is keyed by its first line, unless one of its lines was already in a list: then it keeps
+ * that list's key (`previous`, line key to list key), so evicting a turn's oldest line does not
+ * rebuild the lines after it, with their open state, focus and selection.
+ */
+function blocksOf(
+  nodes: readonly WorkNode[],
+  previous: ReadonlyMap<string, string> = new Map()
+): readonly Block[] {
   const blocks: Block[] = []
+  const used = new Set<string>()
   let lines: WorkNode[] | undefined
   for (const node of nodes) {
     if (node.type === 'fold') {
@@ -671,6 +680,18 @@ function blocksOf(nodes: readonly WorkNode[]): readonly Block[] {
       blocks.push({ type: 'lines', key: node.key, nodes: lines })
     }
   }
+  // Every key is settled once the lists are whole: a list takes the first earlier list key any of
+  // its lines carries that no list before it took.
+  for (const block of blocks) if (block.type !== 'lines') used.add(block.key)
+  for (const [index, block] of blocks.entries()) {
+    if (block.type !== 'lines') continue
+    const kept = block.nodes
+      .map((node) => previous.get(node.key))
+      .find((key) => key !== undefined && !used.has(key))
+    const key = kept ?? block.key
+    used.add(key)
+    if (key !== block.key) blocks[index] = { ...block, key }
+  }
   return blocks
 }
 
@@ -679,7 +700,16 @@ function WorkBlocks(props: {
   nodes: () => readonly WorkNode[]
   context: WorkContext
 }): JSX.Element {
-  const blocks = createMemo(() => blocksOf(props.nodes()))
+  let listOf = new Map<string, string>()
+  const blocks = createMemo(() => {
+    const next = blocksOf(props.nodes(), listOf)
+    listOf = new Map(
+      next.flatMap((block) =>
+        block.type === 'lines' ? block.nodes.map((node) => [node.key, block.key] as const) : []
+      )
+    )
+    return next
+  })
   const ids = createMemo<readonly string[]>(() => blocks().map((block) => block.key), {
     equals: sameIds,
   })
