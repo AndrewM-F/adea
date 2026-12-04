@@ -1056,7 +1056,11 @@ function createRemote(input: {
   // Keyed on the worktree and its repository, not on "a repository exists":
   // switching between two sessions' worktrees re-reads the remote state
   // instead of showing the previous worktree's pull request and checks.
-  const remoteAvailable = () => props.worktree?.repoId !== undefined
+  // The Pull request section and Push are GitHub features: a repository whose remote is on
+  // another host (GitLab, nested groups and all) or has no usable remote keeps local source
+  // control only, with no error.
+  const [remoteElsewhere, setRemoteElsewhere] = createSignal(false)
+  const remoteAvailable = () => props.worktree?.repoId !== undefined && !remoteElsewhere()
   const remoteKey = createMemo(() => {
     const context = props.worktree
     return context?.repoId !== undefined
@@ -1068,6 +1072,7 @@ function createRemote(input: {
   createEffect(remoteKey, (key) => {
     const isLatest = remoteRead.begin()
     setRemoteNotice(undefined)
+    setRemoteElsewhere(false)
     setRepository(undefined)
     setPullRequest(undefined)
     setChecks([])
@@ -1086,7 +1091,7 @@ function createRemote(input: {
       }
       if (!isLatest()) return
       await loadRepository()
-      if (!isLatest()) return
+      if (!isLatest() || remoteElsewhere()) return
       await loadPullRequest()
     })()
   })
@@ -1110,6 +1115,11 @@ function createRemote(input: {
     } catch (reply) {
       if (!isLatest()) return
       setRepository(undefined)
+      if (isNotGitHubRemote(reply)) {
+        setRemoteElsewhere(true)
+        setRemoteNotice(undefined)
+        return
+      }
       setRemoteNotice(describeError(reply))
     }
   }
@@ -1446,6 +1456,15 @@ function toWorkspacePath(
   })
 }
 
+/** The repository's remote is not a GitHub repository this device can use: another host, or no
+ *  usable origin remote. GitHub features stay hidden rather than showing an error. */
+function isNotGitHubRemote(reply: unknown): boolean {
+  const error = (reply as { error?: { code?: string; message?: string } })?.error
+  if (error?.code === 'remote_host_untrusted' || error?.code === 'unsupported_capability')
+    return true
+  return error?.code === 'invalid_state' && /\bremote\b/i.test(error.message ?? '')
+}
+
 function describeError(reply: unknown): string {
   const error = reply as { error?: { code?: string; message?: string } }
   const code = error?.error?.code ?? 'error'
@@ -1453,6 +1472,6 @@ function describeError(reply: unknown): string {
   // with the CLI's own text.
   if (code === 'unauthenticated' || code === 'capability_unavailable')
     return githubNotConnectedNotice
-  const message = truncateUntrusted(error?.error?.message ?? 'operation failed')
-  return `${code}: ${message}`
+  // The message only: a raw error code means nothing to a person reading the pane.
+  return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
 }

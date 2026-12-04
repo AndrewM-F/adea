@@ -209,17 +209,20 @@ export function parseGitHubRemote(rawUrl: string, trustedHosts: readonly string[
   }
   if (!host || !path)
     throw devError('unsupported_capability', 'remote is not a recognized GitHub URL')
+  // Host trust comes before the path shape: a GitLab remote with nested groups
+  // (gitlab.com/group/subgroup/repo) is a remote on another host, not a
+  // malformed GitHub path, and callers hide GitHub features for it.
+  if (!trustedHosts.includes(host))
+    throw devError(
+      'remote_host_untrusted',
+      `host ${host} is not trusted for GitHub operations; trust it explicitly before use`
+    )
   const segments = path.split('/').filter((segment) => segment.length > 0)
   if (segments.length !== 2 || segments.some((segment) => segment === '.' || segment === '..'))
     throw devError('invalid_state', 'remote path is not an owner/repository pair')
   const [owner, repo] = segments as [string, string]
   if (!/^[A-Za-z0-9-]{1,100}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(repo))
     throw devError('invalid_state', 'remote owner/repository is malformed')
-  if (!trustedHosts.includes(host))
-    throw devError(
-      'remote_host_untrusted',
-      `host ${host} is not trusted for GitHub operations; trust it explicitly before use`
-    )
   return { host, owner, repo }
 }
 
