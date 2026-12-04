@@ -9021,6 +9021,27 @@ unavailable runtime keeps the action inert while its tooltip explains how to
 enable it. Stop and cancel actions use shared destructive and outline button
 variants rather than private control colors, padding, or shape overrides.
 
+### Design app: canvases and design MCP servers
+
+`dev.design.state` and `dev.design.save` serve the Design app (an optional App Library view). Its
+state is two lists, saved whole at `<data>/design/state.json`:
+
+- **Canvases.** A name, a provider (`claude-design`, `figma`, `canva`, `other`, read from the
+  link's host) and an https link. The view opens one in the built-in browser in lanes of its own
+  (`design:<workspaceId>` under project `adea:design`), so the Dev browser keeps its pages. Nothing
+  is fetched by the runtime: signing in happens in the page.
+- **Connections.** A design tool's MCP server: a harness-safe name, a Streamable HTTP endpoint
+  (https, or http on loopback only, such as Figma's desktop server) and `agents`. Figma
+  (`https://mcp.figma.com/mcp`) and Canva (`https://mcp.canva.com/mcp`) are offered by default;
+  any other server can be added by URL.
+
+Every connection with `agents: true` is handed to each harness launch next to Adea's own MCP
+servers (none): ACP harnesses get them in `session/new` as `{ type: 'http', name, url, headers: [] }`
+when their `agentCapabilities.mcpCapabilities.http` is true and none otherwise, and Claude Code gets
+them as one inline `--mcp-config` under `--strict-mcp-config`. The harness connects to each server
+and runs its sign-in itself; Adea stores no MCP credential. A state file that does not decode reads
+as empty, so a damaged file hands no launch a server.
+
 ### Usage app: estimates across every agent (ccusage)
 
 `dev.usage.status`, `dev.usage.setEnabled` and `dev.usage.report` serve the Usage app, which shows

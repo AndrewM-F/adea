@@ -58,6 +58,8 @@ type ClaudeLaunch = Readonly<{
   nativeSettings?: boolean
   /** Claude has a trust record for the session's folder. Read only when native settings are on. */
   workspaceTrusted?: boolean
+  /** The Design app's MCP servers (Streamable HTTP), passed with `--mcp-config`. */
+  mcpServers?: readonly Readonly<{ name: string; url: string }>[]
 }>
 
 /**
@@ -70,12 +72,25 @@ function claudeSettingsArgs(launch: ClaudeLaunch): string[] {
   return launch.workspaceTrusted === true ? [] : ['--setting-sources', 'user']
 }
 
+/**
+ * The Design app's MCP servers as one inline `--mcp-config`. With `--strict-mcp-config` these are
+ * the only servers the run gets; Claude Code connects to and signs in to each one itself.
+ */
+function claudeMcpArgs(launch: ClaudeLaunch): string[] {
+  if (!launch.mcpServers?.length) return []
+  const mcpServers = Object.fromEntries(
+    launch.mcpServers.map((server) => [server.name, { type: 'http', url: server.url }])
+  )
+  return ['--mcp-config', JSON.stringify({ mcpServers })]
+}
+
 /** The argv for one Claude spawn: the stream flags, the settings isolation, then the launch's own. */
 export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): string[] {
   return [
     executable,
     ...ARGV,
     ...claudeSettingsArgs(launch),
+    ...claudeMcpArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),
   ]
 }
@@ -259,6 +274,7 @@ export function createClaudeStreamDriver(
             ...(input.nativeSettings === true
               ? { nativeSettings: true, workspaceTrusted: workspaceTrusted(input.cwd, env) }
               : {}),
+            ...(input.mcpServers?.length ? { mcpServers: input.mcpServers } : {}),
           }),
           {
             cwd: input.cwd,

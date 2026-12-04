@@ -177,3 +177,40 @@ describe('Browser pane back and forward', () => {
     dispose()
   })
 })
+
+describe('Browser pane open requests', () => {
+  test('a page asked for from outside opens in the active lane, once per request', async () => {
+    const { runtime, navigations } = fakeRuntime()
+    const [request, setRequest] = createSignal<{ url: string; seq: number }>({
+      url: 'https://claude.ai/design/p',
+      seq: 1,
+    })
+    const context = (): DevUtilityContext => ({
+      view: 'workspace',
+      runtime,
+      scope: SCOPE,
+      projectId: 'adea:design',
+      runtimeSessionId: 'session-1',
+      sessionGeneration: 1,
+      revision: 1,
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <Loading fallback={null}>
+          <BrowserPane context={context} openRequest={request} />
+        </Loading>
+      ),
+      container
+    )
+    await until(() => navigations.length === 1, 'the requested page')
+    expect(navigations).toEqual(['https://claude.ai/design/p'])
+    await promisesSettled()
+    expect(navigations).toHaveLength(1)
+    // The same canvas picked again is a new request and opens again.
+    setRequest({ url: 'https://claude.ai/design/p', seq: 2 })
+    await until(() => navigations.length === 2, 'the page opened again')
+    dispose()
+  })
+})

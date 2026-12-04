@@ -11,6 +11,7 @@ import {
   GitBranch,
   GripVertical,
   Map,
+  Palette,
   Plus,
   Search,
   SquareKanban,
@@ -41,6 +42,7 @@ const APP_ICONS = {
   kanban: SquareKanban,
   'source-control': GitBranch,
   usage: ChartColumn,
+  design: Palette,
 }
 
 /**

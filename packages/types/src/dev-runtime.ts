@@ -151,6 +151,8 @@ import { decodeDevStreamGrant } from './dev-runtime-stream'
 import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-report'
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
+import { decodeDesignCanvas, decodeDesignConnection, decodeDesignState } from './dev-runtime-design'
+export * from './dev-runtime-design'
 export * from './dev-runtime-gitbutler'
 import {
   SKILL_HARNESSES,
@@ -4213,6 +4215,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.body !== undefined) stringValue(item.body, `${path}.body`, 0, 65_536)
     return value
   }
+  if (name === 'DesignCanvas') return decodeDesignCanvas(value, path)
+  if (name === 'DesignConnection') return decodeDesignConnection(value, path)
   if (name === 'DiffHunk') {
     const item = record(value, path)
     exactKeys(
@@ -6240,6 +6244,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.usage.report': (value) => decodeUsageReport(value),
   'dev.usage.status': (value) => decodeUsageAppState(value),
   'dev.usage.setEnabled': (value) => decodeUsageAppState(value),
+  'dev.design.state': (value) => decodeDesignState(value),
+  'dev.design.save': (value) => decodeDesignState(value),
   // GitButler: the user's own `but`, the consent-gated installer, and the worktrees switch.
   'dev.gitbutler.status': (value) => decodeGitButlerState(value),
   'dev.gitbutler.install': (value) => decodeGitButlerState(value),

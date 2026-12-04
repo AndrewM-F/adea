@@ -6,7 +6,7 @@ import {
 } from './rail-preferences'
 import type { WorkspaceView } from './workspace-view-toggle'
 
-export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage'
+export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage' | 'design'
 
 /**
  * How a view composes the workspace frame. A view opts into each region; the top
@@ -77,6 +77,13 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
     id: 'usage',
     name: 'Usage',
     description: 'Tokens and cost for agents on this Mac.',
+    view: 'dev',
+    layout: fullWidthLayout,
+  },
+  {
+    id: 'design',
+    name: 'Design',
+    description: 'Claude Design, Figma and Canva canvases your agents can work on.',
     view: 'dev',
     layout: fullWidthLayout,
   },

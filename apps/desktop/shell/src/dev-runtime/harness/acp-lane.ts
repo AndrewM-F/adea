@@ -27,6 +27,7 @@ import type {
   AcpConnection,
   AcpConnectionState,
   AcpHistoryCapability,
+  DesignMcpServer,
   DevErrorCode,
 } from '../../../../../../packages/types/src/dev-runtime'
 
@@ -224,6 +225,11 @@ export type AcpLaneDriver = Readonly<{
      */
     nativeSettings?: boolean
     /**
+     * The Design app's MCP servers (Streamable HTTP), sent in `session/new` when the harness takes
+     * HTTP servers, and as `--mcp-config` to Claude Code. Absent: Adea passes none.
+     */
+    mcpServers?: readonly DesignMcpServer[]
+    /**
      * Called at most once, after a successful spawn, when the harness process exits or its stdio
      * closes without the host closing it (it crashed or was killed). `detail` says what was seen,
      * starting with "the harness process ended". A close the host asked for never calls it.
@@ -326,6 +332,8 @@ type AcpLaneConnectInput = {
    * driver's `spawn` for what other harnesses load (adea-ai/adea#293).
    */
   nativeSettings?: boolean
+  /** The Design app's MCP servers for this launch (see the driver's `spawn`). */
+  mcpServers?: readonly DesignMcpServer[]
 }
 
 export type AcpLane = Readonly<{
@@ -460,6 +468,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       ...(connectInput.modelId !== undefined ? { modelId: connectInput.modelId } : {}),
       ...(connectInput.effort !== undefined ? { effort: connectInput.effort } : {}),
       ...(connectInput.nativeSettings === true ? { nativeSettings: true } : {}),
+      ...(connectInput.mcpServers?.length ? { mcpServers: connectInput.mcpServers } : {}),
       onExit: (detail) => harnessEnded(connectionId, detail),
     })
     if (!spawned.ok) {
