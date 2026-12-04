@@ -12,6 +12,7 @@ import { createEffect, createSignal, Show } from 'solid-js'
 
 import { projectSelectableModels } from './lead-model-state'
 import { type ModelSetupAction, type ModelSetupBlock, modelSetupBlock } from './model-setup-state'
+import { requestAddProvider } from './provider-setup-intent'
 import { settingsSectionHash } from './settings-section'
 
 export type ModelSetup = Readonly<{
@@ -22,8 +23,12 @@ export type ModelSetup = Readonly<{
   run: (action: ModelSetupAction) => Promise<void>
 }>
 
-/** Opens Settings › Providers, where provider keys are added and models set up. */
-export function openProviderSettings() {
+/**
+ * Opens Settings › Providers, where provider keys are added and models set up. `add` also opens
+ * its Add provider dialog, so the person lands on the step that fixes the block.
+ */
+export function openProviderSettings(options?: { add?: boolean }) {
+  if (options?.add) requestAddProvider()
   const hash = settingsSectionHash('workspace-providers')
   if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
 }
@@ -60,7 +65,8 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
 
   const run = async (action: ModelSetupAction) => {
     if (action === 'open_providers') {
-      openProviderSettings()
+      // With no provider at all, the fix is adding one: open straight on Add provider.
+      openProviderSettings({ add: block()?.kind === 'no_provider' })
       return
     }
     setBusy(true)

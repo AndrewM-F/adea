@@ -41,7 +41,7 @@ import {
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { leadRequestedChoicesKey } from './request-id'
+import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { keyedRows } from './keyed-rows'
 import {
@@ -297,6 +297,19 @@ export function ConversationSurface(props: {
     })
     // Retry prepares the turn the controls show, so only its message offers it.
     setNotSentRetry(send.refused ? { messageId: send.messageId, retry: send.retry } : null)
+  }
+  /** Sends a refused lead turn's message again, as a new message with the current model pick. */
+  const sendAgain = async (messageId: string) => {
+    const original = messages().find((message) => message.id === messageId)
+    if (!original?.bodyText) return
+    await submit({
+      artifactIds: original.artifactIds ?? [],
+      bodyText: original.bodyText,
+      idempotencyKey: createClientRequestId(),
+      mentions: original.mentions ?? [],
+    }).catch((error: unknown) => {
+      setOpeningFailure({ channelId: original.channelId, message: composerFailureMessage(error) })
+    })
   }
   const retryOf = (messageId: string) => {
     const value = notSentRetry()
@@ -1022,6 +1035,7 @@ export function ConversationSurface(props: {
                         sent={leadReceipt() !== null}
                         onTimelineChange={() => void messageQuery.refetch()}
                         onSendRefused={sendRefused}
+                        onSendAgain={sendAgain}
                       />
                     </Loading>
                   )}

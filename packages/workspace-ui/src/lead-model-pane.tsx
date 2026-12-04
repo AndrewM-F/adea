@@ -30,6 +30,7 @@ import { providerModelNotice } from './lead-model-notices'
 import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
 import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
+import { focusWithAttention } from './focus-attention'
 import { ProviderMark } from './provider-mark'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { useModelSetup } from './model-setup'
@@ -497,7 +498,7 @@ function reviewProviderKey(credentialId: string) {
     (element) => element.dataset.providerSetup === credentialId
   )
   target?.scrollIntoView({ block: 'center' })
-  target?.focus()
+  focusWithAttention(target)
 }
 
 function ModelRows(props: { children: JSX.Element }) {

@@ -1106,7 +1106,7 @@ test('Sign in runs the harness sign-in and lists the subscription as signed in',
   await expect(
     panel.getByRole('status').filter({ hasText: 'Signed in to Anthropic.' })
   ).toBeVisible()
-  await expect(panel.getByText('Claude Pro or Max, through Claude Code')).toBeVisible()
+  await expect(panel.getByText('Runs Claude Code sessions. Octy needs an API key.')).toBeVisible()
 })
 
 test('outside the desktop app providers say they stay on the workspace machine', async ({
