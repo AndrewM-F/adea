@@ -10,7 +10,12 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import type { ChatConversation, ChatConversationModel, TranscriptAccumulator } from './model'
+import type {
+  ChatConversation,
+  ChatConversationModel,
+  ConversationLaunchInput,
+  TranscriptAccumulator,
+} from './model'
 import {
   createTranscriptAccumulator,
   latestQueueVersion,
@@ -137,6 +142,8 @@ export type ChatViewProps = Readonly<{
         | 'checkpointRestore'
         | 'attachments'
         | 'launch'
+        | 'relaunch'
+        | 'handoffToChat'
         | 'answerApproval'
       >
     >
@@ -310,13 +317,37 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
   // terminal, rather than "preparing" for as long as the CLI runs.
-  const runsInTerminal = createMemo(
+  const terminalRun = createMemo(
     () =>
       sessionTerminalRun(transcript().events, {
         runtimeSessionId: sessionId(),
         generation: generation(),
-      }) !== undefined
+      }),
+    { equals: (left, right) => left?.harnessRunId === right?.harnessRunId }
   )
+  const runsInTerminal = createMemo(() => terminalRun() !== undefined)
+  // Continue in chat: the terminal run stops and the same harness reopens its conversation here.
+  const [handingOff, setHandingOff] = createSignal(false)
+  const [handoffError, setHandoffError] = createSignal<string | undefined>()
+  const canContinueInChat = () =>
+    !conversation().archived && props.model?.handoffToChat !== undefined
+  const continueInChat = async () => {
+    const run = terminalRun()
+    const model = props.model
+    if (!run || !model?.handoffToChat || handingOff()) return
+    setHandingOff(true)
+    setHandoffError(undefined)
+    try {
+      const launched = await model.handoffToChat(sessionId(), run.harnessRunId)
+      props.onRestarted?.(launched)
+    } catch (error) {
+      setHandoffError(
+        error instanceof Error ? error.message : 'The conversation did not move to chat.'
+      )
+    } finally {
+      setHandingOff(false)
+    }
+  }
   const [mounted, setMounted] = createSignal(false)
   // Handoff action state (#1177): the single-flight action machine plus
   // the monotonic view/action epoch. Every session switch and every
@@ -369,6 +400,16 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     !conversation().archived &&
     (props.onRestart !== undefined ||
       (props.model?.launch !== undefined && endedRun()?.relaunch !== undefined))
+  // A restart reopens the ended run's conversation where the model can, else starts a fresh one.
+  const relaunchRun = async (
+    run: SessionEndedRun,
+    input: ConversationLaunchInput
+  ): Promise<ChatConversation> => {
+    const model = props.model
+    if (model?.relaunch) return model.relaunch(sessionId(), input, run.harnessRunId)
+    if (!model?.launch) throw new Error('The harness cannot be started here.')
+    return model.launch(sessionId(), input)
+  }
   const restart = async () => {
     const run = endedRun()
     if (!run || restarting()) return
@@ -379,7 +420,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       else {
         const launch = sessionRunRelaunchInput(run)
         if (props.model?.launch && launch) {
-          const launched = await props.model.launch(sessionId(), launch)
+          const launched = await relaunchRun(run, launch)
           props.onRestarted?.(launched)
         }
       }
@@ -584,11 +625,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     const tray = currentAttachments
     const attachmentIds = tray?.stored() ?? []
     const relaunch = restartLaunch()
-    if (relaunch && props.model?.launch) {
+    const ended = endedRun()
+    if (relaunch && ended && props.model?.launch) {
       setRestartError(undefined)
       // Only text rides the launch; files go through the session's queue once the harness runs.
-      const launched = await props.model.launch(
-        sessionId(),
+      const launched = await relaunchRun(
+        ended,
         attachmentIds.length === 0 ? { ...relaunch, initialPrompt: text } : relaunch
       )
       props.onRestarted?.(launched)
@@ -617,6 +659,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   createEffect(sessionId, (current) => {
     if (current === lastHandoffSessionId) return
     lastHandoffSessionId = current
+    setHandoffError(undefined)
     setHandoffAction(initialHandoffActionState)
     setHandoffEpoch((epoch) => epoch + 1)
   })
@@ -806,17 +849,35 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               tone="info"
               live="polite"
               title="This session runs in the terminal."
+              description={handoffError()}
               action={
-                <Show when={props.onJumpToTerminal}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => props.onJumpToTerminal?.()}
-                  >
-                    Show terminal
-                  </Button>
-                </Show>
+                <>
+                  <Show when={props.onJumpToTerminal}>
+                    <Button
+                      type="button"
+                      variant={canContinueInChat() ? 'ghost' : 'outline'}
+                      size="sm"
+                      onClick={() => props.onJumpToTerminal?.()}
+                    >
+                      Show terminal
+                    </Button>
+                  </Show>
+                  <Show when={canContinueInChat()}>
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      data-chat-continue-in-chat=""
+                      disabled={handingOff()}
+                      onClick={() => void continueInChat()}
+                    >
+                      <Show when={handingOff()}>
+                        <Spinner size="sm" label={false} />
+                      </Show>
+                      Continue in chat
+                    </Button>
+                  </Show>
+                </>
               }
             />
           </Show>
@@ -827,7 +888,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 tone="warning"
                 live="polite"
                 title="This session's harness has ended."
-                description={restartError() ?? run().detail}
+                description={handoffError() ?? restartError() ?? run().detail}
                 action={
                   <>
                     <Show when={run().terminal && props.onJumpToTerminal}>
@@ -845,7 +906,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={restarting()}
+                        disabled={restarting() || handingOff()}
                         onClick={() => void restart()}
                       >
                         <Show when={restarting()}>

@@ -40,6 +40,7 @@ import { createFollowUpQueuePort, type FollowUpQueuePort } from './follow-ups'
 import { createCheckpointRestorePort, type CheckpointRestorePort } from './checkpoint-restore'
 import { createAttachmentPort, type AttachmentPort } from './attachments'
 import { conversationTitle } from './thread-title'
+import { handoffTerminalRunToChat, launchContinuing } from './conversation-handoff'
 
 export * from './commands'
 export * from './handoff'
@@ -267,6 +268,22 @@ export type ChatConversationModel = Readonly<{
    * default launches nothing.
    */
   launch(runtimeSessionId: string, input: ConversationLaunchInput): Promise<ChatConversation>
+  /**
+   * `launch`, reopening the conversation `fromHarnessRunId` (an ended run of this session) held.
+   * When the host cannot reopen it (`capability_unavailable`, `not_found`), launches once more
+   * without it: a fresh conversation. Any other refusal stands.
+   */
+  relaunch(
+    runtimeSessionId: string,
+    input: ConversationLaunchInput,
+    fromHarnessRunId: string
+  ): Promise<ChatConversation>
+  /**
+   * Moves the session's agent from its terminal into chat: stops the terminal run (the active one,
+   * or `harnessRunId`), ends its terminal, waits a bounded time for the host to see both gone, and
+   * starts the same harness on the structured lane reopening its conversation, as `relaunch`.
+   */
+  handoffToChat(runtimeSessionId: string, harnessRunId?: string): Promise<ChatConversation>
   attach(runtimeSessionId: string): Promise<ChatConversation>
   list(options?: {
     projectId?: string
@@ -880,9 +897,31 @@ export function createChatConversationModel(
     return page.items.find((run) => run.id === active)?.state
   }
 
+  const relaunch = (
+    runtimeSessionId: string,
+    input: ConversationLaunchInput,
+    fromHarnessRunId: string
+  ) => launchContinuing(launch, runtimeSessionId, input, fromHarnessRunId)
+  const handoffToChat = (runtimeSessionId: string, harnessRunId?: string) =>
+    handoffTerminalRunToChat(
+      {
+        service,
+        scope,
+        conversation: async (id) => (sessions.has(id) ? requireConversation(id) : await attach(id)),
+        cancel: (id, runId) => mutateSession(id, 'dev.session.cancelHarness', runId),
+        refresh,
+        launch,
+        ...(options.handoffWait ? { wait: options.handoffWait } : {}),
+      },
+      runtimeSessionId,
+      harnessRunId
+    )
+
   return {
     create,
     launch,
+    relaunch,
+    handoffToChat,
     attach,
     runState,
     async list(listOptions = {}) {
