@@ -340,6 +340,8 @@ export type HarnessRuntimeRegistration = Readonly<{
    * find a run that already ended and leave it as it is, instead of calling it disconnected.
    */
   endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void
+  /** Closes an archived session's structured harness lanes, its runs first as cancelled. */
+  endSessionLanes(runtimeSessionId: string, detail: string): Promise<void>
   /**
    * Ingests shell-bus session facts (dev.session.updated) into the canonical
    * event log so the stream carries the register's session lifecycle too.
