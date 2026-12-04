@@ -78,7 +78,8 @@ import type { LaunchableHarness } from './harness-launch'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
-import { readTuiScreen, registerTuiBridge } from './tui-bridge'
+import { registerTuiBridge } from './tui-bridge'
+import { readTuiScreen } from './tui-screen'
 import {
   blockMarkdown,
   createBlockTracker,

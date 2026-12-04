@@ -5,20 +5,55 @@
  * banner) was on screen before the message too, so it drops out, as does the echo of the message.
  * A line whose only change is a number (a token count, a timer) counts as the line it was.
  */
-import type { TuiScreen } from '../../terminal/tui-bridge'
+import type { TuiScreen } from '../../terminal/tui-screen'
 
 /** Box borders and rules a TUI draws around its input and panels: not reply text. */
-const DRAWING_ONLY = /^[\s─━│┃┄┅┆┇┈┉┊┋╌╍╎╏═║╭╮╯╰┌┐└┘├┤┬┴┼╔╗╚╝╠╣╦╩╬▔▁▏▕-]*$/
+const DRAWING_ONLY = /^[\s─━│┃┄┅┆┇┈┉┊┋╌╍╎╏═║╭╮╯╰┌┐└┘├┤┬┴┼╔╗╚╝╠╣╦╩╬╴╵╶╷╸╹╺╻▔▁▏▕▀▄█▌▐▖▗▘▝░▒▓-]*$/
 /** A working line's hint (Claude Code, Codex, Gemini CLI and others say this while they run). */
 const INTERRUPT_HINT = /\b(esc|ctrl\+c|ctrl-c|\^c) to (interrupt|cancel|stop)\b/i
-/** Marks a TUI puts before a reply's paragraphs and tool results. */
-const LEAD_MARK = /^(\s*)(?:[●⏺•◆◇▶▸›»⎿└]\s)/
+/** Marks a TUI puts before a reply's paragraphs and tool results, at any indent. */
+const LEAD_MARK = /^(\s*)(?:[●⏺◆◇▶⎿└]\s)/
+/** Marks that are also list bullets: a lead mark only at the line's start, a bullet when indented. */
+const EDGE_MARK = /^()(?:[•▸›»]\s)/
+/** A list bullet a TUI drew as a glyph: chat writes it as Markdown. */
+const GLYPH_BULLET = /^(\s*)[•◦▪‣]\s/
+/**
+ * A CLI's status and footer lines: timings, token counts and costs, key hints. Two ` · `
+ * separators, a token rate, ↑/↓ token counts with a cost or share, a clock time after a
+ * separator, or a key hint in a column layout.
+ */
+const STATUS_LINE = [
+  /\s[·•]\s.*\s[·•]\s/,
+  /\d\s?tok\/s\b/i,
+  /[↑↓]\s?\d.*(?:\$\d|%)/,
+  /\s[·•]\s+\d{1,2}:\d{2}(?:\s?[AP]M)?\s*$/i,
+  /\?\s+for shortcuts/i,
+]
+const KEY_HINT = /\b(?:ctrl|shift|alt|cmd|meta|opt)\+[\w-]+\s+[a-z]/i
+/** A collapsed summary of thinking or tool calls, such as `+ 1 edit, 2 thoughts`. */
+const COLLAPSED = /^\s*\+\s?\d+\s+[a-z]+(?:,\s*\d+\s+[a-z]+)*\s*$/i
+/** A header with a button drawn far to its right, such as `New session          +`. */
+const HEADER_BUTTON = /\S\s{8,}[+×✕⋯…]\s*$/
 /** Box sides around a line's text. */
 const BOX_SIDES = /^\s*[│┃║]\s?(.*?)\s?[│┃║]\s*$/
 
-/** Two screen lines count as one line when they differ only in numbers and spacing. */
+/** Whether `line` is the CLI's chrome rather than reply text. */
+function chromeLine(line: string): boolean {
+  if (STATUS_LINE.some((pattern) => pattern.test(line))) return true
+  if (KEY_HINT.test(line) && /\S\s{3,}\S/.test(line)) return true
+  return COLLAPSED.test(line) || HEADER_BUTTON.test(line)
+}
+
+/**
+ * Two screen lines count as one line when they differ only in numbers, spacing and the box sides
+ * around them (a welcome panel that collapses keeps its lines, minus the box).
+ */
 function lineKey(line: string): string {
-  return line.replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
+  return line
+    .replace(/^[\s│┃║]+|[\s│┃║]+$/g, '')
+    .replace(/\d+/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** The lines a screen showed, by key and count. */
@@ -31,8 +66,10 @@ function countLines(lines: readonly string[]): Map<string, number> {
 /** The lines to read the reply from: from the screen's top at send on (scrollback included). */
 function replyRegion(before: TuiScreen, after: TuiScreen): readonly string[] {
   // A full-screen TUI redraws its one screen; a line-mode CLI writes below what was there.
-  if (after.alternate || before.alternate) return after.lines.slice(after.top)
-  return after.lines.slice(Math.min(before.top, after.lines.length))
+  const start =
+    after.alternate || before.alternate ? after.top : Math.min(before.top, after.lines.length)
+  // Muted lines (thinking, timings, hints) are never the reply.
+  return after.lines.slice(start).filter((_, index) => !after.muted?.[start + index])
 }
 
 /**
@@ -71,13 +108,17 @@ export function cleanTuiReply(lines: readonly string[]): string {
     const boxed = BOX_SIDES.exec(raw)
     const line = boxed ? boxed[1]! : raw
     if (line.trim() !== '' && DRAWING_ONLY.test(line)) continue
+    if (chromeLine(line)) continue
     // The mark gives way to spaces, so the paragraph lines up with the lines it wrapped onto.
-    kept.push(
-      line.replace(
-        LEAD_MARK,
-        (mark, indent: string) => indent + ' '.repeat(mark.length - indent.length)
-      )
+    const unmarked = [LEAD_MARK, EDGE_MARK].reduce(
+      (text, mark) =>
+        text.replace(
+          mark,
+          (found, indent: string) => indent + ' '.repeat(found.length - indent.length)
+        ),
+      line
     )
+    kept.push(unmarked.replace(GLYPH_BULLET, '$1- '))
   }
   const indents = kept
     .filter((line) => line.trim() !== '')
@@ -93,6 +134,25 @@ export function cleanTuiReply(lines: readonly string[]): string {
 /** Whether the CLI still says it is working: its interrupt hint is on screen below the message. */
 export function tuiScreenWorking(before: TuiScreen, after: TuiScreen): boolean {
   return replyRegion(before, after).some((line) => INTERRUPT_HINT.test(line))
+}
+
+/**
+ * Whether the screen shows what was just typed: a line holding the start of `typed` that was not
+ * on screen before, or a new line where the CLI folded a paste (`[Pasted text #1]`). A CLI that
+ * is still starting can drop typed input, and then nothing shows.
+ */
+export function tuiShowsTyped(before: TuiScreen, after: TuiScreen, typed: string): boolean {
+  const first = typed
+    .split('\n')
+    .find((line) => line.trim() !== '')
+    ?.trim()
+  if (!first) return true
+  const probe = lineKey(first.slice(0, 24))
+  const shown = (line: string) => lineKey(line).includes(probe) || /\bpaste/i.test(line)
+  // From the screen top at send: a line-mode CLI's older scrollback is not this message.
+  const count = (screen: TuiScreen) =>
+    screen.lines.slice(screen.alternate ? 0 : before.top).filter(shown).length
+  return count(after) > count(before)
 }
 
 /** The reply to `sent` as chat shows it. */

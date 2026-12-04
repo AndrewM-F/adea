@@ -1181,7 +1181,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             <Show
               when={!wrapsTerminal()}
               fallback={
-                <TuiTranscript resetKey={scopeKey} turns={tui.turns()} onPress={tui.press} />
+                <TuiTranscript
+                  resetKey={scopeKey}
+                  turns={tui.turns()}
+                  onPress={tui.press}
+                  onResend={(turnId) => void tui.resend(turnId)}
+                />
               }
             >
               <ChatTranscript

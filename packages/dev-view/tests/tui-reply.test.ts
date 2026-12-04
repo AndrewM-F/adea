@@ -8,8 +8,10 @@ import {
   tuiReply,
   tuiReplyLines,
   tuiScreenWorking,
+  tuiShowsTyped,
 } from '../src/chat/model/tui-reply'
-import { readTuiScreen, registerTuiBridge, tuiBridge } from '../src/terminal/tui-bridge'
+import { registerTuiBridge, tuiBridge } from '../src/terminal/tui-bridge'
+import { readTuiScreen } from '../src/terminal/tui-screen'
 
 const screen = (lines: string[], top = 0, alternate = false) => ({ lines, top, alternate })
 
@@ -111,7 +113,32 @@ test('the screen is read as logical lines, with the screen top found among them'
     lines: ['scrollback', 'a long line that wrapped', 'last'],
     top: 1,
     alternate: false,
+    muted: [false, false, false],
   })
+})
+
+/** A buffer cell and row as xterm hands them out, `dim` for every non-blank cell. */
+const cell = (chars: string, dim: boolean) => ({
+  getChars: () => chars,
+  isDim: () => (dim ? 1 : 0),
+  isItalic: () => 0,
+})
+const row = (text: string, dim: boolean) => ({
+  isWrapped: false,
+  length: text.length,
+  translateToString: () => text,
+  getCell: (x: number) => cell(text[x] ?? '', dim && text[x] !== ' '),
+})
+
+test('a line drawn all dim or italic is muted, and a muted line is never reply text', () => {
+  const rows = [row('> go', false), row('Thinking about it', true), row('Done.', false)]
+  const read = readTuiScreen({
+    buffer: {
+      active: { type: 'normal', baseY: 0, length: rows.length, getLine: (y) => rows[y] },
+    },
+  })
+  expect(read.muted).toEqual([false, true, false])
+  expect(tuiReply(screen(['> '], 0), read, 'go')).toBe('Done.')
 })
 
 test('a terminal offers its bridge while its pane is mounted', () => {
@@ -126,4 +153,80 @@ test('a terminal offers its bridge while its pane is mounted', () => {
   unregister()
   expect(tuiBridge('terminal-x')).toBeUndefined()
   expect(tuiBridge(undefined)).toBeUndefined()
+})
+
+// Read off real CLIs on Linux (Dec 4: OpenCode 2.4, Codex 0.174, Pi 1.8): their status lines,
+// footers and collapsed thinking are chrome, not the reply.
+test('OpenCode: the session view, build line, collapsed thoughts and status line drop out', () => {
+  const before = screen(['  ┃  Ask anything… "Fix a TODO in the codebase"', '  ╹▀▀▀▀▀▀▀▀'], 0, true)
+  const after = screen(
+    [
+      '  New session                                               +',
+      '  ┃ What is 2+2? Answer in one short sentence.',
+      '  + 1 thought',
+      '  2+2 equals 4.',
+      '  Build · MiMo-V2.6-Flash · 1.9s · 62.2 tok/s',
+      '  ╹▀▀▀▀▀▀▀▀',
+      '  /tmp/work:master                    13.0K (1%)  ctrl+p commands',
+    ],
+    0,
+    true
+  )
+  expect(tuiReply(before, after, 'What is 2+2? Answer in one short sentence.')).toBe(
+    '2+2 equals 4.'
+  )
+})
+
+test('Codex: its reply mark goes, the list keeps its bullets, timing and status lines drop', () => {
+  const before = screen(['› Ask Codex to do anything', '  ← for agents · ? for shortcuts'], 0, true)
+  const after = screen(
+    [
+      '› List three primary colors as a markdown bullet list, nothing else.',
+      '• • Red',
+      '  • Yellow',
+      '  • Blue',
+      '▸ Worked for 1s • 5:09 PM',
+      '› Ask Codex to do anything',
+      '  GPT-6.1 Terra high · /tmp/work · List primary colors',
+    ],
+    0,
+    true
+  )
+  expect(
+    tuiReply(before, after, 'List three primary colors as a markdown bullet list, nothing else.')
+  ).toBe('- Red\n- Yellow\n- Blue')
+})
+
+test('a welcome panel that loses its box keeps counting as seen', () => {
+  const before = screen(
+    ['╭──────────────────────╮', '│ permissions: YOLO mode │', '╰──────────────────────╯'],
+    0,
+    true
+  )
+  const after = screen(['permissions: YOLO mode', '', '• 2 + 2 = 4.'], 0, true)
+  expect(tuiReply(before, after, 'What is 2+2?')).toBe('2 + 2 = 4.')
+})
+
+test('Pi: the token and cost footer drops out', () => {
+  const before = screen(['', '↑0 ↓0 $0.000 0.0%/1.0M (auto)   mimo-v2.6-flash • high'], 0, true)
+  const after = screen(
+    [
+      'What is 2+2?',
+      'Result: 2 + 2 = 4.',
+      '',
+      '↑32k ↓18 R512 CH1.6% $0.004 3.1%/1.0M (auto)   mimo-v2.6-flash • high',
+    ],
+    0,
+    true
+  )
+  expect(tuiReply(before, after, 'What is 2+2?')).toBe('Result: 2 + 2 = 4.')
+})
+
+test('a typed message shows once a line holds its start, or the CLI folded it as a paste', () => {
+  const before = screen(['Welcome', '> '], 0)
+  expect(tuiShowsTyped(before, screen(['Welcome', '> '], 0), 'hello there')).toBe(false)
+  expect(tuiShowsTyped(before, screen(['Welcome', '> hello there'], 0), 'hello there')).toBe(true)
+  expect(
+    tuiShowsTyped(before, screen(['Welcome', '> [Pasted text #1 +40 lines]'], 0), 'a\nb')
+  ).toBe(true)
 })
