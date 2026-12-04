@@ -208,6 +208,24 @@ test('a welcome panel that loses its box keeps counting as seen', () => {
   expect(tuiReply(before, after, 'What is 2+2?')).toBe('2 + 2 = 4.')
 })
 
+test("Codex: a usage tip under the reply drops out, a tip in the reply's own words stays", () => {
+  const before = screen(['› Ask Codex to do anything'], 0, true)
+  const after = screen(
+    [
+      '› Create a file named hello.txt containing the word hi.',
+      '• Created hello.txt containing hi.',
+      '  └ Tip: Use ^x p to open presets.',
+      '› Ask Codex to do anything',
+    ],
+    0,
+    true
+  )
+  expect(tuiReply(before, after, 'Create a file named hello.txt containing the word hi.')).toBe(
+    'Created hello.txt containing hi.'
+  )
+  expect(cleanTuiReply(['Tip: keep commits small.'])).toBe('Tip: keep commits small.')
+})
+
 test('Pi: the token and cost footer drops out', () => {
   const before = screen(['', '↑0 ↓0 $0.000 0.0%/1.0M (auto)   mimo-v2.6-flash • high'], 0, true)
   const after = screen(
