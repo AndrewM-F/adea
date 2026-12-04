@@ -43,6 +43,15 @@ export function defaultCanvasName(url: string): string {
   }
 }
 
+/**
+ * Whether a canvas opens in the system browser instead of the built-in one. claude.ai sits behind
+ * Cloudflare's human check, which never passes in the built-in browser's automated headless
+ * Chrome: the checkbox only reloads the page. Adea does not try to get around that check.
+ */
+export function opensInBrowser(canvas: Pick<DesignCanvas, 'provider'>): boolean {
+  return canvas.provider === 'claude-design'
+}
+
 export function mintCanvasId(random: () => number = Math.random): string {
   return `c${Date.now().toString(36)}${Math.floor(random() * 0x100000).toString(36)}`.slice(0, 64)
 }
