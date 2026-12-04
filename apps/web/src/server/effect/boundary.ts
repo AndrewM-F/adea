@@ -123,6 +123,17 @@ export async function runRequestStep<T>(step: () => Promise<T> | T): Promise<T> 
   }
 }
 
+/** Runs an Effect value in the same request-owned scope used by Promise steps. */
+export function runEffectRequestStep<T>(program: Effect.Effect<T>): Promise<T> {
+  return runRequestStep(async () => {
+    const exit = await Effect.runPromiseExit(program)
+    if (Exit.isSuccess(exit)) return exit.value
+    const defect = Cause.findDefect(exit.cause)
+    if (Result.isSuccess(defect)) throw defect.success
+    throw Cause.squash(exit.cause)
+  })
+}
+
 async function runOwned<E>(
   program: Effect.Effect<Response, E, RequestServices>,
   options: RunRequestOptions<E>,

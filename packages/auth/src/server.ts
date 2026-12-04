@@ -140,7 +140,7 @@ const EMAIL_ONLY_PATHS = ['/send-verification-email', '/request-password-reset']
  * code and no provider detail. An unknown or already-verified address never reaches the
  * transport and still gets the generic answer.
  */
-function deliveryFailureResponse(
+export function deliveryFailureResponse(
   request: Request,
   response: Response,
   failure: 'password-reset' | 'verification' | null
@@ -171,6 +171,9 @@ export { createBetterAuthDriver, type BetterAuthServerApi } from './better-auth-
 export {
   createBetterAuthServerAdapter,
   createBetterAuthContextAdapter,
+  authOriginRefusal,
+  deletionBodyRefusal,
+  withNoStore,
   type AuthRequestContext,
   type AuthRequestContextFactory,
   type BetterAuthInstance,

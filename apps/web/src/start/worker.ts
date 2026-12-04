@@ -8,7 +8,10 @@ import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
 import { provideRequestDatabase } from '../server/database'
-import { readRemoteEntryAccess, readWorkspaceEntryAccess } from '../server/workspace-entry-access'
+import {
+  readRemoteEntryAccessEffect,
+  readWorkspaceEntryAccessEffect,
+} from '../server/workspace-entry-access'
 import { productionEntryAccessDependencies } from '../server/workspace-principal-edge'
 import {
   captureWorkerBindings,
@@ -17,7 +20,7 @@ import {
 } from '../server/worker-bindings'
 import { requestDatabaseOpener } from '../server/effect/database'
 import { runtimeEnvironment } from '../server/effect/runtime-config'
-import { runRequestStep, runWriteRequest } from '../server/effect/boundary'
+import { runEffectRequestStep, runWriteRequest } from '../server/effect/boundary'
 import { runWithGateRequest } from '../server/gate-request-context'
 import {
   documentGate,
@@ -106,10 +109,12 @@ export default createServerEntry({
         // reads the session through its own request-bound context and returns
         // any refreshed session cookie for this response.
         const gate = await runWithGateRequest(stripped, () =>
-          runRequestStep(() =>
+          runEffectRequestStep(
             gated === 'workspace'
-              ? readWorkspaceEntryAccess(productionEntryAccessDependencies(runtimeEnvironment()))
-              : readRemoteEntryAccess(productionEntryAccessDependencies(runtimeEnvironment()))
+              ? readWorkspaceEntryAccessEffect(
+                  productionEntryAccessDependencies(runtimeEnvironment())
+                )
+              : readRemoteEntryAccessEffect(productionEntryAccessDependencies(runtimeEnvironment()))
           )
         )
         gateCookies = gate.cookies
