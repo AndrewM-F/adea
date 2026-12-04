@@ -29,6 +29,16 @@ html {
   font-size: 16px;
 }
 
+/* The desktop window is the app: it never scrolls as a page. Panes scroll inside the layout, and
+   anything that would overflow the window (a notice, a wide toolbar) clips instead of adding
+   window scrollbars. Keyed on the desktop entry's notice layer, which only the desktop renders. */
+:root:has([data-desktop-notices]),
+:root:has([data-desktop-notices]) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .browser-auth-success-mark {
   display: grid;
   width: 3rem;

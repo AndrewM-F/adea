@@ -74,6 +74,7 @@ import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
 import { startDesktopBrowserSignIn } from '../lib/desktop-sign-in-start'
 import { DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import { SystemThemeSync } from './system-theme-sync'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
@@ -335,7 +336,10 @@ export function DesktopWorkspaceEntry(props: {
     }
   }
 
-  const openWorkspace = async (activeSession?: DesktopSession) => {
+  // `keepLocalOnFailure`: a saved sign-in restored behind the local startup workspace. If the
+  // cloud workspace cannot open, the local workspace comes back as it was at startup, never as an
+  // offline state the person did not ask for.
+  const openWorkspace = async (activeSession?: DesktopSession, keepLocalOnFailure = false) => {
     setPendingRestoredSession(undefined)
     const requestIsCurrent = workspaceRequestGuard.begin()
     // Drop captured output and abort an old read before changing app identity.
@@ -422,7 +426,12 @@ export function DesktopWorkspaceEntry(props: {
     } catch (error) {
       if (!requestIsCurrent()) return
       if (
-        await openDeviceLocalWorkspace(activeSession, storedTemporaryCredential, requestIsCurrent)
+        await openDeviceLocalWorkspace(
+          activeSession,
+          storedTemporaryCredential,
+          requestIsCurrent,
+          keepLocalOnFailure
+        )
       )
         return
       if (!requestIsCurrent()) return
@@ -452,7 +461,7 @@ export function DesktopWorkspaceEntry(props: {
     const handoff = createStartupRestoreHandoff({
       isLocalWorkspaceActive: () => workspaceState()?.deviceLocal === true,
       defer: setPendingRestoredSession,
-      open: openWorkspace,
+      open: (restored) => openWorkspace(restored, true),
     })
     const stopWatchingLocalActivity = watchStartupWorkspaceActivity(window, handoff.recordActivity)
 
@@ -592,67 +601,96 @@ export function DesktopWorkspaceEntry(props: {
     return true
   }
 
-  const macTrafficLights = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
   // 'waiting' is not busy: the browser may never answer, so Sign in stays available to retry (#267).
   const busy = () => status() === 'loading' || status() === 'opening'
+
+  // Offline is a toast, never a row in the window: as a row above the title bar it pushed the
+  // whole layout down. It follows the state: shown while offline, dismissed when that ends.
+  let offlineToast: number | undefined
+  const dismissOfflineToast = () => {
+    if (offlineToast !== undefined) toast.dismiss(offlineToast)
+    offlineToast = undefined
+  }
+  createEffect(
+    () => {
+      const text = message()
+      return status() === 'offline' && activeWorkspace() && typeof text === 'string'
+        ? text
+        : undefined
+    },
+    (text) => {
+      dismissOfflineToast()
+      if (!text) return
+      offlineToast = toast.show({
+        title: text,
+        tone: 'warning',
+        persistent: true,
+        action: () => (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy()}
+            onClick={() => void openWorkspace(session())}
+          >
+            Try again
+          </Button>
+        ),
+      })
+    }
+  )
+  onCleanup(dismissOfflineToast)
 
   return (
     <>
       <SystemThemeSync />
-      <Show when={pendingCleanup().length}>
-        <Alert>
-          <AlertDescription>
-            Device cleanup pending. Stay online and retry.
-            <Button variant="outline" disabled={cleanupBusy()} onClick={() => void retryCleanup()}>
-              Retry cleanup
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={signInLink()}>
-        {(link) => (
-          <DesktopSignInLinkNotice link={link()} onDismiss={() => setSignInLink(undefined)} />
-        )}
-      </Show>
-      <Show when={pendingRestoredSession()}>
-        {(restored) => (
-          <Alert role="status" data-desktop-restored-session-notice>
+      {/* Notices float above the workspace. As rows above it they pushed the full-height window
+          down, so the app itself scrolled both ways and the title bar lost its width. */}
+      <div
+        data-desktop-notices
+        class="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4 [&>*]:pointer-events-auto [&>*]:w-full [&>*]:max-w-xl [&>*]:shadow-lg"
+      >
+        <Show when={pendingCleanup().length}>
+          <Alert>
             <AlertDescription>
-              Your saved sign-in is ready. Save your work here before opening the saved workspace.
-              <Button variant="outline" onClick={() => void openWorkspace(restored())}>
-                Open saved workspace
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
-      </Show>
-      <Show when={accountGoneNotice()}>
-        <Alert role="status" data-desktop-account-gone-notice>
-          <AlertDescription>
-            {DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE}
-            <Button variant="outline" onClick={() => setAccountGoneNotice(false)}>
-              Dismiss
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={status() === 'offline' && activeWorkspace()}>
-        {/* The macOS window has no title bar, so its traffic lights sit over this first row. */}
-        <div class={macTrafficLights ? 'desktop-offline-notice--mac' : undefined}>
-          <Alert role="status" data-desktop-offline-notice>
-            <AlertDescription>
-              <StartMessageText message={message()} />
+              Device cleanup pending. Stay online and retry.
               <Button
                 variant="outline"
-                disabled={busy()}
-                onClick={() => void openWorkspace(session())}
+                disabled={cleanupBusy()}
+                onClick={() => void retryCleanup()}
               >
-                Try again
+                Retry cleanup
               </Button>
             </AlertDescription>
           </Alert>
-        </div>
-      </Show>
+        </Show>
+        <Show when={signInLink()}>
+          {(link) => (
+            <DesktopSignInLinkNotice link={link()} onDismiss={() => setSignInLink(undefined)} />
+          )}
+        </Show>
+        <Show when={pendingRestoredSession()}>
+          {(restored) => (
+            <Alert role="status" data-desktop-restored-session-notice>
+              <AlertDescription>
+                Your saved sign-in is ready. Save your work here before opening the saved workspace.
+                <Button variant="outline" onClick={() => void openWorkspace(restored())}>
+                  Open saved workspace
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+        </Show>
+        <Show when={accountGoneNotice()}>
+          <Alert role="status" data-desktop-account-gone-notice>
+            <AlertDescription>
+              {DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE}
+              <Button variant="outline" onClick={() => setAccountGoneNotice(false)}>
+                Dismiss
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </Show>
+      </div>
       {/* Not keyed on the summary: a device-local Home's summary is rebuilt
           whenever its look changes (icon, name, accent), and remounting the
           whole workspace for that dropped Settings and stranded the window on
