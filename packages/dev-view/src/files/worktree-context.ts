@@ -17,6 +17,8 @@ export type WorktreeContext = Readonly<{
   rootIdentity: { device?: string; inode?: string; mtimeNs: string; size: string }
   branchLabel?: string
   repoId?: string
+  /** The worktree's folder on the host, for display (the Files section bar names it). */
+  canonicalRoot?: string
 }>
 
 type WorktreeListItem = {
@@ -27,6 +29,7 @@ type WorktreeListItem = {
   rootIdentity: WorktreeContext['rootIdentity']
   headRef?: string
   repoId?: string
+  canonicalRoot?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -37,7 +40,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  *  item is skipped instead of crashing a pane on an undefined property. */
 function worktreeListItem(value: unknown): WorktreeListItem | undefined {
   if (!isRecord(value)) return undefined
-  const { id, generation, lifecycle, archived, rootIdentity, headRef, repoId } = value
+  const { id, generation, lifecycle, archived, rootIdentity, headRef, repoId, canonicalRoot } =
+    value
   if (typeof id !== 'string' || typeof lifecycle !== 'string') return undefined
   if (!Number.isSafeInteger(generation)) return undefined
   if (
@@ -55,6 +59,7 @@ function worktreeListItem(value: unknown): WorktreeListItem | undefined {
     rootIdentity: rootIdentity as WorktreeContext['rootIdentity'],
     ...(typeof headRef === 'string' ? { headRef } : {}),
     ...(typeof repoId === 'string' ? { repoId } : {}),
+    ...(typeof canonicalRoot === 'string' ? { canonicalRoot } : {}),
   }
 }
 
@@ -103,6 +108,7 @@ export async function resolveWorktreeContext(
     rootIdentity: chosen.rootIdentity,
     ...(chosen.headRef !== undefined ? { branchLabel: chosen.headRef } : {}),
     ...(chosen.repoId !== undefined ? { repoId: chosen.repoId } : {}),
+    ...(chosen.canonicalRoot !== undefined ? { canonicalRoot: chosen.canonicalRoot } : {}),
   }
 }
 

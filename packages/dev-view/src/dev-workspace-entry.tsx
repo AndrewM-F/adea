@@ -24,6 +24,7 @@ import '@adea-ai/app-ui/dev-view.css'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
+  Folder,
   FolderTree,
   TerminalSquare,
   GitBranch,
@@ -62,6 +63,7 @@ import { LAST_TERMINAL_CLOSE_HINT, ariaKeyshortcuts, chordCaps } from './shortcu
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { resolveWorktreeContext } from './files/worktree-context'
 import { displayBranch } from './branch-name'
+import { tildePath } from './source-control-app/model/local-clones'
 import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
 import { KeyringNotice } from './keyring-notice'
@@ -3007,21 +3009,28 @@ function PaneProviderState(props: {
 }
 
 /**
- * The Files section's bar. Expanded, it heads the section with the branch Files and Git act on
- * and an accent Collapse control; collapsed, it is all that stays of the section, at the sidebar's
- * foot, reading "Files" with the control that opens it again. Same height as the Files / Git
- * switch, so the sidebar does not jump.
+ * The Files section's bar. Expanded, it heads the section with what the shown pane acts on (the
+ * workspace folder for Files, the branch for Git) and an accent Collapse control; collapsed, it
+ * is all that stays of the section, at the sidebar's foot, reading "Files" with the control that
+ * opens it again. Same height as the Files / Git switch, so the sidebar does not jump.
  */
 function FilesSectionBar(props: {
   expanded: boolean
   label?: string | undefined
+  /** The glyph before the label: a folder for Files (and SSH folders), a branch for Git. */
+  icon?: 'folder' | 'branch'
   onToggle(): void
 }) {
   const action = () => (props.expanded ? 'Collapse files' : 'Expand files')
   return (
     <div class="dev-sidebar-files__bar" data-expanded={props.expanded ? '' : undefined}>
       <Show when={props.expanded}>
-        <GitBranch class="dev-sidebar-files__bar-icon" aria-hidden="true" />
+        <Show
+          when={props.icon === 'folder'}
+          fallback={<GitBranch class="dev-sidebar-files__bar-icon" aria-hidden="true" />}
+        >
+          <Folder class="dev-sidebar-files__bar-icon" aria-hidden="true" />
+        </Show>
       </Show>
       <span class="dev-sidebar-files__bar-label" title={props.label}>
         {props.expanded ? (props.label ?? 'Files') : 'Files'}
@@ -3098,28 +3107,37 @@ function FileSourceControlSlot(props: {
   const isFileSourceControlSlot = () =>
     props.panes.some((item) => item.pane === 'files') &&
     props.panes.some((item) => item.pane === 'source_control')
-  // The section bar names the branch Files and Git act on; an approved SSH folder names itself.
+  // The section bar names what the shown pane acts on: Git names the branch, Files names the
+  // workspace folder; an approved SSH folder names itself.
   const [branch, setBranch] = createCurrentSignal<string>()
+  const [root, setRoot] = createCurrentSignal<string>()
   let branchRead = 0
   createEffect(
     () => [props.scope, props.sessionWorktreeId, runtimeReady()] as const,
     ([scope, worktreeId, ready]) => {
       const read = ++branchRead
       setBranch(undefined)
+      setRoot(undefined)
       if (!scope || !ready) return
       void resolveWorktreeContext(props.runtime, scope, worktreeId)
         .then((context) => {
           // The worktree read names the full ref; the bar names the branch as a person reads it.
           const ref = context?.branchLabel
-          if (read === branchRead) setBranch(ref === undefined ? undefined : displayBranch(ref))
+          if (read !== branchRead) return
+          setBranch(ref === undefined ? undefined : displayBranch(ref))
+          setRoot(
+            context?.canonicalRoot === undefined ? undefined : tildePath(context.canonicalRoot)
+          )
         })
         .catch(() => undefined)
     }
   )
   const barLabel = () => {
     const folder = props.location
-    return folder ? `${folder.machine}: ${folder.root.label}` : branch()
+    if (folder) return `${folder.machine}: ${folder.root.label}`
+    return shownPane() === 'files' ? (root() ?? branch()) : branch()
   }
+  const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
   const paneBody = (pane: DevUtilityPane) => {
     const folder = props.location
     const scope = props.scope
@@ -3201,7 +3219,12 @@ function FileSourceControlSlot(props: {
       aria-label={visibleItem()?.title ?? 'Files'}
       class="dev-sidebar-files"
     >
-      <FilesSectionBar expanded label={barLabel()} onToggle={() => props.onCollapse()} />
+      <FilesSectionBar
+        expanded
+        label={barLabel()}
+        icon={barIcon()}
+        onToggle={() => props.onCollapse()}
+      />
       <div class="dev-utility-panel__content">
         <Loading fallback={<LoadingIndicator label="Loading pane" />}>
           {paneBody(shownPane()!)}

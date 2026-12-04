@@ -141,8 +141,8 @@ export type SourceControlPaneProps = Readonly<{
    */
   worktreeId?: string
   /**
-   * The pane's own branch line. The Dev sidebar's Files section names the branch in its bar, so it
-   * turns this off and the line keeps only the remote with Fetch and Refresh.
+   * The pane's own branch line with Fetch and Refresh. The Dev sidebar's Files section names the
+   * branch in its bar and the Changes header carries the actions, so it turns the line off.
    */
   branchLine?: boolean
 }>
@@ -609,43 +609,38 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
 
   return (
     <section class="dev-sc" aria-label="Source control">
-      {/* Fetch and Refresh on their own line, under the branch (or the section bar's branch). */}
-      <div class="dev-sc__header">
-        <Show
-          when={props.branchLine !== false}
-          fallback={
-            <span class="dev-sc__remote" title={remote.repository()?.fullName}>
-              {remote.repository() ? truncateUntrusted(remote.repository()!.fullName) : ''}
-            </span>
-          }
-        >
+      {/* The standalone pane names its branch with Fetch and Refresh beside it. Inside the Dev
+          sidebar the section bar names the branch and the Changes header carries Refresh (Fetch
+          sits in its More actions), so the pane drops this line there. */}
+      <Show when={props.branchLine !== false}>
+        <div class="dev-sc__header">
           <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
           <strong class="dev-sc__branch" title={headerLabel()}>
             {headerLabel()}
           </strong>
-        </Show>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Fetch from origin"
-          tooltip="Fetch"
-          disabled={busy() === 'fetch'}
-          onClick={() => void run('fetch', fetch)}
-        >
-          <Download aria-hidden="true" />
-        </ActionButton>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Refresh status"
-          tooltip="Refresh"
-          onClick={() => void refresh()}
-        >
-          <RefreshCw aria-hidden="true" />
-        </ActionButton>
-      </div>
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Fetch from origin"
+            tooltip="Fetch"
+            disabled={busy() === 'fetch'}
+            onClick={() => void run('fetch', fetch)}
+          >
+            <Download aria-hidden="true" />
+          </ActionButton>
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Refresh status"
+            tooltip="Refresh"
+            onClick={() => void refresh()}
+          >
+            <RefreshCw aria-hidden="true" />
+          </ActionButton>
+        </div>
+      </Show>
       <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
         <Show when={notice()}>
           {(shown) => (
