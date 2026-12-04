@@ -445,7 +445,7 @@ try {
 } catch { $global:__adea_key = '' }
 $global:__adea_mode = [string]$env:ADEA_PROMPT_MODE
 foreach ($__adea_name in @('ADEA_SHELL_KEY_FILE', 'ADEA_SHELL_HELPERS', 'ADEA_SHELL_CACHE', 'ADEA_PROMPT_MODE')) {
- [Environment]::SetEnvironmentVariable($__adea_name, $null, 'Process')
+ Remove-Item -LiteralPath "Env:$__adea_name" -ErrorAction SilentlyContinue
 }
 Remove-Variable -Name __adea_name -Scope Global -ErrorAction SilentlyContinue
 if ($global:__adea_key) {
