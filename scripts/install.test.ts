@@ -328,6 +328,13 @@ describe('install.ps1', () => {
     expect(source).toContain('Get-FileHash -Algorithm SHA256')
   })
 
+  test('closes the installer window by itself so unattended installs finish', () => {
+    const run = source.indexOf('Start-Process -FilePath $setup')
+    const autoclose = source.indexOf('$env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = "1"')
+    expect(autoclose).toBeGreaterThan(-1)
+    expect(autoclose).toBeLessThan(run)
+  })
+
   test('installs the same Windows CLI archive the release publishes, onto the user PATH', () => {
     expect(source).toContain('$root = "adea-cli-$tag-windows-x64"')
     expect(source).toContain('$asset = "$root.tar.gz"')
