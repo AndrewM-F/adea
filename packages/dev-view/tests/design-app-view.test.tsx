@@ -66,10 +66,12 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   }
 }
 
-function mount(runtime: DevRuntimeService) {
+function mount(runtime: DevRuntimeService, openExternal?: (url: string) => void) {
   const container = document.createElement('div')
   document.body.appendChild(container)
-  disposers.push(render(() => <DesignApp runtime={runtime} />, container))
+  disposers.push(
+    render(() => <DesignApp runtime={runtime} openExternal={openExternal} />, container)
+  )
   const text = () => container.textContent ?? ''
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find(
@@ -115,6 +117,25 @@ describe('Design app view', () => {
     expect(saves[0]!.connections).toEqual([
       { provider: 'figma', name: 'figma', mcpUrl: 'https://mcp.figma.com/mcp', agents: true },
     ])
+  })
+
+  test('a Claude Design canvas opens in your browser, since its human check fails in Adea', async () => {
+    const opened: string[] = []
+    const view = mount(fakeRuntime().runtime, (url) => opened.push(url))
+    await waitFor(() => view.text().includes('Kit'), 'the saved canvases')
+    view.button('App')?.click()
+    await waitFor(() => view.text().includes('Opened in your browser'), 'the opened note')
+    expect(opened).toEqual(['https://claude.ai/artifact/abc'])
+    view.button('Open again')?.click()
+    expect(opened).toEqual(['https://claude.ai/artifact/abc', 'https://claude.ai/artifact/abc'])
+  })
+
+  test('without a system browser a Claude Design canvas still opens in the built-in one', async () => {
+    const view = mount(fakeRuntime().runtime)
+    await waitFor(() => view.text().includes('Kit'), 'the saved canvases')
+    view.button('App')?.click()
+    await waitFor(() => !view.text().includes('Pick a canvas'), 'the canvas')
+    expect(view.text()).not.toContain('Opened in your browser')
   })
 
   test('a refused save says why and keeps the saved list', async () => {

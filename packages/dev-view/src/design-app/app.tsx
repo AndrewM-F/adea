@@ -36,6 +36,7 @@ import {
   mintCanvasId,
   officialConnection,
   officialServerProviders,
+  opensInBrowser,
   providerName,
   removeCanvas,
   removeServer,
@@ -101,9 +102,14 @@ function DesignAppReady(props: DesignAppProps & { client: DesignClient }) {
     }
   }
 
+  /** The canvas shown outside Adea: it opens in the system browser, never the built-in one. */
+  const external = (canvas: DesignCanvas | undefined) =>
+    canvas !== undefined && props.openExternal !== undefined && opensInBrowser(canvas)
+
   function open(canvas: DesignCanvas): void {
     setSelectedId(canvas.id)
-    setOpenRequest({ url: canvas.url, seq: ++seq })
+    if (external(canvas)) props.openExternal?.(canvas.url)
+    else setOpenRequest({ url: canvas.url, seq: ++seq })
   }
 
   async function remove(canvas: DesignCanvas): Promise<void> {
@@ -273,7 +279,24 @@ function DesignAppReady(props: DesignAppProps & { client: DesignClient }) {
             </div>
           }
         >
-          <BrowserPane context={browserContext} openRequest={openRequest} />
+          {(canvas) => (
+            <Show
+              when={!external(canvas())}
+              fallback={
+                <div class="dev-design--center">
+                  <EmptyState
+                    icon={<ExternalLink aria-hidden="true" />}
+                    title="Opened in your browser"
+                    detail="claude.ai's human check only passes there."
+                    action={() => props.openExternal?.(canvas().url)}
+                    actionLabel="Open again"
+                  />
+                </div>
+              }
+            >
+              <BrowserPane context={browserContext} openRequest={openRequest} />
+            </Show>
+          )}
         </Show>
       </section>
       <AddCanvasDialog

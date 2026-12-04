@@ -9,6 +9,7 @@ import {
   customConnections,
   defaultCanvasName,
   officialConnection,
+  opensInBrowser,
   removeCanvas,
   removeServer,
   setConnectionAgents,
@@ -47,6 +48,13 @@ describe('Design model', () => {
     const again = addCanvas(first.state, { url: 'https://claude.ai/design/p', id: 'b' })
     expect(again.ok && again.canvas.id).toBe('a')
     expect(again.ok && again.state).toBe(first.state)
+  })
+
+  test('only Claude Design canvases open in the system browser', () => {
+    expect(opensInBrowser({ provider: 'claude-design' })).toBe(true)
+    expect(opensInBrowser({ provider: 'figma' })).toBe(false)
+    expect(opensInBrowser({ provider: 'canva' })).toBe(false)
+    expect(opensInBrowser({ provider: 'other' })).toBe(false)
   })
 
   test('groups canvases by provider and removes one', () => {
