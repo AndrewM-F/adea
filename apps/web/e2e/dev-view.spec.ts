@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { SIDEBAR_DEFAULT_WIDTH } from '../../../packages/workspace-nav/src/sidebar-width'
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { FOCUS_MODE, paneMove } from './support/chords'
+import { focusMode, paneMove } from './support/chords'
 
 const rightUtilitySeed = 2 * SIDEBAR_DEFAULT_WIDTH
 
@@ -637,11 +637,11 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
 
   // Focus mode has no top-bar control — expanding is a per-panel concern —
   // so the keyboard chord is the surface under test here.
-  await page.keyboard.press(FOCUS_MODE)
+  await page.keyboard.press(await focusMode(page))
   await expect(globalNavigation).toBeVisible()
   await expect(projectsSidebar).toBeHidden()
   await expect(leftUtilities).toBeHidden()
-  await page.keyboard.press(FOCUS_MODE)
+  await page.keyboard.press(await focusMode(page))
   await expect(globalNavigation).toBeVisible()
   await expect(projectsSidebar).toBeVisible()
   await expect(leftUtilities).toBeVisible()
@@ -791,12 +791,12 @@ test('center panes move by keyboard while keeping one primary session', async ({
   await expect(panes.first()).toHaveAttribute('data-pane-id', 'dev-terminal')
 
   await page.locator('[data-pane-id="dev-terminal"]').click()
-  await page.keyboard.press(paneMove('Right'))
+  await page.keyboard.press(await paneMove(page, 'Right'))
   await expect(panes.first()).toHaveAttribute('data-pane-id', 'dev-pane-1')
   // The moved pane keeps DOM focus as it crosses its sibling.
   await expect(page.locator('[data-pane-id="dev-terminal"]')).toBeFocused()
 
-  await page.keyboard.press(paneMove('Left'))
+  await page.keyboard.press(await paneMove(page, 'Left'))
   await expect(panes.first()).toHaveAttribute('data-pane-id', 'dev-terminal')
 
   await expect(page.getByRole('button', { name: 'New session' })).toHaveCount(0)

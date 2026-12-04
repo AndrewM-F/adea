@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from './support/fixtures'
-import { FOCUS_MODE, paneMove } from './support/chords'
+import { focusMode, paneMove } from './support/chords'
 
 /*
  * Flow test for the keyboard shortcuts the Help Center lists and for the path the
@@ -118,9 +118,9 @@ test.describe('the Help Center lists only chords the open view handles', () => {
     await page.keyboard.press('Escape')
     await expect(help).toBeHidden()
 
-    await page.keyboard.press(FOCUS_MODE)
+    await page.keyboard.press(await focusMode(page))
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
-    await page.keyboard.press(FOCUS_MODE)
+    await page.keyboard.press(await focusMode(page))
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
   })
 
@@ -154,7 +154,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await change.click()
     await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
     // A chord another Dev view action uses is refused with its reason, and the row keeps listening.
-    await page.keyboard.press(paneMove('Right'))
+    await page.keyboard.press(await paneMove(page, 'Right'))
     await expect(settings.getByText(/Already used by/)).toBeVisible()
     await page.keyboard.press('Control+y')
     await expect(
@@ -169,7 +169,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await page.keyboard.press('Control+y')
     await expect(page.getByText('Focus mode disabled')).toBeAttached()
     // Had the old keys toggled it on, the new ones would now turn it off.
-    await page.keyboard.press(FOCUS_MODE)
+    await page.keyboard.press(await focusMode(page))
     await page.keyboard.press('Control+y')
     await expect(page.getByText('Focus mode enabled')).toBeAttached()
     await page.keyboard.press('Control+y')
