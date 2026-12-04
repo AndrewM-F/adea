@@ -722,7 +722,10 @@ describe('relay keyring', () => {
       },
       status: 200,
     })
-    expect(callsNamed('relayObject').map(({ args }) => args[1])).toEqual(['/keyring'])
+    // The keyring is read once; naming approvers also reads presence (8b5aa2e1e, recovery key).
+    const reads = callsNamed('relayObject').map(({ args }) => args[1])
+    expect(reads.filter((read) => read === '/keyring')).toEqual(['/keyring'])
+    expect(reads.toSorted()).toEqual(['/keyring', '/presence'])
   })
 
   test('publishes the keyring: 202 when no machine is connected, the machine answer otherwise', async () => {
