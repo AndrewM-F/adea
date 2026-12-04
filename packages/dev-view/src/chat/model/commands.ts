@@ -113,7 +113,7 @@ export function createBody(input: ConversationCreateInput): Record<string, unkno
 
 export function launchBody(
   session: RuntimeSession,
-  input: ConversationCreateInput
+  input: ConversationCreateInput & Readonly<{ resumeFromHarnessRunId?: string }>
 ): Record<string, unknown> {
   if (input.agentProfileId === undefined || input.agentProfileVersion === undefined)
     throw new ChatRuntimeError({
@@ -133,6 +133,9 @@ export function launchBody(
     ...(input.effort !== undefined ? { effort: input.effort } : {}),
     ...(input.initialPrompt !== undefined ? { initialPrompt: input.initialPrompt } : {}),
     ...(input.attachTerminal !== undefined ? { attachTerminal: input.attachTerminal } : {}),
+    ...(input.resumeFromHarnessRunId !== undefined
+      ? { resumeFromHarnessRunId: input.resumeFromHarnessRunId }
+      : {}),
   }
 }
 

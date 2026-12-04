@@ -414,13 +414,34 @@ export function createStdioAcpDriver(
               headers: [],
             }))
           : []
+      // An earlier conversation reopens through ACP `session/resume` where the harness offers it
+      // (OpenCode), else `session/load` (pi-acp). Load replays the history as updates; nobody
+      // subscribes before the start returns, so the transcript does not repeat it.
+      const resumeId = input.resumeConversationId
+      const sessionCapabilities = (agentCapabilities['sessionCapabilities'] ?? {}) as Json
+      const reopen =
+        resumeId === undefined
+          ? undefined
+          : sessionCapabilities['resume'] !== undefined && sessionCapabilities['resume'] !== null
+            ? 'session/resume'
+            : agentCapabilities['loadSession'] === true
+              ? 'session/load'
+              : undefined
+      if (resumeId !== undefined && reopen === undefined)
+        return fail('the harness cannot reopen an earlier conversation over ACP')
       const created = await Promise.race([
-        request(connection, 'session/new', { cwd: input.cwd, mcpServers }),
+        reopen !== undefined
+          ? request(connection, reopen, { sessionId: resumeId, cwd: input.cwd, mcpServers })
+          : request(connection, 'session/new', { cwd: input.cwd, mcpServers }),
         timeout,
       ])
-      const sessionId = ((created['result'] ?? {}) as Json)['sessionId']
+      const sessionId = resumeId ?? ((created['result'] ?? {}) as Json)['sessionId']
       if (created['error'] || typeof sessionId !== 'string')
-        return fail('the harness did not open a session')
+        return fail(
+          resumeId !== undefined
+            ? 'the harness did not reopen the earlier conversation'
+            : 'the harness did not open a session'
+        )
       connection.sessionId = sessionId
       // The launch's model and level go to the session before any prompt; one the harness will not
       // take fails the start, never a turn on a model nobody chose.
@@ -451,6 +472,7 @@ export function createStdioAcpDriver(
           sessionOperations: ['session.new', 'session.prompt'],
           history: 'unavailable',
           processIdentity: `pid:${child.pid}`,
+          conversationId: sessionId,
         },
       }
     },

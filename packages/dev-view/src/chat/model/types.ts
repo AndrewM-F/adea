@@ -109,6 +109,11 @@ export type ConversationLaunchInput = Readonly<{
   effort?: string
   initialPrompt?: string
   attachTerminal?: boolean
+  /**
+   * An ended run of this session whose conversation the new run reopens, in a terminal or in chat
+   * (`attachTerminal`). Needs `harnessInstallationId`: the conversation reopens in the same harness.
+   */
+  resumeFromHarnessRunId?: string
   idempotencyKey?: string
 }>
 

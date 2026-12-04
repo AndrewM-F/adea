@@ -1858,6 +1858,24 @@ describe('launching an agent in an existing session', () => {
     expect(calls.some((call) => call.operation.startsWith('dev.session.launch'))).toBe(false)
   })
 
+  test('reopening an earlier run carries its id, and only to the harness that held it', async () => {
+    const { calls, service } = launchService()
+    const model = createChatConversationModel(service, SCOPE)
+    await model.launch(session().id, {
+      ...profile,
+      harnessInstallationId: 'inst-claude',
+      harnessDefaultModel: true,
+      resumeFromHarnessRunId: 'run-earlier',
+    })
+    const launch = calls.find((call) => call.operation === 'dev.session.launchHarness')
+    expect(launch?.body).toMatchObject({ resumeFromHarnessRunId: 'run-earlier' })
+    calls.length = 0
+    await expect(
+      model.launch(session().id, { ...profile, resumeFromHarnessRunId: 'run-earlier' })
+    ).rejects.toThrow('needs the harness')
+    expect(calls.some((call) => call.operation.startsWith('dev.session.launch'))).toBe(false)
+  })
+
   test('a session the runtime does not list is not launched', async () => {
     const { calls, service } = launchService()
     const model = createChatConversationModel(service, SCOPE)

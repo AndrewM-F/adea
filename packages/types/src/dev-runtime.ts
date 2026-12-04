@@ -1535,6 +1535,16 @@ export type HarnessRun = Readonly<{
    */
   terminalId?: string
   terminalGeneration?: number
+  /**
+   * The harness's own id for the conversation this run holds (Claude Code's session UUID, Pi's
+   * session id, OpenCode's `ses_…` id), when the host assigned it at launch or the harness reported
+   * it. A later launch in the same runtime session can resume that conversation, in a terminal or
+   * in chat, by naming this run (`resumeFromHarnessRunId`). Absent: the conversation cannot be
+   * handed over.
+   */
+  nativeConversationId?: string
+  /** The run whose conversation this run resumed (`resumeFromHarnessRunId` at launch). */
+  resumedFrom?: string
   state: HarnessRunState
   generation: number
   startedAt?: string
@@ -4805,6 +4815,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'finishedAt',
         'terminalId',
         'terminalGeneration',
+        'nativeConversationId',
+        'resumedFrom',
         'diagnostics',
         'pendingApprovals',
       ],
@@ -4849,6 +4861,13 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.terminalId !== undefined) stringValue(item.terminalId, `${path}.terminalId`, 1, 256)
     if (item.terminalGeneration !== undefined)
       integerValue(item.terminalGeneration, `${path}.terminalGeneration`, 1)
+    if (item.nativeConversationId !== undefined)
+      stringValue(item.nativeConversationId, `${path}.nativeConversationId`, 1, 256)
+    if (
+      item.resumedFrom !== undefined &&
+      !uuidPattern.test(stringValue(item.resumedFrom, `${path}.resumedFrom`))
+    )
+      fail(`${path}.resumedFrom`, 'expected lowercase UUID')
     literal(
       item.state,
       [

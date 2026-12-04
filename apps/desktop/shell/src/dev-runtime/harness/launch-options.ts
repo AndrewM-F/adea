@@ -73,3 +73,50 @@ export function harnessLaunchArgs(
   }
   return args
 }
+
+// Conversation handoff: each run records the harness's own conversation id, and a later run in the
+// same session reopens it, in a terminal or in chat. Flags, each checked against the CLI's `--help`:
+// - Claude Code 2.1: `--session-id <uuid>` (the host assigns the id), `--resume <id>` (keeps the id
+//   unless `--fork-session`). Both also work with `-p`, which the stream driver uses.
+// - Pi 1.8: `--session-id <id>` opens the folder's session with that id, creating it otherwise.
+// - OpenCode 1.19: `--session <id>` continues a session; nothing chooses a new session's id, so a
+//   terminal OpenCode run records none. Its ACP `session/new` reports the id.
+// - Codex: `codex resume <id>`, but a new session's id cannot be chosen or read back, and Codex has
+//   no structured lane here, so it has no handoff.
+const CONVERSATION_FLAGS: Readonly<Record<string, Readonly<{ assign?: string; resume: string }>>> =
+  {
+    'claude-code': { assign: '--session-id', resume: '--resume' },
+    pi: { assign: '--session-id', resume: '--session-id' },
+    opencode: { resume: '--session' },
+  }
+
+/** A conversation id safe to hand a CLI as one argument: no leading dash, no spaces. */
+const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
+
+export function isHarnessConversationId(value: string): boolean {
+  return CONVERSATION_ID.test(value)
+}
+
+/** Whether this family's terminal CLI takes the id of a NEW conversation from the host. */
+export function assignsHarnessConversationId(family: string | undefined): boolean {
+  return family !== undefined && CONVERSATION_FLAGS[family]?.assign !== undefined
+}
+
+/** Whether this family's terminal CLI reopens a conversation by its id. */
+export function resumesHarnessConversation(family: string | undefined): boolean {
+  return family !== undefined && CONVERSATION_FLAGS[family] !== undefined
+}
+
+/**
+ * The arguments that start a terminal harness on a new conversation with the id the host assigned,
+ * or on an existing one. Empty when the family takes neither or the id is not one a CLI can take.
+ */
+export function harnessConversationArgs(
+  family: string | undefined,
+  conversation: Readonly<{ kind: 'assign' | 'resume'; id: string }>
+): string[] {
+  const flags = family === undefined ? undefined : CONVERSATION_FLAGS[family]
+  if (!flags || !CONVERSATION_ID.test(conversation.id)) return []
+  const flag = conversation.kind === 'resume' ? flags.resume : flags.assign
+  return flag ? [flag, conversation.id] : []
+}
