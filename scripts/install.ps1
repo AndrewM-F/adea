@@ -229,8 +229,14 @@ try {
 
   Step "Running the installer..."
   if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-  # Wait for the installer itself, not the Adea window it opens when it is done.
-  $process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru
+  # Wait for the installer itself, not the Adea window it opens when it is done. Its progress
+  # window otherwise ends on an "Installation complete" dialog that waits for a click, which
+  # hangs unattended installs; the script reports the result itself, so the dialog closes.
+  $savedAutoclose = $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE
+  try {
+    $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = "1"
+    $process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru
+  } finally { $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = $savedAutoclose }
   $process.WaitForExit()
   if ($process.ExitCode -ne 0) { Fail "the Adea installer did not finish (exit $($process.ExitCode))" }
   [Console]::Error.WriteLine("  ${green}Installed Adea $tag$reset`n")
