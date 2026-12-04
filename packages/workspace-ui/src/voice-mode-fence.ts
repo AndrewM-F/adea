@@ -100,6 +100,8 @@ export function createVoiceModeFence(): VoiceModeFence {
       unavailable: inner.unavailable,
       checked: inner.checked,
       metrics: inner.metrics,
+      blocked: inner.blocked,
+      hear: () => inner.hear(),
       start: () => opened(() => inner.start()),
       talk: () => opened(() => inner.talk()),
       release: () => inner.release(),
