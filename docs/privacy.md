@@ -1,7 +1,7 @@
 # Privacy and network traffic
 
 What Adea sends, to whom, and when. This page is the contract: `bun run check:privacy` (part of
-`bun run lint`, so every merge train runs it) fails when the code adds a host, an analytics or crash
+`bun run lint`, so ready merge request checks run it) fails when the code adds a host, an analytics or crash
 SDK, a telemetry beacon or a credential read that this page does not list.
 
 ## What Adea never does

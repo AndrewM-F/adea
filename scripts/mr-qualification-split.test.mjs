@@ -117,7 +117,7 @@ test('admission is honest, checkout-free and excludes drafts and trains', () => 
   assert.doesNotMatch(job('mr-admission'), /bun install|bun test|node --test/)
 })
 
-test('security and pin checks are moved to the train, not dropped', () => {
+test('security and pin checks remain enabled for ready merge requests', () => {
   for (const name of [
     'secret-scan',
     'semgrep',

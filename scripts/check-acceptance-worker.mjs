@@ -1,4 +1,4 @@
-// Check the real acceptance transform before a merge train reaches the fleet. No worker is
+// Check the real acceptance transform before a merge request reaches the fleet. No worker is
 // generated or launched, and the source pin remains an explicit reviewed input.
 import { readFileSync } from 'node:fs'
 import { acceptanceEntryFrom } from '../apps/desktop/shell/scripts/acceptance-entry.mjs'

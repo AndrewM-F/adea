@@ -10,7 +10,7 @@ include:
 
 # Drafts have no admission pipeline; the ready queue creates one automatically when a reviewable
 # MR is armed. Do not expose the shared template's manual draft guard or update bridge here.
-# GitLab's project setting rejects skipped pipelines, and the merge train runs the real checks.
+# GitLab rejects skipped pipelines; ready merge requests targeting main run the verification checks.
 draft-guard:
   rules:
     - when: never
@@ -300,7 +300,7 @@ integration:
 # that before its first test (pipeline 3065617552), and the dev server compiled every module again on
 # its first request. The build runs here on the general runner, beside build, so it costs no test
 # slot and is ready before the shards start. Its output is a local-only Worker (another name, no
-# route, no account), so it can never be deployed. A test lane, like sim-frame-host: train only.
+# route, no account), so it can never be deployed. This test lane runs during fleet qualification.
 e2e-build:
   extends: .adea-linux
   stage: build
@@ -707,7 +707,7 @@ cloudflare-preview-tests:
   script:
     - bun test apps/web/test/cloudflare-config.test.ts scripts/preview-availability.test.ts
 
-# Queue admission only. Verification runs on the integrated merge-train commit.
+# Queue admission only. Ready same-project merge requests targeting main run verification directly.
 mr-admission:
   stage: static
   image: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
@@ -726,9 +726,9 @@ mr-admission:
   script:
     # This job sets its own empty before_script, so it carries the qualification guard itself.
     - !reference [.adea-qualification-guard, script]
-    - echo "Queue admission only; no code verification was performed. Static and build checks run on the merge train."
+    - echo "Queue admission only; no code verification was performed in this job. Ready same-project merge requests targeting main run static and build checks."
 
-# Security checks run on the integrated train commit, once per merge.
+# Security checks run in ready merge request pipelines.
 
 secret-scan:
   tags: [linux-x64, size-small]
