@@ -203,12 +203,13 @@ test('cert 4.1.2: worktree rows announce status and branch as separated tokens',
   await openDevView(page)
 
   // The shared tree's leaf rows (ADR 0011): the status is words, not only a
-  // glyph, and it stays a distinct token from the branch in the name.
+  // glyph, and it stays a distinct token from the branch in the name. A row that needs the
+  // person also says what it waits for.
   const row = page.getByRole('treeitem', { name: /feature\/example/ })
   await expect(row).toBeVisible()
   await expect(row).toHaveAccessibleName(/^Running feature\/example$/)
   await expect(page.getByRole('treeitem', { name: /feature\/runtime/ })).toHaveAccessibleName(
-    /^feature\/runtime Needs you$/
+    /^feature\/runtime Needs you: The agent is waiting for your reply$/
   )
 })
 
