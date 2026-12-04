@@ -970,10 +970,15 @@ describe('exact limits of summaries and cited responses', () => {
     })
 
     test('the 48 KiB bound on text plus references is exact', () => {
-      let length = 40_000
-      while (bytes(reply(length + 1, 1)) <= 48 * 1024) length += 1
-      const at = wire('turn.assistant_message', reply(length, 1), 'at')
-      const over = wire('turn.assistant_message', reply(length + 1, 1), 'over')
+      const limit = 48 * 1024
+      // The text fixture repeats one-byte ASCII; derive its exact length without a linear scan.
+      const length = limit - bytes(reply(0, 1))
+      const atLimit = reply(length, 1)
+      const overLimit = reply(length + 1, 1)
+      expect(bytes(atLimit)).toBe(limit)
+      expect(bytes(overLimit)).toBe(limit + 1)
+      const at = wire('turn.assistant_message', atLimit, 'at')
+      const over = wire('turn.assistant_message', overLimit, 'over')
       expect(shown([at]).references?.sources).toHaveLength(1)
       expect(shown([over]).references).toBeUndefined()
       // Either way the prose is drawn; only the claim of sources depends on the bound.
