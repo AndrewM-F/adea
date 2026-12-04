@@ -422,10 +422,12 @@ another process (for example a revocation cleared by another app instance) is
 therefore seen within 30 seconds.
 
 Bun.secrets is asynchronous, so on Linux and Windows the three entries are read
-once at boot and kept in memory for that process. A save or clear changes memory
-at once and reaches the keyring in order behind it; a write the keyring refuses
-is logged with a fixed reason. A keyring that cannot be read at boot fails
-closed: every read and write throws, as an unavailable Keychain does on macOS.
+once at boot and kept in memory for that process. Saves and clears are queued in
+order, and each operation is read back from the keyring before the in-memory
+value changes. Reads fail closed while an operation is pending. A write, delete,
+or read-back failure makes the port unavailable until it is reinitialized; a
+keyring that cannot be read at boot also fails closed. A legacy credential file
+is retired only after its replacement has been verified in the keyring.
 
 ## Session lifecycle
 
