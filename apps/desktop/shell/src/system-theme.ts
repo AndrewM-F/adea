@@ -256,7 +256,7 @@ type SystemThemeHostOptions = Readonly<{
   log?: (line: string) => void
   /** Reads GNOME's `color-scheme` key; tests inject one. */
   readColorScheme?: () => Promise<string | undefined>
-  /** Starts `gsettings monitor`; tests inject a fake or none. */
+  /** Watches the GNOME key (dconf folder, else `gsettings monitor`); tests inject a fake or none. */
   monitorColorScheme?: (onChange: () => void) => (() => void) | undefined
   debounceMs?: number
 }>
@@ -275,6 +275,42 @@ function gsettingsColorScheme(): Promise<string | undefined> {
       (error, stdout) => resolve(error ? undefined : String(stdout))
     )
   })
+}
+
+/**
+ * Where dconf keeps the user's settings database. dconf replaces `user` by rename on every write,
+ * so the folder is what gets watched.
+ */
+export function dconfUserDir(env: NodeJS.ProcessEnv, home: string): string {
+  return join(xdgDir(env.XDG_CONFIG_HOME, join(home, '.config')), 'dconf')
+}
+
+/**
+ * Watches the GNOME `color-scheme` key. With the dconf backend (every GNOME, KDE-with-GTK and
+ * Omarchy session) a write lands in `~/.config/dconf/user`, so a folder watch in this process sees
+ * it and costs nothing while idle. Only without a dconf folder does it fall back to a long-lived
+ * `gsettings monitor` child, which holds GLib and GIO for the whole session (about 20 MB PSS
+ * measured on Omarchy, 2026-12-04).
+ */
+export function colorSchemeMonitor(
+  env: NodeJS.ProcessEnv,
+  home: string
+): (onChange: () => void) => (() => void) | undefined {
+  return (onChange) => {
+    const dir = dconfUserDir(env, home)
+    if (existsSync(dir)) {
+      try {
+        const watcher = watch(dir, { persistent: false }, (_event, file) => {
+          if (file === null || file === 'user') onChange()
+        })
+        watcher.on('error', () => undefined)
+        return () => watcher.close()
+      } catch {
+        // Fall through to the gsettings child.
+      }
+    }
+    return gsettingsMonitor(onChange)
+  }
 }
 
 function gsettingsMonitor(onChange: () => void): (() => void) | undefined {
@@ -366,7 +402,9 @@ export function createSystemThemeHost(options: SystemThemeHostOptions): SystemTh
   }
 
   watchOmarchy()
-  const stopMonitor = (options.monitorColorScheme ?? gsettingsMonitor)(schedule)
+  const stopMonitor = (options.monitorColorScheme ?? colorSchemeMonitor(options.env, options.home))(
+    schedule
+  )
 
   return {
     async snapshot() {
