@@ -482,6 +482,14 @@ async function storedRelayKeyring(
 }> {
   const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
   const fields = stored.status === 200 ? routingFields(await stored.text()) : null
+  return verifiedKeyringAndAnchor(access, nodes, fields)
+}
+
+async function verifiedKeyringAndAnchor(
+  access: RelayAccess,
+  nodes: Parameters<typeof relayKeyringAnchor>[0],
+  fields: Readonly<Record<string, unknown>> | null
+) {
   const anchor = relayKeyringAnchor(nodes, fields)
   return { keyring: await verifiedStoredRelayKeyring(fields, anchor, access.workspaceId), anchor }
 }
@@ -489,11 +497,17 @@ async function storedRelayKeyring(
 /**
  * The devices that can approve a request in this workspace now, by name: every manager of the
  * verified keyring that is still paired. A machine or session waiting for approval shows them, so
- * its person knows where to look ("Approve on any of: MacBook Pro, omarchy").
+ * its person knows where to look ("Approve on any of: MacBook Pro, omarchy"). The keyring read
+ * passes the keyring it already read (adea#324): reading it from the relay object a second time
+ * cost a Durable Object round trip and a second parse on every waiting device's poll.
  */
-async function workspaceApprovers(access: RelayAccess, workspaceId: string) {
+async function workspaceApprovers(
+  access: RelayAccess,
+  workspaceId: string,
+  fields: Readonly<Record<string, unknown>> | null
+) {
   const nodes = await listRuntimeNodesForUser(access.database, workspaceId)
-  const { keyring, anchor } = await storedRelayKeyring(access, nodes)
+  const { keyring, anchor } = await verifiedKeyringAndAnchor(access, nodes, fields)
   return relayApprovers(nodes, keyring, anchor)
 }
 
@@ -601,24 +615,28 @@ export const handlePiDeviceRelayKeyringReadProgram = (
       dependencies,
       'workspace.read'
     )
-    // `?approvers=1`: also the devices that can approve a request now, by name.
-    const approvers =
-      new URL(request.url).searchParams.get('approvers') === '1'
-        ? {
-            approvers: yield* Effect.promise(() =>
-              workspaceApprovers(access, params.workspaceId).catch(() => [])
-            ),
-          }
-        : {}
+    const url = new URL(request.url)
+    // One read of the stored keyring serves the answer and, with `?approvers=1`, the devices that
+    // can approve a request now, by name (adea#324: it used to be read twice).
     const stored = yield* Effect.promise(() =>
       relayObject(access.namespace, access.workspaceId, '/keyring')
     )
-    if (stored.status === 404)
+    if (stored.status !== 200 && stored.status !== 404)
+      return yield* Effect.fail(new RelayServiceUnavailable())
+    const keyring =
+      stored.status === 404 ? null : routingFields(yield* Effect.promise(() => stored.text()))
+    if (stored.status === 200 && !keyring) return yield* Effect.fail(new RelayServiceUnavailable())
+    const approvers =
+      url.searchParams.get('approvers') === '1'
+        ? {
+            approvers: yield* Effect.promise(() =>
+              workspaceApprovers(access, params.workspaceId, keyring).catch(() => [])
+            ),
+          }
+        : {}
+    if (!keyring)
       return workspaceJsonResponse({ keyring: null, ...approvers }, access.resolution, request)
-    if (stored.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
-    const keyring = routingFields(yield* Effect.promise(() => stored.text()))
-    if (!keyring) return yield* Effect.fail(new RelayServiceUnavailable())
-    const requestId = new URL(request.url).searchParams.get('approvalRequest')
+    const requestId = url.searchParams.get('approvalRequest')
     let denial
     if (requestId && REQUEST_ID.test(requestId)) {
       const result = yield* Effect.promise(() =>
