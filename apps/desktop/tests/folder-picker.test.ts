@@ -96,4 +96,28 @@ describe('file picker (terminal agent toolbar)', () => {
     const pick = createFilePicker({ platform: 'linux', native })
     expect(await pick({})).toEqual(['/from/electrobun'])
   })
+
+  // #323: Windows has no `~`, so the Electrobun dialog gets the home folder itself.
+  test('on Windows the native dialog starts in the home folder, spelled for Windows', async () => {
+    const asked: Array<string | undefined> = []
+    const recording = async (request: { startingFolder?: string }) => {
+      asked.push(request.startingFolder)
+      return ['C:\\work\\adea-signin']
+    }
+    const home = 'C:\\Users\\me'
+    const pick = createFolderPicker({ platform: 'win32', native: recording, home })
+    expect(await pick({})).toEqual(['C:\\work\\adea-signin'])
+    await pick({ startingFolder: '~/Developer' })
+    await pick({ startingFolder: '~\\Developer' })
+    await pick({ startingFolder: 'D:\\code' })
+    const files = createFilePicker({ platform: 'win32', native: recording, home })
+    await files({})
+    expect(asked).toEqual([
+      'C:\\Users\\me',
+      'C:\\Users\\me\\Developer',
+      'C:\\Users\\me\\Developer',
+      'D:\\code',
+      'C:\\Users\\me',
+    ])
+  })
 })

@@ -9,6 +9,7 @@
 // Electrobun dialog.
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
+import { win32 } from 'node:path'
 
 export type FolderPickRequest = Readonly<{ startingFolder?: string }>
 
@@ -90,6 +91,36 @@ function expandHome(folder: string, home: string): string {
   return folder
 }
 
+/**
+ * Windows has no `~`: the native dialog is handed the home folder itself (`C:\Users\me`), and
+ * `~/x` or `~\x` becomes a folder under it with Windows separators. Other starting folders pass
+ * through unchanged.
+ */
+function windowsStartingFolder(folder: string, home: string): string {
+  if (folder === '~') return home
+  if (folder.startsWith('~/') || folder.startsWith('~\\')) return win32.join(home, folder.slice(2))
+  return folder
+}
+
+/** The Electrobun dialog, with a Windows starting folder spelled the way Windows reads it. */
+function nativeFor(
+  options: Readonly<{
+    platform: NodeJS.Platform
+    native: (request: FolderPickRequest) => Promise<readonly string[]>
+    home?: string
+  }>
+): (request: FolderPickRequest) => Promise<readonly string[]> {
+  if (options.platform !== 'win32') return options.native
+  return (request) =>
+    options.native({
+      ...request,
+      startingFolder: windowsStartingFolder(
+        request.startingFolder ?? '~',
+        options.home ?? homedir()
+      ),
+    })
+}
+
 export function createFolderPicker(options: {
   platform: NodeJS.Platform
   /** The Electrobun dialog, for platforms whose panel does not block the event loop. */
@@ -98,7 +129,7 @@ export function createFolderPicker(options: {
   home?: string
   timeoutMs?: number
 }): (request: FolderPickRequest) => Promise<readonly string[]> {
-  if (options.platform !== 'darwin') return options.native
+  if (options.platform !== 'darwin') return nativeFor(options)
   const run = options.run ?? spawnRunner
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
   // One panel at a time: a second ask while one is open waits for the same answer.
@@ -156,7 +187,7 @@ export function createFilePicker(options: {
   home?: string
   timeoutMs?: number
 }): (request: FolderPickRequest) => Promise<readonly string[]> {
-  if (options.platform !== 'darwin') return options.native
+  if (options.platform !== 'darwin') return nativeFor(options)
   const run = options.run ?? spawnRunner
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
   let open: Promise<readonly string[]> | undefined

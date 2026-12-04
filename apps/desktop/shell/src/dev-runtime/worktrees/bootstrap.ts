@@ -14,7 +14,7 @@
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import path from 'node:path'
 
 import { nowIso, type DevScope } from '../authority'
 import { WorktreeError } from './errors'
@@ -121,6 +121,31 @@ function requireApprovalBinding(input: {
  *  never command text (the Muxy hook-runner defect). */
 const SHELL_BASENAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'])
 
+/** The step program's bare name, lower-cased: the last segment after `/` or `\` (a Windows
+ *  path such as `C:\Program Files\Git\bin\bash.exe`), without a Windows `.exe` suffix. */
+export function stepExecutableName(program: string): string {
+  const name = (program.split(/[\\/]/).pop() ?? program).toLowerCase()
+  return name.endsWith('.exe') ? name.slice(0, -'.exe'.length) : name
+}
+
+/**
+ * The folder a step runs in: the worktree root, or a folder under it. Containment is checked with
+ * the platform's own separator, so a step's cwd under `C:\work\repo` is not read as an escape on
+ * Windows. `paths` is `node:path` itself; tests pass `path.win32` or `path.posix`.
+ */
+export function resolveBootstrapCwd(
+  worktreeRoot: string,
+  cwdRelative: string,
+  paths: Pick<typeof path, 'resolve' | 'sep'> = path
+): string {
+  const cwd = cwdRelative.length > 0 ? paths.resolve(worktreeRoot, cwdRelative) : worktreeRoot
+  const rootPrefix = worktreeRoot.endsWith(paths.sep) ? worktreeRoot : worktreeRoot + paths.sep
+  if (cwd !== worktreeRoot && !cwd.startsWith(rootPrefix)) {
+    throw new WorktreeError('path_escape', `bootstrap cwd escapes the worktree: ${cwdRelative}`)
+  }
+  return cwd
+}
+
 function requireValidArgv(argv: ReadonlyArray<string>): void {
   if (argv.length < 1 || argv.length > 64) {
     throw new WorktreeError('invalid_state', 'bootstrap step requires 1..64 argv entries')
@@ -140,8 +165,7 @@ function requireValidArgv(argv: ReadonlyArray<string>): void {
       )
     }
   }
-  const executable = argv[0].split('/').pop() ?? argv[0]
-  if (SHELL_BASENAMES.has(executable.toLowerCase()) && argv.slice(1).includes('-c')) {
+  if (SHELL_BASENAMES.has(stepExecutableName(argv[0])) && argv.slice(1).includes('-c')) {
     throw new WorktreeError(
       'bootstrap_denied',
       'bootstrap steps must not execute shell command text'
@@ -201,12 +225,7 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
     requireValidArgv(input.step.argv)
     const startedAt = nowIso(clock)
     const timeoutMs = input.step.timeoutMs ?? BOOTSTRAP_STEP_TIMEOUT_MS
-    const cwdRelative = input.step.cwd ?? ''
-    const cwd =
-      cwdRelative.length > 0 ? resolve(input.worktreeRoot, cwdRelative) : input.worktreeRoot
-    if (cwd !== input.worktreeRoot && !cwd.startsWith(input.worktreeRoot + '/')) {
-      throw new WorktreeError('path_escape', `bootstrap cwd escapes the worktree: ${cwdRelative}`)
-    }
+    const cwd = resolveBootstrapCwd(input.worktreeRoot, input.step.cwd ?? '')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
 
     const proc = Bun.spawn([...input.step.argv], {

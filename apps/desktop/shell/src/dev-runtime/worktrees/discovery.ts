@@ -124,7 +124,7 @@ export async function proveExternalWorktree(input: {
 export async function worktreeAdminEntryName(worktreePath: string): Promise<string | null> {
   const proof = await proveWorktreeRegistration(worktreePath)
   if (!proof) return null
-  return proof.gitDir.split('/').pop() ?? null
+  return proof.gitDir.split(/[\\/]/).pop() ?? null
 }
 
 export function adminEntryExists(repoCommonDir: string, entryName: string): boolean {
