@@ -86,6 +86,15 @@ function codePointText(value: string, limit = MAX_TEXT): string {
 
 /** Apply the same safe display boundary to history/search as live transcript. */
 export function redactSearchText(value: string, limit = MAX_TEXT): string {
+  // A long, plain ASCII prefix cannot start a private-key, token or path match
+  // unless a separator (at most seven bytes away) or the Bearer word is present.
+  // On any ambiguity, redact the full text before taking the visible prefix.
+  if (Number.isSafeInteger(limit) && limit >= 0 && value.length > limit + 8) {
+    const prefix = value.slice(0, limit + 8)
+    if (/^[A-Za-z0-9 ]+$/.test(prefix) && !/bearer/i.test(prefix)) {
+      return prefix.slice(0, limit)
+    }
+  }
   return codePointText(
     value
       .replace(
