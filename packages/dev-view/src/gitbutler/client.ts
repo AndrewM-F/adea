@@ -82,6 +82,8 @@ export function createGitButlerClient(
     install: () => execute('install'),
     cancelInstall: () => execute('cancelInstall'),
     skip: () => execute('setPreferences', { consent: 'skipped' }),
+    /** Answers the one-time metrics question: 'off' turns GitButler's metrics off. */
+    setMetrics: (choice: 'off' | 'kept') => execute('setPreferences', { metrics: choice }),
     openApp: () => execute('openApp'),
     /**
      * Authorizes a folder the user picked as the worktree folder (Settings › Source control), so

@@ -13,6 +13,7 @@
 // Probe output never enters diagnostics; only a classified code does.
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000
 const VERSION_PROBE_MAX_BYTES = 1024 * 1024
@@ -324,11 +325,11 @@ export function spawnVersionProbe(
         // PATH for a script's interpreter (`#!/usr/bin/env node`, found first
         // in the install it came from), and HOME for a wrapper script that
         // finds its install under it (Hermes).
-        env: {
+        env: withTelemetryOptOut({
           PATH: prependPath(interpreterDirs(executable), process.env.PATH),
           HOME: process.env.HOME ?? '',
           LANG: 'C',
-        },
+        }),
       })
     } catch (error) {
       resolve({

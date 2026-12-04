@@ -23,6 +23,8 @@
 // are the ones that launch would load. It fails closed: when the names cannot be read the launch
 // is refused, never started with the person's servers on. A workspace opted in to its native
 // settings gets none of this, as with Claude.
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
+
 const PROBE_TIMEOUT_MS = 20_000
 const PROBE_MAX_BYTES = 4 * 1024 * 1024
 
@@ -143,7 +145,7 @@ export function opencodeServerNames(stdout: string): string[] | undefined {
 const spawnConfigProbe: ConfigProbe = async (argv, options) => {
   const child = Bun.spawn([...argv], {
     cwd: options.cwd,
-    env: options.env as Record<string, string>,
+    env: withTelemetryOptOut(options.env as Record<string, string>),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',

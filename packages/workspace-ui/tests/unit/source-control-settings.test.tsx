@@ -99,6 +99,11 @@ function fakeGitButler(initial: GitButlerState, script: { installSteps?: GitButl
       calls.push('openApp')
       return current
     },
+    async setMetrics(choice: 'off' | 'kept') {
+      calls.push(`metrics:${choice}`)
+      current = { ...current, metrics: choice }
+      return current
+    },
     async authorizeWorktreeFolder(path: string) {
       calls.push(`authorize:${path}`)
       return `${path.replace(/\/$/, '')}`
@@ -183,6 +188,28 @@ describe('source control settings', () => {
     for (const link of links) {
       expect(link.getAttribute('target')).toBe('_blank')
       expect(link.getAttribute('rel')).toBe('noreferrer')
+    }
+  })
+
+  test("GitButler's metrics are asked about once: Turn off or Keep, then the notice goes (#319)", async () => {
+    for (const [choice, label] of [
+      ['off', 'Turn off'],
+      ['kept', 'Keep'],
+    ] as const) {
+      const { gitbutler, calls } = fakeGitButler({ ...installedState, metrics: 'pending' })
+      const { container } = panel(gitbutler)
+      const notice = () => container.querySelector('[data-slot="gitbutler-metrics"]')
+      await waitFor(() => notice() !== null, 'the metrics notice')
+      expect(notice()!.textContent).toContain('GitButler sends usage metrics to GitButler.')
+      button(container, label)!.click()
+      await waitFor(() => calls.includes(`metrics:${choice}`), 'the answer')
+      await waitFor(() => notice() === null, 'the notice to go')
+    }
+    // An answered question, or an older host that never asks, shows nothing.
+    for (const state of [{ ...installedState, metrics: 'off' as const }, installedState]) {
+      const { container } = panel(fakeGitButler(state).gitbutler)
+      await waitFor(() => status(container) === 'Ready', 'the Ready chip')
+      expect(container.querySelector('[data-slot="gitbutler-metrics"]')).toBeNull()
     }
   })
 

@@ -11448,6 +11448,13 @@ Adopt, which opens the same plan dialog.
 consent card shown when the first git repository is added, and the Dev sidebar. Every reply is a
 `GitButlerState` (`packages/types/src/dev-runtime-gitbutler.ts`).
 
+- **GitButler's metrics, asked once (#319).** `but` sends usage metrics to `eu.i.posthog.com`
+  unless they are off in GitButler, and no variable turns them off. With a supported GitButler
+  installed, `GitButlerState.metrics` is `pending` until the person answers the notice in
+  Settings › Source control: `dev.gitbutler.setPreferences { metrics: 'off' }` runs
+  `but config metrics disable` and records `off` only when it succeeded; `{ metrics: 'kept' }`
+  records the answer and runs nothing. The answer is kept in `<data>/gitbutler/state.json`.
+
 - **The user's own GitButler, never bundled.** GitButler's `but` CLI is FSL-1.1-MIT licensed, so
   Adea never ships it. `apps/desktop/shell/src/gitbutler/detect.ts` looks on `PATH`, then
   `~/.local/bin/but`, the Homebrew prefixes, `/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri`,

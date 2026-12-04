@@ -33,6 +33,7 @@ import {
 import { CcusageInstallError, type CcusageInstaller } from '../../ccusage/install'
 import type { UsageAdapter, UsageAdapterResult, UsageObservation } from './contract'
 import { priceRow, type OnlinePrices, type PriceLookup } from './online-prices'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 /** One scan is bounded: a hung or runaway run is killed and reported, never awaited forever. */
 const CCUSAGE_TIMEOUT_MS = 180_000
@@ -78,7 +79,7 @@ function spawnCcusage(
     }
     const child = spawn(binary, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+      env: withTelemetryOptOut({ ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' }),
     })
     const out: Buffer[] = []
     const err: Buffer[] = []

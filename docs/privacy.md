@@ -106,6 +106,29 @@ carries only end-to-end sealed envelopes to the machine's own agent, plus the co
 each paired session needs, which are sealed to that session. The desktop app then talks to
 the address you paired with and to no other host. See `docs/specs/adea-cli.md`, "Direct pairing".
 
+## Programs Adea starts on its own
+
+Some programs Adea runs with no one asking would send their vendor's usage telemetry by default:
+a harness's version and model probes, harness installs, updates and sign-ins, ccusage, GitButler's
+`but`, and the GitHub and GitLab CLIs behind the source control views. Each of these children gets
+the vendors' documented opt-outs (`apps/desktop/shell/src/telemetry-opt-out.ts`):
+
+| Variable                                           | Read by                                         |
+| -------------------------------------------------- | ----------------------------------------------- |
+| `DO_NOT_TRACK=1`                                   | Bun, the GitHub CLI and many npm-installed CLIs |
+| `GH_TELEMETRY=false`                               | The GitHub CLI (2.91 and later)                 |
+| `GOOSE_TELEMETRY_OFF=1`                            | Goose                                           |
+| `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` | Claude Code                                     |
+
+They are set on those children only, never on Adea's own environment, so a terminal or a harness
+session you start keeps your own settings. Goose sessions are the exception: Adea starts Goose
+with its telemetry off every time, because Adea's model probe opens a Goose session by itself.
+
+GitButler's `but` sends usage metrics to `eu.i.posthog.com` when they are on in GitButler (the
+default), and reads no variable to turn them off. Once GitButler is installed, Settings › Source
+control asks once: Turn off runs `but config metrics disable`, which changes GitButler's own
+setting and so also applies to the GitButler app. Keep leaves it as it is.
+
 ## Other tools' files Adea reads
 
 | What                                                                                  | Where in the code                                                                                                    | When                                                   |
@@ -173,6 +196,9 @@ The code is `apps/desktop/shell/src/network-policy.ts`.
 - a file not listed under "Other tools' files Adea reads" reads another tool's sign-in,
 - a Worker deploy config turns invocation logs or traces back on, stops redacting query strings,
   or adds Logpush, a tail consumer or a log destination.
+- a desktop file starts a child process without the telemetry opt-out and is not listed, with its
+  reason, in `CHILD_PROCESS_EXEMPT` (operating-system tools, Adea's own programs, and what you
+  start yourself).
 
 Adding a host or a read is fine when it is needed: add it to this page in the same change, so the
 reviewer sees it.

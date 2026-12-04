@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 const CCUSAGE_INSTALL_TIMEOUT_MS = 120_000
 
@@ -66,7 +67,7 @@ const runBunInstall: RunInstall = (bun, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(bun, [...args], {
       cwd: options.cwd,
-      env: options.env,
+      env: withTelemetryOptOut(options.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''

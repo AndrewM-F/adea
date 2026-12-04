@@ -44,6 +44,7 @@ import {
   requiredIsoTimestamp,
   str,
 } from '../github/untrusted'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 export const DEFAULT_HOST = 'gitlab.com'
 export const PLAN_TTL_MS = 10 * 60_000
@@ -115,7 +116,12 @@ export const defaultRunGlab: GlabRunner = async (args, options) => {
   let proc: Bun.Subprocess<'ignore' | Uint8Array, 'pipe', 'pipe'>
   try {
     proc = Bun.spawn([resolveCliExecutable('glab') ?? 'glab', ...args], {
-      env: { ...gitChildEnv(), GLAB_NO_PROMPT: '1', NO_COLOR: '1', ...options?.env },
+      env: withTelemetryOptOut({
+        ...gitChildEnv(),
+        GLAB_NO_PROMPT: '1',
+        NO_COLOR: '1',
+        ...options?.env,
+      }),
       stdin: options?.stdin !== undefined ? new TextEncoder().encode(options.stdin) : 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

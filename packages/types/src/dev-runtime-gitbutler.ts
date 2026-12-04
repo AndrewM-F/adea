@@ -43,6 +43,14 @@ export type GitButlerInstallProgress =
 
 export type GitButlerConsent = 'pending' | 'skipped' | 'accepted'
 
+/**
+ * GitButler's own usage metrics (#319): `but` sends them to eu.i.posthog.com unless they are turned
+ * off in GitButler, and has no environment variable to turn them off. Adea asks once: 'pending'
+ * until the person picks Turn off (Adea ran `but config metrics disable`) or Keep.
+ */
+export const gitButlerMetricsChoices = ['pending', 'off', 'kept'] as const
+export type GitButlerMetricsChoice = (typeof gitButlerMetricsChoices)[number]
+
 export const gitButlerInstallSources = ['installer', 'flathub'] as const
 export type GitButlerInstallSource = (typeof gitButlerInstallSources)[number]
 
@@ -68,6 +76,8 @@ export type GitButlerState = Readonly<{
   /** Windows: worktrees cannot be turned off. */
   worktreesLocked: boolean
   consent: GitButlerConsent
+  /** The metrics question's answer. Absent from older hosts, which never ask. */
+  metrics?: GitButlerMetricsChoice
   /** The GitButler branch Adea created for each live session (worktrees OFF). */
   sessionBranches: readonly GitButlerSessionBranch[]
 }>
@@ -119,7 +129,7 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
       'consent',
       'sessionBranches',
     ],
-    ['installSource'],
+    ['installSource', 'metrics'],
     path
   )
   decodeInstallation(item.gitbutler, `${path}.gitbutler`)
@@ -131,6 +141,7 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
   literal(item.worktrees, [true, false], `${path}.worktrees`)
   literal(item.worktreesLocked, [true, false], `${path}.worktreesLocked`)
   literal(item.consent, ['pending', 'skipped', 'accepted'], `${path}.consent`)
+  if (item.metrics !== undefined) literal(item.metrics, gitButlerMetricsChoices, `${path}.metrics`)
   if (!Array.isArray(item.sessionBranches) || item.sessionBranches.length > 1024)
     fail(`${path}.sessionBranches`, 'expected an array of at most 1024 items')
   item.sessionBranches.forEach((entry, index) => {

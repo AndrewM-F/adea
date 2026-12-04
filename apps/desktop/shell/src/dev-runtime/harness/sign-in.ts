@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
 
 import type { DevError } from '../../../../../../packages/types/src/dev-runtime'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 /** The fixed sign-in argv per harness; nothing a caller sends reaches the command line. */
 export const HARNESS_SIGN_IN_ARGS = Object.freeze({
@@ -33,7 +34,10 @@ export function runHarnessCliSignIn(
     // A GUI launch has no shell PATH: the executable's own directory carries its runtime (node).
     const child = spawn(executable, [...args], {
       stdio: 'ignore',
-      env: { ...env, PATH: [dirname(executable), env.PATH].filter(Boolean).join(':') },
+      env: withTelemetryOptOut({
+        ...env,
+        PATH: [dirname(executable), env.PATH].filter(Boolean).join(':'),
+      }),
     })
     const timer = setTimeout(() => {
       child.kill('SIGTERM')

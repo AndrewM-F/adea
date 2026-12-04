@@ -639,7 +639,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.gitbutler.setPreferences': {
-    body: "{ consent: 'skipped'|'accepted' }",
+    body: "{ consent?: 'skipped'|'accepted'; metrics?: 'off'|'kept' }",
     capabilities: ['dev.resources.configure'],
     reply: 'GitButlerState',
     resource: null,

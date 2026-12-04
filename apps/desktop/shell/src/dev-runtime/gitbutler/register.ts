@@ -39,6 +39,9 @@ export function registerGitButlerRuntime(
     },
     'dev.gitbutler.setPreferences': async (body) => {
       const decoded = devOperationDecoders['dev.gitbutler.setPreferences'].request(body)
+      if (decoded.metrics === 'off' || decoded.metrics === 'kept')
+        await input.host.setMetrics(decoded.metrics)
+      if (decoded.consent === undefined) return input.host.status()
       return input.host.setConsent(decoded.consent === 'accepted' ? 'accepted' : 'skipped')
     },
     'dev.gitbutler.openApp': async (body) => {

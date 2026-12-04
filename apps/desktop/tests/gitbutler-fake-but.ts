@@ -14,7 +14,7 @@ export function writeFakeBut(dir: string): { binary: string; log: string } {
 const { appendFileSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const args = process.argv.slice(2)
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), args }) + '\\n')
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), args, doNotTrack: process.env.DO_NOT_TRACK }) + '\\n')
 const fx = (n) => readFileSync(join(${JSON.stringify(fixtures)}, 'but-0.23.2-' + n), 'utf8')
 const rest = args[0] === '--json' ? args.slice(1) : args
 if (args[0] === '--version') { process.stdout.write(fx('version.txt')); process.exit(0) }
@@ -28,6 +28,7 @@ if (rest[0] === 'commit') {
   process.stdout.write(JSON.stringify({ ...base, branch })); process.exit(0)
 }
 if (rest[0] === 'gui') process.exit(0)
+if (rest[0] === 'config' && rest[1] === 'metrics' && rest[2] === 'disable') process.exit(process.env.FAKE_BUT_METRICS_FAIL ? 1 : 0)
 process.stderr.write('unknown command'); process.exit(2)
 `
   )

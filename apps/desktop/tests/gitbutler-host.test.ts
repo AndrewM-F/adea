@@ -156,6 +156,45 @@ describe('GitButler host', () => {
     })
   })
 
+  test('the metrics question is asked once: Turn off runs `but config metrics disable` (#319)', async () => {
+    const { h, dir } = host()
+    expect(decodeGitButlerState(await h.status({ refresh: true })).metrics).toBe('pending')
+    const off = decodeGitButlerState(await h.setMetrics('off'))
+    expect(off.metrics).toBe('off')
+    const calls = readFileSync(join(dir, 'argv.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { args: string[]; doNotTrack?: string })
+    const disable = calls.find((call) => call.args.join(' ') === 'config metrics disable')
+    // Every `but` Adea runs carries the telemetry opt-out too.
+    expect(disable?.doNotTrack).toBe('1')
+    expect(JSON.parse(readFileSync(join(dir, 'gitbutler', 'state.json'), 'utf8'))).toEqual({
+      consent: 'pending',
+      metrics: 'off',
+    })
+  })
+
+  test('Keep records the answer and runs nothing; no question without a supported GitButler', async () => {
+    const { h, dir } = host()
+    await h.status({ refresh: true })
+    expect((await h.setMetrics('kept')).metrics).toBe('kept')
+    expect(() => readFileSync(join(dir, 'argv.log'), 'utf8')).toThrow()
+    const missing = await host({ found: false }).h.status({ refresh: true })
+    expect(missing.metrics).toBeUndefined()
+  })
+
+  test('a failed Turn off leaves the question open', async () => {
+    const { h } = host()
+    await h.status({ refresh: true })
+    process.env.FAKE_BUT_METRICS_FAIL = '1'
+    try {
+      await expect(h.setMetrics('off')).rejects.toThrow(GitButlerHostError)
+    } finally {
+      delete process.env.FAKE_BUT_METRICS_FAIL
+    }
+    expect((await h.status()).metrics).toBe('pending')
+  })
+
   test('install runs in the background and reports progress, then failure', async () => {
     let fail: (error: Error) => void = () => {}
     const installer: GitButlerInstaller = {

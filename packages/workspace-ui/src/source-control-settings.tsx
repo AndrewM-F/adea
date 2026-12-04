@@ -43,7 +43,7 @@ export const GITBUTLER_INSTALL_POLL_MS = 700
 /** The calls this panel makes; `createGitButlerClient(devRuntime)` provides them. */
 export type SourceControlGitButler = Pick<
   GitButlerClient,
-  'status' | 'install' | 'cancelInstall' | 'openApp' | 'authorizeWorktreeFolder'
+  'status' | 'install' | 'cancelInstall' | 'openApp' | 'authorizeWorktreeFolder' | 'setMetrics'
 >
 
 export type SourceControlSettingsProps = {
@@ -150,6 +150,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
   const install = () => act((gitbutler) => gitbutler.install())
   const cancelInstall = () => act((gitbutler) => gitbutler.cancelInstall())
   const openApp = () => act((gitbutler) => gitbutler.openApp())
+  const setMetrics = (choice: 'off' | 'kept') => act((gitbutler) => gitbutler.setMetrics(choice))
 
   const locked = () => state()?.worktreesLocked === true
   /** The switch as it reads: an explicit choice wins, 'auto' follows the runtime (on without one). */
@@ -323,6 +324,30 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
             )}
           </Show>
         </div>
+        <Show when={installed() && state()?.metrics === 'pending'}>
+          <Alert variant="info" data-slot="gitbutler-metrics">
+            <AlertDescription>GitButler sends usage metrics to GitButler.</AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={busy()}
+                onClick={() => void setMetrics('kept')}
+              >
+                Keep
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={busy()}
+                onClick={() => void setMetrics('off')}
+              >
+                Turn off
+              </Button>
+            </AlertAction>
+          </Alert>
+        </Show>
         <Show when={installFailed()}>
           {(failed) => (
             <Alert variant="destructive" data-slot="gitbutler-install-failed">

@@ -14,6 +14,7 @@ import type {
   GitButlerConsent,
   GitButlerInstallation,
   GitButlerInstallProgress,
+  GitButlerMetricsChoice,
   GitButlerState,
 } from '../../../../../packages/types/src/dev-runtime-gitbutler'
 import { createButCli, type ButCli } from './cli'
@@ -111,6 +112,11 @@ export type GitButlerHost = Readonly<{
   install(): Promise<GitButlerState>
   cancelInstall(): Promise<GitButlerState>
   setConsent(consent: 'skipped' | 'accepted'): Promise<GitButlerState>
+  /**
+   * Answers the metrics question once: 'off' runs `but config metrics disable` first and records
+   * the answer only when it succeeded; 'kept' records it and changes nothing in GitButler.
+   */
+  setMetrics(choice: 'off' | 'kept'): Promise<GitButlerState>
   openApp(): Promise<GitButlerState>
   /** True when sessions should share the main checkout on GitButler branches. */
   gitButlerMode(): boolean
@@ -133,7 +139,7 @@ export type GitButlerHostInput = Readonly<{
   now?: () => number
 }>
 
-type Persisted = { consent: GitButlerConsent }
+type Persisted = { consent: GitButlerConsent; metrics: GitButlerMetricsChoice }
 
 export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   const platform = input.platform ?? process.platform
@@ -188,15 +194,22 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
 
   function readPersisted(): Persisted {
     try {
-      const raw = JSON.parse(readFileSync(statePath, 'utf8')) as { consent?: unknown }
+      const raw = JSON.parse(readFileSync(statePath, 'utf8')) as {
+        consent?: unknown
+        metrics?: unknown
+      }
       return {
         consent: raw.consent === 'skipped' || raw.consent === 'accepted' ? raw.consent : 'pending',
+        metrics: raw.metrics === 'off' || raw.metrics === 'kept' ? raw.metrics : 'pending',
       }
     } catch {
-      return { consent: 'pending' }
+      return { consent: 'pending', metrics: 'pending' }
     }
   }
-  function writePersisted(value: Persisted) {
+  function writePersisted(change: Partial<Persisted>) {
+    const { consent, metrics } = { ...readPersisted(), ...change }
+    // An unanswered metrics question is not written, so the file stays as older hosts wrote it.
+    const value = metrics === 'pending' ? { consent } : { consent, metrics }
     mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 })
     const temp = `${statePath}.${process.pid}.tmp`
     writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
@@ -229,6 +242,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
 
   function snapshot(): GitButlerState {
     const installation = toInstallation(detection ?? { state: 'missing' })
+    const persisted = readPersisted()
     return {
       gitbutler: installation,
       testedVersion: compat.tested,
@@ -237,7 +251,11 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       install: progress,
       worktrees: effectiveWorktrees(readPreference(), installation, platform),
       worktreesLocked: platform === 'win32',
-      consent: readPersisted().consent,
+      consent: persisted.consent,
+      // Asked only about a GitButler Adea drives: an older `but` is never run.
+      ...(installation.state === 'installed' && installation.supported
+        ? { metrics: persisted.metrics }
+        : {}),
       sessionBranches: sessions.list().map((r) => ({ sessionId: r.sessionId, branch: r.branch })),
     }
   }
@@ -304,6 +322,22 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     async setConsent(consent) {
       writePersisted({ consent })
       if (consent === 'skipped' && progress.state === 'failed') progress = { state: 'idle' }
+      return snapshot()
+    },
+    async setMetrics(choice) {
+      if (choice === 'off') {
+        await refreshDetection(false)
+        if (!cli) throw new GitButlerHostError('invalid_state', 'GitButler is not installed')
+        try {
+          await cli.disableMetrics()
+        } catch {
+          throw new GitButlerHostError(
+            'unavailable',
+            "GitButler didn't turn metrics off. Run `but config metrics disable` in a terminal."
+          )
+        }
+      }
+      writePersisted({ metrics: choice })
       return snapshot()
     },
     async openApp() {

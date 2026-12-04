@@ -38,6 +38,7 @@ import type { ConnectionsRuntime } from '../connections/register'
 import { GIT_CHILD_TIMEOUT_MS, gitChildEnv, resolveCliExecutable } from '../worktrees/git-run'
 import type { FileIdentityValue } from '../worktrees/identity'
 import { UntrustedError, arr, isoTimestamp, literal, num, obj, optStr, str } from './untrusted'
+import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
 export const PLAN_TTL_MS = 10 * 60_000
 export const CACHE_TTL_MS = 30_000
@@ -120,7 +121,7 @@ export const defaultRunGh: GhRunner = async (args, options) => {
   let proc: Bun.Subprocess<'ignore' | Uint8Array, 'pipe', 'pipe'>
   try {
     proc = Bun.spawn([resolveCliExecutable('gh') ?? 'gh', ...args], {
-      env: { ...gitChildEnv(), GH_PROMPT_DISABLED: '1', ...options?.env },
+      env: withTelemetryOptOut({ ...gitChildEnv(), GH_PROMPT_DISABLED: '1', ...options?.env }),
       stdin: options?.stdin !== undefined ? new TextEncoder().encode(options.stdin) : 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

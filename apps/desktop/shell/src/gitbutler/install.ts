@@ -22,6 +22,7 @@ import {
 import { basename, delimiter, join } from 'node:path'
 
 import compat from './compat.json'
+import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 export type GitButlerInstallErrorCode =
   | 'gitbutler_install_unsupported'
@@ -240,7 +241,7 @@ export type RunProcess = (
 const runProcess: RunProcess = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
-      env: options.env,
+      env: withTelemetryOptOut(options.env),
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
       detached: false,
