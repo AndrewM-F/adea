@@ -125,9 +125,10 @@ describe('terminal pane styles', () => {
     expect(rule('.dev-terminal-command-ghost')).toContain('pointer-events: none')
   })
 
-  test('the folder and branch chips use a copy cursor, falling back to the system one', () => {
+  test('the folder and branch chips use the system copy cursor, never a custom image', () => {
     const chip = rule('.dev-terminal-chip--expanding > button')
-    expect(chip).toMatch(/cursor:\s*url\("data:image\/svg\+xml,[^"]+"\)\s+\d+ \d+,\s*copy;/)
+    expect(chip).toMatch(/cursor:\s*copy;/)
+    expect(chip).not.toContain('url(')
   })
 
   test('commands inside the terminal wear the Terminal font, not the Code font', () => {
