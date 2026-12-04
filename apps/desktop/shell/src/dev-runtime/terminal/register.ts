@@ -53,7 +53,12 @@ import {
 } from './shell-integration'
 import { completePath } from './path-completion'
 import { readGitBranch } from './git-head'
-import { detectShells, nodeShellDetectionDeps, type ShellDetectionDeps } from './shells'
+import {
+  detectShells,
+  nodeShellDetectionDeps,
+  shellKindOf,
+  type ShellDetectionDeps,
+} from './shells'
 
 export type RegisterTerminalRuntimeInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
@@ -306,6 +311,30 @@ export function registerTerminalRuntime(
     const latest = terminalShellState.get(terminalId) ?? new Map<string, string>()
     rememberShellState(latest, event)
     terminalShellState.set(terminalId, latest)
+  }
+  /**
+   * The state a new viewer is sent first. A wrapped shell reports its shell and prompt mode once,
+   * when it starts, and that report lives only in this host's memory: after an app restart (or a
+   * shell Core restarted while no viewer was attached) the pane never learned the shell was
+   * wrapped and lost its command input for good. A terminal the wrapper launched is seeded from
+   * Core's record instead: its shell, its folder now, and the ADEA prompt mode the wrapper starts
+   * shells in.
+   */
+  function shellStateFor(entry: AdeaTerminal): Map<string, string> | undefined {
+    const known = terminalShellState.get(entry.terminalId)
+    if (known && known.size > 0) return known
+    if (integration()?.launched?.(entry.terminalId) !== true) return known
+    const program = entry.core.argv[0]
+    if (!program) return known
+    const cwd = entry.core.foreground?.cwd || entry.core.cwd
+    const seeded = initialShellState({
+      shell: shellKindOf(program),
+      promptMode: 'adea',
+      cwd,
+      branch: readGitBranch(cwd),
+    })
+    terminalShellState.set(entry.terminalId, seeded)
+    return seeded
   }
   let shellIntegration: ShellIntegration | null | undefined = input.shellIntegration
   /** Installed on first use; a failed install leaves shells running without the wrapper. */
@@ -933,7 +962,7 @@ export function registerTerminalRuntime(
     )
     // Core repaints only the screen on attach: the shell's state goes first, so a reattached pane
     // shows its folder, branch and prompt mode before the shell next reports them.
-    const knownState = terminalShellState.get(terminalId)
+    const knownState = shellStateFor(entry)
     if (knownState && knownState.size > 0) {
       const sequence = state.nextSequence.toString()
       state.nextSequence += 1n
@@ -1145,7 +1174,7 @@ export function registerTerminalRuntime(
       if (fence) inputAuthorities.get(terminalId)?.releaseFence(fence)
       request.onClose(reason)
     }
-    const knownState = terminalShellState.get(terminalId)
+    const knownState = shellStateFor(entry)
     if (knownState && knownState.size > 0)
       request.onData(encodeShellState(knownState, entry.core.cwd))
     let viewer: Awaited<ReturnType<typeof backend.attach>>
