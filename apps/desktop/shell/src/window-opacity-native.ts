@@ -4,10 +4,9 @@
 //
 // - macOS: `-[NSWindow setAlphaValue:]`, delivered on the main thread through
 //   `setValuesForKeysWithDictionary:` (the shell's code does not run on AppKit's thread, and
-//   `performSelectorOnMainThread:` carries one object), and for Glassy the window server's
-//   backdrop blur, `CGSSetWindowBackgroundBlurRadius`, the call terminals use for the same look.
-//   The blur shows nothing yet: the window stays opaque (`isOpaque`), so the server draws no
-//   backdrop and Glassy is a 0.75 fade alone.
+//   `performSelectorOnMainThread:` carries one object). Glass instead puts a behind-window
+//   NSVisualEffectView under the page and fades the page over it, so the blurred desktop shows
+//   through (the window server's `CGSSetWindowBackgroundBlurRadius` blurs nothing on macOS 27).
 // - Windows: a layered window with `SetLayeredWindowAttributes(LWA_ALPHA)`, and for Glassy the
 //   DWM blur behind it (`SetWindowCompositionAttribute`, ACCENT_ENABLE_BLURBEHIND), which
 //   Windows 11 does not draw behind a layered window, so Glassy there is the fade alone too.
@@ -18,19 +17,21 @@ import { dlopen, FFIType, JSCallback, ptr, type Pointer } from 'bun:ffi'
 
 import type { WindowOpacityApplier, WindowOpacityLevel } from './window-opacity'
 
-/** Omarchy's Glassy blur is Hyprland `size = 4, passes = 2`: about a 16 px radius. */
-const GLASSY_BLUR_RADIUS = 16
-
 const cString = (text: string) => ptr(Buffer.from(`${text}\0`, 'utf8'))
 
 function pointer(value: Pointer | bigint | number | null): Pointer | null {
   if (value === null || value === 0 || value === 0n) return null
   if (typeof value === 'bigint') {
     const address = Number(value)
-    return Number.isSafeInteger(address) ? (address as Pointer) : null
+    // Tagged pointers (small NSStrings and NSNumbers, method signatures) have the high bit set:
+    // past 2^53, so they stay bigints, which Bun's FFI takes back as pointer arguments.
+    return (Number.isSafeInteger(address) ? address : value) as Pointer
   }
   return value as Pointer
 }
+
+/** An object pointer as the bytes of one invocation argument. */
+const objectArgument = (value: Pointer) => new BigUint64Array([BigInt(value)])
 
 function focusedApplier(fade: (alpha: number, blur: boolean) => void): WindowOpacityApplier {
   let level: WindowOpacityLevel | undefined
@@ -58,9 +59,16 @@ function focusedApplier(fade: (alpha: number, blur: boolean) => void): WindowOpa
 const LIBOBJC = '/usr/lib/libobjc.A.dylib'
 const APPKIT = '/System/Library/Frameworks/AppKit.framework/AppKit'
 const FOUNDATION = '/System/Library/Frameworks/Foundation.framework/Foundation'
-const CORE_GRAPHICS = '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
+// NSVisualEffectView and NSView constants: behind-window blending, the window-background
+// material, always active (Omarchy's Glass looks the same focused or not), sized with its parent.
+const VISUAL_EFFECT_BEHIND_WINDOW = 0
+const VISUAL_EFFECT_UNDER_WINDOW_BACKGROUND = 21
+const VISUAL_EFFECT_ACTIVE = 1
+const VIEW_WIDTH_SIZABLE = 2
+const VIEW_HEIGHT_SIZABLE = 16
+const WINDOW_BELOW = -1
 
-function macApplier(): WindowOpacityApplier {
+function macApplier(log?: (line: string) => void): WindowOpacityApplier {
   // Loading the frameworks registers their classes with the runtime. Bun's dlopen
   // refuses an empty symbol map, so each load names one symbol it never calls.
   dlopen(FOUNDATION, { NSLog: { args: [FFIType.ptr], returns: FFIType.void } })
@@ -87,6 +95,12 @@ function macApplier(): WindowOpacityApplier {
   const withDouble = dlopen(LIBOBJC, {
     objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.f64], returns: FFIType.ptr },
   })
+  const withArgument = dlopen(LIBOBJC, {
+    objc_msgSend: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.i64],
+      returns: FFIType.void,
+    },
+  })
   const integer = dlopen(LIBOBJC, {
     objc_msgSend: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i64 },
   })
@@ -94,13 +108,6 @@ function macApplier(): WindowOpacityApplier {
     objc_msgSend: {
       args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.bool],
       returns: FFIType.void,
-    },
-  })
-  const graphics = dlopen(CORE_GRAPHICS, {
-    CGSMainConnectionID: { args: [], returns: FFIType.i32 },
-    CGSSetWindowBackgroundBlurRadius: {
-      args: [FFIType.i32, FFIType.i32, FFIType.u32],
-      returns: FFIType.i32,
     },
   })
 
@@ -119,36 +126,125 @@ function macApplier(): WindowOpacityApplier {
     }
     return found
   }
+  const send = (target: Pointer, name: string) =>
+    pointer(base.symbols.objc_msgSend(target, sel(name)))
+  const number = (value: number) =>
+    pointer(withDouble.symbols.objc_msgSend(cls('NSNumber'), sel('numberWithDouble:'), value))
+  const string = (text: string) =>
+    pointer(
+      withPointer.symbols.objc_msgSend(cls('NSString'), sel('stringWithUTF8String:'), cString(text))
+    )
+
+  // AppKit's objects are only changed on its own thread: a property goes over as a one-key
+  // dictionary (`setValuesForKeysWithDictionary:`), anything else as an NSInvocation run there.
+  const onMain = (target: Pointer, name: string, argument: Pointer | null = null) =>
+    perform.symbols.objc_msgSend(
+      target,
+      sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
+      sel(name),
+      argument,
+      false
+    )
+  const set = (target: Pointer, key: string, value: Pointer | null) => {
+    const name = string(key)
+    if (!value || !name) return
+    const values = pointer(
+      withTwoPointers.symbols.objc_msgSend(
+        cls('NSDictionary'),
+        sel('dictionaryWithObject:forKey:'),
+        value,
+        name
+      )
+    )
+    if (values) onMain(target, 'setValuesForKeysWithDictionary:', values)
+  }
+  /** An invocation of `name` on `target`; each argument is the bytes of one C argument. */
+  const invocation = (target: Pointer, name: string, args: (BigInt64Array | BigUint64Array)[]) => {
+    const signature = pointer(
+      withPointer.symbols.objc_msgSend(target, sel('methodSignatureForSelector:'), sel(name))
+    )
+    if (!signature) return null
+    const call = pointer(
+      withPointer.symbols.objc_msgSend(
+        cls('NSInvocation'),
+        sel('invocationWithMethodSignature:'),
+        signature
+      )
+    )
+    if (!call) return null
+    withPointer.symbols.objc_msgSend(call, sel('setTarget:'), target)
+    withPointer.symbols.objc_msgSend(call, sel('setSelector:'), sel(name))
+    args.forEach((bytes, index) =>
+      withArgument.symbols.objc_msgSend(
+        call,
+        sel('setArgument:atIndex:'),
+        ptr(bytes),
+        BigInt(index + 2)
+      )
+    )
+    send(call, 'retainArguments')
+    return call
+  }
+
+  // Glass on macOS: the window server's own blur (`CGSSetWindowBackgroundBlurRadius`) draws
+  // nothing on macOS 27, so a behind-window vibrancy view sits under the page and the page,
+  // not the window, fades. What shows through is the blurred desktop, as on Hyprland.
+  const backdrops = new Map<number, Pointer>()
+  const addBackdrop = (window: Pointer, content: Pointer) => {
+    const missing = (step: string) => {
+      log?.(`window opacity: no glass backdrop (${step})`)
+      return undefined
+    }
+    const parent = send(content, 'superview')
+    if (!parent) return missing('content view has no superview')
+    // The content's frame as an NSValue (Bun's FFI passes no structs): read here, set there.
+    const frame = pointer(
+      withPointer.symbols.objc_msgSend(content, sel('valueForKey:'), string('frame'))
+    )
+    if (!frame) return missing('content frame')
+    const view = send(cls('NSVisualEffectView'), 'alloc')
+    const backdrop = view ? send(view, 'init') : null
+    if (!backdrop) return missing('NSVisualEffectView')
+    set(backdrop, 'frame', frame)
+    set(backdrop, 'blendingMode', number(VISUAL_EFFECT_BEHIND_WINDOW))
+    set(backdrop, 'material', number(VISUAL_EFFECT_UNDER_WINDOW_BACKGROUND))
+    set(backdrop, 'state', number(VISUAL_EFFECT_ACTIVE))
+    set(backdrop, 'autoresizingMask', number(VIEW_WIDTH_SIZABLE | VIEW_HEIGHT_SIZABLE))
+    // Under the content, in its parent (the window's frame view), on AppKit's thread.
+    const insert = invocation(parent, 'addSubview:positioned:relativeTo:', [
+      objectArgument(backdrop),
+      new BigInt64Array([BigInt(WINDOW_BELOW)]),
+      objectArgument(content),
+    ])
+    if (!insert) return missing('addSubview:positioned:relativeTo: invocation')
+    onMain(insert, 'invoke')
+    set(window, 'opaque', number(0))
+    set(window, 'backgroundColor', send(cls('NSColor'), 'clearColor'))
+    const rect = new Float64Array(4)
+    withArgument.symbols.objc_msgSend(
+      frame,
+      sel('getValue:size:'),
+      ptr(rect),
+      BigInt(rect.byteLength)
+    )
+    log?.(`window opacity: glass backdrop under a ${rect[2]}x${rect[3]} page`)
+    return backdrop
+  }
+  const removeBackdrop = (window: Pointer, backdrop: Pointer) => {
+    onMain(backdrop, 'removeFromSuperview')
+    onMain(backdrop, 'release')
+    set(window, 'backgroundColor', send(cls('NSColor'), 'windowBackgroundColor'))
+    set(window, 'opaque', number(1))
+  }
 
   const fade = (alpha: number, blur: boolean) => {
     const pool = base.symbols.objc_autoreleasePoolPush()
     try {
-      const app = pointer(base.symbols.objc_msgSend(cls('NSApplication'), sel('sharedApplication')))
-      if (!app) return
-      const windows = pointer(base.symbols.objc_msgSend(app, sel('windows')))
+      const app = send(cls('NSApplication'), 'sharedApplication')
+      const windows = app ? send(app, 'windows') : null
       if (!windows) return
       const count = Number(integer.symbols.objc_msgSend(windows, sel('count')))
-      const number = pointer(
-        withDouble.symbols.objc_msgSend(cls('NSNumber'), sel('numberWithDouble:'), alpha)
-      )
-      const key = pointer(
-        withPointer.symbols.objc_msgSend(
-          cls('NSString'),
-          sel('stringWithUTF8String:'),
-          cString('alphaValue')
-        )
-      )
-      if (!number || !key) return
-      const values = pointer(
-        withTwoPointers.symbols.objc_msgSend(
-          cls('NSDictionary'),
-          sel('dictionaryWithObject:forKey:'),
-          number,
-          key
-        )
-      )
-      if (!values) return
-      const connection = graphics.symbols.CGSMainConnectionID()
+      const glass = blur && alpha < 1
       for (let index = 0; index < count; index++) {
         const window = pointer(
           withIndex.symbols.objc_msgSend(windows, sel('objectAtIndex:'), BigInt(index))
@@ -158,20 +254,25 @@ function macApplier(): WindowOpacityApplier {
         // BOOL comes back in the low byte only.
         if ((Number(integer.symbols.objc_msgSend(window, sel('canBecomeMainWindow'))) & 0xff) === 0)
           continue
-        perform.symbols.objc_msgSend(
-          window,
-          sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
-          sel('setValuesForKeysWithDictionary:'),
-          values,
-          false
-        )
-        const windowNumber = Number(integer.symbols.objc_msgSend(window, sel('windowNumber')))
-        if (windowNumber > 0)
-          graphics.symbols.CGSSetWindowBackgroundBlurRadius(
-            connection,
-            windowNumber,
-            blur && alpha < 1 ? GLASSY_BLUR_RADIUS : 0
-          )
+        const content = send(window, 'contentView')
+        const id = Number(integer.symbols.objc_msgSend(window, sel('windowNumber')))
+        if (!content) {
+          log?.('window opacity: window has no content view')
+          continue
+        }
+        let backdrop = backdrops.get(id)
+        if (glass && !backdrop) {
+          backdrop = addBackdrop(window, content) ?? undefined
+          if (backdrop) backdrops.set(id, backdrop)
+        } else if (!glass && backdrop) {
+          removeBackdrop(window, backdrop)
+          backdrops.delete(id)
+          backdrop = undefined
+        }
+        // With the backdrop the page fades over it and the window stays whole; without, the
+        // whole window fades, as before.
+        set(content, 'alphaValue', number(backdrop ? alpha : 1))
+        set(window, 'alphaValue', number(backdrop ? 1 : alpha))
       }
     } finally {
       base.symbols.objc_autoreleasePoolPop(pool)
@@ -268,7 +369,7 @@ export function createNativeWindowOpacity(
   log?: (line: string) => void
 ): WindowOpacityApplier | undefined {
   try {
-    if (platform === 'darwin') return macApplier()
+    if (platform === 'darwin') return macApplier(log)
     if (platform === 'win32') return windowsApplier()
   } catch (error) {
     log?.(`window opacity: native helper unavailable: ${String(error)}`)
